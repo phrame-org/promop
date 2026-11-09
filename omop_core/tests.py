@@ -3965,10 +3965,15 @@ class RemapShadowConceptsCommandTest(_AllowsDuplicateConceptCodes):
         cc, _ = ConceptClass.objects.get_or_create(
             concept_class_id='Procedure',
             defaults={'concept_class_name': 'Procedure', 'concept_class_concept_id': 0})
-        return Concept.objects.create(
-            concept_id=concept_id, concept_name=name, domain=dom, vocabulary=vocab,
-            concept_class=cc, standard_concept=standard, concept_code=code,
-            valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
+        # get_or_create: a migrated database already carries the real concepts
+        # the fixtures seed (4213045 lumpectomy among them).
+        concept, _ = Concept.objects.update_or_create(
+            concept_id=concept_id, defaults=dict(
+                concept_name=name, domain=dom, vocabulary=vocab,
+                concept_class=cc, standard_concept=standard, concept_code=code,
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31)))
+        return concept
 
     def _procedure(self, concept, pid=890001):
         from omop_core.models import Concept, ProcedureOccurrence
