@@ -1794,7 +1794,6 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 set(direct) | profile_applied | therapy_overrides_applied),
             pair_derived=pair_derived,
             slim_components=slim_components,
-            record_sixty_fallback=False,
             slim_trigger_fields=recompute_fields,
         )
         if therapy_overrides_applied:

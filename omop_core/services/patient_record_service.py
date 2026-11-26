@@ -1609,7 +1609,6 @@ def refresh_patient_record(person: Person) -> PatientRecord:
 def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fields=(),
                                     pair_derived=(), derive_crab=False,
                                     slim_components=None,
-                                    record_sixty_fallback=True,
                                     slim_trigger_fields=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
@@ -1622,8 +1621,6 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     caller that took the narrow read (the refresh, or a direct save that named a
     SLiM input). A generic caller passes None and the verdict stays an in-memory
     derivation, so naming a SLiM field does not itself acquire a history read.
-    ``record_sixty_fallback`` is for that scan-backed path; see
-    :func:`derive_meets_slim`.
 
     ``slim_trigger_fields`` narrows what counts as a SLiM write when the
     caller's ``changed_fields`` describes a broader write event. A shared-form
@@ -1922,7 +1919,6 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             patient_info,
             scan_components=slim_components,
             changed_fields=slim_overrides,
-            record_sixty_fallback=record_sixty_fallback,
         )
 
     # `disease_slug` is what the descriptor names as computed from `disease`, so a
@@ -4946,7 +4942,7 @@ def _combine_slim(sixty, light):
 
 
 def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
-                      changed_fields=None, record_sixty_fallback=True):
+                      changed_fields=None):
     """Three-valued SLiM from the record's canonical inputs.
 
     Uses the same Sixty and Light-chain rule as :func:`_get_mm_specific_data`,
@@ -4961,13 +4957,9 @@ def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
     other keeps the scan's answer, so a pending edit of one input cannot
     recombine the other criterion's evidence from the record (`#2876`). Without
     it — in-memory callers, which do not read OMOP history — both criteria come
-    from the record.
-
-    ``record_sixty_fallback`` lets a caller whose record was just derived (the
-    full refresh) use its Sixty when the scan read no marrow row; that is how an
-    approved Observation mapping still assesses the criterion. A direct edit
-    passes False: its record may still hold a value whose OMOP row was deleted,
-    and the fallback would turn that into a positive.
+    from the record. There is no implicit record fallback for the scan-backed
+    path: the scan reads the live evidence, including the curated marrow the
+    refresh can fill the record from (#2885).
     """
     record = _slim_record_components(patient_info)
     if scan_components is None:
@@ -4979,15 +4971,6 @@ def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
         record['sixty'] if changed & _SLIM_SIXTY_INPUTS
         else scan_components.get('sixty')
     )
-    if sixty is None and record_sixty_fallback:
-        # The scan reads Measurement rows, including a percentage an approved
-        # mapping carried as text. A reader it lacks (an Observation-based
-        # mapping) still lands on the record, and one measurement has no pairing
-        # to get wrong, so the record answers a criterion the scan could not
-        # read (#2876). The untouched light criterion has no such fallback:
-        # there the scan's None means no same-event pair, which the record's two
-        # chains cannot supply.
-        sixty = record['sixty']
     if changed & _SLIM_LIGHT_INPUTS:
         light = _edited_light_component(
             patient_info, changed, scan_components.get('pair'),
@@ -5042,9 +5025,12 @@ def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
     """The scan's per-criterion SLiM answer for one snapshot.
 
     Sixty reads the routed marrow rows (including a percentage an approved
-    mapping carried as text); Light reads the newest same-event kappa/lambda
-    pair. Each criterion is three-valued: no usable result is unknown, not
-    "not met", so an edit's partial evidence agrees with the scan (#2876).
+    mapping carried as text); when those find nothing, it reads the same live
+    curated mapping the refresh can fill the marrow column from, so a deleted
+    row cannot become a positive and a live mapped result is not lost. Light
+    reads the newest same-event kappa/lambda pair. Each criterion is
+    three-valued: no usable result is unknown, not "not met", so an edit's
+    partial evidence agrees with the scan (#2876).
 
     The refresh and a SLiM-input edit share this function, so the value a save
     returns cannot drift from the one the next refresh derives.
@@ -5093,6 +5079,17 @@ def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
         value for value, _unit in slim_vals.get('clonal_plasma_cells', [])
         if _decimal_or_none(value) is not None
     ]
+    if not plasma_pcts:
+        # The refresh can fill the marrow column from an approved Observation
+        # mapping (or a Measurement the lab routing does not name). Read that
+        # live evidence through the same curated reader the refresh writes from,
+        # so the scan agrees with the record and a deleted row cannot become a
+        # positive through a stale column (#2885).
+        from omop_core.services.omop_projection import curated_values_from_snapshot
+        plasma = _decimal_or_none(
+            curated_values_from_snapshot(snapshot).get('clonal_plasma_cells'))
+        if plasma is not None:
+            plasma_pcts = [float(plasma)]
     flc_pair = _select_flc_pair_with_ratio(snapshot.measurements, code_fields)
 
     # Ratio alone is not enough. A patient with both chains low reaches a ratio
@@ -5123,20 +5120,7 @@ def slim_components_for_edit(person: Person, *, trigger_fields) -> dict | None:
     """
     if not MEETS_SLIM_INPUT_FIELDS.intersection(trigger_fields):
         return None
-    snapshot = _build_snapshot(person)
-    components = _slim_components_from_snapshot(snapshot)
-    if components['sixty'] is None:
-        # The refresh reads an approved Observation mapping (or a Measurement
-        # the routing did not scan) into the record's marrow column. Read the
-        # same live evidence rather than trusting that column: a deleted row
-        # must not become a positive through a stale value, while a live mapped
-        # result must not be lost on a chain edit (#2885).
-        from omop_core.services.omop_projection import curated_values_from_snapshot
-        plasma = _decimal_or_none(
-            curated_values_from_snapshot(snapshot).get('clonal_plasma_cells'))
-        if plasma is not None:
-            components = {**components, 'sixty': plasma >= Decimal('60')}
-    return components
+    return _slim_components_from_snapshot(_build_snapshot(person))
 
 
 def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:

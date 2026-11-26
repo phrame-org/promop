@@ -1732,7 +1732,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     changed_fields=clinical_fields,
                     pair_derived=derived_from_pair,
                     slim_components=slim_components,
-                    record_sixty_fallback=False,
                 )
                 patient_info.refresh_from_db()
             elif profile_projected:

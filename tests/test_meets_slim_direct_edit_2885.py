@@ -331,10 +331,10 @@ def test_two_pending_chains_from_separate_saves_are_one_pair():
     assert _saved(_patch(record, {'lambda_flc': '2'}), False)['meets_slim'] is True
 
 
-def test_a_no_pending_observation_only_marrow_stays_unknown_on_refresh():
-    """The refresh keeps an Observation-only marrow unknown when no SLiM input
-    is pending, because the scan reads Measurement rows and the fallback only
-    runs for a pending criterion."""
+def test_an_observation_only_marrow_is_read_by_the_scan():
+    """The scan reads a live approved Observation mapping when no Measurement
+    row carries the marrow, so the record's 65 % and the verdict agree even
+    with nothing pending."""
     person = PersonFactory()
     PatientRecordFactory(person=person)
     concept = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
@@ -351,13 +351,13 @@ def test_a_no_pending_observation_only_marrow_stays_unknown_on_refresh():
     refreshed = refresh_patient_record(person)
 
     assert refreshed.clonal_plasma_cells == 65
-    assert refreshed.meets_slim is None
+    assert refreshed.meets_slim is True
 
 
 def test_an_observation_only_marrow_is_read_live_on_a_chain_edit():
-    """A chain edit must keep a live Observation-backed 65 % marrow, as the
-    next refresh does. Reading the live mapping, not the stored column, also
-    keeps a deleted row from becoming a positive."""
+    """A chain edit keeps a live Observation-backed 65 % marrow, as the next
+    refresh does. Reading the live mapping, not the stored column, also keeps a
+    deleted row from becoming a positive."""
     person = PersonFactory()
     record = PatientRecordFactory(person=person)
     concept = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
@@ -370,11 +370,60 @@ def test_an_observation_only_marrow_is_read_live_on_a_chain_edit():
         field_name='clonal_plasma_cells', concept=concept,
         omop_table='observation', source_value='obs-marrow', status='approved',
     )
-    assert refresh_patient_record(person).meets_slim is None
+    assert refresh_patient_record(person).meets_slim is True
 
     response = _patch(record, {'kappa_flc': '300'})
 
     assert _saved(response, False)['meets_slim'] is True
+    assert refresh_patient_record(person).meets_slim is True
+
+
+def test_a_projected_edit_agrees_with_the_next_refresh_on_an_observation_marrow():
+    """When the save's projection clears its pending marker, the refresh no
+    longer has a pending criterion to merge. The scan and the save must both
+    still read the live Observation marrow and agree."""
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person)
+    marrow = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
+    ObservationFactory(
+        person=person, observation_concept=marrow,
+        observation_source_value='obs-marrow', observation_date='2024-06-01',
+        value_as_number=65.0, unit_source_value='%',
+    )
+    FieldConceptMapping.objects.create(
+        field_name='clonal_plasma_cells', concept=marrow,
+        omop_table='observation', source_value='obs-marrow', status='approved',
+    )
+    _mapping('lambda_flc', '33944-0', 'Lambda free light chains',
+             source='Lab 33944-0', unit='mg/L')
+    assert refresh_patient_record(person).meets_slim is True
+
+    response = _patch(record, {'lambda_flc': '2'})
+
+    assert _saved(response, False)['meets_slim'] is True
+    record.refresh_from_db()
+    assert 'lambda_flc' not in (record.user_edited_fields or [])
+    assert refresh_patient_record(person).meets_slim is True
+
+
+def test_a_marrow_edit_projected_into_observation_agrees_with_refresh():
+    """A marrow save that projects into an approved Observation mapping is
+    evidence the scan reads back in the same save and on the next refresh."""
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person)
+    concept = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
+    FieldConceptMapping.objects.create(
+        field_name='clonal_plasma_cells', concept=concept,
+        omop_table='observation', source_value='obs-marrow', status='approved',
+        unit='%',
+    )
+    assert refresh_patient_record(person).meets_slim is None
+
+    response = _patch(record, {'clonal_plasma_cells': '70'})
+
+    assert _saved(response, False)['meets_slim'] is True
+    record.refresh_from_db()
+    assert 'clonal_plasma_cells' not in (record.user_edited_fields or [])
     assert refresh_patient_record(person).meets_slim is True
 
 

@@ -180,10 +180,14 @@ def test_slim_verdict_keeps_the_involved_chain_burden_guard():
     assert derive_meets_slim(record) is None
 
 
-def test_slim_merge_keeps_the_records_marrow_when_the_scan_read_no_row():
-    """The light criterion never falls back to the record (two chains may come
-    from different draws), but Sixty does: a marrow percentage is a single
-    measurement, and an approved mapping can carry it as text (#2876)."""
+def test_slim_merge_does_not_fall_back_to_a_record_marrow_the_scan_could_not_read():
+    """The scan is the authority for an untouched criterion (#2885).
+
+    It reads Measurement rows and, when none carries the marrow, the same live
+    approved mapping the refresh fills the record from. A record column with no
+    live backing is not a fallback -- it may be a value whose row was deleted.
+    A pending marrow is an override, and then the record answers its own
+    criterion."""
     from omop_core.models import PatientRecord
     from omop_core.services.patient_record_service import derive_meets_slim
 
@@ -191,6 +195,10 @@ def test_slim_merge_keeps_the_records_marrow_when_the_scan_read_no_row():
     assert derive_meets_slim(
         record, scan_components={'sixty': None, 'light': None},
         changed_fields={'kappa_flc'},
+    ) is None
+    assert derive_meets_slim(
+        record, scan_components={'sixty': None, 'light': None},
+        changed_fields={'clonal_plasma_cells'},
     ) is True
 
 
