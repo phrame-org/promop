@@ -12,6 +12,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -102,6 +104,31 @@ def test_a_marrow_save_does_not_pair_mixed_draw_chains(form):
     assert record.meets_slim is None
     assert 'clonal_plasma_cells' in (record.user_edited_fields or [])
     assert refresh_patient_record(record.person).meets_slim is None
+
+
+def test_a_slim_save_reads_each_snapshot_table_once():
+    """The narrow read is the refresh's six snapshot tables, one query each,
+    plus the routing lookup; it is not the full extractor path."""
+    record = PatientRecordFactory()
+    _mixed_draw_chains(record.person)
+    refresh_patient_record(record.person)
+    tables = (
+        'measurement', 'observation', 'condition_occurrence', 'drug_exposure',
+        'procedure_occurrence', 'death',
+    )
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = _patch(record, {'clonal_plasma_cells': '10'})
+
+    assert response.status_code == 200, response.data
+    snapshot_queries = {
+        table: sum(
+            f'FROM "{table}"' in query['sql']
+            for query in ctx.captured_queries
+        )
+        for table in tables
+    }
+    assert snapshot_queries == {table: 1 for table in tables}
 
 
 def test_a_shared_form_autosave_does_not_make_echoed_chains_pending():
