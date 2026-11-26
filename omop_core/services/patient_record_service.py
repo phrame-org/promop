@@ -207,7 +207,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 36
+DERIVATION_VERSION = 37
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -994,6 +994,9 @@ class OmopSnapshot:
     cancer_detail_rows: list = dataclasses.field(default_factory=list, compare=False)
     # Per-refresh memo of the LOINC → lab field routing (``_lab_routing``).
     lab_routing_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+    # Per-refresh memo of the SLiM scan's per-criterion answer, shared by the
+    # section extractor and the refresh's explicit recompute argument (#2885).
+    slim_components_cache: dict = dataclasses.field(default_factory=dict, compare=False)
 
 
 def _first_by_code(snapshot: OmopSnapshot, code: str, table: str = 'measurement'):
@@ -1414,6 +1417,12 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 setattr(patient_info, field, value)
                 derived_fields.add(field)
 
+        # The scan's per-criterion evidence is handed to the final recompute
+        # explicitly, never left as a transient attribute on the instance a
+        # caller happens to hold (#2885). `_get_mm_specific_data` already asked
+        # for it, and the snapshot memo makes this the same answer.
+        slim_components = _slim_components_from_snapshot(snapshot)
+
         patient_info.custom_fields = _get_custom_patient_field_data(snapshot)
         from omop_core.services.omop_projection import curated_values_from_snapshot
         confirmed_inputs = set()
@@ -1590,6 +1599,7 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             # inputs, after pending edits and source pairs are settled, with
             # the rule an edit uses (#2480).
             derive_crab=patient_info.meets_crab is None,
+            slim_components=slim_components,
         )
         if retired_values:
             write_record_revisions(record, retired_values, changed_by='system')
@@ -1597,13 +1607,22 @@ def refresh_patient_record(person: Person) -> PatientRecord:
 
 
 def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fields=(),
-                                    pair_derived=(), derive_crab=False) -> PatientRecord:
+                                    pair_derived=(), derive_crab=False,
+                                    slim_components=None,
+                                    record_sixty_fallback=True) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
     OMOP refresh, not the last edit of PatientRecord's own values.
     ``derive_crab`` re-derives ``meets_crab`` from the record's inputs even
     when none of them changed; a full refresh with no stated CRAB fact sets it.
+
+    ``slim_components`` is the scan's per-criterion SLiM evidence, supplied by a
+    caller that took the narrow read (the refresh, or a direct save that named a
+    SLiM input). A generic caller passes None and the verdict stays an in-memory
+    derivation, so naming a SLiM field does not itself acquire a history read.
+    ``record_sixty_fallback`` is for that scan-backed path; see
+    :func:`derive_meets_slim`.
     """
     from omop_core.services.pre_existing_conditions import (
         contradicts_no_pre_existing_conditions,
@@ -1884,14 +1903,18 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         patient_info.meets_crab = derive_meets_crab(patient_info)
     slim_inputs = MEETS_SLIM_INPUT_FIELDS.intersection(changed_fields)
     if slim_inputs:
-        # Only the criterion this edit touches is re-read from the record; a
-        # refresh keeps the scan's answer for the other one, so a pending
-        # marrow value does not recombine mixed-draw chains into a verdict, and
-        # a pending chain does not lose an older qualifying marrow (#2876).
+        # `changed_fields` is the trigger: it decides whether the caller took
+        # the narrow read. The overlay is what is still pending after
+        # projection -- a confirmed projection is evidence the scan already
+        # holds, not an override.
+        slim_overrides = (
+            set(patient_info.user_edited_fields or ()) & MEETS_SLIM_INPUT_FIELDS
+        )
         patient_info.meets_slim = derive_meets_slim(
             patient_info,
-            scan_components=getattr(patient_info, '_meets_slim_components', None),
-            changed_fields=slim_inputs,
+            scan_components=slim_components,
+            changed_fields=slim_overrides,
+            record_sixty_fallback=record_sixty_fallback,
         )
 
     # `disease_slug` is what the descriptor names as computed from `disease`, so a
@@ -4915,7 +4938,7 @@ def _combine_slim(sixty, light):
 
 
 def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
-                      changed_fields=None):
+                      changed_fields=None, record_sixty_fallback=True):
     """Three-valued SLiM from the record's canonical inputs.
 
     Uses the same Sixty and Light-chain rule as :func:`_get_mm_specific_data`,
@@ -4929,8 +4952,14 @@ def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
     criterion named by ``changed_fields`` is re-read from the record and the
     other keeps the scan's answer, so a pending edit of one input cannot
     recombine the other criterion's evidence from the record (`#2876`). Without
-    it — a direct edit, which does not read OMOP history — both criteria come
+    it — in-memory callers, which do not read OMOP history — both criteria come
     from the record.
+
+    ``record_sixty_fallback`` lets a caller whose record was just derived (the
+    full refresh) use its Sixty when the scan read no marrow row; that is how an
+    approved Observation mapping still assesses the criterion. A direct edit
+    passes False: its record may still hold a value whose OMOP row was deleted,
+    and the fallback would turn that into a positive.
     """
     record = _slim_record_components(patient_info)
     if scan_components is None:
@@ -4942,7 +4971,7 @@ def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
         record['sixty'] if changed & _SLIM_SIXTY_INPUTS
         else scan_components.get('sixty')
     )
-    if sixty is None:
+    if sixty is None and record_sixty_fallback:
         # The scan reads Measurement rows, including a percentage an approved
         # mapping carried as text. A reader it lacks (an Observation-based
         # mapping) still lands on the record, and one measurement has no pairing
@@ -4999,6 +5028,94 @@ def _protein_marker_label(concept_name):
         return None
     labels = {label for pattern, label in _PROTEIN_MARKER_RES if pattern.search(upper)}
     return labels.pop() if len(labels) == 1 else None
+
+
+def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
+    """The scan's per-criterion SLiM answer for one snapshot.
+
+    Sixty reads the routed marrow rows (including a percentage an approved
+    mapping carried as text); Light reads the newest same-event kappa/lambda
+    pair. Each criterion is three-valued: no usable result is unknown, not
+    "not met", so an edit's partial evidence agrees with the scan (#2876).
+
+    The refresh and a SLiM-input edit share this function, so the value a save
+    returns cannot drift from the one the next refresh derives.
+    """
+    # SLiM = Sixty (plasma cells ≥60%), Light chain ratio ≥100, or MRI lesions
+    # (MRI lesions are not tracked in OMOP, so we check plasma cells and FLC).
+    # EHR rows carry the display name in source_value and the LOINC on the
+    # concept, so a source_value-only filter saw demo data and nothing else.
+    cached = snapshot.slim_components_cache.get('components')
+    if cached is not None:
+        return cached
+    slim_vals = {}
+    code_fields = _lab_routing(snapshot)
+    slim_match_values = _slim_match_values(code_fields)
+    _slim_candidates = _rows_by_codes(snapshot, slim_match_values) + _rows_by_sources(snapshot, slim_match_values)
+    # Deduplicate (a row could appear in both indexes) via seen set
+    _slim_seen = set()
+    slim_measurements = []
+    for m in _slim_candidates:
+        if m.measurement_id in _slim_seen:
+            continue
+        # A row that matched on source_value resolved its concept to some other
+        # code; _lab_field_for_measurement falls back to the display name map.
+        field = _lab_field_for_measurement(m, code_fields)
+        if field not in _SLIM_FIELDS:
+            continue
+        value = m.value_as_number
+        if value is None and field == 'clonal_plasma_cells':
+            # An approved mapping can carry the percentage as text; the scan
+            # reads the evidence the record's own Sixty assessment reads, so a
+            # qualifying marrow result is not invisible to it (#2876).
+            value = _decimal_or_none(m.value_as_string)
+        if value is None:
+            continue
+        _slim_seen.add(m.measurement_id)
+        slim_measurements.append((m, field, float(value)))
+    slim_measurements.sort(
+        key=lambda item: (item[0].measurement_date or date.min, item[0].measurement_id))
+    for m, field, value in slim_measurements:
+        slim_vals.setdefault(field, []).append((value, m.unit_source_value))
+
+    # Only a usable percentage can assess the criterion: a negative or
+    # non-finite row is no evidence, the same rule `_slim_record_components`
+    # applies to the record's value.
+    plasma_pcts = [
+        value for value, _unit in slim_vals.get('clonal_plasma_cells', [])
+        if _decimal_or_none(value) is not None
+    ]
+    flc_pair = _select_flc_pair_with_ratio(snapshot.measurements, code_fields)
+
+    # Ratio alone is not enough. A patient with both chains low reaches a ratio
+    # of 100 without the absolute burden, and this decides a myeloma defining
+    # event.
+    components = {
+        'sixty': None if not plasma_pcts else any(v >= 60.0 for v in plasma_pcts),
+        'light': None if flc_pair is None else _meets_flc_criterion(*flc_pair),
+        'pair': flc_pair,
+    }
+    snapshot.slim_components_cache['components'] = components
+    return components
+
+
+def slim_components_for_edit(person: Person, *, trigger_fields) -> dict | None:
+    """The scan's SLiM evidence for a direct save, or None when it needs none.
+
+    A direct save still writes PatientRecord first and does not run the full
+    derivation. The one exception is a save that names a SLiM input: without
+    the scan's per-criterion evidence it would state a verdict the next refresh
+    corrects (#2885). The read is the refresh's own snapshot and scan, so it
+    cannot drift, and it is skipped entirely -- no OMOP query -- when the save
+    touches no SLiM input.
+
+    Call it under the caller's PatientRecord lock and after projection, so a
+    successfully written fact is part of the evidence and a failed one remains
+    the record's pending answer.
+    """
+    if not MEETS_SLIM_INPUT_FIELDS.intersection(trigger_fields):
+        return None
+    return _slim_components_from_snapshot(_build_snapshot(person))
 
 
 def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -5061,65 +5178,9 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         )
 
     # ── meets_slim: derived from plasma cells and FLC ratio in OMOP ─────────
-    # SLiM = Sixty (plasma cells ≥60%), Light chain ratio ≥100, or MRI lesions
-    # (MRI lesions are not tracked in OMOP, so we check plasma cells and FLC)
-    # EHR rows carry the display name in source_value and the LOINC on the
-    # concept, so a source_value-only filter saw demo data and nothing else.
-    slim_vals = {}
-    code_fields = _lab_routing(snapshot)
-    slim_match_values = _slim_match_values(code_fields)
-    _slim_candidates = _rows_by_codes(snapshot, slim_match_values) + _rows_by_sources(snapshot, slim_match_values)
-    # Deduplicate (a row could appear in both indexes) via seen set
-    _slim_seen = set()
-    slim_measurements = []
-    for m in _slim_candidates:
-        if m.measurement_id in _slim_seen:
-            continue
-        # A row that matched on source_value resolved its concept to some other
-        # code; _lab_field_for_measurement falls back to the display name map.
-        field = _lab_field_for_measurement(m, code_fields)
-        if field not in _SLIM_FIELDS:
-            continue
-        value = m.value_as_number
-        if value is None and field == 'clonal_plasma_cells':
-            # An approved mapping can carry the percentage as text; the scan
-            # reads the evidence the record's own Sixty assessment reads, so a
-            # qualifying marrow result is not invisible to it (#2876).
-            value = _decimal_or_none(m.value_as_string)
-        if value is None:
-            continue
-        _slim_seen.add(m.measurement_id)
-        slim_measurements.append((m, field, float(value)))
-    slim_measurements.sort(
-        key=lambda item: (item[0].measurement_date or date.min, item[0].measurement_id))
-    for m, field, value in slim_measurements:
-        slim_vals.setdefault(field, []).append((value, m.unit_source_value))
-
-    # Only a usable percentage can assess the criterion: a negative or
-    # non-finite row is no evidence, the same rule `_slim_record_components`
-    # applies to the record's value.
-    plasma_pcts = [
-        value for value, _unit in slim_vals.get('clonal_plasma_cells', [])
-        if _decimal_or_none(value) is not None
-    ]
-    flc_pair = _select_flc_pair_with_ratio(snapshot.measurements, code_fields)
-
-    # Each criterion is three-valued: no plasma-cell result (or no same-event
-    # pair) is unknown, not "not met", so a partially assessed record agrees
-    # with an edit's `derive_meets_slim` instead of asserting False (#2876).
-    sixty = None if not plasma_pcts else any(v >= 60.0 for v in plasma_pcts)
-    # Ratio alone is not enough. A patient with both chains low reaches a ratio
-    # of 100 without the absolute burden, and this decides a myeloma defining
-    # event.
-    light = None if flc_pair is None else _meets_flc_criterion(*flc_pair)
-    # Transient, like `_flc_pair`: the refresh merges a pending edit's own
-    # criterion with the scan's assessment of the other one, and re-reads the
-    # light criterion from its same-event pair when the edit supplies one chain.
-    # Never an API field.
-    data['_meets_slim_components'] = {
-        'sixty': sixty, 'light': light, 'pair': flc_pair,
-    }
-    data['meets_slim'] = _combine_slim(sixty, light)
+    slim_components = _slim_components_from_snapshot(snapshot)
+    data['meets_slim'] = _combine_slim(
+        slim_components['sixty'], slim_components['light'])
 
     # meets_crab is not computed here unless an explicit 89599-5 fact states
     # it: without one, refresh_patient_record derives it from the record's

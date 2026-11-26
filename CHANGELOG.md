@@ -295,6 +295,26 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **A direct SLiM-input save reads the scan's evidence (#2885)** — a PATCH of
+  `clonal_plasma_cells`, `kappa_flc`, `lambda_flc` or `kappa_lambda_ratio` wrote
+  PatientRecord and derived both SLiM criteria from the record's own columns, so
+  it could pair two chains from different draws into a light-chain positive, or
+  lose an older qualifying marrow that the record's newest-result column no
+  longer held. The save now re-reads the refresh's own per-criterion evidence
+  once, after projection and under the record lock: the same snapshot and slim
+  scan the full derivation uses (`_slim_components_from_snapshot`), not a
+  hand-written query. Only what is still pending after projection overrides a
+  criterion; a confirmed projection is evidence the scan already holds. An edit
+  that names no SLiM input takes no OMOP read at all, and an in-memory
+  `recompute_patient_record_fields` caller still derives from the record. The
+  record Sixty fallback stays refresh-only, so a deleted row cannot become a
+  positive, and Observation-backed chains are never paired by an edit. Both
+  contracts (native PATCH and `X-Patient-Form: 1`) share the wrapper. The narrow
+  read measured 6 snapshot queries + 1 routing query and one in-memory scan;
+  `DERIVATION_VERSION` 37, because a PATCH never advanced the version and a v36
+  direct save can hold the wrong verdict. Compare `meets_slim` with
+  `preview_rederivation --field meets_slim` and re-derive with
+  `backfill_patient_records`.
 - **A SLiM criterion with no evidence reads unknown, on the scan and on refresh
   (#2876)** — the OMOP scan started from `False`, so a plasma-cell result below
   60 % with no same-event free-light-chain pair read "not met", while an edit of

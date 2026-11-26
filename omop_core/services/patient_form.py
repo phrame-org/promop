@@ -16,6 +16,7 @@ from omop_core.services.field_write_service import apply_field_writes, FieldWrit
 from omop_core.services.patient_record_service import (
     refresh_patient_record,
     recompute_patient_record_fields,
+    slim_components_for_edit,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from omop_core.services.write_refusal import WriteRefused
@@ -759,6 +760,10 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     facts, direct, person_changes, profile_applied = {}, {}, set(), set()
     line_changes = {}
     profile_changes = {}
+    # The fields this save actually changed, as the native PATCH computes them.
+    # A full-form autosave echoes every value; an echo is written but is not an
+    # edit, and must not acquire a history read or re-open a settled verdict.
+    recompute_fields = set()
     therapy_overrides_applied = set()
     previous_override_values = {}
     override_values = {}
@@ -1643,6 +1648,11 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             side_effect_projections.pop(canonical, None)
         for name, value in direct.items():
             setattr(record, name, value)
+        recompute_fields = {
+            name for name in direct
+            if direct[name] != previous_direct.get(name)
+            or name in fact_dates
+        }
         unit_fields = set()
         for field, unit in (('height', 'cm'), ('weight', 'kg')):
             if field in direct:
@@ -1754,10 +1764,21 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # effect against the record's own history. Recompute the dependent
         # defining events from the record's own canonical inputs instead, so
         # the saved verdict is the one the form will read back.
+        trigger_fields = (
+            recompute_fields | profile_applied | therapy_overrides_applied
+        )
+        # A save that names a changed SLiM input reads the scan narrowly, under
+        # the lock taken above and after projection. The trigger is what was
+        # written and changed; the recompute overlays only what is still
+        # pending (#2885).
+        slim_components = slim_components_for_edit(
+            person, trigger_fields=trigger_fields)
         record = recompute_patient_record_fields(
             PatientRecord.objects.select_for_update().get(pk=record.pk),
-            changed_fields=set(direct) | profile_applied | therapy_overrides_applied,
+            changed_fields=trigger_fields,
             pair_derived=pair_derived,
+            slim_components=slim_components,
+            record_sixty_fallback=False,
         )
         if therapy_overrides_applied:
             # Active formulas run after the save; reapply the explicit answers
