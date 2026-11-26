@@ -317,9 +317,11 @@ All notable changes to PRomop are documented here.
   lookup when the scan finds no marrow; ~5.9 s on a
   157 k-measurement patient; ~1.9 s at 39 k), against 32 queries for the full
   refresh. `DERIVATION_VERSION` 37, because a PATCH never advanced the version and a v36
-  direct save can hold the wrong verdict. Compare `meets_slim` with
-  `preview_rederivation --field meets_slim` and re-derive with
-  `backfill_patient_records`.
+  direct save can hold the wrong verdict. The bump makes every record below 37
+  stale, and the backfill has no SLiM cohort filter: a normal authorized run
+  re-derives the whole instance (optionally `--organization`). Compare
+  `meets_slim` with `preview_rederivation --field meets_slim` first to see which
+  records change, then plan the full run at the usual cost.
 - **A SLiM criterion with no evidence reads unknown, on the scan and on refresh
   (#2876)** — the OMOP scan started from `False`, so a plasma-cell result below
   60 % with no same-event free-light-chain pair read "not met", while an edit of
