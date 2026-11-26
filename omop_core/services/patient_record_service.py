@@ -1609,7 +1609,8 @@ def refresh_patient_record(person: Person) -> PatientRecord:
 def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fields=(),
                                     pair_derived=(), derive_crab=False,
                                     slim_components=None,
-                                    record_sixty_fallback=True) -> PatientRecord:
+                                    record_sixty_fallback=True,
+                                    slim_trigger_fields=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
@@ -1623,6 +1624,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     derivation, so naming a SLiM field does not itself acquire a history read.
     ``record_sixty_fallback`` is for that scan-backed path; see
     :func:`derive_meets_slim`.
+
+    ``slim_trigger_fields`` narrows what counts as a SLiM write when the
+    caller's ``changed_fields`` describes a broader write event. A shared-form
+    autosave echoes every value; an unchanged SLiM echo is a written value, not
+    an edit, and must not re-open the verdict.
     """
     from omop_core.services.pre_existing_conditions import (
         contradicts_no_pre_existing_conditions,
@@ -1901,7 +1907,9 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         # A source-pair edit changes the canonical g/dL read-model without
         # being an explicit canonical write, so the verdict must follow it too.
         patient_info.meets_crab = derive_meets_crab(patient_info)
-    slim_inputs = MEETS_SLIM_INPUT_FIELDS.intersection(changed_fields)
+    slim_inputs = MEETS_SLIM_INPUT_FIELDS.intersection(
+        changed_fields if slim_trigger_fields is None else slim_trigger_fields
+    )
     if slim_inputs:
         # `changed_fields` is the trigger: it decides whether the caller took
         # the narrow read. The overlay is what is still pending after
@@ -5115,7 +5123,20 @@ def slim_components_for_edit(person: Person, *, trigger_fields) -> dict | None:
     """
     if not MEETS_SLIM_INPUT_FIELDS.intersection(trigger_fields):
         return None
-    return _slim_components_from_snapshot(_build_snapshot(person))
+    snapshot = _build_snapshot(person)
+    components = _slim_components_from_snapshot(snapshot)
+    if components['sixty'] is None:
+        # The refresh reads an approved Observation mapping (or a Measurement
+        # the routing did not scan) into the record's marrow column. Read the
+        # same live evidence rather than trusting that column: a deleted row
+        # must not become a positive through a stale value, while a live mapped
+        # result must not be lost on a chain edit (#2885).
+        from omop_core.services.omop_projection import curated_values_from_snapshot
+        plasma = _decimal_or_none(
+            curated_values_from_snapshot(snapshot).get('clonal_plasma_cells'))
+        if plasma is not None:
+            components = {**components, 'sixty': plasma >= Decimal('60')}
+    return components
 
 
 def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:

@@ -104,6 +104,30 @@ def test_a_marrow_save_does_not_pair_mixed_draw_chains(form):
     assert refresh_patient_record(record.person).meets_slim is None
 
 
+def test_a_shared_form_autosave_does_not_make_echoed_chains_pending():
+    """The shared form echoes the whole record. Two imported chains included in
+    that echo are not a reader-authored pair, and must not become one when the
+    save changes the marrow."""
+    record = PatientRecordFactory()
+    person = record.person
+    _mixed_draw_chains(person)
+    refreshed = refresh_patient_record(person)
+    assert float(refreshed.kappa_flc) == 300.0
+    assert float(refreshed.lambda_flc) == 1.0
+
+    response = _patch(record, {
+        'clonal_plasma_cells': '10',
+        'kappa_flc': '300',
+        'lambda_flc': '1',
+    }, form=True)
+
+    assert _saved(response, True)['meets_slim'] is None
+    record.refresh_from_db()
+    assert record.meets_slim is None
+    assert set(record.user_edited_fields or []) == {'clonal_plasma_cells'}
+    assert refresh_patient_record(person).meets_slim is None
+
+
 @pytest.mark.parametrize('form', [False, True], ids=['native', 'shared-form'])
 def test_a_chain_save_keeps_an_older_qualifying_marrow(form):
     """A PATCH of one chain keeps the scan's Sixty from an older 65 % marrow,
@@ -280,12 +304,12 @@ def test_two_pending_chains_from_separate_saves_are_one_pair():
     assert _saved(_patch(record, {'lambda_flc': '2'}), False)['meets_slim'] is True
 
 
-def test_a_no_pending_observation_only_marrow_stays_unknown_on_both_paths():
+def test_a_no_pending_observation_only_marrow_stays_unknown_on_refresh():
     """The refresh keeps an Observation-only marrow unknown when no SLiM input
-    is pending, because the scan reads Measurement rows; the edit path must not
-    invent a value from the record's column."""
+    is pending, because the scan reads Measurement rows and the fallback only
+    runs for a pending criterion."""
     person = PersonFactory()
-    record = PatientRecordFactory(person=person)
+    PatientRecordFactory(person=person)
     concept = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
     ObservationFactory(
         person=person, observation_concept=concept,
@@ -301,8 +325,30 @@ def test_a_no_pending_observation_only_marrow_stays_unknown_on_both_paths():
 
     assert refreshed.clonal_plasma_cells == 65
     assert refreshed.meets_slim is None
+
+
+def test_an_observation_only_marrow_is_read_live_on_a_chain_edit():
+    """A chain edit must keep a live Observation-backed 65 % marrow, as the
+    next refresh does. Reading the live mapping, not the stored column, also
+    keeps a deleted row from becoming a positive."""
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person)
+    concept = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
+    ObservationFactory(
+        person=person, observation_concept=concept,
+        observation_source_value='obs-marrow', observation_date='2024-06-01',
+        value_as_number=65.0, unit_source_value='%',
+    )
+    FieldConceptMapping.objects.create(
+        field_name='clonal_plasma_cells', concept=concept,
+        omop_table='observation', source_value='obs-marrow', status='approved',
+    )
+    assert refresh_patient_record(person).meets_slim is None
+
     response = _patch(record, {'kappa_flc': '300'})
-    assert _saved(response, False)['meets_slim'] is None
+
+    assert _saved(response, False)['meets_slim'] is True
+    assert refresh_patient_record(person).meets_slim is True
 
 
 def test_observation_chains_are_not_paired_by_an_edit():

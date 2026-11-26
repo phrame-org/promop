@@ -308,10 +308,15 @@ All notable changes to PRomop are documented here.
   that names no SLiM input takes no OMOP read at all, and an in-memory
   `recompute_patient_record_fields` caller still derives from the record. The
   record Sixty fallback stays refresh-only, so a deleted row cannot become a
-  positive, and Observation-backed chains are never paired by an edit. Both
-  contracts (native PATCH and `X-Patient-Form: 1`) share the wrapper. The narrow
-  read measured 6 snapshot queries + 1 routing query and one in-memory scan;
-  `DERIVATION_VERSION` 37, because a PATCH never advanced the version and a v36
+  positive; a live approved Observation mapping is read as live evidence instead
+  of trusting the stored column, and Observation-backed chains are never paired
+  by an edit. An autosave echo of an unchanged SLiM value is not an edit, so it
+  neither becomes pending nor projects a new fact. Both contracts (native PATCH
+  and `X-Patient-Form: 1`) share the wrapper. The narrow read measured 6 snapshot
+  queries + 1 routing query and one in-memory scan (7, plus one curated-mapping
+  lookup when the scan finds no marrow; ~5.9 s on a
+  157 k-measurement patient; ~1.9 s at 39 k), against 32 queries for the full
+  refresh. `DERIVATION_VERSION` 37, because a PATCH never advanced the version and a v36
   direct save can hold the wrong verdict. Compare `meets_slim` with
   `preview_rederivation --field meets_slim` and re-derive with
   `backfill_patient_records`.

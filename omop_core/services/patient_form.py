@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from omop_core.models import PatientRecord
 from omop_core.services.field_write_service import apply_field_writes, FieldWriteResult
 from omop_core.services.patient_record_service import (
+    MEETS_SLIM_INPUT_FIELDS,
     refresh_patient_record,
     recompute_patient_record_fields,
     slim_components_for_edit,
@@ -1633,6 +1634,14 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 profile_changes.setdefault('longitude', None)
     if direct:
         previous_direct = {name: getattr(record, name, None) for name in direct}
+        # A submitted SLiM value equal to the stored one is an autosave echo,
+        # not a reader edit. It must not become a pending pair or project a new
+        # same-day fact; the next refresh would then remove the marker and
+        # answer differently (#2885).
+        slim_echoes = {
+            name for name in MEETS_SLIM_INPUT_FIELDS
+            if name in direct and direct[name] == previous_direct.get(name)
+        }
         # Before the write: an unchanged pair is only an echo, and comparing
         # after `setattr` would make every write look like one (#2426).
         pair_date_values, echo_pairs = _pair_write_plan(
@@ -1646,6 +1655,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             canonical = SOURCE_PAIR_CANONICALS[source]
             echo_fields.add(canonical)
             side_effect_projections.pop(canonical, None)
+        for name in slim_echoes:
+            # An unchanged SLiM echo is not a fact anyone authored now.
+            side_effect_projections.pop(name, None)
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
@@ -1661,7 +1673,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 setattr(record, f'{field}_units', unit)
                 unit_fields.add(f'{field}_units')
         # An echo is written but not protected: it is not the reader's edit.
-        clinical_direct = set(direct) - set(profile_changes) - echo_fields
+        clinical_direct = (
+            set(direct) - set(profile_changes) - echo_fields - slim_echoes
+        )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
         # derived read-model, never a second pending edit: protecting it would
@@ -1678,7 +1692,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         write_record_revisions(record, previous_direct, changed_by=changed_by)
         # An echo was written (it just matched what was there); report it as
         # applied without making it pending, so a pure echo save is not a 400.
-        result.applied.extend(clinical_direct | (echo_fields & set(direct)))
+        result.applied.extend(
+            clinical_direct | (echo_fields & set(direct)) | slim_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))
@@ -1775,10 +1790,12 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             person, trigger_fields=trigger_fields)
         record = recompute_patient_record_fields(
             PatientRecord.objects.select_for_update().get(pk=record.pk),
-            changed_fields=trigger_fields,
+            changed_fields=(
+                set(direct) | profile_applied | therapy_overrides_applied),
             pair_derived=pair_derived,
             slim_components=slim_components,
             record_sixty_fallback=False,
+            slim_trigger_fields=recompute_fields,
         )
         if therapy_overrides_applied:
             # Active formulas run after the save; reapply the explicit answers
