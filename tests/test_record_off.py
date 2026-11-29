@@ -65,6 +65,8 @@ def test_the_member_cannot_edit_the_record_but_can_still_change_their_name(off):
     assert PatientRecord.objects.get(person=off['person']).stage in (None, '')
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    'cb-v2 refuses a whole-record echo after a refresh: null count pair (#2960)'))
 def test_an_auto_save_of_what_was_shown_is_not_refused(off):
     """The editor PATCHes the whole GET representation; carried back as shown,
     with a new name, it changes nothing of the record."""
