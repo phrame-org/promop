@@ -307,18 +307,19 @@ All notable changes to PRomop are documented here.
   criterion; a confirmed projection is evidence the scan already holds. An edit
   that names no SLiM input takes no OMOP read at all, and an in-memory
   `recompute_patient_record_fields` caller still derives from the record. The
-  scan itself now reads every live marrow result an approved Observation mapping
-  carries when no Measurement row carries one, on the refresh and the save
-  alike, so an older qualifying result counts and a deleted row stays unknown;
-  there is no fallback to the stored column. A pending value the next refresh
-  would confirm by value is not an override either. Observation-backed chains
-  are never paired by an edit. An autosave echo of an unchanged SLiM value is
-  not an edit, so it neither becomes pending nor projects a new fact. Both
-  contracts (native PATCH and `X-Patient-Form: 1`) share the wrapper. The narrow
-  read measured 6 snapshot queries + 1 routing lookup (2 when approved lab
-  mappings exist) and one in-memory scan (plus one marrow-mapping lookup when no
-  Measurement carries it; ~5.9 s on a 157 k-measurement patient; ~1.9 s at
-  39 k), against 32 queries for the full refresh. `DERIVATION_VERSION` 37, because a PATCH never advanced the version and a v36
+  scan itself now reads every live marrow result an approved mapping carries in
+  either OMOP table when the routed Measurements do not establish Sixty, on the
+  refresh and the save alike, so an older qualifying result counts and a deleted
+  row stays unknown; there is no fallback to the stored column. A pending value
+  the next refresh would confirm by value (at the column's precision) is not an
+  override either. Observation-backed chains are never paired by an edit. An
+  autosave echo of an unchanged SLiM value is not an edit, so it neither becomes
+  pending nor projects a new fact. Both contracts (native PATCH and
+  `X-Patient-Form: 1`) share the wrapper. The narrow read measured 6 snapshot
+  queries + 1 routing lookup (2 when approved lab mappings exist) and one
+  in-memory scan (plus one slim-mapping lookup when no Measurement establishes
+  Sixty or a chain value is missing; ~5.9 s on a 157 k-measurement patient;
+  ~1.9 s at 39 k), against 32 queries for the full refresh. `DERIVATION_VERSION` 37, because a PATCH never advanced the version and a v36
   direct save can hold the wrong verdict. The bump makes every record below 37
   stale, and the backfill has no SLiM cohort filter: a normal authorized run
   re-derives the whole instance (optionally `--organization`). Compare

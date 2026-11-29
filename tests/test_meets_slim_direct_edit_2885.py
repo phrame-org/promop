@@ -494,6 +494,100 @@ def test_an_older_observation_marrow_still_establishes_sixty():
     assert refreshed.meets_slim is True
 
 
+def test_a_mapped_marrow_adds_to_the_measurement_evidence():
+    """A 70 % result in an approved Observation mapping still establishes
+    Sixty beside a 15 % Measurement; the record keeps showing the newest
+    Measurement."""
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    _measure(person, '11118-7', 15.0, '2023-01-01', unit='%')
+    concept = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
+    ObservationFactory(
+        person=person, observation_concept=concept,
+        observation_source_value='obs-marrow', observation_date='2024-06-01',
+        value_as_number=70.0, unit_source_value='%',
+    )
+    FieldConceptMapping.objects.create(
+        field_name='clonal_plasma_cells', concept=concept,
+        omop_table='observation', source_value='obs-marrow', status='approved',
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert float(refreshed.clonal_plasma_cells) == 15.0
+    assert refreshed.meets_slim is True
+
+
+def test_an_approved_measurement_mapping_outside_loinc_routing_is_read():
+    """A curated code the lab routing does not name can still carry the marrow
+    through an approved Measurement mapping."""
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    concept = ConceptFactory(
+        concept_code='LOCAL-MARROW', concept_name='Local marrow',
+        vocabulary=VocabularyFactory(vocabulary_id='SNOMED'),
+    )
+    FieldConceptMapping.objects.create(
+        field_name='clonal_plasma_cells', concept=concept,
+        omop_table='measurement', source_value='Local marrow',
+        status='approved',
+    )
+    MeasurementFactory(
+        person=person, measurement_concept=concept,
+        measurement_source_value='Local marrow', measurement_date='2024-06-01',
+        value_as_number=65.0, unit_source_value='%',
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert float(refreshed.clonal_plasma_cells) == 65.0
+    assert refreshed.meets_slim is True
+
+
+def test_a_mapped_observation_chain_is_confirmed_before_the_overlay():
+    """A pending chain the refresh would confirm from a mapped Observation is
+    not an override; only the genuinely unbacked chain remains."""
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person)
+    concept = _loinc_concept('36916-5', 'Kappa free light chains')
+    ObservationFactory(
+        person=person, observation_concept=concept,
+        observation_source_value='obs-kappa', observation_date='2024-06-01',
+        value_as_number=300.0, unit_source_value='mg/L',
+    )
+    FieldConceptMapping.objects.create(
+        field_name='kappa_flc', concept=concept, omop_table='observation',
+        source_value='obs-kappa', status='approved',
+    )
+    record.kappa_flc = Decimal('300')
+    record.lambda_flc = Decimal('1')
+    record.user_edited_fields = ['kappa_flc', 'lambda_flc']
+    record.save()
+
+    response = _patch(record, {'clonal_plasma_cells': '10'})
+
+    assert _saved(response, False)['meets_slim'] is None
+    assert refresh_patient_record(person).meets_slim is None
+
+
+def test_a_pending_value_confirms_at_the_column_precision():
+    """A pending 15.00 confirms against a derived 15.004 at the column's two
+    decimals, exactly as the refresh's own comparison does."""
+    record = PatientRecordFactory()
+    person = record.person
+    _measure(person, '11118-7', 65.0, '2023-01-01', unit='%')
+    _measure(person, '11118-7', 15.004, '2024-06-01', unit='%')
+    assert refresh_patient_record(person).meets_slim is True
+    record.clonal_plasma_cells = Decimal('10')
+    record.user_edited_fields = ['clonal_plasma_cells']
+    record.save()
+
+    response = _patch(record, {'clonal_plasma_cells': '15'})
+
+    assert _saved(response, False)['meets_slim'] is True
+    assert refresh_patient_record(person).meets_slim is True
+
+
 def test_observation_chains_are_not_paired_by_an_edit():
     """Only Measurement rows form the scan's same-event pair. A record filled
     from approved Observation mappings keeps both chains, but an edit must not

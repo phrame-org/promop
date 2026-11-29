@@ -4951,15 +4951,14 @@ def _confirmed_slim_fields(patient_info: PatientRecord, changed, scan_components
     """
     newest = scan_components.get('newest') or {}
     values = {
-        'clonal_plasma_cells': _decimal_or_none(patient_info.clonal_plasma_cells),
-        'kappa_flc': _decimal_or_none(patient_info.kappa_flc),
-        'lambda_flc': _decimal_or_none(patient_info.lambda_flc),
-        'kappa_lambda_ratio': _decimal_or_none(patient_info.kappa_lambda_ratio),
+        'clonal_plasma_cells': patient_info.clonal_plasma_cells,
+        'kappa_flc': patient_info.kappa_flc,
+        'lambda_flc': patient_info.lambda_flc,
+        'kappa_lambda_ratio': patient_info.kappa_lambda_ratio,
     }
     return {
         field for field in set(changed) & MEETS_SLIM_INPUT_FIELDS
-        if values[field] is not None and newest.get(field) is not None
-        and values[field] == newest[field]
+        if _derived_value_matches(field, newest.get(field), values[field])
     }
 
 
@@ -5045,46 +5044,70 @@ def _protein_marker_label(concept_name):
     return labels.pop() if len(labels) == 1 else None
 
 
-def _observation_marrow_percentages(snapshot: OmopSnapshot) -> list:
-    """Every live marrow percentage an approved Observation mapping carries.
+def _mapped_slim_values(snapshot: OmopSnapshot) -> dict:
+    """Live SLiM values an approved mapping carries, newest first.
 
-    Newest first, all history, so the criterion keeps the same
-    any-qualifying-result rule the Measurement scan uses. Snapshot observations
-    are already cleared-history filtered and ordered newest first.
+    Reads both OMOP tables the refresh's curated pass can fill a field from.
+    Marrow keeps every value (the criterion is any qualifying result); the
+    chain and ratio values are only used to decide whether a pending value is
+    already backed, never to form a same-event pair.
     """
     from omop_core.models import FieldConceptMapping
     mappings = FieldConceptMapping.objects.filter(
-        field_name='clonal_plasma_cells', status='approved',
-        omop_table__iexact='observation', concept_id__isnull=False,
+        field_name__in=MEETS_SLIM_INPUT_FIELDS, status='approved',
+        concept_id__isnull=False,
     ).exclude(value_kind='json').values_list(
-        'concept_id', 'source_value', 'concept__concept_code')
-    values = []
-    for concept_id, source_value, concept_code in mappings:
+        'field_name', 'concept_id', 'source_value', 'concept__concept_code')
+    rows = {}
+    for field, concept_id, source_value, concept_code in mappings:
         source = source_value or concept_code
-        for row in snapshot.observations:
-            if (row.observation_concept_id != concept_id
-                    or row.observation_source_value != source):
-                continue
-            value = (
-                row.value_as_number if row.value_as_number is not None
-                else row.value_as_string
-            )
-            value = _decimal_or_none(value)
-            if value is not None:
-                values.append(value)
-    return values
+        for table, table_rows in (
+            ('measurement', snapshot.measurements),
+            ('observation', snapshot.observations),
+        ):
+            concept_attr = f'{table}_concept_id'
+            source_attr = f'{table}_source_value'
+            date_attr = f'{table}_date'
+            id_attr = f'{table}_id'
+            for row in table_rows:
+                if (getattr(row, concept_attr) != concept_id
+                        or getattr(row, source_attr) != source):
+                    continue
+                value = (
+                    row.value_as_number if row.value_as_number is not None
+                    else row.value_as_string
+                )
+                value = _decimal_or_none(value)
+                if value is None:
+                    continue
+                if field in ('kappa_flc', 'lambda_flc'):
+                    value = flc_to_canonical(value, row.unit_source_value)
+                    if value is None:
+                        continue
+                rows.setdefault(field, []).append((
+                    getattr(row, date_attr) or date.min,
+                    getattr(row, id_attr), value,
+                ))
+    result = {}
+    for field, found in rows.items():
+        found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        result[field] = {
+            'all': [value for _date, _pk, value in found],
+            'newest': found[0][2],
+        }
+    return result
 
 
 def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
     """The scan's per-criterion SLiM answer for one snapshot.
 
     Sixty reads the routed marrow rows (including a percentage an approved
-    mapping carried as text); when those find nothing, it reads every live
-    marrow result an approved Observation mapping carries, so an older
-    qualifying result counts and a deleted row cannot become a positive. Light
-    reads the newest same-event kappa/lambda pair. Each criterion is
-    three-valued: no usable result is unknown, not "not met", so an edit's
-    partial evidence agrees with the scan (#2876).
+    mapping carried as text); when those do not establish the criterion, it
+    reads every live marrow result an approved mapping carries in either OMOP
+    table, so an older qualifying result counts and a deleted row cannot become
+    a positive. Light reads the newest same-event kappa/lambda pair. Each
+    criterion is three-valued: no usable result is unknown, not "not met", so an
+    edit's partial evidence agrees with the scan (#2876).
 
     The refresh and a SLiM-input edit share this function, so the value a save
     returns cannot drift from the one the next refresh derives.
@@ -5135,24 +5158,36 @@ def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
         for value, _unit in slim_vals.get('clonal_plasma_cells', ())
     ]
     marrow_values = [value for value in marrow_values if value is not None]
-    newest_sixty = marrow_values[-1] if marrow_values else None
-    if not marrow_values:
-        # The refresh can fill the marrow column from an approved Observation
-        # mapping. Read every live mapped result, not the record's column, so a
-        # qualifying older result counts and a deleted row cannot become a
-        # positive through a stale value (#2885).
-        marrow_values = _observation_marrow_percentages(snapshot)
-        newest_sixty = marrow_values[0] if marrow_values else None
     flc_pair = _select_flc_pair_with_ratio(snapshot.measurements, code_fields)
 
     # The newest value per input is what the full refresh would derive, so a
     # pending value equal to it is confirmed and must not override the scan.
-    newest = {'clonal_plasma_cells': newest_sixty}
+    newest = {
+        'clonal_plasma_cells': marrow_values[-1] if marrow_values else None,
+    }
     for m, field, value in slim_measurements:
         if field in ('kappa_flc', 'lambda_flc'):
             newest[field] = flc_to_canonical(value, m.unit_source_value)
         elif field == 'kappa_lambda_ratio':
             newest[field] = _decimal_or_none(value)
+
+    # Approved mappings can carry a result the lab routing does not name, in
+    # either table. Marrow adds every value (any qualifying result); chain and
+    # ratio values only fill a missing display value for confirmation and never
+    # form a same-event pair.
+    need_mapped = (
+        not any(value >= Decimal('60') for value in marrow_values)
+        or any(field not in newest for field in _SLIM_LIGHT_INPUTS)
+    )
+    mapped = _mapped_slim_values(snapshot) if need_mapped else {}
+    mapped_marrow = mapped.get('clonal_plasma_cells') or {}
+    if not any(value >= Decimal('60') for value in marrow_values):
+        marrow_values = marrow_values + mapped_marrow.get('all', [])
+    if newest['clonal_plasma_cells'] is None and mapped_marrow:
+        newest['clonal_plasma_cells'] = mapped_marrow['newest']
+    for field in _SLIM_LIGHT_INPUTS:
+        if newest.get(field) is None and field in mapped:
+            newest[field] = mapped[field]['newest']
 
     # Ratio alone is not enough. A patient with both chains low reaches a ratio
     # of 100 without the absolute burden, and this decides a myeloma defining

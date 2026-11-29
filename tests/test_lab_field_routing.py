@@ -193,7 +193,10 @@ def test_one_refresh_resolves_the_routing_once(lab_field_mappings):
         refresh_patient_record(person)
     curation = [q['sql'] for q in ctx.captured_queries
                 if 'FROM "field_concept_mapping"' in q['sql']
-                and '"field_concept_mapping"."concept_id" IS NOT NULL' in q['sql']]
+                and '"field_concept_mapping"."concept_id" IS NOT NULL' in q['sql']
+                # The routing query itself; the SLiM scan has its own exact
+                # mapping lookup (#2885), which is not this memo.
+                and 'upper(' in q['sql'].lower()]
     assert len(curation) == 1, curation
 
 
