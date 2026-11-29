@@ -123,8 +123,8 @@ def test_detail_orders_by_confidence_with_unscored_rows_last(client, albumin):
 def test_dual_ranking_stores_the_winning_rankers_score(monkeypatch):
     """A declining Jev still scores candidates; that is not the winner's score."""
     chosen = {'concept_id': 7, 'concept_name': 'X'}
-    monkeypatch.setattr(suggestions, 'rank_candidates', lambda *a, **kw: (
-        chosen, 'low confidence: weak', [{'concept_id': 7, 'confidence': 0.25, 'ranker': 'anthropic'}]))
+    monkeypatch.setattr(suggestions, 'rank_candidates_reranker', lambda *a, **kw: (
+        chosen, 'low confidence: weak', [{'concept_id': 7, 'confidence': 0.25, 'ranker': 'reranker'}]))
     monkeypatch.setattr(suggestions, 'rank_candidates_jev', lambda *a, **kw: (
         None, 'No suitable concept (Jev ranking).', [{'concept_id': 7, 'confidence': 0.6, 'ranker': 'jev'}]))
     winner, _note, alternatives, _timings = suggestions.rank_candidates_dispatch(

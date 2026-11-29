@@ -246,6 +246,22 @@ def apply_auto_approved(queryset, params):
     return queryset.filter(AUTO_APPROVED_BY_SUGGEST) if _auto_approved(params) else queryset
 
 
+def _disagreements(params):
+    value = params.get('disagreements') or '0'
+    if value not in ('0', '1'):
+        raise ValidationError({'disagreements': 'Use 1 for codes the two rankers disagreed on or 0 for all codes.'})
+    return value == '1'
+
+
+#: A proposal the rankers did not agree on and nobody has decided yet (#2950).
+RANKERS_DISAGREE = Q(rankers_disagree=True, status='proposed')
+
+
+def apply_disagreements(queryset, params):
+    """Opt in to only the proposals Jev and the reranker disagreed on (#2950)."""
+    return queryset.filter(RANKERS_DISAGREE) if _disagreements(params) else queryset
+
+
 def source_systems_from(params):
     """The source code systems the Wearables tab is limited to; empty is all.
 
@@ -313,6 +329,7 @@ def visible_rows(mappings, params, section=None):
     rows = apply_organization(rows, (params.get('organization') or '').strip())
     rows = apply_notes(rows, params)
     rows = apply_auto_approved(rows, params)
+    rows = apply_disagreements(rows, params)
     rows = apply_source_systems(rows, params)
     if section is not None:
         return _apply_seen_for_section(rows, params, section)
@@ -474,9 +491,11 @@ def browse_mappings(mappings, params, serialize):
     filtered = apply_notes(filtered, params)
     auto_approved = _auto_approved(params)
     filtered = apply_auto_approved(filtered, params)
+    disagreements = _disagreements(params)
+    filtered = apply_disagreements(filtered, params)
     source_systems = source_systems_from(params)
     filtered = apply_source_systems(filtered, params)
-    if search or provenance or organization or with_notes or auto_approved or source_systems:
+    if search or provenance or organization or with_notes or auto_approved or disagreements or source_systems:
         _unmapped_filter = ~_Q_ATHENA & ~Q(status__in=['approved', 'rejected'])
         if seen_only:
             _unmapped_filter = _unmapped_filter & Q(occurrence_count__gt=0)

@@ -223,7 +223,7 @@ export default function PatientSourceCodesTab({ personId, onRecordRefreshed }: P
   const [dialogMode, setDialogMode] = useState<"new" | "edit">("new");
   const [dialogRow, setDialogRow] = useState<CodeMappingRow | null>(null);
   const [strategies, setStrategies] = useState({ umls: true, lexical: true, vectors: true });
-  const [rankingModel, setRankingModel] = useState<"anthropic" | "jev" | "both">("jev");
+  const [rankingModel, setRankingModel] = useState<"anthropic" | "jev" | "reranker" | "both">("jev");
 
   const fetchSourceCodes = useCallback(async () => {
     try {

@@ -97,9 +97,9 @@ export interface EditMappingDialogProps {
    */
   canWrite?: boolean;
   strategies: { umls: boolean; lexical: boolean; vectors: boolean };
-  rankingModel: "anthropic" | "jev" | "both";
+  rankingModel: "anthropic" | "jev" | "reranker" | "both";
   onStrategiesChange?: (next: { umls: boolean; lexical: boolean; vectors: boolean }) => void;
-  onRankingModelChange?: (next: "anthropic" | "jev" | "both") => void;
+  onRankingModelChange?: (next: "anthropic" | "jev" | "reranker" | "both") => void;
   onSaved: (saved: CodeMappingRow, repoint: RepointResult | null) => void;
   onDeleted: (row: CodeMappingRow) => void;
   onBanner?: (message: string | null) => void;
@@ -1571,11 +1571,11 @@ export default function EditMappingDialog({
                         Ranker
                         <select
                           value={rankingModel}
-                          onChange={(e) => onRankingModelChange?.(e.target.value as "anthropic" | "jev" | "both")}
+                          onChange={(e) => onRankingModelChange?.(e.target.value as "anthropic" | "jev" | "reranker" | "both")}
                           className="h-7 rounded-md border border-slate-300 px-1.5 text-xs"
                         >
-                          <option value="anthropic">Anthropic</option>
                           <option value="jev">Jev</option>
+                          <option value="reranker">Reranker</option>
                           <option value="both">Both</option>
                         </select>
                       </label>

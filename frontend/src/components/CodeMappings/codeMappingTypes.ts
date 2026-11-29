@@ -46,6 +46,8 @@ export interface CodeMappingRow {
   notes: string;
   /** A curator wrote the note; Suggest's rationale in the same field is not one. */
   has_curator_note?: boolean;
+  /** Jev and the reranker both answered and did not choose the same concept; the row is still proposed (#2950). */
+  rankers_disagree?: boolean;
   origin: string;
   origin_system: string;
   /** The surface of the last curator save and the ranker's confidence in its destination (#2382). */
@@ -183,6 +185,8 @@ export interface Reference {
     off: boolean;
     min: number;
     max: number;
+    /** The least Jev confidence an agreement of the two rankers is approved at (#2950). */
+    agreement_min_percent?: number;
     /** The most the Anthropic ranker can score; below every threshold, so it alone approves nothing. */
     anthropic_max_percent?: number;
   };
@@ -516,7 +520,7 @@ export type SuggestRunProgress = {
   /** Approvals that failed unexpectedly and were left proposed. */
   auto_approve_errors?: number;
   /** What the run did about auto-approval: on (with a threshold), off, or disabled with a reason. */
-  auto_approve?: { state: "on" | "off" | "disabled"; threshold: number | null; reason: string };
+  auto_approve?: { state: "on" | "off" | "disabled"; threshold: number | null; mode?: "threshold" | "agreement"; reason: string };
 };
 
 /**

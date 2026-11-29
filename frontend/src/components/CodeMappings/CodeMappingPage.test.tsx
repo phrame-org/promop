@@ -328,18 +328,34 @@ describe("CodeMappingPage", () => {
       expect(warning).toHaveTextContent("Choose an auto-approval confidence between 90 and 100, or turn it off.");
     });
 
-    it("says so when the ranker chosen cannot reach the threshold, so nothing will be approved", async () => {
+    it("offers Auto-approve on agreement only with the Both ranker, and sends it instead of a threshold (#2950)", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2, auto_approved: 1,
+        auto_approve: { state: "on", threshold: null, mode: "agreement", reason: "" },
+      }) });
       await prefilled();
-      const warning = screen.getByTestId("auto-approve-warning");
-      // Jev is the default ranker and can reach the threshold.
-      expect(warning).toHaveTextContent("Auto-approves at 95% or above");
+      expect(screen.queryByRole("checkbox", { name: "Auto-approve on agreement" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: "Anthropic" })).not.toBeInTheDocument();
 
-      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "anthropic" } });
-      expect(warning).toHaveTextContent("the Anthropic ranker scores at most 85%, so this run will approve nothing");
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "both" } });
+      const agreement = screen.getByRole("checkbox", { name: "Auto-approve on agreement" });
+      fireEvent.click(agreement);
 
-      useJev();
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByTestId("auto-approve-warning")).toHaveTextContent(
+        "Auto-approves when Jev and the reranker choose the same concept");
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
 
-      expect(warning).toHaveTextContent("Auto-approves at 95% or above");
+      await waitFor(() => expect(mockPost).toHaveBeenCalled());
+      const [, body] = mockPost.mock.calls.find(([url]) => url === "/v1/code-mappings/suggest/")!;
+      expect(body).toMatchObject({ ranking_model: "both", auto_approve_on_agreement: true });
+      expect(body).not.toHaveProperty("auto_approve_threshold");
+      expect((await screen.findAllByText(/1 of them approved automatically \(Jev and the reranker agreed\)/)).length).toBeGreaterThan(0);
+
+      // Leaving Both drops the mode: the threshold is back in charge.
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "jev" } });
+      expect(screen.queryByRole("checkbox", { name: "Auto-approve on agreement" })).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeEnabled();
     });
 
     it("can be turned off, and says so, sending off with the run", async () => {
@@ -2935,6 +2951,32 @@ describe("server mapping pages", () => {
 
     await waitFor(() => expect(screen.queryByText("OTHER CODE")).not.toBeInTheDocument());
     expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ auto_approved: "1", page_0: 1 }) });
+  });
+
+  it("flags a proposal the rankers disagreed on and filters to them (#2950)", async () => {
+    mockGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url !== "/v1/code-mappings/") return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      const disputed = { ...proposedRow, source_code: "DISPUTED CODE", rankers_disagree: true };
+      const other = { ...proposedRow, mapping_id: 9903, source_code: "AGREED CODE" };
+      const results = config?.params?.disagreements === "1" ? [disputed] : [disputed, other];
+      return Promise.resolve({ data: browseData({
+        results, total: results.length,
+        pages: { ...browseData().pages, Unmapped: { page: 1, page_size: 100, total: results.length } },
+      }) });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("AGREED CODE");
+    const marks = screen.getAllByTestId("rankers-disagree");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].closest("tr")).toHaveTextContent("DISPUTED CODE");
+    const filter = screen.getByRole("checkbox", { name: "Unmapped: only proposals where the rankers disagree" });
+    expect(filter).not.toBeChecked();
+    expect(mockGet).not.toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ disagreements: "1" }) });
+
+    fireEvent.click(filter);
+
+    await waitFor(() => expect(screen.queryByText("AGREED CODE")).not.toBeInTheDocument());
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ disagreements: "1", page_0: 1 }) });
   });
 
   it("shows and filters hospital organization on vendor tabs", async () => {

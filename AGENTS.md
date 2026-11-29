@@ -2032,7 +2032,7 @@ enqueue_unmapped_source_codes` still does that scan, as the batch job it is: it
 creates empty queue rows with blank provenance, which is exactly the state
 Suggest looks for. So the split is **enqueue, then suggest**.
 
-### Three retrieval paths, then Anthropic or Jev chooses the winner
+### Three retrieval paths, then Jev and the reranker choose the winner
 
 ```
 UMLS CUI bridge ──► exactly one standard concept? ──► done, no ranking call
@@ -2058,11 +2058,27 @@ because trigram similarity and embedding cosine are different signals.
 `vector_rerank()` exists in the code but is unused in the default pipeline.
 
 `rank_candidates_dispatch()` routes the merged pool to the configured ranking
-model: **Jev** (Typesafe API, the default), **Anthropic** (Claude), or
-**both** (concurrent, highest confidence wins). The ranker scores each candidate
-with a qualitative confidence level (high / medium / low, mapped to numeric
-values) and either picks a winner or declines. A declined code stays in the
-queue for the next run.
+model: **Jev** (Typesafe API, the default), the **reranker**, **Anthropic**
+(Claude, kept selectable for old clients and stored runs but no longer offered
+in the pages, #2950), or **both**, which is **Jev and the reranker**, run
+concurrently. The ranker scores each candidate and either picks a winner or
+declines. A declined code stays in the queue for the next run.
+
+The reranker (`omop_core/mapping/reranker.py`, #2950) is a self-hosted
+cross-encoder, `BAAI/bge-reranker-v2-m3`, loaded through sentence-transformers
+like the embedding model (baked into `Dockerfile.gcp`, `HF_HUB_OFFLINE=1`; the
+tests stub `_get_model`, an autouse fixture in `conftest.py`). It scores each
+(source text, candidate name and synonyms) pair from 0 to 1 and returns a score
+for every candidate, as Jev does. Its scores are relevance scores, not
+calibrated probabilities, so under **both** it is a *vote*: Jev's pick and
+Jev's probability are the winner and the stored confidence whenever Jev
+answered, and the reranker's own pick wins only when Jev did not answer. A best
+score under 0.30 is a decline. When the model cannot load or score, it returns
+the usual "Ranking model unavailable" retrieval fallback, never a verdict.
+Under **both**, `ranking_timings['agreement']` says whether the rankers
+`'agree'` (both answered and chose one concept), `'disagree'` (both answered
+and chose differently, or one declined where the other chose) or `None` (a
+ranker did not answer, or both declined).
 
 ### Source Metadata is ranker context, nothing more
 
@@ -2516,6 +2532,21 @@ them and `suggest_jobs.execute_run` drives them.
   (`AUTO_APPROVED_BY_SUGGEST`) matches the column or the stamp, so it finds what
   the analytics count and a row the backfill missed. Tests:
   `tests/test_suggest_auto_approve_accuracy.py`.
+- **Auto-approve on agreement (#2950).** With the **Both** ranker the Suggest bar
+  offers "Auto-approve on agreement" (`auto_approve_on_agreement: true`, a 400
+  with any other ranker): a proposal is approved when Jev and the reranker both
+  answered and chose the same concept and Jev's confidence, the stored one, is at
+  least 50% (`AGREEMENT_MIN_CONFIDENCE`). It replaces the percent threshold for
+  that run, is not remembered, and the curator's saved "off" still wins. Same
+  approver, worker, two-person and lock rules as above; `origin_system` is
+  `suggest v0.4 auto-approved agreement`, the note says Jev and the reranker
+  agreed, the run's `selection` records `auto_approve_mode: "agreement"`, and
+  the finders and undo work as for a threshold approval. A disagreement is never
+  approved: the row is written as a proposal with `rankers_disagree` set
+  (replaced by every later run that ranks the code). The Code Mapping list marks
+  a proposed row with it ("rankers disagree") and has a "rankers disagree"
+  filter (`disagreements=1`, same endpoints as `auto_approved`); a row that has
+  been approved or rejected is no longer shown as one.
 - **Not covered.** Group Suggest (`group/suggest/`), the dialog's suggest-one
   preview and Concept to Code runs write or preview as before and never
   auto-approve.

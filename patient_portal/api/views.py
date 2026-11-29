@@ -14334,6 +14334,7 @@ def _serialize_code_mapping_row(concept, mapping=None, source_retirement=None,
             'status': mapping.status if mapping else 'unmapped',
             'notes': mapping.notes if mapping else '',
             'has_curator_note': bool(mapping and mapping.curator_note_at and mapping.notes.strip()),
+            'rankers_disagree': bool(mapping and mapping.rankers_disagree and mapping.status == 'proposed'),
             'origin': mapping.origin if mapping else '',
             'origin_system': mapping.origin_system if mapping else '',
             'suggestion_model_version': mapping.suggestion_model_version if mapping else '',
@@ -14428,6 +14429,7 @@ def _serialize_code_mapping_row(concept, mapping=None, source_retirement=None,
         'notes': mapping.notes if mapping else '',
         # True when a curator wrote the note; Suggest's rationale is not one.
         'has_curator_note': bool(mapping and mapping.curator_note_at and mapping.notes.strip()),
+        'rankers_disagree': bool(mapping and mapping.rankers_disagree and mapping.status == 'proposed'),
         'origin': mapping.origin if mapping else '',
         'origin_system': mapping.origin_system if mapping else '',
         'suggestion_model_version': mapping.suggestion_model_version if mapping else '',
@@ -15503,7 +15505,7 @@ def _group_job_rows(data):
     # A search deliberately reaches across tabs for browsing. A group decision
     # never does: Epic and Cerner albumin are two decisions.
     filters = {key: data.get(key) for key in (
-        'source', 'provenance', 'organization', 'seen_only', 'with_notes', 'auto_approved', 'queue_sections',
+        'source', 'provenance', 'organization', 'seen_only', 'with_notes', 'auto_approved', 'disagreements', 'queue_sections',
         'source_systems')}
     filters['search'] = ''
     mappings = without_icd10_athena_duplicates(
@@ -16327,6 +16329,16 @@ def code_mapping_suggest(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    # "Auto-approve on agreement" (#2950): approve what Jev and the reranker both chose.
+    # Asked for by a curator, never implied; it has no meaning for a single ranker.
+    on_agreement = request.data.get('auto_approve_on_agreement', False)
+    if not isinstance(on_agreement, bool):
+        return Response({'auto_approve_on_agreement': 'Must be true or false.'},
+                        status=status.HTTP_400_BAD_REQUEST)
+    if on_agreement and ranking_model != 'both':
+        return Response({'auto_approve_on_agreement': 'Needs the Both ranker.'},
+                        status=status.HTTP_400_BAD_REQUEST)
+
     # Replace mode re-answers rows a previous run already answered, rather than
     # deleting them. Deleting was right while the candidate set came from a scan
     # of the clinical tables, which would find the code again and recreate the
@@ -16375,7 +16387,8 @@ def code_mapping_suggest(request):
     # last set. Another account's setting is ignored, a dry run approves nothing,
     # and so does a deployment with no worker to do the re-point an approval queues.
     auto_approve = suggest_auto_approve.plan(
-        request.user, request.data.get('auto_approve_threshold'), dry_run=dry_run)
+        request.user, request.data.get('auto_approve_threshold'), dry_run=dry_run,
+        on_agreement=on_agreement)
 
     from omop_core.services.suggest_jobs import selection_summary
     params = {
@@ -16429,6 +16442,7 @@ def _serialize_suggest_run(run, *, include_activity=False):
         'auto_approve': {
             'state': (run.selection or {}).get('auto_approve_state', 'off'),
             'threshold': (run.selection or {}).get('auto_approve_threshold'),
+            'mode': (run.selection or {}).get('auto_approve_mode', 'threshold'),
             'reason': (run.selection or {}).get('auto_approve_reason', ''),
         },
         'auto_approve_threshold': (run.selection or {}).get('auto_approve_threshold'),
