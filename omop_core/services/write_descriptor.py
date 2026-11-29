@@ -659,6 +659,9 @@ _TRI_STATE_ANSWERS = frozenset({
     'bone_imaging_result',
     'pregnancy_test_result',
     'no_concomitant_medication_status',
+    # #5986: qualitative organ-function answers; Unknown is a real answer.
+    'hepatic_adequacy_status',
+    'haematological_adequacy_status',
 })
 
 #: Derived verdicts whose third state is a real answer too: a stored NULL means

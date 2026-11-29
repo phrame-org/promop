@@ -305,6 +305,10 @@ COMPATIBILITY_GATES = {
 # these; the shared form must agree with them, including inside computed
 # subforms (MIPI, #4559).
 FORM_LABELS = {
+    # #5986 qualitative organ-function answers.
+    'hepatic_adequacy_status': ('Hepatic adequacy', None),
+    'haematological_adequacy_status': ('Haematological adequacy', None),
+
     # Labs: the label carries the acronym, the second element the reviewed unit
     # in its storage code (the client maps UCUM to display wording, #2610).
     'ldh_u_l': ('LDH', 'U/L'),

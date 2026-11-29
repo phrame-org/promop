@@ -437,6 +437,10 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # no PET/CT or marrow result to compute it from. Listed for descriptor
     # coverage (and because every concrete data column must be classified).
     'meets_lugano',
+    # Qualitative organ-function answers (#5986). User-entered, never derived:
+    # imported labs must not become a Yes/No. Listed for descriptor coverage,
+    # not in _OMOP_DERIVED_FIELDS, so a refresh cannot clear an answer.
+    'hepatic_adequacy_status', 'haematological_adequacy_status',
     'supportive_therapies', 'supportive_therapy_date',
     'supportive_therapy_start_date', 'supportive_therapy_end_date',
     'supportive_therapy_intent', 'absolute_neutrophile_count_units',
