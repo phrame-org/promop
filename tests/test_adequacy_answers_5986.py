@@ -7,7 +7,7 @@ refresh, and is offered as a tri-state control (Yes / No / Unknown).
 import pytest
 from rest_framework.test import APIClient
 
-from omop_core.models import PatientRecord
+from omop_core.models import FieldConceptMapping, PatientRecord
 from omop_core.services.patient_record_service import (
     PATIENT_RECORD_OMOP_MAPPED_FIELDS,
     _OMOP_DERIVED_FIELDS,
@@ -18,7 +18,7 @@ from omop_core.services.write_descriptor import (
     build_writable_field_descriptor,
 )
 from patient_portal.models import Identity
-from tests.factories import PatientRecordFactory, PersonFactory
+from tests.factories import ConceptFactory, PatientRecordFactory, PersonFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -86,3 +86,21 @@ def test_a_refresh_does_not_clear_the_answers():
 
     assert refreshed.hepatic_adequacy_status is False
     assert refreshed.haematological_adequacy_status is True
+
+
+def test_an_approved_mapping_cannot_turn_the_answer_into_a_projection():
+    """The answer stays a record fact even if a curator maps a concept."""
+    FieldConceptMapping.objects.create(
+        field_name='hepatic_adequacy_status',
+        concept=ConceptFactory(),
+        vocabulary_id='SNOMED',
+        concept_code='TEST-ADEQUACY',
+        omop_table='observation',
+        status='approved',
+    )
+
+    entry = build_writable_field_descriptor()['hepatic_adequacy_status']
+
+    assert entry['kind'] == KIND_DIRECT
+    assert entry['writable'] is True
+    assert 'projection' not in entry
