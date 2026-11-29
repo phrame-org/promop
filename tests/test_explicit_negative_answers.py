@@ -293,7 +293,7 @@ def test_the_revision_names_the_user_who_answered(editor):
     from omop_core.models import RecordRevision
 
     record, client = editor
-    user = client.handler._force_user
+    user = Identity.objects.get(email='negative-answer@example.test')
     assert answer(editor, INFECTION, 'confirm_negative').status_code == 200
     revisions = RecordRevision.objects.filter(patient_record=record, field=INFECTION)
     assert revisions.exists()

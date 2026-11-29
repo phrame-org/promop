@@ -195,7 +195,7 @@ def test_the_revision_names_the_user_who_answered(editor):
     from omop_core.models import RecordRevision
 
     record, client = editor
-    user = client.handler._force_user
+    user = Identity.objects.get(email='explicit@example.test')
     assert answer(editor, 'withdraw').status_code == 200
     revisions = RecordRevision.objects.filter(
         patient_record=record, field='no_pre_existing_conditions')
