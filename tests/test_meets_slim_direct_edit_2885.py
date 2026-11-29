@@ -588,6 +588,56 @@ def test_a_pending_value_confirms_at_the_column_precision():
     assert refresh_patient_record(person).meets_slim is True
 
 
+def test_a_mapping_reads_only_its_declared_table():
+    """An approved Measurement mapping is not satisfied by an identical key in
+    Observation; the refresh's curated reader keeps the same rule."""
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    concept = _loinc_concept('LOCAL-MARROW', 'Local marrow')
+    FieldConceptMapping.objects.create(
+        field_name='clonal_plasma_cells', concept=concept,
+        omop_table='measurement', source_value='Local marrow',
+        status='approved',
+    )
+    ObservationFactory(
+        person=person, observation_concept=concept,
+        observation_source_value='Local marrow', observation_date='2024-06-01',
+        value_as_number=70.0, unit_source_value='%',
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.clonal_plasma_cells is None
+    assert refreshed.meets_slim is None
+
+
+def test_a_text_marrow_result_is_evidence_but_not_the_displayed_value():
+    """A newer mapped text 15 is criterion evidence beside a numeric 70, but
+    the column shows 70; a pending 15 is not confirmed against it."""
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person)
+    _measure(person, '11118-7', 70.0, '2023-01-01', unit='%')
+    MeasurementFactory(
+        person=person,
+        measurement_concept=_loinc_concept(
+            '11118-7', 'Clonal plasma cells in bone marrow (%)'),
+        measurement_source_value='Lab 11118-7',
+        measurement_date='2024-06-01', unit_source_value='%',
+        value_as_string='15', value_as_number=None,
+    )
+    refreshed = refresh_patient_record(person)
+    assert float(refreshed.clonal_plasma_cells) == 70.0
+    assert refreshed.meets_slim is True
+    record.clonal_plasma_cells = Decimal('10')
+    record.user_edited_fields = ['clonal_plasma_cells']
+    record.save()
+
+    response = _patch(record, {'clonal_plasma_cells': '15'})
+
+    assert _saved(response, False)['meets_slim'] is None
+    assert refresh_patient_record(person).meets_slim is None
+
+
 def test_observation_chains_are_not_paired_by_an_edit():
     """Only Measurement rows form the scan's same-event pair. A record filled
     from approved Observation mappings keeps both chains, but an edit must not

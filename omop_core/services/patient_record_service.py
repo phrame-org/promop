@@ -5053,41 +5053,42 @@ def _mapped_slim_values(snapshot: OmopSnapshot) -> dict:
     already backed, never to form a same-event pair.
     """
     from omop_core.models import FieldConceptMapping
+    from omop_core.services.write_descriptor import mapping_target_for
     mappings = FieldConceptMapping.objects.filter(
         field_name__in=MEETS_SLIM_INPUT_FIELDS, status='approved',
         concept_id__isnull=False,
     ).exclude(value_kind='json').values_list(
-        'field_name', 'concept_id', 'source_value', 'concept__concept_code')
+        'field_name', 'omop_table', 'concept_id', 'source_value',
+        'concept__concept_code')
     rows = {}
-    for field, concept_id, source_value, concept_code in mappings:
+    for field, omop_table, concept_id, source_value, concept_code in mappings:
+        target = mapping_target_for(omop_table)
+        if target == 'measurement':
+            table_rows = snapshot.measurements
+        elif target == 'observation':
+            table_rows = snapshot.observations
+        else:
+            continue
         source = source_value or concept_code
-        for table, table_rows in (
-            ('measurement', snapshot.measurements),
-            ('observation', snapshot.observations),
-        ):
-            concept_attr = f'{table}_concept_id'
-            source_attr = f'{table}_source_value'
-            date_attr = f'{table}_date'
-            id_attr = f'{table}_id'
-            for row in table_rows:
-                if (getattr(row, concept_attr) != concept_id
-                        or getattr(row, source_attr) != source):
-                    continue
-                value = (
-                    row.value_as_number if row.value_as_number is not None
-                    else row.value_as_string
-                )
-                value = _decimal_or_none(value)
-                if value is None:
-                    continue
-                if field in ('kappa_flc', 'lambda_flc'):
-                    value = flc_to_canonical(value, row.unit_source_value)
-                    if value is None:
-                        continue
-                rows.setdefault(field, []).append((
-                    getattr(row, date_attr) or date.min,
-                    getattr(row, id_attr), value,
-                ))
+        concept_attr = f'{target}_concept_id'
+        source_attr = f'{target}_source_value'
+        date_attr = f'{target}_date'
+        id_attr = f'{target}_id'
+        for row in table_rows:
+            if (getattr(row, concept_attr) != concept_id
+                    or getattr(row, source_attr) != source):
+                continue
+            value = (
+                row.value_as_number if row.value_as_number is not None
+                else row.value_as_string
+            )
+            value = _decimal_or_none(value)
+            if value is None:
+                continue
+            rows.setdefault(field, []).append((
+                getattr(row, date_attr) or date.min,
+                getattr(row, id_attr), value,
+            ))
     result = {}
     for field, found in rows.items():
         found.sort(key=lambda item: (item[0], item[1]), reverse=True)
@@ -5162,12 +5163,16 @@ def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
 
     # The newest value per input is what the full refresh would derive, so a
     # pending value equal to it is confirmed and must not override the scan.
-    newest = {
-        'clonal_plasma_cells': marrow_values[-1] if marrow_values else None,
-    }
+    # The display value is the raw result (the lab reader does not convert an
+    # unrecognised chain unit here) and, for marrow, the newest numeric routed
+    # result; the text a mapping carries is criterion evidence, not the column.
+    newest = {'clonal_plasma_cells': None}
     for m, field, value in slim_measurements:
-        if field in ('kappa_flc', 'lambda_flc'):
-            newest[field] = flc_to_canonical(value, m.unit_source_value)
+        if field == 'clonal_plasma_cells':
+            if m.value_as_number is not None:
+                newest[field] = _decimal_or_none(value)
+        elif field in ('kappa_flc', 'lambda_flc'):
+            newest[field] = _decimal_or_none(value)
         elif field == 'kappa_lambda_ratio':
             newest[field] = _decimal_or_none(value)
 
