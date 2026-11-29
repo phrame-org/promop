@@ -117,6 +117,21 @@ def test_every_seeded_field_is_written_by_a_migration():
     assert set().union(*disease_profiles.SEED_DISEASE_FIELDS.values()) <= disease_profiles.field_names()
 
 
+def test_every_seed_migration_labels_its_rows_as_the_seed():
+    # Curation export keeps only disease_profiles.SEED_PROVENANCE as a seed;
+    # any other label leaves the instance as a curator's scope.
+    import omop_core.migrations as package
+
+    labels = {
+        info.name: module.SEED_PROVENANCE
+        for info in pkgutil.iter_modules(package.__path__)
+        for module in [importlib.import_module(f'omop_core.migrations.{info.name}')]
+        if hasattr(module, 'FIELD_DISEASE_SEED')
+    }
+    assert len(labels) >= 2, labels
+    assert set(labels.values()) == {disease_profiles.SEED_PROVENANCE}, labels
+
+
 def test_the_seed_migration_writes_the_rows_once_and_skips_a_missing_category():
     # The function 0347 runs on a deployed instance, not the service's copy.
     FieldDiseaseMembership.objects.all().delete()

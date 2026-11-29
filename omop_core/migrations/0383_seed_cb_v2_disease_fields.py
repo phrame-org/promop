@@ -10,7 +10,9 @@ Historical models and this file's own copy of the rows only (#2440).
 """
 from django.db import migrations
 
-SEED_PROVENANCE = 'disease-tab-seed cb-v2'
+# The seed's own label: curation export keeps only this one as a seed and
+# reports every other label as a curator's scope.
+SEED_PROVENANCE = 'disease-tab-seed v1'
 
 FIELD_DISEASE_SEED = {
     'BC': frozenset({'tnbc_status'}),
