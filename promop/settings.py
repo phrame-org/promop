@@ -432,7 +432,7 @@ EMAIL_USE_TLS = _EMAIL.get('EMAIL_USE_TLS', False)
 EMAIL_HOST_USER = _EMAIL.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = _EMAIL.get('EMAIL_HOST_PASSWORD', '')
 EMAIL_TIMEOUT = _EMAIL.get('EMAIL_TIMEOUT')
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'PROMOP <noreply@healthkey.ai>')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'PROMOP <support@phrame.org>')
 
 # Base URL used to build invitation accept links in emails.
 # Set APP_BASE_URL to your deployment URL (e.g. https://your-app.example.com)
