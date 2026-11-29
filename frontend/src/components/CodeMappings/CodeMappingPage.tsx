@@ -144,7 +144,9 @@ const suggestProgressCount = (run: SuggestRunProgress) => {
 /** What the run approved on its own, when it did (#1532); empty otherwise. */
 const autoApprovedNote = (run: SuggestRunProgress) =>
   (run.auto_approved
-    ? ` ${run.auto_approved} of them approved automatically (confidence ${run.auto_approve_threshold}% or more).`
+    ? ` ${run.auto_approved} of them approved automatically (${run.auto_approve?.mode === "agreement"
+      ? "Jev and the reranker agreed"
+      : `confidence ${run.auto_approve_threshold}% or more`}).`
     : "")
   + (run.auto_approve_errors
     ? ` ${run.auto_approve_errors} approval(s) failed and were left proposed.`
@@ -516,6 +518,8 @@ export default function CodeMappingPage() {
   // The Wearables tab has no such filter: a tick made on another tab does not
   // narrow it, where nothing would show that it is on.
   const autoApprovedFilter = autoApprovedOnly && !onWearablesTab;
+  const [disagreementsOnly, setDisagreementsOnly] = useState(false);
+  const disagreementsFilter = disagreementsOnly && !onWearablesTab;
   // The source code systems the Wearables tab is limited to; none is every one.
   const [sourceSystems, setSourceSystems] = useState<string[]>([]);
   // key -> members, or null while the fetch is in flight.
@@ -531,7 +535,7 @@ export default function CodeMappingPage() {
   const [strategies, setStrategies] = useState({
     umls: true, lexical: true, vectors: true,
   });
-  const [rankingModel, setRankingModel] = useState<"anthropic" | "jev" | "both">("jev");
+  const [rankingModel, setRankingModel] = useState<"anthropic" | "jev" | "reranker" | "both">("jev");
   // The confidence at or above which a run approves what it writes (#1532). Offered
   // only to an account that may approve; the server prefills what that curator last
   // set (100 until they set one) and remembers whatever the next run sends.
@@ -540,6 +544,10 @@ export default function CodeMappingPage() {
   // Off is the curator's own choice, stricter than any threshold; the number is kept
   // while it is off and returns when they turn it on again.
   const [autoApproveOff, setAutoApproveOff] = useState(false);
+  // "Auto-approve on agreement" (#2950): approve what Jev and the reranker both chose. Only with
+  // the Both ranker, and for this run only (it is not remembered).
+  const [autoApproveOnAgreement, setAutoApproveOnAgreement] = useState(false);
+  const onAgreement = autoApproveOnAgreement && rankingModel === "both";
   // Set once the curator touches either control, so a reference that arrives after
   // they started typing cannot put the saved value back over theirs.
   const autoApproveTouched = useRef(false);
@@ -549,7 +557,7 @@ export default function CodeMappingPage() {
   const showAutoApprove = referenceReady ? !!autoApprove?.allowed : canApprove;
   const autoApproveMin = autoApprove?.min ?? 90;
   const autoApproveMax = autoApprove?.max ?? 100;
-  const validAutoApprove = !showAutoApprove || autoApproveOff || (
+  const validAutoApprove = !showAutoApprove || autoApproveOff || onAgreement || (
     autoApproveThreshold !== "" && Number.isInteger(autoApproveThreshold)
     && autoApproveThreshold >= autoApproveMin && autoApproveThreshold <= autoApproveMax);
   // The line under the Suggest controls, always shown to an approver: what this run will do.
@@ -559,12 +567,12 @@ export default function CodeMappingPage() {
       ? `Choose an auto-approval confidence between ${autoApproveMin} and ${autoApproveMax}, or turn it off.`
       : !autoApprove?.available
         ? `Auto-approval is unavailable here: ${autoApprove?.unavailable_reason ?? ""}`
+        : onAgreement
+          ? `Auto-approves when Jev and the reranker choose the same concept (Jev ${autoApprove?.agreement_min_percent ?? 50}% or more) `
+            + "and re-points patient data. Disagreements stay proposed and are flagged for review."
         : autoApproveOff
           ? "Auto-approval off: every suggestion stays proposed for review."
-          : rankingModel === "anthropic" && (autoApprove.anthropic_max_percent ?? 85) < Number(autoApproveThreshold)
-            ? `Auto-approval is on at ${autoApproveThreshold}%, but the Anthropic ranker scores at most `
-              + `${autoApprove.anthropic_max_percent ?? 85}%, so this run will approve nothing. Choose Jev or Both to use it.`
-            : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
+          : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
   const [inlineMappingId, setInlineMappingId] = useState<number | null>(null);
   const [dialogMode, setDialogMode] = useState<"new" | "edit" | null>(null);
   const [selectedRow, setSelectedRow] = useState<CodeMappingRow | null>(null);
@@ -614,6 +622,7 @@ export default function CodeMappingPage() {
     if (rollup) params.rollup = 1;
     if (withNotes) params.with_notes = "1";
     if (autoApprovedFilter) params.auto_approved = "1";
+    if (disagreementsFilter) params.disagreements = "1";
     if (onWearablesTab && sourceSystems.length) params.source_systems = sourceSystems.join(",");
     // Grouping can start without a click, when the tab the server opens on
     // changes, and a grouped queue refuses any other sort with a 400.
@@ -651,7 +660,7 @@ export default function CodeMappingPage() {
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [activeVocabulary, debouncedSearch, pages, effectiveSorts, provenanceFilter, organizationFilter, rollup, seenOnly, withNotes, autoApprovedFilter, onWearablesTab, sourceSystems, direction,
+  }, [activeVocabulary, debouncedSearch, pages, effectiveSorts, provenanceFilter, organizationFilter, rollup, seenOnly, withNotes, autoApprovedFilter, disagreementsFilter, onWearablesTab, sourceSystems, direction,
     unmappedCollapsed, proposedCollapsed, approvedCollapsed]);
 
   const refreshCurrent = useRef(fetchAll);
@@ -892,6 +901,7 @@ export default function CodeMappingPage() {
           seen_only: seenOnly ? "1" : "0",
           ...(withNotes ? { with_notes: "1" } : {}),
           ...(autoApprovedFilter ? { auto_approved: "1" } : {}),
+          ...(disagreementsFilter ? { disagreements: "1" } : {}),
           ...(onWearablesTab && sourceSystems.length ? { source_systems: sourceSystems.join(",") } : {}),
           // The server picks the default tab until one is clicked, so sending
           // activeVocabulary would fetch across every vocabulary on first load.
@@ -910,7 +920,7 @@ export default function CodeMappingPage() {
       setExpandedGroups(({ [cacheKey]: _failed, ...rest }) => rest);
       setError("Could not load the codes in that group.");
     }
-  }, [selectedVocabulary, debouncedSearch, provenanceFilter, organizationFilter, seenOnly, withNotes, autoApprovedFilter, onWearablesTab, sourceSystems]);
+  }, [selectedVocabulary, debouncedSearch, provenanceFilter, organizationFilter, seenOnly, withNotes, autoApprovedFilter, disagreementsFilter, onWearablesTab, sourceSystems]);
 
   const toggleMembers = useCallback((cacheKey: string, section: MappingSection, scope: { label: string } | { group_system: string }) => {
     if (cacheKey in expandedGroups) {
@@ -939,6 +949,7 @@ export default function CodeMappingPage() {
         seen_only: seenOnly ? "1" : "0",
         ...(withNotes ? { with_notes: "1" } : {}),
         ...(autoApprovedFilter ? { auto_approved: "1" } : {}),
+        ...(disagreementsFilter ? { disagreements: "1" } : {}),
         ...(onWearablesTab && sourceSystems.length ? { source_systems: sourceSystems.join(",") } : {}),
         ...(provenanceFilter ? { provenance: provenanceFilter } : {}),
         ...(organizationFilter ? { organization: organizationFilter } : {}),
@@ -1138,7 +1149,9 @@ export default function CodeMappingPage() {
           include_activity: true,
           // Only an approver is offered it; the server ignores it for anyone else.
           ...(showAutoApprove
-            ? { auto_approve_threshold: autoApproveOff ? "off" : autoApproveThreshold }
+            ? (onAgreement
+              ? { auto_approve_on_agreement: true }
+              : { auto_approve_threshold: autoApproveOff ? "off" : autoApproveThreshold })
             : {}),
         },
       );
@@ -1344,6 +1357,13 @@ export default function CodeMappingPage() {
             onChange={(event) => { setPages({}); setExpandedGroups({}); setAutoApprovedOnly(event.target.checked); }} />
           auto-approved (Suggest)
         </label>}
+        {column === "source_code" && !showMetricColumns && <label className="mb-1 flex items-center gap-1 whitespace-nowrap text-xs font-normal normal-case tracking-normal">
+          <input type="checkbox" checked={disagreementsOnly}
+            aria-label={`${section}: only proposals where the rankers disagree`}
+            title="Filter all source tabs and sections to proposals where Jev and the reranker chose different concepts"
+            onChange={(event) => { setPages({}); setExpandedGroups({}); setDisagreementsOnly(event.target.checked); }} />
+          rankers disagree
+        </label>}
         {sortable ? (
           <button type="button" title={`Sort ${section} by ${label}`} className="inline-flex items-center gap-1 hover:underline focus:outline-2"
             onClick={() => { setPages((previous) => ({ ...previous, [section]: 1 })); setSectionSorts((previous) => ({ ...previous, [section]: {
@@ -1387,7 +1407,10 @@ export default function CodeMappingPage() {
             <td className="px-4 py-3">
               {row.locked_by_username && <span title={`Locked by ${row.locked_by_username}`} className="mr-1 text-amber-500">&#128274;</span>}
               <div className="font-mono text-xs text-slate-900"><span data-testid="source-code">{row.source_code}</span><AxisVariantFlag count={row.axis_variant_count} />
-                {row.has_curator_note && <CuratorNoteMark note={row.notes} />}</div>
+                {row.has_curator_note && <CuratorNoteMark note={row.notes} />}
+                {row.rankers_disagree && <span data-testid="rankers-disagree" role="img" aria-label="Rankers disagree"
+                  title="Jev and the reranker chose different concepts. Review this suggestion before approving it."
+                  className="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">&#9888; rankers disagree</span>}</div>
               {row.source_code_description && <div className="text-xs text-slate-700">{row.source_code_description}</div>}
               {row.source_vocabulary_id && <div className="text-xs text-slate-500">{systemLabel(row)}</div>}
             </td>
@@ -1880,11 +1903,11 @@ export default function CodeMappingPage() {
             Ranker
             <select
               value={rankingModel}
-              onChange={(e) => setRankingModel(e.target.value as "anthropic" | "jev" | "both")}
+              onChange={(e) => setRankingModel(e.target.value as "anthropic" | "jev" | "reranker" | "both")}
               className="h-7 rounded-md border border-slate-300 px-1.5 text-xs"
             >
-              <option value="anthropic">Anthropic</option>
               <option value="jev">Jev</option>
+              <option value="reranker">Reranker</option>
               <option value="both">Both</option>
             </select>
           </label>
@@ -1905,7 +1928,7 @@ export default function CodeMappingPage() {
                 min={autoApproveMin}
                 max={autoApproveMax}
                 value={autoApproveThreshold}
-                disabled={autoApproveOff}
+                disabled={autoApproveOff || onAgreement}
                 onChange={(event) => {
                   autoApproveTouched.current = true;
                   setAutoApproveThreshold(event.target.value === "" ? "" : Number(event.target.value));
@@ -1918,6 +1941,19 @@ export default function CodeMappingPage() {
               %
             </label>
           )}
+          {showAutoApprove && rankingModel === "both" && (
+            <label className="inline-flex items-center gap-1 text-xs text-slate-600"
+              title="Approve a suggestion when Jev and the reranker both choose the same concept. Where they disagree the suggestion stays proposed and is flagged for review. For this run only.">
+              <input
+                type="checkbox"
+                aria-label="Auto-approve on agreement"
+                checked={autoApproveOnAgreement}
+                onChange={(event) => setAutoApproveOnAgreement(event.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300"
+              />
+              Auto-approve on agreement
+            </label>
+          )}
           {showAutoApprove && (
             <label className="inline-flex items-center gap-1 text-xs text-slate-600"
               title="Turn auto-approval off: every suggestion stays proposed for review. Remembered for your next run.">
@@ -1925,6 +1961,7 @@ export default function CodeMappingPage() {
                 type="checkbox"
                 aria-label="Auto-approval off"
                 checked={autoApproveOff}
+                disabled={onAgreement}
                 onChange={(event) => { autoApproveTouched.current = true; setAutoApproveOff(event.target.checked); }}
                 className="h-3.5 w-3.5 rounded border-slate-300"
               />

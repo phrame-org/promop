@@ -2267,6 +2267,16 @@ class SourceCodeConceptMapping(models.Model):
             'clears or replaces it; this is what the analytics bands read (#2856).'
         ),
     )
+    rankers_disagree = models.BooleanField(
+        default=False, db_default=False,
+        help_text=(
+            'When Suggest ranked this code with both rankers (Jev and the reranker), '
+            'they answered and did not choose the same concept, or one declined where '
+            'the other chose. A curator reviews the row; it is never auto-approved '
+            '(#2950). Cleared when a later run ranks the code, and by any curator save '
+            'of the destination.'
+        ),
+    )
     SUGGESTED_ACTION_CHOICES = [('reject', 'Reject')]
     suggested_action = models.CharField(
         max_length=12, choices=SUGGESTED_ACTION_CHOICES, blank=True,

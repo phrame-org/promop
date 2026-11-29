@@ -844,7 +844,7 @@ function estimateText(estimate: Estimate, limit: number) {
     + (estimate.approximate === 'earlier' ? ' From an earlier count: this one took too long, so codes handled since may still be counted.' : '')
     + (estimate.partial ? ` Vocabulary codes never seen were not ${sampled ? '' : 'all '}counted${sampled ? '' : ' in time'}.` : '');
 }
-type RankingModel = 'anthropic' | 'jev' | 'both';
+type RankingModel = 'anthropic' | 'jev' | 'reranker' | 'both';
 
 /** A suggested source with no mapping row yet, shaped for the New Mapping form. */
 function newMappingRow(source: Source, concept: Concept): CodeMappingRow {
@@ -1375,7 +1375,7 @@ function SourceCoverage({ concept, canApprove, currentUserId, readOnly = false, 
         <span className="text-sm text-slate-500">%</span>
         <span className="flex flex-nowrap items-center gap-3">
           <select aria-label="Source suggestion ranker" className={input} value={ranker} disabled={busy} onChange={event => setRanker(event.target.value)}>
-            <option value="jev">Jev assistance</option><option value="anthropic">Anthropic assistance</option>
+            <option value="jev">Jev assistance</option><option value="reranker">Reranker assistance</option>
             <option value="both">Both rankers</option><option value="none">Curator review</option>
           </select>
           <input type="number" aria-label="Maximum source candidates" className={`${input} w-20`} value={limit} min={1} max={100} disabled={busy} onChange={event => setLimit(Number(event.target.value))} />

@@ -444,7 +444,7 @@ def concept_to_code_suggest(request):
     if not isinstance(strategies, list) or not strategies or any(s not in ('umls', 'lexical') for s in strategies):
         raise ValidationError({'strategies': 'Choose umls, lexical, or both.'})
     ranking_model = data.get('ranking_model', 'none')
-    if ranking_model not in ('none', 'anthropic', 'jev', 'both'):
+    if ranking_model not in ('none', 'anthropic', 'jev', 'reranker', 'both'):
         raise ValidationError({'ranking_model': 'Unknown ranker.'})
     include_zero = data.get('include_zero_seen', False)
     if type(include_zero) is not bool:

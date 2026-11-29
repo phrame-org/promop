@@ -78,6 +78,21 @@ def _disable_live_ranking_credentials(monkeypatch, settings):
     settings.JEV_API_KEY = ''
 
 
+@pytest.fixture(autouse=True)
+def _no_live_reranker_model(monkeypatch):
+    """Keep tests from loading the cross-encoder (a multi-gigabyte model) (#2950).
+
+    Tests of the reranker install their own model with ``monkeypatch``; anything else
+    sees the ranker as unavailable, as a deployment without the model would.
+    """
+    from omop_core.mapping import reranker
+
+    def unavailable():
+        raise ImportError('the reranker model is not loaded in tests')
+
+    monkeypatch.setattr(reranker, '_get_model', unavailable)
+
+
 def _seed_reference_data():
     """Create the reference rows that most tests depend on.
 

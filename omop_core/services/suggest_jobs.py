@@ -83,12 +83,19 @@ def selection_summary(params):
         # run). The counts are kept up to date while the run works.
         'auto_approve_state': params.get('auto_approve_state') or (
             'on' if params.get('auto_approve_threshold') is not None else 'off'),
-        'auto_approve_threshold': params.get('auto_approve_threshold'),
+        'auto_approve_threshold': (
+            None if params.get('auto_approve_threshold') == 'agreement' else params.get('auto_approve_threshold')),
+        'auto_approve_mode': 'agreement' if params.get('auto_approve_threshold') == 'agreement' else 'threshold',
         'auto_approve_reason': params.get('auto_approve_reason') or '',
         'auto_approved': 0,
         'auto_approve_errors': 0,
         'model_version': SUGGESTION_MODEL_VERSION,
     }
+
+
+def suggest_auto_approve_module():
+    from omop_core.services import suggest_auto_approve
+    return suggest_auto_approve
 
 
 def _run_auto_approval(run, params):
@@ -105,13 +112,19 @@ def _run_auto_approval(run, params):
     if raw is None:
         state = params.get('auto_approve_state') or 'off'
         return None, None, state, params.get('auto_approve_reason') or ''
-    try:
-        threshold = suggest_auto_approve.parse_threshold(raw)
-    except ValueError:
-        logger.warning('Suggest run %s carries an invalid auto-approval threshold; approving nothing.', run.pk)
-        return None, None, 'disabled', 'invalid'
-    if not isinstance(threshold, int):
-        return None, None, 'off', ''
+    if raw == suggest_auto_approve.ON_AGREEMENT:
+        # "Auto-approve on agreement" (#2950): only meaningful when both rankers run.
+        threshold = suggest_auto_approve.ON_AGREEMENT
+        if params.get('ranking_model') != 'both':
+            return None, None, 'disabled', suggest_auto_approve.REASON_NEEDS_BOTH
+    else:
+        try:
+            threshold = suggest_auto_approve.parse_threshold(raw)
+        except ValueError:
+            logger.warning('Suggest run %s carries an invalid auto-approval threshold; approving nothing.', run.pk)
+            return None, None, 'disabled', 'invalid'
+        if not isinstance(threshold, int):
+            return None, None, 'off', ''
     if params.get('dry_run'):
         return None, None, 'disabled', suggest_auto_approve.REASON_DRY_RUN
     # Read again, not from an object loaded when the run was queued: a curator who has
@@ -309,7 +322,10 @@ def execute_run(run_id: str, params: dict) -> None:
 
     threshold, approver, approve_state, approve_reason = _run_auto_approval(run, params)
     selection = selection_summary(params)
-    selection.update(auto_approve_state=approve_state, auto_approve_threshold=threshold,
+    on_agreement = threshold == suggest_auto_approve_module().ON_AGREEMENT
+    selection.update(auto_approve_state=approve_state,
+                     auto_approve_threshold=None if on_agreement else threshold,
+                     auto_approve_mode='agreement' if on_agreement else 'threshold',
                      auto_approve_reason=approve_reason)
     # A redelivered task (its worker was lost partway) starts again on a row that already
     # holds what the first attempt approved; carry those counts on rather than reset them
