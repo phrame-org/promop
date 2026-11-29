@@ -596,8 +596,12 @@ def test_location_and_alias_fields_are_in_no_disease_list_and_no_csv(staff):
     unmappable = {name for name, category in everything.items()
                   if category in disease_field_sets.NOT_MAPPABLE}
     # Both kinds exist. On cb-v2 the absolute lymphocyte count is an editable
-    # source field, not an alias, so no extension names an alias any more.
+    # source field, not an alias, so no seeded extension names an alias: scope
+    # one to CLL here so the cut is exercised.
     assert {everything[name] for name in unmappable} == {'location', 'alias'}
+    alias = sorted(name for name, category in everything.items() if category == 'alias')[0]
+    disease_profiles.set_field_diseases(alias, ['CLL'])
+    assert alias in disease_profiles.extension_fields('CLL')
 
     for params in ({'disease': 'CLL', 'set': 'extension'}, {'disease': 'CLL'}, {'disease': 'Other'}):
         listed = {d['field_name'] for d in staff.get(MAPPINGS, params).data}
