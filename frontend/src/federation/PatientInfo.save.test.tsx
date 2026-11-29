@@ -398,7 +398,7 @@ describe('embedded PatientInfo wearables (#2819)', () => {
 });
 
 describe('federated PatientInfo added fields (#721)', () => {
-  // Fails on cb-v2 until #2958: no provisional support in the store editor.
+  // Fails on cb-v2 until #2958: the store widget does not carry created fields (#721/#2669).
   it.fails('shows a field added through Field Concept Mapping on its tab, with no Add Field', async () => {
     const original = (client.get as ReturnType<typeof vi.fn>).getMockImplementation()!;
     (client.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
@@ -432,7 +432,7 @@ describe('federated PatientInfo added fields (#721)', () => {
     expect(screen.getByDisplayValue('Fit')).toBeDisabled();
   });
 
-  // Fails on cb-v2 until #2958: no provisional support in the store editor.
+  // Fails on cb-v2 until #2958: the store widget does not carry created fields (#721/#2669).
   it.fails('saves an edit to an added field through the host client (#2669)', async () => {
     const original = (client.get as ReturnType<typeof vi.fn>).getMockImplementation()!;
     (client.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {

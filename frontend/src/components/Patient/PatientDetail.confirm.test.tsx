@@ -68,7 +68,7 @@ function serve(...reads: Record<string, unknown>[]) {
   let served = 0;
   (api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
     if (url.includes('writable-fields')) return Promise.resolve({ data: DESCRIPTORS });
-    if (/\/v1\/patient-records\/\d+\//.test(url) || url.includes('/patient-info/')) {  // the Labs store reads /patient-info/
+    if (/\/v1\/patient-records\/\d+\//.test(url)) {  // the page and the Labs store both read v1 (#2845)
       const info = recordReads[Math.min(served++, recordReads.length - 1)];
       return Promise.resolve({ data: { patient_info: { ...info }, user: null, patient_name: info.patient_name } });
     }

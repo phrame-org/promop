@@ -73,7 +73,7 @@ beforeEach(() => {
   (api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
     if (url.includes('writable-fields')) return Promise.resolve({ data: DESCRIPTORS });
     if (url.includes('custom-patient-fields')) return Promise.resolve({ data: DEFINITIONS });
-    if (/\/v1\/patient-records\/\d+\//.test(url) || url.includes('/patient-info/')) {  // the Labs store reads /patient-info/
+    if (/\/v1\/patient-records\/\d+\//.test(url)) {  // the page and the Labs store both read v1 (#2845)
       return Promise.resolve({ data: { patient_info: { ...record }, user: null, patient_name: 'Alishia Tawny Howell' } });
     }
     return Promise.resolve({ data: [] });

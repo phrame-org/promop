@@ -74,7 +74,7 @@ function serve(
 ) {
   (api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
     if (url.includes('writable-fields')) return Promise.resolve({ data: descriptors });
-    if (/\/v1\/patient-records\/\d+\//.test(url) || url.includes('/patient-info/')) {  // the Labs store reads /patient-info/
+    if (/\/v1\/patient-records\/\d+\//.test(url)) {  // the page and the Labs store both read v1 (#2845)
       const body = typeof record === 'function' ? record() : record;
       return Promise.resolve({ data: { patient_info: { ...body }, user: null, patient_name: BASE.patient_name } });
     }
@@ -242,8 +242,7 @@ describe('Confirm my record with proposals on the page', () => {
     expect(await screen.findByRole('button', { name: 'Confirm Record' })).toBeInTheDocument();
   });
 
-  // Fails on cb-v2 until #2958: no provisional support in the store editor.
-  it.fails('sends an edit that is still waiting for the autosave before it confirms', async () => {
+  it('sends an edit that is still waiting for the autosave before it confirms', async () => {
     serve({ ...BASE, provisional_fields: {} });
     await renderAsPatient();
 
@@ -251,7 +250,10 @@ describe('Confirm my record with proposals on the page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm Record' }));
 
     await waitFor(() => expect(confirmRecord).toHaveBeenCalled());
-    expect(api.patch).toHaveBeenCalledWith(expect.stringContaining('/patient-info/'), { date_of_birth: '1971-02-03' });
+    // The third argument is the request config (client timezone header).
+    const [url, body] = (api.patch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toContain('/patient-info/');
+    expect(body).toEqual({ date_of_birth: '1971-02-03' });
     const patchOrder = (api.patch as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
     const confirmOrder = (confirmRecord as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0];
     expect(patchOrder).toBeLessThan(confirmOrder);
@@ -273,7 +275,8 @@ describe('Confirm my record with proposals on the page', () => {
     expect(await screen.findByTestId('record-confirmation-blocked')).toHaveTextContent('1 value is marked');
   });
 
-  // Fails on cb-v2 until #2958: no provisional support in the store editor.
+  // Fails on cb-v2 until #2958: Confirm Record does not wait for the Labs
+  // store's own save and read (the store editor is separate from the page).
   it.fails('waits for the read that follows a save before confirming, so a late read cannot undo the confirmation', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -325,7 +328,7 @@ describe('Confirm my record with proposals on the page', () => {
   it('still offers the button when the write descriptor cannot be fetched, and the server decides', async () => {
     (api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
       if (url.includes('writable-fields')) return Promise.reject(new Error('network'));
-      if (/\/v1\/patient-records\/\d+\//.test(url) || url.includes('/patient-info/')) {  // the Labs store reads /patient-info/
+      if (/\/v1\/patient-records\/\d+\//.test(url)) {  // the page and the Labs store both read v1 (#2845)
         return Promise.resolve({ data: {
           patient_info: { ...BASE, hemoglobin_g_dl: '11.5', provisional_fields: { hemoglobin_g_dl: 82 } },
           user: null, patient_name: BASE.patient_name,
@@ -395,7 +398,7 @@ describe('Confirm my record while the write descriptor loads', () => {
       if (url.includes('writable-fields')) {
         return new Promise((resolve) => { release = () => resolve({ data: DESCRIPTORS }); });
       }
-      if (/\/v1\/patient-records\/\d+\//.test(url) || url.includes('/patient-info/')) {  // the Labs store reads /patient-info/
+      if (/\/v1\/patient-records\/\d+\//.test(url)) {  // the page and the Labs store both read v1 (#2845)
         return Promise.resolve({ data: {
           patient_info: { ...BASE, bmi: 24, hemoglobin_g_dl: '11.5', provisional_fields: { bmi: 80, hemoglobin_g_dl: 82 } },
           user: null, patient_name: BASE.patient_name,

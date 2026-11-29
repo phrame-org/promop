@@ -99,7 +99,7 @@ describe('PatientDetail and the Source Codes tab', () => {
 
     await act(async () => { await tab.refreshed?.(); });
 
-    // The page and the Labs store both read the record through v1 (#2845).
-    await waitFor(() => expect(recordReads()).toBeGreaterThan(before));
+    // The page and the Labs store each read the record once through v1 (#2845).
+    await waitFor(() => expect(recordReads()).toBe(before + 2));
   });
 });
