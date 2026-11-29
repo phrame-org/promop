@@ -65,7 +65,7 @@ python manage.py reconcile_athena_domains ICD10 --apply --report /tmp/icd10-doma
 Repeat separately for `ICD10CM` when both stored source vocabularies should be
 checked. No implicit alias expands the requested scope. `--database` selects a
 configured Django database alias; running on the HealthTree deployment checks
-that instance's own destinations. No direct operator access from HealthKey is
+that instance's own destinations. No direct operator access from PHRAME is
 needed.
 
 `--delay` defaults to one second between navigations. `--timeout` defaults to 30

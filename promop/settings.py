@@ -1146,7 +1146,7 @@ PHR_OUTCOME_SURVEYS = [
 ]
 PHR_SHARE_SECRET = os.environ.get('PHR_SHARE_SECRET', '')
 # The product name in the invite email ("<name> shared their <product> record").
-PHR_SHARE_PRODUCT_NAME = os.environ.get('PHR_SHARE_PRODUCT_NAME', 'HealthKey')
+PHR_SHARE_PRODUCT_NAME = os.environ.get('PHR_SHARE_PRODUCT_NAME', 'PHRAME')
 # Where a scan happened is read from headers the edge sets from the client IP
 # (e.g. a load balancer's {client_city}). Only list headers the edge overwrites:
 # a client can send any header. Unset, scans are logged without a place.

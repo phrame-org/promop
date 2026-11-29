@@ -2,7 +2,7 @@
 
 phr installations sign their users in against **PROMOP accounts** (phr#43,
 phr `docs/identity-architecture.md`, "promop-hosted"). PROMOP serves the
-HealthKey family's auth contract, the one phr has always exposed, and issues
+PHRAME family's auth contract, the one phr has always exposed, and issues
 its RS256 tokens for its own `Identity` rows. phr keeps no credentials.
 
 ## Endpoints — `/api/v1/family/auth/`
@@ -33,7 +33,7 @@ Credentials are checked exactly as PROMOP's own login checks them
 org listed in `FAMILY_AUTH_APP_URLS` (`phr=https://phr.example.com`) gets its
 verification email for that installation: the link is
 `https://phr.example.com/verify-email?token=…` and the email names the org
-("Confirm your email address for HealthKey PHR"). phr's page completes it with
+("Confirm your email address for PHRAME PHR"). phr's page completes it with
 `POST /api/v1/family/auth/verify-email/ {token}` (PROMOP's own verify
 endpoint). Password-reset emails name the org too, and say who asked (the
 account holder through `/api/v1/auth/request-reset/`, or an administrator).
@@ -94,7 +94,7 @@ On Render staging all of it is in `render.yaml` and applies with a Blueprint
 sync, except the key:
 
 - `FAMILY_AUTH_ISSUER`, `FAMILY_AUTH_AUDIENCE`, `FAMILY_AUTH_SIGNUP_ORGS`
-  (`phr:HealthKey PHR`), `FAMILY_AUTH_APP_URLS` (`phr=https://phr-7kf7.onrender.com`)
+  (`phr:PHRAME PHR`), `FAMILY_AUTH_APP_URLS` (`phr=https://phr-7kf7.onrender.com`)
   and phr's origin in `CORS_ALLOWED_ORIGINS` are values.
 - `FAMILY_AUTH_PRIVATE_KEY` is `sync: false`: entered once. Render can't
   generate an RSA key, and the key must not change between deploys (every

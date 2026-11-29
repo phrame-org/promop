@@ -155,7 +155,7 @@ The migration creates absent mapping rows and concepts, reconciles eligible
 proposals and reports preserved/conflicting rows. Repeated execution does not
 change completed mappings or their choices. Partial completion can be retried;
 reverse migration deliberately retains this reference content. Existing patient
-facts are not repointed. This is the same offline migration for HealthKey staging
+facts are not repointed. This is the same offline migration for PHRAME staging
 and HealthTree upgrades.
 
 ## Staging verification

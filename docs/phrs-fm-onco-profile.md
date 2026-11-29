@@ -1,20 +1,20 @@
-# HealthKey Oncology Patient PHR — PHR-S FM R2 Functional Profile (DRAFT)
+# PHRAME Oncology Patient PHR — PHR-S FM R2 Functional Profile (DRAFT)
 
 A **scoped Functional Profile** of the HL7 Personal Health Record System Functional
-Model R2 (PHR-S FM R2) for **promop**, HealthKey.ai's oncology patient PHR. It selects
+Model R2 (PHR-S FM R2) for **promop**, PHRAME's oncology patient PHR. It selects
 the account-holder-facing functions plus the core Trust-Infrastructure (security, audit,
 terminology, interoperability) functions relevant to an oncology PHR, and declares the
 conformance target for each.
 
 > **Why a profile:** PHR-S FM conformance is inherently *profile-based* — a system
 > "conforms to one or more Functional Profiles," never to the whole 748-SHALL model
-> (Ch. 5). This profile lets HealthKey.ai make a **meaningful, defensible conformance
+> (Ch. 5). This profile lets PHRAME make a **meaningful, defensible conformance
 > claim now** — against a coherent, oncology-relevant subset — rather than waiting for
 > full-model coverage. Documenting the profile (its function/criteria selection) is a
 > recognized vendor pattern; the accompanying **self-attestation**
 > ([`phrs-fm-conformance-claim.md`](phrs-fm-conformance-claim.md)) then attests against it.
 
-**Profile:** HealthKey Oncology Patient PHR · **v0.4** · basis: PHR-S FM R2 ·
+**Profile:** PHRAME Oncology Patient PHR · **v0.4** · basis: PHR-S FM R2 ·
 re-verified 2026-07-27, updated for #318 — **all 25 Essential functions conform** (75/78 SHALL
 MET); the 3 remaining PARTIAL criteria are both in Optional functions (TI.5.2, TI.5.4).
 

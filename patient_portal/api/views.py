@@ -13264,7 +13264,7 @@ class TrialSearchPreferencesViewSet(_OmopFilterMixin, viewsets.ModelViewSet):
         **This replaces `preferences`; it does not merge into it.** The
         method is PATCH and the action is called `upsert`, so the opposite
         is the natural reading and a client has already lost saved filters
-        to it (healthkey-ai/exact#444). In full:
+        to it (phrame-org/exact#444). In full:
 
         * A body carrying `preferences` **replaces the whole object**. Any
           key not in that body is gone from the stored set.

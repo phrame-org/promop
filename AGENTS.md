@@ -1116,7 +1116,7 @@ Every model is one of three kinds, listed in `omop_core/services/instance_data.p
 | Kind | What | Moved by |
 |---|---|---|
 | system | accounts, tokens, sessions, tenancy, audit, caches | never copied |
-| reference | what is needed to import patients: mappings, lookups, therapy reference, HealthKey concepts | `copy_reference_data` |
+| reference | what is needed to import patients: mappings, lookups, therapy reference, PHRAME concepts | `copy_reference_data` |
 | patient | what is known about one person | `copy_patient` |
 
 Both commands **write to `DATABASE_URL`**. Always name the target explicitly —
@@ -1137,12 +1137,12 @@ Copy reference data before patients: concepts and therapy regimens resolve by co
 Rows match on a natural key (`code`, `slug`, `(source_vocabulary_id, source_code)`),
 never on the source pk, and are overwritten from the source. Links travel as
 the related row's natural key. Concepts travel as `(vocabulary_id, concept_code)`:
-Athena ids agree across instances, HealthKey-minted ids do not. A concept not
+Athena ids agree across instances, PHRAME-minted ids do not. A concept not
 loaded here is cleared and reported.
 
 Reference data with a release loader is not copied: Athena vocabularies
 (`load_athena_vocabularies`), UMLS, LOINC classes and survey definitions. Only
-HealthKey-minted concepts are copied, under this instance's own ids.
+PHRAME-minted concepts are copied, under this instance's own ids.
 
 `--prune` deletes field and code mappings the source lacks. It never deletes
 lookups or therapy reference rows, because patient data can point at them.
@@ -4580,10 +4580,9 @@ Run generator:
 
 ### Environment conventions
 
-- **The GitHub repository is `phrame-org/promop`** (it was `healthkey-ai/promop`; the
-  organization changed). Use `phrame-org/promop` for `--repo`, `gh api repos/...` and
+- **The GitHub repository is `phrame-org/promop`** (the organization was previously `healthkey-ai`). Use `phrame-org/promop` for `--repo`, `gh api repos/...` and
   the `origin` remote (`git@github.com:phrame-org/promop.git`). Old
-  `healthkey-ai/promop` links in the docs are stale; GitHub no longer resolves the old
+  `healthkey-ai/promop` links are stale; GitHub no longer resolves the old
   name for this account, so a "repository not found" from `git` or `gh` means a stale
   remote, not lost access.
 

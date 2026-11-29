@@ -59,9 +59,9 @@ minimum query length appropriate for trigram-backed lookup.
 FHIR import no longer mints fake `FHIR-*` concepts under `vocabulary_id='HemOnc'`.
 Inbound HemOnc regimen ids are validated as current standard HemOnc regimen concepts;
 regimen names are matched against HemOnc concepts/synonyms; unmatched names are
-quarantined under HealthKey-local vocabulary rows and recorded in `RegimenMappingGap`.
+quarantined under PHRAME-local vocabulary rows and recorded in `RegimenMappingGap`.
 
-`concept.source` distinguishes external licensed vocabulary rows from HealthKey-local
+`concept.source` distinguishes external licensed vocabulary rows from PHRAME-local
 rows. `report_regimen_mapping_gaps` exposes unresolved regimen names for curation.
 
 ### Patient Therapy Projection

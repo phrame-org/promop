@@ -254,7 +254,7 @@ def test_an_email_invite_carries_the_link_and_can_be_sent_again(patient):
     assert len(mail.outbox) == 1
     message = mail.outbox[0]
     assert message.to == ['amara.chen@example.org']
-    assert message.subject == 'Kevin Johnson shared their HealthKey health record with you'
+    assert message.subject == 'Kevin Johnson shared their PHRAME health record with you'
     assert share['url'] in message.body and 'Hi Dr. Amara Chen' in message.body
 
     assert patient['client'].post(f"/api/v1/phr/shares/{share['id']}/resend/").status_code == 200

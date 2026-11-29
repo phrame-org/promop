@@ -539,7 +539,7 @@ DERIVED_FIELD_TO_CODE = {
     # (the same codes _ASSERTION_FIELDS already reads), so a federated edit round-trips through the
     # existing reader with no second path to clobber it, and the patient's dated edit supersedes an
     # older FHIR assertion of the same concept. Only the two DIRECT booleans here; the inverse_boolean
-    # no_* fields need write-side inversion, deferred to healthkey-ai/promop#699.
+    # no_* fields need write-side inversion, deferred to phrame-org/promop#699.
     'contraceptive_use':             ('8659-8',    'LOINC',  '_get_assertion_data'),
     'consent_capability':            ('75985-6',   'LOINC',  '_get_assertion_data'),
 }

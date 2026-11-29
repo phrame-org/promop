@@ -9,7 +9,7 @@ For questions or support, email **support@healthkey.ai**.
 
 ## Reporting bugs
 
-Open a [GitHub issue](https://github.com/healthkey-ai/promop/issues) and include:
+Open a [GitHub issue](https://github.com/phrame-org/promop/issues) and include:
 
 - A short description of the problem
 - Steps to reproduce it
@@ -35,7 +35,7 @@ invests time in code.
 ### 1. Fork and branch
 
 ```bash
-git clone https://github.com/healthkey-ai/promop.git
+git clone https://github.com/phrame-org/promop.git
 cd promop
 git checkout -b your-feature-branch
 ```

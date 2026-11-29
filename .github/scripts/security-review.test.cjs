@@ -14,9 +14,9 @@ test('any label carrying the word security requires review', () => {
 });
 
 test('finds local, qualified, and URL issue references without duplicates', () => {
-  assert.deepEqual(issueReferences({ title: 'Fix #141', body: 'Closes #141; other/repo#23; https://github.com/other/repo/issues/24' }, 'healthkey-ai/promop'), [
+  assert.deepEqual(issueReferences({ title: 'Fix #141', body: 'Closes #141; other/repo#23; https://github.com/other/repo/issues/24' }, 'phrame-org/promop'), [
     { repository: 'other/repo', number: 24 },
-    { repository: 'healthkey-ai/promop', number: 141 },
+    { repository: 'phrame-org/promop', number: 141 },
     { repository: 'other/repo', number: 23 },
   ]);
 });
@@ -52,7 +52,7 @@ function fixture({ labels = [], files = [], issueLabels = [], reviews = [], brok
   const statuses = [];
   const github = {
     graphql: async () => ({ repository: { pullRequest: { closingIssuesReferences: {
-      nodes: [{ number: 141, repository: { nameWithOwner: 'healthkey-ai/promop' }, labels: { nodes: issueLabels, pageInfo: { hasNextPage: false } } }], pageInfo: { hasNextPage: false },
+      nodes: [{ number: 141, repository: { nameWithOwner: 'phrame-org/promop' }, labels: { nodes: issueLabels, pageInfo: { hasNextPage: false } } }], pageInfo: { hasNextPage: false },
     } } } }),
     paginate: async (method) => method(),
     rest: {
@@ -374,12 +374,12 @@ test('a path carrying stray whitespace cannot slip past classification', () => {
 });
 
 test('issue references are deduplicated numerically and bounded', () => {
-  assert.deepEqual(issueReferences({ title: 'Fix #12', body: 'also #00012 and #0' }, 'healthkey-ai/promop'),
-    [{ repository: 'healthkey-ai/promop', number: 12 }]);
+  assert.deepEqual(issueReferences({ title: 'Fix #12', body: 'also #00012 and #0' }, 'phrame-org/promop'),
+    [{ repository: 'phrame-org/promop', number: 12 }]);
   const many = { title: '', body: Array.from({ length: 21 }, (unused, index) => `#${index + 1}`).join(' ') };
-  assert.throws(() => issueReferences(many, 'healthkey-ai/promop'), /More than 20 linked issues/);
+  assert.throws(() => issueReferences(many, 'phrame-org/promop'), /More than 20 linked issues/);
   const atLimit = { title: '', body: Array.from({ length: 20 }, (unused, index) => `#${index + 1}`).join(' ') };
-  assert.equal(issueReferences(atLimit, 'healthkey-ai/promop').length, 20);
+  assert.equal(issueReferences(atLimit, 'phrame-org/promop').length, 20);
 });
 
 test('a review from a deleted account is ignored, not fatal', () => {

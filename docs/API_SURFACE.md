@@ -98,7 +98,7 @@ Grant type: `client_credentials` via `POST /o/token/`
 
 `PatientRecord` is the 286-column denormalized projection that is the core of PRomop.
 Mapped clinical data enters through OMOP tables or FHIR ingest and is re-derived
-automatically. Profile/admin values enter through HealthKey extension columns on
+automatically. Profile/admin values enter through PHRAME extension columns on
 `Person` and are copied into PatientRecord for compatibility.
 
 Base path: `/api/v1/patient-records/`
@@ -680,7 +680,7 @@ Three write paths, all with the same replace semantics:
 **A request carrying `preferences` replaces the whole object; it does not merge into it.**
 The method is PATCH and the action is called `upsert`, so the opposite is the natural
 reading, and a client built on that reading lost saved filters to it
-(healthkey-ai/exact#444). In full:
+(phrame-org/exact#444). In full:
 
 - A key **absent** from the body is **removed**. That is the only way to remove one:
   a null *inside* the object is stored as the value `null`, not treated as a delete.

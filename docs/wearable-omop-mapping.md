@@ -136,7 +136,7 @@ continue upward from there.
 The last two are vendor scores (an estimated workout effort and a cardiovascular age) that are not
 comparable across vendors, so they get a local concept rather than a generic LOINC or SNOMED one.
 No runtime metric uses them. 0343 matches on `(vocabulary_id, concept_code)`, not on the id as
-0143 does: a HealthKey-minted id is not guaranteed to agree across instances, so it keeps a concept
+0143 does: a PHRAME-minted id is not guaranteed to agree across instances, so it keeps a concept
 that is already present at whatever id it has and only fills in a missing `source`.
 
 **Never mint a real LOINC code under `vocabulary_id='LOINC'`.** Doing so creates a duplicate

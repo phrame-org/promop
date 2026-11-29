@@ -66,7 +66,7 @@ Replace `/path/to/promop` with the absolute path to your PRomop clone.
 Clone the repo and set up the environment:
 
 ```bash
-git clone https://github.com/healthkey-ai/promop.git && cd promop
+git clone https://github.com/phrame-org/promop.git && cd promop
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
@@ -218,7 +218,7 @@ Open `http://localhost:5173/` in your browser. Log in with the superuser credent
 
 PRomop is open source under the Apache 2.0 license. The mCODE import pipeline lives in the `omop_core` app; the `PatientInfo` service and FHIR upload handler are the two most active areas.
 
-- **GitHub:** [healthkey-ai/promop](https://github.com/healthkey-ai/promop)
+- **GitHub:** [phrame-org/promop](https://github.com/phrame-org/promop)
 - **Issues:** bug reports, feature requests, and LOINC mapping gaps all welcome
 - **CLAUDE.md:** the repo's contribution guide is unusually detailed — read it before opening a PR and you'll save yourself a round-trip
 
