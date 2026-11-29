@@ -4941,6 +4941,28 @@ def _combine_slim(sixty, light):
     return None
 
 
+def _confirmed_slim_fields(patient_info: PatientRecord, changed, scan_components) -> set:
+    """Pending SLiM values the next refresh would confirm by value.
+
+    The refresh retires a pending field whose value matches its derivation
+    before it recomputes the verdict. Applying the same rule here keeps a save
+    from treating a just-restored value as an unbacked override and answering
+    differently from that refresh (#2885).
+    """
+    newest = scan_components.get('newest') or {}
+    values = {
+        'clonal_plasma_cells': _decimal_or_none(patient_info.clonal_plasma_cells),
+        'kappa_flc': _decimal_or_none(patient_info.kappa_flc),
+        'lambda_flc': _decimal_or_none(patient_info.lambda_flc),
+        'kappa_lambda_ratio': _decimal_or_none(patient_info.kappa_lambda_ratio),
+    }
+    return {
+        field for field in set(changed) & MEETS_SLIM_INPUT_FIELDS
+        if values[field] is not None and newest.get(field) is not None
+        and values[field] == newest[field]
+    }
+
+
 def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
                       changed_fields=None):
     """Three-valued SLiM from the record's canonical inputs.
@@ -4957,9 +4979,10 @@ def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
     other keeps the scan's answer, so a pending edit of one input cannot
     recombine the other criterion's evidence from the record (`#2876`). Without
     it — in-memory callers, which do not read OMOP history — both criteria come
-    from the record. There is no implicit record fallback for the scan-backed
-    path: the scan reads the live evidence, including the curated marrow the
-    refresh can fill the record from (#2885).
+    from the record. A pending value that matches the newest live evidence the
+    refresh would derive is confirmed, not an override (#2885). There is no
+    implicit record fallback for the scan-backed path: the scan reads the live
+    evidence, including the mapped marrow the refresh can fill the record from.
     """
     record = _slim_record_components(patient_info)
     if scan_components is None:
@@ -4967,6 +4990,7 @@ def derive_meets_slim(patient_info: PatientRecord, *, scan_components=None,
     changed = (
         MEETS_SLIM_INPUT_FIELDS if changed_fields is None else set(changed_fields)
     )
+    changed -= _confirmed_slim_fields(patient_info, changed, scan_components)
     sixty = (
         record['sixty'] if changed & _SLIM_SIXTY_INPUTS
         else scan_components.get('sixty')
@@ -5021,13 +5045,43 @@ def _protein_marker_label(concept_name):
     return labels.pop() if len(labels) == 1 else None
 
 
+def _observation_marrow_percentages(snapshot: OmopSnapshot) -> list:
+    """Every live marrow percentage an approved Observation mapping carries.
+
+    Newest first, all history, so the criterion keeps the same
+    any-qualifying-result rule the Measurement scan uses. Snapshot observations
+    are already cleared-history filtered and ordered newest first.
+    """
+    from omop_core.models import FieldConceptMapping
+    mappings = FieldConceptMapping.objects.filter(
+        field_name='clonal_plasma_cells', status='approved',
+        omop_table__iexact='observation', concept_id__isnull=False,
+    ).exclude(value_kind='json').values_list(
+        'concept_id', 'source_value', 'concept__concept_code')
+    values = []
+    for concept_id, source_value, concept_code in mappings:
+        source = source_value or concept_code
+        for row in snapshot.observations:
+            if (row.observation_concept_id != concept_id
+                    or row.observation_source_value != source):
+                continue
+            value = (
+                row.value_as_number if row.value_as_number is not None
+                else row.value_as_string
+            )
+            value = _decimal_or_none(value)
+            if value is not None:
+                values.append(value)
+    return values
+
+
 def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
     """The scan's per-criterion SLiM answer for one snapshot.
 
     Sixty reads the routed marrow rows (including a percentage an approved
-    mapping carried as text); when those find nothing, it reads the same live
-    curated mapping the refresh can fill the marrow column from, so a deleted
-    row cannot become a positive and a live mapped result is not lost. Light
+    mapping carried as text); when those find nothing, it reads every live
+    marrow result an approved Observation mapping carries, so an older
+    qualifying result counts and a deleted row cannot become a positive. Light
     reads the newest same-event kappa/lambda pair. Each criterion is
     three-valued: no usable result is unknown, not "not met", so an edit's
     partial evidence agrees with the scan (#2876).
@@ -5074,31 +5128,43 @@ def _slim_components_from_snapshot(snapshot: OmopSnapshot) -> dict:
 
     # Only a usable percentage can assess the criterion: a negative or
     # non-finite row is no evidence, the same rule `_slim_record_components`
-    # applies to the record's value.
-    plasma_pcts = [
-        value for value, _unit in slim_vals.get('clonal_plasma_cells', [])
-        if _decimal_or_none(value) is not None
+    # applies to the record's value. The list is oldest first, so its last item
+    # is the value the record's own column would show.
+    marrow_values = [
+        _decimal_or_none(value)
+        for value, _unit in slim_vals.get('clonal_plasma_cells', ())
     ]
-    if not plasma_pcts:
+    marrow_values = [value for value in marrow_values if value is not None]
+    newest_sixty = marrow_values[-1] if marrow_values else None
+    if not marrow_values:
         # The refresh can fill the marrow column from an approved Observation
-        # mapping (or a Measurement the lab routing does not name). Read that
-        # live evidence through the same curated reader the refresh writes from,
-        # so the scan agrees with the record and a deleted row cannot become a
-        # positive through a stale column (#2885).
-        from omop_core.services.omop_projection import curated_values_from_snapshot
-        plasma = _decimal_or_none(
-            curated_values_from_snapshot(snapshot).get('clonal_plasma_cells'))
-        if plasma is not None:
-            plasma_pcts = [float(plasma)]
+        # mapping. Read every live mapped result, not the record's column, so a
+        # qualifying older result counts and a deleted row cannot become a
+        # positive through a stale value (#2885).
+        marrow_values = _observation_marrow_percentages(snapshot)
+        newest_sixty = marrow_values[0] if marrow_values else None
     flc_pair = _select_flc_pair_with_ratio(snapshot.measurements, code_fields)
+
+    # The newest value per input is what the full refresh would derive, so a
+    # pending value equal to it is confirmed and must not override the scan.
+    newest = {'clonal_plasma_cells': newest_sixty}
+    for m, field, value in slim_measurements:
+        if field in ('kappa_flc', 'lambda_flc'):
+            newest[field] = flc_to_canonical(value, m.unit_source_value)
+        elif field == 'kappa_lambda_ratio':
+            newest[field] = _decimal_or_none(value)
 
     # Ratio alone is not enough. A patient with both chains low reaches a ratio
     # of 100 without the absolute burden, and this decides a myeloma defining
     # event.
     components = {
-        'sixty': None if not plasma_pcts else any(v >= 60.0 for v in plasma_pcts),
+        'sixty': (
+            None if not marrow_values
+            else any(v >= Decimal('60') for v in marrow_values)
+        ),
         'light': None if flc_pair is None else _meets_flc_criterion(*flc_pair),
         'pair': flc_pair,
+        'newest': newest,
     }
     snapshot.slim_components_cache['components'] = components
     return components

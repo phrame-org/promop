@@ -83,17 +83,12 @@ def projection_for_descriptor(entry):
 
 
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
-    """Read approved scalar mappings when OMOP is the source of the answer.
+    """Read approved scalar mappings during external OMOP refreshes only.
 
-    Direct saves acknowledge successful projections without reading them back,
-    with one named exception: a SLiM-input save (`slim_components_for_edit`)
-    reads a live mapped marrow result with this reader when no Measurement row
-    carries it, so its verdict cannot drift from the next refresh (#2885). That
-    is the only value a direct save reads back; every other field keeps the
-    write-and-acknowledge rule. Later imports must also be able to read approved
-    mappings even when the field has no built-in extractor (for example
-    supportive therapy dates). All facts come from the snapshot already loaded
-    by that external refresh.
+    Direct saves acknowledge successful projections without reading them back.
+    Later imports must therefore be able to read approved mappings even when
+    the field has no built-in extractor (for example supportive therapy dates).
+    All facts come from the snapshot already loaded by that external refresh.
     """
     from omop_core.services.patient_record_service import (
         PATIENT_RECORD_OMOP_MAPPED_FIELDS, _ASSERTION_DETAIL_FIELDS,

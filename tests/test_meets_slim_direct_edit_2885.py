@@ -427,6 +427,73 @@ def test_a_marrow_edit_projected_into_observation_agrees_with_refresh():
     assert refresh_patient_record(person).meets_slim is True
 
 
+def test_a_pending_value_the_refresh_would_confirm_is_not_an_override():
+    """Reverting an earlier chain edit back to the imported 300 must not make
+    the save answer Unknown: the next refresh drops the marker by value and
+    keeps the same-event pair's True."""
+    record = PatientRecordFactory()
+    person = record.person
+    _measure(person, '36916-5', 300.0, '2024-06-01')
+    _measure(person, '33944-0', 1.0, '2024-06-01')
+    refreshed = refresh_patient_record(person)
+    assert refreshed.meets_slim is True
+    record.kappa_flc = Decimal('250')
+    record.user_edited_fields = ['kappa_flc']
+    record.save()
+
+    response = _patch(record, {'kappa_flc': '300'})
+
+    assert _saved(response, False)['meets_slim'] is True
+    record.refresh_from_db()
+    assert 'kappa_flc' in (record.user_edited_fields or [])
+    assert refresh_patient_record(person).meets_slim is True
+    assert 'kappa_flc' not in refresh_patient_record(person).user_edited_fields
+
+
+def test_a_pending_marrow_equal_to_the_newest_result_keeps_an_older_qualifying_one():
+    """The save and the next refresh both drop a pending 15 % that matches the
+    newest result, so the older 65 % still establishes Sixty."""
+    record = PatientRecordFactory()
+    person = record.person
+    _measure(person, '11118-7', 65.0, '2023-01-01', unit='%')
+    _measure(person, '11118-7', 15.0, '2024-06-01', unit='%')
+    refreshed = refresh_patient_record(person)
+    assert refreshed.meets_slim is True
+    record.clonal_plasma_cells = Decimal('10')
+    record.user_edited_fields = ['clonal_plasma_cells']
+    record.save()
+
+    response = _patch(record, {'clonal_plasma_cells': '15'})
+
+    assert _saved(response, False)['meets_slim'] is True
+    record.refresh_from_db()
+    assert 'clonal_plasma_cells' in (record.user_edited_fields or [])
+    assert refresh_patient_record(person).meets_slim is True
+
+
+def test_an_older_observation_marrow_still_establishes_sixty():
+    """The Observation-backed marrow follows the Measurement rule: any
+    qualifying result counts, while the record shows the newest."""
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    concept = _loinc_concept('11118-7', 'Clonal plasma cells in bone marrow (%)')
+    for day, value in [('2023-01-01', 70.0), ('2024-06-01', 15.0)]:
+        ObservationFactory(
+            person=person, observation_concept=concept,
+            observation_source_value='obs-marrow', observation_date=day,
+            value_as_number=value, unit_source_value='%',
+        )
+    FieldConceptMapping.objects.create(
+        field_name='clonal_plasma_cells', concept=concept,
+        omop_table='observation', source_value='obs-marrow', status='approved',
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.clonal_plasma_cells == 15
+    assert refreshed.meets_slim is True
+
+
 def test_observation_chains_are_not_paired_by_an_edit():
     """Only Measurement rows form the scan's same-event pair. A record filled
     from approved Observation mappings keeps both chains, but an edit must not
