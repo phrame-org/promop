@@ -397,6 +397,13 @@ _OMOP_DERIVED_FIELDS = [
 from omop_core.services.genomics_catalog import patient_fields as _genomic_patient_fields
 _OMOP_DERIVED_FIELDS.extend(_genomic_patient_fields())
 
+#: Patient-stated answers that no OMOP fact may populate or replace (#5986).
+#: They are in the descriptor registry for coverage, but an approved concept
+#: mapping must not read a stored fact back into the answer on refresh.
+RECORD_ONLY_ANSWER_FIELDS = frozenset({
+    'hepatic_adequacy_status', 'haematological_adequacy_status',
+})
+
 PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
     # DOB precision is projected from Person's partial birth-date components,
     # alongside the date itself; neither is an unmapped clinical attribute.
@@ -437,6 +444,10 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # no PET/CT or marrow result to compute it from. Listed for descriptor
     # coverage (and because every concrete data column must be classified).
     'meets_lugano',
+    # Qualitative organ-function answers (#5986). User-entered, never derived:
+    # imported labs must not become a Yes/No. Listed for descriptor coverage,
+    # not in _OMOP_DERIVED_FIELDS, so a refresh cannot clear an answer.
+    'hepatic_adequacy_status', 'haematological_adequacy_status',
     'supportive_therapies', 'supportive_therapy_date',
     'supportive_therapy_start_date', 'supportive_therapy_end_date',
     'supportive_therapy_intent', 'absolute_neutrophile_count_units',

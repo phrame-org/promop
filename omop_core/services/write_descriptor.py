@@ -659,6 +659,9 @@ _TRI_STATE_ANSWERS = frozenset({
     'bone_imaging_result',
     'pregnancy_test_result',
     'no_concomitant_medication_status',
+    # #5986: qualitative organ-function answers; Unknown is a real answer.
+    'hepatic_adequacy_status',
+    'haematological_adequacy_status',
 })
 
 #: Derived verdicts whose third state is a real answer too: a stored NULL means
@@ -1694,6 +1697,22 @@ def build_writable_field_descriptor():
             'assessment), entered directly on the record.'
         ),
     }
+
+    # #5986: the two qualitative adequacy answers are patient-stated facts, not
+    # OMOP-derived results. Pin them to the record even if a curator approves a
+    # concept mapping: no projection on write, and no import can turn a fact
+    # into a patient answer. The tri-state flag is added below.
+    for field in ('hepatic_adequacy_status', 'haematological_adequacy_status'):
+        descriptor[field] = {
+            'kind': KIND_DIRECT,
+            'writable': True,
+            'target': 'patient_record',
+            'value_kind': 'boolean',
+            'reason': (
+                'Patient-reported answer. Stored on the patient record only; '
+                'the matcher never derives it from lab results.'
+            ),
+        }
 
     # Fields whose OMOP write recipe is broken — the curated mapping writes to
     # the wrong table/concept.  They are still directly writable on PatientRecord;

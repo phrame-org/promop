@@ -70,6 +70,14 @@ const DESCRIPTORS: Record<string, unknown> = {
     kind: 'computed', writable: false, inputs: ['height', 'weight'],
     reason: 'Computed from height, weight.',
   },
+  hepatic_adequacy_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'boolean', tri_state: true,
+  },
+  haematological_adequacy_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'boolean', tri_state: true,
+  },
   disease: {
     kind: 'unmapped', writable: false, group: 'needs-concept-set',
     reason: 'No concept set assigned yet.',
@@ -156,6 +164,15 @@ describe('GeneralTab', () => {
     ]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
+  });
+
+  it('renders the organ-function answers as a tri-state answer', async () => {
+    await renderTab({ hepatic_adequacy_status: false, haematological_adequacy_status: null });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    expect(screen.getByText('Organ Function')).toBeVisible();
+    expect(screen.getByLabelText('Hepatic adequacy')).toHaveTextContent('No');
+    expect(screen.getByLabelText('Haematological adequacy')).toHaveTextContent('Unknown');
   });
 
   it('fetches the descriptor', async () => {

@@ -136,6 +136,9 @@ const TRI_STATE_FIELDS = new Set([
   'igm_multiple_myeloma',
   'al_amyloidosis',
   'poems_syndrome',
+  // #5986 qualitative organ-function answers.
+  'hepatic_adequacy_status',
+  'haematological_adequacy_status',
   // Derived verdicts: a stored NULL is "not assessed", not a missing row.
   'meets_crab',
   'meets_slim',
