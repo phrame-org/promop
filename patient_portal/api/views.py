@@ -6270,8 +6270,8 @@ def login_view(request):
                     and GroupAccess.objects.filter(
                         identity=user, pending_email_verification=True,
                     ).exists()):
-                from patient_portal.api.email_verification import send_verification_email
-                send_verification_email(user)
+                from patient_portal.api.email_verification import _truthy, send_verification_email
+                send_verification_email(user, own_app=_truthy(request.data.get('own_app')))
                 return Response({
                     'error': 'Please verify your email address before signing in. '
                              'We have sent a new verification link to your email.',

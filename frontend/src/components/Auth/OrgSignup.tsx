@@ -58,6 +58,7 @@ export default function OrgSignup() {
         password,
         given_name: givenName,
         family_name: familyName,
+        own_app: true,
       });
       // Account created — email verification required before login.
       setVerificationRequired(true);

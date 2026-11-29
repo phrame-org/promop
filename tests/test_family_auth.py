@@ -403,7 +403,7 @@ def test_other_signups_keep_promops_own_link(settings, mailoutbox):
 
     assert "https://promop.test/verify-email?token=" in mailoutbox[-1].body
     assert mailoutbox[-1].subject == "Confirm your email address for PROMOP"
-    assert mailoutbox[-1].body.rstrip().endswith("— The HealthKey team")
+    assert mailoutbox[-1].body.rstrip().endswith("— The PROMOP team")
 
 
 def test_a_malformed_app_url_stops_the_deploy_and_is_ignored_by_mail(settings, mailoutbox):
@@ -478,7 +478,7 @@ def test_an_administrators_reset_says_so_and_other_accounts_keep_promops_link(se
     assert message.subject == "Reset your PROMOP password"
     assert "An administrator has started a password reset for your PROMOP account." in message.body
     assert "https://promop.test/reset-password?uid=" in message.body
-    assert message.body.rstrip().endswith("— The HealthKey team")
+    assert message.body.rstrip().endswith("— The PROMOP team")
 
 
 def test_other_anonymous_requests_do_not_use_up_the_reset_limit(settings):

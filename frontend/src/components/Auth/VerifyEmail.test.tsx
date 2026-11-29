@@ -53,7 +53,7 @@ describe('VerifyEmailBanner', () => {
     render(<VerifyEmailBanner email="user@example.com" />);
     expect(screen.getByRole('status')).toHaveTextContent('user@example.com');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Resend email' }));
-    await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/v1/auth/verify-email/resend/'));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith('/v1/auth/verify-email/resend/', { own_app: true }));
     expect(await screen.findByRole('button', { name: 'Email sent' })).toBeDisabled();
   });
 

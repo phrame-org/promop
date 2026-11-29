@@ -62,7 +62,7 @@ def _send_invitation_email(invitation) -> None:
         f"This link expires in 7 days. If you don't have a PROMOP account yet, "
         f"please contact your administrator — account creation requires admin approval.\n\n"
         f"If you weren't expecting this invitation, you can ignore this email.\n\n"
-        f"— The HealthKey team"
+        f"— The PROMOP team"
     )
     if settings.DEBUG:
         logger.info(
@@ -1078,7 +1078,10 @@ class OrgPatientSignupView(APIView):
 
         # Outside the transaction: a mail failure must not undo the account.
         from patient_portal.api.email_verification import send_verification_email
-        verification_sent = send_verification_email(identity)
+        from patient_portal.api.email_verification import _truthy
+        verification_sent = send_verification_email(
+            identity, own_app=_truthy(request.data.get('own_app')),
+        )
 
         # Do NOT auto-login: the account must verify its email first.
         # The frontend shows a "check your email" message.

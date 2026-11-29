@@ -211,7 +211,7 @@ export class PdfWriter {
     }
     objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
     objects[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
-    const infoEntries = Object.entries({ Title: info.title, Author: info.author, Subject: info.subject, Producer: 'HealthKey' })
+    const infoEntries = Object.entries({ Title: info.title, Author: info.author, Subject: info.subject, Producer: 'PRomop' })
       .filter(([, v]) => v)
       .map(([k, v]) => `/${k} ${textString(v as string)}`);
     const infoObj = add(`<< ${infoEntries.join(' ')} >>`);
