@@ -625,8 +625,10 @@ def move_owned_fact_date(person, field_name, value, projection, fact_date, *,
         return False
     from omop_core.services.cancer_details import projection_scope
     scope = projection_scope(person, field_name, model)
+    # Proposals (``confidence`` set) are never the projection's own rows, and a
+    # same-day proposal is not a different result occupying the target day.
     rows = model.objects.select_for_update().filter(
-        person=person, is_erroneous=False,
+        person=person, is_erroneous=False, confidence__isnull=True,
         **{concept_field: concept_id, src_field: source_value}, **scope,
     )
     if fact_id is not None:
@@ -668,7 +670,7 @@ def move_owned_fact_date(person, field_name, value, projection, fact_date, *,
     if getattr(current, date_field) == fact_date:
         return current.pk
     siblings = model.objects.filter(
-        person=person, is_erroneous=False,
+        person=person, is_erroneous=False, confidence__isnull=True,
         **{concept_field: concept_id, src_field: source_value, date_field: fact_date},
         **scope,
     ).exclude(pk=current.pk)

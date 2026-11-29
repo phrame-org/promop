@@ -10,12 +10,19 @@ from datetime import date
 
 import pytest
 
-from omop_core.services.omop_projection import projected_fact_id
+from django.contrib.contenttypes.models import ContentType
+
+from omop_core.models import Measurement, ProvenanceRecord
+from omop_core.services.omop_projection import (
+    PROJECTION_PROVENANCE_REASON, move_owned_fact_date, projected_fact_id,
+)
 from tests.factories import ConceptFactory, MeasurementFactory, PersonFactory
 
 pytestmark = pytest.mark.django_db
 
 DAY = date(2026, 11, 2)
+LATER = date(2026, 11, 9)
+LATEST = date(2026, 11, 16)
 
 
 def _setup():
@@ -40,3 +47,35 @@ def test_the_projected_fact_id_is_the_approved_row_not_a_newer_proposal():
 
     assert projected_fact_id(person, 'hemoglobin_g_dl', 11.5, projection, DAY) == approved.pk
 
+
+
+def _owned(row):
+    ProvenanceRecord.objects.create(
+        content_type=ContentType.objects.get_for_model(Measurement), object_id=row.pk,
+        source='PATIENT_SELF', source_user_id='patient|1',
+        modification_reason=PROJECTION_PROVENANCE_REASON)
+    return row
+
+
+def test_a_proposal_on_the_target_day_does_not_block_a_date_correction():
+    person, projection, row = _setup()
+    approved = _owned(row(None))
+    row(80, day=LATER)
+
+    moved = move_owned_fact_date(person, 'hemoglobin_g_dl', 11.5, projection, LATER)
+
+    assert moved == approved.pk
+    approved.refresh_from_db()
+    assert approved.measurement_date == LATER
+
+
+def test_a_newer_proposal_with_the_same_value_does_not_hide_the_owned_fact():
+    person, projection, row = _setup()
+    approved = _owned(row(None))
+    row(80, day=LATEST)
+
+    moved = move_owned_fact_date(person, 'hemoglobin_g_dl', 11.5, projection, LATER)
+
+    assert moved == approved.pk
+    approved.refresh_from_db()
+    assert approved.measurement_date == LATER
