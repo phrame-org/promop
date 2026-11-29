@@ -7236,15 +7236,24 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
             **({} if shared_form else custom_field_values.descriptor_entries()),
         })
         named = [value for value in request.query_params.getlist('disease') if value.strip()]
+        out_of_profile = frozenset()
         if named:
             with public_errors(disease_profiles.ScopeError, field='detail'):
                 codes = disease_profiles.profile_codes(named)
-            descriptor = disease_profiles.profile(descriptor, codes)
+            scoped = disease_profiles.profile(descriptor, codes)
+            out_of_profile = frozenset(descriptor) - frozenset(scoped)
+            descriptor = scoped
         if meta is not None:
             descriptor[DESCRIPTOR_META_KEY] = meta
 
         def shared(entries, **kwargs):
-            enriched = patient_form_descriptors(entries, **kwargs)
+            # The shared form adds its inputs from FORM_INPUTS; one the profile
+            # left out must stay out.
+            enriched = {
+                name: entry
+                for name, entry in patient_form_descriptors(entries, **kwargs).items()
+                if name not in out_of_profile
+            }
             if meta is not None:
                 enriched[DESCRIPTOR_META_KEY] = meta
             return enriched

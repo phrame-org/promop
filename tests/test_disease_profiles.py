@@ -518,6 +518,16 @@ def test_writable_fields_for_a_disease_are_the_base_record_plus_its_extension(st
     assert staff.get(WRITABLE, {'disease': ''}).data == everything
 
 
+def test_the_shared_form_keeps_to_the_profile_it_was_asked_for(staff):
+    # The shared form adds its inputs (FORM_INPUTS) after the profile filter;
+    # tnbc_status is one of them and is breast-only.
+    assert staff.get(WRITABLE).data['tnbc_status']['diseases'] == ['BC']
+    mm = staff.get(WRITABLE, {'disease': 'MM'}, HTTP_X_PATIENT_FORM='1').data
+    assert 'myeloma_type' in mm and 'hemoglobin_g_dl' in mm
+    assert 'tnbc_status' not in mm and 'estrogen_receptor_status' not in mm
+    assert 'tnbc_status' in staff.get(WRITABLE, {'disease': 'BC'}, HTTP_X_PATIENT_FORM='1').data
+
+
 def test_both_descriptors_give_every_field_the_same_scope(staff):
     disease_profiles.set_field_diseases('hemoglobin_g_dl', ['MM'])
     writable = staff.get(WRITABLE).data
