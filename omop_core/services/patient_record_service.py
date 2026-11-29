@@ -397,6 +397,13 @@ _OMOP_DERIVED_FIELDS = [
 from omop_core.services.genomics_catalog import patient_fields as _genomic_patient_fields
 _OMOP_DERIVED_FIELDS.extend(_genomic_patient_fields())
 
+#: Patient-stated answers that no OMOP fact may populate or replace (#5986).
+#: They are in the descriptor registry for coverage, but an approved concept
+#: mapping must not read a stored fact back into the answer on refresh.
+RECORD_ONLY_ANSWER_FIELDS = frozenset({
+    'hepatic_adequacy_status', 'haematological_adequacy_status',
+})
+
 PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
     # DOB precision is projected from Person's partial birth-date components,
     # alongside the date itself; neither is an unmapped clinical attribute.

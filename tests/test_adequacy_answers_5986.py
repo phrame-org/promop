@@ -18,7 +18,9 @@ from omop_core.services.write_descriptor import (
     build_writable_field_descriptor,
 )
 from patient_portal.models import Identity
-from tests.factories import ConceptFactory, PatientRecordFactory, PersonFactory
+from tests.factories import (
+    ConceptFactory, ObservationFactory, PatientRecordFactory, PersonFactory,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -104,3 +106,28 @@ def test_an_approved_mapping_cannot_turn_the_answer_into_a_projection():
     assert entry['kind'] == KIND_DIRECT
     assert entry['writable'] is True
     assert 'projection' not in entry
+
+
+def test_refresh_cannot_populate_the_answer_from_an_approved_observation():
+    person = PersonFactory()
+    PatientRecordFactory(person=person, hepatic_adequacy_status=None)
+    concept = ConceptFactory()
+    FieldConceptMapping.objects.create(
+        field_name='hepatic_adequacy_status',
+        concept=concept,
+        vocabulary_id='SNOMED',
+        concept_code='OBS-ADEQUACY',
+        source_value='OBS-ADEQUACY',
+        omop_table='observation',
+        status='approved',
+    )
+    ObservationFactory(
+        person=person,
+        observation_concept=concept,
+        observation_source_value='OBS-ADEQUACY',
+        value_as_number=1,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.hepatic_adequacy_status is None

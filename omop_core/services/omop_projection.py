@@ -91,8 +91,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
     All facts come from the snapshot already loaded by that external refresh.
     """
     from omop_core.services.patient_record_service import (
-        PATIENT_RECORD_OMOP_MAPPED_FIELDS, _ASSERTION_DETAIL_FIELDS,
-        _latest_assertion_rows, _latest_blood_count_measurements,
+        PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,
+        _ASSERTION_DETAIL_FIELDS, _latest_assertion_rows,
+        _latest_blood_count_measurements,
         _latest_loinc_measurement,
     )
     from omop_core.services.clinical_units import (
@@ -107,6 +108,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
     readable_fields = {
         field.name: field for field in PatientRecord._meta.concrete_fields
         if field.name in PATIENT_RECORD_OMOP_MAPPED_FIELDS
+        and field.name not in RECORD_ONLY_ANSWER_FIELDS
         and field.name not in get_serializer_read_only_fields()
         and field.name not in _LIFECYCLE_FIELDS
         and field.name not in _WRITE_RECIPE_INCOMPLETE
