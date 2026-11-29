@@ -1382,6 +1382,11 @@ def _attestation_source(user, person):
     return 'clinician'
 
 
+def _request_revision_writer(patient_record, previous_values, request):
+    """``revision_writer`` for the explicit-answer endpoints, which pass the request."""
+    return _write_record_revisions(patient_record, previous_values, request.user)
+
+
 def _write_record_revisions(patient_record, previous_values, user, source=''):
     """Persist field-level revision-history rows for a PatientRecord update.
 
@@ -7014,7 +7019,7 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
             return denied
         from .preexisting_conditions import write_answer
         return write_answer(request, record, source=source,
-                            revision_writer=_write_record_revisions)
+                            revision_writer=_request_revision_writer)
 
     @action(detail=True, methods=['get', 'post'], url_path='negative-answer',
             permission_classes=[PatientCrudPermission, PatientSelfScopePermission])
@@ -7042,7 +7047,7 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         if denied is not None:
             return denied
         return write_answer(request, record, source=source,
-                            revision_writer=_write_record_revisions)
+                            revision_writer=_request_revision_writer)
 
     def _linked_account_block(self, request, person, patient_info):
         """The ``user`` block, by what the reader is to the linked account (#2845).
