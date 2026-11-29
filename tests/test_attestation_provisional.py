@@ -22,8 +22,11 @@ from patient_portal.models import Identity, PatientUser
 pytestmark = pytest.mark.django_db
 # cb-v2: hemoglobin_g_dl is computed from its source pair, so a proposal on it
 # is not counted as one the patient can edit and does not block the attestation.
+# The confirmation is accepted (status or blocker-list assertion) or its 200
+# body has no `provisional_fields` (KeyError); nothing else counts as expected.
 PORT_2958 = pytest.mark.xfail(
-    strict=True, reason='cb-v2 source-pair labs do not block the attestation yet (#2958)')
+    strict=True, raises=(AssertionError, KeyError),
+    reason='cb-v2 source-pair labs do not block the attestation yet (#2958)')
 
 CONFIRM = '/api/patient-info/me/confirm/'
 

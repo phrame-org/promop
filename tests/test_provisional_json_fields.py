@@ -559,8 +559,9 @@ def test_echoing_a_merged_list_is_a_no_op_and_keeps_the_proposal(snomed, person,
     assert field in _get(client, person)['provisional_fields']
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    'cb-v2 refuses a whole-record echo after a refresh: null count pair (#2960)'))
+@pytest.mark.xfail(
+    strict=True, raises=pytest.RaisesExc(AssertionError, match='Choose a supported count unit'),
+    reason='cb-v2 refuses a whole-record echo after a refresh: null count pair (#2960)')
 @pytest.mark.parametrize('field,setup', ECHOES)
 def test_a_whole_record_autosave_echo_is_a_no_op(snomed, person, field, setup):
     setup(person)
