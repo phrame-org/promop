@@ -146,3 +146,90 @@ def test_an_ambiguous_regimen_is_audited_without_the_drugs():
     assert '"regimen_match_ambiguous"' in record.getMessage()
     assert '"drug_count": 3' in record.getMessage()
     assert SENTINEL not in _everything(records)
+
+
+@pytest.mark.django_db
+def test_an_unreadable_flc_unit_is_logged_as_present_not_spelled(caplog):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(
+            concept_code='36916-5', vocabulary=VocabularyFactory(vocabulary_id='LOINC')),
+        measurement_source_value='36916-5', measurement_date=date(2024, 1, 1),
+        value_as_number=12.5, unit_source_value=SENTINEL,
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        refresh_patient_record(person)
+
+    flc = [r for r in caplog.records if r.getMessage().startswith('FLC projected without unit conversion')]
+    assert flc and all('(present)' in r.getMessage() for r in flc)
+    assert SENTINEL not in _everything(caplog.records)
+
+
+def test_a_failure_in_an_installed_package_still_names_its_place(monkeypatch):
+    # CancerBot installs omop_core under site-packages: its own frames must not
+    # be skipped as a library's, or a failure is logged by type alone.
+    import traceback
+
+    from omop_core.services import rederivation_preview
+
+    installed = '/venv/lib/python3.12/site-packages/'
+    monkeypatch.setattr(rederivation_preview, '_OWN_PACKAGES', (f'{installed}omop_core/',))
+    frames = [
+        traceback.FrameSummary(f'{installed}omop_core/services/patient_record_service.py',
+                               1200, 'refresh_patient_record', lookup_line=False),
+        traceback.FrameSummary(f'{installed}psycopg/cursor.py', 97, 'execute', lookup_line=False),
+    ]
+
+    assert rederivation_preview._app_location(frames) == (
+        'patient_record_service.py:1200 in refresh_patient_record')
+
+
+def _audit_records():
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    audit = logging.getLogger('audit')  # propagate=False in settings: caplog would miss it
+    audit.addHandler(handler)
+    return audit, handler, records
+
+
+@pytest.mark.django_db
+def test_a_skipped_episode_is_audited_without_its_line():
+    from omop_core.services.episode_service import upsert_therapy_line_episode
+
+    audit, handler, records = _audit_records()
+    try:
+        # No Treatment Regimen concept in the test vocabulary: the upsert skips.
+        result = upsert_therapy_line_episode(PersonFactory(), line_number=7319)
+    finally:
+        audit.removeHandler(handler)
+
+    assert result.episode is None
+    [record] = [r for r in records if 'episode_upsert_skipped' in r.getMessage()]
+    assert '7319' not in _everything([record])
+
+
+@pytest.mark.django_db
+def test_a_therapy_concept_missing_from_the_vocabulary_is_audited_without_it():
+    from omop_core.services.mappings import CONCEPT_TREATMENT_REGIMEN
+    from omop_core.services.omop_write_service import _sync_therapy_line
+
+    ConceptFactory(concept_id=CONCEPT_TREATMENT_REGIMEN, concept_code=str(CONCEPT_TREATMENT_REGIMEN))
+    patient_info = SimpleNamespace(
+        first_line_therapy=f'{SENTINEL} regimen', first_line_start_date=None,
+        first_line_end_date=None, first_line_outcome=None,
+        first_line_therapy_concept_id=987602954)
+    audit, handler, records = _audit_records()
+    try:
+        try:
+            _sync_therapy_line(PersonFactory(), patient_info, 7319, 'first_line', date(2024, 1, 1))
+        except Exception:  # noqa: BLE001 -- only the audit line before the write is under test
+            pass
+    finally:
+        audit.removeHandler(handler)
+
+    [record] = [r for r in records if 'therapy_concept_not_in_vocab' in r.getMessage()]
+    for value in ('987602954', '7319', SENTINEL):
+        assert value not in _everything([record])

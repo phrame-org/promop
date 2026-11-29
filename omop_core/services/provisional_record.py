@@ -79,6 +79,7 @@ def _failure(person_id, exc):
     from omop_core.services.rederivation_preview import describe_failure, failure_detail
     return failure_detail(describe_failure(person_id, exc))
 
+
 # Finding which source codes decide a field re-reads the provisional rows once
 # per code group. A person with more groups than this gets the lowest
 # confidence among all of them on every provisional field instead: never an

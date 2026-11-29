@@ -126,8 +126,9 @@ def blood_count_projection(field, row):
     unit = measurement_count_unit(row)
     value = blood_count_to_canonical(row.value_as_number, unit)
     if value is None:
-        logger.warning('%s projection skipped: unsupported/absent unit or invalid count (unit %s)',
-                       field, unit_presence(unit))
+        reason = 'invalid_count' if blood_count_to_canonical(1, unit) is not None else 'unsupported_unit'
+        logger.warning('%s projection skipped for person_id=%s: %s (unit %s)',
+                       field, row.person_id, reason, unit_presence(unit))
     if field == 'anc_thousand_per_ul':
         return {
             field: value,
