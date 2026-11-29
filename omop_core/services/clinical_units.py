@@ -112,12 +112,22 @@ def measurement_count_unit(row):
     return count_unit(row.unit_source_value, unit.concept_code if unit and unit.vocabulary_id == 'UCUM' else None)
 
 
+def unit_presence(text):
+    """'absent' or 'present': what a log may say about a row's unit text.
+
+    Not the text itself. It is the source system's free text, copied from the
+    patient's record (#2954).
+    """
+    return 'present' if (text or '').strip() else 'absent'
+
+
 def blood_count_projection(field, row):
     """Return coherent canonical and legacy pairs, including explicit unknowns."""
     unit = measurement_count_unit(row)
     value = blood_count_to_canonical(row.value_as_number, unit)
     if value is None:
-        logger.warning('%s projection skipped: unsupported/absent unit or invalid count (unit=%r)', field, unit)
+        logger.warning('%s projection skipped: unsupported/absent unit or invalid count (unit %s)',
+                       field, unit_presence(unit))
     if field == 'anc_thousand_per_ul':
         return {
             field: value,
