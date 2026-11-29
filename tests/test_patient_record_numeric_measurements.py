@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 
+from omop_core.models import PatientRecord
 from omop_core.services.patient_record_service import (
     PATIENT_RECORD_OMOP_MAPPED_FIELDS,
     _clear_overflowing_decimal_fields,
@@ -82,11 +83,13 @@ def test_overflowing_measurement_does_not_abort_other_derived_values(caplog):
     # The field and its precision, not the value: a log carries no patient
     # value (#2954).
     # (The measurement's own save refreshes too, so there is more than one.)
+    column = PatientRecord._meta.get_field('platelet_count_thousand_per_ul')
+    precision = f'max_digits={column.max_digits} decimal_places={column.decimal_places}'
     warnings = [r for r in caplog.records if r.getMessage().startswith('Skipping overflowing')]
     assert warnings
     for warning in warnings:
         assert 'platelet_count_thousand_per_ul' in warning.getMessage()
-        assert 'max_digits=8 decimal_places=3' in warning.getMessage()
+        assert precision in warning.getMessage()
         assert '251000000' not in repr(warning.args)
     assert '251000000' not in caplog.text
 
