@@ -351,9 +351,8 @@ def _reported_name(field: str, defined: frozenset[str]) -> str:
 def _refresh_logging_silenced():
     """Drop every log record while the refresh runs.
 
-    The refresh's own diagnostics quote what they diagnose -- a source unit's
-    text, an overflowing value -- next to the person_id, and with no handler
-    configured Python prints them on the operator's stderr. They belong to
+    The refresh's own diagnostics name a person_id and a field, and with no
+    handler configured Python prints them on the operator's stderr. They belong to
     the backfill, which runs the same refresh for real; the preview reports
     its failures itself, by type (see the command).
     """
