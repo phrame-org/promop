@@ -209,15 +209,16 @@ def test_a_fraction_is_a_percentage_and_a_percentage_stays_one():
     assert [r.value for r in batch.readings] == pytest.approx([97.0, 96.0, 28.0])
 
 
-def test_the_general_heart_rate_and_other_unread_types_are_named_and_not_stored():
+def test_unread_types_are_named_and_counted_and_not_stored():
     batch = read([
-        record('HKQuantityTypeIdentifierHeartRate', 71, unit='bpm'),
         record('HKQuantityTypeIdentifierBloodGlucose', 99, unit='mg/dL'),
+        record('HKQuantityTypeIdentifierBloodGlucose', 101, unit='mg/dL', id='g2'),
         record(None, 1), record('', 1), record(7, 1), record('odd\x00type\n' + 'x' * 200, 1),
     ])
     assert batch.readings == []
     assert '(no type)' in batch.unrecognized
-    assert 'HKQuantityTypeIdentifierHeartRate' in batch.unrecognized
+    assert batch.unrecognized_counts['HKQuantityTypeIdentifierBloodGlucose'] == 2
+    assert batch.unrecognized_counts['(no type)'] == 3
     assert all(len(name) <= 64 and name.isprintable() for name in batch.unrecognized)
     assert batch.rejected == 0
 
@@ -288,8 +289,12 @@ def test_sleep_is_the_stages_asleep_by_the_day_each_started():
         stage('rem', '2026-11-20T09:20:00Z', '2026-11-20T10:05:00Z'),
         stage('unknown', '2026-11-20T10:05:00Z', '2026-11-20T10:30:00Z'),
     ])
-    assert [r.metric_key for r in batch.readings] == ['sleep_duration'] * 4
-    assert sum(r.value for r in batch.readings) == pytest.approx(5.25)
+    totals = [r for r in batch.readings if r.metric_key == 'sleep_duration']
+    assert len(totals) == 4
+    assert sum(r.value for r in totals) == pytest.approx(5.25)
+    stages = {r.metric_key: r.value for r in batch.readings if r.metric_key != 'sleep_duration'}
+    assert stages == pytest.approx({'sleep_light_duration': 2.0, 'sleep_deep_duration': 1.0,
+                                    'sleep_rem_duration': 0.75})
     assert batch.rejected == 0
 
 
@@ -305,7 +310,7 @@ def test_a_sleep_stage_with_no_believable_length_is_rejected(start, end):
 def test_only_what_is_read_counts_towards_the_limit(monkeypatch):
     """The SDK sends a refused batch again unchanged, so nothing it skips may refuse one."""
     monkeypatch.setattr(ow, 'MAX_ITEMS', 2)
-    skipped = [record('HKQuantityTypeIdentifierHeartRate', 70 + i, unit='bpm', id=f'hr{i}') for i in range(50)]
+    skipped = [record('HKQuantityTypeIdentifierBloodGlucose', 70 + i, unit='mg/dL', id=f'hr{i}') for i in range(50)]
     batch = read([record(STEPS, 1, id='a'), *skipped, record(STEPS, 2, id='b')],
                  sleep=[stage('awake', '2026-11-20T08:00:00Z', '2026-11-20T08:20:00Z')] * 20,
                  workouts=[{'type': 'RUNNING'}] * 20)

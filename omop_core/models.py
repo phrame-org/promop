@@ -3724,6 +3724,11 @@ class OpenWearablesConnection(models.Model):
     # HealthKit rarely says where a record was taken, and a step at 23:30
     # belongs to that evening, not to the next day in UTC.
     time_zone = models.CharField(max_length=64, blank=True, default='')
+    # What this phone sends that the server does not read (#2963):
+    # {record type: {"records": count so far, "first_seen": ISO, "last_seen": ISO}}.
+    # Counts and dates only, never a value. An administrator reads it to see
+    # which types are worth mapping.
+    unrecognized_types = models.JSONField(default=dict, blank=True)
 
     class Meta:
         db_table = 'open_wearables_connection'

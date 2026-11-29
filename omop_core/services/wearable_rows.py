@@ -87,9 +87,8 @@ HEALTH_CONNECT_CODES = {
 
 def _apple_codes() -> dict:
     """metric key -> HealthKit identifier, the inverse of the export parser's map."""
-    from omop_core.services.wearable_parsers import _APPLE_SLEEP_TYPE, _APPLE_TYPE_MAP
-    return {**{metric: code for code, metric in _APPLE_TYPE_MAP.items()},
-            'sleep_duration': _APPLE_SLEEP_TYPE}
+    from omop_core.services.wearable_parsers import apple_metric_codes
+    return apple_metric_codes()
 
 
 def default_table(metric_key) -> str:
@@ -354,8 +353,8 @@ def describe(person, entries) -> None:
             and entry.get('omop_table') in TABLES]
     if not mine:
         return
-    from omop_core.services.wearable_parsers import _APPLE_SLEEP_TYPE, _APPLE_TYPE_MAP
-    apple = {**_APPLE_TYPE_MAP, _APPLE_SLEEP_TYPE: 'sleep_duration'}
+    from omop_core.services.wearable_parsers import apple_metric_codes
+    apple = {code: metric for metric, code in apple_metric_codes().items()}
     health_connect = {code: metric for metric, code in HEALTH_CONNECT_CODES.items()}
     mapping_metrics = dict(
         SourceCodeConceptMapping.objects

@@ -861,6 +861,67 @@ cm), energy (`Cal`, `kcal`, `kJ` to kcal), weight (`kg`, `g`, `lb` to kg),
 exercise time (`min`, `s`, `h` to min). A percentage sent as a fraction is
 multiplied by 100. Anything else is rejected and counted.
 
+### Apple Watch types (#2963)
+
+The phone sync reads more than `export.zip` does. The extra types live in
+`wearable_parsers._APPLE_PHONE_TYPE_MAP`, not `_APPLE_TYPE_MAP`: the export
+parser ignores each record's unit, the sync converts units. Their registry is
+`WEARABLE_PHONE_METRICS` in `mappings.py` (code, unit, day bounds, category,
+measure class). `WEARABLE_CONCEPT_CODE` and `WEARABLE_METRIC_FIELDS` are
+unchanged: none of these has a 30-day `PatientRecord` field.
+
+| Metric key | HealthKit source | Day value | Concept |
+|---|---|---|---|
+| `distance_cycling` | `DistanceCycling` | sum, m | LOINC 93818-3 |
+| `heart_rate` | `HeartRate` | mean | LOINC 8867-4 |
+| `heart_rate_min`, `heart_rate_max` | `HeartRate#min`, `#max` | lowest, highest | HK-WEAR-HR-MIN, -MAX |
+| `heart_rate_recovery_one_minute` | `HeartRateRecoveryOneMinute` | mean | HK-WEAR-HR-RECOVERY-1MIN |
+| `walking_asymmetry_percentage` | `WalkingAsymmetryPercentage` | mean, % | HK-WEAR-WALK-ASYMMETRY |
+| `six_minute_walk_test_distance` | `SixMinuteWalkTestDistance` | mean, m | LOINC 64098-7 |
+| `body_temperature` | `BodyTemperature` | mean, Cel | LOINC 8310-5 |
+| `apple_sleeping_wrist_temperature` | `AppleSleepingWristTemperature` | mean, Cel | HK-WEAR-WRIST-TEMP |
+| `running_power`, `running_vertical_oscillation`, `running_ground_contact_time` | `Running*` | mean | HK-WEAR-RUNNING-POWER, -RUN-VERT-OSC, -RUN-GCT |
+| `cycling_power`, `cycling_cadence`, `cycling_speed` | `Cycling*` | mean (km/h for speed) | HK-WEAR-CYCLING-* |
+| `mindful_minutes` | `MindfulSession` (end - start) | sum | HK-WEAR-MINDFUL-MIN |
+| `workout_minutes`, `workout_count` | the sync's workouts | sum | HK-WEAR-WORKOUT-MIN, -COUNT |
+| `sleep_rem_duration`, `sleep_deep_duration`, `sleep_light_duration` | sleep stages | sum, h | LOINC 93829-0, 93831-6, 93830-8 |
+
+Design choices:
+
+- **Heart rate is aggregated, not stored as samples.** A watch writes thousands
+  of samples a day; one row per sample would swamp `measurement` and no reader
+  wants a single one. The day's mean, lowest and highest are three rows. The
+  extremes are kept in `OpenWearablesDay.total` with no record keys: taking a
+  reading twice cannot move an extreme, so they stay right after the mean's
+  record keys are full or the day is closed (a closed day is left alone). A
+  record outside 20-250 bpm is rejected so one artifact is not the day's
+  highest.
+- **Workouts become a day's minutes and sessions.** What happened in a workout
+  is already in the day's step, energy and heart rate records, and a workout
+  as an OMOP event (type, route, laps) is a larger design than a daily
+  summary. The day is the day it started; a workout over 24 h or with no
+  usable start and end is rejected.
+- **Sleep keeps the total and adds REM, deep and core (light) time**, which
+  have LOINC codes. Awake and in-bed spans are not stored: in bed is not
+  sleep, and an awake span means different things to different sources.
+- **A unit is converted or the record is refused**, as for the existing
+  metrics; a temperature in anything but Celsius is refused, not converted.
+- Every code is a **proposed** `Apple` mapping (`seed_wearable_device_mappings`),
+  so rows are provisional or unresolved until a curator approves one. A row
+  the HL7 PHR seed already queued with no destination only gets the
+  destination; one with a destination is kept.
+- Minted concepts (14, ids 2029606357-2029606370): migration 0383 and
+  `concept_fixtures.py`, matched on (vocabulary, code) like 0343.
+
+**Not available through the SDK**, so nothing is mapped: exercise minutes,
+stand minutes, walking heart rate average, environmental and headphone audio
+levels, AFib burden and ECG. (Exercise minutes and walking heart rate arrive
+only from an `export.zip`.)
+
+**What a phone sends that is not read** is counted per HealthKit type on the
+connection (`unrecognized_types`: records, first and last seen; no values) and
+read by staff and org admins at `GET /api/v1/open-wearables/unrecognized-types/`.
+
 ### Beside the file uploads
 
 - For an averaged metric the sync's value for a day stands, and an

@@ -8567,6 +8567,8 @@ class SeedWearableDeviceMappingsTest(TestCase):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_METRICS, GARMIN_METRICS,
         )
+        # The phone sync's metrics point at concepts these fixtures do not seed
+        # (tests/test_phone_sync_watch_types.py seeds and checks them).
         cls.apple_count = len(APPLE_METRICS)
         cls.garmin_count = len(GARMIN_METRICS)
         seed_test_concepts()
@@ -8585,7 +8587,9 @@ class SeedWearableDeviceMappingsTest(TestCase):
         count = SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Apple',
         ).count()
-        self.assertEqual(count, self.apple_count)
+        # At least the long-standing ones; the phone sync's (#2963) are seeded
+        # beside them wherever their concepts exist.
+        self.assertGreaterEqual(count, self.apple_count)
 
     def test_creates_all_garmin_metrics(self):
         call_command('seed_wearable_device_mappings', verbosity=0)
@@ -8700,11 +8704,14 @@ class SeedWearableDeviceSourceUnitsTest(TestCase):
     def test_new_rows_carry_the_category_measure_class_and_metric_key(self):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS,
+            APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS,
             GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS,
         )
         call_command('seed_wearable_device_mappings', verbosity=0)
         for vocabulary, categories, measure_classes, metric_keys in (
-            ('Apple', APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS),
+            ('Apple', {**APPLE_CATEGORIES, **APPLE_PHONE_CATEGORIES},
+             {**APPLE_MEASURE_CLASSES, **APPLE_PHONE_MEASURE_CLASSES},
+             {**APPLE_METRIC_KEYS, **APPLE_PHONE_METRIC_KEYS}),
             ('Garmin', GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS),
         ):
             rows = self._rows().filter(source_vocabulary_id=vocabulary)
