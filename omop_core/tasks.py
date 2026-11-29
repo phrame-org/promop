@@ -3,8 +3,9 @@
 from typing import Any
 
 import requests
-from celery import shared_task
+from celery import Task, shared_task
 from celery.signals import worker_ready, worker_shutting_down
+from django.conf import settings
 from django.db import OperationalError, ProgrammingError
 
 from omop_core.models import Person
@@ -151,6 +152,22 @@ def refresh_patient_record_task(person_id: int) -> dict[str, Any]:
     }
 
 
+@shared_task(name='omop_core.refresh_custom_field_records', autoretry_for=(Exception,),
+             retry_backoff=60, max_retries=3, soft_time_limit=840)
+def refresh_custom_field_records_task(mapping_id: int, after: int = 0) -> dict[str, Any]:
+    """Derive one chunk of the people with a fact at a created field's concept, then queue the next (#2941).
+
+    The cursor (the last person id finished) travels in the arguments, so a task
+    killed at its time limit retries the same chunk, which is idempotent.
+    """
+    from omop_core.services.custom_field_rederive import run_chunk
+
+    result = run_chunk(mapping_id, after)
+    if result['next_after'] is not None:
+        refresh_custom_field_records_task.delay(mapping_id, result['next_after'])
+    return result
+
+
 @shared_task(name='omop_core.project_field_to_omop')
 def project_field_to_omop_task(mapping_pk: int) -> dict[str, Any]:
     """Project PatientRecord values into OMOP for one approved field mapping.
@@ -181,6 +198,28 @@ def repoint_mapping_rows_task(mapping_id: int) -> dict[str, Any]:
     return {'mapping_id': mapping_id, **run_repoint(mapping_id)}
 
 
+class _MappingBusy(Exception):
+    """A re-point of the same mapping is running; try again shortly."""
+
+
+@shared_task(name='omop_core.unpoint_mapping_rows', autoretry_for=(Exception,),
+             retry_backoff=60, max_retries=3)
+def unpoint_mapping_rows_task(mapping_id: int, old_concept_id: int) -> dict[str, Any]:
+    """Move a mapping's stored rows off a destination a curator removed (#2744).
+
+    Dispatched when Delete clears a destination. Idempotent: a repeat finds no
+    rows left at the old destination. Retried while a re-point of the same
+    mapping holds it; past that the destination stays on the mapping's
+    ``pending_repoint_concept_ids`` and the next approval moves the rows.
+    """
+    from omop_core.services.repoint_jobs import run_unpoint
+
+    result = run_unpoint(mapping_id, old_concept_id)
+    if result.pop('busy'):
+        raise _MappingBusy(f'mapping {mapping_id} is being re-pointed')
+    return {'mapping_id': mapping_id, 'old_concept_id': old_concept_id, **result}
+
+
 @shared_task(name='omop_core.relocate_mapping_rows', autoretry_for=(Exception,),
              retry_backoff=60, max_retries=3)
 def relocate_mapping_rows_task(mapping_id: int, from_table: str, to_table: str) -> dict[str, Any]:
@@ -195,11 +234,16 @@ def relocate_mapping_rows_task(mapping_id: int, from_table: str, to_table: str) 
 
 
 @shared_task(name='omop_core.bulk_resolve_source_codes')
-def bulk_resolve_source_codes_task(run_id: str, person_ids: list[int] | None = None) -> dict[str, Any]:
-    """Run a bulk source-code resolution across multiple patients."""
+def bulk_resolve_source_codes_task(run_id: str, person_ids: list[int] | None = None,
+                                   refresh_record: bool = False) -> dict[str, Any]:
+    """Run a bulk source-code resolution across multiple patients.
+
+    *refresh_record*: derive each patient's record in the run (a patient's own
+    Generate OMOP, #2822).
+    """
     from omop_core.services.resolve_jobs import run_bulk_resolve
 
-    run_bulk_resolve(run_id, person_ids)
+    run_bulk_resolve(run_id, person_ids, refresh_record=refresh_record)
     from omop_core.models import SourceCodeResolveRun
     run = SourceCodeResolveRun.objects.filter(pk=run_id).first()
     if run is None:
@@ -363,3 +407,76 @@ def refresh_axis_variants_task(self, request_id: int) -> dict[str, Any]:
     recorded on the row and raised, so Celery reports FAILURE as well.
     """
     return _axis_variant_jobs.run_refresh(request_id)
+
+
+@shared_task(name='omop_core.send_vote_confirmation', ignore_result=True)
+def send_vote_confirmation_task(submission_id: int) -> None:
+    """Email the confirmation link for one pending vote submission (#2678).
+
+    The id is the only argument: the token is made inside
+    ``send_confirmation``, so none is ever in this task's arguments, the
+    broker, or anything that reports them. It never raises and is never
+    retried. A failed send deletes the submission, and the voter submits
+    again; a retry could mail a stranger twice.
+    """
+    from omop_core.services.mapping_votes import send_confirmation
+
+    send_confirmation(submission_id)
+
+
+class _SweepTask(Task):
+    """A sweep task that marks its run FAILED once its retries are spent."""
+
+    def on_failure(self, exc, task_id, args, kwargs, einfo):
+        from omop_core.services.provisional_sweep import fail_run
+
+        run_id = args[0] if args else kwargs.get('run_id')
+        if run_id:
+            fail_run(run_id, f'The sweep task failed: {exc}')
+
+
+# Below CELERY_TASK_TIME_LIMIT, so SoftTimeLimitExceeded can fire and the chunk
+# can save its progress before the hard limit kills it.
+_SOFT_TIME_LIMIT = max(60, int(settings.CELERY_TASK_TIME_LIMIT) - 60)
+
+
+@shared_task(base=_SweepTask, name='omop_core.provisional_sweep', autoretry_for=(Exception,),
+             retry_backoff=60, max_retries=3, soft_time_limit=_SOFT_TIME_LIMIT)
+def provisional_sweep_task(run_id: str, after: int = 0, mapping_id: int | None = None,
+                           limit: int = 200) -> dict[str, Any]:
+    """Make provisional rows for one chunk of persons, then queue the next (#2662).
+
+    The cursor (the last person id finished) travels in the arguments, so a
+    task killed at its time limit retries the same chunk, which is idempotent.
+    """
+    from omop_core.services.provisional_sweep import run_sweep
+
+    next_after = run_sweep(run_id, after=after, mapping_id=mapping_id, limit=limit)
+    if next_after is not None:
+        provisional_sweep_task.delay(run_id, next_after, mapping_id, limit)
+    return {'run_id': run_id, 'after': after, 'next_after': next_after}
+
+
+@shared_task(name='omop_core.provisional_resolve_person', autoretry_for=(Exception,),
+             retry_backoff=60, max_retries=3, soft_time_limit=_SOFT_TIME_LIMIT)
+def provisional_resolve_person_task(person_id: int) -> dict[str, Any]:
+    """Resolve one person's unresolved rows against the current proposals (#2662).
+
+    A person another worker is resolving raises ``PersonBusy`` and is retried.
+    """
+    from omop_core.services.provisional_sweep import run_person_resolve
+
+    result = run_person_resolve(person_id) or {}
+    return {'person_id': person_id, 'provisional': result.get('provisional', 0)}
+
+
+@shared_task(name='omop_core.provisional_warm_index', soft_time_limit=_SOFT_TIME_LIMIT)
+def provisional_warm_index_task() -> None:
+    """Build and cache the qualifying-proposal index the ingest check reads (#2662).
+
+    A request never builds it (it loads every proposal); the check queues this
+    when it finds none.
+    """
+    from omop_core.services.provisional_sweep import warm_index
+
+    warm_index()

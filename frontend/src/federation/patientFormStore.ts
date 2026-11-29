@@ -210,11 +210,13 @@ export class PatientFormStore {
   ) {}
 
   /** The record read is `/me/` for the signed-in patient and the provider's
-   *  explicit person for a standalone provider page. The write target below
-   *  already uses the person id the response carries. */
+   *  explicit person for a standalone provider page, read through v1 so the
+   *  browser gets the narrowed account block, as the page's own read does
+   *  (#2845). The write target below already uses the person id the
+   *  response carries. */
   private recordPath(): string {
     return this.options.patientId != null
-      ? `${this.base}/patient-info/${this.options.patientId}/`
+      ? `${this.base}/v1/patient-records/${this.options.patientId}/`
       : `${this.base}/patient-info/me/`;
   }
 

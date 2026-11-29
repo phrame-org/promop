@@ -1,4 +1,5 @@
 import { useState } from "react";
+import CoOccurringLabs from "./CoOccurringLabs";
 import { sourceSystemManagementUrl } from "./sourceSystemContext";
 
 export interface SourceDistribution {
@@ -138,8 +139,10 @@ function Stat({ label, value, detail }: { label: string; value: string; detail?:
 
 const FACILITIES_COLLAPSED_LIMIT = 3;
 
-export default function SourceEvidencePanel({ evidence, sourceSystem, loading, error }: {
+export default function SourceEvidencePanel({ evidence, mappingId, sourceSystem, loading, error }: {
   evidence: SourceEvidence | null;
+  /** The mapping the evidence is for; with it the panel reads its co-occurring labs (#2702). */
+  mappingId?: number;
   sourceSystem?: string;
   loading: boolean;
   error?: string;
@@ -199,7 +202,7 @@ export default function SourceEvidencePanel({ evidence, sourceSystem, loading, e
                 {visibleFacilities.map((facility, index) => <tr key={`${facility.id || facility.name}|${facility.level || ""}|${index}`}>
                   <td className="py-2 pr-3 text-slate-900">
                     {sourceSystem ? <a className="font-medium text-sky-700 underline hover:text-sky-900"
-                      href={sourceSystemManagementUrl(sourceSystem, facility.name)} target="_blank" rel="noopener noreferrer"
+                      href={sourceSystemManagementUrl(sourceSystem)} target="_blank" rel="noopener noreferrer"
                       title={`Inspect ${facility.name} under this exact source system`}>{facility.name}</a>
                       : <span className="font-medium">{facility.name}</span>}
                     {facility.parent_name && facility.parent_name !== facility.name && <span className="block text-[10px] text-slate-500">
@@ -296,5 +299,9 @@ export default function SourceEvidencePanel({ evidence, sourceSystem, loading, e
         </div>}
       </dl>}
     </>}
+    {/* Outside the evidence above: it does not depend on that read having
+        succeeded. After it has settled, though: this one walks patients'
+        records, and the dialog's own reads should not queue behind it. */}
+    {mappingId != null && (evidence || error) && <CoOccurringLabs key={mappingId} mappingId={mappingId} />}
   </section>;
 }

@@ -70,4 +70,6 @@ def test_approval_collapses_only_proposals_onto_the_earliest_when_none_is_approv
     assert result['rows_collapsed'] == 1
     assert not Measurement.objects.filter(pk=second.pk).exists()
     first.refresh_from_db()
-    assert (first.measurement_concept_id, first.confidence) == (approved.pk, 50)
+    # The approval that moved it also promotes it: a repointed proposal row is
+    # approved data once the mapping is (#2434).
+    assert (first.measurement_concept_id, first.confidence) == (approved.pk, None)

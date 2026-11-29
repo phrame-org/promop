@@ -13,7 +13,8 @@ from django.utils import timezone
 
 def request_timezone(request):
     """Return a valid IANA timezone from the request, or the configured default."""
-    name = request.headers.get('X-Client-Timezone', '').strip()
+    headers = getattr(request, 'headers', None) or {}
+    name = (headers.get('X-Client-Timezone') or '').strip()
     if not name:
         return timezone.get_default_timezone()
     try:

@@ -15,7 +15,9 @@ Resolution order — ``resolve_source_code``:
    fallback, but never bypass SCCM.
 3. With no approved mapping or direct concept, resolve as before (direct lookup on the source
    vocabulary), and if that fails **mint** a concept under an ``HK-*``
-   quarantine vocabulary and record a **proposed** mapping beside it.
+   quarantine vocabulary and record a **proposed** mapping beside it. Never for
+   a lab (``HK-Labs``): that code is queued with no destination, for a curator
+   to map or mint (#2922).
 4. A **proposed** mapping never overrides anything.  It is a review item, and
    an admin/curator/SME approves, edits, or rejects it in the Code Mapping UI.
 
@@ -30,6 +32,7 @@ import logging
 from contextvars import ContextVar
 from datetime import date
 
+from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.db.models import Case, F, IntegerField, Q, When
@@ -56,7 +59,10 @@ from omop_core.mapping.therapy import (
 )
 from omop_core.signals import suppress_patient_record_refresh
 from omop_core.services.provenance_attribution import ATTRIBUTION, exclusively_attributed, with_attribution
-from omop_core.services.source_vocabularies import VOCABULARY_OID_ALIASES, canonical_source_vocabulary
+from omop_core.services.source_vocabularies import (
+    VOCABULARY_OID_ALIASES, WEARABLE_DEVICE_VOCABULARIES, WEARABLE_LOCAL_VOCABULARY,
+    canonical_source_vocabulary,
+)
 from omop_core.services import source_vocabularies
 from omop_core.data_migrations.snomed_relationships_v1 import SINGLE_ORIGIN, MULTIPLE_ORIGIN
 from omop_core.services.snomed_identity import IDENTITY_ORIGIN, is_standard_snomed, promote_crossmap_identity
@@ -97,6 +103,7 @@ _CREATE_FIELDS = {
 
 # Which HK-* vocabulary a minted destination lands in, per OMOP table, and the
 # domain/class it carries there.
+HK_LABS_VOCABULARY = 'HK-Labs'
 _QUARANTINE_TARGETS = {
     'measurement': ('HK-Labs', 'Measurement', 'Lab Test', 'hkl'),
     'observation': ('HK-Observation', 'Observation', 'Clinical Observation', 'hko'),
@@ -285,6 +292,11 @@ def _record_proposal(*, source_vocabulary_id, source_code, source_text,
     ).filter(organization=organization).first()
 
     if mapping is None:
+        # A suggestion the lookup took from an unreachable ranker is the first
+        # retrieval hit, not the model's answer (#2743): marked as Suggest's own
+        # writers mark one, or its outcome would be scored once approved.
+        from omop_core.mapping.suggestions import is_fallback_note
+        fallback = bool(is_suggestion and is_fallback_note(notes))
         try:
             # Savepointed: two ETL workers importing the same new code both miss
             # the filter above and both insert. Without this the loser's
@@ -303,6 +315,7 @@ def _record_proposal(*, source_vocabulary_id, source_code, source_text,
                     domain_id=_DOMAIN_FOR_TABLE.get(omop_table, ''),
                     target_concept=concept,
                     suggested_target_concept=concept if is_suggestion else None,
+                    suggestion_fallback=fallback,
                     destination_vocabulary_id=(concept.vocabulary_id or '') if concept else '',
                     omop_table=omop_table,
                     source=SOURCE_HEALTHKEY,
@@ -486,9 +499,10 @@ def _promote_if_loaded(
         mapping.source = 'Athena'
         mapping.status = 'approved'
         mapping.origin_system = 'athena-direct'
+        mapping.proposed_by = None
         mapping.save(update_fields=[
             'source_concept', 'target_concept', 'destination_vocabulary_id',
-            'domain_id', 'source', 'status', 'origin_system', 'updated_at',
+            'domain_id', 'source', 'status', 'origin_system', 'proposed_by', 'updated_at',
         ])
     return mapping
 
@@ -517,6 +531,125 @@ def _usable_destination(concept: Concept | None, omop_table: str) -> bool:
         and not concept.invalid_reason
         and concept.domain_id == _DOMAIN_FOR_TABLE.get(normalize_omop_table(omop_table))
     )
+
+
+# ---- a wearable device's codes (#2835) ---------------------------------------------
+#
+# A device import files its rows under the device's own code and records, in
+# the patient's source-code inventory, that the patient holds that code under
+# the device's vocabulary. So a device's row, unlike a hospital's, can say
+# which code system it came from, and three rules follow, each the resolver's
+# general rule made exact:
+#
+# * a device's mapping answers only for a person who holds the code under that
+#   device's vocabulary (``spo2`` is Garmin's code and a hospital's local one),
+#   and moves only that person's wearable rows;
+# * for a person who holds a code under device vocabularies only, no other
+#   vocabulary's mapping answers, and none moves their wearable rows;
+# * a device's proposal qualifies for provisional rows with no ranker's score,
+#   at the floor: the wearable mappings are a curated proposal, written out by
+#   hand, and nobody has put them to a ranker. Its destination may be one of
+#   the local wearable concepts, which stand in where LOINC has none.
+
+def _device_held(vocabularies) -> set | None:
+    """The device vocabularies a code is held under, when it is held under nothing else."""
+    held = {canonical_source_vocabulary(vocabulary) for vocabulary in vocabularies or ()}
+    return held if held and held <= WEARABLE_DEVICE_VOCABULARIES else None
+
+
+def _answering(mappings, vocabularies):
+    """*mappings* (a queryset) narrowed to the code systems that may answer for a holder.
+
+    A code held under a device's vocabulary **and** another system's, in the
+    same spelling and table, has rows nobody can tell apart by code: nothing
+    answers, as no proposal does for it (``choose_proposal``). The approval's
+    own re-point still moves each system's rows, which it tells apart by what
+    kind of row they are (``_scope_to_holders``).
+    """
+    held = {canonical_source_vocabulary(vocabulary) for vocabulary in vocabularies or ()}
+    devices = held & WEARABLE_DEVICE_VOCABULARIES
+    if devices and devices != held:
+        return mappings.none()
+    if devices:
+        return mappings.filter(source_vocabulary_id__in=devices, organization__isnull=True)
+    return mappings.exclude(source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES)
+
+
+def _code_match(source_value, width):
+    """Match a mapping's code to a row's source value, which is cut to its column.
+
+    A HealthKit identifier runs past the 50 characters a clinical row keeps, so
+    a row at the column's width also matches a **device's** mapping whose code
+    begins with it. Only a device's: two hospital codes that differ after the
+    fiftieth character are two codes, and a prefix must never pick one of them.
+    """
+    match = Q(source_code__iexact=source_value[:SOURCE_CODE_MAX])
+    if width and len(source_value) >= width:
+        match |= Q(source_code__istartswith=source_value,
+                   source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES)
+    return match
+
+
+# The type concept a wearable import gives its rows (32865, patient
+# self-report; ``mappings.WEARABLE_TYPE_CONCEPT_ID``), by the model's column.
+# A device's row is one of these, held by a person whose inventory names the
+# device's vocabulary for the code.
+_WEARABLE_ROW_TYPE_CONCEPT_ID = 32865
+_ROW_TYPE_COLUMN = {
+    'measurement': 'measurement_type_concept_id',
+    'observation': 'observation_type_concept_id',
+}
+
+
+def _scope_to_holders(qs, mapping, table):
+    """*qs*, the rows a mapping's code matches, narrowed to the rows that are its own.
+
+    A sweep matches rows by code alone, and a device's code can be another
+    system's too (``spo2``). So a device's mapping moves only the wearable
+    rows of the persons who hold the code under its vocabulary, and any other
+    mapping leaves the wearable rows of a device's holders where they are.
+    Tables a wearable import never writes are not narrowed.
+    """
+    table = normalize_omop_table(table)
+    type_col = _ROW_TYPE_COLUMN.get(table)
+    if type_col is None or not mapping.source_code:
+        return qs
+    model, _concept_col, source_col = CLINICAL_TABLES[table]
+    width = model._meta.get_field(source_col).max_length or 50
+    holders = PatientSourceCode.objects.filter(omop_table=table).annotate(
+        stored_code=Upper(Substr('source_value', 1, width)),
+    ).filter(stored_code=mapping.source_code[:width].upper())
+    wearable_row = Q(**{type_col: _WEARABLE_ROW_TYPE_CONCEPT_ID})
+    if mapping.source_vocabulary_id in WEARABLE_DEVICE_VOCABULARIES:
+        return qs.filter(wearable_row, person_id__in=holders.filter(
+            source_vocabulary_id=mapping.source_vocabulary_id).values('person_id'))
+    return qs.exclude(wearable_row & Q(person_id__in=holders.filter(
+        source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES).values('person_id')))
+
+
+def proposal_percent(mapping, table) -> int | None:
+    """The confidence a provisional row of this proposal carries, or None when it makes none.
+
+    The one statement of which proposal qualifies, for the resolver, the sweep's
+    index and the mapping trigger: a destination a row may be written at, and a
+    ranker's confidence at or above ``PROVISIONAL_CONFIDENCE_FLOOR``. A wearable
+    device's proposal is the exception described above.
+    """
+    concept = mapping.target_concept
+    curated = mapping.source_vocabulary_id in WEARABLE_DEVICE_VOCABULARIES
+    usable = _usable_destination(concept, table) or (
+        curated and concept is not None and not concept.invalid_reason
+        and concept.vocabulary_id == WEARABLE_LOCAL_VOCABULARY
+        and concept.domain_id == _DOMAIN_FOR_TABLE.get(normalize_omop_table(table)))
+    if not usable:
+        return None
+    floor = settings.PROVISIONAL_CONFIDENCE_FLOOR
+    if mapping.suggestion_confidence is None:
+        # Never 0: null is what an accepted row carries, and a reader that tests
+        # the number for truth would take 0 for one.
+        return max(floor, 1) if curated else None
+    percent = _confidence_percent(mapping.suggestion_confidence)
+    return percent if percent >= floor else None
 
 
 def _identity_for_table(mapping, table):
@@ -716,7 +849,10 @@ def _resolve_source_code(*, source_code, omop_table, source_vocabulary_id,
         return None, mapping
 
     # Rule 5 — mint only after direct resolution and suggestion both fail.
-    if not mint:
+    # Never for a lab: a local HK-Labs concept is minted by a curator through
+    # code-mappings/mint-destination/ (#2922). The code is queued with no
+    # destination, and its rows wait at concept 0 until one is chosen.
+    if not mint or _QUARANTINE_TARGETS.get(table, ('',))[0] == HK_LABS_VOCABULARY:
         return None, _record_proposal(
             source_vocabulary_id=source_vocabulary_id,
             source_code=source_code,
@@ -801,7 +937,7 @@ def _source_value_match(model, source_col, mapping, include_description=True):
     return match
 
 
-def _persons_coded_elsewhere(mapping, table, new_concept_id, model, source_col):
+def _persons_coded_elsewhere(mapping, table, new_concept_id, model, source_col, person_id=None):
     """Persons whose rows for this code may come from another code system.
 
     A clinical row keeps the code but not its code system, so the concept-0
@@ -815,10 +951,17 @@ def _persons_coded_elsewhere(mapping, table, new_concept_id, model, source_col):
     column's width); an inventory code that only shares that prefix blocks.
     A hospital-scoped approval never agrees: the inventory cannot say which
     hospital a person's code came from.
+
+    *person_id* asks about one person only, and reads only that person's
+    inventory: a move made inside a save request (#2791) must not cost a scan
+    of every patient's.
     """
     width = model._meta.get_field(source_col).max_length or 50
     code = mapping.source_code
-    rows = PatientSourceCode.objects.filter(omop_table=table).annotate(
+    rows = PatientSourceCode.objects.filter(omop_table=table)
+    if person_id is not None:
+        rows = rows.filter(person_id=person_id)
+    rows = rows.annotate(
         stored_code=Upper(Substr('source_value', 1, width)),
     ).filter(stored_code=code[:width].upper())
     vocabularies = set(rows.values_list('source_vocabulary_id', flat=True).distinct())
@@ -895,6 +1038,7 @@ def repoint_clinical_rows(*, mapping, old_concept_id, new_concept_id,
     qs = model.objects.filter(match, **{concept_col: old_concept_id})
     if person_id is not None:
         qs = qs.filter(person_id=person_id)
+    qs = _scope_to_holders(qs, mapping, table)
     if units is not None:
         if not any(f.name == 'unit_source_value' for f in model._meta.concrete_fields):
             return result
@@ -905,9 +1049,15 @@ def repoint_clinical_rows(*, mapping, old_concept_id, new_concept_id,
             if raw and unit_code(raw) in wanted
         ]
         qs = qs.filter(unit_source_value__in=spellings)
+    table_has_provisional = has_provisional_rows(model)
     if old_concept_id == NO_MATCHING_CONCEPT_ID:
         qs = qs.exclude(person_id__in=_persons_coded_elsewhere(
-            mapping, table, new_concept_id, model, source_col))
+            mapping, table, new_concept_id, model, source_col, person_id=person_id))
+    elif table_has_provisional:
+        # A provisional row is a guess about one code system; it becomes real
+        # only for a person whose code did not also arrive under another.
+        qs = qs.exclude(Q(confidence__isnull=False) & Q(person_id__in=_persons_coded_elsewhere(
+            mapping, table, new_concept_id, model, source_col, person_id=person_id)))
     if mapping.organization_id:
         # A shared Epic flowsheet code can mean different things at two
         # hospitals.  Only rows whose write provenance names this mapping's
@@ -932,12 +1082,23 @@ def repoint_clinical_rows(*, mapping, old_concept_id, new_concept_id,
 
         # post_delete receivers are live, and the collapse below deletes rows.
         with suppress_patient_record_refresh():
+            # Rows a proposal wrote are provisional until this approval says
+            # otherwise. They keep their confidence through the collapses so a
+            # real twin outranks them, and lose it once those are settled.
+            provisional_pks = (
+                set(qs.filter(confidence__isnull=False).values_list('pk', flat=True))
+                if table_has_provisional else set()
+            )
             qs.update(**{concept_col: new_concept_id})
             result['rows_collapsed'] = _collapse_duplicates(
                 model, concept_col, source_col, match,
                 new_concept_id, person_ids,
                 organization_id=mapping.organization_id,
             )
+
+            if provisional_pks:
+                result['rows_promoted'] = _promote_rows(
+                    model, provisional_pks, concept_col, new_concept_id)
 
     logger.info(
         'Mapping %s: re-pointed %s %s row(s) from concept %s to %s '
@@ -949,8 +1110,241 @@ def repoint_clinical_rows(*, mapping, old_concept_id, new_concept_id,
     return result
 
 
+# --------------------------------------------------------------------------
+# Provisional rows: written from a proposal, promoted or reverted with it
+# (#2434, docs/provisional_data_plan.md)
+# --------------------------------------------------------------------------
+
+_PK_CHUNK = 10_000
+
+
+def has_provisional_rows(model):
+    """True when the table holds any provisional row.
+
+    Answered by the partial index on ``confidence IS NOT NULL``, so it is
+    cheap on a table that holds none, which lets approval, rejection and the
+    batch writers ask before they run a query that would scan the table.
+    """
+    return model.objects.filter(confidence__isnull=False).exists()
+
+
+def _promote_rows(model, pks, concept_col, concept_id):
+    """Make these provisional rows real, if they are still at *concept_id*.
+
+    Returns how many lost their confidence. The concept check keeps a row that
+    a concurrent run has since pointed at another proposal provisional.
+    """
+    pks = list(pks)
+    cleared = 0
+    for start in range(0, len(pks), _PK_CHUNK):
+        cleared += model.objects.filter(
+            pk__in=pks[start:start + _PK_CHUNK], confidence__isnull=False,
+            **{concept_col: concept_id},
+        ).update(confidence=None)
+    return cleared
+
+
+def promote_provisional_rows(*, mapping, person_id=None):
+    """Approval of a proposal at the concept its rows already sit on.
+
+    ``repoint_clinical_rows`` moves rows off one concept onto another and has
+    nothing to do when the two are the same, which is exactly the case where a
+    curator agrees with the proposal. The provisional rows at the destination
+    become real here: a provisional duplicate of a real row is folded into it
+    first (a real row is never deleted) and the confidence is cleared last. A
+    person whose code also arrived under a system with no approval to this
+    destination keeps theirs provisional (:func:`_persons_coded_elsewhere`).
+
+    *person_id* limits it to one patient, for an approval saved from that
+    patient's page (#2791); the others are promoted when Generate OMOP next
+    runs for them, or by an approval from the Code Mapping page.
+
+    Returns ``{'rows_promoted', 'persons_marked_stale', 'person_ids',
+    'rows_collapsed'}``.
+    """
+    result = {'rows_promoted': 0, 'persons_marked_stale': 0, 'rows_collapsed': 0,
+              'person_ids': set()}
+    concept_id = mapping.target_concept_id
+    entry = CLINICAL_TABLES.get(normalize_omop_table(mapping.omop_table))
+    if concept_id is None or entry is None:
+        return result
+    model, concept_col, source_col = entry
+    if not has_provisional_rows(model):
+        return result
+
+    # The code alone, never the import description: a provisional row is keyed
+    # on its code, and the description of this mapping can be another
+    # mapping's code ("Glucose").
+    match = _source_value_match(model, source_col, mapping, include_description=False)
+    qs = model.objects.filter(match, **{concept_col: concept_id}, confidence__isnull=False)
+    if person_id is not None:
+        qs = qs.filter(person_id=person_id)
+    qs = _scope_to_holders(qs, mapping, mapping.omop_table)
+    qs = qs.exclude(person_id__in=_persons_coded_elsewhere(
+        mapping, normalize_omop_table(mapping.omop_table), concept_id, model, source_col,
+        person_id=person_id))
+    if mapping.organization_id:
+        qs = exclusively_attributed(qs, mapping.organization_id)
+    person_ids = set(qs.values_list('person_id', flat=True).distinct())
+    if not person_ids:
+        return result
+
+    with transaction.atomic():
+        result['person_ids'] = set(person_ids)
+        result['persons_marked_stale'] = PatientRecord.objects.filter(
+            person_id__in=person_ids).update(derivation_version=0)
+        with suppress_patient_record_refresh():
+            pks = set(qs.values_list('pk', flat=True))
+            result['rows_collapsed'] = _collapse_duplicates(
+                model, concept_col, source_col, match, concept_id, person_ids,
+                organization_id=mapping.organization_id, only_provisional=True)
+            result['rows_promoted'] = _promote_rows(model, pks, concept_col, concept_id)
+    logger.info('Mapping %s: promoted %s provisional row(s) (%s collapsed).',
+                mapping.id, result['rows_promoted'], result['rows_collapsed'])
+    return result
+
+
+def revert_provisional_rows(*, mapping, concept_id, person_id=None, omop_table=None):
+    """A proposal stopped being the answer: its rows go back to unresolved.
+
+    Rows at *concept_id* that a proposal wrote (a confidence on them) return to
+    concept 0 with no confidence, which is what ingest would have stored had it
+    never acted on the proposal. A real row at the same concept is not touched,
+    and nothing is deleted: the ETL would re-send a deleted row (plan, open
+    decision 2). Called when the proposal is rejected or points somewhere else.
+
+    A patient-page save passes *person_id* and reverts that patient only; the
+    others are corrected when Generate OMOP next runs for them.
+
+    *omop_table* names the table the rows are in **now**, which is not the
+    mapping's when the same save re-files the code under another table and the
+    rows follow in a job (or, between tables that are not relocatable, never):
+    revert before they move, in the table they leave. Defaults to the mapping's.
+
+    Returns ``{'rows_reverted', 'persons_marked_stale', 'person_ids'}``.
+    """
+    result = {'rows_reverted': 0, 'persons_marked_stale': 0, 'person_ids': set()}
+    entry = CLINICAL_TABLES.get(normalize_omop_table(omop_table or mapping.omop_table))
+    if concept_id in (None, NO_MATCHING_CONCEPT_ID) or entry is None:
+        return result
+    model, concept_col, source_col = entry
+    if not has_provisional_rows(model):
+        return result
+
+    # The code alone: see promote_provisional_rows.
+    match = _source_value_match(model, source_col, mapping, include_description=False)
+    qs = model.objects.filter(match, **{concept_col: concept_id}, confidence__isnull=False)
+    if person_id is not None:
+        qs = qs.filter(person_id=person_id)
+    qs = _scope_to_holders(qs, mapping, omop_table or mapping.omop_table)
+    if mapping.organization_id:
+        qs = exclusively_attributed(qs, mapping.organization_id)
+    person_ids = set(qs.values_list('person_id', flat=True).distinct())
+    if not person_ids:
+        return result
+
+    with transaction.atomic():
+        result['person_ids'] = set(person_ids)
+        result['persons_marked_stale'] = PatientRecord.objects.filter(
+            person_id__in=person_ids).update(derivation_version=0)
+        with suppress_patient_record_refresh():
+            result['rows_reverted'] = qs.update(
+                **{concept_col: NO_MATCHING_CONCEPT_ID, 'confidence': None})
+    logger.info('Mapping %s: reverted %s provisional row(s) off concept %s.',
+                mapping.id, result['rows_reverted'], concept_id)
+    return result
+
+
+def _confidence_percent(value):
+    """A ranker's 0-1 score as the whole percentage a clinical row carries."""
+    return max(0, min(100, int(round(float(value) * 100))))
+
+
+def provisional_proposal(source_code, omop_table, vocabularies=None):
+    """The ranked proposal a provisional row may be written from, or None.
+
+    Returns ``(concept, percent)``. Only a proposal qualifies that is
+    unscoped (the per-patient inventory cannot say which hospital a code came
+    from), carries a ranker's confidence at or above
+    ``PROVISIONAL_CONFIDENCE_FLOOR``, and points at a standard, valid concept
+    in the table's own domain, which leaves out an import's ``HK-*``
+    placeholder. When proposals for the same code (under different source
+    systems) disagree on the destination nothing qualifies, because the row
+    cannot say which system its code came from. Agreeing proposals take the
+    lowest of their confidences.
+
+    *vocabularies* are the code systems the person holds the code under (their
+    ``PatientSourceCode`` rows). Every one of them must be covered by a
+    qualifying proposal, or an Epic proposal for flowsheet "6" would write
+    provisional rows for a patient whose "6" came from Cerner. Without them
+    (a person with no inventory row for the code) the lookup is by code alone,
+    as the approved-mapping lookups are.
+    """
+    table = normalize_omop_table(omop_table)
+    if table not in CLINICAL_TABLES or not source_code:
+        return None
+    model, _concept_col, source_col = CLINICAL_TABLES[table]
+    proposals = SourceCodeConceptMapping.objects.filter(
+        _code_match(source_code, model._meta.get_field(source_col).max_length),
+        omop_table=table, status='proposed', organization__isnull=True,
+        target_concept__isnull=False,
+    ).filter(
+        Q(suggestion_confidence__isnull=False)
+        | Q(source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES),
+    ).select_related('target_concept')
+    qualifying = {}
+    for proposal in proposals:
+        percent = proposal_percent(proposal, table)
+        if percent is not None:
+            qualifying.setdefault(proposal.target_concept_id, []).append(
+                (proposal.target_concept, percent,
+                 canonical_source_vocabulary(proposal.source_vocabulary_id)))
+    concepts = {}
+    for target_id, entries in qualifying.items():
+        concepts[target_id] = entries[0][0]
+    chosen = choose_proposal(
+        [(target_id, percent, vocabulary)
+         for target_id, entries in qualifying.items() for _c, percent, vocabulary in entries],
+        vocabularies)
+    if chosen is None:
+        return None
+    return concepts[chosen[0]], chosen[1]
+
+
+def choose_proposal(entries, vocabularies=None):
+    """The one proposal a code resolves to, from its qualifying *entries*, or None.
+
+    *entries* are ``(target_concept_id, percent, canonical_source_vocabulary)``
+    for the code's qualifying proposals. Nothing qualifies when they disagree on
+    the destination, or when a code system the person holds the code under has no
+    proposal; agreeing proposals take the lowest confidence. The pure half of
+    :func:`provisional_proposal`, so a caller holding the entries (the ingest
+    check) decides exactly as the resolver does, with no query.
+    """
+    # A device's proposal answers only for a holder of the device's code, and
+    # then alone (see "a wearable device's codes" above).
+    held_devices = _device_held(vocabularies)
+    entries = [
+        entry for entry in entries
+        if (entry[2] in held_devices if held_devices is not None
+            else entry[2] not in WEARABLE_DEVICE_VOCABULARIES)
+    ]
+    by_target = {}
+    for target_id, percent, vocabulary in entries:
+        by_target.setdefault(target_id, []).append((percent, vocabulary))
+    if len(by_target) != 1:
+        return None
+    target_id, items = next(iter(by_target.items()))
+    if vocabularies:
+        held = {canonical_source_vocabulary(vocabulary) for vocabulary in vocabularies}
+        if not held <= {vocabulary for _percent, vocabulary in items}:
+            return None
+    return target_id, min(percent for percent, _vocabulary in items)
+
+
 def _collapse_duplicates(model, concept_col, source_col, match,
-                         concept_id, person_ids, organization_id=None):
+                         concept_id, person_ids, organization_id=None,
+                         only_provisional=False):
     """Collapse rows the re-point just made identical.
 
     "Identical" is the event identity AGENTS.md documents for the bulk write
@@ -968,29 +1362,31 @@ def _collapse_duplicates(model, concept_col, source_col, match,
     )
     if organization_id:
         candidates = exclusively_attributed(candidates, organization_id)
+    # A real row outranks a provisional one for the same event whatever the
+    # pks say: the survivor keeps the provenance and any hand edit, and a
+    # provisional twin behind it is the one that goes (#2584). Among rows of
+    # equal standing the earliest wins, as before.
     rows = (
         with_attribution(candidates)
-        .order_by(pk_col)
-        .values_list(pk_col, ATTRIBUTION, 'person_id', 'confidence', *identity_cols)
+        # Real rows (no confidence) first; among rows of equal standing the
+        # earliest, whatever their confidence values (#2584).
+        .order_by(Case(When(confidence__isnull=True, then=0), default=1,
+                       output_field=IntegerField()), pk_col)
+        .values_list(pk_col, 'confidence', ATTRIBUTION, 'person_id', *identity_cols)
     )
 
-    # A provisional row repointed onto a concept that already has the approved
-    # fact for the same event must not displace that fact (the defect #2581
-    # fixed in the bulk and sync paths). Keep the first approved row; only when
-    # every row of the key is provisional does the earliest survive.
-    survivors = {}   # key -> (pk, approved)
-    doomed = []
-    for row in rows:
-        pk, attribution, person_id, confidence = row[:4]
-        key = (tuple(attribution), person_id) + tuple(row[4:])
-        approved = confidence is None and concept_id != 0
-        if key not in survivors:
-            survivors[key] = (pk, approved)
-        elif approved and not survivors[key][1]:
-            doomed.append(survivors[key][0])
-            survivors[key] = (pk, True)
+    # *only_provisional* is for callers that settle provisional rows: they may
+    # fold a provisional row into its twin but never delete a real one, which
+    # would also set aside the rule that a content collapse leaves a row with a
+    # source_record_key alone. Real rows come first, so a real twin survives.
+    seen, doomed = set(), []
+    for pk, confidence, *key in rows:
+        key = (tuple(key[0]),) + tuple(key[1:])
+        if key in seen:
+            if confidence is not None or not only_provisional:
+                doomed.append(pk)
         else:
-            doomed.append(pk)
+            seen.add(key)
     if doomed:
         # Provenance points at these by object_id; leaving it behind would
         # strand rows referring to facts that no longer exist.
@@ -1014,8 +1410,12 @@ _EHR_TYPE_CONCEPT_ID = 32817
 def _create_missing_clinical_rows(person, *, omop_tables=None, source_values=None):
     """Create clinical rows for PatientSourceCode entries with no existing row.
 
-    Only creates rows where an approved SCCM mapping exists and no clinical row
+    Creates rows where an approved SCCM mapping exists and no clinical row
     with the same source value exists for this person in the target table.
+    With ``PROVISIONAL_DATA_ENABLED``, a code with no approved mapping but a
+    ranked proposal at or above the floor gets a *provisional* row instead:
+    at the proposal's concept, carrying its confidence (outcome
+    ``provisional``).
 
     *source_values*: optional list of source strings to limit creation to.
     *omop_tables*: optional list of table keys (e.g. ``['measurement']``).
@@ -1023,7 +1423,10 @@ def _create_missing_clinical_rows(person, *, omop_tables=None, source_values=Non
     Returns ``(created_count, detail_list)`` where *detail_list* contains one
     dict per processed PSC entry.
     """
-    psc_qs = PatientSourceCode.objects.filter(person=person)
+    # Not a device's codes: an inventory entry of theirs is written with its
+    # rows, and a row with no reading is nothing a wearable metric can use.
+    psc_qs = PatientSourceCode.objects.filter(person=person).exclude(
+        source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES)
     if source_values:
         psc_qs = psc_qs.filter(source_value__in=source_values)
     if not psc_qs.exists():
@@ -1062,36 +1465,53 @@ def _create_missing_clinical_rows(person, *, omop_tables=None, source_values=Non
                     omop_table=table_key,
                     status='approved',
                 )
+                # These entries are no device's, so no device's mapping answers.
+                .exclude(source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES)
                 .select_related('target_concept')
                 .first()
             )
-            if not mapping or not mapping.target_concept_id:
+            if not (mapping and mapping.target_concept_id) and not settings.PROVISIONAL_DATA_ENABLED:
                 continue
+            # A row holds the code cut to its column; the inventory holds all of it.
+            stored_sv = sv[:model._meta.get_field(source_col).max_length or 50]
 
             # Skip if any clinical row with this source value already exists
-            # for this person (the repoint pass handles those).
-            if model.objects.filter(person=person, **{f'{source_col}__iexact': sv}).exists():
+            # for this person (the repoint pass handles those). Asked before the
+            # proposal lookup, which is the dearer query.
+            if model.objects.filter(person=person, **{f'{source_col}__iexact': stored_sv}).exists():
                 continue
+
+            confidence = None
+            if mapping and mapping.target_concept_id:
+                target_concept = mapping.target_concept
+            else:
+                proposal = provisional_proposal(sv, table_key, {psc.source_vocabulary_id})
+                if proposal is None:
+                    continue
+                target_concept, confidence = proposal
 
             # Allocate PK and create the row.
             row_pk = next_pk(model, pk_field)
             row_date = psc.first_seen.date() if psc.first_seen else date.today()
+            extra = {} if confidence is None else {'confidence': confidence}
             model.objects.create(**{
                 pk_field: row_pk,
                 'person': person,
-                concept_fk: mapping.target_concept,
-                source_col: sv,
+                concept_fk: target_concept,
+                source_col: stored_sv,
                 date_col: row_date,
                 type_fk: ehr_type_concept,
+                **extra,
             })
             created += 1
             details.append({
                 'source_value': sv,
                 'table': table_key,
                 'rows': 1,
-                'outcome': 'created',
-                'target': mapping.target_concept.concept_name or str(mapping.target_concept_id),
-                'target_concept_id': mapping.target_concept_id,
+                'outcome': 'created' if confidence is None else 'provisional',
+                'target': target_concept.concept_name or str(target_concept.concept_id),
+                'target_concept_id': target_concept.concept_id,
+                **extra,
             })
 
     return created, details
@@ -1101,11 +1521,101 @@ def _create_missing_clinical_rows(person, *, omop_tables=None, source_values=Non
 # Per-patient source code resolution
 # ------------------------------------------------------------------
 
-def resolve_person_source_codes(person, *, source_values=None, omop_tables=None):
+def _reconcile_with_proposal(model, concept_col, source_col, table_key, rows, sv,
+                             quarantine_concept_ids, has_provisional, vocabularies=None):
+    """One code with no approved mapping: line its rows up with the proposal.
+
+    *rows* is the person's rows for the code; *vocabularies* the code systems
+    it arrived under. Returns ``None`` when nothing
+    applies (no qualifying proposal and no provisional row to take back), else
+    the code-detail dict: outcome ``provisional`` (rows written or rewritten at
+    the proposal's concept, with its ``confidence``) or ``reverted``.
+    """
+    proposal = (
+        provisional_proposal(sv, table_key, vocabularies)
+        if settings.PROVISIONAL_DATA_ENABLED else None
+    )
+    if proposal is None:
+        if not has_provisional:
+            return None
+        with transaction.atomic(), suppress_patient_record_refresh():
+            changed = rows.filter(confidence__isnull=False).update(
+                **{concept_col: NO_MATCHING_CONCEPT_ID, 'confidence': None})
+        return {'rows': changed, 'outcome': 'reverted'} if changed else None
+
+    concept, percent = proposal
+    unresolved = Q(**{concept_col: NO_MATCHING_CONCEPT_ID})
+    if quarantine_concept_ids:
+        unresolved |= Q(**{f'{concept_col}__in': quarantine_concept_ids})
+    # What an earlier proposal wrote, if it is not what this one says.
+    stale = Q(confidence__isnull=False) & ~Q(**{concept_col: concept.pk, 'confidence': percent})
+    with transaction.atomic(), suppress_patient_record_refresh():
+        # A row entered in error is nobody's fact, proposed or approved: it is
+        # never made provisional (taking one back, above, still applies).
+        changed = rows.filter(is_erroneous=False).filter(
+            (Q(confidence__isnull=True) & unresolved) | stale,
+        ).update(**{concept_col: concept.pk, 'confidence': percent})
+    if not changed:
+        return None
+    return {
+        'rows': changed, 'outcome': 'provisional', 'confidence': percent,
+        'target': concept.concept_name or str(concept.concept_id),
+        'target_concept_id': concept.concept_id,
+    }
+
+
+def resolve_person_source_codes(person, *, source_values=None, omop_tables=None, derive=True):
+    """Re-resolve clinical rows for *person* with unresolved or prior targets.
+
+    The work is :func:`_resolve_groups`; this wrapper makes the person's record
+    stale and queues the derivation for whatever it **committed**, even when a
+    later group raises: each group commits on its own, so a partial resolve has
+    changed rows the record must be re-derived from. The derivation runs after
+    the commits (on Celery with a broker; inline with a statement_timeout
+    otherwise) and a failure to queue it never masks the error that stopped the
+    resolve.
+
+    *derive* false leaves the derivation to the caller, who runs it whether or
+    not a row changed (a patient's own Generate OMOP, #2822). The record is
+    still made stale, so a caller that then fails to derive leaves it for
+    ``backfill_patient_records``.
+    """
+    touched: set[int] = set()
+    failed = False
+    try:
+        return _resolve_groups(person, source_values, omop_tables, touched)
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        if touched:
+            try:
+                PatientRecord.objects.filter(person_id__in=touched).update(derivation_version=0)
+                if derive:
+                    from omop_core.services.derivation_jobs import get_dispatcher
+                    get_dispatcher().dispatch(person)
+            except Exception:
+                if not failed:
+                    raise
+                logger.exception('Could not queue the derivation for person %s after a failed resolve.',
+                                 person.person_id)
+
+
+def _resolve_groups(person, source_values, omop_tables, person_ids_touched):
     """Re-resolve clinical rows for *person* with unresolved or prior targets.
 
     Uses the current approved SCCM mappings.  Returns a dict with counts:
-    ``{'resolved': N, 'skipped': N, 'already_resolved': N}``.
+    ``{'resolved': N, 'created': N, 'provisional': N, 'reverted': N,
+    'skipped': N, 'already_resolved': N}``.
+
+    A code with no approved mapping is brought in line with its ranked
+    proposal (:func:`provisional_proposal`): with ``PROVISIONAL_DATA_ENABLED``
+    its unresolved rows become provisional at the proposal's concept, and
+    provisional rows an earlier proposal wrote are rewritten to the current
+    one. Provisional rows whose proposal no longer qualifies (rejected, moved
+    to another concept, below the floor, or the switch off) go back to
+    unresolved, so a missed hook cannot leave one behind. A code that has an
+    approved mapping promotes its provisional rows with the rest.
 
     *source_values*: optional list of source strings to limit resolution to.
     *omop_tables*: optional list of table keys (e.g. ``['measurement']``).
@@ -1115,8 +1625,9 @@ def resolve_person_source_codes(person, *, source_values=None, omop_tables=None)
     resolved = 0
     skipped = 0
     already_resolved = 0
+    provisional = 0
+    reverted = 0
     code_details: list[dict] = []
-    person_ids_touched: set[int] = set()
 
     # Concept IDs in quarantine vocabularies (HK-*).
     quarantine_concept_ids = frozenset(
@@ -1142,6 +1653,31 @@ def resolve_person_source_codes(person, *, source_values=None, omop_tables=None)
             .annotate(row_count=Count('pk'))
             .order_by(source_col)
         )
+        # What this person's rows need, asked once per table rather than once
+        # per code: the codes holding a provisional row, the codes holding an
+        # unresolved one, and (to tell a code's systems apart) the code systems
+        # each code arrived under.
+        provisional_codes = set(
+            qs.filter(confidence__isnull=False).values_list(source_col, flat=True).distinct())
+        unresolved_codes, code_systems, exact_systems = set(), {}, {}
+        width = model._meta.get_field(source_col).max_length or 50
+        # Keyed as a row holds the code: cut to its column. In the row's own
+        # spelling first: Garmin's ``spo2`` and a hospital's ``SPO2`` are two
+        # inventory entries, and each row is one or the other.
+        for value, vocabulary in PatientSourceCode.objects.filter(
+                person=person, omop_table=table_key).values_list(
+                'source_value', 'source_vocabulary_id'):
+            code_systems.setdefault(value[:width].upper(), set()).add(vocabulary)
+            exact_systems.setdefault(value[:width], set()).add(vocabulary)
+
+        def systems_of(source_value):
+            return exact_systems.get(source_value) or code_systems.get(source_value.upper())
+        if settings.PROVISIONAL_DATA_ENABLED:
+            unresolved_base = Q(**{concept_col: NO_MATCHING_CONCEPT_ID})
+            if quarantine_concept_ids:
+                unresolved_base |= Q(**{f'{concept_col}__in': quarantine_concept_ids})
+            unresolved_codes = set(
+                qs.filter(unresolved_base).values_list(source_col, flat=True).distinct())
 
         for group in groups:
             sv = group[source_col]
@@ -1151,22 +1687,36 @@ def resolve_person_source_codes(person, *, source_values=None, omop_tables=None)
             # approved_mapping_for() which requires a vocabulary_id
             # that clinical rows don't store.
             mapping = (
-                SourceCodeConceptMapping.objects
-                .filter(
-                    source_code__iexact=sv,
-                    omop_table=table_key,
-                    status='approved',
-                )
+                _answering(
+                    SourceCodeConceptMapping.objects.filter(
+                        _code_match(sv, width), omop_table=table_key, status='approved'),
+                    systems_of(sv))
                 .select_related('target_concept', 'destination_unit_concept')
                 .first()
             )
             if mapping is None:
-                skipped += group['row_count']
-                code_details.append({
-                    'source_value': sv, 'table': table_key,
-                    'rows': group['row_count'], 'outcome': 'skipped',
-                    'reason': 'no approved mapping',
-                })
+                outcome = (
+                    _reconcile_with_proposal(
+                        model, concept_col, source_col, table_key,
+                        qs.filter(**{source_col: sv}), sv, quarantine_concept_ids,
+                        sv in provisional_codes, systems_of(sv))
+                    if sv in provisional_codes or sv in unresolved_codes else None
+                )
+                if outcome is None:
+                    skipped += group['row_count']
+                    code_details.append({
+                        'source_value': sv, 'table': table_key,
+                        'rows': group['row_count'], 'outcome': 'skipped',
+                        'reason': 'no approved mapping',
+                    })
+                    continue
+                person_ids_touched.add(person.person_id)
+                if outcome['outcome'] == 'provisional':
+                    provisional += outcome['rows']
+                else:
+                    reverted += outcome['rows']
+                already_resolved += group['row_count'] - outcome['rows']
+                code_details.append({'source_value': sv, 'table': table_key, **outcome})
                 continue
 
             target_concept_id = mapping.target_concept_id
@@ -1187,6 +1737,10 @@ def resolve_person_source_codes(person, *, source_values=None, omop_tables=None)
                 unresolved_q |= Q(**{f'{concept_col}__in': quarantine_concept_ids})
             if mapping.deferred_repoint_concept_ids:
                 unresolved_q |= Q(**{f'{concept_col}__in': mapping.deferred_repoint_concept_ids})
+            # An approval is the end of a proposal: the rows it wrote, at
+            # whatever concept, become real at the approved one.
+            if sv in provisional_codes:
+                unresolved_q |= Q(confidence__isnull=False)
 
             rows_to_update = qs.filter(**{source_col: sv}).filter(unresolved_q)
 
@@ -1202,7 +1756,18 @@ def resolve_person_source_codes(person, *, source_values=None, omop_tables=None)
 
             with transaction.atomic():
                 with suppress_patient_record_refresh():
+                    # Kept through the collapse so a real twin outranks them.
+                    provisional_pks = (
+                        set(rows_to_update.filter(confidence__isnull=False)
+                            .values_list('pk', flat=True))
+                        if sv in provisional_codes else set()
+                    )
                     rows_to_update.update(**{concept_col: target_concept_id})
+                    if provisional_pks:
+                        _collapse_duplicates(
+                            model, concept_col, source_col, Q(**{source_col: sv}),
+                            target_concept_id, {person.person_id}, only_provisional=True)
+                        _promote_rows(model, provisional_pks, concept_col, target_concept_id)
                 person_ids_touched.add(person.person_id)
                 resolved += count
                 already_resolved += group['row_count'] - count
@@ -1223,20 +1788,13 @@ def resolve_person_source_codes(person, *, source_values=None, omop_tables=None)
         person_ids_touched.add(person.person_id)
     code_details.extend(creation_details)
 
-    # Mark PatientRecord stale and dispatch derivation asynchronously.
-    # The mapping updates above are fast; the derivation (12-32s on bulk-loaded
-    # patients) runs on Celery when a broker is configured, or inline with a
-    # statement_timeout otherwise — either way, outside this request.
-    if person_ids_touched:
-        PatientRecord.objects.filter(
-            person_id__in=person_ids_touched,
-        ).update(derivation_version=0)
-        from omop_core.services.derivation_jobs import get_dispatcher
-        get_dispatcher().dispatch(person)
-
     return {
         'resolved': resolved,
         'created': rows_created,
+        # Rows written as provisional by this run, creations included.
+        'provisional': provisional + sum(
+            1 for detail in creation_details if detail['outcome'] == 'provisional'),
+        'reverted': reverted,
         'skipped': skipped,
         'already_resolved': already_resolved,
         'code_details': code_details,

@@ -3,12 +3,15 @@ import * as Dialog from '@radix-ui/react-dialog';
 import api from '@/api/axios';
 import { fetchDiseaseCategories } from '@/api/mappingHub';
 import { destinationError } from './destinationSearch';
-import { BarChart3, Lock, StickyNote, Unlock } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronRight, Lock, StickyNote, Unlock } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/shadcn/popover';
 import AxisVariantWalkPanel from './AxisVariantWalkPanel';
 import EditMappingDialog from './EditMappingDialog';
 import { CuratorNoteMark } from './CuratorNoteMark';
 import { AxisVariantFlag, AxisVariantList } from './LoincAxisChips';
+import WearableMappingsDownload from './WearableMappingsDownload';
+import WearableVoteShare from './WearableVoteShare';
+import { useWearableSourceSystems } from './wearableSourceSystems';
 import type { AxisVariant, LoincAxesPayload } from './loincAxes';
 import { type CodeMappingRow, type ConceptResult, type Reference, DOMAIN_TO_TABLE, emptyReference } from './codeMappingTypes';
 
@@ -16,6 +19,9 @@ type Concept = {
   concept_id: number; concept_name: string; concept_code: string;
   vocabulary_id: string; domain_id: string;
   concept_class_id?: string; standard_concept?: string | null;
+  /** What the list files the concept under: its wearable metric category under
+   * Wearables, else its LOINC class or concept class. Blank when it has none (#2690). */
+  category?: string;
   fields: { field_name: string; status: string; omop_table: string }[];
   sccm_counts: { approved: number; proposed: number; rejected: number };
   /** Curator priority (1 = map first), or null when unranked (#1914). */
@@ -58,6 +64,20 @@ type Source = {
 };
 type ConfidenceOrder = '' | '-confidence' | 'confidence';
 type Page<T> = { results: T[]; page: number; page_size: number; total: number };
+type ConceptOrder = 'category' | 'priority';
+/** The concept list. `grouped` says the list is shown under one header per
+ * category: `categories` then holds every category of the whole filtered list
+ * with its size, in order, and `results` is empty until a category is asked for
+ * by name (`view=categories`, then `category=`). A list too long to group, and
+ * one asked for in priority order, has no categories and its rows are the page
+ * (#2690, #2699). */
+type ConceptPage = Page<Concept> & {
+  prioritized?: number; order?: ConceptOrder; grouped?: boolean; group_limit?: number;
+  categories?: { category: string; count: number }[] | null;
+};
+const categoryLabel = (category: string) => category || 'Uncategorized';
+/** What `category=` sends for the concepts that have no category. */
+const NO_CATEGORY = '__none__';
 type Run = {
   run_id: string; state: string; error: string; done: number; total: number; destinations: number;
   selection: { limit: number; include_zero_seen: boolean; include_declined?: boolean; ranking_model?: string; auto_propose_threshold?: number | null };
@@ -66,10 +86,81 @@ type Run = {
 /** How many concepts a page may show: more per page lets a curator drag a
  * concept from what would be a later page into the priority order. */
 const PAGE_SIZES = [50, 100, 250, 500];
+/** Not an OMOP domain: the concepts a wearable source code is mapped to, so the
+ * HealthKit, Health Connect, OpenWearables, Garmin and HL7 PHR codes of one
+ * metric can be reviewed against the one concept they should share (#2656). */
+const WEARABLES_DOMAIN = 'wearables';
 const domains = [
-  ['', 'All domains'], ['measurement', 'Measurement'], ['observation', 'Observation'],
+  ['', 'All domains'], [WEARABLES_DOMAIN, 'Wearables'], ['measurement', 'Measurement'], ['observation', 'Observation'],
   ['condition', 'Condition'], ['drug_exposure', 'Drug'], ['procedure', 'Procedure'],
 ];
+/** What the tab remembers per account in this browser, as the patient list's
+ * filters are: the chosen domain (#2656), the list's order, and the categories
+ * a curator has opened under each domain; every other category starts folded
+ * (#2690). Wearables has an order of its own (`wearablesOrder`), so it opens by
+ * category whatever was chosen for the clinical domains (#2795). */
+type Preferences = { domain: string; order: ConceptOrder; wearablesOrder: ConceptOrder; expanded: Record<string, string[]> };
+const domainPreferenceKey = (userId?: number | string | null) => `promop-concept-to-code:${userId ?? 'session'}`;
+/** Each part is read on its own, and one of the wrong shape is ignored. */
+function loadPreferences(key: string): Preferences {
+  const preferences: Preferences = { domain: '', order: 'category', wearablesOrder: 'category', expanded: {} };
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    if (!saved || typeof saved !== 'object') return preferences;
+    const isDomain = (value: unknown) => domains.some(([domain]) => domain === value);
+    if (isDomain(saved.domain)) preferences.domain = saved.domain;
+    if (saved.order === 'priority') preferences.order = 'priority';
+    if (saved.wearables_order === 'priority') preferences.wearablesOrder = 'priority';
+    // An older `collapsed` list is not read: it said what was shut, not what is open.
+    if (saved.expanded && typeof saved.expanded === 'object' && !Array.isArray(saved.expanded)) {
+      for (const [domain, names] of Object.entries(saved.expanded)) {
+        if (isDomain(domain) && Array.isArray(names) && names.every(name => typeof name === 'string')) {
+          preferences.expanded[domain] = names;
+        }
+      }
+    }
+  } catch { /* Not JSON: nothing is remembered. */ }
+  return preferences;
+}
+/** Only what differs from a fresh tab is written, beside the domain. */
+function savePreferences(key: string, { domain, order, wearablesOrder, expanded }: Preferences) {
+  const opened = Object.fromEntries(Object.entries(expanded).filter(([, names]) => names.length));
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      domain, ...(order === 'category' ? {} : { order }),
+      ...(wearablesOrder === 'category' ? {} : { wearables_order: wearablesOrder }),
+      ...(Object.keys(opened).length ? { expanded: opened } : {}),
+    }));
+  } catch { /* Storage may be disabled. */ }
+}
+/** Open categories ask for their rows independently; no more than this many requests are in flight. */
+const MAX_CATEGORY_REQUESTS = 6;
+/** "Expand all" opens every category, one request each, so it is offered only for a short list. */
+const EXPAND_ALL_LIMIT = 12;
+const DEBOUNCE_MS = 250;
+
+/** Runs at most `max` tasks at once, the rest waiting in order. A task whose
+ * signal is aborted before its turn is rejected without running. */
+function createLimiter(max: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const drain = () => {
+    while (active < max && waiting.length) { active += 1; waiting.shift()!(); }
+  };
+  return function run<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      waiting.push(() => {
+        const finish = () => { active -= 1; drain(); };
+        if (signal.aborted) { finish(); reject(new DOMException('Aborted', 'AbortError')); return; }
+        task().then(resolve, reject).finally(finish);
+      });
+      drain();
+    });
+  };
+}
+type Limiter = ReturnType<typeof createLimiter>;
+/** Category, Priority, Standard concept, Patient fields and the three counts. */
+const CONCEPT_COLUMNS = 7;
 const button = 'rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-40';
 const input = 'rounded border border-slate-300 bg-white px-3 py-2 text-sm';
 const sourceKey = (source: Source) => JSON.stringify([source.source_vocabulary_id, source.source_code]);
@@ -84,11 +175,11 @@ const byConfidence = (order: ConfidenceOrder) => (a: Source, b: Source) => {
   return order === 'confidence' ? left - right : right - left;
 };
 
-function Pagination({ data, change, disabled = false }: {
-  data: Page<unknown>; change: (page: number) => void; disabled?: boolean;
+function Pagination({ data, change, disabled = false, label = 'Result pages' }: {
+  data: Page<unknown>; change: (page: number) => void; disabled?: boolean; label?: string;
 }) {
   if (data.total <= data.page_size) return null;
-  return <nav aria-label="Result pages" className="flex items-center justify-end gap-3 py-3 text-sm">
+  return <nav aria-label={label} className="flex items-center justify-end gap-3 py-3 text-sm">
     <button className={button} disabled={disabled || data.page === 1} onClick={() => change(data.page - 1)}>Previous</button>
     <span>Page {data.page} of {Math.ceil(data.total / data.page_size)}</span>
     <button className={button} disabled={disabled || data.page * data.page_size >= data.total} onClick={() => change(data.page + 1)}>Next</button>
@@ -101,7 +192,18 @@ type Status = 'approved' | 'proposed' | 'rejected';
 const STATUSES: Status[] = ['approved', 'proposed', 'rejected'];
 type SourcePage = Page<Source> & { zero_seen: number; status_counts?: Record<Status, number> };
 
-export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange, initialConceptId, onInitialConceptHandled }: {
+/** The files and the vote under the Wearables domain: From the source systems,
+ *  To a target, CSV or Word, then Share (#2795). They ask for the source code
+ *  systems here, so no other domain pays for the request. */
+function WearableControls({ canApprove }: { canApprove: boolean }) {
+  const systems = useWearableSourceSystems();
+  return <>
+    <WearableMappingsDownload systems={systems} layout="from-to" />
+    {canApprove && <WearableVoteShare systems={systems} />}
+  </>;
+}
+
+export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange, initialConceptId, onInitialConceptHandled, userId }: {
   canApprove: boolean;
   /** A doctor reads the tab (#2416): no priority, Done, Lock, notes or mapping. */
   canWrite: boolean;
@@ -110,16 +212,40 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
   initialConceptId?: number;
   /** Called once the linked concept is opened or reported, so it is not reopened. */
   onInitialConceptHandled?: () => void;
+  /** Whose domain, order and opened categories to restore and save. */
+  userId?: number | string | null;
 }) {
   const [diseases, setDiseases] = useState<[string, string][]>([['', 'All diseases']]);
-  const [domain, setDomain] = useState('');
+  const preferenceKey = domainPreferenceKey(userId);
+  const [preferences, setPreferences] = useState(() => loadPreferences(preferenceKey));
+  // The account can arrive after the first render: read its own choices then,
+  // rather than keep (and later save over them) the ones read before it was known.
+  const [loadedKey, setLoadedKey] = useState(preferenceKey);
+  if (loadedKey !== preferenceKey) {
+    setLoadedKey(preferenceKey);
+    setPreferences(loadPreferences(preferenceKey));
+  }
+  const { domain } = preferences;
+  const wearables = domain === WEARABLES_DOMAIN;
+  const order = wearables ? preferences.wearablesOrder : preferences.order;
+  // Saved when the curator changes one, never on load.
+  const remember = (change: Partial<Preferences>) => {
+    const next = { ...preferences, ...change };
+    setPreferences(next);
+    savePreferences(preferenceKey, next);
+  };
   const [disease, setDisease] = useState('');
-  const [scope, setScope] = useState('fields');
+  // Wearables has a scope of its own, starting on every wearable concept: few
+  // of them back a patient field, so the other domains' default would open
+  // the list nearly empty (#2808).
+  const [fieldScope, setFieldScope] = useState('fields');
+  const [wearablesScope, setWearablesScope] = useState('all');
+  const scope = wearables ? wearablesScope : fieldScope;
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [rankedOnly, setRankedOnly] = useState(false);
-  const [data, setData] = useState<(Page<Concept> & { prioritized?: number }) | null>(null);
+  const [data, setData] = useState<ConceptPage | null>(null);
   const [moving, setMoving] = useState(false);
   const [moveStatus, setMoveStatus] = useState('');
   const [dragged, setDragged] = useState<Concept | null>(null);
@@ -136,6 +262,10 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
   // The cache lives for the lifetime of the tab, which is the natural scope.
   // useState (not useRef) so the identity is stable and accessible during render.
   const [suggestCache] = useState(() => new Map<number, { run: Run | null; previousCandidates: Source[] }>());
+  // The opened categories fetch their own rows: a shared limit on requests in
+  // flight, and each one's way to patch a row it holds (a saved note, #2699).
+  const [limiter] = useState(() => createLimiter(MAX_CATEGORY_REQUESTS));
+  const [rowPatchers] = useState(() => new Set<(change: (concept: Concept) => Concept) => void>());
 
   useEffect(() => {
     let active = true;
@@ -158,17 +288,22 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
     const timer = window.setTimeout(async () => {
       setLoading(true); setError('');
       try {
-        const response = await api.get<Page<Concept> & { prioritized?: number }>('/v1/concept-to-code/', {
-          params: { domain, scope, search, page, page_size: pageSize, ...(disease ? { disease } : {}), ...(rankedOnly ? { prioritized: '1' } : {}) },
+        const response = await api.get<ConceptPage>('/v1/concept-to-code/', {
+          // Category order is the server's default, so only the other choice is
+          // sent. In it the list asks for the category headers alone: the rows
+          // of a category are fetched when it is opened (#2699). A list too
+          // long to group comes back with its page of rows instead.
+          params: { domain, scope, search, page, page_size: pageSize, ...(disease ? { disease } : {}),
+            ...(rankedOnly ? { prioritized: '1' } : {}), ...(order === 'priority' ? { order } : { view: 'categories' }) },
           signal: controller.signal,
         });
         if (active) setData(response.data);
       } catch {
         if (active) setError('Could not load concepts. Change the search or refresh to retry.');
       } finally { if (active) setLoading(false); }
-    }, 250);
+    }, DEBOUNCE_MS);
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [domain, disease, scope, search, page, pageSize, rankedOnly, revision]);
+  }, [domain, disease, scope, search, page, pageSize, rankedOnly, order, revision]);
 
   // One concept per move: the server renumbers the global list, so a move
   // from a filtered or later page needs nothing else from it (#1914).
@@ -207,8 +342,9 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
   // replaces any list request that began before the save and would bring the
   // old note back (#2411).
   const noteSaved = (concept: Concept, note: ConceptNote | null) => {
-    setData(previous => previous && { ...previous, results: previous.results.map(
-      row => row.concept_id === concept.concept_id ? { ...row, note } : row) });
+    const withNote = (row: Concept) => row.concept_id === concept.concept_id ? { ...row, note } : row;
+    setData(previous => previous && { ...previous, results: previous.results.map(withNote) });
+    rowPatchers.forEach(patch => patch(withNote));
     setRevision(value => value + 1);
     setMoveStatus(note ? `Saved the note for ${concept.concept_name}.` : `Cleared the note for ${concept.concept_name}.`);
   };
@@ -234,6 +370,53 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
     void move(source, target.priority ?? (data?.prioritized ?? 0) + 1);
   };
   const lastPosition = data?.prioritized ?? 0;
+
+  // The list sits under a header per category only when the server grouped it
+  // and sent the categories' sizes; an older or longer response is a plain list.
+  // Folded, a category holds no rows: opening one asks the server for them (#2699).
+  const groups = data?.grouped === true && Array.isArray(data.categories) ? data.categories : null;
+  const listCategories = (groups ?? []).map(entry => entry.category);
+  const tooManyToExpand = listCategories.length > EXPAND_ALL_LIMIT;
+  // A category is folded until the curator opens it; what they opened is
+  // remembered per domain, so a category never seen starts folded.
+  const expanded = new Set(preferences.expanded[domain] ?? []);
+  const setExpanded = (names: Iterable<string>) => remember({ expanded: { ...preferences.expanded, [domain]: [...new Set(names)] } });
+  const toggleCategory = (category: string) => setExpanded(
+    expanded.has(category) ? [...expanded].filter(name => name !== category) : [...expanded, category]);
+  const allFolded = Boolean(groups?.every(group => !expanded.has(group.category)));
+  // The whole filtered list is too long to sort and count by category.
+  const tooLongToGroup = Boolean(data && data.grouped === false && order === 'category'
+    && data.group_limit !== undefined && data.total > data.group_limit);
+
+  // One concept's row, the same under a category header and in a plain list.
+  const conceptRow = (concept: Concept) => <tr key={concept.concept_id} data-testid={`concept-row-${concept.concept_id}`}
+    draggable={canWrite && !writing && !moving && !concept.done}
+    onDragStart={event => { event.dataTransfer?.setData('text/plain', String(concept.concept_id)); setDragged(concept); }}
+    onDragEnd={() => { setDragged(null); setDropTarget(null); }}
+    onDragOver={event => { if (dragged) { event.preventDefault(); setDropTarget(concept.concept_id); } }}
+    onDragLeave={() => setDropTarget(previous => previous === concept.concept_id ? null : previous)}
+    onDrop={event => { event.preventDefault(); dropOn(concept); }}
+    className={`border-t border-slate-100 ${selected?.concept_id === concept.concept_id ? 'bg-sky-50' : ''} ${
+      concept.done ? 'italic text-slate-500' : ''} ${
+      dropTarget === concept.concept_id && dragged?.concept_id !== concept.concept_id ? 'outline outline-2 outline-sky-500' : ''}`}>
+    <td className="p-3 align-top text-xs text-slate-600">{concept.category
+      || <span className="text-slate-400" title="No category">—</span>}</td>
+    <td className="p-3 align-top"><PriorityCell concept={concept} lastPosition={lastPosition}
+      disabled={!canWrite || writing || moving} onMove={position => void move(concept, position)}
+      onDone={done => void markDone(concept, done)} /></td>
+    <td className="p-3"><button className="text-left font-medium text-slate-950 underline underline-offset-2" disabled={writing}
+      aria-haspopup="dialog" aria-expanded={selected?.concept_id === concept.concept_id}
+      onClick={event => { selectedTrigger.current = event.currentTarget; setSelected(concept); }}>{concept.concept_name}</button>
+      {canWrite ? <NoteBadge concept={concept} onSaved={note => noteSaved(concept, note)} />
+        : concept.note && <span className="ml-2 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 align-middle text-amber-700"
+          title={concept.note.text} aria-label={`Note for ${concept.concept_name}: ${concept.note.text}`}>
+          <StickyNote size={12} aria-hidden="true" className="fill-amber-200" /></span>}
+      {(canWrite || concept.lock) && <LockBadge concept={concept} disabled={!canWrite || writing || moving} onToggle={() => void toggleLock(concept)} />}
+      <div className="mt-1 text-xs text-slate-500">{concept.vocabulary_id}:{concept.concept_code} · OMOP {concept.concept_id} · {concept.domain_id}</div></td>
+    <td className="p-3 text-xs text-slate-600">{concept.fields.length
+      ? concept.fields.map(field => <div key={field.field_name}>{field.field_name} <span className="text-slate-400">({field.status})</span></div>) : '—'}</td>
+    {(['approved', 'proposed', 'rejected'] as const).map(status => <td key={status} className="p-3 text-right tabular-nums">{concept.sccm_counts[status]}</td>)}
+  </tr>;
 
   useEffect(() => {
     if (!initialConceptId) return;
@@ -280,12 +463,14 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
     <div className="flex flex-wrap gap-3">
       <input className={`${input} min-w-64 flex-1`} aria-label="Search standard concepts" placeholder="Concept name, code, OMOP ID or patient field"
         value={search} disabled={writing} onChange={event => { setSearch(event.target.value); setPage(1); }} />
+      {/* Under Wearables "all" is every concept a wearable code maps to. */}
       <select aria-label="Concept scope" className={input} disabled={writing} value={scope}
-        onChange={event => { setScope(event.target.value); setPage(1); }}>
-        <option value="fields">Patient field concepts</option><option value="all">All standard concepts</option>
+        onChange={event => { (wearables ? setWearablesScope : setFieldScope)(event.target.value); setPage(1); }}>
+        <option value="fields">Patient field concepts</option>
+        <option value="all">{wearables ? 'All wearable concepts' : 'All standard concepts'}</option>
       </select>
       <select aria-label="Concept domain" className={input} disabled={writing} value={domain}
-        onChange={event => { setDomain(event.target.value); setPage(1); }}>
+        onChange={event => { remember({ domain: event.target.value }); setPage(1); }}>
         {domains.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
       <select aria-label="Disease category" className={input} disabled={writing} value={disease}
@@ -301,51 +486,59 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
           onChange={event => { setRankedOnly(event.target.checked); setPage(1); }} />
         Ranked only{data?.prioritized ? ` (${data.prioritized})` : ''}
       </label>
+      <select aria-label="Concept order" className={input} disabled={writing} value={order}
+        onChange={event => {
+          const chosen: ConceptOrder = event.target.value === 'priority' ? 'priority' : 'category';
+          remember(wearables ? { wearablesOrder: chosen } : { order: chosen });
+          setPage(1);
+        }}>
+        <option value="category">Category, then priority</option><option value="priority">Priority</option>
+      </select>
+      {/* Not under Wearables (#2795): its row holds From, To and the files, and
+          each category opens and folds from its own header. */}
+      {groups && !wearables && <div role="group" aria-label="Categories" className="flex items-center gap-2">
+        <button type="button" className={button} disabled={tooManyToExpand || listCategories.every(name => expanded.has(name))}
+          title={tooManyToExpand ? `Expand all is offered for ${EXPAND_ALL_LIMIT} categories or fewer: this list has ${listCategories.length}. Open the categories you need.` : undefined}
+          onClick={() => setExpanded([...expanded, ...listCategories])}>Expand all</button>
+        <button type="button" className={button} disabled={!listCategories.some(name => expanded.has(name))}
+          onClick={() => setExpanded([...expanded].filter(name => !listCategories.includes(name)))}>Collapse all</button>
+      </div>}
+      {/* The whole Wearables tab as a file, and the public vote: the same
+          file and dialog as the Source Code to Concept direction's Wearables tab. */}
+      {wearables && <div role="group" aria-label="Wearable mappings" className="flex flex-wrap items-center gap-2">
+        <WearableControls canApprove={canApprove} />
+      </div>}
     </div>
-    <p className="text-xs text-slate-500">Ranked concepts are mapped first and come first on every page. Drag a row, or type
+    <p className="text-xs text-slate-500">{order === 'category'
+      ? 'Concepts are listed by category and, inside a category, ranked ones first. Priority is one list across every category, and ranked concepts are mapped first.'
+      : 'Ranked concepts are mapped first and come first on every page.'} Drag a row, or type
       its priority (1 is first; clear it to unrank). Click a Priority cell for Done once a concept's codes are mapped; Done
-      concepts drop their number and sort last. To reach a concept on a later page, show more per page or search for it.</p>
+      concepts drop their number and sort last. To reach a concept on a later page, show more per page or search for it.
+      {groups && ' Categories start folded; dragging reorders the rows of the categories you have opened.'}</p>
+    {groups && allFolded && <p className="text-xs text-slate-500">Categories are folded: open one to see its concepts{tooManyToExpand || wearables ? '.' : ', or Expand all.'}</p>}
+    {tooLongToGroup && data && <p className="text-xs text-slate-500">This list has {data.total.toLocaleString()} concepts, too
+      many to group by category (the limit is {data.group_limit?.toLocaleString()}), so it is in priority order. Choose a
+      domain or a disease, or search, to narrow it.</p>}
     {moveStatus && <p role="status" aria-live="polite" className="text-sm text-slate-700">{moveStatus}</p>}
     {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
     {loading && <p role="status" className="text-sm text-slate-500">Loading concepts…</p>}
     <div className="overflow-x-auto rounded border border-slate-200 bg-white">
       <table aria-label="Standard concept coverage" className="w-full text-left text-sm">
         <thead className="bg-slate-100 text-xs text-slate-600"><tr>
-          <th className="p-3">Priority</th>
-          <th className="p-3">Standard concept</th><th className="p-3">Patient fields</th>
-          <th className="p-3 text-right">Approved</th><th className="p-3 text-right">Proposed</th><th className="p-3 text-right">Rejected</th>
+          <th scope="col" className="p-3">Category</th>
+          <th scope="col" className="p-3">Priority</th>
+          <th scope="col" className="p-3">Standard concept</th><th scope="col" className="p-3">Patient fields</th>
+          <th scope="col" className="p-3 text-right">Approved</th><th scope="col" className="p-3 text-right">Proposed</th><th scope="col" className="p-3 text-right">Rejected</th>
         </tr></thead>
-        <tbody>{data?.results.map(concept => <tr key={concept.concept_id} data-testid={`concept-row-${concept.concept_id}`}
-          draggable={canWrite && !writing && !moving && !concept.done}
-          onDragStart={event => { event.dataTransfer?.setData('text/plain', String(concept.concept_id)); setDragged(concept); }}
-          onDragEnd={() => { setDragged(null); setDropTarget(null); }}
-          onDragOver={event => { if (dragged) { event.preventDefault(); setDropTarget(concept.concept_id); } }}
-          onDragLeave={() => setDropTarget(previous => previous === concept.concept_id ? null : previous)}
-          onDrop={event => { event.preventDefault(); dropOn(concept); }}
-          className={`border-t border-slate-100 ${selected?.concept_id === concept.concept_id ? 'bg-sky-50' : ''} ${
-            concept.done ? 'italic text-slate-500' : ''} ${
-            dropTarget === concept.concept_id && dragged?.concept_id !== concept.concept_id ? 'outline outline-2 outline-sky-500' : ''}`}>
-          <td className="p-3 align-top"><PriorityCell concept={concept} lastPosition={lastPosition}
-            disabled={!canWrite || writing || moving} onMove={position => void move(concept, position)}
-            onDone={done => void markDone(concept, done)} /></td>
-          <td className="p-3"><button className="text-left font-medium text-slate-950 underline underline-offset-2" disabled={writing}
-            aria-haspopup="dialog" aria-expanded={selected?.concept_id === concept.concept_id}
-            onClick={event => { selectedTrigger.current = event.currentTarget; setSelected(concept); }}>{concept.concept_name}</button>
-            {canWrite ? <NoteBadge concept={concept} onSaved={note => noteSaved(concept, note)} />
-              : concept.note && <span className="ml-2 inline-flex items-center rounded border border-amber-300 bg-amber-50 px-1 py-0.5 align-middle text-amber-700"
-                title={concept.note.text} aria-label={`Note for ${concept.concept_name}: ${concept.note.text}`}>
-                <StickyNote size={12} aria-hidden="true" className="fill-amber-200" /></span>}
-            {(canWrite || concept.lock) && <LockBadge concept={concept} disabled={!canWrite || writing || moving} onToggle={() => void toggleLock(concept)} />}
-            <div className="mt-1 text-xs text-slate-500">{concept.vocabulary_id}:{concept.concept_code} · OMOP {concept.concept_id} · {concept.domain_id}</div></td>
-          <td className="p-3 text-xs text-slate-600">{concept.fields.length
-            ? concept.fields.map(field => <div key={field.field_name}>{field.field_name} <span className="text-slate-400">({field.status})</span></div>) : '—'}</td>
-          {(['approved', 'proposed', 'rejected'] as const).map(status => <td key={status} className="p-3 text-right tabular-nums">{concept.sccm_counts[status]}</td>)}
-        </tr>)}</tbody>
+        {groups ? groups.map(entry => <CategoryGroup key={entry.category} category={entry.category} total={entry.count}
+          open={expanded.has(entry.category)} onToggle={() => toggleCategory(entry.category)}
+          query={{ domain, scope, search, disease, rankedOnly, pageSize, revision }} limiter={limiter}
+          patchers={rowPatchers} renderRow={conceptRow} />) : <tbody>{data?.results.map(conceptRow)}</tbody>}
       </table>
-      {data && !data.results.length && <p className="p-5 text-sm text-slate-500">No matching standard concepts. Try another search or All standard concepts.</p>}
+      {data && !data.results.length && !groups?.length && <p className="p-5 text-sm text-slate-500">No matching standard concepts. Try another search or All standard concepts.</p>}
     </div>
-    <p className="text-xs text-slate-500">Coverage counts include all linked source codes, including Seen = 0.</p>
-    {data && <Pagination data={data} disabled={loading || writing} change={setPage} />}
+    <p className="text-xs text-slate-500">Coverage counts every mapped source code, whatever its Seen count; a concept's Mapped Codes lists the same ones.</p>
+    {data && !groups && <Pagination data={data} disabled={loading || writing} change={setPage} />}
     </section>
     {selected && <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/50" />
@@ -362,12 +555,101 @@ export default function ConceptToCodeTab({ canApprove, canWrite, onWritingChange
           </div>
           <Dialog.Close className={button} disabled={writing}>Close</Dialog.Close>
         </div>
-        <SourceCoverage key={selected.concept_id} concept={selected} canApprove={canApprove} readOnly={!canWrite || lockedByOther(selected)}
+        <SourceCoverage key={selected.concept_id} concept={selected} canApprove={canApprove} currentUserId={userId} readOnly={!canWrite || lockedByOther(selected)}
+          seenOnlyByDefault={domain !== WEARABLES_DOMAIN}
           onWriting={value => { setWriting(value); onWritingChange?.(value); }} onSaved={() => setRevision(value => value + 1)}
           onEditingChange={setEditing} suggestCache={suggestCache} />
       </Dialog.Content>
     </Dialog.Portal>}
   </Dialog.Root>;
+}
+
+type CategoryQuery = {
+  domain: string; scope: string; search: string; disease: string; rankedOnly: boolean; pageSize: number; revision: number;
+};
+
+/** One category of the grouped list: its header always, its rows only while it
+ * is open. Folding unmounts the rows, which discards them and their page. */
+function CategoryGroup({ category, total, open, onToggle, query, limiter, patchers, renderRow }: {
+  category: string; total: number; open: boolean; onToggle: () => void; query: CategoryQuery; limiter: Limiter;
+  patchers: Set<(change: (concept: Concept) => Concept) => void>; renderRow: (concept: Concept) => React.ReactNode;
+}) {
+  return <tbody data-testid={`concept-group-${category || 'none'}`}>
+    <tr className="border-t border-slate-200 bg-slate-50">
+      <th scope="rowgroup" colSpan={CONCEPT_COLUMNS} className="px-3 py-2 text-left font-normal">
+        <button type="button" aria-expanded={open} onClick={onToggle}
+          className="inline-flex items-center gap-2 rounded text-sm font-semibold text-slate-900 hover:underline">
+          {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+          {/* The spaces are for the button's name: the gap is only visual. */}
+          <span className={category ? '' : 'italic text-slate-600'}>{categoryLabel(category)}</span>{' '}
+          <span className="font-normal tabular-nums text-slate-500">
+            {total.toLocaleString()} {total === 1 ? 'concept' : 'concepts'}
+          </span>
+        </button>
+      </th>
+    </tr>
+    {open && <CategoryRows category={category} query={query} limiter={limiter} patchers={patchers} renderRow={renderRow} />}
+  </tbody>;
+}
+
+/** The concepts of one opened category, paged within it by the list's page size.
+ * Each opened category has its own page, and asks again when a filter, the page
+ * size or a write (`revision`) changes. Its pagination is drawn only when the
+ * category holds more than one page. */
+function CategoryRows({ category, query, limiter, patchers, renderRow }: {
+  category: string; query: CategoryQuery; limiter: Limiter;
+  patchers: Set<(change: (concept: Concept) => Concept) => void>; renderRow: (concept: Concept) => React.ReactNode;
+}) {
+  const { domain, scope, search, disease, rankedOnly, pageSize, revision } = query;
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<ConceptPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  // A different filter or page size starts the category over at its first page.
+  const filterKey = JSON.stringify([domain, scope, search, disease, rankedOnly, pageSize]);
+  const [pagedFor, setPagedFor] = useState(filterKey);
+  if (pagedFor !== filterKey) { setPagedFor(filterKey); setPage(1); }
+  // Opening answers at once; a filter typed after that waits, as the list does.
+  const delay = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      delay.current = DEBOUNCE_MS;
+      setLoading(true); setFailed(false);
+      try {
+        const response = await limiter(controller.signal, () => api.get<ConceptPage>('/v1/concept-to-code/', {
+          params: { domain, scope, search, page, page_size: pageSize, category: category || NO_CATEGORY,
+            ...(disease ? { disease } : {}), ...(rankedOnly ? { prioritized: '1' } : {}) },
+          signal: controller.signal,
+        }));
+        if (active) setData(response.data);
+      } catch {
+        if (active) setFailed(true);
+      } finally { if (active) setLoading(false); }
+    }, delay.current);
+    return () => { active = false; controller.abort(); window.clearTimeout(timer); };
+  }, [category, domain, scope, search, disease, rankedOnly, pageSize, page, revision, limiter]);
+
+  // A note saved elsewhere on the page shows here at once, before the reload.
+  useEffect(() => {
+    const patch = (change: (concept: Concept) => Concept) =>
+      setData(previous => previous && { ...previous, results: previous.results.map(change) });
+    patchers.add(patch);
+    return () => { patchers.delete(patch); };
+  }, [patchers]);
+
+  return <>
+    {failed && <tr><td colSpan={CONCEPT_COLUMNS} role="alert" className="px-3 py-2 text-sm text-rose-700">
+      Could not load the concepts of {categoryLabel(category)}. Close and open the category to retry.</td></tr>}
+    {loading && !data && !failed && <tr><td colSpan={CONCEPT_COLUMNS} className="px-3 py-2 text-sm text-slate-500">
+      Loading {categoryLabel(category)} concepts…</td></tr>}
+    {data?.results.map(renderRow)}
+    {data && data.total > data.page_size && <tr><td colSpan={CONCEPT_COLUMNS}>
+      <Pagination data={data} disabled={loading} change={setPage} label={`Pages of ${categoryLabel(category)}`} />
+    </td></tr>}
+  </>;
 }
 
 /** The concept's note: an outlined icon while there is none, a filled one
@@ -564,7 +846,7 @@ function estimateText(estimate: Estimate, limit: number) {
     + (estimate.approximate === 'earlier' ? ' From an earlier count: this one took too long, so codes handled since may still be counted.' : '')
     + (estimate.partial ? ` Vocabulary codes never seen were not ${sampled ? '' : 'all '}counted${sampled ? '' : ' in time'}.` : '');
 }
-type RankingModel = 'anthropic' | 'jev' | 'both';
+type RankingModel = 'anthropic' | 'jev' | 'reranker' | 'both';
 
 /** A suggested source with no mapping row yet, shaped for the New Mapping form. */
 function newMappingRow(source: Source, concept: Concept): CodeMappingRow {
@@ -582,13 +864,13 @@ function newMappingRow(source: Source, concept: Concept): CodeMappingRow {
 
 /** One status group of a concept's stored mappings, fetched while it is open. */
 function useSourceGroup(conceptId: number, status: Status, enabled: boolean, query: {
-  search: string; seenOnly: boolean; withNotes: boolean; order: ConfidenceOrder; revision: number;
+  search: string; withNotes: boolean; order: ConfidenceOrder; revision: number;
 }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<SourcePage | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const { search, seenOnly, withNotes, order, revision } = query;
+  const { search, withNotes, order, revision } = query;
   useEffect(() => {
     if (!enabled) return;
     let current = true;
@@ -597,7 +879,9 @@ function useSourceGroup(conceptId: number, status: Status, enabled: boolean, que
       setLoading(true); setFailed(false);
       try {
         const response = await api.get<SourcePage>(`/v1/concept-to-code/${conceptId}/`, {
-          params: { mode: 'linked', status, search, seen_only: seenOnly ? '1' : '0', page, ...(withNotes ? { with_notes: '1' } : {}), ...(order ? { order } : {}) },
+          // No Seen filter: a concept's mapped codes are all listed, so the
+          // groups' counts are the concept list's (#2686).
+          params: { mode: 'linked', status, search, page, ...(withNotes ? { with_notes: '1' } : {}), ...(order ? { order } : {}) },
           signal: controller.signal,
         });
         if (current) setData(response.data);
@@ -606,15 +890,21 @@ function useSourceGroup(conceptId: number, status: Status, enabled: boolean, que
       } finally { if (current) setLoading(false); }
     }, 250);
     return () => { current = false; controller.abort(); window.clearTimeout(timer); };
-  }, [conceptId, status, enabled, search, seenOnly, withNotes, order, page, revision]);
+  }, [conceptId, status, enabled, search, withNotes, order, page, revision]);
   // Stale rows must not stay selectable while a changed query loads, and a
   // folded group's failure must not outlive the group.
   const reset = useCallback(() => { setData(null); setPage(1); setFailed(false); }, []);
   return { data, setData, page, setPage, loading, failed, reset };
 }
 
-function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWriting, onEditingChange, suggestCache }: {
+function SourceCoverage({ concept, canApprove, currentUserId, readOnly = false, seenOnlyByDefault = true, onSaved, onWriting, onEditingChange, suggestCache }: {
   concept: Concept; canApprove: boolean; onSaved: () => void; onWriting: (value: boolean) => void;
+  /** The signed-in account, for the dialog's two-person rule (#2726). */
+  currentUserId?: number | string | null;
+  /** Whether Suggested Codes starts on Seen > 0. Off under the Wearables
+   * domain: a platform's own codes have no sightings on an instance that
+   * holds no wearable data, and they are the codes to map (#2686). */
+  seenOnlyByDefault?: boolean;
   /** Another curator holds the concept (#2390): every write control is off. */
   readOnly?: boolean;
   onEditingChange?: (value: boolean) => void;
@@ -624,7 +914,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
   // Suggested Codes is the view a curator comes for, so it opens first (#2010).
   const [mode, setMode] = useState<SourceMode>('candidates');
   const [search, setSearch] = useState('');
-  const [seenOnly, setSeenOnly] = useState(true);
+  const [seenOnly, setSeenOnly] = useState(seenOnlyByDefault);
   // Only the source codes a curator has left a note on (#2423).
   const [withNotes, setWithNotes] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -664,7 +954,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
   const [progress, setProgress] = useState('');
   const [order, setOrder] = useState<ConfidenceOrder>('');
   const [threshold, setThreshold] = useState(80);
-  const groupQuery = { search, seenOnly, withNotes, order, revision };
+  const groupQuery = { search, withNotes, order, revision };
   const approvedGroup = useSourceGroup(concept.concept_id, 'approved', mode === 'linked' && open.approved, groupQuery);
   const proposedGroup = useSourceGroup(concept.concept_id, 'proposed', mode === 'linked' && open.proposed, groupQuery);
   const rejectedGroup = useSourceGroup(concept.concept_id, 'rejected', mode === 'linked' && open.rejected, groupQuery);
@@ -933,7 +1223,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
             patchRow(row, current, { replace: true });
           }
           const { data: updated } = await api.post<Source>(`/v1/concept-to-code/${concept.concept_id}/mappings/${current.mapping_id}/`, {
-            status: 'approved', expected_updated_at: current.updated_at,
+            status: 'approved', expected_updated_at: current.updated_at, run_id: run?.run_id,
           });
           saved += 1; written += 1;
           patchRow(row, updated, { replace: true });
@@ -970,7 +1260,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
             patchRow(row, current, { replace: true });
           }
           const { data: updated } = await api.post<Source>(`/v1/concept-to-code/${concept.concept_id}/mappings/${current.mapping_id}/`, {
-            status: 'rejected', expected_updated_at: current.updated_at,
+            status: 'rejected', expected_updated_at: current.updated_at, run_id: run?.run_id,
           });
           saved += 1; written += 1;
           patchRow(row, updated, { replace: true });
@@ -1087,7 +1377,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
         <span className="text-sm text-slate-500">%</span>
         <span className="flex flex-nowrap items-center gap-3">
           <select aria-label="Source suggestion ranker" className={input} value={ranker} disabled={busy} onChange={event => setRanker(event.target.value)}>
-            <option value="jev">Jev assistance</option><option value="anthropic">Anthropic assistance</option>
+            <option value="jev">Jev assistance</option><option value="reranker">Reranker assistance</option>
             <option value="both">Both rankers</option><option value="none">Curator review</option>
           </select>
           <input type="number" aria-label="Maximum source candidates" className={`${input} w-20`} value={limit} min={1} max={100} disabled={busy} onChange={event => setLimit(Number(event.target.value))} />
@@ -1116,7 +1406,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
       {canApprove && <button className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-800 hover:bg-red-50 disabled:opacity-40" disabled={busy || !pending.length}
         onClick={() => void reject()}>Reject selected ({pending.length})</button>}
       {mode === 'linked' && statusCounts && <span className="text-xs text-slate-500">
-        {STATUSES.reduce((sum, status) => sum + statusCounts[status], 0)} matching sources{seenOnly && zeroSeen !== undefined ? ` · ${zeroSeen} zero-Seen codes excluded` : ''}</span>}
+        {STATUSES.reduce((sum, status) => sum + statusCounts[status], 0)} matching sources{zeroSeen ? ` · ${zeroSeen} with Seen 0` : ''}</span>}
     </div>}
     <div className="overflow-x-auto"><table aria-label="Source codes for selected concept" className="w-full text-left text-sm">
       <thead className="border-y bg-slate-50 text-xs text-slate-600"><tr>
@@ -1136,9 +1426,10 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
             <input type="checkbox" aria-label="Only source codes with a curator note" checked={withNotes} disabled={viewBusy}
               title="Show only source codes a curator has left a note on"
               onChange={event => { setWithNotes(event.target.checked); resetView(); }} />with notes</label></th>
-        <th className="p-2" aria-sort={order ? 'none' : 'descending'}><label className="mb-1 flex whitespace-nowrap items-center gap-1 font-normal">
-          <input type="checkbox" aria-label="Only source codes with Seen greater than zero" checked={seenOnly} disabled={viewBusy}
-            onChange={event => { setSeenOnly(event.target.checked); resetView(); }} />&gt; 0 only</label>
+        <th className="p-2" aria-sort={order ? 'none' : 'descending'}>{/* The Seen filter narrows what could be mapped; mapped codes are all listed (#2686). */}
+          {mode === 'candidates' && <label className="mb-1 flex whitespace-nowrap items-center gap-1 font-normal">
+            <input type="checkbox" aria-label="Only source codes with Seen greater than zero" checked={seenOnly} disabled={viewBusy}
+              onChange={event => { setSeenOnly(event.target.checked); resetView(); }} />&gt; 0 only</label>}
           {order ? <button type="button" className="font-semibold hover:text-slate-950 disabled:opacity-40" disabled={viewBusy} title="Order by Seen"
             onClick={() => { setOrder(''); resetView(); }}>Seen ↕</button> : 'Seen ↓'}</th>
         <th className="p-2">Current destination</th>
@@ -1162,7 +1453,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
           </tr>
           {open[status] && group.data?.results.map(renderRow)}
           {open[status] && group.data && !group.data.results.length && <tr><td colSpan={6} className="p-2 text-sm text-slate-500">
-            No {status} mappings{withNotes ? ' with a curator note' : ''}{search ? ' match this search' : ''}{seenOnly ? '; uncheck > 0 only to include zero-Seen codes' : ''}.</td></tr>}
+            No {status} mappings{withNotes ? ' with a curator note' : ''}{search ? ' match this search' : ''}.</td></tr>}
           {open[status] && group.data && <tr><td colSpan={6} className="p-0">
             <Pagination data={group.data} disabled={writing || group.loading} change={next => { group.setPage(next); group.setData(null); setSelected(new Set()); }} /></td></tr>}
         </tbody>;
@@ -1171,7 +1462,7 @@ function SourceCoverage({ concept, canApprove, readOnly = false, onSaved, onWrit
     {mode === 'candidates' && !loading && !rows.length && <p className="text-sm text-slate-500">No source codes shown. {withNotes ? 'Uncheck with notes to include codes without a curator note. ' : ''}{seenOnly ? 'Uncheck > 0 only to include zero-Seen codes. ' : ''}
       Run Suggest source codes to search.</p>}
     <EditMappingDialog open={edit !== null} onClose={closeEditor} mode={edit?.mode ?? 'edit'} row={edit?.row ?? null}
-      reference={reference ?? emptyReference} canApprove={canApprove}
+      reference={reference ?? emptyReference} canApprove={canApprove} currentUserId={currentUserId} canWrite={!readOnly}
       strategies={dialogStrategies} rankingModel={dialogRanking}
       onStrategiesChange={setDialogStrategies} onRankingModelChange={setDialogRanking}
       onSaved={editorSaved} onDeleted={editorDeleted}

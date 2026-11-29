@@ -9,6 +9,7 @@
  */
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { signInForItest } from '@/test/itestSession';
 import WearableTab from './WearableTab';
 import { fetchWritableFields, __resetWritableFieldsCache } from '@/hooks/useWritableFields';
 import api from '@/api/axios';
@@ -16,8 +17,7 @@ import api from '@/api/axios';
 const PERSON = 262;
 
 beforeAll(() => {
-  document.cookie = 'sessionid=svlpo0jc6pm4ey52ih43ruykpv2cio51';
-  document.cookie = 'csrftoken=aTaONYK8cVsQ9ZR0dOt8QlfacFA4iomG';
+  signInForItest();
   __resetWritableFieldsCache();
 });
 
@@ -50,7 +50,8 @@ describe('WearableTab against the live descriptor', () => {
   it('renders every value read-only, with the upload control that does change them', async () => {
     await fetchWritableFields();
     const record = (await api.get(`/patient-info/${PERSON}/`)).data.patient_info;
-    render(<WearableTab formData={record} onChange={vi.fn()} />);
+    // The person's own record: the upload control is offered nowhere else (#2819).
+    render(<WearableTab formData={record} onChange={vi.fn()} ownRecord />);
 
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /upload/i })).toBeInTheDocument(),

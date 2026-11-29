@@ -20,7 +20,8 @@ from django.db import transaction
 from rest_framework.response import Response
 
 from patient_portal import consent as svc
-from patient_portal.models import ConsentEvent, ConsentPurpose, DocumentAcceptance, LegalDocument
+from patient_portal.api.permissions import MemberWritePermission
+from patient_portal.models import ConsentEvent, ConsentPurpose, LegalDocument
 
 from .views import PhrView
 
@@ -42,16 +43,8 @@ def language_of(request) -> str:
     return lang.split('-')[0] or svc.DEFAULT_LANGUAGE
 
 
-def _string(value, name: str) -> str:
-    if not isinstance(value, str) or not value:
-        raise ValidationError(f'{name} is required and must be a string.')
-    return value
-
-
-def _text(t):
-    if t is None:
-        return None
-    return {'version': t.version, 'language': t.language, 'title': t.title, 'summary': t.summary, 'body': t.body}
+_string = svc.required_string
+_text = svc.text_payload
 
 
 def purpose_payload(state: svc.PurposeState) -> dict:
@@ -63,6 +56,7 @@ def purpose_payload(state: svc.PurposeState) -> dict:
         'asks_frequency': p.asks_frequency,
         'frequency_options': p.frequency_options if p.asks_frequency else [],
         'stage': p.stage,
+        'requires': p.requires or None,
         'available': state.available,
         'text': _text(state.text),
         'decision': state.decision,
@@ -87,6 +81,11 @@ def document_payload(state: svc.DocumentState) -> dict:
 
 
 class ConsentView(PhrView):
+    # A withdrawal can erase the record: a read-only token may not make one.
+    permission_classes = [MemberWritePermission]
+    # Giving the permission again is how a record that is off comes back.
+    writes_record = False
+
     def build(self, person, record, language=svc.DEFAULT_LANGUAGE):
         return {
             'language': language,
@@ -116,21 +115,17 @@ class ConsentView(PhrView):
             return Response({'detail': svc.NO_EMAIL}, status=400)
         purposes = {p.key: p for p in ConsentPurpose.objects.filter(is_active=True).prefetch_related('texts')}
         try:
+            pairs = []
+            for item in decisions:
+                if not isinstance(item, dict):
+                    raise ValidationError('Each decision is an object.')
+                key = _string(item.get('purpose'), 'purpose')
+                purpose = purposes.get(key)
+                if purpose is None:
+                    raise ValidationError(f'Unknown purpose {key!r}.')
+                pairs.append((purpose, item))
             with transaction.atomic():
-                for item in decisions:
-                    if not isinstance(item, dict):
-                        raise ValidationError('Each decision is an object.')
-                    key = _string(item.get('purpose'), 'purpose')
-                    purpose = purposes.get(key)
-                    if purpose is None:
-                        raise ValidationError(f'Unknown purpose {key!r}.')
-                    frequency = item.get('frequency') or ''
-                    svc.record_consent(
-                        person, purpose, _string(item.get('decision'), 'decision'),
-                        version=_string(item.get('version'), 'version'), language=language,
-                        frequency=frequency if isinstance(frequency, str) else '',
-                        recorded_by=request.user, source=ConsentEvent.MEMBER, email=email,
-                    )
+                svc.record_decisions(person, pairs, language=language, recorded_by=request.user, email=email)
         except svc.StaleVersion as e:
             return Response({'detail': e.messages[0]}, status=409)
         except ValidationError as e:
@@ -140,6 +135,8 @@ class ConsentView(PhrView):
 
 class ConsentDocumentsView(PhrView):
     http_method_names = ['post', 'head', 'options']
+    permission_classes = [MemberWritePermission]
+    writes_record = False
 
     def post(self, request):
         person, record, error = self.resolve(request)
@@ -167,19 +164,9 @@ class ConsentDocumentsView(PhrView):
 
 
 class ConsentHistoryView(PhrView):
+    # The endpoint's rows keep their shape; the title and current flag are
+    # for the record export.
+    FIELDS = ('kind', 'key', 'decision', 'version', 'language', 'frequency', 'source', 'recorded_at')
+
     def build(self, person, record):
-        events = [
-            {
-                'kind': 'consent', 'key': e.purpose.key, 'decision': e.decision, 'version': e.version,
-                'language': e.language, 'frequency': e.frequency, 'source': e.source, 'recorded_at': e.recorded_at,
-            }
-            for e in ConsentEvent.objects.filter(person=person).select_related('purpose')
-        ]
-        acceptances = [
-            {
-                'kind': 'document', 'key': a.document.key, 'decision': svc.ACCEPTED, 'version': a.version,
-                'language': a.language, 'frequency': '', 'source': a.source, 'recorded_at': a.accepted_at,
-            }
-            for a in DocumentAcceptance.objects.filter(person=person).select_related('document')
-        ]
-        return {'history': sorted(events + acceptances, key=lambda r: r['recorded_at'], reverse=True)}
+        return {'history': [{k: row[k] for k in self.FIELDS} for row in svc.consent_history(person)]}

@@ -136,7 +136,8 @@ function PatientInfoInner({ readOnly, federated, onPatientUpdated, showHeading =
           }} />}
         {tabKey === 'labs' && <LabsTab formData={editedInfo} onChange={handleFieldChange} />}
         {tabKey === 'behavior' && <BehaviorTab formData={editedInfo} onChange={handleFieldChange} />}
-        {tabKey === 'wearable' && <WearableTab formData={editedInfo} onChange={handleFieldChange} readOnly={locked} />}
+        {/* The widget's store always reads `/me/`, so this is the reader's own record (#2819). */}
+        {tabKey === 'wearable' && <WearableTab formData={editedInfo} onChange={handleFieldChange} readOnly={locked} ownRecord />}
         {tabKey === 'genomics' && <GenomicsTab formData={editedInfo} readOnly={locked}
           onChanged={() => {
             store.beginBypassWrite();

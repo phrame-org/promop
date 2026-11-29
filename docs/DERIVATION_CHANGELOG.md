@@ -66,7 +66,7 @@ extra grant is needed and nothing is simulated:
   row anyway, so the previewed values are identical whether it runs or not.
 
 **Run it on staging, or on a restored copy of production -- never against
-`PROD_DATABASE_URL`.** Production is for read-only checks (see AGENTS.md), and
+production (`.env`'s `DATABASE_URL`).** Production is for read-only checks (see AGENTS.md), and
 this takes row locks and executes updates there before rolling them back.
 Operational costs:
 

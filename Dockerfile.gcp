@@ -35,6 +35,17 @@ SentenceTransformer(os.environ['EMBEDDING_MODEL_NAME'])" && break; \
     python -c "import os, sys; \
 sys.exit(0 if os.path.isdir(os.environ['HF_HOME']) and os.listdir(os.environ['HF_HOME']) else 1)"
 
+# The cross-encoder behind the second ranker (#2950), baked for the same reason. It is
+# the larger of the two (about 2.3 GB). Spelled out like the name above, and held to
+# omop_core.mapping.reranker.RERANKER_MODEL_NAME by tests/test_embedding_model_baked.py.
+ENV RERANKER_MODEL_NAME=BAAI/bge-reranker-v2-m3
+RUN for attempt in 1 2 3; do \
+        python -c "import os; from sentence_transformers import CrossEncoder; \
+CrossEncoder(os.environ['RERANKER_MODEL_NAME'])" && break; \
+        echo "reranker download attempt $attempt failed; retrying in 30s"; \
+        sleep 30; \
+    done
+
 COPY . .
 
 RUN python scripts/verify_source_catalog_snapshots.py

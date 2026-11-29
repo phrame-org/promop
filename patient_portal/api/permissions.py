@@ -310,6 +310,17 @@ class EtlProvisionPermission(BasePermission):
         )
 
 
+class EtlImporterPermission(BasePermission):
+    """The ETL capability and nothing else, not even staff.
+
+    For assertions only the importer can make, such as which login an imported
+    Person belongs to: a staff session has no source to read that from.
+    """
+
+    def has_permission(self, request, view):
+        return _has_legacy_etl_write_grant(request)
+
+
 class LabSyncPermission(ScopedTokenPermission):
     """
     Permission for the lab result sync endpoint.
@@ -379,6 +390,23 @@ class EtlPatientCrudPermission(PatientCrudPermission):
             return True
         return _has_legacy_etl_write_grant(request) or super().has_permission(
             request, view
+        )
+
+
+class InteractiveSessionPermission(BasePermission):
+    """A signed-in person at the page: a session or partner (Firebase/PHR) sign-in.
+
+    Never a service credential, a client-credentials application or an OAuth2
+    token a user handed to an application: an action only a person may take
+    (confirming a patient's provisional values, #2870) must not be reachable by
+    anything that can be presented without them. Who the person is, and what
+    they may do to which patient, is the view's rule.
+    """
+
+    def has_permission(self, request, view):
+        return bool(
+            request.user and request.user.is_authenticated
+            and is_interactive_session(request) and not is_machine_request(request)
         )
 
 
@@ -471,6 +499,19 @@ class PatientSelfScopePermission(BasePermission):
             return False
 
         return obj_person_id == patient_person.person_id
+
+
+class MemberWritePermission(ScopedTokenPermission):
+    """A member's own answers through the PHR (consent decisions, document
+    acceptance): a session or partner sign-in may write them; an OAuth2 or
+    service token must carry a write scope, as for any write. A token that
+    may only read cannot withdraw a permission, which can erase the record
+    (patient_portal.erasure)."""
+
+    def has_permission(self, request, view):
+        if request.auth is None or isinstance(request.auth, TokenClaims):
+            return bool(request.user and request.user.is_authenticated)
+        return super().has_permission(request, view)
 
 
 class PatientDeletePermission(ScopedTokenPermission):

@@ -282,8 +282,11 @@ def test_legacy_descriptor_is_not_narrowed_by_shared_form_restrictions():
     url = '/api/v1/patient-records/writable-fields/'
     legacy = client.get(url, {'person_id': record.person_id}).data
     # The plain response is the field-only mapping; the envelope is opt-in.
+    from omop_core.services import custom_field_values, disease_profiles
     expected = build_writable_field_descriptor()
     expected.pop('__descriptor__')
+    # Each entry names its disease scope, and created fields are listed (#2331, #2669).
+    expected = disease_profiles.annotate({**expected, **custom_field_values.descriptor_entries()})
     # Plain-descriptor hosts edit a normalised lab read-model directly.
     expected = {name: ({**entry, 'writable': True} if entry.get('normalised_read_model') else entry)
                 for name, entry in expected.items()}

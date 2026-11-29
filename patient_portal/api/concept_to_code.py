@@ -1,7 +1,9 @@
 """Concept-first review using the existing SCCM approval semantics."""
+from datetime import timedelta
 from uuid import UUID
 
 from django.db import OperationalError, transaction
+from django.utils import timezone
 from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view, permission_classes
@@ -14,8 +16,10 @@ from omop_core.models import (
     SourceCodeConceptMapping, SuggestRun,
 )
 from omop_core.services import concept_lock
+from omop_core.services import concept_to_code as concept_browse
 from omop_core.services.concept_to_code import (
-    browse_concepts, concept_payload, eligible_sources, source_payload, standard_destinations,
+    CONCEPT_ORDERS, WEARABLES_DOMAIN, browse_concepts, category_summary, concept_payload, eligible_sources,
+    order_concepts, source_payload, standard_destinations,
 )
 from omop_core.services.mapping_samples import attach_source_samples
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE, VOCABULARY_OID_ALIASES
@@ -25,6 +29,8 @@ PAGE_SIZE = 50
 # The concept list may show more per page, so a curator can drag a concept
 # from what would be a later page into the priority order (#1914).
 CONCEPT_PAGE_SIZES = (50, 100, 250, 500)
+# `view=categories` asks for the category headers alone (#2699).
+CONCEPT_VIEWS = ('categories',)
 
 
 def _authorize(user, *, write=False):
@@ -37,14 +43,21 @@ def _authorize(user, *, write=False):
         raise PermissionDenied('Mapping curator access required.')
 
 
-def _paginate(queryset, params, page_size=PAGE_SIZE):
+def _page_number(params):
     try:
         page = int(params.get('page', 1))
         if page < 1:
             raise ValueError
     except (TypeError, ValueError):
         raise ValidationError({'page': 'Enter a positive whole number.'})
-    count = queryset.count()
+    return page
+
+
+def _paginate(queryset, params, page_size=PAGE_SIZE, count=None):
+    """One page of `queryset`. A caller that has already counted it passes `count`."""
+    page = _page_number(params)
+    if count is None:
+        count = queryset.count()
     page = min(page, max(1, (count + page_size - 1) // page_size))
     return queryset[(page - 1) * page_size:page * page_size], {
         'page': page, 'page_size': page_size, 'total': count,
@@ -58,36 +71,68 @@ def concept_to_code_list(request):
     params = request.query_params
     if params.get('scope', 'fields') not in ('fields', 'all'):
         raise ValidationError({'scope': 'Choose fields or all.'})
-    if params.get('domain') and params['domain'] not in DOMAIN_TO_TABLE.values():
+    if params.get('domain') and params['domain'] not in (*DOMAIN_TO_TABLE.values(), WEARABLES_DOMAIN):
         raise ValidationError({'domain': 'Unknown clinical table.'})
     if params.get('status') and params['status'] not in ('approved', 'proposed'):
         raise ValidationError({'status': 'Choose approved or proposed.'})
     if params.get('disease'):
-        from omop_core.services.disease_relevance import DISEASES
-        if params['disease'] not in DISEASES:
-            raise ValidationError({'disease': f'Choose one of {", ".join(DISEASES)}.'})
+        from omop_core.services.disease_relevance import diseases
+        supported = diseases()
+        if params['disease'] not in supported:
+            raise ValidationError({'disease': f'Choose one of {", ".join(supported)}.'})
     try:
         page_size = int(params.get('page_size', PAGE_SIZE))
     except (TypeError, ValueError):
         page_size = 0
     if page_size not in CONCEPT_PAGE_SIZES:
         raise ValidationError({'page_size': f'Choose one of {", ".join(map(str, CONCEPT_PAGE_SIZES))}.'})
+    order = params.get('order') or 'category'
+    if order not in CONCEPT_ORDERS:
+        raise ValidationError({'order': f'Choose one of {", ".join(CONCEPT_ORDERS)}.'})
+    view = params.get('view') or ''
+    if view and view not in CONCEPT_VIEWS:
+        raise ValidationError({'view': f'Choose {" or ".join(CONCEPT_VIEWS)}, or leave it out.'})
+    _page_number(params)  # a malformed page is refused before anything is read
     concepts, fields, annotations = browse_concepts(params)
-    page, paging = _paginate(concepts, params, page_size)
+    # Counted once, here: the total decides the order as well as the paging.
+    # Sorting and counting by category is one more pass over the whole
+    # filtered list, so it is done only for a list short enough to afford it;
+    # a longer one keeps the priority order and is not grouped.
+    total = concepts.count()
+    limit = concept_browse.CONCEPT_CATEGORY_GROUP_LIMIT
+    grouped = order == 'category' and total <= limit
+    if not grouped:
+        order = 'priority'
+    categories = category_summary(concepts, params) if grouped else None
+    domains = FieldConceptMapping.objects.exclude(status='rejected').filter(
+        concept_id__in=standard_destinations().values('pk'),
+    ).values('omop_table').annotate(count=Count('concept_id', distinct=True)).order_by('omop_table')
+    if view == 'categories' and grouped:
+        # The headers alone: the page opens a category to ask for its rows, so
+        # no row, field, lock or note is read, and the cost does not grow with
+        # the concepts. A list that is not grouped has no headers to show and
+        # returns its page of rows as usual, so the caller needs no second request.
+        return Response({
+            'page': 1, 'page_size': page_size, 'total': total, 'domains': list(domains),
+            'order': order, 'grouped': True, 'group_limit': limit, 'categories': categories,
+            'results': [], 'prioritized': ConceptMappingPriority.objects.count(),
+        })
+    page, paging = _paginate(order_concepts(concepts, params, order), params, page_size, count=total)
     page = list(page.annotate(**annotations))
     field_map = {}
     for field in fields.filter(concept_id__in=[concept.pk for concept in page]).order_by('field_name'):
         field_map.setdefault(field.concept_id, []).append({
             'field_name': field.field_name, 'status': field.status, 'omop_table': field.omop_table,
         })
-    domains = FieldConceptMapping.objects.exclude(status='rejected').filter(
-        concept_id__in=standard_destinations().values('pk'),
-    ).values('omop_table').annotate(count=Count('concept_id', distinct=True)).order_by('omop_table')
     locks = concept_lock.locks_for([concept.pk for concept in page], request.user)
     notes = _notes_for([concept.pk for concept in page])
     return Response({
         **paging, 'domains': list(domains),
-        'results': [{**concept_payload(concept), 'fields': field_map.get(concept.pk, []),
+        # The order in force, whether the rows are in category order, and
+        # then every category of the filtered list with its size, in order.
+        'order': order, 'grouped': grouped, 'group_limit': limit, 'categories': categories,
+        'results': [{**concept_payload(concept), 'category': concept.category,
+                     'fields': field_map.get(concept.pk, []),
                      'sccm_counts': {key: getattr(concept, key) for key in ('approved', 'proposed', 'rejected')},
                      'seen': concept.seen, 'priority': concept.priority,
                      'done': concept.done, 'lock': locks.get(concept.pk),
@@ -223,7 +268,15 @@ def concept_to_code_detail(request, concept_id):
     rows = apply_notes(rows, request.query_params)
     counts = rows.aggregate(encountered=Count('pk', filter=Q(occurrence_count__gt=0)),
                             zero_seen=Count('pk', filter=Q(occurrence_count=0)))
-    rows = apply_seen(rows, request.query_params)
+    # Seen > 0 narrows the work queue (the codes that could be mapped here),
+    # never the stored mappings: a concept's mapped codes are all listed, as
+    # the Code to Concept page lists its Mapped sections (#1648), so the
+    # concept list's counts and this list agree. A platform's own code
+    # (HealthKit, Health Connect, OpenWearables) is seeded with Seen 0 and
+    # was hidden here while the concept list counted it (#2686).
+    seen = apply_seen(rows, request.query_params)  # a malformed seen_only is a 400 in either mode
+    if mode == 'available':
+        rows = seen
     # The dialog lists approved, proposed and rejected mappings as separate
     # groups (#2010); counts cover every status so a collapsed group can show
     # how many rows it holds before it is fetched. Available rows are all
@@ -391,7 +444,7 @@ def concept_to_code_suggest(request):
     if not isinstance(strategies, list) or not strategies or any(s not in ('umls', 'lexical') for s in strategies):
         raise ValidationError({'strategies': 'Choose umls, lexical, or both.'})
     ranking_model = data.get('ranking_model', 'none')
-    if ranking_model not in ('none', 'anthropic', 'jev', 'both'):
+    if ranking_model not in ('none', 'anthropic', 'jev', 'reranker', 'both'):
         raise ValidationError({'ranking_model': 'Unknown ranker.'})
     include_zero = data.get('include_zero_seen', False)
     if type(include_zero) is not bool:
@@ -445,6 +498,58 @@ def concept_to_code_run(request, run_id):
     return Response(_run_payload(get_object_or_404(SuggestRun, pk=run_id, direction='reverse')))
 
 
+#: How old a preview may be and still vouch for a score: a mapping changes, and a score
+#: that is days old no longer describes what the row says.
+PREVIEW_MAX_AGE = timedelta(hours=24)
+
+
+def _preview_score(run, candidate, description):
+    """The score a preview gave a candidate, if it can still be trusted: else ``None``.
+
+    The run's activity was written by the server, so its ``confidence`` needs no token
+    (a client names the run, never the number). It stands only while the run is fresh
+    (``PREVIEW_MAX_AGE``) and the text it scored (the candidate's description) is still
+    what the row says, ignoring case and spacing.
+    """
+    from omop_core.mapping.confidence_token import description_hash
+    if run is None or candidate is None or run.created_at < timezone.now() - PREVIEW_MAX_AGE:
+        return None
+    if description_hash(candidate.get('source_code_description')) != description_hash(description):
+        return None
+    score = candidate.get('confidence')
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0.0 <= score <= 1.0:
+        return None
+    return score
+
+
+def _ranker_chose(candidate):
+    """Whether a preview candidate was chosen by a ranker, not merely retrieved."""
+    return bool(candidate and candidate.get('verdict') == 'supported' and not candidate.get('declined'))
+
+
+def _preview_candidate(run_id, concept, *, mapping_id):
+    """``(run, candidate)``: the candidate a saved Concept to Code preview listed for this
+    concept and source row, or ``(None, None)``.
+
+    ``mapping_id`` selects an existing proposal's candidate; ``None`` finds none.
+    """
+    if run_id in (None, ''):
+        return None, None
+    try:
+        run_id = UUID(str(run_id))
+    except (TypeError, ValueError):
+        raise ValidationError({'run_id': 'Supply the source preview run ID.'})
+    run = SuggestRun.objects.filter(
+        pk=run_id, direction='reverse', state__in=[SuggestRun.SUCCESS, SuggestRun.FAILURE],
+    ).first()
+    if run is None:
+        return None, None
+    return run, next((candidate for event in (run.activity or [])
+                      if event['concept']['concept_id'] == concept.pk
+                      for candidate in event['candidates']
+                      if mapping_id is not None and candidate.get('mapping_id') == mapping_id), None)
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 @transaction.atomic
@@ -481,6 +586,8 @@ def concept_to_code_propose(request, concept_id):
         source_vocabulary_id__in=aliases, source_code=fresh['source_code'],
     ).exists():
         return Response({'detail': 'This source already has a mapping. Refresh before reviewing it.'}, status=409)
+    # The preview's own score stands while the preview is fresh and still describes the source.
+    score = _preview_score(run, candidate, fresh['source_code_description'])
     row, _ = _upsert_source_code_mapping(concept, {
         'source_vocabulary_id': fresh['source_vocabulary_id'], 'source_code': fresh['source_code'],
         'source_code_description': fresh['source_code_description'][:255],
@@ -489,12 +596,15 @@ def concept_to_code_propose(request, concept_id):
         'domain_id': concept.domain_id, 'omop_table': DOMAIN_TO_TABLE[concept.domain_id],
         'status': 'proposed',
         # The preview's ranker scored this source against this concept (#2382).
-        'decision_surface': 'concept2code', 'decision_confidence': candidate.get('confidence'),
-    }, request.user)
+        'decision_surface': 'concept2code', 'decision_confidence': score,
+        # A candidate a ranker chose is a machine proposal, so the curator who
+        # accepts it may approve it. A retrieved-only ('none' ranker) or declined
+        # candidate was nobody's pick but this curator's (#2726).
+    }, request.user, machine_proposal=_ranker_chose(candidate))
     # The preview's ranker judged this source against this concept; without a
-    # ranker the candidate carries no confidence and the row keeps none.
-    if candidate.get('confidence') is not None:
-        row.suggestion_confidence = candidate['confidence']
+    # ranker, or with a stale preview, the row keeps none.
+    if score is not None:
+        row.suggestion_confidence = score
         row.save(update_fields=['suggestion_confidence'])
     return Response(source_payload(row), status=201)
 
@@ -527,10 +637,25 @@ def concept_to_code_apply(request, concept_id, mapping_id):
     selected_status = request.data.get('status', 'proposed')
     if selected_status not in ('proposed', 'approved', 'rejected'):
         raise ValidationError({'status': 'Choose proposed, approved or rejected.'})
+    # A proposal moved to this concept carries the score the preview gave it for this
+    # concept (the machine's own number, read from the saved run, never a client's); a
+    # row whose destination stands keeps what it has, and no preview score stores none.
+    moved = row.target_concept_id != concept.pk
+    run, candidate = (_preview_candidate(request.data.get('run_id'), concept, mapping_id=row.pk)
+                      if moved else (None, None))
+    score = _preview_score(run, candidate, row.source_code_description)
     row, repoint = _upsert_source_code_mapping(concept, {
         'status': selected_status, 'domain_id': concept.domain_id, 'omop_table': table,
         'destination_vocabulary_id': concept.vocabulary_id, 'decision_surface': 'concept2code',
-    }, request.user, mapping=row)
+        **({'decision_confidence': score} if score is not None else {}),
+    }, request.user, mapping=row,
+        # A destination the ranker chose in the saved preview is the machine's;
+        # one the curator picked themselves, or a candidate nobody ranked, is
+        # theirs (#2726).
+        machine_proposal=moved and _ranker_chose(candidate))
+    if score is not None and moved:
+        row.suggestion_confidence = score
+        row.save(update_fields=['suggestion_confidence'])
     return Response({**source_payload(row), 'repoint': repoint})
 
 

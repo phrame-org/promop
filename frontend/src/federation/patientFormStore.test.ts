@@ -38,7 +38,7 @@ describe('provider record path', () => {
 
     await store.load();
 
-    expect(get.mock.calls[0][0]).toBe('/api/patient-info/42/');
+    expect(get.mock.calls[0][0]).toBe('/api/v1/patient-records/42/');
     expect(store.getSnapshot().personId).toBe(42);
     expect(store.getSnapshot().writable).toBe(true);
   });

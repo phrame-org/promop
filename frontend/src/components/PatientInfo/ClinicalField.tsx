@@ -6,6 +6,8 @@ import { editableWithoutFormStore, type FieldDescriptor } from '@/hooks/useWrita
 import { PatientFormReadOnlyContext, usePatientFormStore } from '@/federation/PatientFormContext';
 import PatientFieldEditor from '@/federation/PatientFieldEditor';
 import ExplicitAnswerActions from './ExplicitAnswerActions';
+import { useFieldMembership } from './DiseaseProfile';
+import type { OptionInput } from './utils';
 
 interface Props {
   label: string;
@@ -15,7 +17,7 @@ interface Props {
   /** Choices for a select. The descriptor's own `options` win when it has them:
    *  those are the curated set the server resolves a concept from, so a local
    *  list could offer a value the write would then fail to code. */
-  options?: string[];
+  options?: OptionInput[];
   vocabSource?: VocabSource | null;
   /** Mark a control the API has no field for at all — distinct from one it
    *  refuses to write. See #646. */
@@ -40,6 +42,8 @@ interface Props {
   personId?: number;
   /** Server values to adopt without a write (an explicit answer's response). */
   onServerValues?: (values: Record<string, unknown>) => void | Promise<void>;
+  /** Mark a value that is not a proposal "Accepted" (the Wearables tab, #2835). */
+  showAccepted?: boolean;
 }
 
 /**
@@ -72,11 +76,18 @@ export default function ClinicalField({
   labelIncludesUnit = false,
   personId,
   onServerValues,
+  showAccepted,
 }: Props) {
   const store = usePatientFormStore();
   const formReadOnly = useContext(PatientFormReadOnlyContext);
+  const empty = value === undefined || value === null || value === ''
+    || (Array.isArray(value) && value.length === 0);
+  // Called before the store branch returns, so the hook order never changes.
+  // Only DiseaseTab provides a disease profile (#2332); the store branch below
+  // is reached there only by the federated widget, which passes no category.
+  const membership = useFieldMembership(descriptor, !empty);
   // Only the store-less path reads this; the store branch below renders its own editor.
-  const writable = editableWithoutFormStore(descriptor);
+  const writable = editableWithoutFormStore(descriptor) && membership.member;
   // The server says which booleans are three-valued (Yes / No / Unknown, with
   // Unknown an answer of its own, #5521); the federated editor reads the same
   // flag, so a tab never has to repeat the list.
@@ -105,7 +116,8 @@ export default function ClinicalField({
     controlType={type} />;
   // `absent` is stronger than "not writable": the server has no such field.
   const absent = !!unknownField;
-  const curated = descriptor?.options?.map((o) => o.value);
+  // The stored text is the option's value; a renamed answer shows its new label.
+  const curated = descriptor?.options?.map((o) => (o.label && o.label !== o.value ? { value: o.value, label: o.label } : o.value));
   const choices = curated ?? options;
   // `multiple` is the descriptor saying several answers are stored at once,
   // comma-joined — SCT history is "autologous SCT,tandem SCT". Rendering that as
@@ -114,9 +126,13 @@ export default function ClinicalField({
     ? (descriptor?.multiple ? 'multiselect' : 'select')
     : type;
 
+  // The record's disease does not own this field and it holds no value: nothing to show.
+  if (membership.hidden) return null;
+
   if (!writable) {
     const reason =
-      descriptor?.reason
+      (membership.member ? undefined : `Not part of the ${membership.label} record.`)
+      ?? descriptor?.reason
       ?? (descriptor?.answerable
         // An answerable field is not derived: this surface cannot offer its
         // endpoint (no patient or no way to apply the answer) (#2606 review).
@@ -129,7 +145,8 @@ export default function ClinicalField({
           : 'Derived from OMOP data; not editable here.');
     // An answer with its own endpoint is not a read-only value: the server
     // advertises the actions, and this is the surface that renders them (#2606).
-    const answerEndpoint = descriptor?.answerable === true
+    // A field outside the record's disease stays read-only (#2332).
+    const answerEndpoint = membership.member && descriptor?.answerable === true
       && descriptor.endpoint === 'negative-answer'
       ? descriptor.endpoint : undefined;
     return (
@@ -145,6 +162,7 @@ export default function ClinicalField({
           triState={triState}
           answerLabels={descriptor?.answer_labels}
           precision={precision}
+          showAccepted={showAccepted}
         />
         {answerEndpoint && personId && onServerValues ? (
           <ExplicitAnswerActions
@@ -179,6 +197,7 @@ export default function ClinicalField({
         answerLabels={descriptor?.answer_labels}
         onChange={change}
         precision={precision}
+        showAccepted={showAccepted}
       />
       {(onDateChange || descriptor?.dated) && (
         <div className="mt-1 flex items-center gap-2">

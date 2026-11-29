@@ -31,12 +31,15 @@ def _norm(value):
     return None if value is None else str(value)
 
 
-def write_record_revisions(patient_record, previous_values, *, changed_by='system'):
+def write_record_revisions(patient_record, previous_values, *, changed_by='system', source=''):
     """Persist one row per field whose value actually changed.
 
     PHR-S FM TI.1.2#04. ``previous_values`` maps field name -> value BEFORE the
     update. The caller has already saved; this compares against the saved
     instance so an echoed value creates no revision.
+
+    ``source`` marks how the values were written when it is not a plain edit
+    (``RecordRevision.SOURCE_CONFIRMED_FROM_PROPOSAL``, #2870).
 
     Returns no rows while `suppress_record_revisions()` is active: a preview
     re-derives the record only to compare it, and its transaction rolls back.
@@ -65,6 +68,7 @@ def write_record_revisions(patient_record, previous_values, *, changed_by='syste
             field=field,
             old_value=old_s,
             new_value=new_s,
+            source=source,
         ))
     if rows:
         RecordRevision.objects.bulk_create(rows)

@@ -70,3 +70,15 @@ def drop_explicit_answer_check(connection):
         cursor.execute(
             'ALTER TABLE field_formula '
             'DROP CONSTRAINT field_formula_explicit_answer_inactive')
+
+
+@pytest.fixture
+def disease_extensions(db):
+    """Each disease's extension as migration 0347 seeds it (#2331).
+
+    pytest builds the database without migrations, so a test that reads which
+    fields belong to a disease asks for the rows here.
+    """
+    from omop_core.services import disease_profiles
+
+    disease_profiles.seed()

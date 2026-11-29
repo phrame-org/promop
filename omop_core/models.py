@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 from django.db.models import F, Q
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
@@ -82,6 +83,13 @@ class Organization(models.Model):
     allows_patient_signup = models.BooleanField(
         default=False,
         help_text="When true, patients may self-register via the org's public page.",
+    )
+    requires_signup_declarations = models.BooleanField(
+        default=False,
+        help_text="When true, a member accepting an invitation to a record of this org must "
+                  "give the sign-up declarations and document acceptances the deployment's "
+                  "consent texts define (docs/phr-signup.md). Off, the acceptance records "
+                  "whatever consent the form sends and requires none.",
     )
     clinical_unit_system = models.CharField(
         max_length=20,
@@ -2235,6 +2243,41 @@ class SourceCodeConceptMapping(models.Model):
         max_length=12, choices=SUGGESTION_OUTCOME_CHOICES, blank=True, default='', db_index=True,
         help_text='Immutable first curator disposition of a machine suggestion.',
     )
+    suggestion_fallback = models.BooleanField(
+        default=False, db_default=False,
+        help_text=(
+            'The stored suggestion is the first retrieval candidate, written '
+            'because no ranking model could be reached. It is not the model\'s '
+            'answer, so its outcome is recorded and never scored (#2743).'
+        ),
+    )
+    suggestion_auto_approved = models.BooleanField(
+        default=False, db_default=False,
+        help_text=(
+            'Suggest approved the stored suggestion itself, at a confidence '
+            'at or above the approver\'s threshold (#1532). suggestion_outcome '
+            'stays the curator\'s first disposition, so a later review says '
+            'whether the auto-approval held (#2856).'
+        ),
+    )
+    auto_approved_confidence = models.FloatField(
+        null=True, blank=True,
+        help_text=(
+            'The ranker confidence (0-1) the suggestion had when Suggest '
+            'auto-approved it. suggestion_confidence is live and a later save '
+            'clears or replaces it; this is what the analytics bands read (#2856).'
+        ),
+    )
+    rankers_disagree = models.BooleanField(
+        default=False, db_default=False,
+        help_text=(
+            'When Suggest ranked this code with both rankers (Jev and the reranker), '
+            'they answered and did not choose the same concept, or one declined where '
+            'the other chose. A curator reviews the row; it is never auto-approved '
+            '(#2950). Cleared when a later run ranks the code, and by any curator save '
+            'of the destination.'
+        ),
+    )
     SUGGESTED_ACTION_CHOICES = [('reject', 'Reject')]
     suggested_action = models.CharField(
         max_length=12, choices=SUGGESTED_ACTION_CHOICES, blank=True,
@@ -2315,6 +2358,40 @@ class SourceCodeConceptMapping(models.Model):
     # (or empty). The list's "with notes" filter and sticky-note marker read
     # it (#2423).
     curator_note_at = models.DateTimeField(null=True, blank=True)
+    category = models.CharField(
+        max_length=40, blank=True, default='', db_default='',
+        help_text=(
+            'Metric category of a wearable mapping (Activity, Sleep, ...): '
+            'blank or one of source_vocabularies.WEARABLE_METRIC_CATEGORIES. '
+            'The wearable seeds assign it and a curator may change it; blank '
+            'on every other mapping.'
+        ),
+    )
+    measure_class = models.CharField(
+        max_length=40, blank=True, default='', db_default='',
+        help_text=(
+            'How the source produces a wearable metric (Direct measurement, '
+            'Algorithmic estimate, ...): blank or one of '
+            'source_vocabularies.WEARABLE_MEASURE_CLASSES. It describes the '
+            'source metric, not the destination concept: one concept can be '
+            'fed by a sensor reading from one source and an estimate from '
+            'another. Seeded and curated as category is.'
+        ),
+    )
+    # Not indexed: nothing filters on it yet, a tab-scoped ORDER BY cannot use
+    # an index on it, and all but the wearable rows hold ''. Add one with the
+    # first query that looks rows up by key.
+    metric_key = models.CharField(
+        max_length=64, blank=True, default='', db_default='',
+        help_text=(
+            'Vendor-neutral key of the wearable metric (steps, resting_hr), '
+            'shared by every source code that reports it: the HealthKit '
+            'identifier, the Garmin key, the OpenWearables code, the HL7 PHR '
+            'code. Blank or lowercase snake case '
+            '(source_vocabularies.clean_metric_key). It describes the source '
+            'metric and ties the wearable vocabularies together.'
+        ),
+    )
 
     # ── Provenance: who proposed this and how often it has been seen ─────
     # An SME reviewing the queue needs to know whether a row is a machine's
@@ -2424,6 +2501,16 @@ class SourceCodeConceptMapping(models.Model):
         help_text=(
             'When the mapping was approved. Distinct from updated_at, which '
             'moves on every save.'
+        ),
+    )
+    proposed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+',
+        help_text=(
+            'The curator who proposed the destination now on this mapping: '
+            'whoever created the row, moved its destination, or re-opened it '
+            'from rejected. A machine proposal (Suggest, an importer) leaves '
+            'it null. The proposer may not approve it (MAPPING_SEPARATE_APPROVER).'
         ),
     )
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2561,6 +2648,11 @@ class MappingSuggestionReview(models.Model):
     suggestion_outcome = models.CharField(
         max_length=12, choices=SourceCodeConceptMapping.SUGGESTION_OUTCOME_CHOICES,
     )
+    # As on the mapping: a review of a fallback is kept and never scored.
+    suggestion_fallback = models.BooleanField(default=False, db_default=False)
+    # As on the mapping: the reviewed suggestion had been auto-approved (#2856).
+    suggestion_auto_approved = models.BooleanField(default=False, db_default=False)
+    auto_approved_confidence = models.FloatField(null=True, blank=True)
     archived_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -2676,6 +2768,12 @@ class SourceCodeAxisVariant(models.Model):
         null=True, blank=True, related_name='+',
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    proposed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+',
+        help_text='The curator who set the destination now proposed; see '
+                  'SourceCodeConceptMapping.proposed_by.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3173,6 +3271,59 @@ class ChronicConditionOverride(models.Model):
         return f"{self.code} → {'chronic' if self.is_chronic else 'not chronic'}"
 
 
+class ChronicConditionIndicator(models.Model):
+    """AHRQ's Chronic Condition Indicator Refined (CCIR) for one ICD-10-CM code
+    (#2512). 1 is chronic, 0 not chronic, 9 no determination. Loaded from the
+    release CSV by ``load_chronic_condition_indicators``; HealthTree's own say
+    is ``ChronicConditionOverride``, applied over this."""
+    CHRONIC, NOT_CHRONIC, NO_DETERMINATION = 1, 0, 9
+    code = models.CharField(max_length=10, unique=True, help_text="ICD-10-CM code, dotted (E03.9)")
+    indicator = models.PositiveSmallIntegerField(
+        choices=[(1, 'Chronic'), (0, 'Not chronic'), (9, 'No determination')])
+    description = models.CharField(max_length=255, blank=True, default='')
+    release = models.CharField(max_length=40, blank=True, default='')
+
+    class Meta:
+        db_table = 'chronic_condition_indicator'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} -> {self.indicator}'
+
+
+class BiomedicalConcept(models.Model):
+    """A CDISC Biomedical Concept (BC), as published in the CDISC Library.
+
+    A BC is the standard definition of one measurable thing -- Heart Rate,
+    Body Weight -- with its NCIt identity. It is not an OMOP concept and never
+    a destination for clinical rows. A BC is mapped like any source code: a
+    ``SourceCodeConceptMapping`` row in the ``CDISC-BC`` vocabulary whose code
+    is the ``bc_id`` and whose destination is one OMOP concept, so a wearable
+    code reaches a BC by sharing that destination. This table is the catalog
+    behind those rows. Shipped by migration 0354 from a frozen package.
+    ``bc_id`` is the NCIt C-code, or CDISC's placeholder for the few concepts
+    NCIt does not have yet (``ncit_code`` is then blank).
+    """
+    bc_id = models.CharField(max_length=50, primary_key=True)
+    short_name = models.CharField(max_length=255, db_index=True)
+    ncit_code = models.CharField(max_length=50, blank=True, default='')
+    parent_bc_id = models.CharField(max_length=50, blank=True, default='')
+    categories = models.JSONField(default=list)
+    synonyms = models.JSONField(default=list)
+    result_scales = models.JSONField(default=list)
+    definition = models.TextField(blank=True, default='')
+    hierarchy_level = models.PositiveSmallIntegerField(null=True, blank=True)
+    hierarchy_full = models.TextField(blank=True, default='')
+    package_date = models.DateField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'biomedical_concept'
+        ordering = ['short_name']
+
+    def __str__(self):
+        return f"{self.short_name} ({self.bc_id})"
+
+
 class CancerStage(VocabularyLookup):
     class Meta:
         db_table = 'vocabulary_cancer_stage'
@@ -3394,7 +3545,7 @@ class SupportiveTherapyCourse(models.Model):
 class WearableUpload(models.Model):
     """Tracks each wearable file upload so patients can review upload history."""
     person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='wearable_uploads')
-    device_type = models.CharField(max_length=10)  # 'garmin' | 'apple'
+    device_type = models.CharField(max_length=10)  # 'garmin' | 'apple' | 'android' | 'oura'
     filename = models.CharField(max_length=255)
     samples_created = models.IntegerField(default=0)
     duplicates_skipped = models.IntegerField(default=0)
@@ -3411,6 +3562,237 @@ class WearableUpload(models.Model):
 
     def __str__(self):
         return f'{self.device_type} upload {self.filename} ({self.samples_created} samples)'
+
+
+class GarminConnection(models.Model):
+    """A patient's Garmin Connect account, linked by OAuth (#2802).
+
+    The patient approved this deployment's Garmin Connect Developer Program app
+    on Garmin's consent page; Garmin then pushes that account's summaries here,
+    each naming ``garmin_user_id``. That id is how a push finds its patient, so
+    one Garmin account is linked to at most one record.
+
+    The tokens are stored encrypted (``garmin_oauth.encrypt``, a key derived
+    from SECRET_KEY) and are needed for one thing after connecting: telling
+    Garmin the patient disconnected. They never leave the server.
+
+    System data: it belongs to this deployment's app registration, so it is
+    never copied between instances, and it goes with the person.
+    """
+    person = models.OneToOneField(
+        Person, on_delete=models.CASCADE, related_name='garmin_connection',
+    )
+    garmin_user_id = models.CharField(max_length=64, unique=True)
+    access_token = models.TextField(blank=True, default='')
+    refresh_token = models.TextField(blank=True, default='')
+    access_expires_at = models.DateTimeField(null=True, blank=True)
+    refresh_expires_at = models.DateTimeField(null=True, blank=True)
+    tokens_updated_at = models.DateTimeField(null=True, blank=True)
+    # What the patient granted on the consent page, e.g. ["HEALTH_EXPORT"].
+    permissions = models.JSONField(default=list, blank=True)
+    connected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='garmin_connections',
+    )
+    # Set again when the patient connects again: it is this account's link.
+    connected_at = models.DateTimeField(default=timezone.now)
+    # When Garmin last pushed data for this account that was stored.
+    last_push_at = models.DateTimeField(null=True, blank=True)
+    # Pulse ox and respiration arrive as readings in several summaries a day,
+    # over several pushes. The totals per summary are kept for the last days,
+    # {day: {metric: {summary: [sum, count]}}}, so the day's stored value is
+    # the mean of all of them and not of whichever push came last.
+    day_readings = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = 'garmin_connection'
+
+    def __str__(self):
+        return f'Garmin connection for person {self.person_id}'
+
+
+class OuraConnection(models.Model):
+    """A patient's Oura account, linked by OAuth (#2900).
+
+    The patient approved this deployment's Oura app on Oura's consent page. The
+    server then reads their days from Oura's API when they open the Wearables
+    tab or press Sync (``omop_core/services/oura_oauth.py``): Oura pushes
+    nothing, so there is no account id to route by and no uniqueness to hold
+    beyond one connection per record.
+
+    The tokens are stored encrypted under the wearable token key
+    (``garmin_oauth.encrypt``, ``GARMIN_TOKEN_KEY``, in no database) and never
+    leave the server. Oura's refresh tokens are single use, so a refresh saves
+    both under this row's lock.
+
+    System data: it belongs to this deployment's app registration, so it is
+    never copied between instances, and it goes with the person.
+    """
+    person = models.OneToOneField(
+        Person, on_delete=models.CASCADE, related_name='oura_connection',
+    )
+    access_token = models.TextField(blank=True, default='')
+    refresh_token = models.TextField(blank=True, default='')
+    access_expires_at = models.DateTimeField(null=True, blank=True)
+    tokens_updated_at = models.DateTimeField(null=True, blank=True)
+    connected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='oura_connections',
+    )
+    # Set again when the patient connects again: it is this account's link.
+    connected_at = models.DateTimeField(default=timezone.now)
+    # When a sync last finished, and the last day it read to. The next one
+    # starts a few days before it (Oura revises recent days).
+    last_sync_at = models.DateTimeField(null=True, blank=True)
+    synced_through = models.DateField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'oura_connection'
+
+    def __str__(self):
+        return f'Oura connection for person {self.person_id}'
+
+
+class GarminPersonalKey(models.Model):
+    """A patient's Garmin Connect Personal API key, saved for later syncs (#2834).
+
+    The patient pasted it into the Wearables tab to sync by key (#2794) and
+    left "Save this key for next time" ticked. ``api_key`` is never the key
+    itself: it is the key encrypted under ``GARMIN_TOKEN_KEY``
+    (``garmin_oauth.encrypt``), a key that is in no database, so a dump holds
+    nothing Garmin would accept. A deployment without that key saves nothing.
+
+    The key is read for one thing, a sync started by the account that saved
+    it (``saved_by``), and is returned by no endpoint. The patient removes it
+    from the tab; it is also removed when Garmin says it is no key of its,
+    and it goes with the person or their record. The rules are in
+    ``omop_core/services/garmin_saved_key.py``.
+
+    System data: a credential, never copied between instances.
+    """
+    person = models.OneToOneField(
+        Person, on_delete=models.CASCADE, related_name='garmin_personal_key',
+    )
+    api_key = models.TextField()
+    saved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='garmin_personal_keys',
+    )
+    saved_at = models.DateTimeField(default=timezone.now)
+    # When a sync last read it and Garmin accepted it.
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'garmin_personal_key'
+
+    def __str__(self):
+        return f'Saved Garmin key for person {self.person_id}'
+
+
+class OpenWearablesConnection(models.Model):
+    """A patient's link to a phone app built on the Open Wearables SDK (#2810).
+
+    The SDK posts HealthKit and Health Connect records to fixed paths under
+    ``{host}/api/v1/``. This deployment serves those paths itself, so there is
+    no Open Wearables server: the app's "host" is this site. ``user_id`` is
+    the id the SDK is signed in with and puts in every path. It is random and
+    says nothing about the person.
+
+    A phone joins with a short code the patient makes on the Wearables tab
+    (``code_hash``, single use, minutes to live), which the app exchanges for
+    tokens (``OpenWearablesDevice``).
+
+    System data: never copied between instances, and it goes with the person.
+    """
+    person = models.OneToOneField(
+        Person, on_delete=models.CASCADE, related_name='open_wearables_connection',
+    )
+    user_id = models.UUIDField(unique=True, editable=False)
+    # The pending connection code, as a keyed digest; '' when there is none.
+    code_hash = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    code_expires_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='open_wearables_connections',
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    # When a sync last stored or confirmed data.
+    last_sync_at = models.DateTimeField(null=True, blank=True)
+    # {provider: ISO instant of the newest record received}: where the SDK
+    # resumes a live sync from, as its sync status endpoint reports it.
+    synced_until = models.JSONField(default=dict, blank=True)
+    # The IANA zone the patient's browser was in when they made the code.
+    # HealthKit rarely says where a record was taken, and a step at 23:30
+    # belongs to that evening, not to the next day in UTC.
+    time_zone = models.CharField(max_length=64, blank=True, default='')
+
+    class Meta:
+        db_table = 'open_wearables_connection'
+
+    def __str__(self):
+        return f'Open Wearables connection for person {self.person_id}'
+
+
+class OpenWearablesDevice(models.Model):
+    """One phone signed in to a connection: the refresh token it holds.
+
+    Only a digest of the token is kept. Removing the row signs the phone out:
+    its access tokens name this row and stop working with it.
+    """
+    connection = models.ForeignKey(
+        OpenWearablesConnection, on_delete=models.CASCADE, related_name='devices',
+    )
+    refresh_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'open_wearables_device'
+
+    def __str__(self):
+        return f'Open Wearables device {self.pk} of connection {self.connection_id}'
+
+
+class OpenWearablesDay(models.Model):
+    """What the phone has sent so far for one metric on one day.
+
+    The SDK sends raw records, a day's worth in many batches and sometimes the
+    same record twice (a retry, a re-export after a reinstall). Only the day's
+    value is stored as patient data, so this keeps the running total and count
+    and, while the day is open, the short key and value of each record counted
+    (``seen``): a repeat is then harmless, and a record a Health Connect
+    writer updated in place moves the total by the difference. No record's
+    time is kept.
+
+    A day nothing more is expected for is closed (``close_idle_days``): its
+    keys are dropped and later records for it are ignored, so the keys do not
+    accumulate. Deleting the sync's history row closes its days too.
+    """
+    connection = models.ForeignKey(
+        OpenWearablesConnection, on_delete=models.CASCADE, related_name='days',
+    )
+    device_type = models.CharField(max_length=10)       # 'apple' | 'android'
+    metric_key = models.CharField(max_length=40)
+    day = models.DateField()
+    total = models.FloatField(default=0)
+    count = models.PositiveIntegerField(default=0)
+    seen = models.JSONField(default=dict, blank=True)
+    closed = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'open_wearables_day'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['connection', 'device_type', 'metric_key', 'day'],
+                name='uq_open_wearables_day',
+            ),
+        ]
+        indexes = [models.Index(fields=['closed', 'updated_at'], name='ix_ow_day_open_age')]
+
+    def __str__(self):
+        return f'{self.device_type} {self.metric_key} {self.day} of connection {self.connection_id}'
 
 
 class TherapyHistoryAttestation(models.Model):
@@ -4237,6 +4619,12 @@ class PatientRecord(models.Model):
     splenomegaly = models.BooleanField(blank=True, null=True)
     spleen_size = models.FloatField(blank=True, null=True)
     disease_activity = models.TextField(blank=True, null=True)
+    # How the patient's cancer is managed now, how it is today, and where they
+    # mainly receive care, as the patient describes them (questionnaire answers
+    # through survey record mappings, or the record editor).
+    disease_management = models.TextField(blank=True, null=True, help_text="How the cancer is being managed now (e.g. watch and wait, receiving treatment, maintenance)")
+    disease_status = models.TextField(blank=True, null=True, help_text="How the cancer is today (e.g. in remission, stable, relapsed)")
+    care_setting = models.TextField(blank=True, null=True, help_text="Where the patient mainly receives care for their cancer")
     btk_inhibitor_refractory = models.BooleanField(blank=True, null=True)
     bcl2_inhibitor_refractory = models.BooleanField(blank=True, null=True)
     absolute_lymphocyte_count = models.FloatField(blank=True, null=True)
@@ -4620,6 +5008,151 @@ FIELD_TAB_CHOICES = [
 UNPLACED_TAB = 'omop'
 
 
+# --- Provisional patient record (docs/provisional_data_plan.md, #2528) ----------------
+#
+# Two tables beside patient_record, generated from it so they cannot drift:
+#   patient_record_provisional  the best-known picture, same column names
+#   patient_record_confidence   one percentage per derived field, same names
+# patient_record itself is untouched and holds approved data only.
+
+# Columns the provisional table does not clone: the key (its own one-to-one
+# `person`), the lifecycle columns that describe the real row (derivation
+# stamps, timestamps) and user_edited_fields, which stays one source of truth.
+PROVISIONAL_EXCLUDED_COLUMNS = frozenset({
+    'id', 'person', 'derivation_version', 'derived_at', 'created_at', 'updated_at',
+    # Pending-edit bookkeeping, not a value: the day a pending source pair was
+    # entered goes with user_edited_fields.
+    'user_edited_fields', 'pending_source_pair_dates',
+})
+
+
+def _provisional_columns():
+    """An unbound copy of every PatientRecord column the provisional table keeps.
+
+    Constraints and the secondary indexes stay on patient_record: this table is
+    read by person, and the organization foreign key (tenancy) is its only
+    other lookup. A cloned field drops ``unique`` and ``db_index`` so it adds no
+    index of its own.
+    """
+    columns = {}
+    for field in PatientRecord._meta.concrete_fields:
+        if field.name in PROVISIONAL_EXCLUDED_COLUMNS:
+            continue
+        if isinstance(field, models.ForeignKey):
+            # deconstruct() needs the app registry, which is not ready while
+            # models load, so a foreign key is rebuilt from its attributes.
+            columns[field.name] = models.ForeignKey(
+                field.remote_field.model, on_delete=field.remote_field.on_delete,
+                null=field.null, blank=field.blank, related_name='+',
+            )
+            continue
+        _, _, args, kwargs = field.deconstruct()
+        kwargs.pop('unique', None)
+        kwargs.pop('db_index', None)
+        columns[field.name] = field.__class__(*args, **kwargs)
+    return columns
+
+
+def confidence_field_names():
+    """The PatientRecord fields that carry a confidence: every derived field
+    that is a real column, except a JSON one with no reader that can run over
+    provisional rows alone (``PROVISIONAL_JSON_FIELDS`` lists the JSON ones that do),
+    and the JSON objects whose keys carry a confidence each
+    (``PROVISIONAL_OBJECT_FIELDS``: ``custom_fields``, whose confidence is JSON too)."""
+    from omop_core.derived_fields import (
+        _OMOP_DERIVED_FIELDS, PROVISIONAL_JSON_FIELDS, PROVISIONAL_OBJECT_FIELDS,
+    )
+    names = []
+    for name in dict.fromkeys(_OMOP_DERIVED_FIELDS):
+        try:
+            field = PatientRecord._meta.get_field(name)
+        except Exception:  # noqa: BLE001 -- a derived name that is not a column
+            continue
+        if not getattr(field, 'concrete', False):
+            continue
+        if not isinstance(field, models.JSONField) or name in PROVISIONAL_JSON_FIELDS:
+            names.append(name)
+    names.extend(name for name in PROVISIONAL_OBJECT_FIELDS if name not in names)
+    return names
+
+
+def _confidence_column(name):
+    """The confidence column of PatientRecord field *name*: a percentage, or for a
+    JSON object field (``custom_fields``) an object of percentages by key."""
+    from omop_core.derived_fields import PROVISIONAL_OBJECT_FIELDS
+    if name in PROVISIONAL_OBJECT_FIELDS:
+        return models.JSONField(null=True, blank=True)
+    return models.PositiveSmallIntegerField(null=True, blank=True)
+
+
+class PatientRecordProvisional(models.Model):
+    """The best-known picture of a person: approved values where there are any,
+    a proposal's value where only a proposal answers. One row per person."""
+    person = models.OneToOneField(
+        Person, on_delete=models.CASCADE, primary_key=True, related_name='patient_record_provisional',
+    )
+    locals().update(_provisional_columns())
+
+    class Meta:
+        db_table = 'patient_record_provisional'
+
+
+class PatientRecordConfidence(models.Model):
+    """The confidence (0-100) of each provisional value in PatientRecordProvisional,
+    under the same column name. Null means the value is approved, or absent.
+
+    ``custom_fields`` is the one JSON column: ``{field_name: percent}`` for the
+    created fields (``CustomPatientField``) whose value in
+    ``PatientRecordProvisional.custom_fields`` is a proposal (#2857)."""
+    person = models.OneToOneField(
+        Person, on_delete=models.CASCADE, primary_key=True, related_name='patient_record_confidence',
+    )
+    locals().update({name: _confidence_column(name) for name in confidence_field_names()})
+
+    class Meta:
+        db_table = 'patient_record_confidence'
+
+
+class ProposalRejection(models.Model):
+    """A user's explicit rejection of the value a proposal gives one field (#2671).
+
+    The record shows a proposed value on a field it leaves empty. Clearing that
+    field is how the user says the proposal is wrong; the record has nothing to
+    clear, so the answer is kept here, per person and field, and the provisional
+    pass leaves the field empty (``provisional_record.held_rejections``).
+
+    ``origins`` are the provisional rows that decided the field when it was
+    rejected, as sorted ``[table, source_value, concept_id]`` triples. The
+    rejection holds while every row that decides the field now is one of them:
+    new readings of the same code under the same concept stay rejected, while a
+    code that is now mapped to another concept, or a different code that now
+    feeds the field, is a new proposal and is shown again. It deletes nothing:
+    the mapping and the clinical rows are untouched, and the user can still type
+    a value of their own. A row is not removed when the field is later approved or
+    typed over: it simply has no proposal to hold, and is ignored.
+
+    ``rejected_by`` is the Identity id (as text) of whoever rejected, so a doctor
+    rejecting for a patient leaves a trace; ``rejected_at`` is when. Both describe
+    the last rejection of the field, and neither means anything on another instance
+    (``copy_patient`` clears ``rejected_by``).
+    """
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='proposal_rejections')
+    # A column's name, or ``custom_fields.<name>`` for a created field (a name is up to 100).
+    field_name = models.CharField(max_length=120)
+    origins = models.JSONField(default=list)
+    rejected_by = models.CharField(max_length=120, blank=True, default='')
+    rejected_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'proposal_rejection'
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'field_name'], name='uq_proposal_rejection_field'),
+        ]
+
+    def __str__(self):
+        return f'{self.person_id} {self.field_name}'
+
+
 class FieldConceptMapping(models.Model):
     """A reviewer-approved OMOP concept assignment for a PatientRecord field.
 
@@ -4841,6 +5374,16 @@ class ConceptMappingNote(models.Model):
         return f'note: concept {self.concept_id}'
 
 
+class CustomPatientFieldQuerySet(models.QuerySet):
+    """``active()`` is what every reader of created fields uses; retired ones are kept apart."""
+
+    def active(self):
+        return self.filter(retired_at__isnull=True)
+
+    def retired(self):
+        return self.filter(retired_at__isnull=False)
+
+
 class CustomPatientField(models.Model):
     """Administrator-defined PatientRecord field backed by ``custom_fields``.
 
@@ -4853,6 +5396,9 @@ class CustomPatientField(models.Model):
         ('number', 'Number'),
         ('date', 'Date'),
         ('boolean', 'Boolean'),
+        # One of the field's curated answers (``FieldChoice`` rows under the
+        # field's name), stored as the answer's stored value.
+        ('choice', 'Dropdown'),
     ]
     MODE_CHOICES = [
         ('editable', 'Editable'),
@@ -4871,8 +5417,17 @@ class CustomPatientField(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
         null=True, blank=True, related_name='+',
     )
+    # A removed field is retired, not deleted: it leaves every list, tab and pass but
+    # its definition, mapping, answers, scope and the values records hold stay, so it
+    # can be restored. See ``omop_core.services.custom_field_removal``.
+    retired_at = models.DateTimeField(
+        null=True, blank=True, db_index=True,
+        help_text='When an administrator removed the field. Values already stored are kept.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    objects = CustomPatientFieldQuerySet.as_manager()
 
     class Meta:
         db_table = 'custom_patient_field'
@@ -4888,18 +5443,114 @@ class CustomPatientField(models.Model):
         }
         if self.field_name in concrete_names:
             raise ValidationError({'field_name': 'This name is already a PatientRecord field.'})
-        if self.mapping_id and self.mapping.status != 'approved':
+        # A retired field's mapping is rejected while it is retired (restoring approves it).
+        if self.mapping_id and self.retired_at is None and self.mapping.status != 'approved':
             raise ValidationError({'mapping': 'A custom PatientRecord field requires an approved mapping.'})
 
     def __str__(self):
         return self.display_name
 
 
+class FieldDiseaseMembership(models.Model):
+    """One disease a PatientRecord field belongs to: the field's scope (#2331).
+
+    A patient's record is a profile: the base record every patient has, plus
+    the extension of each disease the patient has. A field with no rows here
+    is **base**; a field with rows is in the extension of each disease it
+    names, and of no other. This is membership on the one PatientRecord table,
+    never a per-disease table: no column moves and no stored value changes
+    when a row is added or removed.
+
+    Keyed by field name, like ``FieldChoice``, so a column and a
+    ``CustomPatientField`` are scoped the same way and a field needs no
+    mapping row to have a scope. ``disease`` is a ``DiseaseCategoryChoice``
+    code, held as text like ``DiseaseCategoryMapping.category``; writers go
+    through ``omop_core.services.disease_profiles``, which refuses a code that
+    is not a category and ``Other``, whose profile is the base record.
+
+    ``required``, ``section`` and ``sort_order`` are carried between instances
+    but nothing sets or reads them yet: they are for the disease tab that
+    renders from these rows (#2332).
+    """
+    field_name = models.CharField(max_length=100)
+    disease = models.CharField(
+        max_length=30, help_text='DiseaseCategoryChoice code, e.g. MM.',
+    )
+    required = models.BooleanField(
+        default=False,
+        help_text='The disease record is incomplete without this field. Advisory: nothing refuses a save on it.',
+    )
+    section = models.CharField(max_length=100, blank=True, default='')
+    sort_order = models.IntegerField(default=0)
+    provenance = models.CharField(
+        max_length=100, blank=True, default='',
+        help_text='The seed that wrote the row, "curator", or the user who set the scope.',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'field_disease_membership'
+        ordering = ['field_name', 'disease']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['field_name', 'disease'], name='uq_field_disease_membership',
+            ),
+        ]
+        indexes = [models.Index(fields=['disease'], name='ix_field_disease_disease')]
+
+    def __str__(self):
+        return f'{self.field_name}: {self.disease}'
+
+
 class FieldChoice(models.Model):
-    """One allowed value for a PatientRecord field (curator-managed)."""
+    """One allowed value for a PatientRecord field (curator-managed).
+
+    Identity is ``(field_name, context_key, code)``, not the display text
+    (#1224): ``display`` is the label a person reads and a curator may change
+    it, ``code`` is what the value is called everywhere else and never changes
+    with the label. ``context_key`` separates answers that share a field but
+    not a meaning (stage ``I`` in the ISS system and in Ann Arbor); it is
+    blank for a value with one meaning. Which diseases offer a value is
+    ``FieldChoiceDisease``; no rows there means every disease.
+
+    ``value`` is the canonical storage value, blank when it is the display
+    text, which is what a row seeded before this held. ``value_type`` says how
+    ``value`` is read (``text``, ``integer``, ``decimal`` or ``boolean``).
+    Earlier display texts, and any other spelling a source uses, are
+    ``FieldChoiceAlias`` rows. A retired value stays so stored data resolves,
+    and is no longer offered. Writers go through
+    ``omop_core.services.field_choices``.
+    """
+    VALUE_TYPE_CHOICES = [
+        ('text', 'Text'), ('integer', 'Integer'),
+        ('decimal', 'Decimal'), ('boolean', 'Boolean'),
+    ]
+
     field_name = models.CharField(max_length=100, db_index=True)
     display = models.CharField(max_length=200)
     sort_order = models.IntegerField(default=0)
+    code = models.CharField(
+        max_length=100, blank=True, default='',
+        help_text='Stable identifier within the field and context; never changes with the label.',
+    )
+    context_key = models.CharField(
+        max_length=100, blank=True, default='',
+        help_text='Separates answers of one field that mean different things (a staging system); blank when there is one meaning.',
+    )
+    value = models.CharField(
+        max_length=200, blank=True, default='',
+        help_text='Canonical storage value; blank means the display text.',
+    )
+    value_type = models.CharField(max_length=10, choices=VALUE_TYPE_CHOICES, default='text')
+    retired_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text='When the value stopped being offered. It still resolves stored data.',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
     )
@@ -4907,11 +5558,230 @@ class FieldChoice(models.Model):
 
     class Meta:
         db_table = 'field_choice'
-        unique_together = [('field_name', 'display')]
         ordering = ['field_name', 'sort_order', 'display']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['field_name', 'context_key', 'display'],
+                name='uq_field_choice_display',
+            ),
+            models.UniqueConstraint(
+                fields=['field_name', 'context_key', 'code'],
+                name='uq_field_choice_code',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.field_name}: {self.display}"
+
+    @property
+    def stored_value(self) -> str:
+        """The text written to the PatientRecord column for this choice."""
+        return self.value or self.display
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            from omop_core.services.field_choices import next_code
+            self.code = next_code(self)
+            update_fields = kwargs.get('update_fields')
+            if update_fields is not None and 'code' not in update_fields:
+                kwargs['update_fields'] = [*update_fields, 'code']
+        super().save(*args, **kwargs)
+
+
+class FieldChoiceAlias(models.Model):
+    """Another spelling of a choice: an earlier label or a source's wording.
+
+    ``field_name`` and ``context_key`` repeat the choice's own so the
+    database can hold the rule that one spelling names one choice within a
+    field and context. ``alias_key`` is the spelling folded for comparison
+    (case and runs of whitespace); ``alias`` keeps it as written.
+    """
+    choice = models.ForeignKey(FieldChoice, related_name='aliases', on_delete=models.CASCADE)
+    field_name = models.CharField(max_length=100)
+    context_key = models.CharField(max_length=100, blank=True, default='')
+    alias = models.CharField(max_length=200)
+    alias_key = models.CharField(max_length=200)
+    source = models.CharField(
+        max_length=20, default='curator',
+        help_text='"label" for an earlier display text, "migration" for one seeded from it, else "curator".',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'field_choice_alias'
+        ordering = ['field_name', 'alias_key']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['field_name', 'context_key', 'alias_key'],
+                name='uq_field_choice_alias',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.choice_id}: {self.alias}"
+
+
+class FieldChoiceDisease(models.Model):
+    """A disease that offers a choice; a choice with no rows is offered to all.
+
+    ``disease`` is a ``DiseaseCategoryChoice`` code held as text, as on
+    ``FieldDiseaseMembership``, and ``Other`` is refused: its profile is the
+    base record. A choice is part of a disease's record only through these
+    rows, so changing them never changes a stored value.
+    """
+    choice = models.ForeignKey(FieldChoice, related_name='disease_scope', on_delete=models.CASCADE)
+    disease = models.CharField(max_length=30, help_text='DiseaseCategoryChoice code, e.g. MM.')
+
+    class Meta:
+        db_table = 'field_choice_disease'
+        ordering = ['choice_id', 'disease']
+        constraints = [
+            models.UniqueConstraint(fields=['choice', 'disease'], name='uq_field_choice_disease'),
+        ]
+        indexes = [models.Index(fields=['disease'], name='ix_field_choice_disease')]
+
+    def __str__(self):
+        return f"{self.choice_id}: {self.disease}"
+
+
+class FieldValueConceptMapping(models.Model):
+    """The standard concept an allowed answer means, and who decided it (#1224).
+
+    One row is one decision about one ``FieldChoice`` in one ``role``:
+
+    * ``value_as_concept``: the answer is the value of the field's question
+      (``value_as_concept_id`` on a measurement or observation);
+    * ``main_concept``: the answer is itself the fact (a condition, procedure
+      or drug occurrence's concept);
+    * ``context_recipe``: the answer only has meaning with a question of its
+      own, ``question_concept``, which is validated with the answer.
+
+    ``outcome`` is ``mapped`` (a ``target_concept``) or ``no_equivalent``, a
+    reviewed statement that the answer has no standard concept, which has no
+    target and still lets the value be saved. ``status`` follows the field
+    mapper's review states, plus ``superseded`` for an approved decision a
+    later approval replaced. At most one row per choice and role is approved,
+    and at most one is an open proposal, so a change is proposed beside the
+    decision in force and takes its place only when approved; the database
+    holds both rules. An approved ``mapped`` row has a target.
+
+    ``vocabulary_id`` / ``concept_code`` are the target as text, so a transfer
+    re-resolves it by code and never by this instance's concept id.
+    ``vocabulary_release`` is the vocabulary version the target was checked
+    against. Every transition is a ``FieldValueConceptMappingRevision``.
+    Writers go through ``omop_core.services.field_value_mappings``.
+    """
+    ROLE_CHOICES = [
+        ('value_as_concept', 'Answer is the value'),
+        ('main_concept', 'Answer is the fact'),
+        ('context_recipe', 'Answer with its own question'),
+    ]
+    OUTCOME_CHOICES = [('mapped', 'Mapped'), ('no_equivalent', 'No standard equivalent')]
+    STATUS_CHOICES = [
+        ('proposed', 'Proposed'), ('approved', 'Approved'),
+        ('rejected', 'Rejected'), ('superseded', 'Superseded'),
+    ]
+
+    choice = models.ForeignKey(FieldChoice, related_name='value_mappings', on_delete=models.CASCADE)
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='value_as_concept')
+    outcome = models.CharField(max_length=15, choices=OUTCOME_CHOICES, default='mapped')
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default='proposed')
+    target_concept = models.ForeignKey(
+        Concept, on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    vocabulary_id = models.CharField(max_length=20, blank=True, default='')
+    concept_code = models.CharField(max_length=50, blank=True, default='')
+    question_concept = models.ForeignKey(
+        Concept, on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+        help_text='context_recipe only: the question this answer belongs to.',
+    )
+    question_vocabulary_id = models.CharField(max_length=20, blank=True, default='')
+    question_concept_code = models.CharField(max_length=50, blank=True, default='')
+    source_resolution = models.CharField(
+        max_length=20, blank=True, default='',
+        help_text=('How a proposal that came from a coded association resolved: "resolved", '
+                   '"unresolved" (concept not loaded), "invalid" or "non_standard". Blank for a curator\'s.'),
+    )
+    rationale = models.TextField(blank=True, default='')
+    vocabulary_release = models.CharField(max_length=255, blank=True, default='')
+    provenance = models.CharField(max_length=100, blank=True, default='')
+    proposed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    revision = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'field_value_concept_mapping'
+        ordering = ['choice_id', 'role', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['choice', 'role'], condition=Q(status='approved'),
+                name='uq_fvcm_one_approved',
+            ),
+            models.UniqueConstraint(
+                fields=['choice', 'role'], condition=Q(status='proposed'),
+                name='uq_fvcm_one_proposed',
+            ),
+            models.CheckConstraint(
+                condition=Q(outcome='mapped') | (Q(target_concept__isnull=True) & Q(concept_code='')),
+                name='ck_fvcm_no_equivalent_has_no_target',
+            ),
+            models.CheckConstraint(
+                condition=~Q(status='approved', outcome='mapped', target_concept__isnull=True),
+                name='ck_fvcm_approved_has_target',
+            ),
+            models.CheckConstraint(
+                condition=Q(role='context_recipe') | Q(question_concept__isnull=True),
+                name='ck_fvcm_question_only_for_recipe',
+            ),
+        ]
+        indexes = [models.Index(fields=['status'], name='ix_fvcm_status')]
+
+    def __str__(self):
+        target = f'{self.vocabulary_id}:{self.concept_code}' if self.outcome == 'mapped' else 'no equivalent'
+        return f'{self.choice_id} {self.role} → {target} ({self.status})'
+
+
+class FieldValueConceptMappingRevision(models.Model):
+    """One transition of a ``FieldValueConceptMapping``, kept for audit.
+
+    A snapshot, so it holds the concept as ids and codes with no foreign key:
+    a vocabulary reload must not cascade into or block the record. Append only;
+    it belongs to the instance it happened on and is not copied.
+    """
+    mapping = models.ForeignKey(FieldValueConceptMapping, related_name='revisions', on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    action = models.CharField(max_length=20)
+    status = models.CharField(max_length=12)
+    outcome = models.CharField(max_length=15)
+    role = models.CharField(max_length=20)
+    concept_id = models.BigIntegerField(null=True, blank=True)
+    vocabulary_id = models.CharField(max_length=20, blank=True, default='')
+    concept_code = models.CharField(max_length=50, blank=True, default='')
+    question_concept_id = models.BigIntegerField(null=True, blank=True)
+    rationale = models.TextField(blank=True, default='')
+    vocabulary_release = models.CharField(max_length=255, blank=True, default='')
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    changed_by_label = models.CharField(max_length=100, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'field_value_concept_mapping_revision'
+        ordering = ['mapping_id', 'revision', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['mapping', 'revision'], name='uq_fvcm_revision'),
+        ]
+
+    def __str__(self):
+        return f'{self.mapping_id} r{self.revision} {self.action}'
 
 
 class FieldChoiceCode(models.Model):
@@ -5020,6 +5890,15 @@ class RecordRevision(models.Model):
     field = models.CharField(max_length=100)
     old_value = models.TextField(null=True, blank=True)
     new_value = models.TextField(null=True, blank=True)
+    SOURCE_CONFIRMED_FROM_PROPOSAL = 'confirmed_from_proposal'
+    source = models.CharField(
+        max_length=30, blank=True, default='', db_default='',
+        help_text=(
+            "How the value came to be written when that is not a plain edit: "
+            "'confirmed_from_proposal' is a professional confirming a provisional value "
+            "the record showed (#2870), as against the patient entering it. Blank for a typed edit."
+        ),
+    )
 
     class Meta:
         db_table = 'record_revision'
@@ -5863,6 +6742,10 @@ class SourceCodeResolveRun(models.Model):
     skipped = models.IntegerField(default=0)
     already_resolved = models.IntegerField(default=0)
     created = models.IntegerField(default=0)
+    # Provisional data (#2530): rows written, or rewritten, from a proposed
+    # mapping, and provisional rows sent back to unresolved.
+    provisional = models.IntegerField(default=0)
+    reverted = models.IntegerField(default=0)
     errors = models.IntegerField(default=0)
     error_detail = models.JSONField(default=list, blank=True)
     code_details = models.JSONField(default=list, blank=True)
@@ -5873,6 +6756,13 @@ class SourceCodeResolveRun(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    # The run's heartbeat: every save that moves it (a progress save, a state
+    # change) stamps it, so a run whose worker died is told from one that is
+    # slow (``close_stale_runs``). Adding the column stamped every existing run
+    # with the migration's time, so those runs, orphaned ones included, count as
+    # silent from the deploy; a null (never written by this code) falls back to
+    # ``created_at``.
+    updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
 
     class Meta:
         db_table = 'source_code_resolve_run'
@@ -6101,3 +6991,137 @@ class PersonMergeCandidate(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover - admin/debug convenience
         return f'merge candidate {self.claimed_id}/{self.provisioned_id}'
+
+
+class MappingVoteShare(models.Model):
+    """A public link to a page where people without an account vote on the
+    wearable mapping proposals (#2678).
+
+    The token is the credential and is stored as issued, so a curator can
+    copy the link again. What it opens is reference data and an email-confirmed
+    vote form; no patient data is reachable through it. Revoking sets
+    ``revoked_at`` and keeps the votes already confirmed. System data: a link
+    belongs to this deployment and is never copied.
+    """
+    token = models.CharField(max_length=64, unique=True)
+    title = models.CharField(max_length=200)
+    note = models.TextField(blank=True, default='')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    source_vocabularies = models.JSONField(
+        default=list, blank=True,
+        help_text='The source code systems this link puts to the vote and lets a '
+                  'visitor download; empty is every wearable system.',
+    )
+
+    class Meta:
+        db_table = 'mapping_vote_share'
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'vote share {self.pk}: {self.title}'
+
+
+class MappingVoteSubmission(models.Model):
+    """What a visitor sent from a vote page, waiting for its email confirmation.
+
+    Not a vote: nothing here is counted or shown to a curator. The
+    confirmation token is made when the email is sent and only its hash is
+    stored, so ``token_hash`` is null until then. The row is deleted when the
+    visitor confirms, when it expires, and when the email could not be sent.
+    """
+    share = models.ForeignKey(
+        MappingVoteShare, on_delete=models.CASCADE, related_name='submissions',
+    )
+    email = models.CharField(max_length=254)
+    # A keyed digest of the address as the limits count it (lowercase, without
+    # a "+tag"), so forty plus-addresses of one inbox are one sender.
+    email_key = models.CharField(max_length=64)
+    # [{"mapping": id, "concept": id, "choice": "yes"|"no"|"", "comment": str}]
+    payload = models.JSONField(default=list)
+    token_hash = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'mapping_vote_submission'
+        indexes = [
+            models.Index(fields=['share', 'email_key', 'created_at'], name='ix_vote_submission_sender'),
+            models.Index(fields=['expires_at'], name='ix_vote_submission_expires'),
+        ]
+
+    def __str__(self):
+        return f'pending vote submission {self.pk} on share {self.share_id}'
+
+
+class MappingVoteEmail(models.Model):
+    """One confirmation email sent for a vote submission.
+
+    What the limits on outgoing mail count: per address, per share and for the
+    deployment. Kept apart from the submission so an email whose submission
+    was confirmed, and so deleted, still counts, and kept when its share is
+    deleted so deleting a share buys no fresh allowance. ``email_key`` is a
+    keyed digest of the address, not the address. A row whose email could not
+    be sent is removed; rows older than the limits' window are purged.
+    """
+    email_key = models.CharField(max_length=64)
+    share = models.ForeignKey(
+        MappingVoteShare, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    submission = models.OneToOneField(
+        MappingVoteSubmission, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='email_record',
+    )
+    sent_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'mapping_vote_email'
+        indexes = [
+            models.Index(fields=['email_key', 'sent_at'], name='ix_vote_email_key_sent'),
+            models.Index(fields=['share', 'sent_at'], name='ix_vote_email_share_sent'),
+            models.Index(fields=['sent_at'], name='ix_vote_email_sent'),
+        ]
+
+    def __str__(self):
+        return f'vote confirmation email at {self.sent_at:%Y-%m-%d %H:%M}'
+
+
+class MappingVote(models.Model):
+    """A confirmed vote on one mapping proposal, from one email address.
+
+    Written only when the voter confirms from the emailed link. One vote per
+    share, voter and mapping: a later confirmed submission replaces it. A vote
+    never changes a mapping. ``concept_id`` is the destination the voter was
+    shown; a vote whose mapping has since moved to another destination is
+    stale and is left out of the mapping's tally.
+    """
+    YES, NO = 'yes', 'no'
+    CHOICES = [(YES, 'Yes'), (NO, 'No')]
+
+    share = models.ForeignKey(
+        MappingVoteShare, on_delete=models.CASCADE, related_name='votes',
+    )
+    voter_email = models.CharField(max_length=254)
+    mapping = models.ForeignKey(
+        SourceCodeConceptMapping, on_delete=models.CASCADE, related_name='votes',
+    )
+    choice = models.CharField(max_length=3, choices=CHOICES, blank=True, default='')
+    comment = models.TextField(blank=True, default='')
+    concept_id = models.IntegerField()
+    created_at = models.DateTimeField(help_text='When the vote was submitted.')
+    confirmed_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'mapping_vote'
+        constraints = [models.UniqueConstraint(
+            fields=['share', 'voter_email', 'mapping'], name='uq_mapping_vote_share_voter_mapping',
+        )]
+        indexes = [models.Index(fields=['mapping', 'concept_id'], name='ix_mapping_vote_mapping')]
+
+    def __str__(self):
+        return f'vote {self.pk} on mapping {self.mapping_id}'

@@ -448,6 +448,30 @@ def test_fielded_search_restricts_to_one_field(browse, search, expected):
     assert {r['source_code'] for r in browse(source='__overall__', search=search).data['results']} == expected
 
 
+def test_metric_search_matches_a_wearable_metric_key_whole(browse):
+    """The Wearables tab links a 30-day value here with `metric:<key>` (every
+    device's code for the metric); a key is matched whole, so `hr` is not
+    `resting_hr` and `steps` is not a longer key that contains it."""
+    for code, vocab_id, key in (
+        ('HKQuantityTypeIdentifierStepCount', 'Apple', 'steps'),
+        ('steps', 'Garmin', 'steps'),
+        ('oura_steps', 'Oura', 'steps'),
+        ('oura_resting_hr', 'Oura', 'resting_hr'),
+        ('walking_hr_avg', 'Apple', 'walking_hr_avg'),
+        ('free text', 'LOINC', ''),
+    ):
+        row(code, source_vocabulary_id=vocab_id, metric_key=key)
+
+    def codes(search):
+        return {r['source_code'] for r in browse(source='__overall__', search=search).data['results']}
+
+    assert codes('metric:steps') == {'HKQuantityTypeIdentifierStepCount', 'steps', 'oura_steps'}
+    assert codes('Metric_Key: STEPS ') == {'HKQuantityTypeIdentifierStepCount', 'steps', 'oura_steps'}
+    assert codes('metric:resting_hr') == {'oura_resting_hr'}
+    assert codes('metric:hr') == set()
+    assert codes('metric:step') == set()
+
+
 def test_duplicates_include_off_page_and_rejected_members(browse):
     row('MATCH', occurrence_count=0)
     row(' match ', status='rejected')
@@ -980,7 +1004,7 @@ def test_plain_list_filters_by_updated_since_rfc3339_instant():
     assert response.status_code == 200 and len(response.data) == 2
 
 
-@pytest.mark.parametrize('k_service, expected', [('ctomop-staging', 'trusted'), ('', 'None')])
+@pytest.mark.parametrize('k_service, expected', [('promop-staging', 'trusted'), ('', 'None')])
 def test_proxy_ssl_header_is_trusted_on_cloud_run(k_service, expected):
     """Cloud Run strips a client's X-Forwarded-Proto as Render does, so Django
     may build https links behind it; a bare server still trusts nothing."""
@@ -1001,3 +1025,179 @@ def test_proxy_ssl_header_is_trusted_on_cloud_run(k_service, expected):
                             env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == expected
+
+
+# --- Destination unit on a list row -----------------------------------------
+
+def _ucum(code, name):
+    from tests.factories import DomainFactory, VocabularyFactory
+    return ConceptFactory(concept_code=code, concept_name=name,
+                          vocabulary=VocabularyFactory(vocabulary_id='UCUM'),
+                          domain=DomainFactory(domain_id='Unit'))
+
+
+def test_a_row_reports_its_curated_destination_unit(browse):
+    """The unit a mapping stores values in is on the list row, so a curator
+    sees it before approving instead of opening the dialog to find out."""
+    unit = _ucum('mg/dL', 'milligram per deciliter')
+    row('WITH-UNIT', target_concept=ConceptFactory(), destination_unit_concept=unit)
+    row('NO-UNIT', target_concept=ConceptFactory())
+    # The no-destination branch of the serializer carries the same keys.
+    row('UNIT-NO-DEST', destination_unit_concept=unit)
+    row('NOTHING')
+    rows = {r['source_code']: r for r in browse(queue_sections='1').data['results']}
+
+    assert rows['WITH-UNIT']['destination_unit_concept_id'] == unit.concept_id
+    assert rows['WITH-UNIT']['destination_unit_code'] == 'mg/dL'
+    assert rows['WITH-UNIT']['destination_unit_name'] == 'milligram per deciliter'
+    assert rows['UNIT-NO-DEST']['destination_unit_code'] == 'mg/dL'
+    assert rows['UNIT-NO-DEST']['destination_unit_name'] == 'milligram per deciliter'
+    for code in ('NO-UNIT', 'NOTHING'):
+        assert rows[code]['destination_unit_concept_id'] is None
+        assert rows[code]['destination_unit_code'] == ''
+        assert rows[code]['destination_unit_name'] == ''
+
+
+def test_a_unit_whose_concept_is_not_loaded_reads_as_no_unit(browse):
+    """The column has no database constraint, so the id can outlive its
+    concept. That is an empty cell, on the list and on the detail alike."""
+    mapping = row('DANGLING', target_concept=ConceptFactory())
+    SourceCodeConceptMapping.objects.filter(pk=mapping.pk).update(destination_unit_concept_id=987654321)
+    listed = browse(queue_sections='1').data['results'][0]
+    assert listed['destination_unit_concept_id'] == 987654321
+    assert listed['destination_unit_code'] == ''
+    assert listed['destination_unit_name'] == ''
+
+    # A row loaded without the join (a save's response) reads the same.
+    from patient_portal.api.views import _serialize_code_mapping_row
+    unjoined = SourceCodeConceptMapping.objects.get(pk=mapping.pk)
+    assert _serialize_code_mapping_row(unjoined.target_concept, unjoined)['destination_unit_code'] == ''
+
+
+def test_the_curated_unit_is_on_the_detail_and_the_plain_list(browse):
+    unit = _ucum('g/L', 'gram per liter')
+    mapping = row('DETAIL', target_concept=ConceptFactory(), destination_unit_concept=unit)
+    user = Identity.objects.create_user(email='unit-detail@example.test', is_staff=True)
+
+    request = APIRequestFactory().get(f'/api/v1/code-mappings/{mapping.pk}/')
+    force_authenticate(request, user=user)
+    detail = code_mapping_detail(request, mapping_id=mapping.pk).data
+    assert (detail['destination_unit_code'], detail['destination_unit_name']) == ('g/L', 'gram per liter')
+
+    request = APIRequestFactory().get('/api/v1/code-mappings/')
+    force_authenticate(request, user=user)
+    listed = code_mapping_list(request).data[0]
+    assert (listed['destination_unit_code'], listed['destination_unit_name']) == ('g/L', 'gram per liter')
+
+
+def test_destination_units_cost_no_query_per_row(browse):
+    """The unit rides the page's own join. Read lazily it is one query a row,
+    on a page of 100."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from tests.factories import VocabularyFactory
+    units = [_ucum(f'u{i}', f'unit {i}') for i in range(3)]
+    # Not LOINC: a LOINC Measurement destination looks up its example units,
+    # which is a query a row while that table is empty, as it is here.
+    destination = ConceptFactory(vocabulary=VocabularyFactory(vocabulary_id='SNOMED'))
+    row('FIRST', target_concept=destination, destination_unit_concept=units[0])
+    with CaptureQueriesContext(connection) as small:
+        assert browse(queue_sections='1', include_duplicates='0').status_code == 200
+    for i in range(20):
+        row(f'NEXT-{i}', target_concept=destination, destination_unit_concept=units[i % 3])
+    with CaptureQueriesContext(connection) as large:
+        data = browse(queue_sections='1', include_duplicates='0').data
+    assert sum(1 for r in data['results'] if r['destination_unit_code']) == 21
+    assert len(large) == len(small)
+    # And without units at all the page costs the same: the join is the page's.
+    SourceCodeConceptMapping.objects.update(destination_unit_concept=None)
+    with CaptureQueriesContext(connection) as none:
+        assert browse(queue_sections='1', include_duplicates='0').status_code == 200
+    assert len(none) == len(large)
+
+
+# The Wearables tab's source system control (the dropdown, the first column and
+# sorting by it).
+def wearable_row(code, vocabulary, **kwargs):
+    return row(code, source_vocabulary_id=vocabulary, **kwargs)
+
+
+@pytest.fixture
+def wearables():
+    wearable_row('steps', 'Apple', occurrence_count=5)
+    wearable_row('floors', 'Apple')
+    wearable_row('hr', 'Garmin', occurrence_count=2)
+    wearable_row('hrv', 'HL7-PHR')
+    wearable_row('oura_steps', 'Oura')
+
+
+def codes(rows):
+    return {item['source_code'] for item in rows}
+
+
+def test_source_systems_limit_what_the_wearables_tab_lists(browse, wearables):
+    everything = browse(source='OpenWearables', queue_sections='1')
+    assert codes(everything.data['results']) == {'steps', 'floors', 'hr', 'hrv', 'oura_steps'}
+
+    limited = browse(source='OpenWearables', queue_sections='1', source_systems='Garmin,Oura')
+    assert codes(limited.data['results']) == {'hr', 'oura_steps'}
+    # The section count follows the filter, as it does for a search.
+    assert limited.data['pages']['Unmapped']['total'] == 2
+
+
+def test_an_unknown_source_system_is_refused_without_echoing_it(browse, wearables):
+    response = browse(source='OpenWearables', source_systems='Nonsense-System')
+    assert response.status_code == 400
+    assert 'Nonsense-System' not in str(response.data)
+
+
+def test_a_section_sorted_by_source_system_is_one_collapsed_entry_per_system(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', order_0='source_system')
+    assert response.status_code == 200
+    assert response.data['results'] == []
+    entries = response.data['system_groups']['Unmapped']
+    # By display name, not by id: Apple is shown as HealthKit.
+    assert [(entry['label'], entry['members']) for entry in entries] == [
+        ('Garmin', 1), ('HealthKit', 2), ('HL7 PHR', 1), ('Oura Ring', 1)]
+    assert entries[1]['source_vocabulary_id'] == 'Apple'
+    # The section's own count still says how many codes it holds.
+    assert response.data['pages']['Unmapped']['total'] == 5
+
+    descending = browse(source='OpenWearables', queue_sections='1', order_0='-source_system')
+    assert [entry['label'] for entry in descending.data['system_groups']['Unmapped']] == [
+        'Oura Ring', 'HL7 PHR', 'HealthKit', 'Garmin']
+
+
+def test_other_sections_keep_their_rows_when_one_is_sorted_by_source_system(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', order_0='source_system', order_1='-occurrence_count')
+    assert set(response.data['system_groups']) == {'Unmapped'}
+
+
+def test_a_grouped_by_label_queue_cannot_sort_by_source_system(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', rollup='1', order_0='source_system')
+    assert response.status_code == 400
+
+
+def test_system_groups_follow_the_source_systems_filter(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', order_0='source_system', source_systems='Apple')
+    entries = response.data['system_groups']['Unmapped']
+    assert [entry['source_vocabulary_id'] for entry in entries] == ['Apple']
+
+
+def test_the_group_endpoint_returns_one_systems_rows(wearables):
+    from patient_portal.api.views import code_mapping_group
+    user = Identity.objects.create_user(email='group@example.test', is_staff=True)
+
+    def group(**params):
+        request = APIRequestFactory().get('/api/v1/code-mappings/group/', {
+            'section': 'Unmapped', 'queue_sections': '1', 'source': 'OpenWearables', **params})
+        force_authenticate(request, user=user)
+        return code_mapping_group(request)
+
+    response = group(group_system='Apple')
+    assert response.status_code == 200
+    assert codes(response.data['results']) == {'steps', 'floors'}
+    # The dropdown's limit still applies inside it.
+    assert group(group_system='Apple', source_systems='Garmin').data['results'] == []
+    assert group(group_system='Nope').status_code == 400
+    assert group().status_code == 400

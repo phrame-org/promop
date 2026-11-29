@@ -374,6 +374,7 @@ def test_a_phr_signup_gets_its_verification_link_to_phr(settings, mailoutbox):
     message = mailoutbox[-1]
     assert message.subject == "Confirm your email address for HealthKey PHR"
     assert "for HealthKey PHR:" in message.body and "PROMOP" not in message.body
+    assert message.body.rstrip().endswith("— HealthKey PHR")
     link = re.search(r"https://\S+", message.body).group(0)
     assert link.startswith("https://phr.test/verify-email?token=")
 
@@ -402,6 +403,7 @@ def test_other_signups_keep_promops_own_link(settings, mailoutbox):
 
     assert "https://promop.test/verify-email?token=" in mailoutbox[-1].body
     assert mailoutbox[-1].subject == "Confirm your email address for PROMOP"
+    assert mailoutbox[-1].body.rstrip().endswith("— The HealthKey team")
 
 
 def test_a_malformed_app_url_stops_the_deploy_and_is_ignored_by_mail(settings, mailoutbox):
@@ -418,3 +420,273 @@ def test_a_malformed_app_url_stops_the_deploy_and_is_ignored_by_mail(settings, m
     _signup(APIClient(), "phr")
     assert "https://promop.test/verify-email?token=" in mailoutbox[-1].body
 
+
+
+# ── Password-reset links go there too ─────────────────────────────────────────
+
+def _verified_phr_patient(settings, mailoutbox):
+    import re
+
+    OrganizationFactory(slug="phr", name="HealthKey PHR", allows_patient_signup=True)
+    settings.FAMILY_AUTH_APP_URLS = ["phr=https://phr.test"]
+    _signup(APIClient(), "phr")
+    token = re.search(r"token=(\S+)", mailoutbox[-1].body).group(1)
+    assert APIClient().post(f"{BASE}/verify-email/", {"token": token}, format="json").status_code == 200
+    mailoutbox.clear()
+
+
+def test_a_phr_patient_who_forgot_their_password_resets_it_on_phr(settings, mailoutbox,
+                                                                 django_capture_on_commit_callbacks):
+    import re
+
+    from django.core.cache import cache
+
+    _verified_phr_patient(settings, mailoutbox)
+    settings.FAMILY_AUTH_RESET_APPS = ["phr"]  # phr serves /reset-password
+    cache.clear()  # the reset endpoint's rate limit counts every earlier test's requests
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert APIClient().post("/api/v1/auth/request-reset/", {"email": "pat@example.com"}).status_code == 200
+
+    message = mailoutbox[-1]
+    assert message.subject == "Reset your HealthKey PHR password"
+    assert "We received a request to reset the password for your HealthKey PHR account." in message.body
+    assert "PROMOP" not in message.body and "administrator" not in message.body
+    assert message.body.rstrip().endswith("— HealthKey PHR")
+    link = re.search(r"https://\S+", message.body).group(0)
+    assert link.startswith("https://phr.test/reset-password?uid=")
+
+    # phr's page completes it through PROMOP's API, then the new password signs in.
+    uid, token = re.search(r"uid=([^&]+)&token=(\S+)", link).groups()
+    reset = APIClient().post("/api/v1/auth/reset-password/",
+                             {"uid": uid, "token": token, "new_password": "another-long-pass-77"}, format="json")
+    assert reset.status_code == 200, reset.data
+    assert _login(APIClient(), "pat@example.com", "another-long-pass-77").status_code == 200
+
+
+def test_an_administrators_reset_says_so_and_other_accounts_keep_promops_link(settings, mailoutbox):
+    from patient_portal.api.password_reset import send_password_reset_email
+    from patient_portal.models import Identity
+
+    settings.APP_BASE_URL = "https://promop.test/"
+    settings.FAMILY_AUTH_APP_URLS = ["phr=https://phr.test"]
+    identity = Identity.objects.create_user(email="staff-made@example.com", password="a-long-enough-pass-42")
+
+    send_password_reset_email(identity, by_administrator=True)
+
+    message = mailoutbox[-1]
+    assert message.subject == "Reset your PROMOP password"
+    assert "An administrator has started a password reset for your PROMOP account." in message.body
+    assert "https://promop.test/reset-password?uid=" in message.body
+    assert message.body.rstrip().endswith("— The HealthKey team")
+
+
+def test_other_anonymous_requests_do_not_use_up_the_reset_limit(settings):
+    """The reset limit (5 a minute) counts reset requests only: it used to
+    share the general anonymous history, so a few anonymous calls from a
+    shared network refused the first reset with 429."""
+    from django.core.cache import cache
+
+    cache.clear()
+    client = APIClient()
+    for _ in range(6):
+        client.get("/api/v1/phr/signup/policy/")
+
+    assert client.post("/api/v1/auth/request-reset/", {"email": "someone@example.com"}).status_code == 200
+    for _ in range(4):
+        client.post("/api/v1/auth/request-reset/", {"email": "someone@example.com"})
+    assert client.post("/api/v1/auth/request-reset/", {"email": "someone@example.com"}).status_code == 429
+
+
+
+def test_an_installation_without_a_reset_page_resets_on_promops(settings, mailoutbox,
+                                                               django_capture_on_commit_callbacks):
+    """phr serves /verify-email but not /reset-password: its patients' reset
+    links stay on PROMOP's page, and the email still names phr."""
+    from django.core.cache import cache
+
+    _verified_phr_patient(settings, mailoutbox)
+    settings.APP_BASE_URL = "https://promop.test"
+    settings.FAMILY_AUTH_RESET_APPS = []
+    cache.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        APIClient().post("/api/v1/auth/request-reset/", {"email": "pat@example.com"})
+
+    assert mailoutbox[-1].subject == "Reset your HealthKey PHR password"
+    assert "https://promop.test/reset-password?uid=" in mailoutbox[-1].body
+    assert "phr.test" not in mailoutbox[-1].body
+
+
+@pytest.mark.parametrize("case", ["staff", "org_admin", "analyst", "expired", "inactive_org"])
+def test_who_runs_or_has_left_an_installation_keeps_promops_links(settings, mailoutbox, case):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from omop_core.models import GroupAccess
+    from patient_portal.api.password_reset import send_password_reset_email
+    from patient_portal.models import Identity
+
+    settings.APP_BASE_URL = "https://promop.test"
+    settings.FAMILY_AUTH_APP_URLS = ["phr=https://phr.test"]
+    settings.FAMILY_AUTH_RESET_APPS = ["phr"]
+    org = OrganizationFactory(slug="phr", name="HealthKey PHR", is_active=case != "inactive_org")
+    identity = Identity.objects.create_user(email=f"{case}@example.com", password="a-long-enough-pass-42",
+                                            is_staff=case == "staff")
+    GroupAccess.objects.create(
+        identity=identity, org=org, role=case if case in ("org_admin", "analyst") else "patient",
+        expires_at=timezone.now() - timedelta(days=1) if case == "expired" else None,
+    )
+
+    send_password_reset_email(identity, by_administrator=True)
+
+    assert mailoutbox[-1].subject == "Reset your PROMOP password"
+    assert "https://promop.test/reset-password?uid=" in mailoutbox[-1].body
+
+
+def test_a_signed_in_caller_is_rate_limited_too():
+    """The reset views take no authentication: an AnonRateThrottle skips
+    anyone signed in, so a signed-in caller could email resets without end."""
+    from django.core.cache import cache
+
+    from patient_portal.models import Identity
+
+    cache.clear()
+    Identity.objects.create_user(email="signed-in@example.com", password="x-long-pass-123")
+    client = APIClient()
+    # A real session (force_authenticate would bypass the views' authentication classes).
+    assert client.post("/api/v1/auth/login/", {"username": "signed-in@example.com", "password": "x-long-pass-123"},
+                       format="json").status_code == 200
+    cache.clear()
+    statuses = [client.post("/api/v1/auth/request-reset/", {"email": "someone@example.com"}).status_code
+                for _ in range(6)]
+
+    assert statuses == [200] * 5 + [429]
+
+
+def test_asking_for_links_does_not_use_up_the_tries_at_a_new_password():
+    from django.core.cache import cache
+
+    cache.clear()
+    client = APIClient()
+    for _ in range(5):
+        client.post("/api/v1/auth/request-reset/", {"email": "someone@example.com"})
+
+    completing = client.post("/api/v1/auth/reset-password/", {"uid": "x", "token": "y", "new_password": "z"})
+    assert completing.status_code == 400  # refused for the bad link, not for the rate
+
+
+
+# ── The reset email is sent after the response, on a worker ─────────────────
+
+def test_a_reset_request_queues_the_email_and_names_only_the_account(settings, mailoutbox,
+                                                                    django_capture_on_commit_callbacks):
+    """The request does not wait for the mail provider, which only an existing
+    account would make it do: the worker gets the account's id, never its
+    address or the link."""
+    from unittest import mock
+
+    from django.core.cache import cache
+
+    from patient_portal.models import Identity
+    from patient_portal.tasks import send_password_reset_task
+
+    cache.clear()
+    settings.CELERY_BROKER_URL = "redis://broker.test:6379/0"
+    identity = Identity.objects.create_user(email="queued@example.com", password="a-long-enough-pass-42")
+
+    with mock.patch.object(send_password_reset_task, "delay") as delay, \
+            django_capture_on_commit_callbacks(execute=True):
+        known = APIClient().post("/api/v1/auth/request-reset/", {"email": "queued@example.com"})
+        unknown = APIClient().post("/api/v1/auth/request-reset/", {"email": "nobody@example.com"})
+
+    assert known.data == unknown.data and known.status_code == unknown.status_code == 200
+    delay.assert_called_once_with(identity.pk, False)
+    assert mailoutbox == []  # nothing sent during either request
+
+    send_password_reset_task.run(identity.pk, False)  # the worker
+    assert mailoutbox[-1].to == ["queued@example.com"]
+    assert "We received a request to reset the password" in mailoutbox[-1].body
+
+
+def test_the_worker_sends_nothing_to_an_account_that_closed_or_lost_its_password(mailoutbox):
+    from patient_portal.models import Identity
+    from patient_portal.tasks import send_password_reset_task
+
+    gone = Identity.objects.create_user(email="gone@example.com", password="a-long-enough-pass-42")
+    gone.is_active = False
+    gone.save(update_fields=["is_active"])
+
+    send_password_reset_task.run(gone.pk, False)
+    send_password_reset_task.run(999_999_999, False)
+
+    assert mailoutbox == []
+
+
+# Requests run in autocommit, so on_commit runs the hand-off inside the
+# request itself: these tests run that way (transaction=True), as production does.
+
+@pytest.mark.django_db(transaction=True)
+def test_in_a_request_the_email_is_queued_and_not_sent(settings, mailoutbox):
+    from unittest import mock
+
+    from django.core.cache import cache
+
+    from patient_portal.models import Identity
+    from patient_portal.tasks import send_password_reset_task
+
+    cache.clear()
+    settings.CELERY_BROKER_URL = "redis://broker.test:6379/0"
+    identity = Identity.objects.create_user(email="live@example.com", password="a-long-enough-pass-42")
+
+    with mock.patch.object(send_password_reset_task, "delay") as delay:
+        assert APIClient().post("/api/v1/auth/request-reset/", {"email": "live@example.com"}).status_code == 200
+
+    delay.assert_called_once_with(identity.pk, False)
+    assert mailoutbox == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_broker_that_is_down_fails_nobody_and_the_email_still_goes(settings, mailoutbox):
+    """The broker refusing the task must not answer differently for an
+    address with an account (a 500 would tell them apart), and the email
+    must not be lost: it is sent inline instead."""
+    from unittest import mock
+
+    from django.core.cache import cache
+    from kombu.exceptions import OperationalError
+
+    from patient_portal.models import Identity
+    from patient_portal.tasks import send_password_reset_task
+
+    cache.clear()
+    settings.CELERY_BROKER_URL = "redis://broker.test:6379/0"
+    Identity.objects.create_user(email="down@example.com", password="a-long-enough-pass-42")
+    client = APIClient(raise_request_exception=False)
+
+    with mock.patch.object(send_password_reset_task, "delay", side_effect=OperationalError("broker down")):
+        known = client.post("/api/v1/auth/request-reset/", {"email": "down@example.com"})
+        unknown = client.post("/api/v1/auth/request-reset/", {"email": "nobody@example.com"})
+
+    assert (known.status_code, known.data) == (unknown.status_code, unknown.data) == (200, unknown.data)
+    assert [m.to for m in mailoutbox] == [["down@example.com"]]
+
+
+def test_the_worker_tries_a_failing_mail_provider_again(mailoutbox):
+    from unittest import mock
+
+    from celery.exceptions import Retry
+
+    from patient_portal.models import Identity
+    from patient_portal.tasks import send_password_reset_task
+
+    identity = Identity.objects.create_user(email="retry@example.com", password="a-long-enough-pass-42")
+
+    with mock.patch("patient_portal.api.password_reset.send_mail", side_effect=OSError("provider down")), \
+            mock.patch.object(send_password_reset_task, "retry", side_effect=Retry()) as retry:
+        with pytest.raises(Retry):
+            send_password_reset_task.run(identity.pk, False)
+
+    assert retry.call_args.kwargs["countdown"] == 60
+    assert send_password_reset_task.max_retries == 3

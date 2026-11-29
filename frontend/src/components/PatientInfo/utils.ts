@@ -11,8 +11,10 @@ export function optionKey(v: unknown) {
   return String(v);
 }
 
-export function stringsToOptions(strings: string[]): Option[] {
-  return strings.map((s) => ({ value: s, label: s }));
+export function stringsToOptions(strings: OptionInput[]): Option[] {
+  return strings.map((s) => (typeof s === 'string'
+    ? { value: s, label: s }
+    : { value: s.value, label: s.label ?? s.value }));
 }
 
 /** An option may arrive as a bare display string or with a stored value that
