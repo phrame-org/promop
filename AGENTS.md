@@ -1483,7 +1483,7 @@ Tests: `tests/test_oura_parser.py`,
 
 Oura and Garmin feed every metric that has a **standard LOINC** code, and none that is
 proprietary (body battery, readiness, stress and the like stay out). Each has a 30-day
-`PatientRecord` field (migration 0389): `WEARABLE_METRIC_FIELDS` (`mappings.py`),
+`PatientRecord` field (migration 0390): `WEARABLE_METRIC_FIELDS` (`mappings.py`),
 `_EXTRA_WEARABLE_FIELDS` (`patient_record_service.py`, the derivation), `wearableMetricKeys.json`
 and the Wearables tab's "Sleep Stages, Heart Rate & Body" section. `WEARABLE_FIELD_CODES` is every
 metric with a field and its code; the three sleep stages are in `WEARABLE_PHONE_METRICS` as well,

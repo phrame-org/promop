@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0388_rename_hk_identifiers_to_phrame'),
+        ('omop_core', '0389_field_mapping_read_only'),
     ]
 
     operations = [
