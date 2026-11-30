@@ -7,7 +7,7 @@
  * descriptor would catch, because the mock is written from the same assumption
  * as the component.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { signInForItest } from '@/test/itestSession';
 import WearableTab from './WearableTab';
@@ -53,6 +53,8 @@ describe('WearableTab against the live descriptor', () => {
     // The person's own record: the upload control is offered nowhere else (#2819).
     render(<WearableTab formData={record} onChange={vi.fn()} ownRecord />);
 
+    // The setup panels open behind the gear.
+    fireEvent.click(await screen.findByRole('button', { name: 'Wearable settings' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Choose Oura export' })).toBeInTheDocument(),
     );

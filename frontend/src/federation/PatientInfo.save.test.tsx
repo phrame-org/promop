@@ -255,6 +255,8 @@ describe('embedded PatientInfo wearables (#2819)', () => {
   it("offers the Oura export upload and reads the history: the page is the patient's own record", async () => {
     await renderAndLoad();
     fireEvent.click(screen.getByRole('button', { name: 'Wearable' }));
+    // The setup panels open behind the gear.
+    fireEvent.click(await screen.findByRole('button', { name: 'Wearable settings' }));
     // Offered only on one's own record; this page is `patient-info/me/`. The
     // general Upload button is gone; Oura's export upload is the one left.
     expect(await screen.findByRole('button', { name: 'Choose Oura export' })).toBeInTheDocument();
