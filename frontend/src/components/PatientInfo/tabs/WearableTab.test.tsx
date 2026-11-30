@@ -676,7 +676,7 @@ describe('WearableTab — Garmin Connect sync', () => {
     expect(canSync()).toBe(true);
   });
 
-  it('sends the key, the range and the local yesterday, then clears the key', async () => {
+  it('sends the key, the range and the local today, then clears the key', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 23, 9, 30));
     try {
@@ -694,7 +694,7 @@ describe('WearableTab — Garmin Connect sync', () => {
       await waitFor(() => {
         // Nothing here has said the site can save a key, so the sync is a one-off (#2834).
         expect(mockPost).toHaveBeenCalledWith('/v1/patient-records/sync-garmin/', {
-          api_key: KEY, remember: false, days: 90, end_date: '2026-11-22',
+          api_key: KEY, remember: false, days: 90, end_date: '2026-11-23',
         });
       });
       await waitFor(() => {
@@ -865,7 +865,7 @@ describe('WearableTab — Garmin Connect sync', () => {
     await waitFor(() => expect(canSync()).toBe(true));
   });
 
-  it("ends at the reader's own yesterday, not the server's or UTC's", async () => {
+  it("ends at the reader's own today, not the server's or UTC's", async () => {
     // 00:30 on New Year's Day in Auckland is still 30 December in UTC: the
     // last whole day for this reader is 31 December.
     const zone = process.env.TZ;
@@ -878,7 +878,7 @@ describe('WearableTab — Garmin Connect sync', () => {
       typeKey();
       fireEvent.click(syncButton());
       await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-      expect(mockPost.mock.calls[0][1]).toMatchObject({ end_date: '2026-12-31' });
+      expect(mockPost.mock.calls[0][1]).toMatchObject({ end_date: '2027-01-01' });
     } finally {
       vi.useRealTimers();
       if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;

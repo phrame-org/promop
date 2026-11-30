@@ -69,13 +69,14 @@ interface Props {
 }
 
 /**
- * The reader's own yesterday, as YYYY-MM-DD. Today's summary is still filling
- * in, and the server's clock may be a day ahead of or behind the reader's, so
- * the last whole day is named here and not left to the server.
+ * The reader's own today, as YYYY-MM-DD. Today's summary may still be filling
+ * in; a later sync replaces the day's total. The server's clock may be a day
+ * ahead of or behind the reader's, so the day is named here and not left to
+ * the server (which would stop at its own yesterday).
  */
-function localYesterday(): string {
+function localToday(): string {
   const now = new Date();
-  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
 }
@@ -177,7 +178,7 @@ export default function GarminConnectSync({
       const res = await clinicalClient().post<SyncResult>(clinicalUrl('/v1/patient-records/sync-garmin/'), {
         ...(typed ? { api_key: apiKey.trim(), remember: keep } : {}),
         days,
-        end_date: localYesterday(),
+        end_date: localToday(),
         ...(personId != null ? { person_id: personId } : {}),
       });
       setResult(res.data);
