@@ -4161,10 +4161,15 @@ class RemapShadowConceptsEdgeCaseTest(_AllowsDuplicateConceptCodes):
         cc, _ = ConceptClass.objects.get_or_create(
             concept_class_id='Procedure',
             defaults={'concept_class_name': 'Procedure', 'concept_class_concept_id': 0})
-        return Concept.objects.create(
-            concept_id=concept_id, concept_name=name, domain=dom, vocabulary=vocab,
-            concept_class=cc, standard_concept=standard, concept_code=code,
-            valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
+        # update_or_create: the fixtures seed the real lumpectomy concept
+        # (4213045), so a database that carries them already has it.
+        concept, _ = Concept.objects.update_or_create(
+            concept_id=concept_id, defaults=dict(
+                concept_name=name, domain=dom, vocabulary=vocab,
+                concept_class=cc, standard_concept=standard, concept_code=code,
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31)))
+        return concept
 
     def test_mint_held_only_in_a_type_column_blocks_deletion_and_is_reported(self):
         """views.py writes procedure_type_concept=<ehr> or <procedure concept>,

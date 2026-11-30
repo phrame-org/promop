@@ -402,9 +402,11 @@ def test_canonical_inverse_concept_with_custom_source_still_roundtrips():
 # variant→value_as_string, origin→qualifier_concept, interpretation→value_as_concept). Genes dropped
 # from a later PATCH are marked entered-in-error (a safe delete of OUR 32865-typed rows). Every test
 # anchors the write to the SAME derivation the read path uses.
-from omop_core.services.patient_record_service import _GENETIC_MUTATION_LOINCS  # noqa: E402
+from omop_core.services.patient_record_service import _GENETIC_MUTATION_LOINCS, _GENETIC_MUTATION_WRITE_LOINCS  # noqa: E402
 
-_GENE_CODE = {g: c for c, g in _GENETIC_MUTATION_LOINCS.items()}
+# The code the editor writes per gene. Readers accept more (the demo generators'
+# codes too), so the reader table cannot be inverted to find it.
+_GENE_CODE = dict(_GENETIC_MUTATION_WRITE_LOINCS)
 _MUT_SNOMED_IDS = (255395001, 255461003, 30166007, 10828004, 42425007)  # germline/somatic + path/benign/vus
 
 
