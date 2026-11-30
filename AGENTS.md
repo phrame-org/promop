@@ -1424,9 +1424,9 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
 [wearable-omop-mapping.md](docs/wearable-omop-mapping.md#oura-ring-export).
 
 - **A zip of CSV files, or one of them** (`.zip` or `.csv`, several files at
-  once). The section has its own button because the top Upload button and the
-  drop zone read a `.zip` as Apple Health; a dropped Oura zip is filed as
-  Apple and fails to parse. The section is offered wherever an upload is
+  once). The Wearables tab has no general Upload button or drop zone any more
+  (removed: Garmin has its API and the phone has its sync); the Oura section's
+  button is the one file upload the tab offers. The section is offered wherever an upload is
   (`ownRecord`), and its uploads list collapsed in it (`UploadsList` named
   `oura`), never in the leftovers.
 - **Ordinary source codes.** The code is the metric key under the new `Oura`
@@ -1706,7 +1706,7 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
   account from `/?garmin=<outcome>` on to its own record.
 - **The file upload is the caller's own too (#2819).** `upload-wearable`,
   `wearable-uploads` and its delete act on the caller's own record wherever
-  they are called from, so the tab offers the Upload button, the drop zone,
+  they are called from, so the tab offers the Oura file upload,
   the history and its deletes only with `ownRecord` (the same own-record
   test; the embedded patient page, which reads `patient-info/me/`, passes
   it where it shows the tab at all: a host that sets `federated` gets no

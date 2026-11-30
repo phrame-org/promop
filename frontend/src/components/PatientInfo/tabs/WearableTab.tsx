@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import { MetricField } from './WearableMetricTools';
 import { WearableMetricProvider } from './wearableMetricContext';
@@ -106,14 +106,6 @@ function formatSyncDate(raw: unknown): string {
   }
 }
 
-/** Infer device type from file extension. Returns null for unsupported extensions. */
-function detectDeviceType(name: string): 'garmin' | 'apple' | null {
-  const lower = name.toLowerCase();
-  if (lower.endsWith('.fit')) return 'garmin';
-  if (lower.endsWith('.zip')) return 'apple';
-  return null;
-}
-
 function formatMetricValue(metric: string, value: number): string {
   if (metric === 'steps') return value.toLocaleString();
   if (metric === 'active_minutes') return `${value.toFixed(0)} min`;
@@ -170,9 +162,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   // Which section's upload the result and error above belong to, so each is
   // shown beside the button that was used.
   const [messageAt, setMessageAt] = useState<'top' | 'oura'>('top');
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragOver, setDragOver] = useState(false);
-  const dragCounter = useRef(0);
 
   // Upload history
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
@@ -300,114 +289,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     }
   }, [onRefresh, fetchUploads, personId]);
 
-  const handleUploadClick = () => {
-    if (fileInputRef.current) {
-      fileInputRef.current.click();
-    }
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const fileList = Array.from(files);
-
-    // Auto-detect device type from file extensions
-    const types = new Set(fileList.map(f => detectDeviceType(f.name)));
-    if (types.has(null)) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Unsupported file type. Please select .fit (Garmin) or .zip (Apple Health) files.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-    if (types.size > 1) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Please upload one type at a time (.fit or .zip).');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-
-    const deviceType = [...types][0]!;
-    await uploadFiles(fileList, deviceType);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  // ── Drag-and-drop handlers ──────────────────────────────────────────────
-
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current += 1;
-    if (ownRecord && e.dataTransfer.types.includes('Files')) {
-      setDragOver(true);
-    }
-  }, [ownRecord]);
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current -= 1;
-    if (dragCounter.current === 0) {
-      setDragOver(false);
-    }
-  }, []);
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  }, []);
-
-  const handleDrop = useCallback(async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current = 0;
-    setDragOver(false);
-
-    if (!ownRecord || uploading || syncing) return;
-
-    const files = Array.from(e.dataTransfer.files);
-
-    if (files.length === 0) {
-      // MTP file managers (MacDroid, OpenMTP) provide URI/HTML references
-      // instead of File objects — the browser can't access MTP files directly.
-      const uriList = e.dataTransfer.getData('text/uri-list');
-      const html = e.dataTransfer.getData('text/html');
-
-      if (uriList || html) {
-        setMessageAt('top');
-        setUploadResult(null);
-        setUploadError(
-          'Files dragged from the Garmin MTP device cannot be read directly by the browser. ' +
-          'Please copy the files to a local folder first (e.g. Desktop), then drag them from there.'
-        );
-      }
-      return;
-    }
-
-    // Detect device type from extensions — all files must be the same type
-    const types = new Set(files.map(f => detectDeviceType(f.name)));
-
-    if (types.has(null)) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Unsupported file type. Please drop .fit (Garmin) or .zip (Apple Health) files.');
-      return;
-    }
-
-    if (types.size > 1) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Please drop files of one type at a time (.fit or .zip, not both).');
-      return;
-    }
-
-    const deviceType = types.values().next().value as string;
-    await uploadFiles(files, deviceType);
-  }, [ownRecord, uploading, syncing, uploadFiles]);
-
   // Each upload sits in the section of its device (#2861): Garmin's in the
   // Garmin section, Apple Health's and Android's in the phone-app section.
   // One that has no such section on this page is not lost: it goes to a
@@ -438,71 +319,10 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
   return (
     <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings }}>
-    <div
-      onDragEnter={handleDragEnter}
-      onDragLeave={handleDragLeave}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
-      className="relative"
-    >
-      {/* Drop zone overlay */}
-      {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-portal-brand bg-portal-brand/5">
-          <div className="flex flex-col items-center gap-2 text-portal-brand">
-            <svg className="h-10 w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12" />
-            </svg>
-            <span className="text-sm font-medium">Drop .fit or .zip files to upload</span>
-          </div>
-        </div>
-      )}
-
-      {/* Upload controls */}
-      {ownRecord && <div className="mb-4 flex items-center gap-3">
-        <button
-          type="button"
-          onClick={handleUploadClick}
-          disabled={uploading || syncing}
-          className="inline-flex items-center gap-2 rounded-md bg-portal-brand px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-portal-brand/90 disabled:opacity-50"
-        >
-          {uploading ? (
-            <>
-              <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              Uploading...
-            </>
-          ) : (
-            <>
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12" />
-              </svg>
-              Upload
-            </>
-          )}
-        </button>
-
-        <span className="text-xs text-gray-400">or drag &amp; drop files here</span>
-
-        {messageAt === 'top' && uploadResult && (
-          <span className="text-sm text-green-600">{uploadResult}</span>
-        )}
-        {messageAt === 'top' && uploadError && (
-          <span className="text-sm text-red-600">{uploadError}</span>
-        )}
-      </div>}
-
-      {/* Hidden file input — accepts both .fit and .zip; device type auto-detected */}
-      {ownRecord && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".fit,.zip"
-          multiple
-          className="hidden"
-          onChange={handleFileChange}
-        />
+    <div className="relative">
+      {/* A refusal to delete an upload is told here; the Oura section tells its own. */}
+      {ownRecord && messageAt === 'top' && uploadError && (
+        <p className="mb-4 text-sm text-red-600">{uploadError}</p>
       )}
 
       {/* Somebody else's record: nothing here can add to it. */}
@@ -584,7 +404,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       {noData && !uploadsLoading && uploads.length === 0 && (
         <p className="mb-4 text-sm text-gray-500 italic">
           {ownRecord
-            ? <>No wearable data synced yet. Upload or drag &amp; drop wearable data files to contribute to your record.</>
+            ? <>No wearable data synced yet. Connect a device or sync your phone to add data to your record.</>
             : 'No wearable data synced yet.'}
         </p>
       )}
@@ -623,7 +443,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           Every value below is a 30-day aggregate over device readings, so none of
           them is typed in: a clinician does not enter a median.{' '}
           {ownRecord
-            ? 'Upload device data above and these follow.'
+            ? 'Connect a device above and these follow.'
             : 'They follow from the device data the patient adds.'}
           {' '}Each value is marked Accepted or Provisional. Provisional means the
           readings behind it have been stored and are not yet confirmed.

@@ -45,27 +45,14 @@ function renderTab(props: Partial<React.ComponentProps<typeof WearableTab>> = {}
   return render(<WearableTab {...defaultProps} />);
 }
 
+/** Upload through the Oura section, the one file upload the tab still offers. */
+function uploadFiles(files: File[]) {
+  const input = screen.getByLabelText('Oura export files') as HTMLInputElement;
+  fireEvent.change(input, { target: { files } });
+}
+
 function createFile(name: string, content = 'fake-data'): File {
   return new File([content], name, { type: 'application/octet-stream' });
-}
-
-function createDropEvent(files: File[]): Partial<React.DragEvent> {
-  return {
-    preventDefault: vi.fn(),
-    stopPropagation: vi.fn(),
-    dataTransfer: {
-      files: files as unknown as FileList,
-      types: ['Files'],
-    } as unknown as DataTransfer,
-  };
-}
-
-function createDragEnterEvent(): Partial<React.DragEvent> {
-  return {
-    preventDefault: vi.fn(),
-    stopPropagation: vi.fn(),
-    dataTransfer: { types: ['Files'] } as unknown as DataTransfer,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -100,16 +87,6 @@ const DESCRIPTORS: Record<string, unknown> = {
 };
 
 describe('WearableTab', () => {
-  it('renders the Upload button', () => {
-    renderTab();
-    expect(screen.getByRole('button', { name: /upload/i })).toBeInTheDocument();
-  });
-
-  it('shows drag-and-drop hint text', () => {
-    renderTab();
-    expect(screen.getByText(/or drag & drop files here/i)).toBeInTheDocument();
-  });
-
   it('shows no-data message when wearable_last_sync_at is absent', async () => {
     renderTab({ formData: {} });
     await waitFor(() => {
@@ -228,136 +205,6 @@ describe('WearableTab — upload history', () => {
   });
 });
 
-describe('WearableTab — drag and drop', () => {
-  it('shows drop overlay on dragEnter', () => {
-    renderTab();
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.dragEnter(container, createDragEnterEvent());
-    expect(screen.getByText(/drop .fit or .zip files to upload/i)).toBeInTheDocument();
-  });
-
-  it('hides drop overlay on dragLeave', () => {
-    renderTab();
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.dragEnter(container, createDragEnterEvent());
-    expect(screen.getByText(/drop .fit or .zip files to upload/i)).toBeInTheDocument();
-    fireEvent.dragLeave(container, createDragEnterEvent());
-    expect(screen.queryByText(/drop .fit or .zip files to upload/i)).not.toBeInTheDocument();
-  });
-
-  it('uploads .fit files as garmin on drop', async () => {
-    mockPost.mockResolvedValue({ data: { samples_created: 5, duplicates_skipped: 0 } });
-    const onRefresh = vi.fn();
-    renderTab({ onRefresh });
-
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    const files = [createFile('activity.fit')];
-    fireEvent.drop(container, createDropEvent(files));
-
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
-        '/v1/patient-records/upload-wearable/',
-        expect.any(FormData),
-        expect.objectContaining({ headers: { 'Content-Type': 'multipart/form-data' } }),
-      );
-    });
-
-    // Verify device_type=garmin was sent
-    const sentFormData = mockPost.mock.calls[0][1] as FormData;
-    expect(sentFormData.get('device_type')).toBe('garmin');
-
-    await waitFor(() => {
-      expect(screen.getByText(/uploaded 5 samples/i)).toBeInTheDocument();
-    });
-    expect(onRefresh).toHaveBeenCalled();
-  });
-
-  it('uploads .zip files as apple on drop', async () => {
-    mockPost.mockResolvedValue({ data: { samples_created: 3, duplicates_skipped: 1 } });
-    renderTab();
-
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('export.zip')]));
-
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalled();
-    });
-
-    const sentFormData = mockPost.mock.calls[0][1] as FormData;
-    expect(sentFormData.get('device_type')).toBe('apple');
-  });
-
-  it('rejects unsupported file extensions', async () => {
-    renderTab();
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('data.csv')]));
-
-    await waitFor(() => {
-      expect(screen.getByText(/unsupported file type/i)).toBeInTheDocument();
-    });
-    expect(mockPost).not.toHaveBeenCalled();
-  });
-
-  it('rejects mixed file types in a single drop', async () => {
-    renderTab();
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('a.fit'), createFile('b.zip')]));
-
-    await waitFor(() => {
-      expect(screen.getByText(/one type at a time/i)).toBeInTheDocument();
-    });
-    expect(mockPost).not.toHaveBeenCalled();
-  });
-
-  it('uploads multiple .fit files in a single drop', async () => {
-    mockPost
-      .mockResolvedValueOnce({ data: { samples_created: 3, duplicates_skipped: 0 } })
-      .mockResolvedValueOnce({ data: { samples_created: 2, duplicates_skipped: 1 } });
-    renderTab();
-
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('a.fit'), createFile('b.fit')]));
-
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledTimes(2);
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText(/uploaded 5 samples/i)).toBeInTheDocument();
-      expect(screen.getByText(/1 duplicate.*skipped/i)).toBeInTheDocument();
-    });
-  });
-
-  it('shows MTP error when files array is empty but URI data present', async () => {
-    renderTab();
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-
-    const mtpDropEvent: Partial<React.DragEvent> = {
-      preventDefault: vi.fn(),
-      stopPropagation: vi.fn(),
-      dataTransfer: {
-        files: [] as unknown as FileList,
-        types: ['text/uri-list', 'text/html'],
-        getData: (type: string) => type === 'text/uri-list' ? 'file:///some/path' : '',
-      } as unknown as DataTransfer,
-    };
-    fireEvent.drop(container, mtpDropEvent);
-
-    await waitFor(() => {
-      expect(screen.getByText(/cannot be read directly by the browser/i)).toBeInTheDocument();
-    });
-  });
-});
-
-/**
- * Rendered from the descriptor (plan step 4).
- *
- * Nothing here is writable and nothing ever was — every field is a 30-day
- * aggregate over device readings, and a clinician does not type a median. The
- * boxes were already `disabled`, so this conversion is not about locking them;
- * it is about saying *why*, from the server, and pointing at the upload control
- * that is the actual way to change these numbers.
- */
 describe("WearableTab — somebody else's record (#2819)", () => {
   const HISTORY = [{
     id: 1, device_type: 'garmin', filename: 'MINE.FIT', samples_created: 3, duplicates_skipped: 0,
@@ -371,7 +218,6 @@ describe("WearableTab — somebody else's record (#2819)", () => {
     renderTab({ ownRecord: false, formData: { person_id: 202 } });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: /upload/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/or drag & drop files here/i)).not.toBeInTheDocument();
     expect(document.querySelector('input[type="file"]')).toBeNull();
     expect(screen.getByText(/added by the patient, from their own record/i)).toBeInTheDocument();
   });
@@ -388,32 +234,22 @@ describe("WearableTab — somebody else's record (#2819)", () => {
     expect(screen.queryByRole('button', { name: /^Uploads/ })).not.toBeInTheDocument();
   });
 
-  it('ignores a dropped file: nothing is sent and no drop zone opens', async () => {
-    renderTab({ ownRecord: false, formData: { person_id: 202 } });
-    const container = screen.getByText(/added by the patient/i).closest('div[class*="relative"]')!;
-    fireEvent.dragEnter(container, createDragEnterEvent());
-    expect(screen.queryByText(/drop .fit or .zip files to upload/i)).not.toBeInTheDocument();
-    fireEvent.drop(container, createDropEvent([createFile('activity.fit')]));
-    await Promise.resolve();
-    expect(mockPost).not.toHaveBeenCalled();
-  });
-
   it('says only that nothing is synced when the record has no wearable data', async () => {
     renderTab({ ownRecord: false, formData: { person_id: 202 } });
     expect(await screen.findByText('No wearable data synced yet.')).toBeInTheDocument();
-    expect(screen.queryByText(/contribute to your record/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/connect a device or sync your phone/i)).not.toBeInTheDocument();
   });
 
   it('still shows the wearable fields, and does not point at an upload that is not there', () => {
     renderTab({ ownRecord: false, formData: { person_id: 202, wearable_last_sync_at: '2024-07-01T00:00:00Z' } });
     expect(screen.getByTestId('section-Data Coverage')).toBeInTheDocument();
-    expect(screen.queryByText(/Upload device data above/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Connect a device above/i)).not.toBeInTheDocument();
     expect(screen.getByText(/follow from the device data the patient adds/i)).toBeInTheDocument();
   });
 
   it('points at the upload on the own record', () => {
     renderTab({ formData: { person_id: 101 } });
-    expect(screen.getByText(/Upload device data above and these follow/i)).toBeInTheDocument();
+    expect(screen.getByText(/Connect a device above and these follow/i)).toBeInTheDocument();
   });
 
   it('is what a caller that says nothing gets', async () => {
@@ -427,20 +263,18 @@ describe('WearableTab — an upload names the record it was started from (#2819)
   it("sends the page's person_id with the file", async () => {
     mockPost.mockResolvedValue({ data: { samples_created: 2, duplicates_skipped: 0 } });
     renderTab({ formData: { person_id: 101 } });
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
     const [url, payload] = mockPost.mock.calls[0] as [string, FormData];
     expect(url).toBe('/v1/patient-records/upload-wearable/');
     expect(payload.get('person_id')).toBe('101');
-    expect(payload.get('device_type')).toBe('garmin');
+    expect(payload.get('device_type')).toBe('oura');
   });
 
   it('sends none when the record has no person yet', async () => {
     mockPost.mockResolvedValue({ data: { samples_created: 1, duplicates_skipped: 0 } });
     renderTab({ formData: {} });
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
     expect((mockPost.mock.calls[0][1] as FormData).has('person_id')).toBe(false);
   });
@@ -448,8 +282,7 @@ describe('WearableTab — an upload names the record it was started from (#2819)
   it("shows the server's refusal", async () => {
     mockPost.mockRejectedValue({ response: { data: { error: 'Wearable uploads go to your own record only.' } } });
     renderTab({ formData: { person_id: 101 } });
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
     expect(await screen.findByText('Wearable uploads go to your own record only.')).toBeInTheDocument();
   });
 });
@@ -482,13 +315,6 @@ describe('WearableTab — descriptor-driven', () => {
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByDisplayValue('8000')).toBeInTheDocument();
-  });
-
-  it('keeps the upload control, which is how these values actually change', async () => {
-    renderTab();
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
-
-    expect(screen.getByRole('button', { name: /upload/i })).toBeInTheDocument();
   });
 
   it('stays read-only when the descriptor cannot be fetched', async () => {
@@ -647,7 +473,7 @@ describe('WearableTab — Garmin Connect sync', () => {
     expect(screen.queryByRole('region', { name: 'Garmin' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Sync past days' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Garmin Connect Personal API key')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /upload/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^upload$/i })).not.toBeInTheDocument();
   });
 
   it('asks for the key in a masked field no browser will store, and says it is not stored where the site cannot save', () => {
@@ -830,7 +656,7 @@ describe('WearableTab — Garmin Connect sync', () => {
     let finish: (value: unknown) => void = () => {};
     mockPost.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     renderOwn();
-    const upload = screen.getByRole('button', { name: /upload/i });
+    const upload = screen.getByRole('button', { name: 'Choose Oura export' });
     await openUploads();
     const remove = await screen.findByTitle('Delete upload');
     expect(upload).toBeEnabled();
@@ -840,11 +666,6 @@ describe('WearableTab — Garmin Connect sync', () => {
     await screen.findByRole('button', { name: 'Syncing...' });
     expect(upload).toBeDisabled();
     expect(remove).toBeDisabled();
-    // A file dropped meanwhile is not sent.
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('activity.fit')]));
-    expect(mockPost).toHaveBeenCalledTimes(1);
-
     finish({ data: SYNCED });
     await waitFor(() => expect(upload).toBeEnabled());
     expect(remove).toBeEnabled();
@@ -856,8 +677,7 @@ describe('WearableTab — Garmin Connect sync', () => {
     renderOwn();
     typeKey();
     expect(canSync()).toBe(true);
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
     await waitFor(() => expect(canSync()).toBe(false));
     fireEvent.click(syncButton());
     expect(mockPost).toHaveBeenCalledTimes(1); // the upload only
@@ -976,12 +796,10 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
 });
 
 describe('WearableTab — samples stored as provisional or still waiting (#2835)', () => {
-  const dropZone = () => screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-
   it('says how many uploaded samples are provisional', async () => {
     mockPost.mockResolvedValue({ data: { samples_created: 5, duplicates_skipped: 0, provisional_samples: 3 } });
     renderTab();
-    fireEvent.drop(dropZone(), createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
 
     expect(await screen.findByText(
       'Uploaded 5 samples. 3 are provisional: stored, and not yet confirmed.')).toBeInTheDocument();
@@ -992,7 +810,7 @@ describe('WearableTab — samples stored as provisional or still waiting (#2835)
       .mockResolvedValueOnce({ data: { samples_created: 2, duplicates_skipped: 1, provisional_samples: 1 } })
       .mockResolvedValueOnce({ data: { samples_created: 3, duplicates_skipped: 0 } });
     renderTab();
-    fireEvent.drop(dropZone(), createDropEvent([createFile('a.fit'), createFile('b.fit')]));
+    uploadFiles([createFile('a.zip'), createFile('b.zip')]);
 
     expect(await screen.findByText(
       'Uploaded 5 samples (1 duplicate skipped). 1 is provisional: stored, and not yet confirmed.')).toBeInTheDocument();
@@ -1001,7 +819,7 @@ describe('WearableTab — samples stored as provisional or still waiting (#2835)
   it('says how many uploaded samples are stored and still waiting', async () => {
     mockPost.mockResolvedValue({ data: { samples_created: 5, duplicates_skipped: 0, unresolved_samples: 2 } });
     renderTab();
-    fireEvent.drop(dropZone(), createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
 
     expect(await screen.findByText(
       'Uploaded 5 samples. 2 are stored and waiting to be matched to a standard code.')).toBeInTheDocument();
@@ -1012,7 +830,7 @@ describe('WearableTab — samples stored as provisional or still waiting (#2835)
       data: { samples_created: 9, duplicates_skipped: 0, unresolved_samples: 5, provisional_samples: 3 },
     });
     renderTab();
-    fireEvent.drop(dropZone(), createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
 
     expect(await screen.findByText(
       'Uploaded 9 samples. 3 are provisional: stored, and not yet confirmed. 5 are stored and waiting to be matched to a standard code.',
@@ -1023,7 +841,7 @@ describe('WearableTab — samples stored as provisional or still waiting (#2835)
     mockPost.mockResolvedValue({ data: { samples_created: 0, duplicates_skipped: 5, settled_rows: 12 } });
     const onRefresh = vi.fn();
     renderTab({ onRefresh });
-    fireEvent.drop(dropZone(), createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
 
     await screen.findByText(/Uploaded 0 samples/);
     expect(onRefresh).toHaveBeenCalledTimes(1);
@@ -1032,7 +850,7 @@ describe('WearableTab — samples stored as provisional or still waiting (#2835)
   it('says nothing about provisional samples when the upload stored none', async () => {
     mockPost.mockResolvedValue({ data: { samples_created: 5, duplicates_skipped: 0 } });
     renderTab();
-    fireEvent.drop(dropZone(), createDropEvent([createFile('activity.fit')]));
+    uploadFiles([createFile('oura.zip')]);
 
     expect(await screen.findByText('Uploaded 5 samples')).toBeInTheDocument();
     expect(screen.queryByText(/provisional: stored/i)).not.toBeInTheDocument();
@@ -1335,20 +1153,6 @@ describe('WearableTab — Oura Ring export (#2889)', () => {
     fireEvent.click(within(list).getByRole('button', { name: 'Delete upload oura-export.zip' }));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('/v1/patient-records/wearable-uploads/9/'));
     await waitFor(() => expect(screen.queryByTestId('uploads-oura')).not.toBeInTheDocument());
-  });
-
-  it('tells a refusal of the top upload at the top, after an Oura upload', async () => {
-    mockPost.mockResolvedValue({ data: { samples_created: 1, duplicates_skipped: 0 } });
-    renderTab();
-    fireEvent.change(ouraInput(), { target: { files: [createFile('oura.zip')] } });
-    await within(ouraSection()).findByText(/uploaded 1 sample/i);
-
-    const container = screen.getByText(/or drag & drop files here/i).closest('div[class*="relative"]')!;
-    fireEvent.drop(container, createDropEvent([createFile('data.csv')]));
-
-    expect(await screen.findByText(/unsupported file type/i)).toBeInTheDocument();
-    expect(within(ouraSection()).queryByText(/unsupported file type/i)).not.toBeInTheDocument();
-    expect(within(ouraSection()).queryByText(/uploaded 1 sample/i)).not.toBeInTheDocument();
   });
 
   it('says how many files were stored when a later one fails, and re-reads the record', async () => {
