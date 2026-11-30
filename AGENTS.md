@@ -42,6 +42,21 @@ dump, so fix and verify on staging; schema changes reach production only through
 
 ---
 
+## Naming: identifiers this project mints begin `phrame-`
+
+Every vocabulary id, concept code and `origin_system` stamp the project invents
+begins `phrame-` in lower case: vocabularies `phrame-labs`, `phrame-wearable`,
+`phrame-regimen`, `phrame-observation`, `phrame-drug`, `phrame-language`,
+`phrame-procedure`, `phrame-condition`, `phrame-units`; codes such as
+`phrame-wear-running-power`; stamps such as `phrame-wearables-apple`. A local
+mint is recognised by the `phrame-` prefix (`concept_fixtures`, the quarantine
+and minting code). Migration 0388 renamed the former `HK-` / `hk-` spellings
+(#2978); older migrations still use the old ones, as they ran. The service
+credential ids `hk-labs` and `hk-labs-sync` belong to the external hk-labs
+deployment and keep their names.
+
+---
+
 ## Write Architecture: PatientRecord First
 
 **Read [`docs/patient-record-first-writes.md`](docs/patient-record-first-writes.md)
@@ -1250,7 +1265,7 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   3. A device's proposal qualifies for provisional rows **unscored, at the
      floor** (`proposal_percent`): the wearable mappings are a curated
      proposal nobody put to a ranker. Its destination may be a local
-     `HK-Wearable` concept, which is not standard. A ranker's score below
+     `phrame-wearable` concept, which is not standard. A ranker's score below
      the floor still disqualifies it. **Never 0 and never null**: null is an
      accepted row in the clinical tables, `patient_record_confidence` and the
      PHR API's `confidence`, and a reader that tests the number for truth
@@ -1425,7 +1440,7 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
   [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
   covers it.
 - **Seeded proposed, not approved.** `seed_wearable_device_mappings` seeds nine
-  `Oura` rows (`origin_system` `hk-wearables-oura`) at the concepts Garmin's
+  `Oura` rows (`origin_system` `phrame-wearables-oura`) at the concepts Garmin's
   use, `proposed`: nobody has reviewed them, so an Oura reading is provisional
   (unscored proposals qualify at the floor) or unresolved until a curator
   approves the mapping (not the one who proposed it, if
@@ -1468,7 +1483,7 @@ Tests: `tests/test_oura_parser.py`,
 
 Oura and Garmin feed every metric that has a **standard LOINC** code, and none that is
 proprietary (body battery, readiness, stress and the like stay out). Each has a 30-day
-`PatientRecord` field (migration 0388): `WEARABLE_METRIC_FIELDS` (`mappings.py`),
+`PatientRecord` field (migration 0389): `WEARABLE_METRIC_FIELDS` (`mappings.py`),
 `_EXTRA_WEARABLE_FIELDS` (`patient_record_service.py`, the derivation), `wearableMetricKeys.json`
 and the Wearables tab's "Sleep Stages, Heart Rate & Body" section. `WEARABLE_FIELD_CODES` is every
 metric with a field and its code; the three sleep stages are in `WEARABLE_PHONE_METRICS` as well,
@@ -2003,7 +2018,7 @@ redirect that would add one.
     `HKWorkoutType#minutes`, `...SleepAnalysis#rem`;
     `wearable_parsers.apple_metric_codes`). Seeded *proposed* by
     `seed_wearable_device_mappings` (`APPLE_PHONE_METRICS`); a standard concept
-    where Athena has one, else a local HK-Wearable concept minted by
+    where Athena has one, else a local phrame-wearable concept minted by
     migration 0383 and `concept_fixtures.py`. Until a curator approves a
     mapping the rows are unresolved or provisional.
   - **Not available through the SDK** (so nothing to map): exercise and
@@ -2051,7 +2066,7 @@ decide what it touches and how long it takes.
 The candidate set is `suggestable_mappings()`: every `proposed` row on the tab
 with **no destination yet**, whatever its provenance. A row with nothing in the
 destination column has nothing that could be overwritten — an
-`open-wearables-seed` or `hk-labs` row waiting for a concept is exactly what
+`open-wearables-seed` or `phrame-labs` row waiting for a concept is exactly what
 Suggest is for, and staging has 69 of them (67 + 2).
 
 Provenance decides only what **Replace** may re-answer. A row that already has a
@@ -3110,7 +3125,7 @@ resolved and the record rederived.
   inventory-only codes without `--include-inventory`) are born like
   `enqueue_unmapped_source_codes`'s (proposed, no destination, Seen 1), one per code
   system the inventory holds the code under, with the inventory's source metadata and a name from Athena or UMLS,
-  so the ranker sees what a curator sees. An HK-* source system, and a row the
+  so the ranker sees what a curator sees. An phrame-* source system, and a row the
   unique constraint (organization, system and code, case sensitive, any table)
   would refuse, are skipped and counted.
 - `--dry-run` counts and writes nothing and calls no model; `--skip-propose`,
@@ -3191,7 +3206,7 @@ a field, and "Patient field concepts" narrows to the ones that do
 names no scope lists them all). A disease, the search and "ranked only" narrow
 it as under any domain. A wearable code with no
 destination has no concept to appear under, and the local, non-standard
-`HK-Wearable` concepts are not listed, as on every other domain. The domain a
+`phrame-wearable` concepts are not listed, as on every other domain. The domain a
 curator chooses, Wearables or any other, is saved per account in the browser
 (`promop-concept-to-code:<user id>`, as the patient list's filters are) and
 restored when the tab next opens. The page mounts the tab only once
@@ -4616,9 +4631,9 @@ Code: `patient_portal/api/therapy_line_import.py`, which calls
 - **Regimen labels are never guessed.** A label resolves through the curated
   `TherapyRegimen` code/title, then an exact HemOnc regimen name (not a synonym:
   "R" is lenalidomide in myeloma and rituximab in lymphoma), else it is
-  quarantined under HK-Regimen with a `RegimenMappingGap` (`therapy-lines-api`).
+  quarantined under phrame-regimen with a `RegimenMappingGap` (`therapy-lines-api`).
   The label is always the line's name. `regimen_concept_id` overrides the label,
-  and must be a live HemOnc or HK-Regimen regimen (400 otherwise).
+  and must be a live HemOnc or phrame-regimen regimen (400 otherwise).
 - **Outcomes** match the disease's catalog case-insensitively and are stored in
   its spelling. An unknown outcome is a 400.
 - **One transaction, one derivation.** A refused line fails the batch (400,

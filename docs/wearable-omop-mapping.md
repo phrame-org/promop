@@ -19,7 +19,7 @@ Apple export.zip ──► parse_apple_health_export ──┐
                      (_APPLE_TYPE_MAP)           │
                                                  ├──► WearableSample ──► one concept ──► Measurement
 Garmin .fit ────────► parse_garmin_fit ──────────┤   (metric_key,       (LOINC or       or Observation
-                     (FIT message handlers)      │    date, value)       HK-Wearable)    (by domain_id)
+                     (FIT message handlers)      │    date, value)       phrame-wearable)    (by domain_id)
 Garmin Connect API ─► fetch_daily_samples ───────┘
                      (daily summaries)
 ```
@@ -47,7 +47,7 @@ The canonical registry is `WEARABLE_CONCEPT_CODE` (`omop_core/services/mappings.
 per metric key; the concept code is the join point between the two device adapters.
 
 Despite most entries being LOINC, **this map is not LOINC-only** — five metrics have no LOINC
-equivalent and are minted locally under the `HK-Wearable` vocabulary. Concept resolution is
+equivalent and are minted locally under the `phrame-wearable` vocabulary. Concept resolution is
 therefore scoped by `(vocabulary_id, concept_code)` via `WEARABLE_CONCEPT_VOCAB`
 (`mappings.py:130`); a bare `concept_code` is ambiguous, since 852 codes are reused across
 vocabularies.
@@ -58,19 +58,19 @@ vocabularies.
 | `active_minutes` | 55411-3 | LOINC | 40758540 | **observation** | `min` | sum | `HKQuantityTypeIdentifierAppleExerciseTime` | `monitoring.active_time` ÷ 60; `session.total_timer_time` ÷ 60 |
 | `resting_hr` | 40443-4 | LOINC | 3040891 | measurement | `/min` | mean | `HKQuantityTypeIdentifierRestingHeartRate` (or derived, below) | `monitoring_hr_data.resting_heart_rate` (or derived, below) |
 | `hrv_sdnn` | 80404-7 | LOINC | 21491502 | measurement | `ms` | mean | `HKQuantityTypeIdentifierHeartRateVariabilitySDNN` | legacy `hrv.sdnn` only |
-| `hrv_rmssd` | HK-WEAR-HRV-RMSSD | **HK-Wearable** | 2029606354 | measurement | `ms` | mean | *(no source — Apple reports SDNN)* | `hrv_status_summary.weekly_average`/`last_night_average`; `hrv_value.value`; legacy `hrv.weekly_average` |
+| `hrv_rmssd` | phrame-wear-hrv-rmssd | **phrame-wearable** | 2029606354 | measurement | `ms` | mean | *(no source — Apple reports SDNN)* | `hrv_status_summary.weekly_average`/`last_night_average`; `hrv_value.value`; legacy `hrv.weekly_average` |
 | `spo2` | 59408-5 | LOINC | 40762499 | measurement | `%` | mean | `HKQuantityTypeIdentifierOxygenSaturation` | `spo2_data.reading_spo2`; fallback `session.saturated_hemoglobin_percent` |
 | `respiratory_rate` | 9279-1 | LOINC | 3024171 | measurement | `/min` | mean | `HKQuantityTypeIdentifierRespiratoryRate` | `respiration_rate.respiration_rate`; fallback `session.avg_respiration_rate` |
 | `sleep_duration` | 93832-4 | LOINC | 1002368 | **observation** | `h` | sum | `HKCategoryTypeIdentifierSleepAnalysis` (asleep spans only) | `sleep_level` timestamp spans; fallback `sleep_data.total_timer_time` ÷ 3600 |
 | `vo2_max` | 94122-9 | LOINC | 1002246 | measurement | `mL/kg/min` | mean | `HKQuantityTypeIdentifierVO2Max` | `session.enhanced_max_oxygen_consumption` → `vo2_max` |
 | `distance` | 112427-0 | LOINC | 648874 | measurement | `km` | sum | `HKQuantityTypeIdentifierDistanceWalkingRunning` | `monitoring.distance` ÷ 1000; `session.total_distance` ÷ 1000 |
 | `walking_speed` | 41957-2 | LOINC | 3032289 | measurement | `km/hr` | mean | `HKQuantityTypeIdentifierWalkingSpeed` | *(no source — see Gap A)* |
-| `walking_step_length` | HK-WEAR-STEP-LENGTH | **HK-Wearable** | 2029606350 | measurement | `cm` | mean | `HKQuantityTypeIdentifierWalkingStepLength` | *(no source)* |
-| `walking_double_support_pct` | HK-WEAR-DBL-SUPPORT | **HK-Wearable** | 2029606351 | measurement | `%` | mean | `HKQuantityTypeIdentifierWalkingDoubleSupportPercentage` | *(no source)* |
-| `walking_hr_avg` | HK-WEAR-WALK-HR | **HK-Wearable** | 2029606352 | measurement | `/min` | mean | `HKQuantityTypeIdentifierWalkingHeartRateAverage` | *(no source — see Gap A)* |
+| `walking_step_length` | phrame-wear-step-length | **phrame-wearable** | 2029606350 | measurement | `cm` | mean | `HKQuantityTypeIdentifierWalkingStepLength` | *(no source)* |
+| `walking_double_support_pct` | phrame-wear-dbl-support | **phrame-wearable** | 2029606351 | measurement | `%` | mean | `HKQuantityTypeIdentifierWalkingDoubleSupportPercentage` | *(no source)* |
+| `walking_hr_avg` | phrame-wear-walk-hr | **phrame-wearable** | 2029606352 | measurement | `/min` | mean | `HKQuantityTypeIdentifierWalkingHeartRateAverage` | *(no source — see Gap A)* |
 | `flights_climbed` | 100304-5 | LOINC | 1761351 | **observation** | `{flights}` | sum | `HKQuantityTypeIdentifierFlightsClimbed` | *(no source — see Gap A)* |
 | `active_energy` | 93819-1 | LOINC | 1001786 | measurement | `kcal` | sum | `HKQuantityTypeIdentifierActiveEnergyBurned` | `monitoring.active_calories`; `session.total_calories` |
-| `basal_energy` | HK-WEAR-BASAL-ENERGY | **HK-Wearable** | 2029606353 | measurement | `kcal` | sum | `HKQuantityTypeIdentifierBasalEnergyBurned` | `monitoring_info.resting_metabolic_rate` |
+| `basal_energy` | phrame-wear-basal-energy | **phrame-wearable** | 2029606353 | measurement | `kcal` | sum | `HKQuantityTypeIdentifierBasalEnergyBurned` | `monitoring_info.resting_metabolic_rate` |
 | `body_mass` | 29463-7 | LOINC | 3025315 | measurement | `kg` | mean | `HKQuantityTypeIdentifierBodyMass` | *(no source — see Gap A)* |
 
 Every code here has been verified against Athena to resolve to a concept whose `concept_name`
@@ -113,25 +113,25 @@ domain routed it to.
 Where a metric has no LOINC, the local mint **must** follow the project's quarantine convention
 (`omop_core/models.py:566`) — and all seven wearable mints do:
 
-- `vocabulary_id='HK-Wearable'` (declared in `concept_fixtures._VOCABULARIES`, and by migrations 0143 and 0343 for real deployments)
+- `vocabulary_id='phrame-wearable'` (declared in `concept_fixtures._VOCABULARIES`, and by migrations 0143 and 0343 for real deployments)
 - `source='HealthKey'`
-- an `HK-*`-shaped `concept_code`
+- an `phrame-*`-shaped `concept_code`
 - `concept_id >= 2,000,000,000` — OHDSI reserves that range for locally-authored concepts, and
   Athena never allocates there
 
 The ids are allocated contiguously from `_HK_WEARABLE_ID_BASE = 2_029_606_350`
-(`omop_core/concept_fixtures.py`), continuing the existing `HK-Labs` block. New wearable mints should
+(`omop_core/concept_fixtures.py`), continuing the existing `phrame-labs` block. New wearable mints should
 continue upward from there.
 
 | concept_id | Code | Domain | Minted by | Used by |
 |---|---|---|---|---|
-| 2029606350 | HK-WEAR-STEP-LENGTH | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606351 | HK-WEAR-DBL-SUPPORT | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606352 | HK-WEAR-WALK-HR | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606353 | HK-WEAR-BASAL-ENERGY | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606354 | HK-WEAR-HRV-RMSSD | Measurement | 0143 | runtime registry, OpenWearables seed |
-| 2029606355 | HK-WEAR-OW-WORKOUT-EFFORT | Observation | 0343 | OpenWearables seed only |
-| 2029606356 | HK-WEAR-OW-CARDIO-AGE | Measurement | 0343 | OpenWearables seed only |
+| 2029606350 | phrame-wear-step-length | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606351 | phrame-wear-dbl-support | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606352 | phrame-wear-walk-hr | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606353 | phrame-wear-basal-energy | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606354 | phrame-wear-hrv-rmssd | Measurement | 0143 | runtime registry, OpenWearables seed |
+| 2029606355 | phrame-wear-ow-workout-effort | Observation | 0343 | OpenWearables seed only |
+| 2029606356 | phrame-wear-ow-cardio-age | Measurement | 0343 | OpenWearables seed only |
 
 The last two are vendor scores (an estimated workout effort and a cardiovascular age) that are not
 comparable across vendors, so they get a local concept rather than a generic LOINC or SNOMED one.
@@ -198,10 +198,10 @@ the one seeded (#2595):
 | `forced_vital_capacity` | LOINC 19870-5 Forced vital capacity | LOINC 19868-9 (by Spirometry) |
 | `peak_expiratory_flow_rate` | LOINC 33452-4 Maximum expiratory gas flow | LOINC 19935-6 (by Peak flow meter) |
 | `flights_climbed` | LOINC 100304-5 | none |
-| `walking_step_length` | HK-WEAR-STEP-LENGTH | none |
-| `walking_double_support_percentage` | HK-WEAR-DBL-SUPPORT | none |
-| `walking_heart_rate_average` | HK-WEAR-WALK-HR | none |
-| `heart_rate_variability_rmssd` | HK-WEAR-HRV-RMSSD | none |
+| `walking_step_length` | phrame-wear-step-length | none |
+| `walking_double_support_percentage` | phrame-wear-dbl-support | none |
+| `walking_heart_rate_average` | phrame-wear-walk-hr | none |
+| `heart_rate_variability_rmssd` | phrame-wear-hrv-rmssd | none |
 | `air_temperature` | SNOMED 250825003 Ambient temperature | none |
 | `blood_alcohol_content` | SNOMED 54791000237107 Ethanol mass concentration in blood | none |
 
@@ -405,7 +405,7 @@ A code is seeded only where the proposal names a single code for the metric:
 
 - **Destination**: the proposal's target for the metric, when it names one that is loaded on
   the instance, not retired, in the metric's domain and a standard concept
-  (`require_standard_target`; a local `HK-Wearable` concept is accepted, as it is the proposal's
+  (`require_standard_target`; a local `phrame-wearable` concept is accepted, as it is the proposal's
   answer for a metric with no LOINC). Otherwise the row has no destination and waits for Suggest
   or a curator; the run reports why (`Concept not found`, `Concept is not standard`, …). Average
   MET (`met`) stays unmapped: the proposal's SNOMED 16821004 is marked unverified, as for the
@@ -501,7 +501,7 @@ shared writer: the device's own code (the metric key behind `oura_`, so a bare
   V2 ones; a file or column that is absent is skipped, never guessed, and the
   separator (`;` or `,`) is detected per file.
 - **Mappings.** `seed_wearable_device_mappings` seeds nine `Oura` rows at the
-  concepts Garmin's use, **proposed** (`origin_system` `hk-wearables-oura`):
+  concepts Garmin's use, **proposed** (`origin_system` `phrame-wearables-oura`):
   an Oura reading is provisional or unresolved until a curator approves the
   mapping. `Oura` is one of `WEARABLE_DEVICE_VOCABULARIES`, so the device-code
   rules under [Row shape written today](#row-shape-written-today) hold for it,
@@ -874,16 +874,16 @@ unchanged: none of these has a 30-day `PatientRecord` field.
 |---|---|---|---|
 | `distance_cycling` | `DistanceCycling` | sum, m | LOINC 93818-3 |
 | `heart_rate` | `HeartRate` | mean | LOINC 8867-4 |
-| `heart_rate_min`, `heart_rate_max` | `HeartRate#min`, `#max` | lowest, highest | HK-WEAR-HR-MIN, -MAX |
-| `heart_rate_recovery_one_minute` | `HeartRateRecoveryOneMinute` | mean | HK-WEAR-HR-RECOVERY-1MIN |
-| `walking_asymmetry_percentage` | `WalkingAsymmetryPercentage` | mean, % | HK-WEAR-WALK-ASYMMETRY |
+| `heart_rate_min`, `heart_rate_max` | `HeartRate#min`, `#max` | lowest, highest | phrame-wear-hr-min, -MAX |
+| `heart_rate_recovery_one_minute` | `HeartRateRecoveryOneMinute` | mean | phrame-wear-hr-recovery-1min |
+| `walking_asymmetry_percentage` | `WalkingAsymmetryPercentage` | mean, % | phrame-wear-walk-asymmetry |
 | `six_minute_walk_test_distance` | `SixMinuteWalkTestDistance` | mean, m | LOINC 64098-7 |
 | `body_temperature` | `BodyTemperature` | mean, Cel | LOINC 8310-5 |
-| `apple_sleeping_wrist_temperature` | `AppleSleepingWristTemperature` | mean, Cel | HK-WEAR-WRIST-TEMP |
-| `running_power`, `running_vertical_oscillation`, `running_ground_contact_time` | `Running*` | mean | HK-WEAR-RUNNING-POWER, -RUN-VERT-OSC, -RUN-GCT |
-| `cycling_power`, `cycling_cadence`, `cycling_speed` | `Cycling*` | mean (km/h for speed) | HK-WEAR-CYCLING-* |
-| `mindful_minutes` | `MindfulSession` (end - start) | sum | HK-WEAR-MINDFUL-MIN |
-| `workout_minutes`, `workout_count` | the sync's workouts | sum | HK-WEAR-WORKOUT-MIN, -COUNT |
+| `apple_sleeping_wrist_temperature` | `AppleSleepingWristTemperature` | mean, Cel | phrame-wear-wrist-temp |
+| `running_power`, `running_vertical_oscillation`, `running_ground_contact_time` | `Running*` | mean | phrame-wear-running-power, -RUN-VERT-OSC, -RUN-GCT |
+| `cycling_power`, `cycling_cadence`, `cycling_speed` | `Cycling*` | mean (km/h for speed) | phrame-wear-cycling-* |
+| `mindful_minutes` | `MindfulSession` (end - start) | sum | phrame-wear-mindful-min |
+| `workout_minutes`, `workout_count` | the sync's workouts | sum | phrame-wear-workout-min, -COUNT |
 | `sleep_rem_duration`, `sleep_deep_duration`, `sleep_light_duration` | sleep stages | sum, h | LOINC 93829-0, 93831-6, 93830-8 |
 
 Design choices:
@@ -1269,7 +1269,7 @@ produce different values from identical input, so this was the same defect class
 - LOINC has **no** RMSSD concept — verified against a full Athena load (1,979,416 concepts):
   searching for `RMSSD` and for `successive difference` returns nothing, and the complete
   `R-R interval` family carries only mean, min, max, standard deviation (80404-7 / 76643-6) and
-  coefficient of variation. So it is minted under `HK-Wearable` at 2,029,606,354, per the
+  coefficient of variation. So it is minted under `phrame-wearable` at 2,029,606,354, per the
   quarantine rules above.
 - Garmin's `hrv_status_summary` and `hrv_value` paths now write `hrv_rmssd`.
 - The legacy `hrv` message routes **per field**: `weekly_average` is HRV Status (RMSSD) while a
@@ -1341,7 +1341,7 @@ it was caught.
    the runtime writer reads `domain_id`).
 2. `seed_omop_concepts.py` — seed the concept, **or ingestion discards the metric** (it will be
    logged and counted, but no row is written). Seed the genuine Athena `concept_id` if the code
-   exists there; otherwise mint via `_hk()` under `HK-Wearable`.
+   exists there; otherwise mint via `_hk()` under `phrame-wearable`.
 3. `wearable_parsers.py` — add the Apple `_APPLE_TYPE_MAP` entry and the Garmin FIT handler;
    add the key to the sum-vs-mean list at `:346` **and** `:507` if it is cumulative.
 4. `views.py` — add the `unit_map` entry in `_store_wearable_samples`, the writer

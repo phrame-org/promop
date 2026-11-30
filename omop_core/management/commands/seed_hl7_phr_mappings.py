@@ -15,7 +15,7 @@ table is where each code's association with a metric comes from:
 vocabulary carried. ``PHR_SOURCE_METRICS`` is the wearable metrics of the
 mapping proposal, one row per metric with its code in each vocabulary. A row's
 destination is the proposal's target for the metric where it names one that is
-loaded here, standard (or a local HK-Wearable concept) and not retired; the
+loaded here, standard (or a local phrame-wearable concept) and not retired; the
 rest are left for curator review. Nothing is approved.
 
 Only wearable metrics are seeded for HealthKit and Health Connect: the
@@ -152,17 +152,17 @@ PHR_SOURCE_METRICS = [
      'activeEnergyBurned', 'HKQuantityTypeIdentifierActiveEnergyBurned', 'ActiveCaloriesBurnedRecord'),
     ('sleep_duration', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4',
      'sleepAnalysis', 'HKCategoryTypeIdentifierSleepAnalysis', 'SleepSessionRecord'),
-    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY',
+    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy',
      'basalEnergyBurned', 'HKQuantityTypeIdentifierBasalEnergyBurned', 'BasalMetabolicRateRecord'),
     ('hrv_sdnn', 'Heart rate variability (SDNN)', 'ms', 'Measurement', 'LOINC', '80404-7',
      'heartRateVariabilitySDNN', 'HKQuantityTypeIdentifierHeartRateVariabilitySDNN', None),
     ('walking_speed', 'Walking speed', 'm/s', 'Measurement', 'LOINC', '41957-2',
      'walkingSpeed', 'HKQuantityTypeIdentifierWalkingSpeed', None),
-    ('walking_step_length', 'Walking step length', 'cm', 'Measurement', 'HK-Wearable', 'HK-WEAR-STEP-LENGTH',
+    ('walking_step_length', 'Walking step length', 'cm', 'Measurement', 'phrame-wearable', 'phrame-wear-step-length',
      'walkingStepLength', 'HKQuantityTypeIdentifierWalkingStepLength', None),
-    ('walking_double_support_pct', 'Walking double support percentage', '%', 'Measurement', 'HK-Wearable', 'HK-WEAR-DBL-SUPPORT',
+    ('walking_double_support_pct', 'Walking double support percentage', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-dbl-support',
      'walkingDoubleSupportPercentage', 'HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', None),
-    ('walking_hr_avg', 'Walking heart rate average', 'bpm', 'Measurement', 'HK-Wearable', 'HK-WEAR-WALK-HR',
+    ('walking_hr_avg', 'Walking heart rate average', 'bpm', 'Measurement', 'phrame-wearable', 'phrame-wear-walk-hr',
      'walkingHeartRateAverage', 'HKQuantityTypeIdentifierWalkingHeartRateAverage', None),
     ('flights_climbed', 'Flights of stairs climbed', 'count', 'Observation', 'LOINC', '100304-5',
      'flightsClimbed', 'HKQuantityTypeIdentifierFlightsClimbed', 'FloorsClimbedRecord'),
@@ -207,7 +207,7 @@ PHR_SOURCE_METRICS = [
     # HL7's generic 'distance' is this metric; the key 'distance' is walking + running.
     ('distance_other', 'Other activity distance', 'm', 'Measurement', 'LOINC', '103208-5',
      'distance', None, 'DistanceRecord'),
-    ('estimated_workout_effort_score', 'Estimated workout effort score', 'score', 'Observation', 'HK-Wearable', 'HK-WEAR-OW-WORKOUT-EFFORT',
+    ('estimated_workout_effort_score', 'Estimated workout effort score', 'score', 'Observation', 'phrame-wearable', 'phrame-wear-ow-workout-effort',
      'estimatedWorkoutEffortScore', None, None),
     # The proposal names SNOMED 16821004 for average MET and marks it unverified;
     # like the OpenWearables code it stays unmapped until an expert has reviewed it.

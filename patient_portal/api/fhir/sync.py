@@ -585,7 +585,7 @@ class FhirSyncView(APIView):
         carries no code at all, reaches the concept a curator mapped it to.
 
         When `omop_table` is given and nothing resolves, the code is minted
-        under an HK-* vocabulary and a *proposed* mapping is recorded, so the
+        under an phrame-* vocabulary and a *proposed* mapping is recorded, so the
         fact keeps a real concept and the code reaches the review queue instead
         of vanishing into concept 0 with nobody told. Results are written back
         into `cache`, so a code repeated across a bundle costs one mint, not

@@ -206,7 +206,7 @@ def test_an_unscored_proposal_never_stands_at_zero(settings):
 
 def test_a_local_wearable_concept_is_a_destination_for_a_devices_proposal_only(provisional_on):
     local = concept_for('hrv_rmssd')
-    assert (local.vocabulary_id, local.standard_concept) == ('HK-Wearable', None)
+    assert (local.vocabulary_id, local.standard_concept) == ('phrame-wearable', None)
     device = mapping('Garmin', 'hrv_rmssd', 'hrv_rmssd', status='proposed', concept=local)
     hospital = mapping('urn:oid:1.2.3', 'HRV', 'hrv_rmssd', status='proposed', concept=local,
                        suggestion_confidence=0.95)

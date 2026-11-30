@@ -34,8 +34,8 @@ def test_every_new_metric_has_a_code_unit_and_bounds_and_only_the_sleep_stages_h
         assert WEARABLE_PHONE_UNITS[key] == row['unit'], key
         assert row['category'] in WEARABLE_METRIC_CATEGORIES, key
         assert row['measure_class'] in WEARABLE_MEASURE_CLASSES, key
-        assert row['vocab'] in ('LOINC', 'HK-Wearable'), key
-        assert (row['vocab'] == 'HK-Wearable') == row['code'].startswith('HK-WEAR-'), key
+        assert row['vocab'] in ('LOINC', 'phrame-wearable'), key
+        assert (row['vocab'] == 'phrame-wearable') == row['code'].startswith('phrame-wear-'), key
 
 
 def test_every_new_metric_is_filed_under_a_distinct_apple_code():
@@ -196,7 +196,7 @@ def _concepts_for_registry():
         made[key] = ConceptFactory(
             vocabulary=VocabularyFactory(vocabulary_id=row['vocab']), concept_code=row['code'],
             domain=DomainFactory(domain_id=domain),
-            standard_concept=None if row['vocab'] == 'HK-Wearable' else 'S')
+            standard_concept=None if row['vocab'] == 'phrame-wearable' else 'S')
     return made
 
 
@@ -245,13 +245,14 @@ def test_the_registry_and_the_minting_migration_and_fixtures_name_the_same_conce
     from omop_core.concept_fixtures import _CONCEPTS
 
     migration = import_module('omop_core.migrations.0383_mint_phone_sync_local_concepts')
-    minted = {row['concept_code']: row for row in migration._HK_WEARABLE_CONCEPTS}
-    wanted = {row['code'] for row in WEARABLE_PHONE_METRICS.values() if row['vocab'] == 'HK-Wearable'}
+    # Migration 0383 mints them under the old names; 0388 renames them.
+    minted = {'phrame-' + row['concept_code'][3:].lower(): row for row in migration._HK_WEARABLE_CONCEPTS}
+    wanted = {row['code'] for row in WEARABLE_PHONE_METRICS.values() if row['vocab'] == 'phrame-wearable'}
     # Heart rate min and max were minted here before standard LOINC codes were chosen for
     # them (#2970); the concepts stay (migrations are not rewritten) but no metric uses them.
-    assert set(minted) - wanted == {'HK-WEAR-HR-MIN', 'HK-WEAR-HR-MAX'}
+    assert set(minted) - wanted == {'phrame-wear-hr-min', 'phrame-wear-hr-max'}
     assert wanted <= set(minted)
-    fixtures = {c['concept_code']: c for c in _CONCEPTS if c['vocabulary_id'] == 'HK-Wearable'}
+    fixtures = {c['concept_code']: c for c in _CONCEPTS if c['vocabulary_id'] == 'phrame-wearable'}
     for code, row in minted.items():
         assert code in fixtures, code
         assert fixtures[code]['concept_id'] == row['concept_id']

@@ -3,7 +3,7 @@ Fill in Concept.source='HealthKey' for locally-minted concept rows.
 
 `Concept.source` records provenance: NULL means the row came from an external
 vocabulary release (Athena), 'HealthKey' means it was authored or minted locally
-— per the field's own definition, that covers HK-* vocabularies, FHIR-upload
+— per the field's own definition, that covers phrame-* vocabularies, FHIR-upload
 quarantine rows, and HealthKey-curated loads.
 
 The column was added after most of these rows existed and was never populated,
@@ -20,7 +20,7 @@ Why this is worth doing before the rest of #415: once `source` means what it
 claims, the illegitimate rows become a one-line query rather than the id-range
 guesswork this command has to use --
 
-    SELECT * FROM concept WHERE source='HealthKey' AND vocabulary_id NOT LIKE 'HK-%'
+    SELECT * FROM concept WHERE source='HealthKey' AND vocabulary_id NOT LIKE 'phrame-%'
 
 A local row in an *external* vocabulary is always wrong: it shadows a real
 concept and makes resolution nondeterministic, which is the defect behind #413
@@ -64,8 +64,8 @@ LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 RULES = [
     (
         'hk_vocabulary',
-        Q(vocabulary__vocabulary_id__startswith='HK-'),
-        "Rows in an HK-* vocabulary — deliberate HealthKey concepts",
+        Q(vocabulary__vocabulary_id__startswith='phrame-'),
+        "Rows in an phrame-* vocabulary — deliberate HealthKey concepts",
     ),
     (
         'local_vocabulary',
@@ -177,7 +177,7 @@ class Command(BaseCommand):
         offenders = (
             Concept.objects
             .filter(tagged)
-            .exclude(vocabulary__vocabulary_id__startswith='HK-')
+            .exclude(vocabulary__vocabulary_id__startswith='phrame-')
             .exclude(vocabulary_id__in=_LOCAL_VOCABULARIES)
         )
         n = offenders.count()

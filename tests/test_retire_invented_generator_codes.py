@@ -103,7 +103,7 @@ def test_fixture_seeds_no_real_code_under_a_promop_id():
     from omop_core.concept_fixtures import _CONCEPTS, LOCAL_CONCEPT_ID_MIN
     offenders = [
         (r['concept_id'], r['vocabulary_id'], r['concept_code']) for r in _CONCEPTS
-        if not r['vocabulary_id'].startswith('HK-')
+        if not r['vocabulary_id'].startswith('phrame-')
         and (9_000_000 <= r['concept_id'] < 10_000_000 or r['concept_id'] >= LOCAL_CONCEPT_ID_MIN)
     ]
     assert offenders == []

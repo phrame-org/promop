@@ -21,24 +21,24 @@ def test_load_mappings_imports_approved_rows_and_skips_proposals(tmp_path):
     artifact.write_text(json.dumps({
         'mappings': [
             {
-                'source_vocabulary_id': 'HK-Labs',
+                'source_vocabulary_id': 'phrame-labs',
                 'source_code': 'example lab',
                 'source_code_description': 'Example lab',
                 'target_vocabulary_id': 'LOINC',
                 'target_concept_code': '1234-5',
                 'domain_id': 'Measurement',
                 'status': 'approved',
-                'origins': ['HK-Labs'],
+                'origins': ['phrame-labs'],
             },
             {
-                'source_vocabulary_id': 'HK-Labs',
+                'source_vocabulary_id': 'phrame-labs',
                 'source_code': 'ambiguous lab',
                 'source_code_description': 'Ambiguous lab',
                 'target_vocabulary_id': 'LOINC',
                 'target_concept_code': '1234-5',
                 'domain_id': 'Measurement',
                 'status': 'proposed',
-                'origins': ['HK-Labs'],
+                'origins': ['phrame-labs'],
             },
         ],
     }))
@@ -48,7 +48,7 @@ def test_load_mappings_imports_approved_rows_and_skips_proposals(tmp_path):
     mapping = SourceCodeConceptMapping.objects.get(source_code='example lab')
     assert mapping.target_concept_id == target.concept_id
     assert mapping.status == 'approved'
-    assert mapping.origin_system == 'HK-Labs'
+    assert mapping.origin_system == 'phrame-labs'
     assert not SourceCodeConceptMapping.objects.filter(source_code='ambiguous lab').exists()
 
 
@@ -61,13 +61,13 @@ def test_load_mappings_is_idempotent(tmp_path):
     )
     artifact = tmp_path / 'mappings.json'
     artifact.write_text(json.dumps({'mappings': [{
-        'source_vocabulary_id': 'HK-Labs',
+        'source_vocabulary_id': 'phrame-labs',
         'source_code': 'idempotent lab',
         'target_vocabulary_id': 'LOINC',
         'target_concept_code': '1234-6',
         'domain_id': 'Measurement',
         'status': 'approved',
-        'origins': ['HK-Labs'],
+        'origins': ['phrame-labs'],
     }]}))
 
     call_command('load_mappings', artifact=str(artifact))

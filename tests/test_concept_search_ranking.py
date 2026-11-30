@@ -293,9 +293,9 @@ GLEASON_SNOMED = {
 @pytest.fixture()
 def plain_language(vocabulary):
     """What else a curator's plain words match on staging: a HealthKey lab, an ingredient."""
-    reference_rows('HK-Labs', 'Measurement', 'Lab Test')
+    reference_rows('phrame-labs', 'Measurement', 'Lab Test')
     Concept.objects.create(
-        concept_id=9400001, concept_code='hkl:psa', concept_name='PSA', vocabulary_id='HK-Labs',
+        concept_id=9400001, concept_code='hkl:psa', concept_name='PSA', vocabulary_id='phrame-labs',
         domain_id='Measurement', concept_class_id='Lab Test', standard_concept=None,
         source='HealthKey', valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
     synonym(PSA_SERUM, 'PSA SERPL-MCNC')

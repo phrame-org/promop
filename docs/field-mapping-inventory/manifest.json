@@ -514117,7 +514117,7 @@
         {
           "id": 145,
           "field_name": "btk_inhibitor_refractory",
-          "vocabulary_id": "HK-Observation",
+          "vocabulary_id": "phrame-observation",
           "concept_code": "hko:btk-inhibitor-refractory",
           "unit": "",
           "omop_table": "observation",
@@ -514139,7 +514139,7 @@
         {
           "method": "existing_exact_code_or_fk",
           "vocabulary_code": [
-            "HK-Observation",
+            "phrame-observation",
             "hko:btk-inhibitor-refractory"
           ],
           "resolved_id": 2100007852,
@@ -526623,7 +526623,7 @@
         {
           "id": 142,
           "field_name": "bcl2_inhibitor_refractory",
-          "vocabulary_id": "HK-Observation",
+          "vocabulary_id": "phrame-observation",
           "concept_code": "hko:bcl2-inhibitor-refractory",
           "unit": "",
           "omop_table": "observation",
@@ -526645,7 +526645,7 @@
         {
           "method": "existing_exact_code_or_fk",
           "vocabulary_code": [
-            "HK-Observation",
+            "phrame-observation",
             "hko:bcl2-inhibitor-refractory"
           ],
           "resolved_id": 2100007851,
@@ -551311,7 +551311,7 @@
       {
         "id": 142,
         "field_name": "bcl2_inhibitor_refractory",
-        "vocabulary_id": "HK-Observation",
+        "vocabulary_id": "phrame-observation",
         "concept_code": "hko:bcl2-inhibitor-refractory",
         "unit": "",
         "omop_table": "observation",
@@ -551362,7 +551362,7 @@
       {
         "id": 145,
         "field_name": "btk_inhibitor_refractory",
-        "vocabulary_id": "HK-Observation",
+        "vocabulary_id": "phrame-observation",
         "concept_code": "hko:btk-inhibitor-refractory",
         "unit": "",
         "omop_table": "observation",
@@ -654995,7 +654995,7 @@
       "concept_id": 2100007851,
       "concept_name": "BCL-2 inhibitor refractory disease status",
       "concept_code": "hko:bcl2-inhibitor-refractory",
-      "vocabulary_id": "HK-Observation",
+      "vocabulary_id": "phrame-observation",
       "domain_id": "Observation",
       "concept_class_id": "Clinical Observation",
       "standard_concept": null,
@@ -655023,7 +655023,7 @@
       "concept_id": 2100007852,
       "concept_name": "BTK inhibitor refractory disease status",
       "concept_code": "hko:btk-inhibitor-refractory",
-      "vocabulary_id": "HK-Observation",
+      "vocabulary_id": "phrame-observation",
       "domain_id": "Observation",
       "concept_class_id": "Clinical Observation",
       "standard_concept": null,
@@ -666490,8 +666490,8 @@
     }
   ],
   "vocabulary_metadata": {
-    "HK-Labs": {
-      "vocabulary_id": "HK-Labs",
+    "phrame-labs": {
+      "vocabulary_id": "phrame-labs",
       "vocabulary_name": "HealthKey Labs extracted test names",
       "vocabulary_reference": "https://healthkey.ai",
       "vocabulary_version": "1.0",
@@ -666644,22 +666644,22 @@
       "vocabulary_version": "ICD10CM FY2026 code descriptions",
       "is_deprecated": false
     },
-    "HK-Regimen": {
-      "vocabulary_id": "HK-Regimen",
+    "phrame-regimen": {
+      "vocabulary_id": "phrame-regimen",
       "vocabulary_name": "HealthKey local regimen quarantine",
       "vocabulary_reference": "https://healthkey.ai",
       "vocabulary_version": "1.0",
       "is_deprecated": false
     },
-    "HK-Drug": {
-      "vocabulary_id": "HK-Drug",
+    "phrame-drug": {
+      "vocabulary_id": "phrame-drug",
       "vocabulary_name": "HealthKey local drug quarantine",
       "vocabulary_reference": "https://healthkey.ai",
       "vocabulary_version": "1.0",
       "is_deprecated": false
     },
-    "HK-Wearable": {
-      "vocabulary_id": "HK-Wearable",
+    "phrame-wearable": {
+      "vocabulary_id": "phrame-wearable",
       "vocabulary_name": "HealthKey Wearable Metrics",
       "vocabulary_reference": "HealthKey local mint",
       "vocabulary_version": "v1",
@@ -666714,8 +666714,8 @@
       "vocabulary_version": "Version 1.0",
       "is_deprecated": false
     },
-    "HK-Observation": {
-      "vocabulary_id": "HK-Observation",
+    "phrame-observation": {
+      "vocabulary_id": "phrame-observation",
       "vocabulary_name": "HealthKey local observation source concepts",
       "vocabulary_reference": "https://healthkey.ai",
       "vocabulary_version": "1.0",
@@ -666728,8 +666728,8 @@
       "vocabulary_version": "2023_12D",
       "is_deprecated": false
     },
-    "HK-Language": {
-      "vocabulary_id": "HK-Language",
+    "phrame-language": {
+      "vocabulary_id": "phrame-language",
       "vocabulary_name": "HealthKey language capability concepts",
       "vocabulary_reference": "https://healthkey.ai",
       "vocabulary_version": "1.0",
@@ -666765,7 +666765,7 @@
         "scope": "[\"ATC\", \"CVX\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NCIt\", \"OMOP Genomic\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-18 12:51:37.181544+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2363692, \"vocabulary\": 30, \"relationship\": 722, \"concept_class\": 433, \"drug_strength\": 637112, \"concept_synonym\": 3098193, \"concept_ancestor\": 137547, \"concept_relationship\": 14939988, \"source_to_concept_map\": 0}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2363692, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 30, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}, \"drug_strength\": {\"count\": 637112, \"max_ctid\": \"(999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_synonym\": {\"count\": 3098193, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_ancestor\": {\"count\": 137547, \"max_ctid\": \"(99,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_relationship\": {\"count\": 14939988, \"max_ctid\": \"(99999,99)\", \"min_ctid\": \"(0,1)\"}, \"source_to_concept_map\": {\"count\": 0, \"max_ctid\": null, \"min_ctid\": null}}",
         "status": "published",
@@ -666778,7 +666778,7 @@
         "scope": "[\"ATC\", \"CVX\", \"Cancer Modifier\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NCIt\", \"OMOP Genomic\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-19 17:03:59.031406+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2367239, \"vocabulary\": 31, \"relationship\": 722, \"concept_class\": 433, \"drug_strength\": 637112, \"concept_synonym\": 3098193, \"concept_ancestor\": 137547, \"concept_relationship\": 14955304, \"source_to_concept_map\": 0}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2367239, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 31, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}, \"drug_strength\": {\"count\": 637112, \"max_ctid\": \"(999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_synonym\": {\"count\": 3098193, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_ancestor\": {\"count\": 137547, \"max_ctid\": \"(99,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_relationship\": {\"count\": 14955304, \"max_ctid\": \"(99999,99)\", \"min_ctid\": \"(0,1)\"}, \"source_to_concept_map\": {\"count\": 0, \"max_ctid\": null, \"min_ctid\": null}}",
         "status": "published",
@@ -666791,7 +666791,7 @@
         "scope": "[\"ATC\", \"CVX\", \"Cancer Modifier\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-20 09:16:34.401783+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2401712, \"vocabulary\": 32, \"relationship\": 722, \"concept_class\": 433, \"drug_strength\": 637112, \"concept_synonym\": 3098193, \"concept_ancestor\": 137547, \"concept_relationship\": 16395686, \"source_to_concept_map\": 0}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2401712, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 32, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}, \"drug_strength\": {\"count\": 637112, \"max_ctid\": \"(999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_synonym\": {\"count\": 3098193, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_ancestor\": {\"count\": 137547, \"max_ctid\": \"(99,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_relationship\": {\"count\": 16395686, \"max_ctid\": \"(99999,99)\", \"min_ctid\": \"(0,1)\"}, \"source_to_concept_map\": {\"count\": 0, \"max_ctid\": null, \"min_ctid\": null}}",
         "status": "published",
@@ -666804,7 +666804,7 @@
         "scope": "[\"ATC\", \"CVX\", \"Cancer Modifier\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-21 11:36:57.459595+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2403273, \"vocabulary\": 34, \"relationship\": 722, \"concept_class\": 433}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2403273, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 34, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}}",
         "status": "published",
@@ -666817,7 +666817,7 @@
         "scope": "[\"ATC\", \"CDM\", \"CVX\", \"Cancer Modifier\", \"Episode\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-22 06:32:20.005355+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2403290, \"vocabulary\": 34, \"relationship\": 722, \"concept_class\": 433, \"drug_strength\": 637112, \"concept_synonym\": 3098937, \"concept_ancestor\": 10325189, \"concept_relationship\": 16399366, \"source_to_concept_map\": 0}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2403290, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 34, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}, \"drug_strength\": {\"count\": 637112, \"max_ctid\": \"(999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_synonym\": {\"count\": 3098937, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_ancestor\": {\"count\": 10325189, \"max_ctid\": \"(9999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_relationship\": {\"count\": 16399366, \"max_ctid\": \"(99999,99)\", \"min_ctid\": \"(0,1)\"}, \"source_to_concept_map\": {\"count\": 0, \"max_ctid\": null, \"min_ctid\": null}}",
         "status": "published",
@@ -666830,7 +666830,7 @@
         "scope": "[\"ATC\", \"CDM\", \"CVX\", \"Cancer Modifier\", \"Episode\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-25 11:15:52.508039+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2404389, \"vocabulary\": 34, \"relationship\": 722, \"concept_class\": 433}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2404389, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 34, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}}",
         "status": "published",
@@ -666843,7 +666843,7 @@
         "scope": "[\"ATC\", \"CDM\", \"CVX\", \"Cancer Modifier\", \"Episode\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-26 12:06:48.303716+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2404389, \"vocabulary\": 34, \"relationship\": 722, \"concept_class\": 433, \"drug_strength\": 637112, \"concept_synonym\": 3098937, \"concept_ancestor\": 10336333, \"concept_relationship\": 16414658, \"source_to_concept_map\": 0}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2404389, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 34, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}, \"drug_strength\": {\"count\": 637112, \"max_ctid\": \"(999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_synonym\": {\"count\": 3098937, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_ancestor\": {\"count\": 10336333, \"max_ctid\": \"(9999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_relationship\": {\"count\": 16414658, \"max_ctid\": \"(99999,99)\", \"min_ctid\": \"(0,1)\"}, \"source_to_concept_map\": {\"count\": 0, \"max_ctid\": null, \"min_ctid\": null}}",
         "status": "published",
@@ -666856,7 +666856,7 @@
         "scope": "[\"ATC\", \"CDM\", \"CVX\", \"Cancer Modifier\", \"Episode\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-26 14:24:14.696262+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2404389, \"vocabulary\": 34, \"relationship\": 722, \"concept_class\": 433, \"drug_strength\": 637112, \"concept_synonym\": 3098937, \"concept_ancestor\": 13729662, \"concept_relationship\": 16414676, \"source_to_concept_map\": 0}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2404389, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 34, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}, \"drug_strength\": {\"count\": 637112, \"max_ctid\": \"(999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_synonym\": {\"count\": 3098937, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_ancestor\": {\"count\": 13729662, \"max_ctid\": \"(9999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_relationship\": {\"count\": 16414676, \"max_ctid\": \"(99999,99)\", \"min_ctid\": \"(0,1)\"}, \"source_to_concept_map\": {\"count\": 0, \"max_ctid\": null, \"min_ctid\": null}}",
         "status": "published",
@@ -666869,7 +666869,7 @@
         "scope": "[\"ATC\", \"CDISC\", \"CDM\", \"CVX\", \"Cancer Modifier\", \"Episode\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-28 17:13:35.721128+00:00",
         "athena_version": "v5.0 27-FEB-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"CDISC\": \"2023_12D\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"HK-Observation\": \"1.0\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 27-FEB-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"CDISC\": \"2023_12D\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"phrame-observation\": \"1.0\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2404392, \"vocabulary\": 36, \"relationship\": 722, \"concept_class\": 433, \"drug_strength\": 637112, \"concept_synonym\": 3098937, \"concept_ancestor\": 13729662, \"concept_relationship\": 16414676, \"source_to_concept_map\": 0}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2404392, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 36, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 722, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}, \"drug_strength\": {\"count\": 637112, \"max_ctid\": \"(999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_synonym\": {\"count\": 3098937, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_ancestor\": {\"count\": 13729662, \"max_ctid\": \"(9999,99)\", \"min_ctid\": \"(0,1)\"}, \"concept_relationship\": {\"count\": 16414676, \"max_ctid\": \"(99999,99)\", \"min_ctid\": \"(0,1)\"}, \"source_to_concept_map\": {\"count\": 0, \"max_ctid\": null, \"min_ctid\": null}}",
         "status": "published",
@@ -666882,7 +666882,7 @@
         "scope": "[\"ATC\", \"CDISC\", \"CDM\", \"CVX\", \"Cancer Modifier\", \"Episode\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-31 10:13:08.155163+00:00",
         "athena_version": "v5.0 29-AUG-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 29-AUG-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"CDISC\": \"2023_12D\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Language\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"HK-Observation\": \"1.0\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 29-AUG-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"CDISC\": \"2023_12D\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-language\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"phrame-observation\": \"1.0\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2428752, \"vocabulary\": 37, \"relationship\": 724, \"concept_class\": 433}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2428752, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 37, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 724, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}}",
         "status": "published",
@@ -666895,7 +666895,7 @@
         "scope": "[\"ATC\", \"CDISC\", \"CDM\", \"CVX\", \"Cancer Modifier\", \"Episode\", \"Ethnicity\", \"Gender\", \"HemOnc\", \"ICD10CM\", \"ICDO3\", \"LOINC\", \"NAACCR\", \"NCIt\", \"OMOP Genomic\", \"Race\", \"RxNorm\", \"RxNorm Extension\", \"SNOMED\", \"Type Concept\", \"UCUM\", \"Visit\"]",
         "build_timestamp": "2026-08-31 11:33:54.669143+00:00",
         "athena_version": "v5.0 29-AUG-26",
-        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 29-AUG-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"CDISC\": \"2023_12D\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"HK-Drug\": \"1.0\", \"HK-Labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"HK-Regimen\": \"1.0\", \"HK-Language\": \"1.0\", \"HK-Wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"HK-Observation\": \"1.0\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
+        "vocab_versions": "{\"ATC\": \"ATC 2026-02-01\", \"CDM\": \"CDM v5\", \"CVX\": \"local\", \"sct\": \"synthetic\", \"FHIR\": \"local\", \"NCIt\": \" NCIt 20220509\", \"None\": \"v5.0 29-AUG-26\", \"Race\": \"Version 1.0\", \"UCUM\": \"Version 1.8.2\", \"CDISC\": \"2023_12D\", \"ICDO3\": \"ICDO3 SEER Site/Histology Released 06/2020\", \"LOCAL\": \"synthetic enrichment\", \"LOINC\": \"LOINC 2.80\", \"Visit\": \"Visit 20211216\", \"Gender\": \"v5\", \"HemOnc\": \"HemOnc 2024-12-19\", \"NAACCR\": \"NAACCR v18\", \"RxNorm\": \"RxNorm 20260105\", \"SNOMED\": \"SNOMED CT (synthetic, benchmark seed)\", \"Episode\": \"v5\", \"phrame-drug\": \"1.0\", \"phrame-labs\": \"1.0\", \"ICD10CM\": \"ICD10CM FY2026 code descriptions\", \"Drug Type\": \"\", \"Ethnicity\": \"Ethnicity 20250807\", \"Meas Type\": \"\", \"phrame-regimen\": \"1.0\", \"phrame-language\": \"1.0\", \"phrame-wearable\": \"v1\", \"OMOP Genomic\": \"OMOP Genomic 20240216\", \"Type Concept\": \"Type Concept 20260202\", \"Condition Type\": \"\", \"phrame-observation\": \"1.0\", \"Procedure Type\": \"\", \"Cancer Modifier\": \"Cancer Modifier 20220909\", \"Observation Type\": \"\", \"RxNorm Extension\": \"RxNorm Extension 2026-01-14\"}",
         "row_counts": "{\"domain\": 50, \"concept\": 2457806, \"vocabulary\": 37, \"relationship\": 724, \"concept_class\": 433}",
         "checksums": "{\"domain\": {\"count\": 50, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"concept\": {\"count\": 2457806, \"max_ctid\": \"(9999,9)\", \"min_ctid\": \"(0,10)\"}, \"vocabulary\": {\"count\": 37, \"max_ctid\": \"(0,9)\", \"min_ctid\": \"(0,1)\"}, \"relationship\": {\"count\": 724, \"max_ctid\": \"(9,9)\", \"min_ctid\": \"(0,1)\"}, \"concept_class\": {\"count\": 433, \"max_ctid\": \"(3,9)\", \"min_ctid\": \"(0,1)\"}}",
         "status": "published",
@@ -666980,7 +666980,7 @@
     },
     {
       "id": 10,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -666988,7 +666988,7 @@
     },
     {
       "id": 11,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -666996,7 +666996,7 @@
     },
     {
       "id": 12,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667004,7 +667004,7 @@
     },
     {
       "id": 13,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667228,7 +667228,7 @@
     },
     {
       "id": 41,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667236,7 +667236,7 @@
     },
     {
       "id": 42,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667244,7 +667244,7 @@
     },
     {
       "id": 43,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667252,7 +667252,7 @@
     },
     {
       "id": 44,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667476,7 +667476,7 @@
     },
     {
       "id": 72,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667484,7 +667484,7 @@
     },
     {
       "id": 73,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667492,7 +667492,7 @@
     },
     {
       "id": 74,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667500,7 +667500,7 @@
     },
     {
       "id": 75,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667740,7 +667740,7 @@
     },
     {
       "id": 105,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667748,7 +667748,7 @@
     },
     {
       "id": 106,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667756,7 +667756,7 @@
     },
     {
       "id": 107,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -667764,7 +667764,7 @@
     },
     {
       "id": 108,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668012,7 +668012,7 @@
     },
     {
       "id": 139,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668020,7 +668020,7 @@
     },
     {
       "id": 140,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668028,7 +668028,7 @@
     },
     {
       "id": 141,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668036,7 +668036,7 @@
     },
     {
       "id": 142,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668284,7 +668284,7 @@
     },
     {
       "id": 173,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668292,7 +668292,7 @@
     },
     {
       "id": 174,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668300,7 +668300,7 @@
     },
     {
       "id": 175,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668308,7 +668308,7 @@
     },
     {
       "id": 176,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668556,7 +668556,7 @@
     },
     {
       "id": 207,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668564,7 +668564,7 @@
     },
     {
       "id": 208,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668572,7 +668572,7 @@
     },
     {
       "id": 209,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668580,7 +668580,7 @@
     },
     {
       "id": 210,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668828,7 +668828,7 @@
     },
     {
       "id": 241,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668836,7 +668836,7 @@
     },
     {
       "id": 242,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668844,7 +668844,7 @@
     },
     {
       "id": 243,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -668852,7 +668852,7 @@
     },
     {
       "id": 244,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669108,7 +669108,7 @@
     },
     {
       "id": 276,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669116,7 +669116,7 @@
     },
     {
       "id": 277,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669124,7 +669124,7 @@
     },
     {
       "id": 278,
-      "vocabulary_id": "HK-Observation",
+      "vocabulary_id": "phrame-observation",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669132,7 +669132,7 @@
     },
     {
       "id": 279,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669140,7 +669140,7 @@
     },
     {
       "id": 280,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669396,7 +669396,7 @@
     },
     {
       "id": 312,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669404,7 +669404,7 @@
     },
     {
       "id": 313,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669412,7 +669412,7 @@
     },
     {
       "id": 314,
-      "vocabulary_id": "HK-Language",
+      "vocabulary_id": "phrame-language",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669420,7 +669420,7 @@
     },
     {
       "id": 315,
-      "vocabulary_id": "HK-Observation",
+      "vocabulary_id": "phrame-observation",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669428,7 +669428,7 @@
     },
     {
       "id": 316,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669436,7 +669436,7 @@
     },
     {
       "id": 317,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669692,7 +669692,7 @@
     },
     {
       "id": 349,
-      "vocabulary_id": "HK-Drug",
+      "vocabulary_id": "phrame-drug",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669700,7 +669700,7 @@
     },
     {
       "id": 350,
-      "vocabulary_id": "HK-Labs",
+      "vocabulary_id": "phrame-labs",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669708,7 +669708,7 @@
     },
     {
       "id": 351,
-      "vocabulary_id": "HK-Language",
+      "vocabulary_id": "phrame-language",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669716,7 +669716,7 @@
     },
     {
       "id": 352,
-      "vocabulary_id": "HK-Observation",
+      "vocabulary_id": "phrame-observation",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669724,7 +669724,7 @@
     },
     {
       "id": 353,
-      "vocabulary_id": "HK-Regimen",
+      "vocabulary_id": "phrame-regimen",
       "version": "1.0",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
@@ -669732,7 +669732,7 @@
     },
     {
       "id": 354,
-      "vocabulary_id": "HK-Wearable",
+      "vocabulary_id": "phrame-wearable",
       "version": "v1",
       "cdm_release_date": "2026-01-01",
       "action": "loaded",
