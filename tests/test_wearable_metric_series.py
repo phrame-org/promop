@@ -271,3 +271,80 @@ def test_with_no_accepted_reading_the_provisional_days_are_the_value(world):
     anchor(w)
     day, = get(w, 'staff', 'resting_heart_rate_avg_30d').json()['days']
     assert day['status'] == 'provisional' and day['counted'] is True
+
+
+# ── Two devices, one concept: each device's own series and value ─────────────────────
+
+def sources_url(w):
+    return f"/api/v1/patient-records/{w['person'].person_id}/wearable-sources/"
+
+
+def hold(w, vocabulary, code, table='observation'):
+    from omop_core.models import PatientSourceCode
+    PatientSourceCode.objects.create(
+        person=w['person'], source_vocabulary_id=vocabulary, source_value=code, omop_table=table)
+
+
+def test_two_devices_at_one_concept_are_two_series_with_their_own_values(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    for offset, (garmin, oura) in enumerate(((8000, 7000), (9000, 7600))):
+        day = DAY - timedelta(days=offset)
+        observation(w, w['steps'].concept_id, day, value=garmin, source='steps')
+        observation(w, w['steps'].concept_id, day, value=oura, source='oura_steps')
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+
+    assert [s['source'] for s in body['sources']] == ['Garmin', 'Oura']
+    by = {s['source']: s for s in body['sources']}
+    assert by['Garmin']['label'] == 'Garmin' and by['Oura']['label'] == 'Oura Ring'
+    assert [d['value'] for d in by['Garmin']['days']] == [9000, 8000]
+    assert [d['value'] for d in by['Oura']['days']] == [7600, 7000]
+    # the stored field's own aggregate (a median) over each device's counted days
+    assert by['Garmin']['value'] == 8500 and by['Oura']['value'] == 7300
+    # the combined series is unchanged: both devices' rows on a day are one day
+    assert [d['value'] for d in body['days']] == [16600, 15000]
+
+
+def test_one_device_is_not_a_set_of_sources(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    observation(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    anchor(w)
+    assert get(w, 'staff', 'median_daily_steps_30d').json()['sources'] == []
+
+
+def test_a_row_no_device_holds_is_another_source(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    observation(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    observation(w, w['steps'].concept_id, DAY, value=100, source='hospital-steps')
+    anchor(w)
+    listed = get(w, 'staff', 'median_daily_steps_30d').json()['sources']
+    assert [(s['source'], s['label']) for s in listed] == [
+        ('Garmin', 'Garmin'), ('other', 'Other sources')]
+
+
+def test_the_sources_endpoint_lists_only_fields_two_devices_feed(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    hold(w, 'Garmin', 'resting_hr', table='measurement')
+    observation(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    observation(w, w['steps'].concept_id, DAY, value=7000, source='oura_steps')
+    measurement(w, w['rest_hr'].concept_id, DAY, value=58, source='resting_hr')
+    anchor(w)
+    body = client_as(w['staff']).get(sources_url(w)).json()
+    # steps feed two fields; resting heart rate has one device and is absent
+    assert set(body['fields']) == {'median_daily_steps_30d', 'activity_trend_30d'}
+    assert body['fields']['median_daily_steps_30d'] == [
+        {'source': 'Garmin', 'label': 'Garmin', 'value': 8000},
+        {'source': 'Oura', 'label': 'Oura Ring', 'value': 7000}]
+
+
+def test_who_may_read_the_sources(world):
+    w = world
+    assert client_as(w['doctor']).get(sources_url(w)).status_code == 200
+    assert client_as(w['outsider']).get(sources_url(w)).status_code == 404
+    assert client_as(w['analyst']).get(sources_url(w)).status_code == 404

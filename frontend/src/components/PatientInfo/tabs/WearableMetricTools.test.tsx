@@ -190,3 +190,92 @@ describe('30-day metric tools', () => {
     expect(open).not.toHaveBeenCalled();
   });
 });
+
+const twoDevices = () => series({
+  sources: [
+    {
+      source: 'Garmin', label: 'Garmin', value: 8500,
+      days: [{ date: '2026-11-20', value: 9000, rows: 1, provisional_rows_excluded: 0, status: 'accepted', in_window: true, counted: true }],
+    },
+    {
+      source: 'Oura', label: 'Oura Ring', value: 7300,
+      days: [{ date: '2026-11-20', value: 7600, rows: 1, provisional_rows_excluded: 0, status: 'provisional', in_window: true, counted: true }],
+    },
+  ],
+});
+
+function renderInline(sourceValues?: Record<string, unknown[]>) {
+  return render(
+    <WearableMetricProvider value={{ personId: 7, inlineCharts: true, sourceValues: sourceValues as never }}>
+      <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number" value={8000} onChange={() => {}} />
+    </WearableMetricProvider>,
+  );
+}
+
+describe('a chart for every metric, with the value over it', () => {
+  beforeEach(() => mockGet.mockReset());
+
+  it('draws the chart in place, without a click, with the 30-day value over it', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    renderInline();
+    const chart = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(within(chart).getByText('8000')).toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledWith(
+      '/v1/patient-records/7/wearable-metric/', { params: { field: 'median_daily_steps_30d' } });
+  });
+
+  it('shows each device\'s own value over the chart when two or more feed the metric', async () => {
+    mockGet.mockResolvedValue({ data: twoDevices() });
+    renderInline();
+    const chart = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(within(chart).getByText('Garmin')).toBeInTheDocument();
+    expect(within(chart).getByText('8,500')).toBeInTheDocument();
+    expect(within(chart).getByText('Oura Ring')).toBeInTheDocument();
+    expect(within(chart).getByText('7,300')).toBeInTheDocument();
+  });
+
+  it('draws nothing for a metric with no value, and waits for no request', () => {
+    render(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
+        <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number" value={undefined} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it('draws no chart in place where the context does not ask for it', () => {
+    mockGet.mockResolvedValue({ data: series() });
+    renderField(8000, vi.fn());
+    expect(screen.queryByRole('group', { name: /over time/ })).toBeNull();
+  });
+
+  it('lists each device\'s value under a field when charts are not drawn in place', () => {
+    render(
+      <WearableMetricProvider value={{
+        personId: 7,
+        sourceValues: { median_daily_steps_30d: [
+          { source: 'Garmin', label: 'Garmin', value: 8500 },
+          { source: 'Oura', label: 'Oura Ring', value: 7300 },
+        ] },
+      }}>
+        <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number" value={8000} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    const list = screen.getByRole('list', { name: 'Median Daily Steps by device' });
+    expect(within(list).getByText('Garmin')).toBeInTheDocument();
+    expect(list).toHaveTextContent('Oura Ring 7,300');
+  });
+
+  it('opens the chart dialog with one line per device and each device\'s value', async () => {
+    mockGet.mockResolvedValue({ data: twoDevices() });
+    renderField(8000, vi.fn());
+    await userEvent.click(screen.getByRole('button', { name: 'Chart Median Daily Steps over time' }));
+    const list = await screen.findByRole('list', { name: 'Median Daily Steps by device' });
+    expect(list).toHaveTextContent('Garmin');
+    expect(list).toHaveTextContent('8,500');
+    expect(list).toHaveTextContent('Oura Ring');
+    expect(await screen.findByRole('table', { name: /by day and device/ })).toBeInTheDocument();
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  });
+});

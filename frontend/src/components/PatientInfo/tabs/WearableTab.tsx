@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import { MetricField } from './WearableMetricTools';
-import { WearableMetricProvider } from './wearableMetricContext';
+import { WearableMetricProvider, type SourceValue } from './wearableMetricContext';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import ProvisionalBadge from '../ProvisionalBadge';
 import Section from '../Section';
@@ -149,6 +149,24 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   const noData = !formData?.wearable_last_sync_at;
   const garminHeadingId = useId();
   const setupId = useId();
+  // Each device's own value of a field two or more devices feed (Garmin and
+  // Oura both reporting steps); read again when the record is.
+  const [sourceValues, setSourceValues] = useState<Record<string, SourceValue[]>>({});
+  const lastSync = formData?.wearable_last_sync_at as string | undefined;
+  useEffect(() => {
+    if (personId == null) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await clinicalClient().get(clinicalUrl(`/v1/patient-records/${personId}/wearable-sources/`));
+        if (!cancelled) setSourceValues(res.data?.fields ?? {});
+      } catch {
+        // The per-device values are an extra; the page reads without them.
+        if (!cancelled) setSourceValues({});
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [personId, lastSync]);
   // The device setup panels (phone app, Garmin, Oura) stay out of sight until
   // the gear is pressed, so the page opens on the patient's data. They open by
   // themselves when the browser comes back from a Garmin or Oura consent page,
@@ -327,7 +345,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   };
 
   return (
-    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings }}>
+    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, sourceValues, inlineCharts: true }}>
     <div className="relative">
       {/* A refusal to delete an upload is told here; the Oura section tells its own. */}
       {ownRecord && messageAt === 'top' && uploadError && (

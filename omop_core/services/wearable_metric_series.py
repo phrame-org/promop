@@ -33,6 +33,8 @@ from django.db.models import BooleanField, Case, Count, Min, Q, Sum, Value, When
 from django.utils import timezone
 
 from omop_core.services import omop_row_pages
+from omop_core.models import PatientSourceCode
+from omop_core.services.source_vocabularies import WEARABLE_DEVICE_VOCABULARIES
 from omop_core.services.mappings import (
     WEARABLE_ARTIFACT_BOUNDS, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS,
 )
@@ -134,6 +136,155 @@ def _daily(person, metric: str) -> dict:
     return days
 
 
+# What the tab calls each device a reading can come from.
+SOURCE_LABELS = {
+    'Apple': 'Apple Health',
+    'HealthConnect': 'Health Connect',
+    'Garmin': 'Garmin',
+    'Oura': 'Oura Ring',
+}
+OTHER_SOURCE = 'other'
+
+
+def _source_of(person) -> dict:
+    """``{(table key, source value as a row stores it): device vocabulary}`` from the patient's inventory."""
+    owner = {}
+    for table, vocabulary, value in PatientSourceCode.objects.filter(
+            person=person, source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES,
+            omop_table__in=('measurement', 'observation'),
+    ).values_list('omop_table', 'source_vocabulary_id', 'source_value'):
+        key = f'{table}s'
+        spec = omop_row_pages.SPECS[key]
+        cut = spec.model._meta.get_field(spec.source).max_length or 50
+        owner[(key, value[:cut])] = vocabulary
+    return owner
+
+
+def _daily_by_source(person, metric: str) -> dict:
+    """``{device: {day: {'accepted': {...}, 'provisional': {...}}}}``: one metric's rows
+    split by the device whose code each is filed under.
+
+    A row belongs to the device that holds its source value in the patient's
+    inventory, so two devices' rows at one concept are two series. A row no
+    device claims (a hospital's, or an importer's with no inventory) is
+    ``other``.
+    """
+    owner = _source_of(person)
+    by_source: dict[str, dict] = {}
+    for table in _TABLES:
+        spec, qs = _rows(person, table, metric)
+        for kind, rows in (('accepted', qs.filter(confidence__isnull=True)),
+                           ('provisional', qs.filter(confidence__isnull=False))):
+            for row in (rows.values(spec.date, spec.source)
+                        .annotate(total=Sum('value_as_number'), n=Count(spec.pk),
+                                  low=Min('value_as_number'))
+                        .order_by()):
+                device = owner.get((table, row[spec.source] or ''), OTHER_SOURCE)
+                days = by_source.setdefault(device, {})
+                day = days.setdefault(row[spec.date], {
+                    side: {'total': 0.0, 'n': 0, 'low': None} for side in ('accepted', 'provisional')})
+                side = day[kind]
+                side['total'] += float(row['total'])
+                side['n'] += row['n']
+                low = float(row['low'])
+                side['low'] = low if side['low'] is None else min(side['low'], low)
+    return by_source
+
+
+def _day_list(daily: dict, statistic: str, start, end, cutoff) -> list[dict]:
+    """The chart's days for one series: value, status, and whether the aggregate counts the day."""
+    ordered = sorted(day for day, entry in daily.items()
+                     if entry['accepted']['n'] or entry['provisional']['n'])[-MAX_DAYS:]
+    in_window_days = [d for d in ordered if start and start <= d <= end]
+    accepted_in_window = any(daily[d]['accepted']['n'] for d in in_window_days)
+    days = []
+    for day in ordered:
+        entry = daily[day]
+        accepted = entry['accepted']['n'] > 0
+        side = entry['accepted'] if accepted else entry['provisional']
+        value = {'sum': side['total'], 'mean': side['total'] / side['n'], 'min': side['low']}[statistic]
+        days.append({
+            'date': day.isoformat(),
+            'value': round(value, 2),
+            'rows': side['n'],
+            'status': 'accepted' if accepted else 'provisional',
+            # Provisional rows beside accepted ones are not part of the value.
+            'provisional_rows_excluded': entry['provisional']['n'] if accepted else 0,
+            'in_window': bool(start and start <= day <= end),
+            # Whether the stored aggregate counts this day.
+            'counted': bool(start and start <= day <= end
+                            and (cutoff is None or day >= cutoff)
+                            and (accepted or not accepted_in_window)),
+        })
+    return days
+
+
+def _aggregate_value(field: str, statistic: str, days: list[dict]):
+    """One series' 30-day number: the stored field's own aggregate, over its counted days."""
+    values = sorted(d['value'] for d in days if d['counted'])
+    if not values:
+        return None
+    if field == 'median_daily_steps_30d':
+        mid = len(values) // 2
+        number = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+    elif statistic == 'min':
+        number = values[0]
+    else:
+        number = sum(values) / len(values)
+    return round(number, 2)
+
+
+def _window(by_source: dict, anchor):
+    """The 30-day window over every device's days, as ``series`` uses for the one."""
+    days = sorted({day for daily in by_source.values() for day, entry in daily.items()
+                   if entry['accepted']['n'] or entry['provisional']['n']})
+    end = anchor if anchor is not None else (days[-1] if days else None)
+    return (end - timedelta(days=WINDOW_DAYS - 1) if end else None), end
+
+
+def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[dict]:
+    """One series per device that holds rows of the field's metric; ``[]`` when fewer than two.
+
+    Two devices whose codes map to one concept (Garmin's ``steps`` and Oura's
+    ``oura_steps``) feed one stored 30-day value. This is each one's own.
+    """
+    metric, _label = FIELD_METRICS[field]
+    statistic = _statistic(field, metric)
+    by_source = by_source if by_source is not None else _daily_by_source(person, metric)
+    if len(by_source) < 2:
+        return []
+    start, end = _window(by_source, anchor)
+    cutoff = cutoff if cutoff is not None else _recency_cutoff(person)
+    result = []
+    for device in sorted(by_source, key=lambda d: (d == OTHER_SOURCE, d)):
+        days = _day_list(by_source[device], statistic, start, end, cutoff)
+        result.append({
+            'source': device,
+            'label': SOURCE_LABELS.get(device, 'Other sources'),
+            'value': _aggregate_value(field, statistic, days),
+            'days': days,
+        })
+    return result
+
+
+def source_values(person, anchor) -> dict:
+    """``{field: [{source, label, value}]}`` for each 30-day field two or more devices feed.
+
+    One read per metric, however many fields it has.
+    """
+    cutoff = _recency_cutoff(person)
+    out: dict = {}
+    cache: dict = {}
+    for field, (metric, _label) in FIELD_METRICS.items():
+        if metric not in cache:
+            cache[metric] = _daily_by_source(person, metric)
+        listed = sources(person, field, anchor, by_source=cache[metric], cutoff=cutoff)
+        if listed:
+            out[field] = [{'source': s['source'], 'label': s['label'], 'value': s['value']}
+                          for s in listed]
+    return out
+
+
 def _groups(person, metric: str) -> list[dict]:
     """The concept groups holding the metric's rows, the largest first.
 
@@ -210,32 +361,11 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     end = anchor if anchor is not None else (ordered[-1] if ordered else None)
     start = end - timedelta(days=WINDOW_DAYS - 1) if end else None
 
-    # Which days the stored aggregate counts. The derivation drops readings older
-    # than its recency cutoff, and, when the metric has accepted readings in the
-    # window, reads those alone: a provisional-only day is then not in the number.
+    # Which days the stored aggregate counts (see ``_day_list``): the derivation
+    # drops readings older than its recency cutoff, and, when the metric has
+    # accepted readings in the window, reads those alone.
     cutoff = _recency_cutoff(person)
-    in_window_days = [d for d in ordered if start and start <= d <= end]
-    accepted_in_window = any(daily[d]['accepted']['n'] for d in in_window_days)
-
-    days = []
-    for day in ordered:
-        entry = daily[day]
-        accepted = entry['accepted']['n'] > 0
-        side = entry['accepted'] if accepted else entry['provisional']
-        value = {'sum': side['total'], 'mean': side['total'] / side['n'], 'min': side['low']}[statistic]
-        days.append({
-            'date': day.isoformat(),
-            'value': round(value, 2),
-            'rows': side['n'],
-            'status': 'accepted' if accepted else 'provisional',
-            # Provisional rows beside accepted ones are not part of the value.
-            'provisional_rows_excluded': entry['provisional']['n'] if accepted else 0,
-            'in_window': bool(start and start <= day <= end),
-            # Whether the stored aggregate counts this day.
-            'counted': bool(start and start <= day <= end
-                            and (cutoff is None or day >= cutoff)
-                            and (accepted or not accepted_in_window)),
-        })
+    days = _day_list({d: daily[d] for d in ordered}, statistic, start, end, cutoff)
     return {
         'field': field,
         'label': label,
@@ -244,6 +374,8 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'aggregate': _aggregate(field, metric, label),
         'window': {'start': start.isoformat(), 'end': end.isoformat()} if end else None,
         'days': days,
+        # One series per device when two or more feed this metric, else empty.
+        'sources': sources(person, field, anchor, cutoff=cutoff),
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
         'groups': _groups(person, metric) if include_groups else None,

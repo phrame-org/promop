@@ -1308,6 +1308,17 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   importer's metrics to it. The Wearables tab marks each value Accepted or
   Provisional. The fields are not writable, so a provisional one never
   blocks "Confirm my record".
+- **Two devices, one metric.** A metric two or more devices feed (Garmin's
+  `steps` and Oura's `oura_steps` both at one concept) is split by the device
+  whose inventory code each row is filed under (`wearable_metric_series.sources`;
+  a row no device claims is "Other sources"). `wearable-metric/` returns a
+  `sources` series per device (empty with fewer than two), each with its own
+  30-day value computed as the stored field is; `GET
+  patient-records/<id>/wearable-sources/` returns `{fields: {field: [{source,
+  label, value}]}}` for every field two devices feed. The Wearables tab draws
+  every 30-day value's chart in place, the number over it, one line per device
+  where several feed it (`inlineCharts` in `MetricContext`); the chart dialog
+  does the same. The stored value is still the combined one (#2823).
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
   icon, and a link to its rows where the OMOP tab is offered.
   `GET patient-records/<id>/wearable-metric/?field=<30-day field>`
