@@ -450,6 +450,10 @@ def _entry_day(entry):
         except ValueError:
             return None
     start, offset = _number(entry.get('startTimeInSeconds')), _number(entry.get('startTimeOffsetInSeconds'))
+    if start is None:
+        # Body composition and blood pressure are one measurement at a moment.
+        start = _number(entry.get('measurementTimeInSeconds'))
+        offset = _number(entry.get('measurementTimeOffsetInSeconds'))
     if start is None or not 0 < start < 4102444800:   # before 2100
         return None
     if offset is None or abs(offset) > 16 * 3600:
@@ -489,6 +493,12 @@ def _daily(entry, keep, _average):
         keep('active_energy', entry.get('activeKilocalories'))
     keep('basal_energy', entry.get('bmrKilocalories'))
     keep('resting_hr', _positive(entry.get('restingHeartRateInBeatsPerMinute')))
+    # The day's own range and mean: LOINC 24-hour heart rate.
+    keep('hr_24h_min', _positive(entry.get('minHeartRateInBeatsPerMinute')))
+    keep('hr_24h_max', _positive(entry.get('maxHeartRateInBeatsPerMinute')))
+    keep('hr_24h_mean', _positive(entry.get('averageHeartRateInBeatsPerMinute')))
+    if _positive(entry.get('steps')) is not None:
+        keep('flights_climbed', entry.get('floorsClimbed'))
 
 
 def _sleep(entry, keep, _average):
@@ -499,6 +509,12 @@ def _sleep(entry, keep, _average):
     else:
         seconds = _number(entry.get('durationInSeconds')) or 0.0
     keep('sleep_duration', seconds / 3600.0 if seconds > 0 else None)
+    for metric, key in (('sleep_deep_duration', 'deepSleepDurationInSeconds'),
+                        ('sleep_light_duration', 'lightSleepDurationInSeconds'),
+                        ('sleep_rem_duration', 'remSleepInSeconds'),
+                        ('sleep_awake', 'awakeDurationInSeconds')):
+        stage = _positive(entry.get(key))
+        keep(metric, None if stage is None else stage / 3600.0)
 
 
 def _hrv(entry, keep, _average):
@@ -521,6 +537,18 @@ def _user_metrics(entry, keep, _average):
     keep('vo2_max', _positive(entry.get('vo2Max')))
 
 
+def _body_comp(entry, keep, _average):
+    grams = _positive(entry.get('weightInGrams'))
+    keep('body_mass', None if grams is None else grams / 1000.0)
+    keep('body_bmi', _positive(entry.get('bodyMassIndex')))
+    keep('body_fat_pct', _positive(entry.get('bodyFatInPercent')))
+
+
+def _blood_pressure(entry, keep, _average):
+    keep('bp_systolic', _positive(entry.get('systolic')))
+    keep('bp_diastolic', _positive(entry.get('diastolic')))
+
+
 # Push type -> how one of its entries is read. A type not listed here (stress,
 # epochs, activities...) is accepted and ignored: no approved Garmin mapping
 # would store it.
@@ -532,6 +560,8 @@ _READERS = {
     'allDayRespiration': _respiration,
     'respiration': _respiration,
     'userMetrics': _user_metrics,
+    'bodyComps': _body_comp,
+    'bloodPressures': _blood_pressure,
 }
 
 

@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 
 from omop_core.models import PatientRecord
 from omop_core.services import wearable_metric_series as series
-from omop_core.services.mappings import WEARABLE_CONCEPT_CODE, WEARABLE_METRIC_FIELDS
+from omop_core.services.mappings import WEARABLE_CONCEPT_CODE, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS
 from tests.factories import ConceptFactory, DomainFactory, VocabularyFactory
 from tests.test_omop_rows_by_concept import (  # noqa: F401  (world is a fixture)
     HOSPITAL_TYPE_ID, client_as, measurement, observation, world,
@@ -42,7 +42,7 @@ def test_every_30_day_field_has_a_metric():
     """A field the Wearables tab shows is a field the series can read."""
     declared = {name for entries in WEARABLE_METRIC_FIELDS.values() for name, _ in entries}
     assert set(series.FIELD_METRICS) == declared
-    assert all(metric in WEARABLE_CONCEPT_CODE for metric, _ in series.FIELD_METRICS.values())
+    assert all(metric in WEARABLE_FIELD_CODES for metric, _ in series.FIELD_METRICS.values())
 
 
 def test_steps_are_a_days_total_with_the_window_marked(world):

@@ -5393,6 +5393,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'basal_energy': 'kcal',
             'body_mass': 'kg',
             **WEARABLE_PHONE_UNITS,
+            'sleep_awake': 'h',
+            'hr_24h_mean': '/min',
+            'hr_24h_max': '/min',
+            'hr_24h_min': '/min',
+            'sedentary_time': 'h',
+            'body_bmi': 'kg/m2',
+            'body_fat_pct': '%',
+            'bp_systolic': 'mm[Hg]',
+            'bp_diastolic': 'mm[Hg]',
         }
 
         # A row is filed in its code's table (``DeviceCode.table``): the

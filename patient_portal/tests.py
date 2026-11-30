@@ -19540,6 +19540,11 @@ class GarminSyncEndpointTest(TestCase):
 
     def test_a_metric_with_no_garmin_mapping_is_kept_unresolved_and_queued(self):
         from omop_core.models import Measurement, SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966, so this is an instance where
+        # seed_wearable_device_mappings has not run since the code was added:
+        # no row for it at all.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         resp, _ = self._sync([self._sample('body_mass', 70.0), self._sample('steps', 9200.0)])
         self.assertEqual(resp.data['samples_created'], 2)
         self.assertEqual(resp.data['unmapped_samples'], 0)
@@ -37181,7 +37186,11 @@ class OpenWearablesEndpointTest(TestCase):
         row = data['types'][0]
         self.assertEqual((row['type'], row['records'], row['phones']),
                          ('HKQuantityTypeIdentifierBloodGlucose', 2, 1))
-        self.assertNotIn('99', str(data))
+        # Counts and dates only, never a reading. Checked by the keys returned:
+        # searching the text for the value (99) also matches a timestamp's
+        # microseconds, which failed about one run in ten.
+        self.assertEqual(set(data), {'types', 'connections'})
+        self.assertEqual(set(row), {'type', 'records', 'phones', 'first_seen', 'last_seen'})
         narrowed = self._as(admin).get(url, {'person_id': self.other_person.person_id}).json()
         self.assertEqual(narrowed, {'types': [], 'connections': 0})
         self.assertEqual(self._as(admin).get(url, {'person_id': 'x'}).status_code, 400)
@@ -37809,6 +37818,10 @@ class WearableCodesBesideOtherCodesTest(RunsRepointJobsMixin, TestCase):
 
     def test_a_queued_device_code_is_not_an_import_row_whose_description_is_a_row_key(self):
         from omop_core.models import SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966; without its row the sync has
+        # to queue the code itself, which is the row this test is about.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         self._sync([self._sample('body_mass', 70.0)])
         queued = SourceCodeConceptMapping.objects.get(source_vocabulary_id='Garmin', source_code='body_mass')
         self.assertNotEqual(queued.origin, 'import')
@@ -38230,6 +38243,15 @@ class OuraOAuthEndpointTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['skipped'], 'recent')
         fetch.assert_not_called()
+
+    def test_a_full_sync_rereads_ninety_days_even_right_after_another(self):
+        self._connect()
+        self._sync()
+        response, fetch = self._sync(body={'full': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn('skipped', response.data)
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 90)
 
     def test_a_sync_that_ran_out_of_time_does_not_move_the_days_it_has_read_to(self):
         from omop_core.models import OuraConnection

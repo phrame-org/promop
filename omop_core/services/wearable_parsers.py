@@ -24,6 +24,7 @@ CUMULATIVE_METRICS = frozenset({
     # What only the phone sync reads (``_APPLE_PHONE_TYPE_MAP``, #2963).
     'distance_cycling', 'mindful_minutes', 'workout_minutes', 'workout_count',
     'sleep_rem_duration', 'sleep_deep_duration', 'sleep_light_duration',
+    'sleep_awake', 'sedentary_time',
 })
 
 

@@ -447,6 +447,15 @@ _CONCEPTS = [
     _c(3032289,  'Walking speed 24 hour mean Calculated',                      'Measurement', 'LOINC', 'Clinical Observation', 'S', '41957-2',  date(2005, 7, 27)),
     _c(1761351,  'Flights climbed [#] Reporting Period',                       'Observation', 'LOINC', 'Clinical Observation', 'S', '100304-5', date(2022, 8, 8)),
     _c(1001786,  'Calories burned in unspecified time --during activity',      'Measurement', 'LOINC', 'Clinical Observation', 'S', '93819-1',  date(2019, 12, 13)),
+    _c(1001932,  'Deep sleep duration',                                        'Observation', 'LOINC', 'Clinical Observation', 'S', '93831-6',  date(2019, 12, 13)),
+    _c(1001771,  'Light sleep duration',                                       'Observation', 'LOINC', 'Clinical Observation', 'S', '93830-8',  date(2019, 12, 13)),
+    _c(1001480,  'REM sleep duration',                                         'Observation', 'LOINC', 'Clinical Observation', 'S', '93829-0',  date(2019, 12, 13)),
+    _c(1001952,  'Nighttime awakening duration',                               'Observation', 'LOINC', 'Clinical Observation', 'S', '93828-2',  date(2019, 12, 13)),
+    _c(3031069,  'Heart rate 24 hour mean',                                    'Measurement', 'LOINC', 'Clinical Observation', 'S', '41924-2'),
+    _c(3027998,  'Heart rate 24 hour maximum',                                 'Measurement', 'LOINC', 'Clinical Observation', 'S', '8873-2'),
+    _c(3021545,  'Heart rate 24 hour minimum',                                 'Measurement', 'LOINC', 'Clinical Observation', 'S', '8883-1'),
+    _c(36305596, 'Sedentary activity 24 hour',                                 'Observation', 'LOINC', 'Clinical Observation', 'S', '87705-0',  date(2018, 6, 15)),
+    _c(3032843,  'Percentage of body fat Measured',                            'Measurement', 'LOINC', 'Clinical Observation', 'S', '41982-0'),
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------

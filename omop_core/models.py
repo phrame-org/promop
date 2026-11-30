@@ -4331,6 +4331,18 @@ class PatientRecord(models.Model):
     active_energy_per_day_30d = models.DecimalField(max_digits=7, decimal_places=1, blank=True, null=True, help_text="Mean daily active energy burned over last 30 days (kcal)")
     basal_energy_per_day_30d = models.DecimalField(max_digits=7, decimal_places=1, blank=True, null=True, help_text="Mean daily basal energy burned over last 30 days (kcal)")
     body_mass_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean body mass over last 30 days (kg)")
+    deep_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly deep sleep over last 30 days (hours)")
+    light_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly light sleep over last 30 days (hours)")
+    rem_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly REM sleep over last 30 days (hours)")
+    awake_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly time awake over last 30 days (hours)")
+    heart_rate_mean_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily mean heart rate over last 30 days (bpm)")
+    heart_rate_max_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily maximum heart rate over last 30 days (bpm)")
+    heart_rate_min_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily minimum heart rate over last 30 days (bpm)")
+    sedentary_hours_per_day_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean daily sedentary time over last 30 days (hours)")
+    body_bmi_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean BMI reported by a scale over last 30 days (kg/m2)")
+    body_fat_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body fat percentage over last 30 days (%)")
+    systolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean systolic blood pressure from a cuff over last 30 days (mmHg)")
+    diastolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean diastolic blood pressure from a cuff over last 30 days (mmHg)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)

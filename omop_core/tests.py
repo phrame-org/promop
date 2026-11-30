@@ -2745,8 +2745,27 @@ class WearableConceptMappingTest(TestCase):
             'flights_climbed': ['flights'],
             'active_energy': ['calories', 'energy'],
             'basal_energy': ['basal energy'],
-            'body_mass': ['body weight', 'body mass'],
+            # 'body weight' only: 'body mass' is also in the BMI concept's
+            # name, so it would let weight be aliased onto BMI and still pass.
+            'body_mass': ['body weight'],
+            'body_bmi': ['body mass index'],
+            'body_fat_pct': ['body fat'],
+            # The awake span, not the sleep-stage durations beside it.
+            'sleep_awake': ['awakening'],
+            # Each 24-hour heart rate by the statistic that tells it from the
+            # other two, not the 'heart rate 24 hour' wording all three share.
+            'hr_24h_mean': ['24 hour mean'],
+            'hr_24h_max': ['24 hour maximum'],
+            'hr_24h_min': ['24 hour minimum'],
+            'sedentary_time': ['sedentary'],
+            'bp_systolic': ['systolic'],
+            'bp_diastolic': ['diastolic'],
         }
+        # A metric added to WEARABLE_CONCEPT_CODE needs its terms here: without
+        # them this check says nothing about whether its code is the right one.
+        self.assertEqual(
+            sorted(set(WEARABLE_CONCEPT_CODE) - set(expected_terms)), [],
+            'wearable metrics with no expected concept-name terms')
         by_key = {
             (r['vocabulary_id'], r['concept_code']): r['concept_name']
             for r in self._seed_rows()
@@ -8091,8 +8110,9 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         device = dict(origin_system__in=('phrame-wearables-apple', 'phrame-wearables-garmin'))
         before = self._snapshot(**device)
-        self.assertEqual(len(before), 28)
-        self.assertEqual({row['status'] for row in before}, {'approved'})
+        self.assertEqual(len(before), 41)
+        # Approved, but for the one Garmin row that is a judgement call.
+        self.assertEqual({row['status'] for row in before if row['source_code'] != 'sleep_awake'}, {'approved'})
         # A blank this command could fill, were the row its own.
         SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Apple',
@@ -8139,7 +8159,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
-        self.assertEqual(oura.count(), 9)
+        self.assertEqual(oura.count(), 17)
         self.assertEqual(set(oura.values_list('status', flat=True)), {'proposed'})
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')
@@ -8150,6 +8170,13 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         oura.filter(source_code='oura_steps').update(status='approved')
         self.assertEqual(set(resolve_wearable_mappings('oura')), {'steps'})
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})
+
+    def test_garmin_awake_time_is_seeded_proposed_and_the_rest_of_garmin_approved(self):
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        garmin = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Garmin', organization=None)
+        self.assertEqual(garmin.get(source_code='sleep_awake').status, 'proposed')
+        self.assertEqual(garmin.get(source_code='body_bmi').status, 'approved')
+        self.assertEqual(garmin.exclude(source_code='sleep_awake').exclude(status='approved').count(), 0)
 
     def test_an_oura_code_queued_before_the_seed_gets_its_destination_still_proposed(self):
         queued = SourceCodeConceptMapping.objects.create(

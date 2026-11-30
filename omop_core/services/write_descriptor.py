@@ -245,6 +245,18 @@ _WEARABLE_METRIC = {
     'active_energy_per_day_30d': 'active_energy',
     'basal_energy_per_day_30d': 'basal_energy',
     'body_mass_avg_30d': 'body_mass',
+    'deep_sleep_hours_avg_30d': 'sleep_deep_duration',
+    'light_sleep_hours_avg_30d': 'sleep_light_duration',
+    'rem_sleep_hours_avg_30d': 'sleep_rem_duration',
+    'awake_hours_avg_30d': 'sleep_awake',
+    'heart_rate_mean_avg_30d': 'hr_24h_mean',
+    'heart_rate_max_avg_30d': 'hr_24h_max',
+    'heart_rate_min_avg_30d': 'hr_24h_min',
+    'sedentary_hours_per_day_30d': 'sedentary_time',
+    'body_bmi_avg_30d': 'body_bmi',
+    'body_fat_pct_avg_30d': 'body_fat_pct',
+    'systolic_bp_avg_30d': 'bp_systolic',
+    'diastolic_bp_avg_30d': 'bp_diastolic',
 }
 
 
