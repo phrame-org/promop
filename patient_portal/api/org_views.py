@@ -198,7 +198,7 @@ def _vocabulary_group(vocabulary_id, source):
     if vocabulary_id in NONCONFORMING_VOCABULARIES:
         return 'nonconforming', 2, 'Non-conforming'
     if (vocabulary_id or '').startswith('phrame-') or source == 'HealthKey':
-        return 'healthkey', 1, f'HealthKey: {vocabulary_id}'
+        return 'healthkey', 1, f'PHRAME: {vocabulary_id}'
     return 'athena', 0, 'Athena / external'
 
 
