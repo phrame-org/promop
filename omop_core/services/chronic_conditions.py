@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import csv
 import re
+from functools import reduce
+from operator import or_
 from pathlib import Path
+
+from django.db.models import Q
 
 from omop_core.models import ChronicConditionOverride
 
@@ -139,10 +143,17 @@ def _indicators(codes: set[str]) -> dict[str, int]:
     from omop_core.models import ChronicConditionIndicator
 
     found = dict(ChronicConditionIndicator.objects.filter(code__in=codes).values_list('code', 'indicator'))
-    for code in codes - set(found):
-        under = set(ChronicConditionIndicator.objects.filter(code__startswith=code)
-                    .values_list('indicator', flat=True)[:200])
-        found[code] = under.pop() if len(under) == 1 else 9
+    missing = codes - set(found)
+    if missing:
+        # One query for every missing code's descendants, not one per code.
+        under: dict[str, set[int]] = {code: set() for code in missing}
+        wanted = reduce(or_, (Q(code__startswith=code) for code in missing))
+        for code, indicator in ChronicConditionIndicator.objects.filter(wanted).values_list('code', 'indicator'):
+            for prefix in missing:
+                if code.startswith(prefix):
+                    under[prefix].add(indicator)
+        for code in missing:
+            found[code] = next(iter(under[code])) if len(under[code]) == 1 else 9
     return found
 
 
@@ -151,12 +162,9 @@ def is_chronic(code: str | None, indicators: dict[str, int], overrides: dict[str
     AHRQ's indicator; only 1 is chronic."""
     normalized = normalize_icd10cm(code)
     if normalized:
-        flat = normalized.replace('.', '')
-        for n in range(len(flat), 2, -1):
-            prefix = flat[:n]
-            key = prefix[:3] + ('.' + prefix[3:] if len(prefix) > 3 else '')
-            if key in overrides:
-                return overrides[key]
+        chronic, source = verdict(normalized, None, overrides)
+        if source == 'override':
+            return chronic
     return indicators.get(code) == 1
 
 
