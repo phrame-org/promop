@@ -23,7 +23,7 @@ from django.test import TestCase, override_settings
 from omop_core.models import (
     Concept, ConceptClass, ConceptMappingLock, Domain, Vocabulary,
     Organization, Person, PatientRecord, ConditionOccurrence, DrugExposure, Measurement, Observation,
-    PersonLanguageSkill, SourceCodeConceptMapping,
+    PersonLanguageSkill, SourceCodeConceptMapping, FieldConceptMapping,
 )
 from omop_core.services.patient_record_service import refresh_patient_record
 
@@ -3510,6 +3510,64 @@ class PerformanceStatusFromEitherTableTest(_OmopBase):
         pi = refresh_patient_record(self.person)
 
         self.assertEqual(pi.ecog_performance_status, 1)
+
+    def _mapped_ecog_fact(self, concept_id, mapping_date, mapping_value):
+        """An approved `ecog_performance_status` mapping on its own local fact."""
+        mapped = _concept(concept_id, 'Local performance score', self.dom_meas,
+                          self.vocab, self.cc, code='LOCAL-ECOG')
+        Measurement.objects.create(
+            measurement_id=concept_id + 1,
+            person=self.person,
+            measurement_concept=mapped,
+            measurement_date=mapping_date,
+            measurement_type_concept=self.type_concept,
+            value_as_number=mapping_value,
+            measurement_source_value='LOCAL-ECOG',
+        )
+        FieldConceptMapping.objects.create(
+            field_name='ecog_performance_status',
+            omop_table='measurement',
+            concept=mapped,
+            vocabulary_id=mapped.vocabulary_id,
+            concept_code=mapped.concept_code,
+            status='approved',
+        )
+
+    def test_an_older_mapping_cannot_split_the_pair(self):
+        """#2996: the score and its assessment date are one fact. A newer fact
+        of the other shape wins the pair; the older mapped score must not stay
+        beside the newer fact's date."""
+        self._mapped_ecog_fact(90651, date(2026, 1, 1), 3)
+        Observation.objects.create(
+            observation_id=90653,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_newer_mapping_dates_the_pair_by_its_own_fact(self):
+        """The mapped fact is the winner, so its own day is the assessment date."""
+        self._mapped_ecog_fact(90655, date(2026, 8, 1), 2)
+        Observation.objects.create(
+            observation_id=90657,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 1, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
 
     def test_matched_by_loinc_when_the_concept_name_does_not_say_karnofsky(self):
         """Vocabulary-poor environments keep the LOINC in the source value only."""

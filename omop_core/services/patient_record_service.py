@@ -210,7 +210,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 37
+DERIVATION_VERSION = 38
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -5905,20 +5905,30 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
     return rows
 
 
+def _latest_performance_row(snapshot: OmopSnapshot, name_fragment: str, loinc_code: str):
+    """The newest performance score row, or None.
+
+    The score and its assessment date are read from this one row: they are one
+    fact (#2996), so no reader may pair one row's value with another's date.
+    """
+    rows = _performance_rows(snapshot, name_fragment, loinc_code)
+    return rows[0] if rows else None
+
+
 def _get_performance_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
 
-    ecog = _performance_rows(snapshot, 'ecog', _ECOG_LOINC)
+    ecog = _latest_performance_row(snapshot, 'ecog', _ECOG_LOINC)
     if ecog:
-        ecog_date, ecog_value = ecog[0]
+        ecog_date, ecog_value = ecog
         data['ecog_performance_status'] = int(ecog_value)
         if ecog_date:
             data['ecog_assessment_date'] = ecog_date
 
-    karnofsky = _performance_rows(snapshot, 'karnofsky', _KARNOFSKY_LOINC)
+    karnofsky = _latest_performance_row(snapshot, 'karnofsky', _KARNOFSKY_LOINC)
     if karnofsky:
-        data['karnofsky_performance_score'] = int(karnofsky[0][1])
+        data['karnofsky_performance_score'] = int(karnofsky[1])
 
     return data
 
