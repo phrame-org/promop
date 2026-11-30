@@ -1698,7 +1698,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     raise ValidationError({'detail': str(exc)})
 
             if clinical_fields:
-                from omop_core.services.patient_record_service import recompute_patient_record_fields
+                from omop_core.services.patient_record_service import (
+                    recompute_patient_record_fields, slim_components_for_edit,
+                )
 
                 projection_data = dict(serializer.validated_data)
                 if 'medication_contexts' in clinical_fields:
@@ -1719,10 +1721,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 patient_info.user_edited_fields = sorted(
                     set(patient_info.user_edited_fields or []) - projected
                 )
+                # The trigger is what this save wrote; the overlay is what is
+                # still pending after projection. A SLiM-input save reads the
+                # scan narrowly here, under the record lock and after
+                # projection, so its verdict matches the next refresh (#2885).
+                slim_components = slim_components_for_edit(
+                    person, trigger_fields=clinical_fields)
                 recompute_patient_record_fields(
                     patient_info,
                     changed_fields=clinical_fields,
                     pair_derived=derived_from_pair,
+                    slim_components=slim_components,
                 )
                 patient_info.refresh_from_db()
             elif profile_projected:

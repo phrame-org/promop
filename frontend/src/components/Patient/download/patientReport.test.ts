@@ -235,6 +235,15 @@ describe('tri-state answers (#2830)', () => {
     expect(section.fields).toEqual([{ label: 'MGUS', value: 'Unknown' }]);
   });
 
+  it('prints Unknown for an unassessed SLiM verdict', () => {
+    const report = build({ disease: 'Multiple Myeloma', meets_slim: null },
+      { diseaseType: 'myeloma' });
+    const rows = rowsOf(report);
+
+    expect(rows.find((r) => r.label === 'Meets SLiM Criteria')?.value)
+      .toBe('Unknown');
+  });
+
   it('omits a tri-state answer the record does not carry at all', () => {
     expect(rowsOf(build({})).some((r) => r.label === 'MGUS')).toBe(false);
   });

@@ -180,27 +180,3 @@ def test_a_mapped_text_marrow_result_assesses_sixty_without_any_edit():
 
     assert refreshed.clonal_plasma_cells == Decimal('65')
     assert refreshed.meets_slim is True
-
-
-def test_a_direct_save_answers_provisionally_until_the_next_refresh():
-    """A direct edit does not read OMOP history, so it cannot see that the two
-    chains come from different draws: it may answer True where the next refresh
-    answers unknown. #2885 tracks closing that gap; this pins the difference so
-    it stays deliberate."""
-    from omop_core.services.patient_record_service import (
-        recompute_patient_record_fields,
-    )
-
-    person = PersonFactory()
-    PatientRecordFactory(person=person)
-    _measure(person, '36916-5', 300.0, '2023-01-01', 'mg/L')
-    _measure(person, '33944-0', 1.0, '2024-06-01', 'mg/L')
-    refresh_patient_record(person)
-
-    # The PATCH path loads its own instance, as the API does.
-    record = PatientRecord.objects.get(person=person)
-    record.clonal_plasma_cells = Decimal('10')
-    recompute_patient_record_fields(record, changed_fields={'clonal_plasma_cells'})
-    assert record.meets_slim is True
-
-    assert refresh_patient_record(person).meets_slim is None
