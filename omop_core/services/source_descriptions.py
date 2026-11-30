@@ -187,8 +187,7 @@ def _atom_key(atom):
 
 def _whole_atom_key(atom):
     term_type, is_preferred, name = atom
-    rank = _WHOLE_TERM_TYPES.index(term_type) if term_type in _WHOLE_TERM_TYPES else len(_WHOLE_TERM_TYPES)
-    return (-rank, is_preferred, len(name), name)
+    return (-_WHOLE_TERM_TYPES.index(term_type), is_preferred, len(name), name)
 
 
 def describe_source_code(source_vocabulary_id, source_code, *, whole=False):
@@ -232,5 +231,8 @@ def describe_source_code(source_vocabulary_id, source_code, *, whole=False):
     )
     best = max(atoms, key=_atom_key, default=None)
     if whole and best and len(best[2]) > DESCRIPTION_MAX:
-        best = max((a for a in atoms if len(a[2]) <= DESCRIPTION_MAX), key=_whole_atom_key, default=best)
+        # Only these: another fitting atom may name something else, as CPT's
+        # clinician entries name one specimen each ("... from biopsy of uterus").
+        best = max((a for a in atoms if a[0] in _WHOLE_TERM_TYPES and len(a[2]) <= DESCRIPTION_MAX),
+                   key=_whole_atom_key, default=best)
     return best[2][:DESCRIPTION_MAX] if best else ''

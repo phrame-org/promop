@@ -355,3 +355,11 @@ def test_a_name_that_fits_is_kept_in_a_vocabulary_without_these_term_types():
     umls_cpt('313782', root='RXNORM', SCD='acetaminophen 325 MG Oral Tablet', SY='APAP 325 MG Oral Tablet')
 
     assert describe_source_code('RxNorm', '313782', whole=True) == 'acetaminophen 325 MG Oral Tablet'
+
+
+def test_without_a_whole_reader_name_the_official_one_is_cut_rather_than_another_named(record):
+    # A clinician entry fits but names one specimen; the cut official descriptor is the honest one.
+    umls_cpt('88309', PT=SPECIMEN_LIST,
+             ETCLIN='Surgical pathology with gross and microscopic examination of specimen from biopsy of uterus')
+
+    assert describe_source_code('CPT4', '88309', whole=True) == SPECIMEN_LIST[:255]
