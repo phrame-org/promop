@@ -2736,8 +2736,27 @@ class WearableConceptMappingTest(TestCase):
             'flights_climbed': ['flights'],
             'active_energy': ['calories', 'energy'],
             'basal_energy': ['basal energy'],
-            'body_mass': ['body weight', 'body mass'],
+            # 'body weight' only: 'body mass' is also in the BMI concept's
+            # name, so it would let weight be aliased onto BMI and still pass.
+            'body_mass': ['body weight'],
+            'body_bmi': ['body mass index'],
+            'body_fat_pct': ['body fat'],
+            # The awake span, not the sleep-stage durations beside it.
+            'sleep_awake': ['awakening'],
+            # Each 24-hour heart rate by the statistic that tells it from the
+            # other two, not the 'heart rate 24 hour' wording all three share.
+            'hr_24h_mean': ['24 hour mean'],
+            'hr_24h_max': ['24 hour maximum'],
+            'hr_24h_min': ['24 hour minimum'],
+            'sedentary_time': ['sedentary'],
+            'bp_systolic': ['systolic'],
+            'bp_diastolic': ['diastolic'],
         }
+        # A metric added to WEARABLE_CONCEPT_CODE needs its terms here: without
+        # them this check says nothing about whether its code is the right one.
+        self.assertEqual(
+            sorted(set(WEARABLE_CONCEPT_CODE) - set(expected_terms)), [],
+            'wearable metrics with no expected concept-name terms')
         by_key = {
             (r['vocabulary_id'], r['concept_code']): r['concept_name']
             for r in self._seed_rows()

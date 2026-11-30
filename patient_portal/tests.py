@@ -19539,6 +19539,11 @@ class GarminSyncEndpointTest(TestCase):
 
     def test_a_metric_with_no_garmin_mapping_is_kept_unresolved_and_queued(self):
         from omop_core.models import Measurement, SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966, so this is an instance where
+        # seed_wearable_device_mappings has not run since the code was added:
+        # no row for it at all.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         resp, _ = self._sync([self._sample('body_mass', 70.0), self._sample('steps', 9200.0)])
         self.assertEqual(resp.data['samples_created'], 2)
         self.assertEqual(resp.data['unmapped_samples'], 0)
