@@ -250,7 +250,7 @@ def _drop_proposed_list_items(patient_info, patch_data):
 
 
 def apply_patient_record_patch(person, patient_info, data, *, actor, allow_reject=False, as_of=None,
-                               revision_source=''):
+                               revision_source='', enforce_read_only=False):
     """Apply a partial update to a person's PatientRecord, as ``actor`` writes it.
 
     The save path of ``PATCH /api/v1/patient-records/<id>/`` and ``/me/``,
@@ -303,6 +303,16 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     # Silent drop (not 400) because auto-save sends the full GET representation.
     if not getattr(actor, 'is_staff', False):
         for f in PatientRecordViewSet._STAFF_ONLY_FIELDS:
+            patch_data.pop(f, None)
+    # A field a curator set read-only (FieldConceptMapping.read_only) takes no edit.
+    # Dropped, not refused, like the staff-only fields: auto-save echoes every field.
+    # Only the interactive editor: a questionnaire answer or a staff confirmation of a
+    # proposal is not typing into the field, and must not be dropped unseen.
+    if enforce_read_only:
+        from omop_core.models import FieldConceptMapping
+        for f in FieldConceptMapping.objects.filter(read_only=True, status='approved',
+                                                    field_name__in=list(patch_data)
+                                                    ).values_list('field_name', flat=True):
             patch_data.pop(f, None)
     # language_skills are PersonLanguageSkill rows, not PatientRecord columns.
     # Pop them before the serializer sees an unknown key.
@@ -1749,6 +1759,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         allow_reject = is_interactive_session(request) and not is_machine_request(request)
         patient_info, previous_values = apply_patient_record_patch(
             person, patient_info, request.data, actor=request.user, allow_reject=allow_reject,
+            enforce_read_only=True,
         )
         return Response({**PatientRecordSerializer(patient_info).data, 'previous_values': previous_values})
 
@@ -11612,7 +11623,13 @@ def concept_search(request):
     if response.status_code == status.HTTP_304_NOT_MODIFIED:
         # A revalidation hit carries no body to annotate (#1457).
         return response
+    from omop_core.models import SourceCodeConceptMapping
+    page_ids = [item['concept_id'] for item in response.data.get('results', [])]
+    targets = set(SourceCodeConceptMapping.objects.filter(
+        status='approved', target_concept_id__in=page_ids,
+    ).values_list('target_concept_id', flat=True).distinct()) if page_ids else set()
     for item in response.data.get('results', []):
+        item['is_code_mapping_target'] = item['concept_id'] in targets
         # The display-name conventions and curated unit map are LOINC-specific;
         # do not infer an input type for another vocabulary from them.
         if item.get('domain_id') != 'Measurement' or item.get('vocabulary_id') != 'LOINC':

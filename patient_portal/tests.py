@@ -7299,6 +7299,7 @@ class ConceptSearchTest(_ConceptFixtureBase):
             'concept_class_id': 'Clinical Finding',
             'standard_concept': 'S',
             'invalid_reason': None,
+            'is_code_mapping_target': False,
         })
 
     def test_search_result_carries_vocabulary_version(self):
@@ -7431,8 +7432,8 @@ class ConceptSearchTest(_ConceptFixtureBase):
                 870005,  # exact code
                 870004,  # exact name
                 870003,  # prefix, standard
+                870001,  # contains, standard: every standard concept before a non-standard one
                 870002,  # prefix, non-standard
-                870001,  # contains
             ],
         )
 
