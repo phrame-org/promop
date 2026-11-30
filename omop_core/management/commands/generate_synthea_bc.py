@@ -972,7 +972,7 @@ def _enrich_patient_bundle(bundle: dict, index: int) -> None:
         '17861-6': round(rng.uniform(8.2, 10.4), 1),
         '2951-2': round(rng.uniform(135, 145), 0),
         '2823-3': round(rng.uniform(3.5, 5.2), 1),
-        '2601-3': round(rng.uniform(1.6, 2.5), 1),
+        '19123-9': round(rng.uniform(1.6, 2.5), 1),
         '2777-1': round(rng.uniform(2.5, 4.5), 1),
         '1751-7': round(rng.uniform(2.8, 4.8), 1),
         '1975-2': round(rng.uniform(0.1, 1.5), 1),

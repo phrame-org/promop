@@ -686,7 +686,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'languages_skills':              ('61909002',  'SNOMED'),  # Language
 
     # Behavioral
-    'consent_capability':            ('405193005', 'SNOMED'),  # Ability to consent
+    'consent_capability':            ('hko:consent-capability', HK_OBSERVATION_VOCABULARY),
     'contraceptive_use':             ('13197004',  'SNOMED'),  # Contraception
     'geographic_exposure_risk_details': ('420008001', 'SNOMED'),  # Travel
     'substance_use_details':         ('66214007',  'SNOMED'),  # Substance abuse

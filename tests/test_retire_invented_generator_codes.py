@@ -35,6 +35,11 @@ GENERATOR_FILES = [
     REPO / 'omop_core/management/commands/generate_fhir_bundle.py',
     REPO / 'omop_core/management/commands/generate_synthea_bc.py',
     REPO / 'omop_core/management/commands/enrich_breast_cancer_omop_data.py',
+    REPO / 'omop_core/management/commands/enrich_demo_omop_data.py',
+    REPO / 'omop_core/services/cancer_details.py',
+    REPO / 'omop_core/services/field_write_service.py',
+    REPO / 'omop_core/services/sample_disease_profiles.py',
+    REPO / 'omop_core/services/source_vocabularies.py',
     REPO / 'omop_core/management/commands/bulk_import_fhir_bundle.py',
     REPO / 'omop_core/concept_fixtures.py',
     REPO / 'omop_core/services/patient_record_service.py',
@@ -46,7 +51,12 @@ GENERATOR_FILES = [
 ]
 
 # Every spelling the audit retired, in the files that used to emit or read it.
-RETIRED = set(mig.RECODE) | {'48346-3', '33944-8', '33945-5', '9001003'}
+# Includes the SNOMED codes whose field mappings 0329 moved to HealthKey concepts.
+RETIRED = (set(mig.RECODE) | {'48346-3', '33944-8', '33945-5', '9001003'}
+           | {old for (_v, old, _nv, _nc, _note) in mig.FCM_REPOINT.values()})
+# 711259004 is still the suggested and approved code of two other fields
+# (RECIST, IWCLL) whose curation pass is a follow-up; only measurable_disease_imwg moved.
+RETIRED.discard('711259004')
 
 
 def _run():
@@ -79,7 +89,11 @@ def test_no_retired_code_is_emitted_or_read(path):
             tok.string if tok.type != tokenize.COMMENT else ''
             for tok in tokenize.generate_tokens(io.StringIO(text).readline)
         )
-    found = _quoted_codes(text) & RETIRED
+    # Exact quoted tokens: a code with a suffix ('21908-9-riss') or no digit
+    # tail ('fl-transformed-dlbcl') is as retired as a plain LOINC spelling.
+    found = {code for code in RETIRED
+             if re.search(r"""['"]""" + re.escape(code) + r"""['"]""", text)}
+    found |= _quoted_codes(text) & RETIRED
     # The migration module itself is the one place the old spellings belong.
     assert not found, f'{path.name} still carries retired code(s) {sorted(found)}'
 

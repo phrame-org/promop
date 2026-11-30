@@ -259,7 +259,7 @@ def _recode_table(apps, db, model, prefix, invented_ids, new_by_code, old_ids_by
         | Q(**{f'{source_concept}__in': invented_ids})
     ).values_list('pk', source, concept, source_concept, 'value_as_number', 'value_as_string')
     code_of_invented = {cid: code for code, ids in old_ids_by_code.items()
-                        for cid in ids if RECODE[code][2] is None}
+                        for cid in ids if cid and RECODE[code][2] is None}
     selected = {code: [] for code in RECODE}
     for pk, sv, cid, scid, number, string in candidates.iterator(chunk_size=2000):
         code = sv if sv in RECODE else code_of_invented.get(cid) or code_of_invented.get(scid)
@@ -363,11 +363,14 @@ def _repoint_field_mappings(apps, db):
             # one; a curator who reviewed it is not overruled here.
             continue
         new = Concept.objects.using(db).filter(vocabulary_id=new_vocab, concept_code=new_code).first()
-        if old_code not in RECODE and row.concept_id:
+        if old_code not in RECODE and row.concept_id and row.status == 'approved':
             # Rows the editor projected under this mapping (its concept, keyed by
             # the old code or the mapping's blank source value) follow it, so a
             # value entered in the UI still derives. Scoped to the mapping's own
-            # concept: another field on the same code keeps its rows.
+            # concept: another field on the same code keeps its rows. Only an
+            # approved mapping projects, so a proposed one has no editor rows
+            # and every row under its code is the ETL's, which stays as sent
+            # (42759-1 is a genuine cell count, 405193005 a genuine SNOMED code).
             _recode_projected_rows(apps, db, row, old_code, new)
         if new is None:
             # Athena not loaded yet: the code routes, the FK resolves later.

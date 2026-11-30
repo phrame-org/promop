@@ -686,7 +686,7 @@ def _make_fl_bundle():
                 'id': 'cond-fl-001',
                 'subject': {'reference': f'Patient/{patient_id}'},
                 'code': {'text': 'Follicular Lymphoma', 'coding': [
-                    {'system': 'http://snomed.info/sct', 'code': '413448000',
+                    {'system': 'http://snomed.info/sct', 'code': '308121000',
                      'display': 'Follicular non-Hodgkin lymphoma'},
                 ]},
                 'onsetDateTime': '2020-06-01',

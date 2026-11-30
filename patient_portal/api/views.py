@@ -2268,7 +2268,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 or Concept.objects.filter(concept_name__icontains='breast cancer').first()
             )
             _concept_fl = (
-                Concept.objects.filter(concept_code='413448000', vocabulary_id='SNOMED').first()
+                Concept.objects.filter(concept_code='308121000', vocabulary_id='SNOMED').first()
                 or Concept.objects.filter(concept_name__icontains='follicular lymphoma').first()
                 or Concept.objects.filter(concept_name__icontains='follicular non-hodgkin').first()
             )
@@ -2767,8 +2767,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             or bool(histologic_type and 'breast' in histologic_type.lower())
                         )
                         is_fl = (
-                            # NOTE: do NOT match on snomed_code — 413448000 appears on
-                            # breast-cancer conditions in the wild (see is_breast_cancer).
+                            # NOTE: do NOT match on snomed_code — 413448000 (an
+                            # adenocarcinoma morphology, not the FL disorder
+                            # 308121000) appears on breast-cancer conditions in
+                            # the wild (see is_breast_cancer).
                             any('follicular' in c.get('display', '').lower()
                                 and 'lymphoma' in c.get('display', '').lower() for c in coding_list)
                             or bool(histologic_type and 'follicular' in histologic_type.lower())

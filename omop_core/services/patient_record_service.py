@@ -3044,6 +3044,13 @@ _GENETIC_MUTATION_LOINCS = {
     '60033-8': 'PIK3CA',  # PIK3CA gene mutations found [Identifier] in Blood or Tissue
     '60034-6': 'PIK3CA',  # PIK3CA gene targeted mutation analysis (demo generators)
 }
+# The one code the mutation editor writes per gene. Readers accept every code
+# above; the editor must not drift to whichever was added last, so this is
+# explicit rather than inverted from the table.
+_GENETIC_MUTATION_WRITE_LOINCS = {
+    'BRCA1': '21636-6', 'BRCA2': '21640-8', 'TP53': '96970-9',
+    'KRAS': '48013-7', 'EGFR': '62862-8', 'PIK3CA': '60033-8',
+}
 
 # Pathology report fields which have an unambiguous LOINC representation in
 # the FHIR payloads we accept.  The keys are source codes, not local concept
