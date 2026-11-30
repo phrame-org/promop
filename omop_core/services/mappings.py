@@ -385,7 +385,7 @@ WEARABLE_PHONE_METRICS = {
     'heart_rate': dict(
         name='Heart rate (day mean)', unit='/min', seed_unit='bpm', vocab='LOINC', code='8867-4',
         bounds=(20.0, 250.0), category='Heart & Cardiovascular',
-        measure_class='Aggregate over interval'),
+        measure_class='Direct measurement'),
     'heart_rate_min': dict(
         name='Heart rate, lowest of the day', unit='/min', seed_unit='bpm',
         vocab='HK-Wearable', code='HK-WEAR-HR-MIN', bounds=(20.0, 250.0),
@@ -397,7 +397,7 @@ WEARABLE_PHONE_METRICS = {
     'heart_rate_recovery_one_minute': dict(
         name='Heart rate recovery, 1 minute after exercise', unit='/min', seed_unit='bpm',
         vocab='HK-Wearable', code='HK-WEAR-HR-RECOVERY-1MIN', bounds=(0.0, 120.0),
-        category='Heart & Cardiovascular', measure_class='Algorithmic estimate'),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
     'walking_asymmetry_percentage': dict(
         name='Walking asymmetry percentage', unit='%', seed_unit='%',
         vocab='HK-Wearable', code='HK-WEAR-WALK-ASYMMETRY', bounds=(0.0, 100.0),
@@ -415,15 +415,15 @@ WEARABLE_PHONE_METRICS = {
         category='Body Composition', measure_class='Direct measurement'),
     'running_power': dict(
         name='Running power', unit='W', seed_unit='W', vocab='HK-Wearable',
-        code='HK-WEAR-RUNNING-POWER', bounds=(0.0, 2000.0), category='Fitness',
-        measure_class='Algorithmic estimate'),
+        code='HK-WEAR-RUNNING-POWER', bounds=(0.0, 2000.0), category='Activity',
+        measure_class='Direct measurement'),
     'running_vertical_oscillation': dict(
         name='Running vertical oscillation', unit='cm', seed_unit='cm', vocab='HK-Wearable',
-        code='HK-WEAR-RUN-VERT-OSC', bounds=(0.0, 30.0), category='Mobility & Gait',
+        code='HK-WEAR-RUN-VERT-OSC', bounds=(0.0, 30.0), category='Activity',
         measure_class='Algorithmic estimate'),
     'running_ground_contact_time': dict(
         name='Running ground contact time', unit='ms', seed_unit='ms', vocab='HK-Wearable',
-        code='HK-WEAR-RUN-GCT', bounds=(0.0, 2000.0), category='Mobility & Gait',
+        code='HK-WEAR-RUN-GCT', bounds=(0.0, 2000.0), category='Activity',
         measure_class='Algorithmic estimate'),
     'cycling_power': dict(
         name='Cycling power', unit='W', seed_unit='W', vocab='HK-Wearable',
