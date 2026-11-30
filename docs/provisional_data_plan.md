@@ -4,7 +4,7 @@ Future work: OMOP rows and `PatientRecord` values written from **proposed**
 source-code mappings, marked with the confidence the mapping was proposed at,
 so a patient's page can show what the data probably says before a curator has
 confirmed it. Tracking issue:
-[#2434](https://github.com/healthkey-ai/promop/issues/2434). Prepared
+[#2434](https://github.com/phrame-org/promop/issues/2434). Prepared
 2026-11-10 against `dev` `71a44790`, revised 2026-11-12 to keep `patient_record` unchanged
 and put provisional data in a parallel pair of tables. This document
 specifies the work; nothing here is implemented yet. The write architecture it
@@ -861,7 +861,7 @@ Decision (2026-11-17): with the switch on, computed fields use provisional
 inputs, so a patient with a proposed weight and height sees a BMI. The
 computation runs over the overlaid values without saving, and the result is a
 provisional field at the lowest confidence of its inputs
-([#2661](https://github.com/healthkey-ai/promop/issues/2661)).
+([#2661](https://github.com/phrame-org/promop/issues/2661)).
 
 ### User edits
 
@@ -997,7 +997,7 @@ to the real endpoint as an approved value, and the indicator goes. The page
 keeps the real record as its PATCH baseline. The purpose is to give patients a
 view of their data while the concepts are mapped to codes. Analysts read no
 patient, so they see no proposals. With the switch off nothing is computed,
-stored or shown to anyone ([#2659](https://github.com/healthkey-ai/promop/issues/2659)).
+stored or shown to anyone ([#2659](https://github.com/phrame-org/promop/issues/2659)).
 
 **Confirming a record that shows proposals (#2761).** A patient's "Confirm my record"
 (`POST /api/patient-info/me/confirm/`) says what the page shows is accurate, so
@@ -1291,7 +1291,7 @@ attestation.
 
 **PHR APIs and lists.** The same audiences see the same proposals on the PHR
 labs and other APIs and on the patient list, with `confidence` on each, never a
-different answer on another screen ([#2660](https://github.com/healthkey-ai/promop/issues/2660)).
+different answer on another screen ([#2660](https://github.com/phrame-org/promop/issues/2660)).
 
 **Patient OMOP tab and Source Codes tab.** A provisional row shows the badge
 in its row. The "Generate OMOP" banner says how many provisional rows the run
@@ -1406,17 +1406,17 @@ without a click:
 
 | Gap | Issue | State |
 |---|---|---|
-| Frontend: indicator on every provisional field, real record as PATCH baseline, no toggle (replaces the toggle in #2532) | [#2659](https://github.com/healthkey-ai/promop/issues/2659) | done (#2665, and the controls outside `Field`: GELF and the FLIPI score show the indicator through `MarkedControl`; the treating institution and planned therapies cannot hold a proposal) |
-| The PHR APIs and the patient list show the same proposals, with confidence | [#2660](https://github.com/healthkey-ai/promop/issues/2660) | done (#2667); Genetics and Imaging wait on #2534; list filters and sort stay approved-only |
-| Computed fields use provisional inputs at the lowest input confidence | [#2661](https://github.com/healthkey-ai/promop/issues/2661) | done (#2666, #2672); JSON-input fields, FLC pair, age left |
-| Proposals are stored with a confidence on the mapping, kept on approval, recomputed by Calc | [#2668](https://github.com/healthkey-ai/promop/issues/2668) | done (#2670) |
-| Server-side provisional rows from proposed mappings (the ETL does not propose) | [#2662](https://github.com/healthkey-ai/promop/issues/2662) | done (#2679): unscoped proposals only; run `sweep_provisional_rows` after enabling; confirm HealthTree's ETL does not pass `organization_id` on Epic/Cerner lookups |
-| A user cannot clear a displayed proposal (PATCH null on an already-empty field is a no-op) | [#2671](https://github.com/healthkey-ai/promop/issues/2671) | done: a blank value for a marked scalar field rejects the proposal (`ProposalRejection`, migration `0364`); holds until a different code or concept proposes the field; list fields are not covered; see "Rejecting a proposal" |
-| The patient's "Confirm my record" attestation is still offered while proposals are shown | [#2761](https://github.com/healthkey-ai/promop/issues/2761) | done: refused (409) and not offered while a marked field a patient tab shows and the patient can edit is on display, the disease tab's section for the record's disease and the GELF checklist included; a patient lifts a block by entering a value or by rejecting the proposal (#2671); see "Confirming a record that shows proposals" |
-| Staff, org admins and doctors can only approve a shown proposal by retyping it | [#2870](https://github.com/healthkey-ai/promop/issues/2870) | done: `POST /api/v1/patient-records/<id>/confirm-provisional/` saves the server's current proposal through the PATCH path in one transaction, with a per-field "Confirm" control and "Confirm all N" in the editor; scalar fields a tab shows and OMOP can acknowledge, **list fields and unprojected fields (the disease) are gaps**; see "Staff confirm provisional values" |
-| Measure, then enable on Render staging, then HealthTree GCP with `--update-env-vars`, `sweep_provisional_rows`, backfill, check patient 52971; rollback | [#2663](https://github.com/healthkey-ai/promop/issues/2663) | open: needs a go-ahead and HealthTree access |
-| Created fields (`custom_fields`) in the confidence table | [#2857](https://github.com/healthkey-ai/promop/issues/2857) | done: `patient_record_confidence.custom_fields` is `{name: percent}`; marked `custom_fields.<name>`, rejectable like a column; computed created fields are left; see "Created fields as built" |
-| Composite readers (therapy lines, staging, genomics) and conditions/drugs/procedures feeding `patient_record` fields | [#2534](https://github.com/healthkey-ai/promop/issues/2534) | partly done: disease fields, `concomitant_medications` and the JSON lists (`disease_slugs`, `active_malignancies`, `prior_procedures`, `genetic_mutations`, `genomics_*`); therapy lines, staging, cytogenetics and SCT open |
+| Frontend: indicator on every provisional field, real record as PATCH baseline, no toggle (replaces the toggle in #2532) | [#2659](https://github.com/phrame-org/promop/issues/2659) | done (#2665, and the controls outside `Field`: GELF and the FLIPI score show the indicator through `MarkedControl`; the treating institution and planned therapies cannot hold a proposal) |
+| The PHR APIs and the patient list show the same proposals, with confidence | [#2660](https://github.com/phrame-org/promop/issues/2660) | done (#2667); Genetics and Imaging wait on #2534; list filters and sort stay approved-only |
+| Computed fields use provisional inputs at the lowest input confidence | [#2661](https://github.com/phrame-org/promop/issues/2661) | done (#2666, #2672); JSON-input fields, FLC pair, age left |
+| Proposals are stored with a confidence on the mapping, kept on approval, recomputed by Calc | [#2668](https://github.com/phrame-org/promop/issues/2668) | done (#2670) |
+| Server-side provisional rows from proposed mappings (the ETL does not propose) | [#2662](https://github.com/phrame-org/promop/issues/2662) | done (#2679): unscoped proposals only; run `sweep_provisional_rows` after enabling; confirm HealthTree's ETL does not pass `organization_id` on Epic/Cerner lookups |
+| A user cannot clear a displayed proposal (PATCH null on an already-empty field is a no-op) | [#2671](https://github.com/phrame-org/promop/issues/2671) | done: a blank value for a marked scalar field rejects the proposal (`ProposalRejection`, migration `0364`); holds until a different code or concept proposes the field; list fields are not covered; see "Rejecting a proposal" |
+| The patient's "Confirm my record" attestation is still offered while proposals are shown | [#2761](https://github.com/phrame-org/promop/issues/2761) | done: refused (409) and not offered while a marked field a patient tab shows and the patient can edit is on display, the disease tab's section for the record's disease and the GELF checklist included; a patient lifts a block by entering a value or by rejecting the proposal (#2671); see "Confirming a record that shows proposals" |
+| Staff, org admins and doctors can only approve a shown proposal by retyping it | [#2870](https://github.com/phrame-org/promop/issues/2870) | done: `POST /api/v1/patient-records/<id>/confirm-provisional/` saves the server's current proposal through the PATCH path in one transaction, with a per-field "Confirm" control and "Confirm all N" in the editor; scalar fields a tab shows and OMOP can acknowledge, **list fields and unprojected fields (the disease) are gaps**; see "Staff confirm provisional values" |
+| Measure, then enable on Render staging, then HealthTree GCP with `--update-env-vars`, `sweep_provisional_rows`, backfill, check patient 52971; rollback | [#2663](https://github.com/phrame-org/promop/issues/2663) | open: needs a go-ahead and HealthTree access |
+| Created fields (`custom_fields`) in the confidence table | [#2857](https://github.com/phrame-org/promop/issues/2857) | done: `patient_record_confidence.custom_fields` is `{name: percent}`; marked `custom_fields.<name>`, rejectable like a column; computed created fields are left; see "Created fields as built" |
+| Composite readers (therapy lines, staging, genomics) and conditions/drugs/procedures feeding `patient_record` fields | [#2534](https://github.com/phrame-org/promop/issues/2534) | partly done: disease fields, `concomitant_medications` and the JSON lists (`disease_slugs`, `active_malignancies`, `prior_procedures`, `genetic_mutations`, `genomics_*`); therapy lines, staging, cytogenetics and SCT open |
 
 The rule for all of them: with the switch off, no provisional data is computed,
 stored or shown to anyone.

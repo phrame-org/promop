@@ -1,6 +1,6 @@
 # PRomop
 
-[![CI](https://github.com/healthkey-ai/promop/actions/workflows/ci.yml/badge.svg)](https://github.com/healthkey-ai/promop/actions/workflows/ci.yml)
+[![CI](https://github.com/phrame-org/promop/actions/workflows/ci.yml/badge.svg)](https://github.com/phrame-org/promop/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 **PRomop** is an open-source longitudinal patient health record built on the [OMOP CDM v5.4](https://ohdsi.github.io/CommonDataModel/) with FHIR R4 ingestion. Its central feature is `PatientRecord` — a wide denormalized projection (300+ columns) derived automatically from OMOP tables that gives analytics, trial matching, and clinical decision support a single shared substrate, eliminating the repeated re-derivation of patient state across applications.
@@ -52,7 +52,7 @@ Not on a Mac? See the [Linux setup guide](docs/linux-setup.md). Prefer Docker? S
 ### 1. Clone and create virtual environment
 
 ```bash
-git clone https://github.com/healthkey-ai/promop.git
+git clone https://github.com/phrame-org/promop.git
 cd promop
 python -m venv .venv
 source .venv/bin/activate
@@ -94,7 +94,7 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" DEBUG=True \
   .venv/bin/python manage.py load_athena_vocabularies --gdrive
 ```
 
-`--lfs` defaults to the public `healthkey-ai/omop-vocabularies` Git LFS
+`--lfs` defaults to the public `phrame-org/omop-vocabularies` Git LFS
 repository and `--gdrive` to the shared PRomop vocabulary folder; given
 together, LFS is tried first and Drive is the fallback. See
 [docs/vocabularies.md](docs/vocabularies.md) for the required Athena selection
@@ -235,7 +235,7 @@ To deploy your own instance on Google Cloud, see the [Terraform example](docs/te
 - **Contribute** — see **[CONTRIBUTING.md](CONTRIBUTING.md)** for branch, test, and pull request
   conventions. The `dev` branch is the integration target; `main` is the production branch.
 - **Report a bug or request a feature** — open an issue at
-  [github.com/healthkey-ai/promop/issues](https://github.com/healthkey-ai/promop/issues).
+  [github.com/phrame-org/promop/issues](https://github.com/phrame-org/promop/issues).
   Security vulnerabilities go to **support@healthkey.ai** instead of a public issue.
 - **Get help** — email **support@healthkey.ai**.
 

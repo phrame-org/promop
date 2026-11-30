@@ -16729,7 +16729,7 @@ class UserlessOAuthTokenDetailTest(TestCase):
     """An OAuth2 client_credentials token has no resource owner
     (AccessToken.user is None), so request.user is None on the patient-record
     detail/write handlers. They must fail *closed* (per-patient denial -> 404),
-    never 500. Regression for healthkey-ai/promop#330.
+    never 500. Regression for phrame-org/promop#330.
     """
 
     @classmethod

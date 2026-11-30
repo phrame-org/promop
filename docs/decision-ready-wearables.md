@@ -301,7 +301,7 @@ values into `hrv_sdnn`, and naming the local variable `sdnn` for good measure. I
 was found by re-reading the mapping against the vocabulary rather than by anything going visibly
 wrong, which is the point: nothing about a mis-concepted row looks wrong.
 
-The fix ([#438](https://github.com/healthkey-ai/promop/issues/438)) was a second canonical metric.
+The fix ([#438](https://github.com/phrame-org/promop/issues/438)) was a second canonical metric.
 LOINC turned out to have no RMSSD concept at all — verified across 1,979,416 loaded concepts, with
 the full `R-R interval` family carrying mean, min, max, standard deviation and coefficient of
 variation, but not RMSSD — so `hrv_rmssd` is a quarantined `HK-Wearable` mint, and
@@ -316,7 +316,7 @@ field named `sdnn` to SDNN.
 > normal repair is to delete and let the patient re-upload, but Apple rows under that same code
 > are correct SDNN, and a wearable OMOP row records nothing about which device produced it — so
 > the two cannot be told apart. That gap is now its own issue
-> ([#442](https://github.com/healthkey-ai/promop/issues/442)). A defect you can detect but cannot
+> ([#442](https://github.com/phrame-org/promop/issues/442)). A defect you can detect but cannot
 > scope is a different and worse problem than one you can.
 
 ### What a new adapter actually changes

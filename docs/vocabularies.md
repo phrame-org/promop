@@ -34,7 +34,7 @@ archives are published in two places, and every command that loads them tries
 them in this order (#2288):
 
 1. **Git LFS** -- the public
-   [healthkey-ai/omop-vocabularies](https://github.com/healthkey-ai/omop-vocabularies)
+   [phrame-org/omop-vocabularies](https://github.com/phrame-org/omop-vocabularies)
    repository holds the Athena bundle and the LOINC release as LFS objects, with
    a `manifest.json` naming each file, its SHA-256 and size. Resolving a release
    is one small HTTPS request; the archives are fetched from GitHub's LFS media
@@ -408,11 +408,11 @@ The high unmapped counts in `drug_exposure` and `observation` are source data th
 
 | Issue | Summary |
 |---|---|
-| [#415](https://github.com/healthkey-ai/promop/issues/415) | Duplicate `(vocabulary_id, concept_code)` pairs; the `UNIQUE` constraint that would prevent them |
-| [#450](https://github.com/healthkey-ai/promop/issues/450) | Regimen concepts minted with a fabricated `concept_code` |
-| [#451](https://github.com/healthkey-ai/promop/issues/451) | Smoking status stored as a non-standard concept rather than a question/answer pair |
-| [#452](https://github.com/healthkey-ai/promop/issues/452) | 25 concepts using their own code as their `concept_id` |
-| [#453](https://github.com/healthkey-ai/promop/issues/453) | Six code paths minting concepts that claim `standard_concept='S'` without `source='HealthKey'` |
+| [#415](https://github.com/phrame-org/promop/issues/415) | Duplicate `(vocabulary_id, concept_code)` pairs; the `UNIQUE` constraint that would prevent them |
+| [#450](https://github.com/phrame-org/promop/issues/450) | Regimen concepts minted with a fabricated `concept_code` |
+| [#451](https://github.com/phrame-org/promop/issues/451) | Smoking status stored as a non-standard concept rather than a question/answer pair |
+| [#452](https://github.com/phrame-org/promop/issues/452) | 25 concepts using their own code as their `concept_id` |
+| [#453](https://github.com/phrame-org/promop/issues/453) | Six code paths minting concepts that claim `standard_concept='S'` without `source='HealthKey'` |
 
 ---
 

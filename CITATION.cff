@@ -8,7 +8,7 @@ authors:
     orcid: "https://orcid.org/0009-0009-4985-7615"
     email: adam@healthkey.ai
     affiliation: HealthKey AI
-repository-code: "https://github.com/healthkey-ai/promop"
+repository-code: "https://github.com/phrame-org/promop"
 license: Apache-2.0
 version: "1.1.0"
 date-released: "2026-08-20"

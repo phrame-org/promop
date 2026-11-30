@@ -40,7 +40,7 @@ sudo -u postgres psql \
 ## 3. Clone and install Python dependencies
 
 ```bash
-git clone https://github.com/healthkey-ai/promop.git
+git clone https://github.com/phrame-org/promop.git
 cd promop
 python3.11 -m venv .venv
 source .venv/bin/activate

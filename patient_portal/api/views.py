@@ -6272,8 +6272,8 @@ def login_view(request):
                     and GroupAccess.objects.filter(
                         identity=user, pending_email_verification=True,
                     ).exists()):
-                from patient_portal.api.email_verification import send_verification_email
-                send_verification_email(user)
+                from patient_portal.api.email_verification import _truthy, send_verification_email
+                send_verification_email(user, own_app=_truthy(request.data.get('own_app')))
                 return Response({
                     'error': 'Please verify your email address before signing in. '
                              'We have sent a new verification link to your email.',
@@ -13266,7 +13266,7 @@ class TrialSearchPreferencesViewSet(_OmopFilterMixin, viewsets.ModelViewSet):
         **This replaces `preferences`; it does not merge into it.** The
         method is PATCH and the action is called `upsert`, so the opposite
         is the natural reading and a client has already lost saved filters
-        to it (healthkey-ai/exact#444). In full:
+        to it (phrame-org/exact#444). In full:
 
         * A body carrying `preferences` **replaces the whole object**. Any
           key not in that body is gone from the stored set.

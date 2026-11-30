@@ -574,7 +574,7 @@ def confirmation_email(share, votes, token):
         f'  {confirmation_url(token)}\n\n'
         f'The link works once and expires in {hours} hours. If you did not submit '
         'these votes, ignore this email and nothing will be recorded.\n\n'
-        '— The HealthKey team'
+        '— The PROMOP team'
     )
     return 'Confirm your votes on the wearable mapping proposals', body
 
