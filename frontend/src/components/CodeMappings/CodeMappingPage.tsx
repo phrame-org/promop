@@ -41,7 +41,7 @@ import {
  * The direction never reverses. A source code is something that arrived - a
  * LOINC or ICD code from a FHIR bundle, a lab's in-house test name off a PDF, a
  * phrase from a note. The destination is the OMOP concept it means, either an
- * existing Athena concept or one minted locally under an HK-* vocabulary.
+ * existing Athena concept or one minted locally under an phrame-* vocabulary.
  *
  * Tabs are **source vocabularies** (ICD-10-CM, CPT4, RxNorm, etc.) — what
  * arrived, not where it landed. Each tab has three sections:
@@ -1099,7 +1099,7 @@ export default function CodeMappingPage() {
   /**
    * Fill this tab's queue from source codes nobody has mapped.
    *
-   * Only on the HK-* tabs: those hold locally minted destinations, and the
+   * Only on the phrame-* tabs: those hold locally minted destinations, and the
    * unmapped codes are what they are minted for. A standard vocabulary is
    * somewhere a curator re-points *into* — enumerating SNOMED's 1.09M concepts
    * would not be a queue.
@@ -1236,7 +1236,7 @@ export default function CodeMappingPage() {
   const announceSuggestRun = (run: SuggestRunProgress) => {
     // Say which tabs the new rows are in. A ranked suggestion's destination
     // is a standard concept, so its mapping belongs to the LOINC or SNOMED
-    // tab rather than the HK-* one the button is on — correct, and baffling
+    // tab rather than the phrame-* one the button is on — correct, and baffling
     // if the curator is left to discover it.
     const where = Object.entries(run.landed_in || {})
       .sort((a, b) => b[1] - a[1])

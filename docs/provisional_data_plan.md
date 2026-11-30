@@ -76,7 +76,7 @@ Three invariants hold everywhere:
   or clinician typing a value is a fact, whatever the mapping queue says.
 - **A direct identity.** LOINC and SNOMED codes, and Athena `Maps to` targets,
   resolve without a mapping and are real (rules 2 and 3a in `code_resolution`).
-- **A quarantine placeholder.** An import-minted `HK-*` concept is not a
+- **A quarantine placeholder.** An import-minted `phrame-*` concept is not a
   destination a provisional row may carry: `_usable_destination` refuses it as
   it does for the promotion path. A proposal whose target is a placeholder
   writes what it writes today.
@@ -480,7 +480,7 @@ are not. What the code does, where the plan left a choice:
   percentage by rounding.
 - **Writers.** `_create_missing_clinical_rows` creates a row for a code with
   no approved mapping and no row yet. `resolve_person_source_codes` turns a
-  code's unresolved rows (concept 0 or an `HK-*` placeholder) into provisional
+  code's unresolved rows (concept 0 or an `phrame-*` placeholder) into provisional
   rows, with the switch on.
 - **Self-correcting resolve.** The same pass rewrites a provisional row whose
   proposal moved or changed confidence, and takes one back to unresolved when
@@ -591,7 +591,7 @@ qualifying proposal, real once approved. Two things are particular to it.
   `Apple`, `HealthConnect`) qualifies with no ranker's confidence, and its row
   carries `PROVISIONAL_CONFIDENCE_FLOOR`: the wearable mappings are a curated
   proposal nobody put to a ranker. A ranker's score below the floor still
-  disqualifies one, and its destination may be a local `HK-Wearable` concept,
+  disqualifies one, and its destination may be a local `phrame-wearable` concept,
   which is not standard. The number is never 0 and never null: null is a real
   row everywhere a confidence is read, the PHR API's `confidence` included, and
   a consumer that tests the number for truth would take 0 for one. The rule is

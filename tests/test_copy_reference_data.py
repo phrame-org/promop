@@ -37,7 +37,7 @@ def _hk_concept(code: str = 'hkd:revlimid', concept_id: int = 2_000_000_500) -> 
     """A HealthKey-minted drug placeholder."""
     return ConceptFactory(
         concept_id=concept_id, concept_code=code, concept_name='Revlimid placeholder',
-        vocabulary=VocabularyFactory(vocabulary_id='HK-Drug', vocabulary_name='HK-Drug'),
+        vocabulary=VocabularyFactory(vocabulary_id='phrame-drug', vocabulary_name='phrame-drug'),
         domain=DomainFactory(domain_id='Drug', domain_name='Drug'),
         concept_class=ConceptClassFactory(concept_class_id='Drug', concept_class_name='Drug'),
         standard_concept=None, source='HealthKey',
@@ -147,11 +147,11 @@ def test_healthkey_concept_gets_a_local_id_and_mappings_resolve_to_it():
     placeholder = _hk_concept()
     mapping = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id='RxNorm', source_code='337535', target_concept=placeholder,
-        destination_vocabulary_id='HK-Drug', omop_table='drug_exposure', status='proposed',
+        destination_vocabulary_id='phrame-drug', omop_table='drug_exposure', status='proposed',
         domain_id='Drug',
     )
     MappingDestinationCandidate.objects.create(
-        mapping=mapping, target_vocabulary_id='HK-Drug', target_concept_code='hkd:revlimid',
+        mapping=mapping, target_vocabulary_id='phrame-drug', target_concept_code='hkd:revlimid',
         target_concept=placeholder,
     )
 
@@ -163,7 +163,7 @@ def test_healthkey_concept_gets_a_local_id_and_mappings_resolve_to_it():
 
     _roundtrip(wipe)
 
-    copied = Concept.objects.get(vocabulary_id='HK-Drug', concept_code='hkd:revlimid')
+    copied = Concept.objects.get(vocabulary_id='phrame-drug', concept_code='hkd:revlimid')
     assert copied.concept_id != placeholder.pk
     assert SourceCodeConceptMapping.objects.get(source_code='337535').target_concept_id == copied.concept_id
     candidate = MappingDestinationCandidate.objects.get()
@@ -181,11 +181,11 @@ def test_candidates_follow_same_code_to_the_right_hospital_mapping():
             organization=organization,
             source_vocabulary_id='http://open.epic.com/FHIR/StructureDefinition/observation-flowsheet-id',
             source_code='10627', target_concept=placeholder,
-            destination_vocabulary_id='HK-Drug', omop_table='measurement',
+            destination_vocabulary_id='phrame-drug', omop_table='measurement',
             status='proposed', domain_id='Measurement',
         )
         MappingDestinationCandidate.objects.create(
-            mapping=mapping, target_vocabulary_id='HK-Drug',
+            mapping=mapping, target_vocabulary_id='phrame-drug',
             target_concept_code=f'hkd:candidate-{index}', target_concept=placeholder,
         )
 

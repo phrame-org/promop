@@ -1,10 +1,10 @@
-"""Import curated HK-LABS LOINC mappings into SourceCodeConceptMapping.
+"""Import curated phrame-labs LOINC mappings into SourceCodeConceptMapping.
 
 Reads the loinc_common.json and curated_aliases_manual.json files from
 the hk-labs project and creates approved SCCM rows with:
   - source_vocabulary_id = ''  (Uncoded)
-  - origin_system = 'HK-LABS'
-  - source = 'HK-LABS'
+  - origin_system = 'phrame-labs'
+  - source = 'phrame-labs'
   - status = 'approved'
 
 Each source code is the lab test short name (lowercased, normalised) and
@@ -26,7 +26,7 @@ MANUAL_ALIASES = 'backend/apps/labs/fixtures/curated_aliases_manual.json'
 
 
 class Command(EmbeddingLoadCommand):
-    help = 'Import curated HK-LABS LOINC mappings into SCCM as approved rows.'
+    help = 'Import curated phrame-labs LOINC mappings into SCCM as approved rows.'
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -85,8 +85,8 @@ class Command(EmbeddingLoadCommand):
                 omop_table=DOMAIN_TO_TABLE.get(concept.domain_id or 'Measurement', 'measurement'),
                 status='approved',
                 origin='import',
-                origin_system='HK-LABS',
-                source='HK-LABS',
+                origin_system='phrame-labs',
+                source='phrame-labs',
                 occurrence_count=0,
             ))
 

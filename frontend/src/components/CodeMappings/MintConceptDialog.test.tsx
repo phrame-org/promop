@@ -7,9 +7,9 @@ vi.mock("@/api/axios", () => ({ default: { post, get } }));
 const candidate = { concept_id: 123, concept_name: "Existing protein", concept_code: "123-4", vocabulary_id: "LOINC", domain_id: "Measurement", concept_class_id: "Lab Test", standard_concept: "S" };
 const select = vi.fn();
 function open() {
-  render(<MintConceptDialog vocabularies={[{ vocabulary_id: "HK-Labs", vocabulary_name: "Labs" }, { vocabulary_id: "LOINC", vocabulary_name: "LOINC" }]}
+  render(<MintConceptDialog vocabularies={[{ vocabulary_id: "phrame-labs", vocabulary_name: "Labs" }, { vocabulary_id: "LOINC", vocabulary_name: "LOINC" }]}
     domains={[{ domain_id: "Measurement", label: "Measurement" }]} initialDomain="Measurement" initialName="Protein" sourceCode="abc" sourceVocabulary="LOINC" onSelect={select} onClose={() => {}} />);
-  fireEvent.change(screen.getByLabelText("Custom vocabulary group"), { target: { value: "HK-Labs" } });
+  fireEvent.change(screen.getByLabelText("Custom vocabulary group"), { target: { value: "phrame-labs" } });
   fireEvent.change(screen.getByLabelText("Concept code"), { target: { value: "my-protein" } });
 }
 describe("mint destination review", () => {

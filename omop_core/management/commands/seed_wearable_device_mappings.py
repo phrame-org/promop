@@ -45,12 +45,12 @@ APPLE_METRICS = [
     ('HKQuantityTypeIdentifierVO2Max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9', 'vo2_max'),
     ('HKQuantityTypeIdentifierDistanceWalkingRunning', 'Walking + running distance', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
     ('HKQuantityTypeIdentifierWalkingSpeed', 'Walking speed', 'km/hr', 'Measurement', 'LOINC', '41957-2', 'walking_speed'),
-    ('HKQuantityTypeIdentifierWalkingStepLength', 'Walking step length', 'cm', 'Measurement', 'HK-Wearable', 'HK-WEAR-STEP-LENGTH', 'walking_step_length'),
-    ('HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', 'Walking double support percentage', '%', 'Measurement', 'HK-Wearable', 'HK-WEAR-DBL-SUPPORT', 'walking_double_support_pct'),
-    ('HKQuantityTypeIdentifierWalkingHeartRateAverage', 'Walking heart rate average', 'bpm', 'Measurement', 'HK-Wearable', 'HK-WEAR-WALK-HR', 'walking_hr_avg'),
+    ('HKQuantityTypeIdentifierWalkingStepLength', 'Walking step length', 'cm', 'Measurement', 'phrame-wearable', 'phrame-wear-step-length', 'walking_step_length'),
+    ('HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', 'Walking double support percentage', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-dbl-support', 'walking_double_support_pct'),
+    ('HKQuantityTypeIdentifierWalkingHeartRateAverage', 'Walking heart rate average', 'bpm', 'Measurement', 'phrame-wearable', 'phrame-wear-walk-hr', 'walking_hr_avg'),
     ('HKQuantityTypeIdentifierFlightsClimbed', 'Flights of stairs climbed', 'count', 'Observation', 'LOINC', '100304-5', 'flights_climbed'),
     ('HKQuantityTypeIdentifierActiveEnergyBurned', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1', 'active_energy'),
-    ('HKQuantityTypeIdentifierBasalEnergyBurned', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY', 'basal_energy'),
+    ('HKQuantityTypeIdentifierBasalEnergyBurned', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
     ('HKQuantityTypeIdentifierBodyMass', 'Body weight', 'kg', 'Measurement', 'LOINC', '29463-7', 'body_mass'),
     ('HKCategoryTypeIdentifierSleepAnalysis', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4', 'sleep_duration'),
 ]
@@ -82,14 +82,14 @@ GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
     ('active_minutes', 'Active minutes', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
     ('resting_hr', 'Resting heart rate', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
-    ('hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'HK-Wearable', 'HK-WEAR-HRV-RMSSD', 'hrv_rmssd'),
+    ('hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
     ('respiratory_rate', 'Respiratory rate', 'breaths/min', 'Measurement', 'LOINC', '9279-1', 'respiratory_rate'),
     ('sleep_duration', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4', 'sleep_duration'),
     ('vo2_max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9', 'vo2_max'),
     ('distance', 'Walking + running distance', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
     ('active_energy', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1', 'active_energy'),
-    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY', 'basal_energy'),
+    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
 ]
 
 # The metrics an Oura Ring export carries (``oura_parser``), mapped to the
@@ -99,7 +99,7 @@ OURA_METRICS = [
     ('oura_steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
     ('oura_active_minutes', 'Active minutes (high and medium activity)', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
     ('oura_resting_hr', 'Resting heart rate (lowest heart rate of the night)', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
-    ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'HK-Wearable', 'HK-WEAR-HRV-RMSSD', 'hrv_rmssd'),
+    ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('oura_spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
     ('oura_respiratory_rate', 'Respiratory rate (average breathing rate in sleep)', 'breaths/min', 'Measurement', 'LOINC', '9279-1', 'respiratory_rate'),
     ('oura_sleep_duration', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4', 'sleep_duration'),
@@ -227,15 +227,15 @@ class Command(BaseCommand):
                 concepts[(vocab, c.concept_code)] = c
 
         device_sets = [
-            ('Apple', APPLE_METRICS, 'hk-wearables-apple',
+            ('Apple', APPLE_METRICS, 'phrame-wearables-apple',
              APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
-            ('Apple', APPLE_PHONE_METRICS, 'hk-wearables-apple-watch',
+            ('Apple', APPLE_PHONE_METRICS, 'phrame-wearables-apple-watch',
              APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
-            ('Garmin', GARMIN_METRICS, 'hk-wearables-garmin',
+            ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
              GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
             # Not yet reviewed by a curator: proposed, so an Oura reading is
             # provisional until someone approves the mapping.
-            ('Oura', OURA_METRICS, 'hk-wearables-oura',
+            ('Oura', OURA_METRICS, 'phrame-wearables-oura',
              OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
         ]
 

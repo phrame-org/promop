@@ -2,7 +2,7 @@
 
 Creates one proposed mapping per OpenWearables SeriesType metric code.
 Where the wearable mapping proposal names a target (LOINC, SNOMED or a local
-HK-Wearable concept) the target_concept is resolved from the concept table;
+phrame-wearable concept) the target_concept is resolved from the concept table;
 otherwise the row is left unmapped for curator review. Where the proposal and
 the HL7 PHR code list disagree, the HL7 code is the one seeded.
 
@@ -54,8 +54,8 @@ OPENWEARABLES_METRICS = [
     ('resting_heart_rate', 'Resting heart rate', 'bpm', 'Measurement', 'LOINC', '40443-4'),
     ('heart_rate_variability_sdnn', 'Heart rate variability (SDNN)', 'ms', 'Measurement', 'LOINC', '80404-7'),
     ('heart_rate_recovery_one_minute', 'Heart rate recovery (1 min)', 'bpm', 'Measurement', None, None),
-    ('walking_heart_rate_average', 'Walking heart rate average', 'bpm', 'Measurement', 'HK-Wearable', 'HK-WEAR-WALK-HR'),
-    ('heart_rate_variability_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'HK-Wearable', 'HK-WEAR-HRV-RMSSD'),
+    ('walking_heart_rate_average', 'Walking heart rate average', 'bpm', 'Measurement', 'phrame-wearable', 'phrame-wear-walk-hr'),
+    ('heart_rate_variability_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd'),
 
     # ── Blood & Respiratory ─────────────────────────────────────────────
     ('oxygen_saturation', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5'),
@@ -89,12 +89,12 @@ OPENWEARABLES_METRICS = [
     # ── Fitness Metrics ─────────────────────────────────────────────────
     ('vo2_max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9'),
     ('six_minute_walk_test_distance', '6-minute walk test distance', 'm', 'Measurement', 'LOINC', '64098-7'),
-    ('cardiovascular_age', 'Cardiovascular age estimate', 'years', 'Measurement', 'HK-Wearable', 'HK-WEAR-OW-CARDIO-AGE'),
+    ('cardiovascular_age', 'Cardiovascular age estimate', 'years', 'Measurement', 'phrame-wearable', 'phrame-wear-ow-cardio-age'),
 
     # ── Activity — Basic ────────────────────────────────────────────────
     ('steps', 'Steps', 'count', 'Observation', 'LOINC', '55423-8'),
     ('energy', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1'),
-    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY'),
+    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy'),
     ('stand_time', 'Stand time', 'min', 'Observation', None, None),
     ('exercise_time', 'Exercise time', 'min', 'Observation', 'LOINC', '55411-3'),
     ('physical_effort', 'Physical effort score', 'score', 'Observation', None, None),
@@ -112,9 +112,9 @@ OPENWEARABLES_METRICS = [
     ('distance_other', 'Other activity distance', 'm', 'Measurement', 'LOINC', '103208-5'),
 
     # ── Activity — Walking Metrics ──────────────────────────────────────
-    ('walking_step_length', 'Walking step length', 'cm', 'Measurement', 'HK-Wearable', 'HK-WEAR-STEP-LENGTH'),
+    ('walking_step_length', 'Walking step length', 'cm', 'Measurement', 'phrame-wearable', 'phrame-wear-step-length'),
     ('walking_speed', 'Walking speed', 'm/s', 'Measurement', 'LOINC', '41957-2'),
-    ('walking_double_support_percentage', 'Walking double support percentage', '%', 'Measurement', 'HK-Wearable', 'HK-WEAR-DBL-SUPPORT'),
+    ('walking_double_support_percentage', 'Walking double support percentage', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-dbl-support'),
     ('walking_asymmetry_percentage', 'Walking asymmetry percentage', '%', 'Measurement', None, None),
     ('walking_steadiness', 'Walking steadiness', '%', 'Measurement', None, None),
     ('stair_descent_speed', 'Stair descent speed', 'm/s', 'Measurement', None, None),
@@ -138,7 +138,7 @@ OPENWEARABLES_METRICS = [
     ('power', 'Power output', 'W', 'Measurement', None, None),
     ('speed', 'Speed', 'm/s', 'Measurement', None, None),
     ('workout_effort_score', 'Workout effort score', 'score', 'Observation', None, None),
-    ('estimated_workout_effort_score', 'Estimated workout effort score', 'score', 'Observation', 'HK-Wearable', 'HK-WEAR-OW-WORKOUT-EFFORT'),
+    ('estimated_workout_effort_score', 'Estimated workout effort score', 'score', 'Observation', 'phrame-wearable', 'phrame-wear-ow-workout-effort'),
 
     # ── Environmental ───────────────────────────────────────────────────
     ('environmental_audio_exposure', 'Environmental audio exposure', 'dB', 'Observation', None, None),
@@ -332,7 +332,7 @@ NO_DESTINATION_UNIT = frozenset({
 # Vocabularies of locally minted concepts. They are quarantined as non-standard
 # on purpose (concept_fixtures._hk), and are still the destination the proposal
 # names for a metric with no LOINC or SNOMED equivalent.
-LOCAL_TARGET_VOCABULARIES = frozenset({'HK-Wearable'})
+LOCAL_TARGET_VOCABULARIES = frozenset({'phrame-wearable'})
 
 
 def unit_evidence(unit):

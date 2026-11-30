@@ -267,7 +267,7 @@ STAGING_MEAS_FIELDS = {
 # Wearable metric → controlled-vocabulary concept_code.
 #
 # Most entries are LOINC. Four metrics have no LOINC equivalent and are minted
-# locally under the HK-Wearable vocabulary (see WEARABLE_CONCEPT_VOCAB), so this
+# locally under the phrame-wearable vocabulary (see WEARABLE_CONCEPT_VOCAB), so this
 # map is NOT LOINC-only despite most of its contents.
 #
 # Every code here is verified to resolve to a concept whose meaning matches the
@@ -285,19 +285,19 @@ WEARABLE_CONCEPT_CODE = {
     # HKQuantityTypeIdentifierHeartRateVariabilitySDNN does; Garmin's HRV
     # Status does not (it is RMSSD). See #438.
     'hrv_sdnn':           '80404-7',   # R-R interval.standard deviation (HRV SDNN)
-    'hrv_rmssd':          'HK-WEAR-HRV-RMSSD',  # no LOINC equivalent — see below
+    'hrv_rmssd':          'phrame-wear-hrv-rmssd',  # no LOINC equivalent — see below
     'spo2':               '59408-5',   # Oxygen saturation in Arterial blood by Pulse oximetry
     'respiratory_rate':   '9279-1',    # Respiratory rate
     'sleep_duration':     '93832-4',   # Sleep duration
     'vo2_max':            '94122-9',   # Oxygen consumption (VO2)/Body weight
     'distance':           '112427-0',  # Distance walking or running
     'walking_speed':      '41957-2',   # Walking speed 24 hour mean Calculated
-    'walking_step_length': 'HK-WEAR-STEP-LENGTH',        # no LOINC equivalent
-    'walking_double_support_pct': 'HK-WEAR-DBL-SUPPORT',  # no LOINC equivalent
-    'walking_hr_avg':     'HK-WEAR-WALK-HR',             # no LOINC equivalent
+    'walking_step_length': 'phrame-wear-step-length',        # no LOINC equivalent
+    'walking_double_support_pct': 'phrame-wear-dbl-support',  # no LOINC equivalent
+    'walking_hr_avg':     'phrame-wear-walk-hr',             # no LOINC equivalent
     'flights_climbed':    '100304-5',  # Flights climbed [#] Reporting Period
     'active_energy':      '93819-1',   # Calories burned in unspecified time --during activity
-    'basal_energy':       'HK-WEAR-BASAL-ENERGY',        # no LOINC equivalent
+    'basal_energy':       'phrame-wear-basal-energy',        # no LOINC equivalent
     'body_mass':          '29463-7',   # Body weight
 }
 
@@ -305,7 +305,7 @@ WEARABLE_CONCEPT_CODE = {
 # (vocabulary_id, concept_code) — a bare concept_code is ambiguous, since 852
 # codes are reused across vocabularies.
 WEARABLE_CONCEPT_VOCAB = {
-    metric: ('HK-Wearable' if code.startswith('HK-') else 'LOINC')
+    metric: ('phrame-wearable' if code.startswith('phrame-') else 'LOINC')
     for metric, code in WEARABLE_CONCEPT_CODE.items()
 }
 
@@ -376,7 +376,7 @@ WEARABLE_METRIC_FIELDS = {
 # (the new-attribute layers in AGENTS.md), so none is made here.
 # metric -> dict(name, unit [UCUM, written to *_source_value], seed_unit [label],
 #   vocab, code, bounds [day value], category, measure_class, observation)
-# A code in the HK-Wearable vocabulary is minted by migration 0382 and
+# A code in the phrame-wearable vocabulary is minted by migration 0382 and
 # omop_core/concept_fixtures.py; every other code was checked against Athena.
 WEARABLE_PHONE_METRICS = {
     'distance_cycling': dict(
@@ -388,19 +388,19 @@ WEARABLE_PHONE_METRICS = {
         measure_class='Direct measurement'),
     'heart_rate_min': dict(
         name='Heart rate, lowest of the day', unit='/min', seed_unit='bpm',
-        vocab='HK-Wearable', code='HK-WEAR-HR-MIN', bounds=(20.0, 250.0),
+        vocab='phrame-wearable', code='phrame-wear-hr-min', bounds=(20.0, 250.0),
         category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
     'heart_rate_max': dict(
         name='Heart rate, highest of the day', unit='/min', seed_unit='bpm',
-        vocab='HK-Wearable', code='HK-WEAR-HR-MAX', bounds=(20.0, 250.0),
+        vocab='phrame-wearable', code='phrame-wear-hr-max', bounds=(20.0, 250.0),
         category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
     'heart_rate_recovery_one_minute': dict(
         name='Heart rate recovery, 1 minute after exercise', unit='/min', seed_unit='bpm',
-        vocab='HK-Wearable', code='HK-WEAR-HR-RECOVERY-1MIN', bounds=(0.0, 120.0),
+        vocab='phrame-wearable', code='phrame-wear-hr-recovery-1min', bounds=(0.0, 120.0),
         category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
     'walking_asymmetry_percentage': dict(
         name='Walking asymmetry percentage', unit='%', seed_unit='%',
-        vocab='HK-Wearable', code='HK-WEAR-WALK-ASYMMETRY', bounds=(0.0, 100.0),
+        vocab='phrame-wearable', code='phrame-wear-walk-asymmetry', bounds=(0.0, 100.0),
         category='Mobility & Gait', measure_class='Algorithmic estimate'),
     'six_minute_walk_test_distance': dict(
         name='Six minute walk test distance', unit='m', seed_unit='m', vocab='LOINC',
@@ -411,43 +411,43 @@ WEARABLE_PHONE_METRICS = {
         bounds=(30.0, 45.0), category='Body Composition', measure_class='Direct measurement'),
     'apple_sleeping_wrist_temperature': dict(
         name='Sleeping wrist temperature', unit='Cel', seed_unit='\u00b0C',
-        vocab='HK-Wearable', code='HK-WEAR-WRIST-TEMP', bounds=(25.0, 42.0),
+        vocab='phrame-wearable', code='phrame-wear-wrist-temp', bounds=(25.0, 42.0),
         category='Body Composition', measure_class='Direct measurement'),
     'running_power': dict(
-        name='Running power', unit='W', seed_unit='W', vocab='HK-Wearable',
-        code='HK-WEAR-RUNNING-POWER', bounds=(0.0, 2000.0), category='Activity',
+        name='Running power', unit='W', seed_unit='W', vocab='phrame-wearable',
+        code='phrame-wear-running-power', bounds=(0.0, 2000.0), category='Activity',
         measure_class='Direct measurement'),
     'running_vertical_oscillation': dict(
-        name='Running vertical oscillation', unit='cm', seed_unit='cm', vocab='HK-Wearable',
-        code='HK-WEAR-RUN-VERT-OSC', bounds=(0.0, 30.0), category='Activity',
+        name='Running vertical oscillation', unit='cm', seed_unit='cm', vocab='phrame-wearable',
+        code='phrame-wear-run-vert-osc', bounds=(0.0, 30.0), category='Activity',
         measure_class='Algorithmic estimate'),
     'running_ground_contact_time': dict(
-        name='Running ground contact time', unit='ms', seed_unit='ms', vocab='HK-Wearable',
-        code='HK-WEAR-RUN-GCT', bounds=(0.0, 2000.0), category='Activity',
+        name='Running ground contact time', unit='ms', seed_unit='ms', vocab='phrame-wearable',
+        code='phrame-wear-run-gct', bounds=(0.0, 2000.0), category='Activity',
         measure_class='Algorithmic estimate'),
     'cycling_power': dict(
-        name='Cycling power', unit='W', seed_unit='W', vocab='HK-Wearable',
-        code='HK-WEAR-CYCLING-POWER', bounds=(0.0, 3000.0), category='Fitness',
+        name='Cycling power', unit='W', seed_unit='W', vocab='phrame-wearable',
+        code='phrame-wear-cycling-power', bounds=(0.0, 3000.0), category='Fitness',
         measure_class='Direct measurement'),
     'cycling_cadence': dict(
-        name='Cycling cadence', unit='/min', seed_unit='rpm', vocab='HK-Wearable',
-        code='HK-WEAR-CYCLING-CADENCE', bounds=(0.0, 250.0), category='Fitness',
+        name='Cycling cadence', unit='/min', seed_unit='rpm', vocab='phrame-wearable',
+        code='phrame-wear-cycling-cadence', bounds=(0.0, 250.0), category='Fitness',
         measure_class='Direct measurement'),
     'cycling_speed': dict(
-        name='Cycling speed', unit='km/h', seed_unit='km/hr', vocab='HK-Wearable',
-        code='HK-WEAR-CYCLING-SPEED', bounds=(0.0, 120.0), category='Fitness',
+        name='Cycling speed', unit='km/h', seed_unit='km/hr', vocab='phrame-wearable',
+        code='phrame-wear-cycling-speed', bounds=(0.0, 120.0), category='Fitness',
         measure_class='Direct measurement'),
     'mindful_minutes': dict(
-        name='Mindful session time', unit='min', seed_unit='min', vocab='HK-Wearable',
-        code='HK-WEAR-MINDFUL-MIN', bounds=(0.0, 1440.0), category='Mental Wellbeing',
+        name='Mindful session time', unit='min', seed_unit='min', vocab='phrame-wearable',
+        code='phrame-wear-mindful-min', bounds=(0.0, 1440.0), category='Mental Wellbeing',
         measure_class='User-entered or device log'),
     'workout_minutes': dict(
-        name='Workout time', unit='min', seed_unit='min', vocab='HK-Wearable',
-        code='HK-WEAR-WORKOUT-MIN', bounds=(0.0, 1440.0), category='Activity',
+        name='Workout time', unit='min', seed_unit='min', vocab='phrame-wearable',
+        code='phrame-wear-workout-min', bounds=(0.0, 1440.0), category='Activity',
         measure_class='User-entered or device log'),
     'workout_count': dict(
-        name='Workout sessions', unit='{sessions}', seed_unit='count', vocab='HK-Wearable',
-        code='HK-WEAR-WORKOUT-COUNT', bounds=(0.0, 50.0), category='Activity',
+        name='Workout sessions', unit='{sessions}', seed_unit='count', vocab='phrame-wearable',
+        code='phrame-wear-workout-count', bounds=(0.0, 50.0), category='Activity',
         measure_class='User-entered or device log'),
     'sleep_rem_duration': dict(
         name='REM sleep duration', unit='h', seed_unit='h', vocab='LOINC', code='93829-0',
@@ -598,12 +598,12 @@ def get_gender_concept(gender_str):
 # FHIR code-system URIs the demo generators and the bulk importer agree on.
 LOINC_SYSTEM = 'http://loinc.org'
 SNOMED_SYSTEM = 'http://snomed.info/sct'
-# HealthKey-minted observation concepts (vocabulary HK-Observation, codes
+# HealthKey-minted observation concepts (vocabulary phrame-observation, codes
 # ``hko:...``). Migrations 0180 and 0385 mint them; no standard vocabulary
 # says these things, so a generator may emit them and the importer resolves
-# them against the HK-Observation vocabulary.
+# them against the phrame-observation vocabulary.
 HK_OBSERVATION_SYSTEM = 'https://healthkey.ai/fhir/CodeSystem/hk-observation'
-HK_OBSERVATION_VOCABULARY = 'HK-Observation'
+HK_OBSERVATION_VOCABULARY = 'phrame-observation'
 
 # field → (concept_code, vocabulary_id, attributed_from_extractor)
 DERIVED_FIELD_TO_CODE = {

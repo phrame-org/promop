@@ -205,7 +205,7 @@ def test_invalid_or_erroneous_assertions_do_not_create_projection_values():
     """Unknown text and entered-in-error rows cannot manufacture an answer."""
     person = PersonFactory()
     PatientRecordFactory(person=person, consent_capability=True)
-    concept = ConceptFactory(concept_code='hko:consent-capability', vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'), concept_name='Capacity to consent to treatment')
+    concept = ConceptFactory(concept_code='hko:consent-capability', vocabulary=VocabularyFactory(vocabulary_id='phrame-observation'), concept_name='Capacity to consent to treatment')
     MeasurementFactory(
         person=person, measurement_concept=concept,
         measurement_source_value='hko:consent-capability', measurement_date=date(2026, 1, 1),

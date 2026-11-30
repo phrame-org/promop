@@ -3858,7 +3858,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     obs_alt_vocab, obs_alt_code = 'SNOMED', _c.get('code')
                                     break
                                 if _c.get('system') == HK_OBSERVATION_SYSTEM and _c.get('code'):
-                                    obs_alt_vocab, obs_alt_code = 'HK-Observation', _c.get('code')
+                                    obs_alt_vocab, obs_alt_code = 'phrame-observation', _c.get('code')
                                     break
 
                         demo_code = next((c.get('code') for c in obs_code.get('coding', [])
@@ -4357,7 +4357,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             if concept:
                                 return concept
                         # Never mint under the licensed source vocabulary —
-                        # quarantine under HK-Drug and record the gap (#236).
+                        # quarantine under phrame-drug and record the gap (#236).
                         # Returns None only when there is no code AND no display;
                         # callers must skip the write in that case (drug_concept
                         # is NOT NULL on DrugExposure).
@@ -4383,7 +4383,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 #   1. Validate an inbound HemOnc concept_id — must be a
                                 #      currently-valid standard HemOnc Regimen.
                                 #   2. Match a real HemOnc regimen by name/synonym.
-                                #   3. Quarantine under HK-Regimen (never mint under HemOnc).
+                                #   3. Quarantine under phrame-regimen (never mint under HemOnc).
                                 _hemonc_cid = lot_data.get('hemonc_concept_id')
                                 regimen_concept = None
                                 _regimen_source_concept = None
@@ -4427,7 +4427,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                                     regimen_name, rxnav_exc,
                                                 )
                                 # Last resort: quarantine the unmatched name under
-                                # HK-Drug and record the gap.  Never pick an
+                                # phrame-drug and record the gap.  Never pick an
                                 # arbitrary Drug-domain concept — that fabricates
                                 # a wrong clinical link (#236).
                                 if regimen_concept is None and regimen_name:
@@ -4605,7 +4605,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 _report_concept = _cc_by_vocab(_vocab, _code)
                         if _report_concept is None:
                             # Never mint under the licensed source vocabulary —
-                            # quarantine under HK-Observation and record the gap (#236).
+                            # quarantine under phrame-observation and record the gap (#236).
                             _report_concept = get_or_create_quarantine_observation(
                                 source_vocabulary_id=_vocab,
                                 concept_code=_code,
@@ -4755,7 +4755,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             # Never mint under SNOMED (or any licensed
                             # vocabulary), and never pick an arbitrary
                             # Procedure-domain concept — quarantine under
-                            # HK-Procedure and record the gap (#236).
+                            # phrame-procedure and record the gap (#236).
                             # _proc_display always falls back to a placeholder,
                             # so this never returns None here.
                             _proc_concept = get_or_create_quarantine_procedure(
@@ -5337,7 +5337,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # rather than leaving it to whoever remembers to run a load.
         #
         # The vocabulary check is not redundant. lab_results.sync._ensure_concept
-        # used to mint concept_id 32865 into HK-Labs as a fallback when Athena is
+        # used to mint concept_id 32865 into phrame-labs as a fallback when Athena is
         # absent (removed, #2922) — a locally-authored row occupying a genuine
         # Athena id. Accepting one here would type every wearable row with a shadow
         # concept, which is the defect class #415 exists to eliminate.
@@ -14188,7 +14188,7 @@ LOCAL_CONCEPT_VALID_END = _date(2099, 12, 31)
 
 
 def _is_local_vocabulary_id(vocabulary_id):
-    return bool(vocabulary_id and vocabulary_id.startswith('HK-'))
+    return bool(vocabulary_id and vocabulary_id.startswith('phrame-'))
 
 
 # Standard vocabularies a curator re-points a proposed mapping into. These get
@@ -14281,7 +14281,7 @@ def _serialize_code_mapping_row(concept, mapping=None, source_retirement=None,
     """One row of the Code Mapping list: a source code and where it lands.
 
     Keys read in the direction of the mapping. The source side never falls back
-    to anything on the destination concept -- doing so is what put HK-Wearable,
+    to anything on the destination concept -- doing so is what put phrame-wearable,
     a minting vocabulary, in the source column (#834). A mapping with no source
     code system reports '', which is a real state: paper labs and clinicians'
     notes carry no code system at all.
@@ -14825,9 +14825,9 @@ def _upsert_source_code_mapping(concept, data, user, mapping=None, person_id=Non
     ).strip()
     if mapping is None or 'source_vocabulary_id' in data:
         source_vocabulary_id = source_vocabularies.canonical_source_vocabulary(source_vocabulary_id)
-    if source_vocabulary_id.startswith('HK-'):
+    if source_vocabulary_id.startswith('phrame-'):
         raise serializers.ValidationError({'source_vocabulary_id': (
-            'HK-* vocabularies are minting destinations, not source code '
+            'phrame-* vocabularies are minting destinations, not source code '
             'systems. Leave this blank for an uncoded source.'
         )})
     if mapping is None or 'source_code' in data:
@@ -16260,13 +16260,13 @@ def code_mapping_suggest(request):
         source_vocab = str(source_vocab).strip()
         tables = source_vocabularies.tables_for_source_vocabulary(source_vocab)
     else:
-        # Legacy: destination_vocabulary_id → HK-* → single table.
+        # Legacy: destination_vocabulary_id → phrame-* → single table.
         vocabulary_id = str(request.data.get('destination_vocabulary_id') or '').strip()
         table = _table_for_hk_vocabulary(vocabulary_id)
         if table is None:
             return Response(
                 {'destination_vocabulary_id': (
-                    f'Suggest works on the HK-* vocabularies, not {vocabulary_id!r}. '
+                    f'Suggest works on the phrame-* vocabularies, not {vocabulary_id!r}. '
                     'Standard vocabularies hold destinations to re-point into, not '
                     'source codes to propose for.'
                 )},
@@ -16771,9 +16771,9 @@ def code_mapping_reference(request):
 
     Source and destination are deliberately different lists. A source code
     system is something codes arrive *in* -- ICD-10, LOINC, an NDC -- and is
-    never an HK-* vocabulary, because those are where we mint destinations.
+    never an phrame-* vocabulary, because those are where we mint destinations.
     A destination vocabulary is either a standard one a curator re-points into
-    or an HK-* one an import minted under.
+    or an phrame-* one an import minted under.
 
     The source list is scoped by domain and comes from the static catalogue in
     ``services/source_vocabularies``, not from the ``vocabulary`` table: most
@@ -17144,7 +17144,7 @@ def code_mapping_accuracy_analytics(request):
     })
 
 
-# HK-* vocabulary -> the clinical table whose concept-0 rows it curates. The
+# phrame-* vocabulary -> the clinical table whose concept-0 rows it curates. The
 # inverse of _QUARANTINE_TARGETS, which the resolver keys the other way.
 def _table_for_hk_vocabulary(vocabulary_id):
     for table, (hk_vocab, *_rest) in _QUARANTINE_TARGETS.items():
@@ -17257,7 +17257,7 @@ def _code_mapping_reference_payload(user=None):
         ).order_by('vocabulary_id')
     }
     hk_vocabularies = list(
-        Vocabulary.objects.filter(vocabulary_id__startswith='HK-')
+        Vocabulary.objects.filter(vocabulary_id__startswith='phrame-')
         .order_by('vocabulary_id')
         .values_list('vocabulary_id', 'vocabulary_name')
     )
@@ -17287,7 +17287,7 @@ def _code_mapping_reference_payload(user=None):
             .values_list('vocabulary_id', flat=True)
         ),
         # Tab order: the standard vocabularies a curator re-points into first,
-        # then the HK-* buckets imports fill.
+        # then the phrame-* buckets imports fill.
         'destination_vocabularies': [
             {'vocabulary_id': v, 'vocabulary_name': n, 'is_local': False}
             for v, n in standard

@@ -284,25 +284,25 @@ Holds OMOP's universal sentinel, **`concept_id = 0` "No matching concept"**, wri
 
 ## 4. Local vocabularies (authored here)
 
-These are **not** from Athena. Rows should carry `source='HealthKey'`, live in an `HK-*` vocabulary, and use a `concept_id >= 2,000,000,000` — the range OHDSI reserves for custom concepts. `seed_omop_concepts._assert_local_mint_convention` enforces this for seeded rows.
+These are **not** from Athena. Rows should carry `source='HealthKey'`, live in an `phrame-*` vocabulary, and use a `concept_id >= 2,000,000,000` — the range OHDSI reserves for custom concepts. `seed_omop_concepts._assert_local_mint_convention` enforces this for seeded rows.
 
 | Vocabulary | Concepts | Code format | What it holds |
 |---|---|---|---|
-| **HK-Labs** | 0 by design (78 on staging before #2922) | `hkl:<slug>`, minted by a curator only | Local lab concepts with no LOINC match. Never created by an importer; see "HK-Labs is empty by design" below. |
-| **HK-Regimen** | 7 | `hkr:<slug>`, e.g. `hkr:t-dm1` | Treatment regimens with no HemOnc match. |
-| **HK-Wearable** | 5 | `HK-WEAR-<METRIC>`, e.g. `HK-WEAR-STEP-LENGTH` | Wearable metrics with no LOINC equivalent — walking step length, double-support percentage, walking heart rate, basal energy expenditure. |
+| **phrame-labs** | 0 by design (78 on staging before #2922) | `hkl:<slug>`, minted by a curator only | Local lab concepts with no LOINC match. Never created by an importer; see "phrame-labs is empty by design" below. |
+| **phrame-regimen** | 7 | `hkr:<slug>`, e.g. `hkr:t-dm1` | Treatment regimens with no HemOnc match. |
+| **phrame-wearable** | 5 | `phrame-wear-<METRIC>`, e.g. `phrame-wear-step-length` | Wearable metrics with no LOINC equivalent — walking step length, double-support percentage, walking heart rate, basal energy expenditure. |
 
-### HK-Labs is empty by design (#2922)
+### phrame-labs is empty by design (#2922)
 
-`HK-Labs` used to hold `hkl:<slug>` concepts that were created automatically
+`phrame-labs` used to hold `hkl:<slug>` concepts that were created automatically
 for a lab name with no LOINC match. They polluted concept search (`hkl:psa`
 ahead of LOINC 2857-1), eighteen of them duplicated a standard serum/plasma
 LOINC test, and a concept with no standard equivalent is a curator's decision,
-not an importer's. So **no importer creates an HK-Labs concept any more**: a
+not an importer's. So **no importer creates an phrame-labs concept any more**: a
 local lab concept appears only when a curator mints one through
-`code-mappings/mint-destination/` (an existing HK-* vocabulary, a signed
+`code-mappings/mint-destination/` (an existing phrame-* vocabulary, a signed
 candidate review, an id at or above 2,000,000,000 from `next_pk`). The
-`HK-Labs` vocabulary row stays so that flow can use it. (The other HK-*
+`phrame-labs` vocabulary row stays so that flow can use it. (The other phrame-*
 vocabularies are unchanged.) The `hkl:fallback-<id>` rows that the lab-results
 and FHIR syncs used to create as a stand-in for a standard visit or type concept
 when Athena was not loaded are gone too: those syncs now answer 503 ("Run
@@ -315,7 +315,7 @@ Migration `0380_retire_hkl_duplicates` removed the existing ones. For each:
 - **Repoint.** A concept that duplicates a standard serum/plasma test (the
   eighteen of `RETIRED_HKL_DUPLICATES` in `omop_core/services/hkl_duplicates.py`:
   `hkl:psa` and LOINC 2857-1, `hkl:cortisol` and 2143-6, ...), or that is a LOINC
-  code filed under HK-Labs whose standard concept is loaded (`hkl:85319-5`), has
+  code filed under phrame-labs whose standard concept is loaded (`hkl:85319-5`), has
   every reference repointed to the standard concept, found by `(vocabulary_id,
   concept_code)`. A reference whose own text says urine, a 24 hour collection,
   saliva or a per-mass unit such as ng/mg is not serum or plasma: that row stays
@@ -352,8 +352,8 @@ How a new one is kept out:
   and its rows wait at concept 0. The lab-results sync does the same for a test
   name with no LOINC code: it uses an approved mapping's concept if there is one
   and otherwise queues the name, with no source concept.
-- The quarantine minter raises for HK-Labs, and the Mint dialog answers 409
-  `standard_concept_exists` for an HK-Labs concept whose name (case and spacing
+- The quarantine minter raises for phrame-labs, and the Mint dialog answers 409
+  `standard_concept_exists` for an phrame-labs concept whose name (case and spacing
   aside) or LOINC code an active standard concept already has, naming that
   concept. Matching is by the standard concept's own name only, never a synonym
   or a fuzzy match: a near match is a curator's call.
@@ -381,7 +381,7 @@ Observed on staging — the top three per table.
 |---|---|
 | `condition_occurrence` | SNOMED (2,005), HemOnc (1,000), `None`/unmapped (290) |
 | `drug_exposure` | `None`/unmapped (8,131), HemOnc (4,497), RxNorm (3,405) |
-| `measurement` | LOINC (194,413), HK-Wearable (26), `None`/unmapped (14) |
+| `measurement` | LOINC (194,413), phrame-wearable (26), `None`/unmapped (14) |
 | `observation` | LOINC (33,170), `None`/unmapped (12,352), SNOMED (4,953) |
 | `procedure_occurrence` | SNOMED (1,762), `None`/unmapped (406), `sct` (66) |
 | `episode` | Episode (5,297) |
@@ -459,8 +459,8 @@ The artifact consolidates mappings from all provenance sources:
 | Origin | Mapping type | Approx. count |
 |--------|-------------|---------------|
 | HT-One | CPT4→SNOMED, ICD10→SNOMED, SNOMED→RxNorm, MedDRA→SNOMED | ~83,914 |
-| HK-Labs | Uncoded lab text→LOINC | ~147 |
-| HK-Wearable | Apple/Garmin device codes→LOINC/HK-Wearable | ~28 |
+| phrame-labs | Uncoded lab text→LOINC | ~147 |
+| phrame-wearable | Apple/Garmin device codes→LOINC/phrame-wearable | ~28 |
 
 Only approved (unambiguous) mappings are loaded by default. To also load
 proposed mappings, run `load_mappings --include-proposed` manually.
