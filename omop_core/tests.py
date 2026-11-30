@@ -3541,7 +3541,7 @@ class PerformanceStatusFromEitherTableTest(_OmopBase):
             observation_id=concept_id + 1,
             person=self.person,
             observation_concept=mapped,
-            observation_date=date(2026, 3, 4),
+            observation_date=date(2020, 1, 1),
             observation_type_concept=self.type_concept,
             observation_source_value='LOCAL-ECOG-DATE',
             value_as_string=mapped_date,
@@ -3641,6 +3641,60 @@ class PerformanceStatusFromEitherTableTest(_OmopBase):
 
         self.assertEqual(pi.ecog_performance_status, 2)
         self.assertIsNone(pi.ecog_assessment_date)
+
+    def test_a_pending_patient_date_stays_with_their_pending_score(self):
+        """The day the patient typed is their own pair while it is still pending.
+        Only a day derivation supplied belongs to another fact (#2996)."""
+        Observation.objects.create(
+            observation_id=90671,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+        # The observation's own save derives the record; this is what the
+        # patient's edit leaves on it before the next refresh.
+        PatientRecord.objects.filter(person=self.person).update(
+            ecog_performance_status=2,
+            ecog_assessment_date=date(2026, 8, 1),
+            user_edited_fields=['ecog_performance_status', 'ecog_assessment_date'],
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_mapped_date_never_dates_a_winning_mapped_score(self):
+        """Both fields mapped: the winner's day is the score row's, not the one
+        the date mapping read (#2996)."""
+        self._mapped_ecog_fact(90673, date(2026, 9, 1), 2)
+        self._mapped_ecog_date(90675, '2026-03-04')
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 9, 1))
+
+    def test_a_mapped_date_never_dates_a_suppressed_mapped_score(self):
+        """The extractor's newer pair stands as a whole when the score mapping is
+        older, whatever day the date mapping read (#2996)."""
+        self._mapped_ecog_fact(90677, date(2026, 1, 1), 3)
+        self._mapped_ecog_date(90679, '2026-03-04')
+        Observation.objects.create(
+            observation_id=90681,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
 
     def test_a_proposed_score_is_not_suppressed_without_an_extractor_read(self):
         """The provisional pass reads the same function with no reference fact:

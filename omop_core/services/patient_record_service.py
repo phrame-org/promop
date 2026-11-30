@@ -1512,9 +1512,10 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             setattr(patient_info, field, value)
         # An ECOG score and its assessment date are one fact (#2996). A pending
         # score has no fact in OMOP yet, so a day another fact supplied must not
-        # stay beside it; a pending date of the patient's own is their own pair.
+        # stay beside it; a day the patient typed and that is still pending is
+        # their own pair and stays.
         if ('ecog_performance_status' in still_orphaned
-                and 'ecog_assessment_date' not in still_orphaned):
+                and 'ecog_assessment_date' not in preserved):
             patient_info.ecog_assessment_date = None
         patient_info.user_edited_fields = sorted(
             (set(still_orphaned) - course_values.keys()) | pending_custom_keys)
