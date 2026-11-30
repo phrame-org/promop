@@ -3,45 +3,48 @@
 CancerBot embeds omop_core and its Celery worker imports ``omop_core.tasks``
 at task discovery. CancerBot sets no ``CELERY_TASK_TIME_LIMIT``; a direct
 ``settings.CELERY_TASK_TIME_LIMIT`` read at module level stopped its worker.
+
+Each case imports the module in a fresh interpreter: re-importing it in the
+test process would register its Celery tasks a second time.
 """
-import contextlib
-import importlib
+import os
+import subprocess
+import sys
+import textwrap
 
 import pytest
-from django.conf import settings
-from django.test import override_settings
 
-import omop_core.tasks
+_MISSING = 'missing'
 
-_MISSING = object()
-
-
-@contextlib.contextmanager
-def _tasks_reloaded_with(time_limit):
-    """Re-import omop_core.tasks under a given limit, then again under the real one.
-
-    Only module-level values are re-read: Celery keeps the task objects it
-    already registered under the same names.
-    """
-    try:
-        with override_settings():
-            if time_limit is _MISSING:
-                del settings.CELERY_TASK_TIME_LIMIT
-            else:
-                settings.CELERY_TASK_TIME_LIMIT = time_limit
-            yield importlib.reload(omop_core.tasks)
-    finally:
-        importlib.reload(omop_core.tasks)
+_PROBE = textwrap.dedent('''
+    import sys
+    import django
+    from django.conf import settings
+    django.setup()
+    value = sys.argv[1]
+    if value == 'missing':
+        del settings.CELERY_TASK_TIME_LIMIT
+    else:
+        settings.CELERY_TASK_TIME_LIMIT = None if value == 'None' else int(value)
+    import omop_core.tasks
+    print(omop_core.tasks._SOFT_TIME_LIMIT)
+''')
 
 
-@pytest.mark.parametrize('time_limit', [_MISSING, None], ids=['missing', 'none'])
-def test_tasks_import_without_a_host_time_limit(time_limit):
-    with _tasks_reloaded_with(time_limit) as module:
-        assert module._SOFT_TIME_LIMIT == 840
+def _soft_limit_under(time_limit):
+    env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'promop.settings'}
+    done = subprocess.run(
+        [sys.executable, '-c', _PROBE, str(time_limit)],
+        capture_output=True, text=True, env=env, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    return int(done.stdout.strip().splitlines()[-1])
 
 
-def test_the_soft_limit_follows_the_host_hard_limit():
-    with _tasks_reloaded_with(3600) as module:
-        assert module._SOFT_TIME_LIMIT == 3540
-
-    assert omop_core.tasks._SOFT_TIME_LIMIT == max(60, settings.CELERY_TASK_TIME_LIMIT - 60)
+@pytest.mark.parametrize('time_limit, soft_limit', [
+    (_MISSING, 840),
+    (None, 840),
+    (0, 60),
+    (3600, 3540),
+], ids=['missing', 'none', 'zero', 'configured'])
+def test_tasks_import_under_any_host_time_limit(time_limit, soft_limit):
+    assert _soft_limit_under(time_limit) == soft_limit
