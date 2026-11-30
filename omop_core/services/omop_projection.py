@@ -82,19 +82,27 @@ def projection_for_descriptor(entry):
     }
 
 
-def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
+def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
+                                 ecog_reference=None, pair_ecog=False):
     """Read approved scalar mappings during external OMOP refreshes only.
 
     Direct saves acknowledge successful projections without reading them back.
     Later imports must therefore be able to read approved mappings even when
     the field has no built-in extractor (for example supportive therapy dates).
     All facts come from the snapshot already loaded by that external refresh.
+
+    ``pair_ecog`` is set by the full refresh, with ``ecog_reference`` the
+    extractor's newest ECOG fact (a ``(date, value)`` row or None). An approved
+    `ecog_performance_status` mapping then obeys it: a strictly older mapping is
+    suppressed, and the winning score is dated by its own row (#2996). The
+    provisional pass leaves it off, since it has no extractor read to pair a
+    proposed score against and must not suppress one.
     """
     from omop_core.services.patient_record_service import (
         PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,
-        _ASSERTION_DETAIL_FIELDS, _ECOG_LOINC, _latest_assertion_rows,
+        _ASSERTION_DETAIL_FIELDS, _latest_assertion_rows,
         _latest_blood_count_measurements,
-        _latest_loinc_measurement, _latest_performance_row,
+        _latest_loinc_measurement,
     )
     from omop_core.services.clinical_units import (
         BLOOD_COUNT_FIELDS, LEGACY_COUNT_ALIASES, blood_count_projection,
@@ -155,17 +163,12 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
     )
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
-    ecog_fact = None            # newest ECOG fact, read once (score and date)
-    ecog_fact_read = False
+    ecog_mapped_score = False   # an approved mapping's row answered the score
+    ecog_mapped_date = None     # ... and its own day, the pair's date
     for mapping in mappings:
         name = mapping['field_name']
         if name == 'sct_date':
             sct_mapping = mapping
-            continue
-        if name == 'ecog_assessment_date':
-            # The date is the score fact's own day (#2988, #2996). A mapped
-            # value would date whichever row it read, not the fact the score
-            # comes from, and the pair would split again.
             continue
         source_value = mapping['source_value'] or mapping['concept__concept_code']
         if name in NEW_INPUT_FIELDS:
@@ -189,16 +192,14 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
             # undo a reviewed same-day edit on the next refresh.
             if (row_date or date.min) < (selected[0] or date.min):
                 continue
-        if name == 'ecog_performance_status':
+        if name == 'ecog_performance_status' and pair_ecog:
             # The score and its assessment date are one fact (#2996): the
             # extractor's newest row is read across both tables, so a mapping
             # older than it is suppressed as for an assertion. When the
-            # mapping wins, its own row supplies the date below.
-            if not ecog_fact_read:
-                ecog_fact = _latest_performance_row(snapshot, 'ecog', _ECOG_LOINC)
-                ecog_fact_read = True
-            if (ecog_fact is not None
-                    and (row_date or date.min) < (ecog_fact[0] or date.min)):
+            # mapping wins, its own row dates the pair (after the loop, so no
+            # other mapping can date the score from another fact).
+            if (ecog_reference is not None
+                    and (row_date or date.min) < (ecog_reference[0] or date.min)):
                 continue
         question = {
             'ki67_proliferation_index': '29593-1',
@@ -244,15 +245,30 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
                 )
                 value = normalise_cytogenetic_markers(read_cytogenetic_summary(row))
             values[name] = value
-            if name == 'ecog_performance_status' and row_date:
-                # The mapped fact is the winner, so its own day is the date.
-                values['ecog_assessment_date'] = row_date
+            if name == 'ecog_performance_status':
+                ecog_mapped_score = True
+                ecog_mapped_date = row_date
             if name == 'sct_date' and confirmed_clinical_fields is not None:
                 # A valid custom source is the final curated winner. Its source
                 # evidence, not an older invalid SDK row, resolves pending intent.
                 confirmed_clinical_fields.add(name)
         except (ValidationError, ValueError, TypeError):
             continue
+    if pair_ecog:
+        # One fact, one day. A mapped score is dated by its own row, or by
+        # nothing when that row is undated; an extractor fact keeps its own
+        # day; and a date a mapping read from another fact never stands beside
+        # either (#2996). With no score there is no pair to keep, and a mapped
+        # date (a record with no ECOG result) is read as before.
+        if ecog_mapped_score:
+            values.pop('ecog_assessment_date', None)
+            if ecog_mapped_date:
+                values['ecog_assessment_date'] = ecog_mapped_date
+        elif ecog_reference is not None:
+            values.pop('ecog_assessment_date', None)
+            if ecog_reference[0]:
+                values['ecog_assessment_date'] = ecog_reference[0]
+
     sct = select_sct_source(snapshot, sct_mapping)
     if sct.has_value:
         values['sct_date'] = sct.value
