@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Search, Sparkles, X } from "lucide-react";
+import { Search, Sparkles, Target, X } from "lucide-react";
 import api from "@/api/axios";
 import ConceptInputDetails from "@/components/UI/ConceptInputDetails";
 import { HelpTip, Field, ReadOnlyField, INPUT_CLASS } from "@/components/UI/MappingFormPrimitives";
@@ -16,6 +16,7 @@ interface ConceptResult {
   domain_id: string;
   concept_class_id: string;
   standard_concept: string | null;
+  is_code_mapping_target?: boolean;
   suggested_unit?: string;
   measurement_type?: "qualitative" | "quantitative";
 }
@@ -675,10 +676,20 @@ export function ConceptAssignDialog({
                     key={c.concept_id}
                     type="button"
                     onClick={() => handleSelectCandidate(c)}
-                    className={`grid w-full grid-cols-[8rem_1fr_6rem] gap-2 border-b border-slate-100 px-3 py-2 text-left text-xs last:border-0 hover:bg-slate-50 ${
+                    className={`grid w-full grid-cols-[2.25rem_8rem_1fr_6rem] gap-2 border-b border-slate-100 px-3 py-2 text-left text-xs last:border-0 hover:bg-slate-50 ${
                       selected?.concept_id === c.concept_id ? "bg-blue-50" : ""
                     }`}
                   >
+                    <span className="flex items-center gap-0.5 text-purple-600">
+                      {c.standard_concept === "S" && (
+                        <span title="Standard concept" aria-label="Standard concept" className="font-bold">S</span>
+                      )}
+                      {c.is_code_mapping_target && (
+                        <span title="Target of a code mapping" aria-label="Target of a code mapping">
+                          <Target size={12} />
+                        </span>
+                      )}
+                    </span>
                     <span className="font-mono text-slate-700">{c.concept_code}</span>
                     <span className="text-slate-900">
                       {c.concept_name}

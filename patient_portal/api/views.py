@@ -11612,7 +11612,13 @@ def concept_search(request):
     if response.status_code == status.HTTP_304_NOT_MODIFIED:
         # A revalidation hit carries no body to annotate (#1457).
         return response
+    from omop_core.models import SourceCodeConceptMapping
+    page_ids = [item['concept_id'] for item in response.data.get('results', [])]
+    targets = set(SourceCodeConceptMapping.objects.filter(
+        status='approved', target_concept_id__in=page_ids,
+    ).values_list('target_concept_id', flat=True).distinct()) if page_ids else set()
     for item in response.data.get('results', []):
+        item['is_code_mapping_target'] = item['concept_id'] in targets
         # The display-name conventions and curated unit map are LOINC-specific;
         # do not infer an input type for another vocabulary from them.
         if item.get('domain_id') != 'Measurement' or item.get('vocabulary_id') != 'LOINC':

@@ -754,3 +754,18 @@ describe("create mode, dropdown", () => {
     expect(screen.getByLabelText("Answer 1 label")).toHaveValue("B");
   });
 });
+
+describe("search result markers", () => {
+  it("marks standard concepts with S and code-mapping targets with a target icon", async () => {
+    const row = (id: number, std: string | null, target: boolean) => ({
+      concept_id: id, concept_name: `Concept ${id}`, concept_code: `C${id}`, vocabulary_id: "LOINC",
+      domain_id: "Measurement", concept_class_id: "Lab Test", standard_concept: std,
+      is_code_mapping_target: target,
+    });
+    mockGet.mockResolvedValue({ data: { results: [row(1, "S", true), row(2, "S", false), row(3, null, false)] } });
+    render(<ConceptAssignDialog {...editProps} suggestQuery="albumin" />);
+    fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+    await waitFor(() => expect(screen.getAllByLabelText("Standard concept")).toHaveLength(2));
+    expect(screen.getAllByLabelText("Target of a code mapping")).toHaveLength(1);
+  });
+});
