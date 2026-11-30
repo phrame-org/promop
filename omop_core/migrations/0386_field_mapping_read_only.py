@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0381_rankers_disagree'),
+        ('omop_core', '0385_retire_invented_generator_codes'),
     ]
 
     operations = [
