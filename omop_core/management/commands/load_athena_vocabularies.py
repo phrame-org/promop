@@ -18,15 +18,15 @@ from django.core.management.base import CommandError
 from omop_core.management.embedding_command import EmbeddingLoadCommand
 from django.apps import apps
 from django.db import connection, transaction
-from django.db.models import Count
+from django.db.models import CASCADE, Count
 import requests
 
 import logging
 
-from omop_core.services import vocabulary_source
+from omop_core.services import concept_priority, vocabulary_source
 from omop_core.services.vocabulary_source import DEFAULT_LFS_URL, LOINC_ZIP_RE, sha256_file
 from omop_core.models import (
-    Vocabulary, Domain, ConceptClass, Concept,
+    Vocabulary, Domain, ConceptClass, Concept, ConceptMappingPriority,
     Relationship, ConceptRelationship, ConceptAncestor, CdmSource,
     VocabularyVersionHistory, record_vocabulary_version_history,
     VocabularyRelease,
@@ -120,8 +120,8 @@ _CDM_SOURCE_DEFAULTS = {
         'PRomop longitudinal patient record on the OMOP CDM 5.4 clinical '
         'tables with OHDSI oncology extensions and a derived PatientRecord projection.'
     ),
-    'source_documentation_reference': 'https://github.com/healthkey-ai',
-    'cdm_etl_reference': 'https://github.com/healthkey-ai',
+    'source_documentation_reference': 'https://github.com/phrame-org',
+    'cdm_etl_reference': 'https://github.com/phrame-org',
     'cdm_release_date': date(2026, 1, 1),
     'cdm_version': '5.4',
 }
@@ -729,6 +729,7 @@ class Command(EmbeddingLoadCommand):
             self._load_loinc_axes()
             self._publish_release(counts)
             self._resolve_field_concept_mappings()
+            self._resolve_field_value_mappings()
         elapsed = time.monotonic() - t0
         verb = 'would load' if dry_run else 'loaded'
         total = sum(counts.values())
@@ -794,6 +795,28 @@ class Command(EmbeddingLoadCommand):
         self._log(f'  {result.summary()}')
         if result.rollout_note():
             self._log(f'  {result.rollout_note()}')
+
+    def _resolve_field_value_mappings(self):
+        """Point carried-over answer-mapping proposals at the concepts just loaded (#1224).
+
+        Best effort, in a savepoint, like ``_resolve_field_concept_mappings``:
+        the load is complete, so a failure is logged with the manual fallback
+        (``manage.py resolve_field_value_mappings``) and never fails it.
+        """
+        from omop_core.services.field_value_mappings import resolve_unresolved
+
+        try:
+            with transaction.atomic():
+                counts = resolve_unresolved()
+        except Exception:
+            logger.exception('answer mappings: resolution failed after the load; '
+                             'run manage.py resolve_field_value_mappings')
+            self._log('  WARNING: answer mappings were not resolved; '
+                      'run manage.py resolve_field_value_mappings.')
+            return
+        if counts['resolved'] or counts['invalid'] or counts['non_standard']:
+            self._log(f"  Answer mappings: {counts['resolved']} resolved, "
+                      f"{counts['invalid']} retired, {counts['non_standard']} not standard.")
 
     def _load_loinc_axes(self):
         """Load LOINC axes from a LOINC release archive when available.
@@ -934,10 +957,32 @@ class Command(EmbeddingLoadCommand):
                     not field.auto_created
                     and getattr(field, 'many_to_one', False)
                     and field.related_model is Concept
+                    and field.remote_field.on_delete is not CASCADE
                 ):
                     references.append((model, field))
+        # A row that cascades is about its concept and means nothing without
+        # it: a curator's note, rank, Done mark or lock, a concept's embedding,
+        # a source code Suggest declined for it. The raw DELETE below runs no
+        # Django cascade, so they are removed here. Left alone, a one-to-one
+        # row's foreign key refuses the replacement; pointed at concept 0, two
+        # concepts' declines of one source code collide on their unique key.
+        tables = set(connection.introspection.table_names())
+        owned = [
+            (model, field)
+            for model in apps.get_models()
+            for field in model._meta.get_fields()
+            if not field.auto_created
+            and (getattr(field, 'one_to_one', False) or getattr(field, 'many_to_one', False))
+            and field.related_model is Concept
+            and field.remote_field.on_delete is CASCADE
+            # concept_embedding does not exist on a server without pgvector.
+            and model._meta.db_table in tables
+        ]
 
-        with connection.cursor() as cur:
+        # One transaction: the concept delete can still be refused (a unit
+        # preference protects its concept), and the notes, ranks and links
+        # detached before it must then come back with it.
+        with transaction.atomic(), connection.cursor() as cur:
             cur.execute(f'SELECT COUNT(*) FROM ({stale_sql}) stale', params)
             stale_count = cur.fetchone()[0]
             if not stale_count:
@@ -958,8 +1003,19 @@ class Command(EmbeddingLoadCommand):
                         f'UPDATE {table} SET {column} = {value} '
                         f'WHERE {column} IN ({stale_sql})', params
                     )
+            unranked = 0
+            for model, field in owned:
+                cur.execute(
+                    f'DELETE FROM {qn(model._meta.db_table)} '
+                    f'WHERE {qn(field.column)} IN ({stale_sql})', params
+                )
+                if model is ConceptMappingPriority:
+                    unranked = cur.rowcount
             cur.execute(f'DELETE FROM concept WHERE concept_id IN ({stale_sql})', params)
             cur.execute(f'DROP TABLE {_INCOMING_CONCEPT_TABLE}')
+            if unranked:
+                # Positions stay 1..N with no gaps (#1914).
+                concept_priority.renumber()
         self._log(
             f'  --replace: removed {stale_count:,} stale Athena concept(s); '
             'patient-owned rows were retained.'
@@ -1694,7 +1750,7 @@ class Command(EmbeddingLoadCommand):
         from django.core.management import call_command
 
         def seed_wearable_mappings():
-            self._log('  Seeding approved Apple and Garmin source-code mappings...')
+            self._log('  Seeding Apple and Garmin (approved) and Oura (proposed) source-code mappings...')
             call_command('seed_wearable_device_mappings', verbosity=verbosity)
 
         artifact = Path(__file__).resolve().parents[2] / 'data' / 'code_concept_mappings.json'

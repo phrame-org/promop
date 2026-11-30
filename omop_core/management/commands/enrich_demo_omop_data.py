@@ -28,7 +28,7 @@ The breast-cancer generators used to write the same kind of wrong code
 (85336-6 'DCIS intraductal extension' for PD-L1 immune cells, 96893-3 'ERBB2
 gene duplication' for the CPS, 76690-7 'Sexual orientation' for menopausal
 status, 21667-1 F5 for TP53, 62318-1 a Niemann-Pick screen for PIK3CA,
-21637-4 BRCA1 c.185delAG for BRCA2); migration 0329 retired those and the
+21637-4 BRCA1 c.185delAG for BRCA2); migration 0385 retired those and the
 generators now emit the real LOINC tests or a HealthKey concept.
 
 Values are drawn per person from a seed derived from person_id, so a given

@@ -10,7 +10,7 @@ matcher can actually read every field off a wrapped `PatientRecord` without rais
 `exact_matching` is not a PROMOP runtime dependency, so the whole module is skipped when it is
 not installed. Install it (the version CancerBot pins) to run this locally / in the convergence
 CI:
-    pip install "exact-matching @ git+https://github.com/healthkey-ai/exact@<sha>#subdirectory=matcher_app"
+    pip install "exact-matching @ git+https://github.com/phrame-org/exact@<sha>#subdirectory=matcher_app"
 """
 import pytest
 

@@ -10,7 +10,10 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import json
 import os
+
+from django.core.exceptions import ImproperlyConfigured
 from pathlib import Path
 import dj_database_url
 from dotenv import load_dotenv
@@ -179,6 +182,9 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'patient_portal.api.middleware.AuditLogMiddleware',
     'patient_portal.api.middleware.ForcePasswordChangeMiddleware',
+    # Ends a provider sign-in at its deadline, and a staff session that began
+    # with a password once staff passwords are off (docs/staff-sign-in.md).
+    'patient_portal.api.middleware.StaffSessionMiddleware',
     'patient_portal.api.middleware.DeprecationWarningMiddleware',
 ]
 
@@ -253,6 +259,15 @@ LOGGING = {
 # AUDIT_EVENT_RETENTION_DAYS env var, or per-run via `--days N`.
 AUDIT_EVENT_RETENTION_DAYS = int(os.environ.get('AUDIT_EVENT_RETENTION_DAYS', '2190'))
 
+# Patient invitations never accepted are deleted this many days after they
+# were last sent, once expired or cancelled, undoing the email they put on the person
+# (`purge_unaccepted_invitations`, run daily; patient_portal.invitation_retention).
+# 0 keeps them. A privacy policy that promises to delete what is held about
+# people invited who never joined sets its period here.
+PATIENT_INVITATION_RETENTION_DAYS = int(os.environ.get('PATIENT_INVITATION_RETENTION_DAYS', '0'))
+if not 0 <= PATIENT_INVITATION_RETENTION_DAYS <= 3650:
+    raise ImproperlyConfigured('PATIENT_INVITATION_RETENTION_DAYS must be between 0 (keep) and 3650 days.')
+
 ROOT_URLCONF = 'promop.urls'
 
 TEMPLATES = [
@@ -323,6 +338,32 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# How long a patient invitation link lasts, in days: the link's expires_at and
+# the email's "This link expires in N days". A deployment inviting members by
+# campaign may want longer. Org (staff) invitations keep their own 7 days.
+# The link claims the account, so a value outside 1-90 stops startup rather
+# than silently issuing links that live for years.
+INVITE_TTL_MAX_DAYS = 90
+
+
+def _invite_ttl_days(raw: str) -> int:
+    try:
+        days = int(raw)
+    except ValueError:
+        raise ImproperlyConfigured(f'INVITE_TTL_DAYS must be a whole number of days, not {raw!r}.') from None
+    if not 1 <= days <= INVITE_TTL_MAX_DAYS:
+        raise ImproperlyConfigured(f'INVITE_TTL_DAYS must be between 1 and {INVITE_TTL_MAX_DAYS} days, not {days}.')
+    return days
+
+
+INVITE_TTL_DAYS = _invite_ttl_days(os.environ.get('INVITE_TTL_DAYS', '7'))
+
+# A deployment's own patient invitation email: the dotted path of a function
+# ``(invitation, accept_url) -> (subject, body)``, for a deployment whose
+# members are not PROMOP's patients (its name, its wording). Empty: PROMOP's
+# email. Set in a deployment's settings module, not the environment.
+PATIENT_INVITATION_EMAIL = ''
+
 # Authentication-policy controls for local (email/password) accounts — PHR-S FM TI.1.1.
 # All env-configurable per organizational policy.
 AUTH_LOCKOUT_THRESHOLD = int(os.environ.get('AUTH_LOCKOUT_THRESHOLD', '5'))   # #03 consecutive failures before lockout
@@ -337,32 +378,61 @@ BREAK_GLASS_ALLOW_SERVICE = os.environ.get('BREAK_GLASS_ALLOW_SERVICE', 'false')
 # Hash-chain audit rows so row deletion/insertion is detectable (TI.2.2.1). Serializes
 # audit writes via an advisory lock; can be disabled under extreme write load.
 AUDIT_HASH_CHAIN_ENABLED = os.environ.get('AUDIT_HASH_CHAIN_ENABLED', 'true').lower() in ('1', 'true', 'yes')
+# How long a partner sign-in whose account was closed is refused, so a token
+# that is still valid cannot open a new, empty account (patient_portal.erasure).
+# Longer than any partner token lives; 0 turns the check off.
+ACCOUNT_CLOSED_BLOCK_SECONDS = int(os.environ.get('ACCOUNT_CLOSED_BLOCK_SECONDS', '86400'))
 
 # Data-exchange integrity & non-repudiation (S.3.6#10 / PH.2.3#09, issue #306).
 # Key used to sign exported FHIR bundles (HMAC-SHA256). Falls back to SECRET_KEY
 # when empty, mirroring the AUDIT_HMAC_KEY pattern.
 EXPORT_SIGNING_KEY = os.environ.get('EXPORT_SIGNING_KEY', '')
 
-_mailgun_configured = bool(
-    os.environ.get('MAILGUN_API_KEY') and os.environ.get('MAILGUN_SENDER_DOMAIN')
-)
 
-# Email — uses Mailgun HTTP API via django-anymail when configured,
-# falls back to console backend for local development.
-EMAIL_BACKEND = os.environ.get(
-    'EMAIL_BACKEND',
-    (
-        'anymail.backends.mailgun.EmailBackend'
-        if _mailgun_configured
-        else 'django.core.mail.backends.console.EmailBackend'
-    ),
-)
-ANYMAIL = {}
-if os.environ.get('MAILGUN_API_KEY'):
-    ANYMAIL['MAILGUN_API_KEY'] = os.environ['MAILGUN_API_KEY']
-if os.environ.get('MAILGUN_SENDER_DOMAIN'):
-    ANYMAIL['MAILGUN_SENDER_DOMAIN'] = os.environ['MAILGUN_SENDER_DOMAIN']
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'PROMOP <noreply@healthkey.ai>')
+def _email_settings(env) -> dict:
+    """The email settings that ``env`` asks for.
+
+    Twilio SendGrid when SENDGRID_API_KEY is set: its SMTP relay, at
+    SENDGRID_SMTP_HOST (smtp.eu.sendgrid.net for an EU-resident account), with
+    tracking off (promop.mail). Otherwise Mailgun's HTTP API, through anymail,
+    when MAILGUN_API_KEY and MAILGUN_SENDER_DOMAIN are set; otherwise the
+    console backend, for local development. EMAIL_BACKEND overrides the choice.
+    Values are stripped: a key pasted into a secret with its newline would
+    otherwise fail every sign-in to the relay.
+    """
+    value = {key: env.get(key, '').strip() for key in (
+        'SENDGRID_API_KEY', 'SENDGRID_SMTP_HOST', 'MAILGUN_API_KEY', 'MAILGUN_SENDER_DOMAIN')}
+    email = {'ANYMAIL': {k: value[k] for k in ('MAILGUN_API_KEY', 'MAILGUN_SENDER_DOMAIN') if value[k]}}
+    if value['SENDGRID_API_KEY']:
+        email.update(
+            EMAIL_BACKEND='promop.mail.SendGridSMTPBackend',
+            EMAIL_HOST=value['SENDGRID_SMTP_HOST'] or 'smtp.sendgrid.net',
+            EMAIL_PORT=587,
+            EMAIL_USE_TLS=True,
+            EMAIL_HOST_USER='apikey',  # SendGrid's fixed user name for an API key
+            EMAIL_HOST_PASSWORD=value['SENDGRID_API_KEY'],
+            EMAIL_TIMEOUT=30,  # a request that sends mail never hangs on the relay
+        )
+    elif value['MAILGUN_API_KEY'] and value['MAILGUN_SENDER_DOMAIN']:
+        email['EMAIL_BACKEND'] = 'anymail.backends.mailgun.EmailBackend'
+    else:
+        email['EMAIL_BACKEND'] = 'django.core.mail.backends.console.EmailBackend'
+    if env.get('EMAIL_BACKEND'):
+        email['EMAIL_BACKEND'] = env['EMAIL_BACKEND']
+    return email
+
+
+# Email — SendGrid's SMTP relay or Mailgun when configured; see _email_settings.
+_EMAIL = _email_settings(os.environ)
+EMAIL_BACKEND = _EMAIL['EMAIL_BACKEND']
+ANYMAIL = _EMAIL['ANYMAIL']
+EMAIL_HOST = _EMAIL.get('EMAIL_HOST', 'localhost')
+EMAIL_PORT = _EMAIL.get('EMAIL_PORT', 25)
+EMAIL_USE_TLS = _EMAIL.get('EMAIL_USE_TLS', False)
+EMAIL_HOST_USER = _EMAIL.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = _EMAIL.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_TIMEOUT = _EMAIL.get('EMAIL_TIMEOUT')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'PROMOP <support@phrame.org>')
 
 # Base URL used to build invitation accept links in emails.
 # Set APP_BASE_URL to your deployment URL (e.g. https://your-app.example.com)
@@ -370,6 +440,44 @@ APP_BASE_URL = os.environ.get(
     'APP_BASE_URL',
     os.environ.get('RENDER_EXTERNAL_URL', 'http://localhost:5173'),
 ).rstrip('/')
+
+# Public voting on wearable mapping proposals (#2678). Counted in the database,
+# under locks, so they hold whatever the cache backend and however many
+# workers: how many unconfirmed submissions one address may have waiting on one
+# share (the oldest gives way to a new one), and how many confirmation emails
+# are sent in 24 hours to one address across all shares, for one share, and by
+# this deployment to every address together. The last two are the backstop for
+# a sender who varies the address; past either, submissions are answered 503
+# until the day rolls on. An address is counted without its "+tag".
+MAPPING_VOTE_MAX_PENDING_PER_EMAIL = int(os.environ.get('MAPPING_VOTE_MAX_PENDING_PER_EMAIL', '3'))
+MAPPING_VOTE_MAX_EMAILS_PER_DAY = int(os.environ.get('MAPPING_VOTE_MAX_EMAILS_PER_DAY', '5'))
+MAPPING_VOTE_MAX_EMAILS_PER_SHARE_PER_DAY = int(
+    os.environ.get('MAPPING_VOTE_MAX_EMAILS_PER_SHARE_PER_DAY', '200'))
+MAPPING_VOTE_MAX_EMAILS_PER_DAY_TOTAL = int(os.environ.get('MAPPING_VOTE_MAX_EMAILS_PER_DAY_TOTAL', '500'))
+# Two-person rule for code mappings: the curator who proposed a destination may
+# not approve it (#2726, docs/concept_to_code_architecture.md). On wherever
+# DEBUG is off. A local development instance is usually one person, who could
+# otherwise approve nothing, so DEBUG (and with it the test runs, which set it)
+# turns it off unless MAPPING_SEPARATE_APPROVER says otherwise. Set it to false
+# on a deployed instance only when a single administrator runs it.
+def separate_approver_default(debug, raw):
+    """The setting's value: the variable when set, else on wherever DEBUG is off."""
+    raw = (raw or '').strip().lower()
+    return (not debug) if not raw else raw not in ('0', 'false', 'no', 'off')
+
+
+MAPPING_SEPARATE_APPROVER = separate_approver_default(DEBUG, os.environ.get('MAPPING_SEPARATE_APPROVER'))
+# Where the public voting throttles read the client's address. 0: the socket's
+# peer (REMOTE_ADDR), right only when nothing proxies the request. N >= 1: the
+# Nth entry from the right of X-Forwarded-For, the address the outermost of N
+# trusted proxies saw. Measure it per platform: one too many and the entry is
+# whatever the client typed, so every request is a fresh bucket; one too few
+# and it is a proxy's own address, so every voter shares one bucket. Only these
+# throttles read it; DRF's NUM_PROXIES is left as it is for everything else.
+MAPPING_VOTE_PROXY_HOPS = int(os.environ.get('MAPPING_VOTE_PROXY_HOPS', '0'))
+# Seconds the mail backend may take over one confirmation email. Applied to
+# that message's own connection, so no other sender's timeout changes.
+MAPPING_VOTE_EMAIL_TIMEOUT = int(os.environ.get('MAPPING_VOTE_EMAIL_TIMEOUT', '10'))
 
 # Internationalization
 LANGUAGE_CODE = 'en-us'
@@ -469,6 +577,55 @@ PHR_JWKS_CACHE_TTL = int(os.environ.get("PHR_JWKS_CACHE_TTL", "3600"))
 # including local development.
 PHR_AUDIENCE = os.environ.get("PHR_AUDIENCE", "")
 
+# ── Sign-up policy (patient_portal/signup_policy.py) ───────────────────────
+# The countries a member may sign up from (ISO 3166-1 alpha-2) and the age they
+# must declare per country. Unset, the pilot list and 18 apply. A value that is
+# not JSON of the right shape refuses to start, naming the variable.
+#   PHR_SIGNUP_COUNTRIES='["GB","IE","US"]'   PHR_SIGNUP_MINIMUM_AGES='{"CA": 19}'
+def _json_env(name, default, expected, example):
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be JSON, e.g. {example}") from None
+    if not isinstance(value, expected):
+        raise ImproperlyConfigured(f"{name} must be a JSON {expected.__name__}, e.g. {example}")
+    return value
+
+
+PHR_SIGNUP_COUNTRIES = _json_env("PHR_SIGNUP_COUNTRIES", None, list, '["GB","IE","US"]')
+PHR_SIGNUP_MINIMUM_AGES = _json_env("PHR_SIGNUP_MINIMUM_AGES", {}, dict, '{"CA": 19}')
+
+# Staff sign-in through OpenID Connect providers (docs/staff-sign-in.md), as
+# JSON: a list of {"key", "label", "issuer", "client_id", "client_secret_env",
+# "claims", "require_mfa"}. "claims" are values the ID token must carry, which
+# pin the organisation (Microsoft: {"tid": "<tenant id>"}; Google: {"hd":
+# "<domain>"}); "require_mfa" refuses a sign-in whose token does not say the
+# provider did two-step verification. Empty: no provider sign-in.
+STAFF_SIGN_IN_PROVIDERS = _json_env(
+    'STAFF_SIGN_IN_PROVIDERS', [], list,
+    '[{"key": "google", "label": "Google", "issuer": "https://accounts.google.com", ...}]',
+)
+# False: staff and superuser accounts cannot sign in with a password at all,
+# only through a provider above. Members are not affected.
+STAFF_PASSWORD_SIGN_IN = _env_bool('STAFF_PASSWORD_SIGN_IN', True)
+# The groups a staff invitation may give, and a staff manager may set: the
+# deployment's staff roles. Comma-separated names of existing groups.
+STAFF_ROLES = [r.strip() for r in os.environ.get('STAFF_ROLES', '').split(',') if r.strip()]
+STAFF_INVITATION_DAYS = max(1, int(os.environ.get('STAFF_INVITATION_DAYS', '7')))
+# How long a provider sign-in lasts, in hours, from the sign-in (not from the
+# last request): a working day by default, so someone whose provider account
+# is switched off is out by the end of it.
+STAFF_SESSION_HOURS = max(1, float(os.environ.get('STAFF_SESSION_HOURS', '8')))
+# The organisations whose members role staff act on (comma-separated slugs):
+# their support actions reach only members every one of whose records is in
+# one of them. Empty: role staff act on no member. Full staff are not limited.
+STAFF_ORGANIZATIONS = [o.strip() for o in os.environ.get('STAFF_ORGANIZATIONS', '').split(',') if o.strip()]
+# The time zone staff's dates are in ("the date the member asked").
+STAFF_TIME_ZONE = os.environ.get('STAFF_TIME_ZONE', '') or TIME_ZONE
+
 # ── Family auth: PROMOP as identity host (phr#43, docs/family-auth.md) ──────
 # PROMOP issues the HealthKey family's RS256 tokens for its own identities, so
 # a phr installation signs users in against PROMOP accounts. Off until a key
@@ -487,8 +644,17 @@ FAMILY_AUTH_SIGNUP_ORGS = _env_list("FAMILY_AUTH_SIGNUP_ORGS")
 # Each installation's origin, "slug=https://…" by sign-up org: an account that
 # signed up there gets its verification link to that installation, not PROMOP.
 FAMILY_AUTH_APP_URLS = _env_list("FAMILY_AUTH_APP_URLS")
+# The installations (sign-up org slugs) whose app serves /reset-password: their
+# accounts' reset links go there. Any other account resets on PROMOP's page.
+FAMILY_AUTH_RESET_APPS = _env_list("FAMILY_AUTH_RESET_APPS")
 
 FIREBASE_PROJECT_ID = os.environ.get("FIREBASE_PROJECT_ID", "")
+# The login issuer an importer may name in a person's external key
+# (POST /api/v1/persons/external-keys/): this deployment's Firebase project,
+# since a key only helps a login that presents it.
+PERSON_EXTERNAL_KEY_ISSUERS = (
+    [f"https://securetoken.google.com/{FIREBASE_PROJECT_ID}"] if FIREBASE_PROJECT_ID else []
+)
 FIREBASE_SKIP_REVOCATION_CHECK = os.environ.get(
     "FIREBASE_SKIP_REVOCATION_CHECK", "false"
 ).lower() in ("1", "true")
@@ -516,6 +682,46 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 # omop_core/mapping/anthropic_client.py).
 ANTHROPIC_WORKSPACE_ID = os.environ.get("ANTHROPIC_WORKSPACE_ID", "")
 JEV_API_KEY = os.environ.get("JEV_API_KEY", "")
+
+# Garmin Connect Developer Program app (#2802): a patient links their Garmin
+# account by OAuth and Garmin pushes their data to the webhook. All four must
+# be set before the Wearables tab offers "Garmin account".
+#   GARMIN_CLIENT_ID / GARMIN_CLIENT_SECRET: the app's consumer key and secret.
+#   GARMIN_WEBHOOK_SECRET: a random string of at least 32 characters, the last
+#     path segment of the URL registered with Garmin for every push type:
+#     <APP_BASE_URL>/api/v1/garmin/webhooks/<GARMIN_WEBHOOK_SECRET>/
+#   GARMIN_TOKEN_KEY: the Fernet key patients' Garmin tokens are stored under,
+#     a key of its own so that neither a database dump nor SECRET_KEY reads
+#     them. GARMIN_TOKEN_KEY_FALLBACKS (comma-separated) lists earlier keys,
+#     which still decrypt while tokens are re-encrypted under the new one.
+# The redirect URL registered with Garmin is
+# <APP_BASE_URL>/api/v1/garmin/oauth/callback/ unless GARMIN_REDIRECT_URI says
+# otherwise; it must match the registration exactly.
+GARMIN_CLIENT_ID = os.environ.get('GARMIN_CLIENT_ID', '')
+GARMIN_CLIENT_SECRET = os.environ.get('GARMIN_CLIENT_SECRET', '')
+GARMIN_WEBHOOK_SECRET = os.environ.get('GARMIN_WEBHOOK_SECRET', '')
+GARMIN_REDIRECT_URI = os.environ.get('GARMIN_REDIRECT_URI', '')
+GARMIN_TOKEN_KEY = os.environ.get('GARMIN_TOKEN_KEY', '')
+GARMIN_TOKEN_KEY_FALLBACKS = _env_list('GARMIN_TOKEN_KEY_FALLBACKS')
+
+# Oura API app (#2900): a patient links their Oura account by OAuth and this
+# server reads their days. Register the app at
+# https://cloud.ouraring.com/oauth/applications (Oura caps an unapproved app at
+# ten users).
+#   OURA_CLIENT_ID / OURA_CLIENT_SECRET: the app's client id and secret.
+# Tokens are stored under GARMIN_TOKEN_KEY (the wearable token key, named for
+# Garmin, which came first), so it must be set as well. The redirect URL
+# registered with Oura is <APP_BASE_URL>/api/v1/oura/oauth/callback/ unless
+# OURA_REDIRECT_URI says otherwise; it must match the registration exactly.
+OURA_CLIENT_ID = os.environ.get('OURA_CLIENT_ID', '')
+OURA_CLIENT_SECRET = os.environ.get('OURA_CLIENT_SECRET', '')
+OURA_REDIRECT_URI = os.environ.get('OURA_REDIRECT_URI', '')
+
+# Open Wearables SDK routes (#2810): a phone app built on the Open Wearables
+# SDK syncs HealthKit and Health Connect straight to this deployment. Needs no
+# credentials; set to false to answer 404 on the routes and hide the panel.
+OPEN_WEARABLES_SYNC_ENABLED = os.environ.get(
+    'OPEN_WEARABLES_SYNC_ENABLED', 'true').strip().lower() in ('1', 'true', 'yes')
 JEV_API_URL = os.environ.get("JEV_API_URL", "https://api.typesafe.ai/v1/systemone")
 
 # loinc.org release API. LOINC is licensed, so there is no anonymous access and
@@ -598,6 +804,18 @@ REST_FRAMEWORK = {
         # 300/minute would otherwise become the new ceiling once per-row request
         # overhead is gone.
         'omop_write': os.environ.get('OMOP_WRITE_THROTTLE_RATE', '300/minute'),
+        # The public voting pages for wearable mapping proposals (#2678): no
+        # account, so keyed by client address (MAPPING_VOTE_PROXY_HOPS below
+        # says where that address is read from). Reading the page, submitting
+        # votes (which sends an email) and following the emailed link each
+        # have their own bucket. Submitting is generous on purpose: a working
+        # group voting from one meeting room is one address. What bounds
+        # outgoing mail is counted in the database: MAPPING_VOTE_MAX_* below.
+        'mapping_vote_read': os.environ.get('MAPPING_VOTE_READ_THROTTLE_RATE', '60/minute'),
+        # Builds a file (the Word document is ~0.5s of CPU), so tighter than the page read.
+        'mapping_vote_export': os.environ.get('MAPPING_VOTE_EXPORT_THROTTLE_RATE', '20/minute'),
+        'mapping_vote_submit': os.environ.get('MAPPING_VOTE_SUBMIT_THROTTLE_RATE', '30/hour'),
+        'mapping_vote_confirm': os.environ.get('MAPPING_VOTE_CONFIRM_THROTTLE_RATE', '60/hour'),
     },
 }
 
@@ -654,9 +872,13 @@ SECURE_HSTS_PRELOAD = _env_bool('SECURE_HSTS_PRELOAD', True)
 SECURE_CONTENT_TYPE_NOSNIFF = _env_bool('SECURE_CONTENT_TYPE_NOSNIFF', True)
 X_FRAME_OPTIONS = os.environ.get('X_FRAME_OPTIONS', 'DENY')
 # Only trust this header behind a proxy that strips client-supplied values.
-# Render supplies such a proxy; direct/local servers default to no trust.
+# Render and Cloud Run (K_SERVICE) supply such a proxy; direct/local servers
+# default to no trust. Without it every absolute URL Django builds -- the
+# code-mapping list's Link next/prev, for one -- is http://, and a client
+# that follows it sends its bearer token in cleartext (#2451).
 TRUST_PROXY_SSL_HEADER = _env_bool('TRUST_PROXY_SSL_HEADER', bool(
     _env_bool('RENDER') or _render_hostname or os.environ.get('RENDER_EXTERNAL_URL')
+    or os.environ.get('K_SERVICE')
 ))
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https') if TRUST_PROXY_SSL_HEADER else None
 
@@ -846,6 +1068,14 @@ PROLOG_PARTICIPANT_RESOLVER = 'patient_portal.services.prolog_participant_id'
 # Mints the person for a respondent who is not signed in (PROlog RUN-2). The
 # counterpart to resolve_or_create_person, which needs an Identity.
 PROLOG_PARTICIPANT_FACTORY = 'patient_portal.services.create_unidentified_person'
+# What promop knows about a signed-in patient that a questionnaire may declare
+# as a fact and show a question by (PROlog DEF-14, RUN-23): the catalogue in
+# patient_portal.prolog_facts.
+PROLOG_FACTS_PROVIDER = 'patient_portal.prolog_facts.facts_for'
+# An update of a revisable questionnaire starts from the patient's record as it
+# stands now, read back through its record mapping, not from answers check-ins
+# have since overtaken (PROlog RUN-4; patient_portal/survey_record_revision.py).
+PROLOG_REVISION_ANSWERS_PROVIDER = 'patient_portal.survey_record_revision.revision_answers'
 
 # Deployment-supplied content, mounted read-only. Empty by default: a PRomop
 # that offers no surveys loads none.
@@ -857,6 +1087,11 @@ PROLOG_THEME_DIRS = [d for d in os.environ.get('PROLOG_THEME_DIRS', '').split(os
 # environment variable gets nothing — which is how it went unnoticed until a
 # real notice was mounted.
 PROLOG_LEGAL_DIRS = [d for d in os.environ.get('PROLOG_LEGAL_DIRS', '').split(os.pathsep) if d]
+# Record mappings: which answers of which survey versions a deployment writes
+# into the patient's own record when a response is submitted
+# (patient_portal/survey_record_mapping.py). Data, reviewed like a definition.
+# Empty by default: answers stay in the survey tables (PROlog DEP-7).
+PROLOG_RECORD_MAPPING_DIRS = [d for d in os.environ.get('PROLOG_RECORD_MAPPING_DIRS', '').split(os.pathsep) if d]
 
 # The built runner front end, when a deployment mounts one. It is a separate SPA
 # from PRomop's own, so its assets are served under their own prefix
@@ -880,6 +1115,22 @@ PROLOG_MACHINE_LANGUAGES = [
     lang.strip() for lang in os.environ.get('PROLOG_MACHINE_LANGUAGES', '').split(',') if lang.strip()
 ]
 PROLOG_PUBLIC_URL = os.environ.get('PROLOG_PUBLIC_URL', APP_BASE_URL)
+# The smallest count PROlog's survey report and admin show (RUN-24): a count
+# under it reads "fewer than N". 0 shows every count; a deployment whose privacy
+# policy promises no figure for a small group sets that size. Refused here, not
+# only by PROlog's system check (E003): gunicorn and scheduled jobs never run
+# the checks, and a negative floor would show every count.
+def _stats_min_count(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ImproperlyConfigured(f'PROLOG_STATS_MIN_COUNT must be a whole number of 0 or more, not {raw!r}.') from None
+    if value < 0:
+        raise ImproperlyConfigured(f'PROLOG_STATS_MIN_COUNT must be 0 or more, not {value}.')
+    return value
+
+
+PROLOG_STATS_MIN_COUNT = _stats_min_count(os.environ.get('PROLOG_STATS_MIN_COUNT', '0'))
 
 # Sharing a Personal Health Record (patient_portal/api/phr/sharing.py).
 # PHR_SHARE_URL is where the app that shows a shared record lives; the link is
@@ -895,7 +1146,7 @@ PHR_OUTCOME_SURVEYS = [
 ]
 PHR_SHARE_SECRET = os.environ.get('PHR_SHARE_SECRET', '')
 # The product name in the invite email ("<name> shared their <product> record").
-PHR_SHARE_PRODUCT_NAME = os.environ.get('PHR_SHARE_PRODUCT_NAME', 'HealthKey')
+PHR_SHARE_PRODUCT_NAME = os.environ.get('PHR_SHARE_PRODUCT_NAME', 'PHRAME')
 # Where a scan happened is read from headers the edge sets from the client IP
 # (e.g. a load balancer's {client_city}). Only list headers the edge overwrites:
 # a client can send any header. Unset, scans are logged without a place.
@@ -909,3 +1160,16 @@ PHR_SHARE_GEO_HEADERS = {
     if os.environ.get(f'PHR_SHARE_GEO_{key.upper()}_HEADER')
 }
 PROLOG_EMAIL_FROM = os.environ.get('PROLOG_EMAIL_FROM', DEFAULT_FROM_EMAIL)
+
+# Provisional data (#2434): OMOP rows written from proposed, not yet approved,
+# mappings carry a `confidence` percentage. Off, every writer behaves as it did
+# before the feature and a clinical write that carries a confidence is refused.
+# docs/provisional_data_plan.md#settings
+PROVISIONAL_DATA_ENABLED = os.environ.get(
+    'PROVISIONAL_DATA_ENABLED', 'false').strip().lower() in ('1', 'true', 'yes')
+# Least confidence (percent) a provisional row is written at.
+try:
+    PROVISIONAL_CONFIDENCE_FLOOR = max(0, min(100, int(
+        os.environ.get('PROVISIONAL_CONFIDENCE_FLOOR', '70'))))
+except ValueError:
+    PROVISIONAL_CONFIDENCE_FLOOR = 70   # a typo must not stop the app from loading

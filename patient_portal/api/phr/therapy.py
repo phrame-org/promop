@@ -19,10 +19,11 @@ from django.utils import timezone
 
 from omop_core.models import DrugExposure, ProcedureOccurrence
 from omop_core.services.medication_context import drug_event_concepts, phr_medication_contexts
-from omop_oncology.models import EpisodeEvent
+from omop_core.services.provisional import real_or_provisional
+from omop_oncology.models import Episode, EpisodeEvent
 
 from .names import drug_name, procedure_name
-from .sources import row_sources, source
+from .sources import PATIENT, PATIENT_SELF_REPORT_TYPE_CONCEPT_ID, row_sources, source
 
 # Response categories, explained without disease-specific thresholds: the
 # numbers behind them differ between cancers (IMWG for myeloma, RECIST for
@@ -71,19 +72,29 @@ def _line_rows(person, episode_id: int | None) -> list[DrugExposure]:
     ids = EpisodeEvent.objects.filter(episode_id=episode_id,
         episode_event_field_concept_id__in=drug_event_concepts().values('pk')).values_list('event_id', flat=True)
     return list(
-        DrugExposure.objects.filter(person=person, drug_exposure_id__in=list(ids), is_erroneous=False)
+        real_or_provisional(
+            DrugExposure.objects.filter(person=person, drug_exposure_id__in=list(ids), is_erroneous=False))
         .select_related('drug_concept', 'drug_source_concept', 'visit_occurrence')
         .order_by('drug_exposure_start_date', 'drug_exposure_id')
     )
 
 
-def _line_source(ctx: '_Context', rows: list[DrugExposure], start: date) -> dict[str, Any]:
-    """Where the line was given: its first medicine's care site, else the record's facility."""
+def _line_source(ctx: '_Context', rows: list[DrugExposure], start: date,
+                 episode_id: int | None = None) -> dict[str, Any]:
+    """Where the line was given: its first medicine's care site, else the record's facility.
+
+    A line the patient reported (its medicine, or the line itself when no
+    medicine is recorded, typed patient self-report) is the patient's.
+    """
     if rows:
         first = row_sources(DrugExposure, rows[:1], type_attr='drug_type_concept',
                             date_attr='drug_exposure_start_date')[rows[0].pk]
-        if first.get('facility'):
+        if first.get('facility') or first['kind'] == PATIENT:
             return {**first, 'date': start.isoformat()}
+    elif episode_id is not None and Episode.objects.filter(
+        pk=episode_id, episode_type_concept_id=PATIENT_SELF_REPORT_TYPE_CONCEPT_ID,
+    ).exists():
+        return source(PATIENT, None, start)
     return source('record', ctx.facility, start)
 
 
@@ -104,7 +115,8 @@ def _medications(person, episode_id: int | None) -> list[dict[str, Any]]:
     ids = EpisodeEvent.objects.filter(episode_id=episode_id,
         episode_event_field_concept_id__in=drug_event_concepts().values('pk')).values_list('event_id', flat=True)
     rows = list(
-        DrugExposure.objects.filter(person=person, drug_exposure_id__in=list(ids), is_erroneous=False)
+        real_or_provisional(
+            DrugExposure.objects.filter(person=person, drug_exposure_id__in=list(ids), is_erroneous=False))
         .select_related('drug_concept', 'drug_source_concept', 'visit_occurrence')
         .order_by('drug_exposure_start_date', 'drug_exposure_id')
     )
@@ -149,7 +161,7 @@ class _Context:
         self.person, self.record = person, record
         self.today = timezone.localdate()
         self.procedures = list(
-            ProcedureOccurrence.objects.filter(person=person, is_erroneous=False)
+            real_or_provisional(ProcedureOccurrence.objects.filter(person=person, is_erroneous=False))
             .select_related('procedure_concept', 'procedure_source_concept', 'visit_occurrence')
             .order_by('procedure_date')
         )
@@ -161,6 +173,9 @@ class _Context:
                 person=person, subject=PatientStatement.SUBJECT_THERAPY_LINE)
         }
         self.facility = record.facility_name if record else None
+        from omop_oncology.models import TherapyLineDetail
+
+        self.details = {d.episode_id: d for d in TherapyLineDetail.objects.filter(episode__person=person)}
 
 
 def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
@@ -188,8 +203,9 @@ def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
         'outcome': _outcome(entry.get('outcome')),
         'intent': (entry.get('intent') or '').strip() or None,
         'stopped_because': STOP_REASONS.get(reason.lower().replace(' ', '_'), reason) or None,
-        'source': _line_source(ctx, _line_rows(ctx.person, entry.get('episode_id')), start),
+        'source': _line_source(ctx, _line_rows(ctx.person, entry.get('episode_id')), start, entry.get('episode_id')),
     }
+    line.update(_line_detail(ctx.details.get(entry.get('episode_id')), entry))
     told = ctx.reasons.get(line['id'])
     if told is not None:
         from .statements import END_REASONS
@@ -198,6 +214,48 @@ def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
             'reason': told.reason, 'label': END_REASONS.get(told.reason, told.reason), 'note': told.note or None,
         }.items() if v is not None}
     return {k: v for k, v in line.items() if v is not None and v != []}
+
+
+def _dated(day, precision) -> dict[str, Any] | None:
+    if day is None:
+        return None
+    iso = day if isinstance(day, str) else day.isoformat()
+    return {k: v for k, v in {'date': iso, 'precision': precision}.items() if v is not None}
+
+
+def _line_detail(detail, entry: dict) -> dict[str, Any]:
+    """What the patient said about the line beyond its dates and regimen
+    (TherapyLineDetail): each date's precision, when it came back, whether it
+    is still received, whether its response had been assessed, a clinical
+    trial, maintenance and the expected end.
+
+    ``response_assessed`` is what the patient last said: false, their response
+    had not been assessed yet; true, they gave a response (its type is the
+    line's ``outcome`` when one is known). Absent when they said neither, and
+    on a line with no detail (one from the record, not a questionnaire). The
+    line's ``outcome`` outranks it: a response recorded since stands."""
+    if detail is None:
+        came = _dated(entry.get('progression_date'), None)
+        return {'came_back': came} if came else {}
+    maintenance = {k: v for k, v in {
+        'answer': detail.maintenance,
+        'medicine': detail.maintenance_medicine or None,
+        'start': _dated(detail.maintenance_start_date, detail.maintenance_start_date_precision),
+        'end': _dated(detail.maintenance_end_date, detail.maintenance_end_date_precision),
+        'ongoing': detail.maintenance_ongoing,
+    }.items() if v is not None}
+    precision = {k: v for k, v in {
+        'start': detail.start_date_precision, 'end': detail.end_date_precision,
+    }.items() if v}
+    return {k: v for k, v in {
+        'precision': precision or None,
+        'came_back': _dated(entry.get('progression_date'), detail.progression_date_precision),
+        'ongoing': detail.ongoing,
+        'response_assessed': detail.response_assessed,
+        'clinical_trial': detail.clinical_trial,
+        'maintenance': maintenance or None,
+        'expected_end': _dated(detail.expected_end_date, detail.expected_end_date_precision),
+    }.items() if v is not None}
 
 
 def _primary(ctx: _Context) -> list[dict[str, Any]]:

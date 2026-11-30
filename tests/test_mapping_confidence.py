@@ -58,7 +58,8 @@ def test_forward_suggest_stores_the_winners_confidence(monkeypatch, concepts):
         candidates[0], 'high confidence: match',
         [{'concept_id': candidates[0]['concept_id'], 'confidence': 0.85, 'ranker': 'anthropic'}],
     ))
-    suggestions.suggest_mappings('condition', strategies=['umls'], min_occurrences=1, resuggest=True)
+    suggestions.suggest_mappings('condition', strategies=['umls'], min_occurrences=1, resuggest=True,
+                                ranking_model='anthropic')
     row.refresh_from_db()
     assert row.target_concept_id == curator_pick.pk
     assert row.suggestion_confidence == 0.85
@@ -122,8 +123,8 @@ def test_detail_orders_by_confidence_with_unscored_rows_last(client, albumin):
 def test_dual_ranking_stores_the_winning_rankers_score(monkeypatch):
     """A declining Jev still scores candidates; that is not the winner's score."""
     chosen = {'concept_id': 7, 'concept_name': 'X'}
-    monkeypatch.setattr(suggestions, 'rank_candidates', lambda *a, **kw: (
-        chosen, 'low confidence: weak', [{'concept_id': 7, 'confidence': 0.25, 'ranker': 'anthropic'}]))
+    monkeypatch.setattr(suggestions, 'rank_candidates_reranker', lambda *a, **kw: (
+        chosen, 'low confidence: weak', [{'concept_id': 7, 'confidence': 0.25, 'ranker': 'reranker'}]))
     monkeypatch.setattr(suggestions, 'rank_candidates_jev', lambda *a, **kw: (
         None, 'No suitable concept (Jev ranking).', [{'concept_id': 7, 'confidence': 0.6, 'ranker': 'jev'}]))
     winner, _note, alternatives, _timings = suggestions.rank_candidates_dispatch(

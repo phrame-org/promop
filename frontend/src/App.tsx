@@ -21,12 +21,15 @@ import OrgAdminPage from "@/components/OrgAdmin/OrgAdminPage";
 import ServiceApplicationsPage from "@/components/OrgAdmin/ServiceApplicationsPage";
 import FieldMappingPage from "@/components/FieldMappings/FieldMappingPage";
 import CodeMappingPage from "@/components/CodeMappings/CodeMappingPage";
-import SourceSystemManagementPage from "@/components/CodeMappings/SourceSystemManagementPage";
+import FacilityBrowsePage from "@/components/CodeMappings/FacilityBrowsePage";
 import SuggestRunLogPage from "@/components/CodeMappings/SuggestRunLogPage";
 import RelevanceSignalsPage from "@/components/MappingHub/RelevanceSignalsPage";
 import CodeMappingAccuracyPage from "@/components/CodeMappings/CodeMappingAccuracyPage";
+import MappingAccuracyAnalyticsPage from "@/components/CodeMappings/MappingAccuracyAnalyticsPage";
 import MappingHubPage from "@/components/MappingHub/MappingHubPage";
+import { canViewMappings, isAnalystOnly, isStaffOrOrgAdmin, ownPersonId } from "@/utils/roles";
 import DiseaseCategoryPage from "@/components/MappingHub/DiseaseCategoryPage";
+import ChronicConditionOverridesPage from "@/components/MappingHub/ChronicConditionOverridesPage";
 import TherapyMappingPage from "@/components/TherapyMappings/TherapyMappingPage";
 import OrgLogin from "@/components/Auth/OrgLogin";
 import OrgSignup from "@/components/Auth/OrgSignup";
@@ -34,7 +37,10 @@ import ForgotPassword from "@/components/Auth/ForgotPassword";
 import VerifyEmail from "@/components/Auth/VerifyEmail";
 import VerifyEmailBanner from "@/components/Auth/VerifyEmailBanner";
 import UserProfilePage from "@/components/User/UserProfilePage";
+import RolesPage from "@/components/Roles/RolesPage";
 import { useAuth } from "@/hooks/useAuth";
+import PublicVotePage from "@/components/MappingVotes/PublicVotePage";
+import ConfirmVotesPage from "@/components/MappingVotes/ConfirmVotesPage";
 
 function OrgHome({
   currentUser,
@@ -96,29 +102,42 @@ function AppRoutes() {
   }
 
   const isPatient = !!currentUser?.is_patient;
+  // An analyst-only account sees no patient data (#2416): its home is the
+  // Code Mapping page, and the patient pages send it there.
+  const analystOnly = isAnalystOnly(currentUser);
+  // Garmin's and Oura's consent pages return to "/?garmin=<outcome>" (#2802)
+  // and "/?oura=<outcome>" (#2900). A patient's
+  // home is their record; an account that is also staff or a professional has
+  // the patient list there, so it is taken on to its own record, where the
+  // Wearables tab shows the outcome (#2816).
+  const ownRecordId = ownPersonId(currentUser);
+  const garminReturn = ownRecordId != null && ["garmin", "oura"].some((name) => new URLSearchParams(location.search).has(name))
+    ? `/patient/${ownRecordId}${location.search}`
+    : null;
 
   // Provider-only routes: require a signed-in provider. Signed-in patients are
   // redirected home (their own record); logged-out users go to login.
   const providerRoute = (element: ReactNode) => {
     if (!currentUser) return <Navigate to="/login" replace />;
     if (isPatient) return <Navigate to="/" replace />;
+    if (analystOnly) return <Navigate to="/code-mappings" replace />;
     return element;
   };
 
-  // Mapping curation is available to any professional role (staff, org_admin,
-  // doctor, analyst).  Doctors and analysts can propose; only staff and
-  // org_admin can approve.  The API independently enforces the same policy.
-  const hasProfessionalRole = currentUser?.is_staff || currentUser?.is_org_admin
-    || currentUser?.org_accesses?.some(a => ['org_admin', 'doctor', 'analyst'].includes(a.role ?? ''));
-  const mappingAdminRoute = (element: ReactNode) => {
+  // Roles are additive (#2416). Every professional role opens the mapping
+  // pages; a doctor reads them, and writing (create, edit, propose, Suggest)
+  // is for staff, org_admin and the analyst grant, which each page hides
+  // from a reader. Analysts propose; only staff and org_admin approve. The
+  // API independently enforces the same policy.
+  const mappingRoute = (element: ReactNode) => {
     if (!currentUser) return <Navigate to="/login" replace />;
-    if (!hasProfessionalRole) return <Navigate to="/" replace />;
+    if (!canViewMappings(currentUser)) return <Navigate to="/" replace />;
     return element;
   };
 
   const orgAdminRoute = (element: ReactNode) => {
     if (!currentUser) return <Navigate to="/login" replace />;
-    if (!(currentUser.is_staff || currentUser.is_org_admin)) return <Navigate to="/" replace />;
+    if (!isStaffOrOrgAdmin(currentUser)) return <Navigate to="/" replace />;
     return element;
   };
 
@@ -152,6 +171,10 @@ function AppRoutes() {
           currentUser ? (
             isPatient ? (
               <PatientHome user={currentUser} onLogout={logout} />
+            ) : analystOnly ? (
+              <Navigate to="/code-mappings" replace />
+            ) : garminReturn ? (
+              <Navigate to={garminReturn} replace />
             ) : (
               <PatientList />
             )
@@ -167,15 +190,19 @@ function AppRoutes() {
       <Route path="/stats" element={<Navigate to="/org-admin" replace />} />
       <Route path="/service-applications" element={currentUser?.is_staff ? <ServiceApplicationsPage /> : <Navigate to={currentUser ? "/" : "/login"} replace />} />
       <Route path="/org-admin" element={orgAdminRoute(<OrgAdminPage />)} />
-      <Route path="/mappings" element={mappingAdminRoute(<MappingHubPage />)} />
-      <Route path="/field-mappings" element={mappingAdminRoute(<FieldMappingPage />)} />
-      <Route path="/code-mappings" element={mappingAdminRoute(<CodeMappingPage />)} />
-      <Route path="/code-mappings/source-systems" element={mappingAdminRoute(<SourceSystemManagementPage />)} />
-      <Route path="/code-mappings/suggest-runs/:runId" element={mappingAdminRoute(<SuggestRunLogPage />)} />
-      <Route path="/code-mappings/accuracy" element={mappingAdminRoute(<CodeMappingAccuracyPage />)} />
-      <Route path="/therapy-mappings" element={mappingAdminRoute(<TherapyMappingPage />)} />
-      <Route path="/relevance-signals" element={mappingAdminRoute(<RelevanceSignalsPage />)} />
-      <Route path="/disease-category-mappings" element={mappingAdminRoute(<DiseaseCategoryPage />)} />
+      <Route path="/roles" element={currentUser ? <RolesPage /> : <Navigate to="/login" replace />} />
+      <Route path="/mappings" element={mappingRoute(<MappingHubPage />)} />
+      <Route path="/field-mappings" element={mappingRoute(<FieldMappingPage />)} />
+      <Route path="/code-mappings" element={mappingRoute(<CodeMappingPage />)} />
+      <Route path="/code-mappings/facilities" element={mappingRoute(<FacilityBrowsePage />)} />
+      <Route path="/code-mappings/source-systems" element={<Navigate to="/code-mappings/facilities" replace />} />
+      <Route path="/code-mappings/suggest-runs/:runId" element={mappingRoute(<SuggestRunLogPage />)} />
+      <Route path="/code-mappings/accuracy" element={mappingRoute(<CodeMappingAccuracyPage />)} />
+      <Route path="/code-mappings/accuracy/analytics" element={mappingRoute(<MappingAccuracyAnalyticsPage />)} />
+      <Route path="/therapy-mappings" element={mappingRoute(<TherapyMappingPage />)} />
+      <Route path="/relevance-signals" element={mappingRoute(<RelevanceSignalsPage />)} />
+      <Route path="/disease-category-mappings" element={mappingRoute(<DiseaseCategoryPage />)} />
+      <Route path="/chronic-condition-overrides" element={mappingRoute(<ChronicConditionOverridesPage />)} />
       <Route
         path="/profile"
         element={
@@ -189,7 +216,36 @@ function AppRoutes() {
   );
 }
 
+/**
+ * The public voting pages (#2678): `/vote#<token>` and the emailed
+ * `/vote/confirm#<token>`. The token is the URL fragment, so it never reaches
+ * a server log. Their visitors have no account, so these routes are chosen
+ * before anything reads the session: `AppRoutes` calls `useAuth`, which asks
+ * the server who is signed in and sends a stranger to the login page.
+ * Nothing here redirects into the app either.
+ */
+const isPublicVotePath = (path: string) => path === "/vote" || path.startsWith("/vote/");
+
+function PublicVoteRoutes() {
+  return (
+    <Routes>
+      <Route path="/vote" element={<PublicVotePage />} />
+      <Route path="/vote/confirm" element={<ConfirmVotesPage />} />
+      <Route
+        path="*"
+        element={
+          <div className="flex min-h-dvh items-start justify-center bg-slate-50 px-4 py-12">
+            <h1 className="text-xl font-semibold text-slate-900">This link is not available</h1>
+          </div>
+        }
+      />
+    </Routes>
+  );
+}
+
 export default function App() {
+  const location = useLocation();
+  if (isPublicVotePath(location.pathname)) return <PublicVoteRoutes />;
   return (
     <div className="min-h-dvh">
       <div className="app-page-content">

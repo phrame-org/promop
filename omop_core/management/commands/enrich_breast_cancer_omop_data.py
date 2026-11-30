@@ -153,7 +153,7 @@ _BC_HISTOLOGY_TYPES = [
     'Invasive lobular carcinoma of breast',
     'Breast carcinoma, NOS',
 ]
-# Gene-specific LOINC tests (see generate_synthea_bc; migration 0329).
+# Gene-specific LOINC tests (see generate_synthea_bc; migration 0385).
 _BC_MUTATION_LOINCS = [
     ('21636-6', 'BRCA1'),
     ('79208-5', 'BRCA2'),

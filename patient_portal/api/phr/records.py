@@ -15,6 +15,7 @@ from django.utils.text import slugify
 
 from omop_core.models import DrugExposure, Measurement, PatientDocument, ProcedureOccurrence, Provider
 from omop_core.services.medication_context import drug_event_concepts, phr_medication_contexts
+from omop_core.services.provisional import real_or_provisional, without_shadowed
 
 from patient_portal.models import PatientStatement
 
@@ -52,7 +53,9 @@ def _is_current(row: DrugExposure, today: date) -> bool:
 
 def _exposures(person):
     return list(
-        DrugExposure.objects.filter(person=person, is_erroneous=False)
+        # Real rows only: a medication is asked about and answered against its
+        # row, which a proposal must not stand in for.
+        real_or_provisional(DrugExposure.objects.filter(person=person, is_erroneous=False))
         .select_related('drug_concept', 'drug_source_concept', 'visit_occurrence')
         .order_by('-drug_exposure_start_date', '-drug_exposure_id')
     )
@@ -93,8 +96,22 @@ def _statements(person, subject: str) -> dict[str, PatientStatement]:
 
 
 # Prescriptions from the record wait for the patient to say whether they took
-# them only when given in the last year; older ones count as taken (#123).
+# them only when given in the last year. Older ones count as taken and over,
+# even when the record never ended them: a patient switches the few they still
+# take rather than stopping the many they don't (#123).
 ASK_WITHIN = timedelta(days=365)
+
+
+# Key in a medication statement's ``details``: the newest prescription row of
+# the drug when the patient answered.
+THROUGH_ROW = 'through_row'
+
+
+def newest_row_id(person, key: str) -> int | None:
+    """The id of the newest row of a medication group, the anchor a statement
+    is stored with."""
+    rows = _medication_groups(person)[0].get(key)
+    return max(r.pk for r in rows) if rows else None
 
 
 def _summary(key: str, rows: list[DrugExposure], sources: dict, today: date,
@@ -106,6 +123,32 @@ def _summary(key: str, rows: list[DrugExposure], sources: dict, today: date,
     ended = None if current or not ends else max(ends)
     in_line = all(getattr(r, 'in_line_of_therapy', False) for r in rows)
     source = sources[latest.pk]
+    old = source['kind'] == 'record' and not in_line and latest.drug_exposure_start_date < today - ASK_WITHIN
+    # An old prescription the record never ended may be one the patient still
+    # takes: it shows as taken and over, and takes "taking" as well as the
+    # past answers. It is current only through open-ended rows: one with an end
+    # date still to come says it runs on, whichever row is newest (#2554).
+    # Judged on the record alone, as answers are validated.
+    runs_on = any(r.drug_exposure_end_date and r.drug_exposure_end_date >= today for r in rows)
+    may_still_take = old and current and not runs_on
+    # A past answer describes the prescription it was given for. Once the drug
+    # is current again for another reason, a renewal, the answer is stale and
+    # the patient is asked again (#2544).
+    if (statement is not None and statement.status in (PatientStatement.TOOK, PatientStatement.NOT_TAKEN)
+            and current and not may_still_take):
+        statement = None
+    # An answer that ends the question or records a stop describes the newest
+    # prescription at the time (``through_row``). A row added since is a later
+    # course it was not given for, even once that course has ended again, or
+    # when it starts before the stop: ids, not dates, say which came later,
+    # because a renewal can be ingested after the answer with an earlier start
+    # date (#2562). Answers stored before this have no anchor and keep to the
+    # rule above.
+    if statement is not None and statement.status in (
+            PatientStatement.TOOK, PatientStatement.NOT_TAKEN, PatientStatement.STOPPED):
+        through = (statement.details or {}).get(THROUGH_ROW)
+        if isinstance(through, int) and max(r.pk for r in rows) > through:
+            statement = None
     confirmation = None
     if with_statements and statement is not None:
         confirmation = {k: v for k, v in {
@@ -116,9 +159,15 @@ def _summary(key: str, rows: list[DrugExposure], sources: dict, today: date,
         if statement.status == PatientStatement.STOPPED and current:
             # Stopped by the patient: no longer current, history intact.
             current, ended = False, statement.stopped_on
+        elif statement.status in (PatientStatement.TOOK, PatientStatement.NOT_TAKEN) and current:
+            # A past answer, which only an old open-ended prescription still takes.
+            current = False
     unanswered = with_statements and source['kind'] == 'record' and statement is None and not in_line
-    if unanswered and latest.drug_exposure_start_date < today - ASK_WITHIN:
-        # Taken unless the patient says otherwise, which they can as usual.
+    if unanswered and old:
+        # Taken unless the patient says otherwise, which they can as usual; and
+        # over, unless the record says it runs on.
+        if may_still_take:
+            current = False
         confirmation = {'status': PatientStatement.TAKING if current else PatientStatement.TOOK, 'assumed': True}
         unanswered = False
     item = {
@@ -134,6 +183,7 @@ def _summary(key: str, rows: list[DrugExposure], sources: dict, today: date,
         'confirmation': confirmation,
         'my_note': (note.note or None) if with_statements and note is not None else None,
         'pending': True if unanswered else None,
+        'may_still_take': True if may_still_take else None,
     }
     return {k: v for k, v in item.items() if v is not None}
 
@@ -191,13 +241,17 @@ def medication_detail(person, key: str) -> dict[str, Any] | None:
 # ---------------------------------------------------------------- procedures
 
 
-def procedures(person, record) -> dict[str, Any]:
-    rows = list(
+def procedures(person, record, provisional: bool = False) -> dict[str, Any]:
+    """The procedures list. ``provisional``: also list those from proposed
+    mappings, each with its ``confidence``."""
+    rows = without_shadowed(list(
         # Imaging studies are listed under Imaging (promop#1731).
-        ProcedureOccurrence.objects.filter(person=person, is_erroneous=False, image_occurrences__isnull=True)
+        real_or_provisional(
+            ProcedureOccurrence.objects.filter(person=person, is_erroneous=False, image_occurrences__isnull=True),
+            provisional)
         .select_related('procedure_concept', 'procedure_source_concept', 'visit_occurrence')
         .order_by('-procedure_date', '-procedure_occurrence_id')
-    )
+    ), 'procedure_concept_id', 'procedure_date')
     sources = row_sources(ProcedureOccurrence, rows, type_attr='procedure_type_concept', date_attr='procedure_date')
     provider_ids = {r.provider_id for r in rows if r.provider_id}
     providers = dict(
@@ -226,6 +280,7 @@ def procedures(person, record) -> dict[str, Any]:
             else None,
             'performed_by': (providers.get(row.provider_id) or '').strip() or None,
             'source': sources[row.pk] if dated else {**sources[row.pk], 'date': None},
+            'confidence': row.confidence,
         }
         items.append({k: v for k, v in item.items() if v is not None})
     return {'procedures': items}

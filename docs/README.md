@@ -118,6 +118,9 @@ The [FHIR import analysis plan](fhir_import_analysis_plan.md) defines the future
 batch ledger, Org Stats reporting, mapping work queue, and completeness feedback
 loop for ETL imports; implemented behavior will move to its companion
 `fhir_import_analysis_architecture.md` as it lands.
+The [provisional data plan](provisional_data_plan.md) specifies rows and
+patient-record values written from proposed, unapproved mappings, each marked
+with the confidence they were proposed at, and how approval promotes them.
 [Lab-result deduplication](lab-results-dedup-architecture.md) explains how repeated
 uploads share measurements while retaining upload ownership and deletion behavior.
 [Wearable-to-OMOP mapping](wearable-omop-mapping.md) covers device normalization,
@@ -161,7 +164,7 @@ separately tracks remaining requirements, acceptance criteria, and deployment wo
 
 The [PHR architecture](phrs-fm-architecture.md) connects the patient account,
 own-record access, consent, messaging, and clinical lists; [consent model v2](consent-v2.md)
-keeps consent wording as versioned data and every answer as history. [PROlog surveys](prolog-surveys.md)
+keeps consent wording as versioned data and every answer as history, and [sign-up through an invitation](phr-signup.md) records a member's country, age declaration and documents with the account. [PROlog surveys](prolog-surveys.md)
 describes the current survey runner and migration from the old survey feature.
 [Patient list review views](patient-list-review-views.md) covers review workflows;
 the [organization disease-statistics design](superpowers/specs/2026-06-20-org-disease-stats-design.md)

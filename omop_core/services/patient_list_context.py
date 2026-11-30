@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from omop_core.models import Measurement, Observation, PatientSourceCode, SourceCodeConceptMapping
 from omop_core.mapping.code_resolution import CLINICAL_TABLES
-from omop_core.services.source_vocabularies import VOCABULARY_OID_ALIASES
+from omop_core.services.source_vocabularies import VOCABULARY_OID_ALIASES, WEARABLE_DEVICE_VOCABULARIES
 from patient_portal.models import PatientUser
 
 
@@ -80,22 +80,32 @@ def annotate_unmapped_source_codes(queryset):
             rows.order_by().values('person_id').annotate(total=Count(source_column, distinct=True)).values('total'),
             output_field=IntegerField(),
         ), Value(0))
+    # A wearable import lists its own codes only (#2835): a person whose whole
+    # inventory is a device's has no ETL inventory, and is counted from the
+    # clinical tables like anyone else without one.
+    from_etl = inventory.exclude(source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES)
     return queryset.annotate(unmapped_source_code_count=Case(
-        When(Exists(inventory), then=inventory_count), default=fallback,
+        When(Exists(from_etl), then=inventory_count), default=fallback,
         output_field=IntegerField(),
     ))
 
 def annotate_context(queryset):
-    """One SQL query with indexed latest-result lookups, independent of page size."""
+    """One SQL query with indexed latest-result lookups, independent of page size.
+
+    Freshness counts real results only: a provisional row is a guess from a
+    proposed mapping, and must not make a stale chart look recently updated.
+    """
     today = timezone.localdate()
     measurements = Measurement.objects.filter(
-        person_id=OuterRef('person_id'), is_erroneous=False, measurement_date__lte=today,
+        person_id=OuterRef('person_id'), is_erroneous=False, confidence__isnull=True,
+        measurement_date__lte=today,
     ).exclude(value_source_value='PatientRecord:cleared').filter(
         Q(value_as_number__isnull=False) | Q(value_as_concept__isnull=False) |
         (Q(value_as_string__isnull=False) & ~Q(value_as_string='')),
     ).order_by('-measurement_date', '-measurement_id')
     observations = Observation.objects.filter(
-        person_id=OuterRef('person_id'), is_erroneous=False, observation_date__lte=today,
+        person_id=OuterRef('person_id'), is_erroneous=False, confidence__isnull=True,
+        observation_date__lte=today,
     ).exclude(value_source_value='PatientRecord:cleared').filter(
         Q(value_as_number__isnull=False) | Q(value_as_concept__isnull=False) |
         (Q(value_as_string__isnull=False) & ~Q(value_as_string='')),
@@ -131,13 +141,21 @@ def annotate_context(queryset):
     ))
 
 
-def visible_demographics(actor):
-    """Use the same opt-out semantics as the patient detail serializer."""
+def visible_demographics(actor, withheld=False):
+    """Use the same opt-out semantics as the patient detail serializer.
+
+    ``withheld`` is the reader with no curation access (#2460), whose rows
+    are de-identified: only their own record's demographics are visible, so
+    a name search, a location filter or a name or age ordering cannot act
+    as an oracle over what the serializer withholds.
+    """
     own = PatientUser.objects.filter(identity=actor).values('person_id') if actor and actor.is_authenticated else []
+    if withheld:
+        return Q(person_id__in=own)
     return Q(suppress_demographics_for_others=False) | Q(person_id__in=own)
 
 
-def filter_context(queryset, params, actor):
+def filter_context(queryset, params, actor, withheld=False):
     queryset = annotate_context(queryset)
     status = params.get('clinical_status', '').strip()
     if status and status != 'all':
@@ -181,7 +199,7 @@ def filter_context(queryset, params, actor):
                 query |= Q(**{f'{field}__icontains': term})
             queryset = queryset.filter(query)
             if param == 'location':
-                queryset = queryset.filter(visible_demographics(actor))
+                queryset = queryset.filter(visible_demographics(actor, withheld))
     contact = params.get('contact', 'all')
     if contact in {'available', 'missing'}:
         queryset = queryset.filter(contact_available=contact == 'available')
@@ -190,7 +208,7 @@ def filter_context(queryset, params, actor):
     return queryset
 
 
-def order_context(queryset, ordering, actor=None):
+def order_context(queryset, ordering, actor=None, withheld=False):
     key = ordering.lstrip('-')
     if key not in ORDER_FIELDS:
         raise ValidationError({'ordering': 'Unknown patient list ordering.'})
@@ -200,7 +218,7 @@ def order_context(queryset, ordering, actor=None):
         descending = not descending
     expression = F(ORDER_FIELDS[key])
     if key in {'age', 'name'}:
-        expression = Case(When(visible_demographics(actor), then=expression), default=Value(None))
+        expression = Case(When(visible_demographics(actor, withheld), then=expression), default=Value(None))
     return queryset.order_by(expression.desc(nulls_last=True) if descending else expression.asc(nulls_last=True), 'person_id')
 
 

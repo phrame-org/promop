@@ -1,4 +1,4 @@
-"""Migration 0329 and the code inventory of the demo generators (#0329 audit).
+"""Migration 0385 and the code inventory of the demo generators (#0385 audit).
 
 The generators, ``concept_fixtures`` and the bulk importer may carry only codes
 the loaded vocabularies contain, under the ids those vocabularies use, and a
@@ -25,7 +25,7 @@ from tests.migration_utils import run_data_migration
 
 pytestmark = pytest.mark.django_db
 
-MIGRATION = '0329_retire_invented_generator_codes'
+MIGRATION = '0385_retire_invented_generator_codes'
 mig = importlib.import_module(f'omop_core.migrations.{MIGRATION}')
 
 REPO = Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ GENERATOR_FILES = [
 ]
 
 # Every spelling the audit retired, in the files that used to emit or read it.
-# Includes the SNOMED codes whose field mappings 0329 moved to HealthKey concepts.
+# Includes the SNOMED codes whose field mappings 0385 moved to HealthKey concepts.
 RETIRED = (set(mig.RECODE) | {'48346-3', '33944-8', '33945-5', '9001003'}
            | {old for (_v, old, _nv, _nc, _note) in mig.FCM_REPOINT.values()})
 # 711259004 is still the suggested and approved code of two other fields
@@ -272,7 +272,7 @@ def test_field_mapping_moves_when_it_still_points_at_the_retired_code():
     row.refresh_from_db()
     assert (row.concept_id, row.vocabulary_id, row.concept_code, row.source_value) == (
         real.pk, 'LOINC', '44940-5', '44940-5')
-    assert 'migration 0329' in row.notes
+    assert 'migration 0385' in row.notes
     assert not Concept.objects.filter(pk=fake.pk).exists()
 
 
@@ -316,7 +316,7 @@ def test_bone_imaging_result_loses_its_invented_concept():
     _run()
     row.refresh_from_db()
     assert row.concept_id is None and row.vocabulary_id == '' and row.concept_code == ''
-    assert '0329' in row.notes
+    assert '0385' in row.notes
     assert not Concept.objects.filter(pk=fake.pk).exists()
 
 

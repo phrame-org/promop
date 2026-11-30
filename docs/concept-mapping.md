@@ -56,11 +56,11 @@ The supported API for searching and browsing OMOP concepts is documented in
 
 | Endpoint | Use |
 |---|---|
-| `GET /api/v1/concepts/search/?q=creatinine` | Case-insensitive search on `concept_name`, exact `concept_code` or `concept_id`, best match first. Returns active, standard (or locally minted) concepts unless `include_retired` / `include_non_standard` is passed. Optional exact filters for `vocabulary_id`, `domain_id`, `concept_class_id`, and `standard_concept` |
+| `GET /api/v1/concepts/search/?q=creatinine` | Case-insensitive search on `concept_name` and its synonyms, exact `concept_code` or `concept_id`, best match first: the concept in use and the usual specimen before near-identical names (ranking rules in [API_SURFACE.md](API_SURFACE.md#get-apiv1conceptssearch)). Returns active, standard (or locally minted) concepts unless `include_retired` / `include_non_standard` is passed. Optional exact filters for `vocabulary_id`, `domain_id`, `concept_class_id`, and `standard_concept` |
 | `GET /api/v1/concepts/?domain_id=Measurement&concept_class_id=Lab%20Test` | Filtered concept browsing without a text query |
 | `GET /api/v1/concepts/lookup/?lookup=LOINC:2160-0` | Batch translation from `(vocabulary_id, concept_code)` to OMOP `concept_id` |
 
-Search and browse responses are paginated, default to 25 results, cap `page_size` at 100, and
+Search and browse responses are paginated, default to 25 results, cap `page_size` at 100 (the search also reads `limit` as an alias), and
 return the same concept fields listed above. The search endpoint requires `q` to be at least
 three characters (a trigram); the browse endpoint requires at least one of `vocabulary_id`, `domain_id`, or
 `concept_class_id` so production deployments do not accidentally page across the full Athena
@@ -429,7 +429,8 @@ The plain-list endpoint without `browse=1` preserves its JSON array response,
 but returns at most 100 codes. Use `?page=2` or follow the response's `Link`
 header (`rel="next"` / `rel="prev"`) to traverse results. `X-Total-Count`,
 `X-Page`, and `X-Page-Size` report the filtered count and page metadata.
-Source, search, and status filters apply before pagination. The page size is
-fixed; `page_size` cannot request an unbounded response.
+Source, search, and status filters apply before pagination. `limit` sets the
+page size, 1 to 1000; a warehouse reading the whole table uses the cursor read
+described in `code-mapping-api.md` instead of pages.
 The four pagination headers are exposed to configured CORS origins so browser
 clients can read navigation and totals across origins.

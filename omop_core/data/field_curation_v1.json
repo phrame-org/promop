@@ -217,7 +217,7 @@
       "multiple": false,
       "status": "approved",
       "reviewed_at": null,
-      "notes": "Seeded by migration 0160. patient_record_service already reads this field from LOINC 77243-3; the mapping lets the editor write the same fact. LOINC 63586-2 \"total income of all family members ... in last year [PhenX]\" (Athena 40766311). 77243-3 is not a LOINC code; migration 0329."
+      "notes": "Seeded by migration 0160. patient_record_service already reads this field from LOINC 77243-3; the mapping lets the editor write the same fact. LOINC 63586-2 \"total income of all family members ... in last year [PhenX]\" (Athena 40766311). 77243-3 is not a LOINC code; migration 0385."
     },
     {
       "field_name": "ast_u_l",
@@ -407,7 +407,7 @@
       "multiple": false,
       "status": "proposed",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion. Concept cleared by migration 0329: 24646-7 is not a LOINC code and no vocabulary has a bone-lesion imaging result observable."
+      "notes": "Auto-proposed from field suggestion. Concept cleared by migration 0385: 24646-7 is not a LOINC code and no vocabulary has a bone-lesion imaging result observable."
     },
     {
       "field_name": "bone_lesions",
@@ -426,7 +426,7 @@
       "multiple": false,
       "status": "proposed",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion. HealthKey hko:bone-lesions: LOINC has no lytic-bone-lesion observable and 24646-7 is not a LOINC code; migration 0329."
+      "notes": "Auto-proposed from field suggestion. HealthKey hko:bone-lesions: LOINC has no lytic-bone-lesion observable and 24646-7 is not a LOINC code; migration 0385."
     },
     {
       "field_name": "bone_marrow_involvement",
@@ -597,7 +597,7 @@
       "multiple": false,
       "status": "proposed",
       "reviewed_at": null,
-      "notes": "SUGGESTED, NOT REVIEWED BY A CLINICIAN. Chosen for meaning rather than spelling: \"B lymphocytes [#/volume] in Bone marrow\" matches both the analyte and the specimen. It does not carry \"clonal\", so a reviewer should confirm the distinction does not matter here. Set source_value before approving; derivation matches on it. LOINC 32525-8 \"CD19 cells/cells in Bone marrow\" (Athena 3035081): the field is a percentage, 42759-1 is a count; migration 0329."
+      "notes": "SUGGESTED, NOT REVIEWED BY A CLINICIAN. Chosen for meaning rather than spelling: \"B lymphocytes [#/volume] in Bone marrow\" matches both the analyte and the specimen. It does not carry \"clonal\", so a reviewer should confirm the distinction does not matter here. Set source_value before approving; derivation matches on it. LOINC 32525-8 \"CD19 cells/cells in Bone marrow\" (Athena 3035081): the field is a percentage, 42759-1 is a count; migration 0385."
     },
     {
       "field_name": "clonal_plasma_cells",
@@ -749,7 +749,7 @@
       "multiple": false,
       "status": "proposed",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion. HealthKey hko:consent-capability: SNOMED 405193005 is \"Caregiver wellbeing status\" and 75985-6 is not a LOINC code; migration 0329."
+      "notes": "Auto-proposed from field suggestion. HealthKey hko:consent-capability: SNOMED 405193005 is \"Caregiver wellbeing status\" and 75985-6 is not a LOINC code; migration 0385."
     },
     {
       "field_name": "contraceptive_use",
@@ -1015,7 +1015,7 @@
       "multiple": false,
       "status": "approved",
       "reviewed_at": null,
-      "notes": "Seeded by migration 0160. patient_record_service already reads this field from LOINC 11286-7; the mapping lets the editor write the same fact. LOINC 44940-5 \"Alcoholic drinks per week - Reported\" (Athena 3043872). 11286-7 is not a LOINC code; migration 0329."
+      "notes": "Seeded by migration 0160. patient_record_service already reads this field from LOINC 11286-7; the mapping lets the editor write the same fact. LOINC 44940-5 \"Alcoholic drinks per week - Reported\" (Athena 3043872). 11286-7 is not a LOINC code; migration 0385."
     },
     {
       "field_name": "ecog_assessment_date",
@@ -3846,7 +3846,7 @@
       "multiple": false,
       "status": "proposed",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion. HealthKey hko:measurable-disease-imwg: SNOMED 711259004 is absent from Athena and the generator code 85598-2 was not LOINC; migration 0329."
+      "notes": "Auto-proposed from field suggestion. HealthKey hko:measurable-disease-imwg: SNOMED 711259004 is absent from Athena and the generator code 85598-2 was not LOINC; migration 0385."
     },
     {
       "field_name": "measurable_disease_iwcll",

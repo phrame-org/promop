@@ -1046,7 +1046,7 @@ class Command(BaseCommand):
                 interpretation = random.choices(interpretations, weights=interpretation_weights)[0]
             
             # The gene-specific LOINC test, checked against the LOINC release.
-            # Before the #0329 audit this table coded PTEN and ERBB2 as the HER2
+            # Before the #0385 audit this table coded PTEN and ERBB2 as the HER2
             # IHC interpretation, ATM as a deprecated HER2 FISH, CHEK2 as the
             # c.HGVS component, CDH1 as a reference-sequence OID, BRCA2 as the
             # BRCA1 c.185delAG test, and TP53 / PALB2 as numbers no release has.
@@ -1162,7 +1162,7 @@ class Command(BaseCommand):
         
         # Breast cancer treatment regimens
         # RxNorm ingredient RXCUIs, checked against the loaded RxNorm
-        # vocabulary. Before the #0329 audit doxorubicin was coded as
+        # vocabulary. Before the #0385 audit doxorubicin was coded as
         # cyclophosphamide, cyclophosphamide as cycloserine, paclitaxel as a
         # vitamin injection, gemcitabine as a cisplatin injection, T-DM1 as a
         # veterinary antibiotic, palbociclib as a ribociclib brand, and five

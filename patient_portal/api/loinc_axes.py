@@ -16,6 +16,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from omop_core.mapping import axis_variants, loinc_axes
+from omop_core.services import concept_lock
+
+from .public_errors import public_errors
 from omop_core.models import Concept, LoincCodeClass, SourceCodeConceptMapping, SuggestRun
 
 AXIS_VALUE_LIMIT = 25
@@ -78,7 +81,7 @@ def _payload(mapping):
 @permission_classes([IsAuthenticated])
 def code_mapping_loinc_axes(request, mapping_id):
     views = _views()
-    if not views._can_manage_field_mappings(request.user):
+    if not views._can_view_mappings(request.user):
         return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
     mapping = SourceCodeConceptMapping.objects.filter(pk=mapping_id).first()
     if mapping is None:
@@ -86,6 +89,8 @@ def code_mapping_loinc_axes(request, mapping_id):
     if request.method == 'GET':
         return Response(_payload(mapping))
 
+    if not views._can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
     if not views._can_administer_code_mapping(request.user, mapping):
         return Response({'detail': 'You do not administer this mapping organization.'},
                         status=status.HTTP_403_FORBIDDEN)
@@ -93,10 +98,8 @@ def code_mapping_loinc_axes(request, mapping_id):
         views._check_mapping_lock(mapping, request.user)
     except views.MappingLocked as exc:
         return exc.as_response()
-    try:
+    with public_errors(ValueError, field='loinc_axes'):
         overrides = loinc_axes.clean_overrides(request.data.get('loinc_axes'))
-    except ValueError as exc:
-        return Response({'loinc_axes': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     mapping.loinc_axes = overrides
     mapping.updated_by = request.user
     mapping.save(update_fields=['loinc_axes', 'updated_by', 'updated_at'])
@@ -112,7 +115,7 @@ def code_mapping_axis_variant(request, mapping_id):
     on one the dialog detected but no refresh has saved yet.
     """
     views = _views()
-    if not views._can_manage_field_mappings(request.user):
+    if not views._can_manage_mappings(request.user):
         return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
     with transaction.atomic():
         mapping = (SourceCodeConceptMapping.objects.select_for_update(of=('self',))
@@ -150,6 +153,9 @@ def code_mapping_axis_variant(request, mapping_id):
         if approve and concept is None:
             return Response({'target_concept_id': 'Choose a destination before approving.'},
                             status=status.HTTP_400_BAD_REQUEST)
+        # A variant destination on a concept another curator holds (#2390).
+        if concept is not None:
+            concept_lock.check_concept_lock(concept.pk, request.user)
         if reopen and not views._can_approve_mappings(request.user):
             # Reopening rewrites stored rows, like approving.
             return Response({'detail': 'Reopening an approved variant requires approver access.'},
@@ -159,11 +165,9 @@ def code_mapping_axis_variant(request, mapping_id):
         if variant is None:
             return Response({'axis_key': 'This code has no such axis variant.'},
                             status=status.HTTP_400_BAD_REQUEST)
-        try:
+        with public_errors(ValueError, field='detail'):
             repoint = axis_variants.set_destination(variant, concept, approve=approve,
                                                     user=request.user, reopen=reopen)
-        except ValueError as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     payload = _payload(mapping)
     payload['variant_status'] = variant.status
     if repoint is not None:
@@ -190,7 +194,7 @@ def code_mapping_axis_variant_suggest(request, mapping_id):
     from omop_core.services.suggest_jobs import get_dispatcher
 
     views = _views()
-    if not views._can_manage_field_mappings(request.user):
+    if not views._can_manage_mappings(request.user):
         return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
     mapping = SourceCodeConceptMapping.objects.filter(pk=mapping_id).first()
     if mapping is None:
@@ -210,11 +214,9 @@ def code_mapping_axis_variant_suggest(request, mapping_id):
     if ranking_model not in RANKING_MODELS:
         return Response({'ranking_model': f'Must be one of {sorted(RANKING_MODELS)}.'},
                         status=status.HTTP_400_BAD_REQUEST)
-    try:
+    with public_errors(ValueError, field='loinc_axes'):
         overrides = (loinc_axes.clean_overrides(request.data.get('loinc_axes'))
                      if 'loinc_axes' in request.data else None)
-    except ValueError as exc:
-        return Response({'loinc_axes': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     dispatcher = get_dispatcher()
     # Inline (no broker) the run executes in this request: as many pipelines
     # as that dispatcher allows a run, never more.
@@ -241,7 +243,7 @@ def loinc_axis_values(request):
     """The commonest LOINC values of one axis containing ``q``."""
     from django.db.models import Count
 
-    if not _views()._can_manage_field_mappings(request.user):
+    if not _views()._can_view_mappings(request.user):
         return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
     axis = request.query_params.get('axis', '')
     if axis not in loinc_axes.AXES:
@@ -322,7 +324,7 @@ def code_mapping_snomed_attributes(request, mapping_id):
     from omop_core.mapping import snomed_attributes
 
     views = _views()
-    if not views._can_manage_field_mappings(request.user):
+    if not views._can_view_mappings(request.user):
         return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
     mapping = SourceCodeConceptMapping.objects.filter(pk=mapping_id).first()
     if mapping is None:
@@ -330,6 +332,8 @@ def code_mapping_snomed_attributes(request, mapping_id):
     if request.method == 'GET':
         return Response(_snomed_payload(mapping))
 
+    if not views._can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
     if not views._can_administer_code_mapping(request.user, mapping):
         return Response({'detail': 'You do not administer this mapping organization.'},
                         status=status.HTTP_403_FORBIDDEN)
@@ -337,10 +341,8 @@ def code_mapping_snomed_attributes(request, mapping_id):
         views._check_mapping_lock(mapping, request.user)
     except views.MappingLocked as exc:
         return exc.as_response()
-    try:
+    with public_errors(ValueError, field='snomed_attributes'):
         settings_ = snomed_attributes.clean_overrides(request.data.get('snomed_attributes'))
-    except ValueError as exc:
-        return Response({'snomed_attributes': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     reference = settings_.get('reference_concept_id')
     if reference and not Concept.objects.filter(
             pk=reference, vocabulary_id='SNOMED', standard_concept='S', invalid_reason__isnull=True).exists():

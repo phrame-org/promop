@@ -180,7 +180,7 @@ superseded by the retained PRomop regimen/component/class architecture and must
 not be replayed.
 
 `priority_field_coverage` implements the per-disease audit in
-[#1311](https://github.com/healthkey-ai/promop/issues/1311). All 42 effective
+[#1311](https://github.com/phrame-org/promop/issues/1311). All 42 effective
 priority gene/marker fields have approved storage recipes across 51 disease
 memberships. The current parent code resolves to Observation, so the established
 Measurement-parent writer uses concept 0. The report distinguishes supported

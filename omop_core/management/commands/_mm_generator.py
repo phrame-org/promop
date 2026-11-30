@@ -105,7 +105,7 @@ _LATER_REGIMENS = [
 # (vocabulary_id='RxNorm', concept_class_id='Ingredient'). The previous
 # values were not RXCUIs for these drugs: 1295214 is a clonidine dose group,
 # 10237 is sulindac, 1860484 a docetaxel injection, 8638 prednisolone, and
-# eleven were in no RxNorm release at all (#0329 audit).
+# eleven were in no RxNorm release at all (#0385 audit).
 _DRUG_INFO = {
     'bortezomib':    ('358258',   'Bortezomib (Velcade)'),
     'carfilzomib':   ('1302966',  'Carfilzomib (Kyprolis)'),
@@ -821,7 +821,7 @@ class Command(BaseCommand):
             'laboratory', dt, 'string', p['disease_type'], system=SNOMED_SYSTEM,
         ))
         # No vocabulary has a lytic-bone-lesion or a CRAB observable: both are
-        # HealthKey concepts (migration 0329). 24646-7 was not a LOINC code
+        # HealthKey concepts (migration 0385). 24646-7 was not a LOINC code
         # and 89599-5 is a Toxoplasma culture.
         obs_list.append(self._obs(
             pid, f"obs-{pid}-bone-lesions", 'hko:bone-lesions', 'Lytic bone lesions present',

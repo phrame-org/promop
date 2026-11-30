@@ -7,13 +7,14 @@ from django.test import override_settings
 from rest_framework.test import APIClient
 
 from omop_core.models import FieldConceptMapping, GroupAccess, RelevanceSignal
-from omop_core.services import disease_relevance
+from omop_core.services import disease_profiles, disease_relevance
 from omop_core.services.genomics_catalog import markers
 from tests.factories import (
     ConceptFactory, ConditionOccurrenceFactory, OrganizationFactory, PatientRecordFactory,
 )
 
-pytestmark = pytest.mark.django_db
+# Relevance reads each disease's fields from the membership rows (#2331).
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('disease_extensions')]
 
 URL = '/api/v1/relevance/'
 SIGNALS = '/api/v1/relevance/signals/'
@@ -42,10 +43,12 @@ def test_disease_fields_match_what_the_disease_tab_renders():
     sections = dict(zip(*[iter(re.split(r'\nfunction (\w+)\(', source)[1:])] * 2))
 
     def fields(*names):
+        # A MarkedControl names a base-record field the section happens to show (GELF,
+        # FLIPI); it is not part of the disease's own set, which is what is compared.
         return {a or b or c for name in names for a, b, c in re.findall(
-            r'\bname="(\w+)"|data-patient-field="(\w+)"|field\(\'[^\']+\', \'(\w+)\'', sections[name])}
+            r'(?<!MarkedControl )\bname="(\w+)"|data-patient-field="(\w+)"|field\(\'[^\']+\', \'(\w+)\'', sections[name])}
 
-    assert disease_relevance.DISEASE_FIELDS == {
+    assert disease_profiles.SEED_DISEASE_FIELDS == {
         'BC': fields('BreastCancerSection', 'StagingBiomarkersSection'),
         'FL': fields('LymphomaSection'),
         'MM': fields('MyelomaSection'),
@@ -214,8 +217,22 @@ def test_accepted_signal_joins_the_set_and_decisions_carry_to_later_periods(djan
     assert curator.get(SIGNALS).data['results'] == []
 
 
+def test_a_patient_does_not_reach_relevance_signals(django_user_model):
+    """Relevance signals are a mapping page; a patient grant opens nothing there."""
+    user = django_user_model.objects.create_user(email='patient-signals@test.com')
+    GroupAccess.objects.create(identity=user, org=OrganizationFactory(), role='patient')
+    proposed = RelevanceSignal.objects.create(source='cdew', disease='MM', concept_id=ConceptFactory().concept_id,
+                                              period='2026-10', document_count=5)
+    api = APIClient()
+    api.force_authenticate(user)
+    assert api.get(SIGNALS, {'status': 'all'}).status_code == 403
+    assert api.patch(f'{SIGNALS}{proposed.id}/', {'status': 'rejected'}, format='json').status_code == 403
+
+
+# Every professional reads the queue; the analyst grant rejects as it may
+# reject a proposed mapping; a doctor decides nothing (#2416).
 @pytest.mark.parametrize('role,can_accept,can_reject', (
-    ('org_admin', True, True), ('doctor', False, True), ('analyst', False, False),
+    ('org_admin', True, True), ('analyst', False, True), ('doctor', False, False),
 ))
 def test_signal_rights_follow_the_mapping_page_roles(django_user_model, role, can_accept, can_reject):
     user = django_user_model.objects.create_user(email=f'{role}@test.com')

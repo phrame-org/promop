@@ -339,6 +339,134 @@ WEARABLE_ARTIFACT_BOUNDS = {
     'body_mass':        (20.0, 300.0),     # kg
 }
 
+# The 30-day PatientRecord fields each metric feeds, with the label the Wearables
+# tab gives them. Every metric an import can write has at least one: a reading
+# that reaches OMOP and no summary would be data nobody is shown (#2835).
+# tests/test_wearable_rows.py holds this to WEARABLE_CONCEPT_CODE, to the model
+# and to what the derivation produces.
+WEARABLE_METRIC_FIELDS = {
+    'steps': (('median_daily_steps_30d', 'Median Daily Steps'),
+              ('activity_trend_30d', 'Activity Trend')),
+    'active_minutes': (('active_minutes_per_day_30d', 'Active Minutes / Day'),),
+    'resting_hr': (('resting_heart_rate_avg_30d', 'Resting Heart Rate (bpm)'),),
+    'hrv_sdnn': (('hrv_sdnn_avg_30d', 'HRV SDNN (ms)'),),
+    'hrv_rmssd': (('hrv_rmssd_avg_30d', 'HRV RMSSD (ms)'),),
+    'spo2': (('oxygen_saturation_avg_30d', 'Avg SpO\u2082 (%)'),
+             ('oxygen_saturation_min_30d', 'Min SpO\u2082 (%)')),
+    'respiratory_rate': (('respiratory_rate_avg_30d', 'Respiratory Rate (breaths/min)'),),
+    'sleep_duration': (('sleep_duration_hours_avg_30d', 'Avg Sleep Duration (hours)'),),
+    'vo2_max': (('vo2_max_avg_30d', 'VO\u2082 Max (mL/kg/min)'),),
+    'distance': (('distance_km_per_day_30d', 'Distance (km/day)'),),
+    'walking_speed': (('walking_speed_avg_30d', 'Walking Speed (km/hr)'),),
+    'walking_step_length': (('walking_step_length_avg_30d', 'Step Length (cm)'),),
+    'walking_double_support_pct': (
+        ('walking_double_support_pct_avg_30d', 'Double Support (%)'),),
+    'walking_hr_avg': (('walking_hr_avg_30d', 'Walking Heart Rate (bpm)'),),
+    'flights_climbed': (('flights_climbed_per_day_30d', 'Flights Climbed / Day'),),
+    'active_energy': (('active_energy_per_day_30d', 'Active Energy (kcal/day)'),),
+    'basal_energy': (('basal_energy_per_day_30d', 'Basal Energy (kcal/day)'),),
+    'body_mass': (('body_mass_avg_30d', 'Body Mass (kg)'),),
+}
+
+# Metrics only the phone sync stores (#2963): what an Apple Watch writes beyond
+# WEARABLE_CONCEPT_CODE. They are filed under the device's own source code and
+# resolved through the Apple mapping rows like any other code (seeded
+# *proposed*), but they feed no 30-day PatientRecord field: the OMOP tab and
+# the Source Codes tab show them. Giving one a field is a decision per metric
+# (the new-attribute layers in AGENTS.md), so none is made here.
+# metric -> dict(name, unit [UCUM, written to *_source_value], seed_unit [label],
+#   vocab, code, bounds [day value], category, measure_class, observation)
+# A code in the HK-Wearable vocabulary is minted by migration 0382 and
+# omop_core/concept_fixtures.py; every other code was checked against Athena.
+WEARABLE_PHONE_METRICS = {
+    'distance_cycling': dict(
+        name='Cycling distance', unit='m', seed_unit='m', vocab='LOINC', code='93818-3',
+        bounds=(0.0, 500_000.0), category='Activity', measure_class='Aggregate over interval'),
+    'heart_rate': dict(
+        name='Heart rate (day mean)', unit='/min', seed_unit='bpm', vocab='LOINC', code='8867-4',
+        bounds=(20.0, 250.0), category='Heart & Cardiovascular',
+        measure_class='Direct measurement'),
+    'heart_rate_min': dict(
+        name='Heart rate, lowest of the day', unit='/min', seed_unit='bpm',
+        vocab='HK-Wearable', code='HK-WEAR-HR-MIN', bounds=(20.0, 250.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'heart_rate_max': dict(
+        name='Heart rate, highest of the day', unit='/min', seed_unit='bpm',
+        vocab='HK-Wearable', code='HK-WEAR-HR-MAX', bounds=(20.0, 250.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'heart_rate_recovery_one_minute': dict(
+        name='Heart rate recovery, 1 minute after exercise', unit='/min', seed_unit='bpm',
+        vocab='HK-Wearable', code='HK-WEAR-HR-RECOVERY-1MIN', bounds=(0.0, 120.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'walking_asymmetry_percentage': dict(
+        name='Walking asymmetry percentage', unit='%', seed_unit='%',
+        vocab='HK-Wearable', code='HK-WEAR-WALK-ASYMMETRY', bounds=(0.0, 100.0),
+        category='Mobility & Gait', measure_class='Algorithmic estimate'),
+    'six_minute_walk_test_distance': dict(
+        name='Six minute walk test distance', unit='m', seed_unit='m', vocab='LOINC',
+        code='64098-7', bounds=(0.0, 2000.0), category='Fitness',
+        measure_class='Algorithmic estimate'),
+    'body_temperature': dict(
+        name='Body temperature', unit='Cel', seed_unit='\u00b0C', vocab='LOINC', code='8310-5',
+        bounds=(30.0, 45.0), category='Body Composition', measure_class='Direct measurement'),
+    'apple_sleeping_wrist_temperature': dict(
+        name='Sleeping wrist temperature', unit='Cel', seed_unit='\u00b0C',
+        vocab='HK-Wearable', code='HK-WEAR-WRIST-TEMP', bounds=(25.0, 42.0),
+        category='Body Composition', measure_class='Direct measurement'),
+    'running_power': dict(
+        name='Running power', unit='W', seed_unit='W', vocab='HK-Wearable',
+        code='HK-WEAR-RUNNING-POWER', bounds=(0.0, 2000.0), category='Activity',
+        measure_class='Direct measurement'),
+    'running_vertical_oscillation': dict(
+        name='Running vertical oscillation', unit='cm', seed_unit='cm', vocab='HK-Wearable',
+        code='HK-WEAR-RUN-VERT-OSC', bounds=(0.0, 30.0), category='Activity',
+        measure_class='Algorithmic estimate'),
+    'running_ground_contact_time': dict(
+        name='Running ground contact time', unit='ms', seed_unit='ms', vocab='HK-Wearable',
+        code='HK-WEAR-RUN-GCT', bounds=(0.0, 2000.0), category='Activity',
+        measure_class='Algorithmic estimate'),
+    'cycling_power': dict(
+        name='Cycling power', unit='W', seed_unit='W', vocab='HK-Wearable',
+        code='HK-WEAR-CYCLING-POWER', bounds=(0.0, 3000.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'cycling_cadence': dict(
+        name='Cycling cadence', unit='/min', seed_unit='rpm', vocab='HK-Wearable',
+        code='HK-WEAR-CYCLING-CADENCE', bounds=(0.0, 250.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'cycling_speed': dict(
+        name='Cycling speed', unit='km/h', seed_unit='km/hr', vocab='HK-Wearable',
+        code='HK-WEAR-CYCLING-SPEED', bounds=(0.0, 120.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'mindful_minutes': dict(
+        name='Mindful session time', unit='min', seed_unit='min', vocab='HK-Wearable',
+        code='HK-WEAR-MINDFUL-MIN', bounds=(0.0, 1440.0), category='Mental Wellbeing',
+        measure_class='User-entered or device log'),
+    'workout_minutes': dict(
+        name='Workout time', unit='min', seed_unit='min', vocab='HK-Wearable',
+        code='HK-WEAR-WORKOUT-MIN', bounds=(0.0, 1440.0), category='Activity',
+        measure_class='User-entered or device log'),
+    'workout_count': dict(
+        name='Workout sessions', unit='{sessions}', seed_unit='count', vocab='HK-Wearable',
+        code='HK-WEAR-WORKOUT-COUNT', bounds=(0.0, 50.0), category='Activity',
+        measure_class='User-entered or device log'),
+    'sleep_rem_duration': dict(
+        name='REM sleep duration', unit='h', seed_unit='h', vocab='LOINC', code='93829-0',
+        bounds=(0.0, 24.0), category='Sleep', measure_class='Algorithmic estimate',
+        observation=True),
+    'sleep_deep_duration': dict(
+        name='Deep sleep duration', unit='h', seed_unit='h', vocab='LOINC', code='93831-6',
+        bounds=(0.0, 24.0), category='Sleep', measure_class='Algorithmic estimate',
+        observation=True),
+    'sleep_light_duration': dict(
+        name='Light (core) sleep duration', unit='h', seed_unit='h', vocab='LOINC',
+        code='93830-8', bounds=(0.0, 24.0), category='Sleep',
+        measure_class='Algorithmic estimate', observation=True),
+}
+WEARABLE_PHONE_UNITS = {key: row['unit'] for key, row in WEARABLE_PHONE_METRICS.items()}
+WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_PHONE_METRICS.items()})
+WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
+    key for key, row in WEARABLE_PHONE_METRICS.items() if row.get('observation'))
+
 # Provenance type concept for wearable rows: 32865 'Patient self-report'.
 #
 # OMOP's Type Concept vocabulary contains no device or wearable type — all 81
@@ -373,7 +501,21 @@ def resolve_wearable_mappings(device_type):
     """
     from omop_core.models import SourceCodeConceptMapping
 
-    source_vocab = 'Apple' if device_type == 'apple' else 'Garmin'
+    if device_type == 'android':
+        # Health Connect (#2810): the SCCM source_code is the record type
+        # (StepsRecord) and the row's own metric_key names the metric, as the
+        # HL7 PHR seed fills it. Those rows are seeded proposed, so nothing
+        # resolves until a curator approves them.
+        return {
+            row.metric_key: row.target_concept
+            for row in SourceCodeConceptMapping.objects.filter(
+                source_vocabulary_id='HealthConnect', status='approved', organization__isnull=True,
+                metric_key__in=WEARABLE_CONCEPT_CODE, target_concept__isnull=False,
+            # Two approved rows for one metric: the later one is the answer.
+            ).select_related('target_concept').order_by('id')
+        }
+
+    source_vocab = {'apple': 'Apple', 'oura': 'Oura'}.get(device_type, 'Garmin')
 
     # Query all approved mappings for this device vocabulary.
     approved = SourceCodeConceptMapping.objects.filter(
@@ -394,10 +536,11 @@ def resolve_wearable_mappings(device_type):
             if metric_key and row.target_concept:
                 db_mappings[metric_key] = row.target_concept
     else:
-        # Garmin: source_code == metric_key
+        # Garmin: source_code == metric_key; Oura's is the key behind a prefix.
         for row in approved:
             if row.target_concept:
-                db_mappings[row.source_code] = row.target_concept
+                db_mappings[row.source_code.removeprefix('oura_') if device_type == 'oura'
+                            else row.source_code] = row.target_concept
 
     return db_mappings
 
@@ -456,7 +599,7 @@ def get_gender_concept(gender_str):
 LOINC_SYSTEM = 'http://loinc.org'
 SNOMED_SYSTEM = 'http://snomed.info/sct'
 # HealthKey-minted observation concepts (vocabulary HK-Observation, codes
-# ``hko:...``). Migrations 0180 and 0329 mint them; no standard vocabulary
+# ``hko:...``). Migrations 0180 and 0385 mint them; no standard vocabulary
 # says these things, so a generator may emit them and the importer resolves
 # them against the HK-Observation vocabulary.
 HK_OBSERVATION_SYSTEM = 'https://healthkey.ai/fhir/CodeSystem/hk-observation'
@@ -505,9 +648,9 @@ DERIVED_FIELD_TO_CODE = {
     # (the same codes _ASSERTION_FIELDS already reads), so a federated edit round-trips through the
     # existing reader with no second path to clobber it, and the patient's dated edit supersedes an
     # older FHIR assertion of the same concept. Only the two DIRECT booleans here; the inverse_boolean
-    # no_* fields need write-side inversion, deferred to healthkey-ai/promop#699.
+    # no_* fields need write-side inversion, deferred to phrame-org/promop#699.
     # 8659-8 and 75985-6, the codes read here before, are in no LOINC release
-    # (migration 0329). contraceptive_use follows its approved mapping; consent
+    # (migration 0385). contraceptive_use follows its approved mapping; consent
     # capability has no standard observable and is a HealthKey mint.
     'contraceptive_use':             ('13197004',  'SNOMED', '_get_assertion_data'),
     'consent_capability':            ('hko:consent-capability', HK_OBSERVATION_VOCABULARY, '_get_assertion_data'),
@@ -522,7 +665,7 @@ DERIVED_FIELD_TO_CODE = {
 SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     # Myeloma labs / markers
     # 51435-3, 51436-1 and 24133-4 were not LOINC codes and 11052-8 is
-    # ketamine in urine; the real tests are the extractor's codes (#0329).
+    # ketamine in urine; the real tests are the extractor's codes (#0385).
     'monoclonal_protein_serum':      ('51435-6',   'LOINC'),
     'monoclonal_protein_urine':      ('42482-0',   'LOINC'),
     'kappa_flc':                     ('11050-2',   'LOINC'),

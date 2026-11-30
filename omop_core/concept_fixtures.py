@@ -13,7 +13,7 @@ fixture that only test code imports. Deployments load the real vocabulary; see
 CHANGELOG 1.2.
 
 Locally-minted ``HK-Wearable`` concepts — the one thing Athena cannot supply —
-are installed by migration 0143, which runs on every deploy. They are duplicated
+are installed by migrations 0143 and 0343, which run on every deploy. They are duplicated
 here so a test database has them too.
 """
 from datetime import date
@@ -349,7 +349,7 @@ _CONCEPTS = [
     # not know (and 32730-5, "Protein [electrophoresis] in Urine", was not a
     # LOINC code at all: the urine M-spike is 42482-0). Kappa and lambda FLC
     # (36916-5 / 33944-0) are loaded from Athena; the invented 33944-8 /
-    # 33945-5 were retired by migration 0328, the rest by 0329. Never seed a
+    # 33945-5 were retired by migration 0328, the rest by 0385. Never seed a
     # concept under a code that is not in its vocabulary, and never under an
     # id the vocabulary does not use for it: a HealthKey-minted concept is the
     # way to say something a vocabulary does not.
@@ -379,7 +379,7 @@ _CONCEPTS = [
     _c(3003785,  'Carcinoembryonic Ag [Mass/volume] in Serum or Plasma',      'Measurement', 'LOINC', 'Lab Test', 'S', '2039-6'),
 
     # ------------------------------------------------------------------
-    # Codes the demo generators emit after the #0329 audit, so a test database
+    # Codes the demo generators emit after the #0385 audit, so a test database
     # resolves what the generators write. Athena ids, names and domains.
     # ------------------------------------------------------------------
     _c(46235473, 'Peripheral sensory neuropathy grade NCICTC',                 'Observation', 'LOINC', 'Clinical Observation', 'S', '75691-6'),
@@ -490,6 +490,27 @@ _CONCEPTS = [
     # standard-deviation form, and filing RMSSD under it is the same defect
     # class as the pre-#413 walking_speed → BMI mapping. See #438.
     _hk(4, 'R-R interval RMSSD (heart rate variability)', 'Measurement', 'Clinical Observation', 'HK-WEAR-HRV-RMSSD'),
+    # Vendor scores OpenWearables reports, with no LOINC or SNOMED equivalent
+    # and not comparable across vendors (#2595). Only the OpenWearables seed
+    # names them; no runtime metric does. Duplicated in migration 0343, which
+    # is what installs them on a deployment.
+    _hk(5, 'Workout effort score (vendor-specific)',        'Observation', 'Clinical Observation', 'HK-WEAR-OW-WORKOUT-EFFORT'),
+    _hk(6, 'Cardiovascular age estimate (vendor-specific)', 'Measurement', 'Clinical Observation', 'HK-WEAR-OW-CARDIO-AGE'),
+    # The phone sync's Apple Watch metrics (#2963), minted by migration 0383.
+    _hk(7, 'Heart rate, lowest of the day', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-MIN'),
+    _hk(8, 'Heart rate, highest of the day', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-MAX'),
+    _hk(9, 'Heart rate recovery, 1 minute after exercise (drop in beats per minute)', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-RECOVERY-1MIN'),
+    _hk(10, 'Walking asymmetry percentage', 'Measurement', 'Clinical Observation', 'HK-WEAR-WALK-ASYMMETRY'),
+    _hk(11, 'Sleeping wrist temperature', 'Measurement', 'Clinical Observation', 'HK-WEAR-WRIST-TEMP'),
+    _hk(12, 'Running power', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUNNING-POWER'),
+    _hk(13, 'Running vertical oscillation', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUN-VERT-OSC'),
+    _hk(14, 'Running ground contact time', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUN-GCT'),
+    _hk(15, 'Cycling power', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-POWER'),
+    _hk(16, 'Cycling cadence', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-CADENCE'),
+    _hk(17, 'Cycling speed', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-SPEED'),
+    _hk(18, 'Mindful session time', 'Measurement', 'Clinical Observation', 'HK-WEAR-MINDFUL-MIN'),
+    _hk(19, 'Workout time', 'Measurement', 'Clinical Observation', 'HK-WEAR-WORKOUT-MIN'),
+    _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'HK-WEAR-WORKOUT-COUNT'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do
@@ -505,7 +526,7 @@ _CONCEPTS = [
     _c(2_100_007_852, 'BTK inhibitor refractory disease status', 'Observation',
        'HK-Observation', 'Clinical Observation', None, 'hko:btk-inhibitor-refractory',
        source='HealthKey'),
-    # Migration 0329 mints these for the demo generators and derivation: no
+    # Migration 0385 mints these for the demo generators and derivation: no
     # vocabulary has an observable for a CRAB boolean, an R-ISS stage, the
     # drug classes a myeloma is refractory to, capacity to consent or the FL
     # generator's transformation flag. Same trade as 0180: the migration is frozen and

@@ -71,7 +71,7 @@ variable "environment" {
 
 variable "athena_vocabulary_lfs_url" {
   type        = string
-  default     = "https://github.com/healthkey-ai/omop-vocabularies"
+  default     = "https://github.com/phrame-org/omop-vocabularies"
   description = "Public Git LFS repository publishing the Athena vocabulary and LOINC ZIPs with a manifest.json. Tried before the Drive folder."
 }
 

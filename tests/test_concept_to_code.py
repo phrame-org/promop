@@ -55,7 +55,10 @@ def test_concepts_are_deduplicated_and_counts_do_not_multiply_by_field(client, c
     from patient_portal.api.concept_to_code import concept_to_code_list
     request = APIRequestFactory().get(BASE)
     force_authenticate(request, user=client.user)
-    with django_assert_num_queries(5):
+    # Count, the per-category summary of the whole list (#2690), concepts,
+    # fields, domains, priority count, the page's concept locks (#2390) and
+    # its notes (#2411).
+    with django_assert_num_queries(8):
         response = concept_to_code_list(request)
     assert response.status_code == 200
     assert response.data['total'] == 1
@@ -82,6 +85,7 @@ def test_all_scope_reaches_non_field_destinations_but_only_current_standard(clie
     assert client.get(f'{BASE}{nonstandard.pk}/').status_code == 404
 
 
+@pytest.mark.usefixtures('disease_extensions')
 def test_disease_filter_restricts_concepts_to_disease_fields(client):
     mm_concept = ConceptFactory(concept_name='M-protein')
     bc_concept = ConceptFactory(concept_name='ER status')
@@ -109,6 +113,7 @@ def test_disease_filter_restricts_concepts_to_disease_fields(client):
     assert client.get(BASE, {'disease': 'INVALID'}).status_code == 400
 
 
+@pytest.mark.usefixtures('disease_extensions')
 def test_disease_filter_forces_fields_scope(client):
     """When disease is set, scope=all is overridden to fields so only field concepts appear."""
     concept = ConceptFactory(concept_name='Unfielded concept')
@@ -123,11 +128,459 @@ def test_disease_filter_forces_fields_scope(client):
     assert concept.pk not in mm_ids
 
 
+def test_wearables_domain_lists_only_concepts_wearable_codes_map_to(client, concept):
+    """Wearables is not an OMOP domain: it is the concepts wearable codes reach (#2656)."""
+    from omop_core.services.source_vocabularies import WEARABLE_SOURCE_VOCABULARIES
+    steps = ConceptFactory(concept_name='Steps')
+    by_vocabulary = {
+        vocabulary: ConceptFactory(concept_name=f'Metric from {vocabulary}')
+        for vocabulary in sorted(WEARABLE_SOURCE_VOCABULARIES)
+    }
+    rejected_only = ConceptFactory(concept_name='Rejected for wearables')
+    hospital = ConceptFactory(concept_name='Hospital only')
+    nonstandard = ConceptFactory(concept_name='Local wearable concept', standard_concept=None)
+    # Two sources of one metric converge on one concept: it is listed once.
+    source('steps', source_vocabulary_id='OpenWearables', target_concept=steps)
+    source('HKQuantityTypeIdentifierStepCount', source_vocabulary_id='Apple', target_concept=steps, status='approved')
+    for vocabulary, target in by_vocabulary.items():
+        source(f'code-{vocabulary}', source_vocabulary_id=vocabulary, target_concept=target)
+    source('resting_hr', source_vocabulary_id='Garmin', target_concept=rejected_only, status='rejected')
+    source('EPIC-1', source_vocabulary_id='EPIC', target_concept=hospital)
+    source('basal_energy', source_vocabulary_id='OpenWearables', target_concept=nonstandard)
+    source('unmapped', source_vocabulary_id='OpenWearables')
+
+    expected = {steps.pk, *(target.pk for target in by_vocabulary.values())}
+    # Elsewhere the default scope is patient-field concepts. Here none of these
+    # backs a field, so a request that names no scope lists them all.
+    for params in ({'domain': 'wearables'}, {'domain': 'wearables', 'scope': 'all'}):
+        response = client.get(BASE, params)
+        assert response.status_code == 200
+        assert {item['concept_id'] for item in response.data['results']} == expected
+        assert response.data['total'] == len(expected)
+    # "Patient field concepts", asked for by name, narrows to the wearable
+    # concepts that back a patient field (#2808): none yet, then one.
+    narrowed = client.get(BASE, {'domain': 'wearables', 'scope': 'fields'})
+    assert narrowed.status_code == 200 and narrowed.data['total'] == 0
+    FieldConceptMapping.objects.create(
+        field_name='wearable_steps_test_field', omop_table='observation', concept=steps, status='approved')
+    narrowed = client.get(BASE, {'domain': 'wearables', 'scope': 'fields'})
+    assert [item['concept_id'] for item in narrowed.data['results']] == [steps.pk]
+    assert client.get(BASE, {'domain': 'wearables'}).data['total'] == len(expected)
+    listed = {item['concept_id']: item for item in client.get(BASE, {'domain': 'wearables'}).data['results']}
+    assert listed[steps.pk]['sccm_counts'] == {'approved': 1, 'proposed': 1, 'rejected': 0}
+    # Search still narrows inside it.
+    assert [item['concept_id'] for item in client.get(
+        BASE, {'domain': 'wearables', 'search': 'Steps'}).data['results']] == [steps.pk]
+    # A patient-field concept with no wearable mapping is not a wearable concept.
+    assert concept.pk not in expected
+    # The other domains are unchanged, and an unknown one is still refused.
+    assert {item['concept_id'] for item in client.get(BASE, {'domain': 'measurement'}).data['results']} == {concept.pk}
+    assert client.get(BASE, {'domain': 'wearable'}).status_code == 400
+
+
+def test_mapped_codes_list_every_code_the_concept_list_counts(client):
+    """A platform's own code has Seen 0 until a patient sends it; it is still a mapped code (#2686)."""
+    steps = ConceptFactory(concept_name='Steps')
+    seeded = (
+        ('Apple', 'HKQuantityTypeIdentifierStepCount', 'approved'),
+        ('Garmin', 'steps', 'approved'),
+        ('HealthConnect', 'StepsRecord', 'proposed'),
+        ('OpenWearables', 'steps', 'proposed'),
+        ('HL7-PHR', 'stepCount', 'proposed'),
+    )
+    for vocabulary, code, status in seeded:
+        source(code, source_vocabulary_id=vocabulary, target_concept=steps, status=status, occurrence_count=0)
+    listed = client.get(BASE, {'domain': 'wearables'}).data['results']
+    assert [item['sccm_counts'] for item in listed] == [{'approved': 2, 'proposed': 3, 'rejected': 0}]
+    # Whatever a caller sends for seen_only, it does not narrow this list.
+    for params in ({}, {'seen_only': '1'}, {'seen_only': '0'}):
+        data = client.get(f'{BASE}{steps.pk}/', params).data
+        assert data['total'] == 5
+        assert data['status_counts'] == {'approved': 2, 'proposed': 3, 'rejected': 0}
+        assert {(row['source_vocabulary_id'], row['source_code']) for row in data['results']} == {
+            (vocabulary, code) for vocabulary, code, _status in seeded}
+    proposed = client.get(f'{BASE}{steps.pk}/', {'status': 'proposed', 'seen_only': '1'}).data
+    assert {row['source_code'] for row in proposed['results']} == {'StepsRecord', 'steps', 'stepCount'}
+    # The work queue still honours it: only codes not yet on this concept, seen or not as asked.
+    source('unseen-candidate', source_vocabulary_id='OpenWearables', occurrence_count=0)
+    source('seen-candidate', source_vocabulary_id='OpenWearables', occurrence_count=3)
+    queue = lambda **params: {row['source_code'] for row in client.get(  # noqa: E731
+        f'{BASE}{steps.pk}/', {'mode': 'available', **params}).data['results']}
+    assert queue(seen_only='1') == {'seen-candidate'}
+    assert queue(seen_only='0') == {'seen-candidate', 'unseen-candidate'}
+    # A malformed value is still refused in both modes.
+    assert client.get(f'{BASE}{steps.pk}/', {'seen_only': 'true'}).status_code == 400
+    assert client.get(f'{BASE}{steps.pk}/', {'mode': 'available', 'seen_only': 'true'}).status_code == 400
+
+
+def test_wearables_domain_keeps_the_ranked_only_filter(client):
+    from omop_core.models import ConceptMappingPriority
+    ranked = ConceptFactory(concept_name='Ranked wearable')
+    unranked = ConceptFactory(concept_name='Unranked wearable')
+    for index, target in enumerate((ranked, unranked)):
+        source(f'metric-{index}', source_vocabulary_id='OpenWearables', target_concept=target)
+    ConceptMappingPriority.objects.create(concept=ranked, position=1)
+    response = client.get(BASE, {'domain': 'wearables', 'prioritized': '1'})
+    assert [item['concept_id'] for item in response.data['results']] == [ranked.pk]
+
+
+@pytest.mark.usefixtures('disease_extensions')
+def test_wearables_domain_is_narrowed_by_a_disease(client):
+    """A disease narrows Wearables as it narrows every other domain."""
+    in_disease = ConceptFactory(concept_name='M-protein')
+    elsewhere = ConceptFactory(concept_name='Steps')
+    FieldConceptMapping.objects.create(
+        concept=in_disease, field_name='monoclonal_protein_serum', omop_table='measurement')
+    for index, target in enumerate((in_disease, elsewhere)):
+        source(f'metric-{index}', source_vocabulary_id='OpenWearables', target_concept=target)
+    assert {item['concept_id'] for item in client.get(
+        BASE, {'domain': 'wearables'}).data['results']} == {in_disease.pk, elsewhere.pk}
+    assert [item['concept_id'] for item in client.get(
+        BASE, {'domain': 'wearables', 'disease': 'MM'}).data['results']] == [in_disease.pk]
+
+
+# ── Category (#2690) ─────────────────────────────────────────────────────────
+
+def classed(name, concept_class, field=True, **overrides):
+    """A standard concept of one concept class, backing a patient field unless told otherwise."""
+    from tests.factories import ConceptClassFactory
+    made = ConceptFactory(concept_name=name, concept_class=ConceptClassFactory(
+        concept_class_id=concept_class, concept_class_name=concept_class), **overrides)
+    if field:
+        FieldConceptMapping.objects.create(concept=made, field_name=f'field_{made.pk}', omop_table='measurement')
+    return made
+
+
+def wearable(target, *categories, status='proposed', vocabulary='OpenWearables'):
+    """One wearable mapping to `target` per category given."""
+    for category in categories:
+        index = SourceCodeConceptMapping.objects.count()
+        source(f'metric-{index}', source_vocabulary_id=vocabulary, target_concept=target,
+               category=category, status=status)
+
+
+def listed(client, **params):
+    response = client.get(BASE, params)
+    assert response.status_code == 200, response.data
+    return response.data
+
+
+def category_of(client, **params):
+    return {item['concept_id']: item['category'] for item in listed(client, **params)['results']}
+
+
+def test_a_wearable_concepts_category_is_the_one_most_of_its_wearable_mappings_carry(client):
+    frequent = ConceptFactory(concept_name='Mostly sleep')
+    tied = ConceptFactory(concept_name='Tied')
+    uncategorized = ConceptFactory(concept_name='No category')
+    rejected_majority = ConceptFactory(concept_name='Rejected majority')
+    wearable(frequent, 'Sleep', 'Sleep', 'Activity')
+    # A tie goes to the category that comes first in WEARABLE_METRIC_CATEGORIES,
+    # not the first alphabetically: Fitness precedes Body Composition there.
+    wearable(tied, 'Body Composition', 'Fitness')
+    wearable(uncategorized, '', '')
+    # Rejected mappings are codes that are not mapped to the concept.
+    wearable(rejected_majority, 'Nutrition')
+    wearable(rejected_majority, 'Hearing', 'Hearing', status='rejected')
+    # A hospital code's category is not a wearable category, however many carry it.
+    wearable(tied, 'Safety', 'Safety', 'Safety', vocabulary='EPIC')
+    # A blank category never outvotes a named one.
+    wearable(frequent, '', '', '', '')
+
+    assert category_of(client, domain='wearables') == {
+        frequent.pk: 'Sleep', tied.pk: 'Fitness', uncategorized.pk: '', rejected_majority.pk: 'Nutrition',
+    }
+
+
+def test_a_loinc_concepts_category_is_its_loinc_class_and_any_other_concepts_its_concept_class(client):
+    from omop_core.models import LoincClass, LoincCodeClass
+    LoincClass.objects.create(code='CHEM', display_name='Chemistry - non-challenge')
+    LoincClass.objects.create(code='ADMIN.PATIENT', display_name=' ')
+    chemistry = classed('Albumin', 'Lab Test', concept_code='1751-7')
+    unnamed_class = classed('Patient name', 'Clinical Observation', concept_code='54125-0')
+    unclassed = classed('No class row', 'Lab Test', concept_code='99999-9')
+    # A code that happens to be a LOINC number in another vocabulary is not LOINC.
+    snomed = classed('Hypertension', 'Disorder', concept_code='38341003', vocabulary=VocabularyFactory(
+        vocabulary_id='SNOMED', vocabulary_name='SNOMED'))
+    for code, loinc_class in (('1751-7', 'CHEM'), ('54125-0', 'ADMIN.PATIENT'), ('38341003', 'CHEM')):
+        LoincCodeClass.objects.create(loinc_num=code, loinc_class_id=loinc_class)
+
+    assert category_of(client) == {
+        chemistry.pk: 'Chemistry - non-challenge', unnamed_class.pk: 'ADMIN.PATIENT',
+        unclassed.pk: 'Lab Test', snomed.pk: 'Disorder',
+    }
+    # Under Wearables the same concept is filed by its wearable mappings.
+    wearable(chemistry, 'Nutrition')
+    assert category_of(client, domain='wearables') == {chemistry.pk: 'Nutrition'}
+
+
+def test_the_list_is_ordered_by_category_then_priority_then_name(client):
+    from omop_core.services import concept_priority
+    # Case does not decide the order: "alpha" precedes "Beta".
+    zinc = classed('Zinc', 'alpha class')
+    yttrium = classed('Yttrium', 'alpha class')
+    argon = classed('Argon', 'Beta class')
+    boron = classed('Boron', 'Beta class')
+    cobalt = classed('Cobalt', 'Beta class')
+    concept_priority.move(argon, 1)
+    concept_priority.move(yttrium, 2)
+    concept_priority.mark_done(boron, True, client.user)
+
+    data = listed(client)
+    assert [item['concept_id'] for item in data['results']] == [yttrium.pk, zinc.pk, argon.pk, cobalt.pk, boron.pk]
+    assert (data['order'], data['grouped']) == ('category', True)
+    assert data['categories'] == [{'category': 'alpha class', 'count': 2}, {'category': 'Beta class', 'count': 3}]
+    assert listed(client, order='category')['results'] == data['results']
+
+    # The global ranked list, as before categories: ranked, then by name, Done last.
+    ranked = listed(client, order='priority')
+    assert [item['concept_id'] for item in ranked['results']] == [argon.pk, yttrium.pk, cobalt.pk, zinc.pk, boron.pk]
+    assert (ranked['order'], ranked['grouped'], ranked['categories']) == ('priority', False, None)
+    assert {item['category'] for item in ranked['results']} == {'alpha class', 'Beta class'}
+
+    assert client.get(BASE, {'order': 'bogus'}).status_code == 400
+    assert client.get(BASE, {'order': '-category'}).status_code == 400
+
+
+def test_wearables_are_ordered_by_the_metric_category_list_with_no_category_last(client):
+    from omop_core.services import concept_priority
+    body = ConceptFactory(concept_name='Aardvark weight')
+    fitness_late = ConceptFactory(concept_name='Zone minutes')
+    fitness_ranked = ConceptFactory(concept_name='VO2 max')
+    none = ConceptFactory(concept_name='Aaa unfiled')
+    wearable(body, 'Body Composition')
+    wearable(fitness_late, 'Fitness')
+    wearable(fitness_ranked, 'Fitness')
+    wearable(none, '')
+    concept_priority.move(none, 1)
+    concept_priority.move(fitness_ranked, 2)
+
+    data = listed(client, domain='wearables')
+    assert [(item['concept_id'], item['category']) for item in data['results']] == [
+        (fitness_ranked.pk, 'Fitness'), (fitness_late.pk, 'Fitness'), (body.pk, 'Body Composition'), (none.pk, ''),
+    ]
+    assert data['categories'] == [
+        {'category': 'Fitness', 'count': 2}, {'category': 'Body Composition', 'count': 1}, {'category': '', 'count': 1},
+    ]
+    assert [item['concept_id'] for item in listed(client, domain='wearables', order='priority')['results']] == [
+        none.pk, fitness_ranked.pk, body.pk, fitness_late.pk,
+    ]
+
+
+def test_category_counts_cover_the_whole_filtered_list_on_every_page(client):
+    from omop_core.services import concept_priority
+    big = [classed(f'Big {index:02}', 'Big class') for index in range(51)]
+    small = [classed(f'Small {index} needle', 'Small class') for index in range(3)]
+    classed('Big needle', 'Big class')
+    concept_priority.move(small[1], 1)
+    concept_priority.move(big[7], 2)
+    counts = [{'category': 'Big class', 'count': 52}, {'category': 'Small class', 'count': 3}]
+
+    first, second = listed(client), listed(client, page=2)
+    assert first['categories'] == second['categories'] == counts
+    assert first['total'] == 55 and {item['category'] for item in first['results']} == {'Big class'}
+    # The category that began on page 1 goes on, ahead of the next one.
+    assert [item['category'] for item in second['results']] == ['Big class'] * 2 + ['Small class'] * 3
+    assert second['results'][2]['concept_id'] == small[1].pk  # ranked first inside its own category
+
+    assert listed(client, search='needle')['categories'] == [
+        {'category': 'Big class', 'count': 1}, {'category': 'Small class', 'count': 3}]
+    assert listed(client, prioritized='1')['categories'] == [
+        {'category': 'Big class', 'count': 1}, {'category': 'Small class', 'count': 1}]
+    assert listed(client, search='no such concept')['categories'] == []
+
+
+@pytest.mark.usefixtures('disease_extensions')
+def test_category_counts_respect_the_disease(client):
+    from tests.factories import ConceptClassFactory
+    for name, concept_class, field in (('M-protein', 'Lab Test', 'monoclonal_protein_serum'),
+                                       ('ER status', 'Staging / Scales', 'estrogen_receptor_status')):
+        made = ConceptFactory(concept_name=name, concept_class=ConceptClassFactory(
+            concept_class_id=concept_class, concept_class_name=concept_class))
+        FieldConceptMapping.objects.create(concept=made, field_name=field, omop_table='measurement')
+    assert listed(client)['categories'] == [
+        {'category': 'Lab Test', 'count': 1}, {'category': 'Staging / Scales', 'count': 1}]
+    assert listed(client, disease='MM')['categories'] == [{'category': 'Lab Test', 'count': 1}]
+
+
+def test_category_filter_narrows_to_one_category_under_the_same_definition(client):
+    from omop_core.models import LoincClass, LoincCodeClass
+    LoincClass.objects.create(code='CHEM', display_name='Chemistry')
+    LoincCodeClass.objects.create(loinc_num='1751-7', loinc_class_id='CHEM')
+    albumin = classed('Albumin', 'Lab Test', concept_code='1751-7')
+    other_lab = classed('Albumin by another name', 'Lab Test')
+    disorder = classed('Hypertension', 'Disorder')
+
+    def ids(**params):
+        return {item['concept_id'] for item in listed(client, **params)['results']}
+
+    # The LOINC class is the category, so the concept class it would otherwise have does not match.
+    assert ids(category='Chemistry') == {albumin.pk}
+    assert ids(category='Lab Test') == {other_lab.pk}
+    assert ids(category='Disorder') == {disorder.pk}
+    assert ids(category='Lab Test', search='Hypertension') == set()
+    assert ids(category='Albumin', scope='all') == set()  # an unknown category matches nothing
+    assert ids(category='chemistry') == set()  # and the match is exact
+    assert ids(category='Chem\x00istry') == set()  # not a value the database can be asked about
+    narrowed = listed(client, category='Chemistry', order='priority')
+    assert narrowed['total'] == 1 and narrowed['results'][0]['concept_id'] == albumin.pk
+    assert listed(client, category='Chemistry')['categories'] == [{'category': 'Chemistry', 'count': 1}]
+    assert ids(category='__none__') == set()
+
+    # Under Wearables the filter reads the wearable category, and __none__ the concepts without one.
+    unfiled = ConceptFactory(concept_name='Unfiled metric')
+    wearable(albumin, 'Nutrition')
+    wearable(unfiled, '')
+    assert ids(domain='wearables', category='Nutrition') == {albumin.pk}
+    assert ids(domain='wearables', category='Chemistry') == set()
+    assert ids(domain='wearables', category='__none__') == {unfiled.pk}
+    assert listed(client, domain='wearables', category='__none__')['categories'] == [{'category': '', 'count': 1}]
+    assert ids(domain='wearables', category='__none__', search='Albumin') == set()
+
+
+def test_a_list_longer_than_the_limit_is_not_grouped_and_keeps_the_priority_order(client):
+    from omop_core.services import concept_priority
+    alpha = classed('Zeta', 'Alpha class')
+    beta = classed('Eta', 'Beta class')
+    gamma = classed('Theta', 'Gamma class')
+    concept_priority.move(gamma, 1)
+    with patch('omop_core.services.concept_to_code.CONCEPT_CATEGORY_GROUP_LIMIT', 2):
+        for params in ({}, {'order': 'category'}):
+            data = listed(client, **params)
+            assert (data['grouped'], data['categories'], data['order'], data['group_limit']) == (False, None, 'priority', 2)
+            assert [(item['concept_id'], item['category']) for item in data['results']] == [
+                (gamma.pk, 'Gamma class'), (beta.pk, 'Beta class'), (alpha.pk, 'Alpha class')]
+        # A filter that brings the list within the limit groups it again.
+        assert listed(client, search='eta')['total'] == 3
+        narrowed = listed(client, search='Zeta')
+        assert (narrowed['grouped'], narrowed['total']) == (True, 1)
+    with patch('omop_core.services.concept_to_code.CONCEPT_CATEGORY_GROUP_LIMIT', 3):
+        data = listed(client)
+        assert data['grouped'] is True and len(data['categories']) == 3
+        assert [item['concept_id'] for item in data['results']] == [alpha.pk, beta.pk, gamma.pk]
+
+
+CATEGORIES_VIEW_QUERIES = 4
+
+
+@pytest.mark.parametrize('params, queries', [
+    ({}, 8), ({'domain': 'wearables'}, 8), ({'category': 'Lab Test'}, 8),
+    # No summary when the list is in priority order.
+    ({'order': 'priority'}, 7),
+    # The headers alone read no row, field, lock or note (#2699).
+    ({'view': 'categories'}, CATEGORIES_VIEW_QUERIES), ({'view': 'categories', 'domain': 'wearables'}, CATEGORIES_VIEW_QUERIES),
+])
+def test_the_list_reads_no_more_for_more_concepts(client, django_assert_num_queries, params, queries):
+    from omop_core.models import LoincClass, LoincCodeClass
+    from patient_portal.api.concept_to_code import concept_to_code_list
+    LoincClass.objects.create(code='CHEM', display_name='Chemistry')
+
+    def add(count):
+        for _ in range(count):
+            index = SourceCodeConceptMapping.objects.count()
+            made = classed(f'Counted {index}', 'Lab Test' if index % 2 else 'Disorder', concept_code=f'{index}-1')
+            if index % 3 == 0:
+                LoincCodeClass.objects.create(loinc_num=made.concept_code, loinc_class_id='CHEM')
+            wearable(made, 'Sleep' if index % 2 else '')
+
+    def read():
+        request = APIRequestFactory().get(BASE, params)
+        force_authenticate(request, user=client.user)
+        with django_assert_num_queries(queries):
+            response = concept_to_code_list(request)
+        assert response.status_code == 200
+        return response.data['total']
+
+    add(2)
+    few = read()
+    add(9)
+    assert read() > few
+
+
+def test_view_categories_returns_the_headers_and_no_rows(client):
+    from omop_core.services import concept_priority
+    zinc = classed('Zinc', 'alpha class')
+    classed('Yttrium', 'alpha class')
+    argon = classed('Argon', 'Beta class')
+    concept_priority.move(argon, 1)
+
+    full = listed(client)
+    headers = listed(client, view='categories')
+    assert headers['results'] == []
+    assert headers['grouped'] is True and headers['order'] == 'category'
+    assert headers['categories'] == full['categories'] == [
+        {'category': 'alpha class', 'count': 2}, {'category': 'Beta class', 'count': 1}]
+    # The rest of the envelope is today's.
+    assert {key: headers[key] for key in ('total', 'prioritized', 'domains', 'group_limit')} == {
+        key: full[key] for key in ('total', 'prioritized', 'domains', 'group_limit')}
+    assert headers['total'] == 3 and headers['prioritized'] == 1
+    # An empty `view` is no view; the rows are returned.
+    assert [item['concept_id'] for item in listed(client, view='')['results']] == [
+        item['concept_id'] for item in full['results']]
+    assert zinc.pk in {item['concept_id'] for item in full['results']}
+    for bad in ('rows', 'Categories', 'category', 'categories,rows'):
+        response = client.get(BASE, {'view': bad})
+        assert response.status_code == 400 and 'view' in response.data
+
+
+def test_view_categories_respects_every_filter(client):
+    from omop_core.services import concept_priority
+    needle = classed('Needle one', 'Big class')
+    classed('Needle two', 'Small class')
+    classed('Other', 'Big class')
+    concept_priority.move(needle, 1)
+
+    def headers(**params):
+        data = listed(client, view='categories', **params)
+        assert data['results'] == []
+        return data['categories']
+
+    assert headers() == [{'category': 'Big class', 'count': 2}, {'category': 'Small class', 'count': 1}]
+    assert headers(search='needle') == [{'category': 'Big class', 'count': 1}, {'category': 'Small class', 'count': 1}]
+    assert headers(prioritized='1') == [{'category': 'Big class', 'count': 1}]
+    assert headers(category='Small class') == [{'category': 'Small class', 'count': 1}]
+    assert headers(search='no such concept') == []
+    assert headers(domain='wearables') == []
+
+
+def test_view_categories_on_a_list_too_long_to_group_returns_the_rows(client):
+    # There are no headers to show, so one request is enough for the page.
+    alpha = classed('Zeta', 'Alpha class')
+    beta = classed('Eta', 'Beta class')
+    with patch('omop_core.services.concept_to_code.CONCEPT_CATEGORY_GROUP_LIMIT', 1):
+        data = listed(client, view='categories')
+        assert (data['grouped'], data['categories'], data['order']) == (False, None, 'priority')
+        assert {item['concept_id'] for item in data['results']} == {alpha.pk, beta.pk}
+        # Under the limit again once a category narrows it, and then the rows are left out.
+        narrowed = listed(client, view='categories', category='Alpha class')
+        assert (narrowed['grouped'], narrowed['results']) == (True, [])
+
+
+def test_one_category_is_fetched_and_paged_by_its_own_name(client):
+    from omop_core.services import concept_priority
+    big = [classed(f'Big {index:02}', 'Big class') for index in range(53)]
+    small = classed('Small', 'Small class')
+    concept_priority.move(big[9], 1)
+
+    first = listed(client, category='Big class')
+    second = listed(client, category='Big class', page=2)
+    assert first['total'] == second['total'] == 53 and (first['page'], second['page']) == (1, 2)
+    assert len(first['results']) == 50 and len(second['results']) == 3
+    assert first['results'][0]['concept_id'] == big[9].pk  # ranked first inside its category
+    assert {item['category'] for item in first['results'] + second['results']} == {'Big class'}
+    assert len({item['concept_id'] for item in first['results'] + second['results']}) == 53
+    larger = listed(client, category='Big class', page_size=100)
+    assert len(larger['results']) == 53 and larger['page'] == 1
+    assert [item['concept_id'] for item in listed(client, category='Small class')['results']] == [small.pk]
+    assert listed(client, category='No such class')['results'] == []
+
+
 def test_list_and_detail_paginate_before_serialization(client, concept):
     for index in range(52):
         source(f'C{index:02}', target_concept=concept, occurrence_count=index)
+    # Mapped codes are all listed, whatever their Seen count (#2686).
     data = client.get(f'{BASE}{concept.pk}/', {'seen_only': '1'}).data
-    assert data['total'] == 51 and len(data['results']) == 50
+    assert data['total'] == 52 and len(data['results']) == 50
     assert data['results'][0]['source_code'] == 'C51'
     assert data['zero_seen'] == 1
     second = client.get(f'{BASE}{concept.pk}/', {'seen_only': '1', 'page': 2}).data
@@ -830,7 +1283,8 @@ def test_permissions_and_forward_run_separation(client, concept, django_user_mod
     client.force_authenticate(django_user_model.objects.create_user(email='patient@test.com'))
     assert client.get(BASE).status_code == 403
     row = source('A')
-    with patch('patient_portal.api.views._can_manage_field_mappings', return_value=True):
+    with patch('patient_portal.api.views._can_view_mappings', return_value=True), \
+            patch('patient_portal.api.views._can_manage_mappings', return_value=True):
         assert apply(client, concept, row).status_code == 200
         row.refresh_from_db()
         assert apply(client, concept, row, status='approved').status_code == 400
@@ -868,6 +1322,20 @@ def test_source_examples_return_up_to_three_patients_matching_system_and_code(cl
     # Most-seen first, one entry per patient, capped at three.
     assert [example['person_id'] for example in examples] == [r.person.person_id for r in records[::-1][:3]]
     assert examples[0]['source_metadata'] == {'category': 'laboratory', 'person': records[-1].person.person_id}
+
+
+def test_source_examples_exclude_patients_already_shown(client):
+    from tests.factories import PatientRecordFactory
+    records = [PatientRecordFactory() for _ in range(5)]
+    for index, record in enumerate(records):
+        inventory('ALB', record, occurrence_count=index + 1)
+    ids = [r.person.person_id for r in records[::-1]]
+    query = {'source_vocabulary_id': 'SNOMED', 'source_code': 'ALB'}
+
+    more = client.get(EXAMPLES, {**query, 'exclude_person_ids': ','.join(map(str, ids[:3]))}).data['examples']
+
+    assert [example['person_id'] for example in more] == ids[3:]
+    assert client.get(EXAMPLES, {**query, 'exclude_person_ids': 'abc'}).status_code == 400
 
 
 def test_source_examples_apply_curator_corrections_and_match_vocabulary_aliases(client):
@@ -955,8 +1423,9 @@ def test_linked_sources_filter_by_status_and_count_every_status(client, concept)
     data = client.get(f'{BASE}{concept.pk}/', {'status': 'proposed', 'seen_only': '1'}).data
     assert [row['source_code'] for row in data['results']] == ['MAYBE']
     assert data['total'] == 1
-    # Counts follow the Seen filter, so a collapsed group announces what it would show.
-    assert data['status_counts'] == {'approved': 1, 'proposed': 1, 'rejected': 1}
+    # The Seen filter does not narrow stored mappings (#2686): a collapsed
+    # group announces every code it holds, as the concept list counts them.
+    assert data['status_counts'] == {'approved': 2, 'proposed': 1, 'rejected': 1}
     unfiltered = client.get(f'{BASE}{concept.pk}/', {'seen_only': '0'}).data
     assert unfiltered['total'] == 4
     assert unfiltered['status_counts'] == {'approved': 2, 'proposed': 1, 'rejected': 1}
@@ -1185,3 +1654,32 @@ def test_auto_propose_never_writes_a_row_another_curator_holds(client, concept, 
     locked.refresh_from_db()
     assert locked.target_concept_id is None
     assert SuggestRun.objects.get(direction='reverse').destinations == 0
+
+
+def test_concept_to_code_saves_record_their_surface_and_the_rankers_confidence(client, concept):
+    """#2382: a decision made on this tab says so, and keeps the confidence the
+    ranker had in the destination when the curator saved it."""
+    row = source('SCORED', target_concept=concept, suggestion_confidence=0.83)
+    assert apply(client, concept, row, status='approved').status_code == 200
+    row.refresh_from_db()
+    assert (row.decision_surface, row.decision_confidence) == ('concept2code', 0.83)
+    # A row the ranker never scored records a decision without a confidence.
+    unscored = source('UNSCORED', target_concept=concept)
+    assert apply(client, concept, unscored).status_code == 200
+    unscored.refresh_from_db()
+    assert (unscored.decision_surface, unscored.decision_confidence) == ('concept2code', None)
+
+
+def test_auto_propose_leaves_a_curators_decision_columns_alone(client, concept):
+    """#2382: reverse Suggest re-points a proposed row through the same writer
+    curators use, but it is a machine write, so the surface and confidence of
+    the curator's last decision stay as they were."""
+    other = ConceptFactory(concept_name='Serum globulin', concept_code='GLOBULIN')
+    decided = source('DECIDED', target_concept=other, origin_system='suggest v0.4',
+                     suggestion_confidence=0.7, occurrence_count=8,
+                     decision_surface='code2concept', decision_confidence=0.7)
+    _run(client, concept, FakeDispatcher(), lambda: _confident_ranker(concept),
+         ranking_model='jev', auto_propose_threshold=0.8)
+    decided.refresh_from_db()
+    assert decided.target_concept_id == concept.pk
+    assert (decided.decision_surface, decided.decision_confidence) == ('code2concept', 0.7)

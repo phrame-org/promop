@@ -71,7 +71,7 @@ class TestTheConstant:
             tree = ast.parse((root / rel).read_text())
             # The one legitimate use of the number: the fixture mirrors the
             # genuine Athena row, 3000963 = LOINC 718-7 "Hemoglobin [Mass/volume]
-            # in Blood", under its own id (#0329). Anything else is a fallback.
+            # in Blood", under its own id (#0385). Anything else is a fallback.
             genuine = {
                 id(node.args[0]) for node in ast.walk(tree)
                 if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == '_c'

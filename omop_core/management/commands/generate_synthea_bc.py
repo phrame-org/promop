@@ -303,7 +303,7 @@ _BC_BIOMARKERS = [
     ('29593-1', 'Cells.Ki-67 nuclear Ag/cells in Tissue by Immune stain', None),
     # 85336-6 is DCIS intraductal extension and 96893-3 ERBB2 duplication;
     # 76690-7 is sexual orientation. Menopausal status follows its approved
-    # mapping, SNOMED 276477006 "Menopause finding" (migration 0329).
+    # mapping, SNOMED 276477006 "Menopause finding" (migration 0385).
     ('105305-7', 'PD-L1 expressing immune cells/Total tumor area [Area Fraction] in Tissue', None),
     ('105303-2', 'PD-L1 combined positive score [Ratio] in Tissue', None),
     ('44648-4', 'Biopsy grade', None),
@@ -345,7 +345,7 @@ _BC_BEHAVIOR_LABS = [
     ('63512-8', 'Number of Dependents'),
     ('63586-2', 'Total family income in last year'),
     # consent capability is a HealthKey concept; contraceptive_use follows its
-    # approved mapping, SNOMED 13197004 "Uses contraception" (migration 0329).
+    # approved mapping, SNOMED 13197004 "Uses contraception" (migration 0385).
     ('hko:consent-capability', 'Capacity to consent to treatment'),
     ('74014-2', 'Caregiver Availability'),
     ('13197004', 'Uses contraception'),
@@ -356,7 +356,7 @@ _BC_BEHAVIOR_LABS = [
 ]
 
 # Gene-specific LOINC tests. 21637-4 is the BRCA1 c.185delAG test, 21667-1
-# the F5 gene and 62318-1 a Niemann-Pick newborn screen; migration 0329
+# the F5 gene and 62318-1 a Niemann-Pick newborn screen; migration 0385
 # recoded the rows written under them.
 _BC_MUTATION_LOINCS = [
     ('21636-6', 'BRCA1'),

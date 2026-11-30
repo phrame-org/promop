@@ -11,10 +11,10 @@ date of ``pregnancy_test_result_value``; ``substance_use_details`` and
 those independent writable fields would create a second same-day row under the
 same source value and break the one-field/one-fact contract.
 
-The #0329 audit found six of the original codes in no LOINC release (11286-7,
+The #0385 audit found six of the original codes in no LOINC release (11286-7,
 77243-3, 8659-8, 75985-6, 75618-3, 74204-0). A fresh install never seeded them
 (``Concept`` lookup fails), and an instance that did has had the rows moved by
-migration 0329. The table below carries the real codes for the four that have
+migration 0385. The table below carries the real codes for the four that have
 one; ``contraceptive_use`` (SNOMED 13197004) and ``consent_capability``
 (HealthKey ``hko:consent-capability``) are not LOINC and come from the
 ``field_curation_v1`` fixture (0240) instead.

@@ -177,7 +177,7 @@ def catalog(person, record) -> list[dict[str, Any]]:
         'about': _groups(about_fields(record, person), lambda f: about_group(f['key']), lambda f: f['key'], ABOUT_LABELS),
         'diagnoses': [
             _item(d['id'], d['name'], d.get('date'), detail='cancer') for d in dx['cancer']
-        ] + [_item(d['id'], d['name'], d.get('date')) for d in dx['other']],
+        ] + [_item(d['id'], d['name'], d.get('date')) for d in dx['other'] + dx['historical_procedures']],
         'therapy': [
             _item(line['id'], line.get('regimen') or f"Line {line['number']}", line.get('start'),
                   detail=track['diagnosis']['name'])
@@ -496,6 +496,9 @@ class SharedRecordMixin:
     throttle_scope = 'phr_shared'
     http_method_names = ['get', 'options']
     share_section: str | None = None
+    # What a patient shares is what their care centers sent and they approved:
+    # a proposal from a mapping not yet approved is never shared.
+    show_provisional = False
 
     def resolve(self, request):
         self.share = request.auth.share
@@ -569,7 +572,9 @@ class SharedDiagnosesView(SharedRecordMixin, DiagnosesView):
 
     def share_filter(self, data):
         ok = allowed(self.share.selection, 'diagnoses')
-        return {'cancer': [d for d in data['cancer'] if ok(d['id'])], 'other': [d for d in data['other'] if ok(d['id'])]}
+        # What the provider sent but the patient sees apart is not shared.
+        return {key: [d for d in data[key] if ok(d['id'])] if key != 'other_hidden' else []
+                for key in ('cancer', 'other', 'other_hidden', 'historical_procedures')}
 
 
 class SharedTherapyView(SharedRecordMixin, TherapyView):

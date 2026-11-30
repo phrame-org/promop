@@ -136,6 +136,7 @@ _UNIT_WORDS = {
     'microliters': 'uL', 'microliter': 'uL', 'microlitres': 'uL', 'microlitre': 'uL',
     'liters': 'L', 'liter': 'L', 'litres': 'L', 'litre': 'L',
     'millimoles': 'mmol', 'millimole': 'mmol', 'micromoles': 'umol', 'micromole': 'umol',
+    'micromols': 'umol', 'micromol': 'umol',
     'nanomoles': 'nmol', 'nanomole': 'nmol', 'per': '/',
 }
 _UNIT_WORD = re.compile(r'[a-z]+')
@@ -211,7 +212,7 @@ def property_for(concept, metadata=None, axes=None):
         return axes.property_code
     if metadata and metadata.property:
         return metadata.property
-    match = re.search(r'\[([^]]+)\]', concept.concept_name or '')
+    match = re.search(r'\[([^\[\]]+)\]', concept.concept_name or '')
     return PROPERTY_NAMES.get(match.group(1).lower(), '') if match else ''
 
 

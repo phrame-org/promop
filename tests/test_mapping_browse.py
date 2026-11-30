@@ -398,24 +398,78 @@ def test_aliases_global_search_rejected_and_sections(browse):
     assert browse(source='').data['results'] == []
 
 
-def test_digit_search_matches_source_code_substring_and_concept_id(browse):
-    """An all-digit search used to raise FieldError (icontains on the
-    target_concept foreign key) and the page showed "Failed to load code
-    mappings" (#2371). It finds a source code containing the digits and a
-    row whose destination concept has exactly that id, and nothing else."""
-    concept = ConceptFactory(concept_id=3004061, concept_name='Hemoglobin')
+OID = 'urn:oid:1.2.840.114350.1.13.300.2.7.5.737384.162'
+
+
+def test_digit_search_matches_only_the_source_code(browse):
+    """A number is a source code (#2376). It used to match the digits of an
+    Epic OID vocabulary, so every row of that code system came back, and
+    before #2371 it raised FieldError on the concept id foreign key."""
+    concept = ConceptFactory(concept_id=3004061, concept_name='Hemoglobin 114350')
     row('LAB-3004061-A', source_vocabulary_id='LOINC')
     row('OTHER', source_vocabulary_id='LOINC', target_concept=concept, status='approved')
     row('30040', source_vocabulary_id='LOINC')
-    row('UNRELATED', source_vocabulary_id='LOINC')
+    row('6784', source_vocabulary_id=OID, source_code_description='Protein 3004061')
+    row('X', source_vocabulary_id=OID)
 
-    data = browse(source='LOINC', search='3004061').data
+    data = browse(source='__overall__', search='3004061').data
+    assert {r['source_code'] for r in data['results']} == {'LAB-3004061-A'}
+    assert [r['source_code'] for r in browse(source='__overall__', search='114350').data['results']] == []
 
-    assert {r['source_code'] for r in data['results']} == {'LAB-3004061-A', 'OTHER'}
     # Too big for an integer column; thousands of digits int() refuses;
     # isdigit() but not int(). Each used to be, or would be, a 500.
     for odd in ('9' * 12, '9' * 5000, '\u00b2', '\u2460'):
         assert browse(source='LOINC', search=odd).data['results'] == []
+
+
+@pytest.mark.parametrize(('search', 'expected'), [
+    ('code:6784', {'6784'}),
+    ('Source_Code_Value: 6784 ', {'6784'}),
+    ('source_code:prot', set()),
+    ('description:prot', {'6784'}),
+    ('system:114350', {'6784', 'X'}),
+    ('vocabulary:loinc', {'OTHER'}),
+    ('concept:hemo', {'OTHER'}),
+    ('concept_code:HGB', {'OTHER'}),
+    ('concept_id:3004061', {'OTHER'}),
+    ('concept_id:300406', set()),
+    ('concept_id:abc', set()),
+    ('org:hospital', {'X'}),
+    ('urn:oid:1.2.840', {'6784', 'X'}),   # not a field: plain text
+    ('code:', set()),                      # empty value: plain text "code:"
+])
+def test_fielded_search_restricts_to_one_field(browse, search, expected):
+    from omop_core.models import Organization
+    concept = ConceptFactory(concept_id=3004061, concept_name='Hemoglobin', concept_code='HGB-1')
+    row('6784', source_vocabulary_id=OID, source_code_description='Protein')
+    row('X', source_vocabulary_id=OID, organization=Organization.objects.create(name='Hospital A', slug='hospital-a'))
+    row('OTHER', source_vocabulary_id='LOINC', target_concept=concept, status='approved')
+
+    assert {r['source_code'] for r in browse(source='__overall__', search=search).data['results']} == expected
+
+
+def test_metric_search_matches_a_wearable_metric_key_whole(browse):
+    """The Wearables tab links a 30-day value here with `metric:<key>` (every
+    device's code for the metric); a key is matched whole, so `hr` is not
+    `resting_hr` and `steps` is not a longer key that contains it."""
+    for code, vocab_id, key in (
+        ('HKQuantityTypeIdentifierStepCount', 'Apple', 'steps'),
+        ('steps', 'Garmin', 'steps'),
+        ('oura_steps', 'Oura', 'steps'),
+        ('oura_resting_hr', 'Oura', 'resting_hr'),
+        ('walking_hr_avg', 'Apple', 'walking_hr_avg'),
+        ('free text', 'LOINC', ''),
+    ):
+        row(code, source_vocabulary_id=vocab_id, metric_key=key)
+
+    def codes(search):
+        return {r['source_code'] for r in browse(source='__overall__', search=search).data['results']}
+
+    assert codes('metric:steps') == {'HKQuantityTypeIdentifierStepCount', 'steps', 'oura_steps'}
+    assert codes('Metric_Key: STEPS ') == {'HKQuantityTypeIdentifierStepCount', 'steps', 'oura_steps'}
+    assert codes('metric:resting_hr') == {'oura_resting_hr'}
+    assert codes('metric:hr') == set()
+    assert codes('metric:step') == set()
 
 
 def test_duplicates_include_off_page_and_rejected_members(browse):
@@ -552,8 +606,9 @@ def test_plain_list_pages_before_serialization_and_filters_in_database(status_fi
         force_authenticate(request, user=user)
         return code_mapping_list(request)
 
+    assert get(limit=100000).status_code == 400
     with patch.object(views, '_serialize_code_mapping_row', wraps=views._serialize_code_mapping_row) as serialize:
-        first = get(page_size=100000)
+        first = get()
         assert first.status_code == 200
         assert len(first.data) == serialize.call_count == 100
     assert first['X-Page-Size'] == '100'
@@ -742,3 +797,407 @@ def test_delete_rejected_mapping_with_destination_truly_deletes(staff_user):
     response = _delete(staff_user, mapping.id)
     assert response.status_code == 204
     assert not SourceCodeConceptMapping.objects.filter(id=mapping.id).exists()
+
+
+def _reader(email):
+    client = APIClient()
+    client.force_authenticate(user=Identity.objects.create_user(email=email, is_staff=True))
+    return client
+
+
+def _next_url(response):
+    if 'Link' not in response:
+        return None
+    links = dict((part.split('; rel=')[1].strip('"'), part.split('>')[0].strip('<'))
+                 for part in response['Link'].split(', '))
+    return links.get('next')
+
+
+def _next_query(response):
+    from urllib.parse import parse_qs, urlparse
+    return parse_qs(urlparse(_next_url(response)).query)
+
+
+def _follow(client, response, seen):
+    """Follow next links to the end, appending every mapping_id to ``seen``."""
+    url = _next_url(response)
+    while url:
+        response = client.get(url, secure=True)
+        assert response.status_code == 200
+        seen.extend(r['mapping_id'] for r in response.data)
+        url = _next_url(response)
+    return response
+
+
+def test_plain_list_honours_limit_up_to_the_ceiling():
+    SourceCodeConceptMapping.objects.bulk_create([
+        SourceCodeConceptMapping(source_vocabulary_id='ICD10CM', source_code=f'S{i:03}')
+        for i in range(250)
+    ])
+    client = _reader('limit@example.test')
+
+    response = client.get('/api/v1/code-mappings/', {'limit': 200}, secure=True)
+    assert response.status_code == 200
+    assert len(response.data) == 200
+    assert response['X-Page-Size'] == '200'
+    assert response['X-Total-Count'] == '250'
+    assert 'page=2' in response['Link'] and 'limit=200' in response['Link']
+    assert len(client.get('/api/v1/code-mappings/', {'limit': 200, 'page': 2}, secure=True).data) == 50
+
+    for bad in ('0', '1001', 'ten'):
+        response = client.get('/api/v1/code-mappings/', {'limit': bad}, secure=True)
+        assert response.status_code == 400, bad
+        assert 'limit' in response.data
+
+
+def test_plain_list_pages_by_cursor_without_skipping_or_repeating():
+    SourceCodeConceptMapping.objects.bulk_create([
+        SourceCodeConceptMapping(source_vocabulary_id='ICD10CM', source_code=f'K{i:03}')
+        for i in range(7)
+    ])
+    client = _reader('cursor@example.test')
+
+    first = client.get('/api/v1/code-mappings/', {'sort': 'updated_at', 'limit': 3}, secure=True)
+    assert first.status_code == 200
+    ids = [r['mapping_id'] for r in first.data]
+    assert len(ids) == 3
+    assert 'X-Total-Count' not in first and 'X-Page' not in first
+    assert 'rel="prev"' not in first['Link']
+    next_url = _next_url(first)
+    assert next_url.startswith('https://')
+    query = _next_query(first)
+    assert query['sort'] == ['updated_at'] and query['limit'] == ['3'] and 'page' not in query
+    cursor = query['cursor'][0]
+    from django.core import signing
+    from patient_portal.api import views
+    assert signing.loads(cursor, salt=views._CODE_MAPPING_CURSOR_SALT)[1] == ids[-1]
+
+    # A row written and one deleted mid-read neither repeat nor skip anything.
+    SourceCodeConceptMapping.objects.filter(pk=ids[0]).delete()
+    new = SourceCodeConceptMapping.objects.create(source_vocabulary_id='ICD10CM', source_code='A-new')
+    seen = list(ids)
+    response = _follow(client, first, seen)
+    assert len(seen) == len(set(seen)) == 8 and seen[-1] == new.pk
+    assert len(response.data) == 2  # 8 rows at 3 a page: no trailing empty page
+    assert 'Link' not in response
+
+    # A row re-saved after it was read comes round again in the same run, so a
+    # delta reader needs no margin for rows updated below its cursor.
+    first = client.get('/api/v1/code-mappings/', {'sort': 'updated_at', 'limit': 3}, secure=True)
+    page_one = [r['mapping_id'] for r in first.data]
+    resaved = SourceCodeConceptMapping.objects.get(pk=page_one[1])
+    resaved.status = 'approved'
+    resaved.save()
+    seen = list(page_one)
+    _follow(client, first, seen)
+    assert seen.count(resaved.pk) == 2 and seen[-1] == resaved.pk
+    assert len(seen) == 8 and len(set(seen)) == 7  # seven rows, one of them twice
+
+
+def test_plain_list_cursor_pages_through_updated_at_ties():
+    """A bulk writer stamps one clock value on a whole batch, so the id is
+    the tie-breaker inside one updated_at and a page boundary that falls
+    inside a tie must not skip or repeat the rest of it."""
+    SourceCodeConceptMapping.objects.bulk_create([
+        SourceCodeConceptMapping(source_vocabulary_id='ICD10CM', source_code=f'T{i:03}')
+        for i in range(7)
+    ])
+    SourceCodeConceptMapping.objects.update(updated_at='2026-01-01T00:00:00.123456Z')
+    client = _reader('ties@example.test')
+
+    first = client.get('/api/v1/code-mappings/', {'sort': 'updated_at', 'limit': 3}, secure=True)
+    seen = [r['mapping_id'] for r in first.data]
+    _follow(client, first, seen)
+    assert seen == sorted(seen) and len(seen) == len(set(seen)) == 7
+
+
+def test_plain_list_cursor_is_bound_to_its_query():
+    rows = SourceCodeConceptMapping.objects.bulk_create([
+        SourceCodeConceptMapping(source_vocabulary_id='ICD10CM', source_code=f'B{i:03}',
+                                 status='approved' if i % 2 else 'proposed')
+        for i in range(6)
+    ])
+    client = _reader('bound@example.test')
+    since = '2020-01-01T00:00:00Z'
+    first = client.get('/api/v1/code-mappings/', {
+        'sort': 'updated_at', 'limit': 1, 'status': 'approved', 'updated_since': since,
+    }, secure=True)
+    assert [r['mapping_id'] for r in first.data] == [rows[1].pk]
+    query = _next_query(first)
+    assert query['status'] == ['approved'] and query['updated_since'] == [since]
+    cursor = query['cursor'][0]
+
+    def get(**overrides):
+        params = {'sort': 'updated_at', 'limit': 1, 'status': 'approved', 'updated_since': since, 'cursor': cursor}
+        params.update(overrides)
+        return client.get('/api/v1/code-mappings/', {k: v for k, v in params.items() if v is not None}, secure=True)
+
+    # The same query continues; the page size and the total request may change.
+    assert [r['mapping_id'] for r in get().data] == [rows[3].pk]
+    response = get(limit=5, include_total='true')
+    assert [r['mapping_id'] for r in response.data] == [rows[3].pk, rows[5].pk]
+    assert response['X-Total-Count'] == '3'
+    # Another filter, another delta boundary, or no sort: a different query.
+    for overrides in ({'status': 'proposed'}, {'updated_since': '2021-01-01T00:00:00Z'},
+                      {'updated_since': None}, {'source': 'ICD10CM'}, {'sort': None}):
+        response = get(**overrides)
+        assert response.status_code == 400 and 'cursor' in response.data, overrides
+    # A forged or damaged token is refused, not read.
+    flipped = cursor[:-1] + ('A' if cursor[-1] != 'A' else 'B')  # always differs from the real signature
+    for forged in (flipped, cursor.replace(':', '-', 1), str(rows[1].pk), ''):
+        response = get(cursor=forged)
+        assert response.status_code == (200 if forged == '' else 400), forged
+    assert get(page=2).status_code == 400
+    assert client.get('/api/v1/code-mappings/', {'sort': 'id'}, secure=True).status_code == 400
+    assert client.get('/api/v1/code-mappings/', {'sort': 'updated_at', 'page': 2}, secure=True).status_code == 400
+
+
+def test_plain_list_include_total_is_opt_in_on_a_cursor_read():
+    SourceCodeConceptMapping.objects.bulk_create([
+        SourceCodeConceptMapping(source_vocabulary_id='ICD10CM', source_code=f'C{i:03}',
+                                 status='approved' if i < 4 else 'proposed')
+        for i in range(6)
+    ])
+    client = _reader('total@example.test')
+    response = client.get('/api/v1/code-mappings/', {'sort': 'updated_at', 'limit': 3, 'status': 'approved'}, secure=True)
+    assert 'X-Total-Count' not in response
+    response = client.get('/api/v1/code-mappings/', {
+        'sort': 'updated_at', 'limit': 3, 'status': 'approved', 'include_total': 'true',
+    }, secure=True)
+    assert response['X-Total-Count'] == '4'  # the matching rows, not the remaining ones
+    assert _next_query(response)['include_total'] == ['true']
+    response = client.get(_next_url(response), secure=True)
+    assert response['X-Total-Count'] == '4' and len(response.data) == 1
+    for raw, expected in (('1', '4'), ('false', None), ('0', None)):
+        response = client.get('/api/v1/code-mappings/', {
+            'sort': 'updated_at', 'status': 'approved', 'include_total': raw,
+        }, secure=True)
+        assert response.get('X-Total-Count') == expected, raw
+    response = client.get('/api/v1/code-mappings/', {'sort': 'updated_at', 'include_total': 'maybe'}, secure=True)
+    assert response.status_code == 400 and 'include_total' in response.data
+
+
+def test_plain_list_filters_by_updated_since_rfc3339_instant():
+    older = SourceCodeConceptMapping.objects.create(source_vocabulary_id='ICD10CM', source_code='OLD')
+    SourceCodeConceptMapping.objects.filter(pk=older.pk).update(updated_at='2024-01-01T00:00:00Z')
+    newer = SourceCodeConceptMapping.objects.create(source_vocabulary_id='ICD10CM', source_code='NEW')
+    client = _reader('since@example.test')
+
+    response = client.get('/api/v1/code-mappings/', {'updated_since': '2025-01-01T00:00:00Z'}, secure=True)
+    assert [r['mapping_id'] for r in response.data] == [newer.pk]
+    assert response['X-Total-Count'] == '1'
+    # Inclusive, and any offset will do.
+    response = client.get('/api/v1/code-mappings/', {'updated_since': '2024-01-01T02:00:00+02:00'}, secure=True)
+    assert {r['mapping_id'] for r in response.data} == {older.pk, newer.pk}
+    # An unencoded '+' arrives as a space and is read as the offset it was.
+    response = client.get('/api/v1/code-mappings/?updated_since=2024-01-01T02:00:00 02:00', secure=True)
+    assert {r['mapping_id'] for r in response.data} == {older.pk, newer.pk}
+    # A bare date, a naive datetime or prose is a 400, never read as UTC.
+    # Nor is an instant that is shaped right and is not real: that was a 500.
+    for bad in ('2023-12-31', '2023-12-31T00:00:00', 'yesterday', '2026-02-30T00:00:00Z', '2026-11-13T24:00:00Z',
+                '2026-13-01T00:00:00Z', '2026-11-13T00:00:00+99:00'):
+        response = client.get('/api/v1/code-mappings/', {'updated_since': bad}, secure=True)
+        assert response.status_code == 400 and 'updated_since' in response.data, bad
+        assert isinstance(response.data['updated_since'], list)
+    # RFC 3339 allows a lowercase t and z.
+    response = client.get('/api/v1/code-mappings/', {'updated_since': '2024-01-01t00:00:00z'}, secure=True)
+    assert response.status_code == 200 and len(response.data) == 2
+
+
+@pytest.mark.parametrize('k_service, expected', [('promop-staging', 'trusted'), ('', 'None')])
+def test_proxy_ssl_header_is_trusted_on_cloud_run(k_service, expected):
+    """Cloud Run strips a client's X-Forwarded-Proto as Render does, so Django
+    may build https links behind it; a bare server still trusts nothing."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'promop.settings', 'DEBUG': 'True',
+           'SECRET_KEY': 'local-proxy-header-test', 'K_SERVICE': k_service,
+           'DATABASE_URL': 'postgresql://postgres@localhost:5432/unused_bootstrap_test',
+           'RENDER': '', 'RENDER_EXTERNAL_HOSTNAME': '', 'RENDER_EXTERNAL_URL': ''}
+    env.pop('TRUST_PROXY_SSL_HEADER', None)  # an explicit value, even empty, overrides the platform default
+    env['PYTHON_DOTENV_DISABLED'] = '1'  # a developer's .env must not fill it back in
+    script = ("from django.conf import settings; h = settings.SECURE_PROXY_SSL_HEADER; "
+              "print('trusted' if h == ('HTTP_X_FORWARDED_PROTO', 'https') else h)")
+    result = subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).resolve().parents[1],
+                            env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == expected
+
+
+# --- Destination unit on a list row -----------------------------------------
+
+def _ucum(code, name):
+    from tests.factories import DomainFactory, VocabularyFactory
+    return ConceptFactory(concept_code=code, concept_name=name,
+                          vocabulary=VocabularyFactory(vocabulary_id='UCUM'),
+                          domain=DomainFactory(domain_id='Unit'))
+
+
+def test_a_row_reports_its_curated_destination_unit(browse):
+    """The unit a mapping stores values in is on the list row, so a curator
+    sees it before approving instead of opening the dialog to find out."""
+    unit = _ucum('mg/dL', 'milligram per deciliter')
+    row('WITH-UNIT', target_concept=ConceptFactory(), destination_unit_concept=unit)
+    row('NO-UNIT', target_concept=ConceptFactory())
+    # The no-destination branch of the serializer carries the same keys.
+    row('UNIT-NO-DEST', destination_unit_concept=unit)
+    row('NOTHING')
+    rows = {r['source_code']: r for r in browse(queue_sections='1').data['results']}
+
+    assert rows['WITH-UNIT']['destination_unit_concept_id'] == unit.concept_id
+    assert rows['WITH-UNIT']['destination_unit_code'] == 'mg/dL'
+    assert rows['WITH-UNIT']['destination_unit_name'] == 'milligram per deciliter'
+    assert rows['UNIT-NO-DEST']['destination_unit_code'] == 'mg/dL'
+    assert rows['UNIT-NO-DEST']['destination_unit_name'] == 'milligram per deciliter'
+    for code in ('NO-UNIT', 'NOTHING'):
+        assert rows[code]['destination_unit_concept_id'] is None
+        assert rows[code]['destination_unit_code'] == ''
+        assert rows[code]['destination_unit_name'] == ''
+
+
+def test_a_unit_whose_concept_is_not_loaded_reads_as_no_unit(browse):
+    """The column has no database constraint, so the id can outlive its
+    concept. That is an empty cell, on the list and on the detail alike."""
+    mapping = row('DANGLING', target_concept=ConceptFactory())
+    SourceCodeConceptMapping.objects.filter(pk=mapping.pk).update(destination_unit_concept_id=987654321)
+    listed = browse(queue_sections='1').data['results'][0]
+    assert listed['destination_unit_concept_id'] == 987654321
+    assert listed['destination_unit_code'] == ''
+    assert listed['destination_unit_name'] == ''
+
+    # A row loaded without the join (a save's response) reads the same.
+    from patient_portal.api.views import _serialize_code_mapping_row
+    unjoined = SourceCodeConceptMapping.objects.get(pk=mapping.pk)
+    assert _serialize_code_mapping_row(unjoined.target_concept, unjoined)['destination_unit_code'] == ''
+
+
+def test_the_curated_unit_is_on_the_detail_and_the_plain_list(browse):
+    unit = _ucum('g/L', 'gram per liter')
+    mapping = row('DETAIL', target_concept=ConceptFactory(), destination_unit_concept=unit)
+    user = Identity.objects.create_user(email='unit-detail@example.test', is_staff=True)
+
+    request = APIRequestFactory().get(f'/api/v1/code-mappings/{mapping.pk}/')
+    force_authenticate(request, user=user)
+    detail = code_mapping_detail(request, mapping_id=mapping.pk).data
+    assert (detail['destination_unit_code'], detail['destination_unit_name']) == ('g/L', 'gram per liter')
+
+    request = APIRequestFactory().get('/api/v1/code-mappings/')
+    force_authenticate(request, user=user)
+    listed = code_mapping_list(request).data[0]
+    assert (listed['destination_unit_code'], listed['destination_unit_name']) == ('g/L', 'gram per liter')
+
+
+def test_destination_units_cost_no_query_per_row(browse):
+    """The unit rides the page's own join. Read lazily it is one query a row,
+    on a page of 100."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from tests.factories import VocabularyFactory
+    units = [_ucum(f'u{i}', f'unit {i}') for i in range(3)]
+    # Not LOINC: a LOINC Measurement destination looks up its example units,
+    # which is a query a row while that table is empty, as it is here.
+    destination = ConceptFactory(vocabulary=VocabularyFactory(vocabulary_id='SNOMED'))
+    row('FIRST', target_concept=destination, destination_unit_concept=units[0])
+    with CaptureQueriesContext(connection) as small:
+        assert browse(queue_sections='1', include_duplicates='0').status_code == 200
+    for i in range(20):
+        row(f'NEXT-{i}', target_concept=destination, destination_unit_concept=units[i % 3])
+    with CaptureQueriesContext(connection) as large:
+        data = browse(queue_sections='1', include_duplicates='0').data
+    assert sum(1 for r in data['results'] if r['destination_unit_code']) == 21
+    assert len(large) == len(small)
+    # And without units at all the page costs the same: the join is the page's.
+    SourceCodeConceptMapping.objects.update(destination_unit_concept=None)
+    with CaptureQueriesContext(connection) as none:
+        assert browse(queue_sections='1', include_duplicates='0').status_code == 200
+    assert len(none) == len(large)
+
+
+# The Wearables tab's source system control (the dropdown, the first column and
+# sorting by it).
+def wearable_row(code, vocabulary, **kwargs):
+    return row(code, source_vocabulary_id=vocabulary, **kwargs)
+
+
+@pytest.fixture
+def wearables():
+    wearable_row('steps', 'Apple', occurrence_count=5)
+    wearable_row('floors', 'Apple')
+    wearable_row('hr', 'Garmin', occurrence_count=2)
+    wearable_row('hrv', 'HL7-PHR')
+    wearable_row('oura_steps', 'Oura')
+
+
+def codes(rows):
+    return {item['source_code'] for item in rows}
+
+
+def test_source_systems_limit_what_the_wearables_tab_lists(browse, wearables):
+    everything = browse(source='OpenWearables', queue_sections='1')
+    assert codes(everything.data['results']) == {'steps', 'floors', 'hr', 'hrv', 'oura_steps'}
+
+    limited = browse(source='OpenWearables', queue_sections='1', source_systems='Garmin,Oura')
+    assert codes(limited.data['results']) == {'hr', 'oura_steps'}
+    # The section count follows the filter, as it does for a search.
+    assert limited.data['pages']['Unmapped']['total'] == 2
+
+
+def test_an_unknown_source_system_is_refused_without_echoing_it(browse, wearables):
+    response = browse(source='OpenWearables', source_systems='Nonsense-System')
+    assert response.status_code == 400
+    assert 'Nonsense-System' not in str(response.data)
+
+
+def test_a_section_sorted_by_source_system_is_one_collapsed_entry_per_system(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', order_0='source_system')
+    assert response.status_code == 200
+    assert response.data['results'] == []
+    entries = response.data['system_groups']['Unmapped']
+    # By display name, not by id: Apple is shown as HealthKit.
+    assert [(entry['label'], entry['members']) for entry in entries] == [
+        ('Garmin', 1), ('HealthKit', 2), ('HL7 PHR', 1), ('Oura Ring', 1)]
+    assert entries[1]['source_vocabulary_id'] == 'Apple'
+    # The section's own count still says how many codes it holds.
+    assert response.data['pages']['Unmapped']['total'] == 5
+
+    descending = browse(source='OpenWearables', queue_sections='1', order_0='-source_system')
+    assert [entry['label'] for entry in descending.data['system_groups']['Unmapped']] == [
+        'Oura Ring', 'HL7 PHR', 'HealthKit', 'Garmin']
+
+
+def test_other_sections_keep_their_rows_when_one_is_sorted_by_source_system(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', order_0='source_system', order_1='-occurrence_count')
+    assert set(response.data['system_groups']) == {'Unmapped'}
+
+
+def test_a_grouped_by_label_queue_cannot_sort_by_source_system(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', rollup='1', order_0='source_system')
+    assert response.status_code == 400
+
+
+def test_system_groups_follow_the_source_systems_filter(browse, wearables):
+    response = browse(source='OpenWearables', queue_sections='1', order_0='source_system', source_systems='Apple')
+    entries = response.data['system_groups']['Unmapped']
+    assert [entry['source_vocabulary_id'] for entry in entries] == ['Apple']
+
+
+def test_the_group_endpoint_returns_one_systems_rows(wearables):
+    from patient_portal.api.views import code_mapping_group
+    user = Identity.objects.create_user(email='group@example.test', is_staff=True)
+
+    def group(**params):
+        request = APIRequestFactory().get('/api/v1/code-mappings/group/', {
+            'section': 'Unmapped', 'queue_sections': '1', 'source': 'OpenWearables', **params})
+        force_authenticate(request, user=user)
+        return code_mapping_group(request)
+
+    response = group(group_system='Apple')
+    assert response.status_code == 200
+    assert codes(response.data['results']) == {'steps', 'floors'}
+    # The dropdown's limit still applies inside it.
+    assert group(group_system='Apple', source_systems='Garmin').data['results'] == []
+    assert group(group_system='Nope').status_code == 400
+    assert group().status_code == 400

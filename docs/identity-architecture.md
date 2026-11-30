@@ -2,7 +2,7 @@
 
 ## Overview
 
-All HealthKey platform services authenticate users via a shared OIDC-based
+All PHRAME platform services authenticate users via a shared OIDC-based
 Identity model. Each service stores a minimal `Identity` record: the
 `(issuer, sub)` tuple from the authentication provider. No email, no name,
 no password is stored for external identities.
@@ -14,24 +14,24 @@ the same JWT.
 
 ### Data Ownership
 
-The customer owns all patient data. HealthKey services are software the
+The customer owns all patient data. PHRAME services are software the
 customer deploys to manage that data on the customer's behalf. promop
 stores OMOP clinical records in the customer's database. hk-labs processes
 lab uploads and writes results to promop. The customer controls the IdP,
 the user accounts, and the infrastructure.
 
-HealthKey services never hold data independently of the customer. In
+PHRAME services never hold data independently of the customer. In
 integrated mode, the customer's host app is the authority. In standalone
 mode, the customer runs the service directly and owns the local database.
 
 ### Two Operating Modes
 
-Every HealthKey service can run in one of two modes:
+Every PHRAME service can run in one of two modes:
 
 | Mode | Description |
 |---|---|
 | **Standalone** | The customer runs a service independently with local users (`iss="urn:local"`). The service has its own login, manages data in its own database. No dependency on other services or external IdPs. Suitable for development, on-prem deployments, or single-tenant use. |
-| **Integrated** | Services are embedded into the customer's host application (e.g. ht-phr) via Module Federation. Users authenticate via the customer's IdP (e.g. Firebase). The same JWT is sent to all HealthKey backends. Services communicate via REST APIs using `(issuer, sub)` as the shared identity anchor. |
+| **Integrated** | Services are embedded into the customer's host application (e.g. ht-phr) via Module Federation. Users authenticate via the customer's IdP (e.g. Firebase). The same JWT is sent to all PHRAME backends. Services communicate via REST APIs using `(issuer, sub)` as the shared identity anchor. |
 
 The Identity model and auth flow are identical in both modes. The only
 difference is which providers are listed in `PARTNER_AUTH_PROVIDERS` and
@@ -46,13 +46,13 @@ In **standalone mode**, each service is fully self-contained:
 
 In **integrated mode**, services are embedded in the customer's host app:
 - The customer's host app (e.g. ht-phr) owns the frontend, IdP, and user accounts
-- HealthKey services mount as Module Federation remotes in the host frontend
-- The customer's IdP token is forwarded to all HealthKey backends
+- PHRAME services mount as Module Federation remotes in the host frontend
+- The customer's IdP token is forwarded to all PHRAME backends
 - hk-labs pushes lab results to promop on commit
 - promop serves lab results to the host frontend directly
 - All services resolve the same `(issuer, sub)` from the customer's JWT
 
-### HealthKey Platform Services
+### PHRAME Platform Services
 
 | Service | Role | Identity Model | Domain Linkage |
 |---|---|---|---|
@@ -61,9 +61,9 @@ In **integrated mode**, services are embedded in the customer's host app:
 
 ### Host Applications (Customers)
 
-The customer's host application is not a HealthKey service. It owns the
+The customer's host application is not a PHRAME service. It owns the
 user base, the IdP, the patient data, and the frontend. It deploys
-HealthKey services as federated modules and API backends to manage that
+PHRAME services as federated modules and API backends to manage that
 data.
 
 | Host | IdP | Integration |
@@ -76,7 +76,7 @@ But the host's Identity table is its own.
 
 ### Adding a New Service
 
-A new HealthKey service needs:
+A new PHRAME service needs:
 1. Copy the `Identity` model (same fields, same constraints, same manager)
 2. Add `PARTNER_AUTH_PROVIDERS` setting with desired providers
 3. Set `AUTH_USER_MODEL` to point at the new Identity
@@ -87,7 +87,7 @@ a pip install. It will provide Identity, IdentityManager, TokenProvider,
 PartnerAuthentication, and the Firebase provider out of the box. Until
 then, copy from an existing service.
 
-The service then authenticates the same tokens as every other HealthKey
+The service then authenticates the same tokens as every other PHRAME
 service. Cross-service calls use `(issuer, sub)` as the identity anchor.
 No shared database, no shared auth service, no token exchange.
 
@@ -293,7 +293,7 @@ service tokens.
 
 ## Per-Service Details
 
-Each HealthKey service owns its Identity table and links it to
+Each PHRAME service owns its Identity table and links it to
 service-specific models. The pattern is the same everywhere ... only
 the linked models differ.
 
@@ -364,7 +364,7 @@ or auto-provision the identity locally.
 ## Cross-Service Flows
 
 These examples use ht-phr as the host app, but the pattern applies to any
-host that forwards its IdP token to HealthKey backends.
+host that forwards its IdP token to PHRAME backends.
 
 ### Self-Service Upload (Patient Uploads Own Labs)
 
@@ -438,7 +438,7 @@ local identity and Person if needed.
 ### Integrated Mode
 
 Same user, multiple databases, no data divergence. The host app (ht-phr)
-and HealthKey services each resolve the same `(issuer, sub)` independently.
+and PHRAME services each resolve the same `(issuer, sub)` independently.
 
 ```
 Host IdP (Source of Truth, e.g. Firebase)
@@ -565,7 +565,7 @@ platform doesn't prescribe what hosts keep locally.
 ## GDPR Erasure (Right to Deletion)
 
 The customer owns the patient data, so the customer's host app initiates
-deletion and fans out to HealthKey services to erase their copies:
+deletion and fans out to PHRAME services to erase their copies:
 
 ```
 Patient requests deletion (via host app UI or admin action)
@@ -586,7 +586,7 @@ Patient requests deletion (via host app UI or admin action)
         Identity -> delete
 ```
 
-- Host calls each HealthKey service via service-to-service API with
+- Host calls each PHRAME service via service-to-service API with
   `(issuer, sub)` of the identity to delete. Each service erases its
   local copy of the patient's data.
 - 30-day grace period before hard deletion (Identity.is_active=False blocks login)

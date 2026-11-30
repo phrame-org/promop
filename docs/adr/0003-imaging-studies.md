@@ -1,7 +1,7 @@
 # ADR 0003 — Imaging studies in OMOP with the Medical Imaging CDM extension
 
 **Status:** Accepted 2026-10-07.
-**Issue:** [#1731](https://github.com/healthkey-ai/promop/issues/1731).
+**Issue:** [#1731](https://github.com/phrame-org/promop/issues/1731).
 **Deciders:** PRomop maintainers, with the Personal Health Record (PHR) team.
 
 ## Context

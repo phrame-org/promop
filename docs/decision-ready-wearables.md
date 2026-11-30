@@ -113,7 +113,7 @@ Eighteen metrics, thirteen of which have a genuine LOINC code:
 | `spo2` | 59408-5 | Oxygen saturation in arterial blood by pulse oximetry | `measurement` | `%` | mean |
 | `respiratory_rate` | 9279-1 | Respiratory rate | `measurement` | `/min` | mean |
 | `vo2_max` | 94122-9 | Oxygen consumption (VO2)/body weight | `measurement` | `mL/kg/min` | mean |
-| `distance` | 41953-1 | Walking distance 24 hour Calculated | `measurement` | `km` | sum |
+| `distance` | 112427-0 | Distance walking or running | `measurement` | `km` | sum |
 | `walking_speed` | 41957-2 | Walking speed 24 hour mean Calculated | `measurement` | `km/hr` | mean |
 | `active_energy` | 93819-1 | Calories burned in unspecified time --during activity | `measurement` | `kcal` | sum |
 | `body_mass` | 29463-7 | Body weight | `measurement` | `kg` | mean |
@@ -227,6 +227,13 @@ Health app, a `.fit` file pulled from Garmin Connect or a USB-mounted watch. Fit
 Oura are **OAuth-gated cloud APIs**: the patient authorizes once, and the server pulls JSON on a
 schedule.
 
+Garmin now has a second way in as well. Since October 2026 any Garmin Connect user can create a
+Personal API key for their own account, and a patient can sync a range of days with it from the
+Wearables tab instead of downloading files. The key is saved encrypted for the patient's next
+sync unless they decline (#2834), and there is no token to refresh; the day totals it returns are the same
+`WearableSample`s. The detail is in
+[wearable-omop-mapping.md](wearable-omop-mapping.md#garmin-connect-sync).
+
 That is a genuine architectural difference, and it is worth being precise about where it lands.
 It changes how bytes arrive — token storage, refresh handling, scheduled pulls, rate limits,
 revocation — and it changes nothing at all about what an adapter emits. `WearableSample` is
@@ -294,7 +301,7 @@ values into `hrv_sdnn`, and naming the local variable `sdnn` for good measure. I
 was found by re-reading the mapping against the vocabulary rather than by anything going visibly
 wrong, which is the point: nothing about a mis-concepted row looks wrong.
 
-The fix ([#438](https://github.com/healthkey-ai/promop/issues/438)) was a second canonical metric.
+The fix ([#438](https://github.com/phrame-org/promop/issues/438)) was a second canonical metric.
 LOINC turned out to have no RMSSD concept at all — verified across 1,979,416 loaded concepts, with
 the full `R-R interval` family carrying mean, min, max, standard deviation and coefficient of
 variation, but not RMSSD — so `hrv_rmssd` is a quarantined `HK-Wearable` mint, and
@@ -309,7 +316,7 @@ field named `sdnn` to SDNN.
 > normal repair is to delete and let the patient re-upload, but Apple rows under that same code
 > are correct SDNN, and a wearable OMOP row records nothing about which device produced it — so
 > the two cannot be told apart. That gap is now its own issue
-> ([#442](https://github.com/healthkey-ai/promop/issues/442)). A defect you can detect but cannot
+> ([#442](https://github.com/phrame-org/promop/issues/442)). A defect you can detect but cannot
 > scope is a different and worse problem than one you can.
 
 ### What a new adapter actually changes

@@ -2,7 +2,7 @@
 
 phr installations sign their users in against **PROMOP accounts** (phr#43,
 phr `docs/identity-architecture.md`, "promop-hosted"). PROMOP serves the
-HealthKey family's auth contract, the one phr has always exposed, and issues
+PHRAME family's auth contract, the one phr has always exposed, and issues
 its RS256 tokens for its own `Identity` rows. phr keeps no credentials.
 
 ## Endpoints — `/api/v1/family/auth/`
@@ -33,11 +33,27 @@ Credentials are checked exactly as PROMOP's own login checks them
 org listed in `FAMILY_AUTH_APP_URLS` (`phr=https://phr.example.com`) gets its
 verification email for that installation: the link is
 `https://phr.example.com/verify-email?token=…` and the email names the org
-("Confirm your email address for HealthKey PHR"). phr's page completes it with
+("Confirm your email address for PHRAME PHR"). phr's page completes it with
 `POST /api/v1/family/auth/verify-email/ {token}` (PROMOP's own verify
-endpoint). Everyone else keeps `APP_BASE_URL` and "PROMOP". The base comes only
-from this setting, never from a request; a malformed entry stops the deploy
-(`ensure_signup_orgs`) and is ignored by mail.
+endpoint). Password-reset emails name the org too, and say who asked (the
+account holder through `/api/v1/auth/request-reset/`, or an administrator).
+Their link goes to the installation only if its app serves `/reset-password`:
+list its slug in `FAMILY_AUTH_RESET_APPS`, and the link is
+`https://phr.example.com/reset-password?uid=…&token=…`, completed with
+`POST /api/v1/auth/reset-password/ {uid, token, new_password}`; otherwise
+PROMOP's own reset page completes it (`family_auth.installations.reset_app_for`).
+A self-service reset email is handed to a Celery worker
+(`patient_portal.send_password_reset`, given only the account's id) when there
+is a broker, so the response time does not say whether the account exists.
+The worker tries a failing mail provider again (three times over about seven
+minutes). If the broker cannot take the task, or there is none, the email is
+sent inline: the request never fails over it.
+Both emails sign off as the org. An account belongs to an installation through
+a current grant at an active org; one that runs the org (`org_admin`,
+`analyst`), and staff, keep PROMOP's links and name. Everyone else keeps
+`APP_BASE_URL` and "PROMOP". The base comes only from this setting, never from
+a request; a malformed entry stops the deploy (`ensure_signup_orgs`) and is
+ignored by mail.
 
 ## Tokens
 
@@ -65,7 +81,8 @@ FAMILY_AUTH_ISSUER        https://<this promop> (required)
 FAMILY_AUTH_AUDIENCE      promop-api[,<sibling>…]
 FAMILY_AUTH_THROTTLE_RATE 30/minute per client address (login, refresh, introspect)
 FAMILY_AUTH_SIGNUP_ORGS   slug:Name[,slug:Name…] — each installation's sign-up org
-FAMILY_AUTH_APP_URLS      slug=https://origin[,…] — where that org's sign-ups verify
+FAMILY_AUTH_APP_URLS      slug=https://origin[,…] — where that org's accounts verify (and reset, below)
+FAMILY_AUTH_RESET_APPS    slug[,…] — the installations whose app serves /reset-password
 CORS_ALLOWED_ORIGINS      + every phr installation's origin
 ```
 
@@ -77,7 +94,7 @@ On Render staging all of it is in `render.yaml` and applies with a Blueprint
 sync, except the key:
 
 - `FAMILY_AUTH_ISSUER`, `FAMILY_AUTH_AUDIENCE`, `FAMILY_AUTH_SIGNUP_ORGS`
-  (`phr:HealthKey PHR`), `FAMILY_AUTH_APP_URLS` (`phr=https://phr-7kf7.onrender.com`)
+  (`phr:PHRAME PHR`), `FAMILY_AUTH_APP_URLS` (`phr=https://phr-7kf7.onrender.com`)
   and phr's origin in `CORS_ALLOWED_ORIGINS` are values.
 - `FAMILY_AUTH_PRIVATE_KEY` is `sync: false`: entered once. Render can't
   generate an RSA key, and the key must not change between deploys (every

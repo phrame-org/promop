@@ -1,6 +1,6 @@
 """Bounded curation pages with 100 codes per section."""
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db.models import Case, CharField, Count, F, Q, Value, When
+from django.db.models import Case, CharField, Count, F, Q, Sum, Value, When
 from django.db.models.functions import Upper, Trim
 from rest_framework.exceptions import ValidationError
 
@@ -37,6 +37,11 @@ ORDER_FIELDS = {
     'destination_concept_name': 'target_concept__concept_name',
     'destination_concept_id': 'target_concept_id',
     'destination_count': 'destination_count', 'status': 'status',
+    'category': 'category', 'metric_key': 'metric_key',
+    # The Wearables tab's first column. A section sorted by it is not paged
+    # rows but one collapsed entry per system (`system_group_entries`), so the
+    # name only has to be a valid column.
+    'source_system': 'source_vocabulary_id',
 }
 
 
@@ -99,20 +104,86 @@ def concept_id_from_search(search):
     return value if value < 2 ** 31 else None
 
 
+# ``field:value`` restricts a search to one column (#2376). Keys are what a
+# curator may type before the colon; values are the lookups searched. A
+# prefix that is not listed here is ordinary text, so an Epic vocabulary
+# such as ``urn:oid:1.2.840`` still searches as a whole.
+SEARCH_FIELDS = {
+    'source_code': ('source_code',),
+    'code': ('source_code',),
+    'source_code_value': ('source_code',),
+    'description': ('source_code_description',),
+    'vocabulary': ('source_vocabulary_id',),
+    'system': ('source_vocabulary_id',),
+    'source_system': ('source_vocabulary_id',),
+    'concept': ('target_concept__concept_name',),
+    'concept_name': ('target_concept__concept_name',),
+    'concept_code': ('target_concept__concept_code',),
+    'concept_id': (),
+    'organization': ('organization__name', 'organization__slug'),
+    'org': ('organization__name', 'organization__slug'),
+    'metric': ('metric_key',),
+    'metric_key': ('metric_key',),
+}
+
+# Fields a ``field:value`` search matches whole, not as a substring: a metric
+# key is a short identifier, and ``hr`` is not ``resting_hr`` and ``walking_hr_avg``.
+EXACT_SEARCH_FIELDS = frozenset({'metric', 'metric_key'})
+
+ALL_SEARCH_FIELDS = (
+    'source_code', 'source_vocabulary_id', 'source_code_description',
+    'target_concept__concept_name', 'target_concept__concept_code',
+    'organization__name', 'organization__slug',
+)
+
+
+def parse_search(search):
+    """Split ``field:value`` into ``(field, value)``; ``(None, search)`` otherwise.
+
+    The field is matched case-insensitively against ``SEARCH_FIELDS`` and
+    returned in its canonical spelling. A colon with no known field before
+    it, or nothing after it, leaves the search as plain text.
+    """
+    field, sep, value = search.partition(':')
+    key = field.strip().lower()
+    if sep and key in SEARCH_FIELDS and value.strip():
+        return key, value.strip()
+    return None, search
+
+
+def search_filter(search):
+    """The Q a stripped, non-empty search means, shared by every list path.
+
+    * ``field:value`` searches that field alone; ``concept_id:`` and
+      ``metric:`` (a wearable metric key, as the Wearables tab links to it)
+      are exact.
+    * An all-digit search is a source code and matches only ``source_code``:
+      Epic vocabularies are OIDs, so the digits would otherwise match every
+      row of a code system (#2376), and a concept id is ``concept_id:N``.
+    * Anything else searches every field as substring.
+    """
+    field, value = parse_search(search)
+    if field == 'concept_id':
+        concept_id = concept_id_from_search(value)
+        return Q(target_concept_id=concept_id) if concept_id is not None else Q(pk__in=[])
+    if field is not None:
+        lookups = SEARCH_FIELDS[field]
+    elif value.isascii() and value.isdigit():
+        lookups = ('source_code',)
+    else:
+        lookups = ALL_SEARCH_FIELDS
+    match = 'iexact' if field in EXACT_SEARCH_FIELDS else 'icontains'
+    query = Q()
+    for lookup in lookups:
+        query |= Q(**{f'{lookup}__{match}': value})
+    return query
+
+
 def apply_search(mappings, tab_rows, search):
     """A search deliberately reaches across every tab, not just the active one."""
     if not search:
         return tab_rows
-    query = Q()
-    for field in ('source_code', 'source_vocabulary_id', 'source_code_description',
-                  'target_concept__concept_name', 'target_concept__concept_code',
-                  'organization__name', 'organization__slug'):
-        query |= Q(**{f'{field}__icontains': search})
-    concept_id = concept_id_from_search(search)
-    if concept_id is not None:
-        # A partial source code is still found through ``source_code__icontains``.
-        query |= Q(target_concept_id=concept_id)
-    return mappings.filter(query)
+    return mappings.filter(search_filter(search))
 
 
 def apply_provenance(queryset, provenance):
@@ -136,6 +207,95 @@ def _seen_only(params):
     if value not in ('0', '1'):
         raise ValidationError({'seen_only': 'Use 1 for Seen > 0 or 0 for all codes.'})
     return value == '1'
+
+
+def _with_notes(params):
+    value = params.get('with_notes') or '0'
+    if value not in ('0', '1'):
+        raise ValidationError({'with_notes': 'Use 1 for codes with a curator note or 0 for all codes.'})
+    return value == '1'
+
+
+# A note a curator wrote and that still says something. Suggest's rationale
+# and an importer's receipt sit in the same column and are not notes.
+HAS_CURATOR_NOTE = Q(curator_note_at__isnull=False, notes__regex=r'\S')
+
+
+def apply_notes(queryset, params):
+    """Opt in to only the codes a curator has left a note on (#2423)."""
+    return queryset.filter(HAS_CURATOR_NOTE) if _with_notes(params) else queryset
+
+
+def _auto_approved(params):
+    value = params.get('auto_approved') or '0'
+    if value not in ('0', '1'):
+        raise ValidationError({'auto_approved': 'Use 1 for codes Suggest approved by itself or 0 for all codes.'})
+    return value == '1'
+
+
+# What marks a row Suggest approved on its own (#1532): the column the accuracy figures read
+# (#2856), or the provenance a run stamps, which begins "suggest" and says it was
+# auto-approved. The stamp also finds a row the backfill missed, and a row a person has
+# un-approved keeps it, so it stays findable for review.
+AUTO_APPROVED_BY_SUGGEST = Q(suggestion_auto_approved=True) | Q(
+    origin_system__istartswith='suggest', origin_system__icontains='auto-approved')
+
+
+def apply_auto_approved(queryset, params):
+    """Opt in to only the codes Suggest approved by itself (#1532)."""
+    return queryset.filter(AUTO_APPROVED_BY_SUGGEST) if _auto_approved(params) else queryset
+
+
+def _disagreements(params):
+    value = params.get('disagreements') or '0'
+    if value not in ('0', '1'):
+        raise ValidationError({'disagreements': 'Use 1 for codes the two rankers disagreed on or 0 for all codes.'})
+    return value == '1'
+
+
+#: A proposal the rankers did not agree on and nobody has decided yet (#2950).
+RANKERS_DISAGREE = Q(rankers_disagree=True, status='proposed')
+
+
+def apply_disagreements(queryset, params):
+    """Opt in to only the proposals Jev and the reranker disagreed on (#2950)."""
+    return queryset.filter(RANKERS_DISAGREE) if _disagreements(params) else queryset
+
+
+def source_systems_from(params):
+    """The source code systems the Wearables tab is limited to; empty is all.
+
+    Same ids and wording as the Wearables file download's ``sources``."""
+    from omop_core.services import wearable_mapping_export as wearable_export
+    try:
+        return wearable_export.clean_sources(params.get('source_systems') or '')
+    except wearable_export.FormatError as error:
+        raise ValidationError({'source_systems': str(error)})
+
+
+def apply_source_systems(queryset, params):
+    systems = source_systems_from(params)
+    return queryset.filter(source_vocabulary_id__in=systems) if systems else queryset
+
+
+def system_group_entries(queryset, descending=False):
+    """One collapsed entry per source code system in a section, by display name.
+
+    Systems are few (the Wearables tab has six), so there is no paging: the
+    rows behind an entry are fetched when it is opened (``group_system`` on the
+    group endpoint)."""
+    from omop_core.services.wearable_mapping_export import SOURCE_LABELS
+    entries = [{
+        'source_vocabulary_id': row['source_vocabulary_id'],
+        'label': SOURCE_LABELS.get(row['source_vocabulary_id'], row['source_vocabulary_id']),
+        'members': row['members'],
+        'seen': row['seen'] or 0,
+        'proposed': row['proposed'],
+    } for row in queryset.order_by().values('source_vocabulary_id').annotate(
+        members=Count('pk'), seen=Sum('occurrence_count'),
+        proposed=Count('pk', filter=Q(status='proposed')))]
+    return sorted(entries, key=lambda entry: (entry['label'].lower(), entry['source_vocabulary_id']),
+                  reverse=descending)
 
 
 def apply_seen(queryset, params):
@@ -167,6 +327,10 @@ def visible_rows(mappings, params, section=None):
     rows = apply_search(mappings, tab_queryset(mappings, source), search)
     rows = apply_provenance(rows, (params.get('provenance') or '').strip())
     rows = apply_organization(rows, (params.get('organization') or '').strip())
+    rows = apply_notes(rows, params)
+    rows = apply_auto_approved(rows, params)
+    rows = apply_disagreements(rows, params)
+    rows = apply_source_systems(rows, params)
     if section is not None:
         return _apply_seen_for_section(rows, params, section)
     return apply_seen(rows, params)
@@ -323,7 +487,15 @@ def browse_mappings(mappings, params, serialize):
     # warning into a puzzle.
     filtered = apply_provenance(filtered, provenance)
     filtered = apply_organization(filtered, organization)
-    if search or provenance or organization:
+    with_notes = _with_notes(params)
+    filtered = apply_notes(filtered, params)
+    auto_approved = _auto_approved(params)
+    filtered = apply_auto_approved(filtered, params)
+    disagreements = _disagreements(params)
+    filtered = apply_disagreements(filtered, params)
+    source_systems = source_systems_from(params)
+    filtered = apply_source_systems(filtered, params)
+    if search or provenance or organization or with_notes or auto_approved or disagreements or source_systems:
         _unmapped_filter = ~_Q_ATHENA & ~Q(status__in=['approved', 'rejected'])
         if seen_only:
             _unmapped_filter = _unmapped_filter & Q(occurrence_count__gt=0)
@@ -350,7 +522,7 @@ def browse_mappings(mappings, params, serialize):
     # not been taught about groups keeps the behaviour it has, and so the two
     # shapes can be compared on the same data.
     rollup = params.get('rollup') == '1'
-    pages, selected_ids, groups = {}, [], {}
+    pages, selected_ids, groups, system_groups = {}, [], {}, {}
     section_totals = [totals['unmapped'], totals['mapped'], rejected,
                       totals['athena'] + totals['athena_rejected']]
     if queue_sections:
@@ -375,7 +547,7 @@ def browse_mappings(mappings, params, serialize):
         if rollup:
             if order.lstrip('-') not in GROUP_ORDER_FIELDS:
                 raise ValidationError({
-                    'order': 'Grouped queues can only sort by Seen or Source description.',
+                    'order': 'Grouped queues can only sort by Seen, Source description, Category or Metric.',
                 })
             # Pagination counts groups, not rows -- a page of 100 rows ordered
             # by a group's summed Seen would cut groups in half, and the whole
@@ -387,6 +559,13 @@ def browse_mappings(mappings, params, serialize):
             if section in included_sections:
                 groups[section] = group_entries(query, page, PAGE_SIZE, order=order)
             pages[section] = dict(page=page, page_size=PAGE_SIZE, total=group_total)
+            continue
+        if order.lstrip('-') == 'source_system':
+            # Sorted by source system, a section is its systems, collapsed:
+            # the entries replace the rows, which are fetched when one opens.
+            pages[section] = dict(page=1, page_size=PAGE_SIZE, total=total)
+            if section in included_sections:
+                system_groups[section] = system_group_entries(query, descending=order.startswith('-'))
             continue
         page = min(requested_page, max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE))
         pages[section] = dict(page=page, page_size=PAGE_SIZE, total=total)
@@ -427,7 +606,7 @@ def browse_mappings(mappings, params, serialize):
                 tabs=tabs, selected_source=source, pages=pages, rejected_count=rejected,
                 provenances=provenances, selected_provenance=provenance,
                 organizations=organizations, selected_organization=organization,
-                groups=groups, rollup=rollup)
+                groups=groups, rollup=rollup, system_groups=system_groups)
     if not include_duplicates:
         response['duplicates_included'] = False
     return response

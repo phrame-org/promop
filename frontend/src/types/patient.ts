@@ -7,12 +7,31 @@ export interface User {
   is_staff?: boolean;
 }
 
+/** One answer of a dropdown: `value` is what a save stores, `label` what a person reads (only when it
+ *  differs), `code` the code of the answer's concept, when it has one. */
+export interface AnswerOption {
+  value: string;
+  code?: string | null;
+  label?: string;
+}
+
 export interface PatientInfo {
   id?: number;
   person?: number;
   /** The Person this record derives from. Present in every API response; the
    *  therapy-line write needs it. */
   person_id?: number;
+  /** Fields shown from a proposed (unapproved) mapping, with the confidence percentage.
+   *  Absent or empty when everything shown is approved. */
+  provisional_fields?: Record<string, number>;
+  /** The values of the fields added through Add Field, by field name. A dropdown holds the stored
+   *  value of its answer; they are saved under `custom_fields` and tracked as `custom_fields.<name>`. */
+  custom_fields?: Record<string, unknown>;
+  /** Of a list field holding approved and proposed items, the proposed ones. */
+  provisional_items?: Record<string, unknown[]>;
+  /** For a professional who may confirm the proposals (#2870), from the v1 record read only:
+   *  the marked fields the server will confirm, and why it will not confirm the others. */
+  provisional_confirm?: { confirmable: string[]; skipped: Record<string, string> };
   email?: string;
   
   // General
@@ -45,6 +64,9 @@ export interface PatientInfo {
   stage?: string;
   karnofsky_performance_status?: number;
   ecog_performance_status?: number;
+  disease_management?: string | null;
+  disease_status?: string | null;
+  care_setting?: string | null;
   no_other_active_malignancies?: boolean;
   no_active_infection_status?: boolean;
   preexisting_conditions?: string[];
@@ -291,6 +313,8 @@ export interface PatientInfo {
   disease_slug?: string | null;
   /** Every cancer on the record, primary first (derived, read-only). */
   disease_slugs?: string[];
+  /** The Disease Categories whose extension the record has, primary first. Sent only when the record has more than one cancer. */
+  disease_categories?: string[];
   validated?: boolean | null;
   validated_by?: string | null;
   validation_date?: string | null;

@@ -1,8 +1,7 @@
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 import CodeMappingPage from "./CodeMappingPage";
-import CodeMappingAccuracyPage from "./CodeMappingAccuracyPage";
 import type { SourceSystemContext } from "./SourceEvidencePanel";
 
 const mockGet = vi.fn();
@@ -10,6 +9,11 @@ const mockPost = vi.fn();
 const mockPatch = vi.fn();
 const mockDelete = vi.fn();
 
+// The page is exercised as an analyst: a mapping writer who cannot approve (#2416).
+const ANALYST_USER = { id: 7, org_accesses: [{ org_slug: "acme", org_name: "Acme", role: "analyst", expires_at: null }] };
+const mockUseAuth = vi.hoisted(() => vi.fn((): { currentUser: unknown; loading?: boolean } => ({ currentUser: null })));
+mockUseAuth.mockReturnValue({ currentUser: ANALYST_USER });
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => mockUseAuth() }));
 vi.mock("@/api/axios", () => ({
   default: {
     get: (...args: unknown[]) => mockGet(...args),
@@ -149,7 +153,9 @@ type TestMappingRow = Omit<typeof proposedRow, "status"> & {
   source_retired?: boolean | null;
   source_retirement_evidence?: string[];
   source_evidence?: Record<string, unknown>;
+  delete_effect?: "unmap" | "delete";
   source_system_context?: SourceSystemContext;
+  suggestion_confidence?: number | null;
 };
 
 /** A /suggest-runs/<id>/ payload, defaulted to a finished run. */
@@ -171,11 +177,13 @@ function suggestRun(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderPage(rows: TestMappingRow[] = [proposedRow, approvedRow]) {
+function renderPage(rows: TestMappingRow[] = [proposedRow, approvedRow], referenceData: object | Promise<object> = reference) {
   mockGet.mockImplementation((url: string) => {
     if (url.endsWith("/canonical-unit/")) return Promise.resolve({ data: { unit: "", revision: 0, available_units: ["mg/dL", "g/L"], example_units: ["mg/dL"], can_edit: true } });
     if (url === "/v1/code-mappings/") return Promise.resolve({ data: [...rows] });
-    if (url === "/v1/code-mappings/reference/") return Promise.resolve({ data: reference });
+    if (url === "/v1/code-mappings/reference/") {
+      return referenceData instanceof Promise ? referenceData.then((data) => ({ data })) : Promise.resolve({ data: referenceData });
+    }
     const detail = url.match(/^\/v1\/code-mappings\/(\d+)\/$/);
     if (detail) {
       const row = rows.find((candidate) => candidate.mapping_id === Number(detail[1]));
@@ -227,7 +235,8 @@ function accessibleName(el: Element): string {
 function columnIndex(table: HTMLElement, name: string) {
   const headers = within(table).getAllByRole("columnheader");
   const index = headers.findIndex(
-    (header) => header.textContent?.replace(/[↕↑↓]/g, "").trim() === name,
+    // A header that also holds a filter checkbox names itself.
+    (header) => (header.getAttribute("aria-label") ?? header.textContent?.replace(/[↕↑↓]/g, "").trim()) === name,
   );
   expect(index, `no "${name}" column`).toBeGreaterThanOrEqual(0);
   return index;
@@ -259,6 +268,204 @@ describe("CodeMappingPage", () => {
       "title",
       `Deployed commit ${reference.release_commit}`,
     );
+  });
+
+  describe("Suggest auto-approval (#1532)", () => {
+    const control = (overrides: Record<string, unknown> = {}) => ({
+      ...reference,
+      suggest_auto_approve: {
+        allowed: true, available: true, unavailable_reason: "", threshold: 95, off: false, min: 90, max: 100,
+        anthropic_max_percent: 85, ...overrides,
+      },
+    });
+    const approverReference = control();
+    afterEach(() => { mockUseAuth.mockReturnValue({ currentUser: ANALYST_USER }); });
+    const prefilled = async (referenceData: object = approverReference) => {
+      renderPage([proposedRow], referenceData);
+      const threshold = await screen.findByLabelText("Auto-approve confidence");
+      await waitFor(() => expect(threshold).toHaveValue(95));
+      return threshold;
+    };
+    // The Anthropic ranker's labels top out at 85%, so most of these use Jev, which can approve.
+    const useJev = () => fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "jev" } });
+
+    it("offers no threshold to an account that may not approve", async () => {
+      renderPage([proposedRow], control({ allowed: false, threshold: 100 }));
+      await screen.findByLabelText("Number of suggestions");
+      expect(screen.queryByLabelText("Auto-approve confidence")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("auto-approve-warning")).not.toBeInTheDocument();
+    });
+
+    it("prefills the curator's last choice and sends the one chosen with the run", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 3, destinations: 3, auto_approved: 2, auto_approve_threshold: 92,
+      }) });
+      const threshold = await prefilled();
+
+      fireEvent.change(threshold, { target: { value: "92" } });
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+
+      await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
+        "/v1/code-mappings/suggest/",
+        expect.objectContaining({ auto_approve_threshold: 92 }),
+      ));
+      // The progress strip and the banner both say how many it approved on its own.
+      expect(await screen.findAllByText(/2 of them approved automatically \(confidence 92% or more\)/)).toHaveLength(2);
+    });
+
+    it("states, always and not only in a tooltip, what the run is about to do", async () => {
+      const threshold = await prefilled();
+      useJev();
+      const warning = screen.getByTestId("auto-approve-warning");
+      expect(warning).toHaveTextContent("Auto-approves at 95% or above and re-points patient data.");
+      expect(threshold).toHaveAttribute("aria-describedby", warning.id);
+      // Not a live region: it would announce on every keystroke.
+      expect(warning).not.toHaveAttribute("role");
+
+      fireEvent.change(threshold, { target: { value: "92" } });
+      expect(warning).toHaveTextContent("Auto-approves at 92% or above and re-points patient data.");
+      fireEvent.change(threshold, { target: { value: "89" } });
+      expect(warning).toHaveTextContent("Choose an auto-approval confidence between 90 and 100, or turn it off.");
+    });
+
+    it("offers Auto-approve on agreement only with the Both ranker, and sends it instead of a threshold (#2950)", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2, auto_approved: 1,
+        auto_approve: { state: "on", threshold: null, mode: "agreement", reason: "" },
+      }) });
+      await prefilled();
+      expect(screen.queryByRole("checkbox", { name: "Auto-approve on agreement" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: "Anthropic" })).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "both" } });
+      const agreement = screen.getByRole("checkbox", { name: "Auto-approve on agreement" });
+      fireEvent.click(agreement);
+
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByTestId("auto-approve-warning")).toHaveTextContent(
+        "Auto-approves when Jev and the reranker choose the same concept");
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+
+      await waitFor(() => expect(mockPost).toHaveBeenCalled());
+      const [, body] = mockPost.mock.calls.find(([url]) => url === "/v1/code-mappings/suggest/")!;
+      expect(body).toMatchObject({ ranking_model: "both", auto_approve_on_agreement: true });
+      expect(body).not.toHaveProperty("auto_approve_threshold");
+      expect((await screen.findAllByText(/1 of them approved automatically \(Jev and the reranker agreed\)/)).length).toBeGreaterThan(0);
+
+      // Leaving Both drops the mode: the threshold is back in charge.
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "jev" } });
+      expect(screen.queryByRole("checkbox", { name: "Auto-approve on agreement" })).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeEnabled();
+    });
+
+    it("can be turned off, and says so, sending off with the run", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({ total: 1, destinations: 1 }) });
+      const threshold = await prefilled();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "Auto-approval off" }));
+
+      expect(threshold).toBeDisabled();
+      expect(screen.getByTestId("auto-approve-warning")).toHaveTextContent("Auto-approval off");
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+      await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
+        "/v1/code-mappings/suggest/", expect.objectContaining({ auto_approve_threshold: "off" })));
+    });
+
+    it("starts off when the curator last turned it off", async () => {
+      renderPage([proposedRow], control({ off: true }));
+      const checkbox = await screen.findByRole("checkbox", { name: "Auto-approval off" });
+      await waitFor(() => expect(checkbox).toBeChecked());
+      expect(screen.getByRole("button", { name: "Suggest" })).not.toBeDisabled();
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+    });
+
+    it("does not let an out-of-range number block a run that is off", async () => {
+      const threshold = await prefilled();
+      fireEvent.change(threshold, { target: { value: "89" } });
+      expect(screen.getByRole("button", { name: "Suggest" })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "Auto-approval off" }));
+
+      expect(screen.getByRole("button", { name: "Suggest" })).not.toBeDisabled();
+    });
+
+    it("treats a server that does not send the off flag as not off", async () => {
+      const older = control();
+      delete (older.suggest_auto_approve as { off?: boolean }).off;
+      await prefilled(older);
+      expect(screen.getByRole("checkbox", { name: "Auto-approval off" })).not.toBeChecked();
+    });
+
+    it("says when this deployment cannot auto-approve", async () => {
+      await prefilled(control({ available: false, unavailable_reason: "this deployment has no worker queue." }));
+      expect(screen.getByTestId("auto-approve-warning"))
+        .toHaveTextContent("Auto-approval is unavailable here: this deployment has no worker queue.");
+    });
+
+    it("says on a finished run when it could not auto-approve for want of a worker", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2,
+        auto_approve: { state: "disabled", threshold: null, reason: "no_worker" },
+      }) });
+      await prefilled();
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+      expect((await screen.findAllByText(/Auto-approval did not run: this deployment has no worker queue/)).length).toBeGreaterThan(0);
+    });
+
+    it("keeps what the curator typed when the saved setting arrives after they started typing", async () => {
+      // An approver sees the control as soon as the page opens; the reference (and the
+      // saved value in it) can arrive later. Their keystrokes are theirs.
+      mockUseAuth.mockReturnValue({ currentUser: { id: 9, is_staff: true } });
+      let release!: () => void;
+      const gate = new Promise<object>((resolve) => { release = () => resolve(approverReference); });
+      renderPage([proposedRow], gate);
+      const threshold = await screen.findByLabelText("Auto-approve confidence");
+      expect(threshold).toHaveValue(100);
+      expect(screen.getByTestId("auto-approve-warning")).toHaveTextContent("Loading your auto-approval setting");
+      fireEvent.change(threshold, { target: { value: "93" } });
+
+      release();
+
+      await waitFor(() => expect(screen.getByRole("button", { name: "Suggest" })).not.toBeDisabled());
+      expect(screen.getByLabelText("Auto-approve confidence")).toHaveValue(93);
+    });
+
+    it("does not run Suggest until the saved setting has loaded", async () => {
+      mockUseAuth.mockReturnValue({ currentUser: { id: 9, is_staff: true } });
+      let release!: () => void;
+      const gate = new Promise<object>((resolve) => { release = () => resolve(approverReference); });
+      renderPage([proposedRow], gate);
+      const button = await screen.findByRole("button", { name: "Suggest" });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(mockPost).not.toHaveBeenCalled();
+
+      release();
+
+      await waitFor(() => expect(button).not.toBeDisabled());
+      await waitFor(() => expect(screen.getByLabelText("Auto-approve confidence")).toHaveValue(95));
+    });
+
+    it("will not start a run below the minimum", async () => {
+      const threshold = await prefilled();
+
+      fireEvent.change(threshold, { target: { value: "89" } });
+
+      expect(screen.getByRole("button", { name: "Suggest" })).toBeDisabled();
+    });
+
+    it("sends no threshold for an account that may not approve", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({ total: 1, destinations: 1 }) });
+      renderPage([proposedRow]);
+      await screen.findByLabelText("Number of suggestions");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Suggest" })).not.toBeDisabled());
+
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+
+      await waitFor(() => expect(mockPost).toHaveBeenCalled());
+      const [, body] = mockPost.mock.calls[0];
+      expect(body).not.toHaveProperty("auto_approve_threshold");
+    });
   });
 
   it("flags a source code whose units imply several LOINC axis sets", async () => {
@@ -312,6 +519,112 @@ describe("CodeMappingPage", () => {
     await screen.findByText(/No matching standard concepts/);
     fireEvent.click(screen.getByRole("button", { name: "Source Code → Concept" }));
     expect(await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).toBeInTheDocument();
+  });
+
+  it("opens the concept-first tab on the domain the account chose, once the account is known (#2656)", async () => {
+    localStorage.setItem(`promop-concept-to-code:${ANALYST_USER.id}`, JSON.stringify({ domain: "wearables" }));
+    const conceptCalls = () => mockGet.mock.calls.filter(([url]) => url === "/v1/concept-to-code/");
+    try {
+      mockUseAuth.mockReturnValue({ currentUser: null, loading: true });
+      const view = renderPage([proposedRow]);
+      const previousGet = mockGet.getMockImplementation()!;
+      mockGet.mockImplementation((url: string, ...rest: unknown[]) => url === "/v1/concept-to-code/"
+        ? Promise.resolve({ data: { results: [], total: 0, page: 1, page_size: 50 } }) : previousGet(url, ...rest));
+      fireEvent.click(await screen.findByRole("button", { name: "Concept → Source Code" }));
+      // No account yet: no tab, so no unfiltered list request and nothing to save a choice under.
+      expect(screen.queryByRole("region", { name: "Concept to source code" })).not.toBeInTheDocument();
+      expect(conceptCalls()).toHaveLength(0);
+
+      mockUseAuth.mockReturnValue({ currentUser: ANALYST_USER, loading: false });
+      view.rerender(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+      expect(await screen.findByRole("region", { name: "Concept to source code" })).toBeInTheDocument();
+      expect(screen.getByLabelText("Concept domain")).toHaveValue("wearables");
+      await waitFor(() => expect(conceptCalls().length).toBeGreaterThan(0));
+      // The first list request already asks for the saved domain.
+      expect((conceptCalls()[0][1] as { params: { domain: string } }).params.domain).toBe("wearables");
+    } finally {
+      mockUseAuth.mockReturnValue({ currentUser: ANALYST_USER });
+      localStorage.removeItem(`promop-concept-to-code:${ANALYST_USER.id}`);
+    }
+  });
+
+  describe("a link to a wearable metric's source codes", () => {
+    it("opens the Wearables tab searching that metric", async () => {
+      renderPage().unmount();
+      mockGet.mockClear();
+      render(<MemoryRouter initialEntries={["/code-mappings?direction=forward&metric=steps"]}><CodeMappingPage /></MemoryRouter>);
+
+      expect(await screen.findByDisplayValue("metric:steps")).toBeInTheDocument();
+      await waitFor(() => {
+        const browse = mockGet.mock.calls.filter(([url]) => url === "/v1/code-mappings/");
+        expect(browse.length).toBeGreaterThan(0);
+        for (const [, config] of browse) {
+          expect(config?.params).toMatchObject({ source: "OpenWearables", search: "metric:steps" });
+        }
+      });
+    });
+  });
+
+  describe("a link to one mapping (#2702)", () => {
+    const openLinked = (entry: string) => {
+      const view = renderPage();
+      view.unmount();
+      return render(<MemoryRouter initialEntries={[entry]}><CodeMappingPage /></MemoryRouter>);
+    };
+
+    it("opens that mapping's Edit Mapping dialog on the forward tab", async () => {
+      openLinked(`/code-mappings?mapping=${approvedRow.mapping_id}`);
+
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByDisplayValue(approvedRow.source_code)).toBeInTheDocument();
+      expect(mockGet).toHaveBeenCalledWith(`/v1/code-mappings/${approvedRow.mapping_id}/`);
+      expect(screen.getByRole("button", { name: "Source Code → Concept" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("says so when the mapping cannot be read, and opens nothing", async () => {
+      renderPage().unmount();
+      const implementation = mockGet.getMockImplementation()!;
+      mockGet.mockImplementation((url: string) => (
+        url === "/v1/code-mappings/987654/" ? Promise.reject(new Error("404")) : implementation(url)));
+      render(<MemoryRouter initialEntries={["/code-mappings?mapping=987654"]}><CodeMappingPage /></MemoryRouter>);
+
+      expect(await screen.findByText("Could not open the linked mapping.")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("spends the link: the mapping is dropped from the address once handled", async () => {
+      renderPage().unmount();
+      const Location = () => <output aria-label="search">{useLocation().search}</output>;
+      render(<MemoryRouter initialEntries={[`/code-mappings?mapping=${approvedRow.mapping_id}&direction=forward`]}>
+        <CodeMappingPage /><Location />
+      </MemoryRouter>);
+
+      await screen.findByRole("dialog");
+      expect(screen.getByLabelText("search")).toHaveTextContent(/^\?direction=forward$/);
+    });
+
+    it("waits for the session, and tells a reader the link needs write access", async () => {
+      renderPage().unmount();
+      const detailReads = () => mockGet.mock.calls.filter(([url]) => url === `/v1/code-mappings/${approvedRow.mapping_id}/`);
+      mockGet.mockClear();
+      const entry = `/code-mappings?mapping=${approvedRow.mapping_id}`;
+      try {
+        mockUseAuth.mockReturnValue({ currentUser: null, loading: true });
+        const view = render(<MemoryRouter initialEntries={[entry]}><CodeMappingPage /></MemoryRouter>);
+        expect(detailReads()).toHaveLength(0);
+
+        // A doctor reads the page and opens no dialog (#2416).
+        const doctor = { id: 8, org_accesses: [{ org_slug: "acme", org_name: "Acme", role: "doctor", expires_at: null }] };
+        mockUseAuth.mockReturnValue({ currentUser: doctor, loading: false });
+        view.rerender(<MemoryRouter initialEntries={[entry]}><CodeMappingPage /></MemoryRouter>);
+
+        expect(await screen.findByText("Opening a mapping from a link needs mapping write access.")).toBeInTheDocument();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(detailReads()).toHaveLength(0);
+      } finally {
+        mockUseAuth.mockReturnValue({ currentUser: ANALYST_USER });
+      }
+    });
   });
 
   describe("duplicate source-code errors", () => {
@@ -413,7 +726,8 @@ describe("CodeMappingPage", () => {
         rows.splice(1, 1);
         return Promise.resolve({ data: {} });
       });
-      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove destination" }));
+      fireEvent.click(within(screen.getByRole("group", { name: "Confirm removal" })).getByRole("button", { name: "Remove destination" }));
       await waitFor(() => expect(mockDelete).toHaveBeenCalledWith("/v1/code-mappings/102/"));
       await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
       expect(await screen.findByRole("button", { name: "Edit A02.0" })).toBeInTheDocument();
@@ -655,6 +969,23 @@ describe("CodeMappingPage", () => {
     expect(await screen.findByText("10000001", { selector: '[data-testid=source-code]' })).toBeInTheDocument();
   });
 
+  it("files Apple, Garmin, HL7-PHR and HealthConnect rows under the one Wearables tab", async () => {
+    const wearable = (mapping_id: number, source_vocabulary_id: string, source_code: string) =>
+      ({ ...proposedRow, mapping_id, source_vocabulary_id, source_code });
+    renderPage([wearable(301, "Apple", "apple_steps"), wearable(302, "Garmin", "garmin_steps"),
+      wearable(303, "HL7-PHR", "phr_steps"), wearable(304, "HealthConnect", "StepsRecord")]);
+    const tabs = within(await screen.findByRole("tablist", { name: "Source vocabularies" }));
+    // One tab for the four vocabularies, and none of its own for HL7-PHR or HealthConnect.
+    const wearables = await tabs.findByRole("tab", { name: /OpenWearables/ });
+    expect(tabs.queryByRole("tab", { name: /HL7-PHR|HealthConnect/ })).not.toBeInTheDocument();
+    expect(tabs.queryByRole("tab", { name: /Apple|Garmin/ })).not.toBeInTheDocument();
+    fireEvent.click(wearables);
+    expect(wearables).toHaveAttribute("aria-selected", "true");
+    for (const code of ["apple_steps", "garmin_steps", "phr_steps", "StepsRecord"]) {
+      expect(await screen.findByText(code, { selector: '[data-testid=source-code]' })).toBeInTheDocument();
+    }
+  });
+
   it("has no All tab", async () => {
     renderPage();
     await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' });
@@ -690,7 +1021,8 @@ describe("CodeMappingPage", () => {
       mockGet.mockImplementation((url: string) => url.includes("/suggest-runs/")
         ? Promise.resolve({ data: suggestRun({ activity: [...activity,
           { stage: "candidates", strategy: "semantic", candidates: [semantic] },
-          { stage: "result", suggested: loincHit, candidates: [loincHit, alternative, semantic] },
+          { stage: "result", suggested: loincHit, candidates: [loincHit, alternative, semantic],
+            alternatives: [{ concept_id: loincHit.concept_id, confidence: 0.9 }, { concept_id: 556, confidence: 0.72 }] },
         ] }) }) : originalGet(url));
       const dialog = within(screen.getByRole("dialog"));
       const suggest = dialog.getByRole("button", { name: "Suggest", exact: true });
@@ -709,7 +1041,238 @@ describe("CodeMappingPage", () => {
       fireEvent.click(within(section).getByText(/Later semantic candidate/).closest("tr")!);
       expect(dialog.getByLabelText("Destination Concept ID")).toHaveValue(556);
       fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
-      await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/", expect.objectContaining({ destination_concept_id: 556 })));
+      // The decision records this tab and the confidence the run gave the
+      // candidate the curator chose, not the winner's (#2382).
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/", expect.objectContaining({
+        destination_concept_id: 556, decision_surface: "code2concept", decision_confidence: 0.72,
+      })));
+    });
+
+    it("keeps the run's confidence through concept-search keystrokes that change nothing it scored", async () => {
+      await openDialog();
+      const activity = [
+        { stage: "result", suggested: loincHit, candidates: [loincHit], alternatives: [{ concept_id: loincHit.concept_id, confidence: 0.9 }] },
+      ];
+      mockPost.mockResolvedValue({ data: suggestRun({ state: "success", activity }) });
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.click(dialog.getByRole("button", { name: "Suggest", exact: true }));
+      await waitFor(() => expect(dialog.getByLabelText("Destination Concept ID")).toHaveValue(loincHit.concept_id));
+      fireEvent.change(dialog.getByLabelText("Search destination concepts"), { target: { value: "prot" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/", expect.objectContaining({
+        destination_concept_id: loincHit.concept_id, decision_confidence: 0.9,
+      })));
+    });
+
+    it("sends no confidence when the destination was not chosen from a Suggest run here", async () => {
+      await openDialog();
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/", expect.objectContaining({ decision_surface: "code2concept" })));
+      const [, payload] = mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>];
+      expect(payload).not.toHaveProperty("decision_confidence");
+    });
+
+    describe("confidence and Calc (#2668)", () => {
+      const open = async (rows: TestMappingRow[]) => {
+        renderPage(rows);
+        const cell = await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' });
+        fireEvent.click(cell.closest("tr")!);
+        return within(await screen.findByRole("dialog"));
+      };
+      const calcRun = (scored: Record<string, unknown>) => ({
+        data: suggestRun({ state: "success", activity: [{ stage: "result", suggested: null, scored }] }),
+      });
+
+      it("shows the stored confidence as a bare percent beside the status, and never sends the number", async () => {
+        const dialog = await open([{ ...proposedRow, suggestion_confidence: 0.82 }]);
+        expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent(/^82$/);
+        expect(dialog.getByTestId("mapping-confidence")).toHaveAttribute("aria-label", "Confidence");
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+        // The server stores only a confidence it signed, so the shown number is not a field.
+        const [, payload] = mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>];
+        expect(payload).not.toHaveProperty("suggestion_confidence");
+        expect(payload).not.toHaveProperty("suggestion_confidence_token");
+      });
+
+      it("computes it with Calc for the destination chosen, and saves its signed token", async () => {
+        const dialog = await open([proposedRow]);
+        expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent("");
+        mockPost.mockResolvedValue(calcRun({
+          concept_id: proposedRow.destination_concept_id, confidence: 0.64, ranked: true, note: "", token: "signed-calc",
+        }));
+
+        fireEvent.click(dialog.getByRole("button", { name: "Calc" }));
+
+        await waitFor(() => expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent(/^64$/));
+        expect(mockPost).toHaveBeenCalledWith("/v1/code-mappings/score/", expect.objectContaining({
+          async: true, destination_concept_id: proposedRow.destination_concept_id, mapping_id: 7,
+        }));
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/",
+          expect.objectContaining({ suggestion_confidence_token: "signed-calc", decision_confidence: 0.64 })));
+        const [, payload] = mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>];
+        expect(payload).not.toHaveProperty("suggestion_confidence");
+      });
+
+      it("says why when the ranker gives no number, and leaves the confidence empty", async () => {
+        const dialog = await open([proposedRow]);
+        mockPost.mockResolvedValue(calcRun({ concept_id: 1, confidence: null, ranked: false, note: "The ranking model is unavailable." }));
+
+        fireEvent.click(dialog.getByRole("button", { name: "Calc" }));
+
+        expect(await dialog.findByTestId("calc-note")).toHaveTextContent("The ranking model is unavailable.");
+        expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent("");
+      });
+
+      it("shows the server's reason when it refuses to score the destination", async () => {
+        const dialog = await open([proposedRow]);
+        mockPost.mockRejectedValue({ response: { status: 400, data: { destination_concept_id: "Brand name cannot be scored here." } } });
+
+        fireEvent.click(dialog.getByRole("button", { name: "Calc" }));
+
+        expect(await dialog.findByTestId("calc-note")).toHaveTextContent("Brand name cannot be scored here.");
+      });
+
+      it("recomputes over a stored number", async () => {
+        const dialog = await open([{ ...proposedRow, suggestion_confidence: 0.5 }]);
+        mockPost.mockResolvedValue(calcRun({
+          concept_id: proposedRow.destination_concept_id, confidence: 0.9, ranked: true, note: "", token: "t",
+        }));
+
+        fireEvent.click(dialog.getByRole("button", { name: "Calc" }));
+
+        await waitFor(() => expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent(/^90$/));
+      });
+
+      it("disables Calc, with a reason, until there is a destination", async () => {
+        const dialog = await open([{ ...proposedRow, destination_concept_id: 0, destination_concept_name: "" }]);
+        const calc = dialog.getByRole("button", { name: "Calc" });
+        expect(calc).toBeDisabled();
+        expect(calc).toHaveAttribute("title", expect.stringMatching(/Choose a destination/));
+      });
+
+      it("clears the number when the destination changes, and saves it as cleared", async () => {
+        const dialog = await open([{ ...proposedRow, suggestion_confidence: 0.82 }]);
+        fireEvent.change(dialog.getByLabelText("Destination Concept ID"), { target: { value: "555" } });
+
+        expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent("");
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/",
+          expect.objectContaining({ suggestion_confidence: null })));
+      });
+
+      it("takes the score a Suggest run gave the winner, with its signed token", async () => {
+        const dialog = await open([proposedRow]);
+        mockPost.mockResolvedValue({ data: suggestRun({ state: "success", activity: [{
+          stage: "result", suggested: loincHit, candidates: [loincHit],
+          alternatives: [{ concept_id: loincHit.concept_id, confidence: 0.9, confidence_token: "signed-suggest" }],
+        }] }) });
+
+        fireEvent.click(dialog.getByRole("button", { name: "Suggest", exact: true }));
+
+        await waitFor(() => expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent(/^90$/));
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/",
+          expect.objectContaining({ suggestion_confidence_token: "signed-suggest" })));
+      });
+
+      it("keeps the stored confidence when Suggest fills in the destination already chosen, unscored", async () => {
+        const dialog = await open([{ ...proposedRow, suggestion_confidence: 0.82 }]);
+        mockPost.mockResolvedValue({ data: suggestRun({ state: "success", activity: [{
+          stage: "result",
+          suggested: { ...loincHit, concept_id: proposedRow.destination_concept_id },
+          candidates: [], alternatives: [],
+        }] }) });
+
+        fireEvent.click(dialog.getByRole("button", { name: "Suggest", exact: true }));
+
+        await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/v1/code-mappings/suggest-one/", expect.anything()));
+        await waitFor(() => expect(dialog.getByRole("button", { name: "Suggest", exact: true })).not.toBeDisabled());
+        expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent(/^82$/);
+      });
+
+      it("drops a Calc in flight, its note and its number when the source is edited", async () => {
+        const dialog = await open([proposedRow]);
+        let finish: (value: unknown) => void = () => {};
+        mockPost.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+        fireEvent.click(dialog.getByRole("button", { name: "Calc" }));
+        await waitFor(() => expect(dialog.getByRole("button", { name: "Calc" })).toBeDisabled());
+
+        fireEvent.change(dialog.getByLabelText("Source Description"), { target: { value: "Something else" } });
+        // The run is abandoned, and Calc stays off until the change is saved: a score is about
+        // the text the server has stored.
+        await waitFor(() => expect(dialog.getByRole("button", { name: "Calc" })).toHaveAttribute(
+          "title", expect.stringMatching(/Save the source change first/)));
+        expect(dialog.getByRole("button", { name: "Calc" })).toBeDisabled();
+        finish(calcRun({
+          concept_id: proposedRow.destination_concept_id, confidence: 0.64, ranked: true, note: "", token: "stale",
+        }));
+
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent("");
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+        const [, payload] = mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>];
+        expect(payload).not.toHaveProperty("suggestion_confidence_token");
+      });
+
+      it("lets Calc run for the new destination after one changed mid-Calc, with the old note gone", async () => {
+        const dialog = await open([proposedRow]);
+        mockPost.mockResolvedValueOnce(calcRun({ concept_id: 1, confidence: null, ranked: false, note: "Old note." }));
+        fireEvent.click(dialog.getByRole("button", { name: "Calc" }));
+        expect(await dialog.findByTestId("calc-note")).toHaveTextContent("Old note.");
+
+        let finish: (value: unknown) => void = () => {};
+        mockPost.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+        fireEvent.click(dialog.getByRole("button", { name: "Calc" }));
+        await waitFor(() => expect(dialog.getByRole("button", { name: "Calc" })).toBeDisabled());
+
+        fireEvent.change(dialog.getByLabelText("Destination Concept ID"), { target: { value: "555" } });
+
+        await waitFor(() => expect(dialog.getByRole("button", { name: "Calc" })).not.toBeDisabled());
+        expect(dialog.queryByTestId("calc-note")).not.toBeInTheDocument();
+        finish(calcRun({ concept_id: 1, confidence: 0.3, ranked: true, note: "", token: "stale" }));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(dialog.getByTestId("mapping-confidence")).toHaveTextContent("");
+      });
+
+      it("leaves the stored confidence alone for a row that did not carry one", async () => {
+        // The Concept to Code tab's rows say nothing about it: a save must not clear it.
+        const dialog = await open([proposedRow]);
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+        const [, payload] = mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>];
+        expect(payload.suggestion_confidence).toBeUndefined();
+      });
+    });
+
+    it("sends the note only when the curator changed it, against the stored one (#2423)", async () => {
+      // The list's copy is stale: the stored note has moved on since it loaded.
+      const open = async () => {
+        renderPage();
+        const listed = mockGet.getMockImplementation()!;
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => url === "/v1/code-mappings/7/"
+          ? Promise.resolve({ data: { ...proposedRow, notes: "high confidence: stored since." } })
+          : listed(url, ...rest));
+        const cell = await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' });
+        fireEvent.click(cell.closest("tr")!);
+        const dialog = within(await screen.findByRole("dialog"));
+        await waitFor(() => expect(dialog.getByLabelText("Notes")).toHaveValue("high confidence: stored since."));
+        return dialog;
+      };
+      const dialog = await open();
+      fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+      await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+      expect((mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>])[1].notes).toBeUndefined();
+
+      cleanup();
+      mockPatch.mockClear();
+      const reopened = await open();
+      fireEvent.change(reopened.getByLabelText("Notes"), { target: { value: "Ask the lab." } });
+      fireEvent.click(reopened.getByRole("button", { name: "Update Mapping" }));
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/", expect.objectContaining({ notes: "Ask the lab." })));
     });
 
     it("displays inline individual results and fills the winner when nothing was selected", async () => {
@@ -748,6 +1311,8 @@ describe("CodeMappingPage", () => {
       await screen.findByText("Edit Mapping");
       const panel = await screen.findByRole("region", { name: "LOINC axes" });
       expect(panel).toHaveAttribute("aria-busy", "true");
+      // The queue flagged this code, so its section starts open: there is work in it.
+      expect(within(panel).getByRole("button", { name: /LOINC axes/ })).toHaveAttribute("aria-expanded", "true");
       expect(within(panel).getByRole("status")).toHaveTextContent(
         "Loading the 2 axis values the queue flagged for this code, and their destinations…");
       answer({ data: {
@@ -788,6 +1353,7 @@ describe("CodeMappingPage", () => {
       });
       fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
       const panel = await screen.findByRole("region", { name: "LOINC axes" });
+      fireEvent.click(within(panel).getByRole("button", { name: /LOINC axes/ }));
       await within(panel).findByRole("table", { name: "Axis variants" });
       const dialog = within(screen.getByRole("dialog"));
       fireEvent.click(dialog.getByRole("button", { name: "Suggest", exact: true }));
@@ -809,6 +1375,172 @@ describe("CodeMappingPage", () => {
       expect(screen.queryByTestId("variant-suggestion")).not.toBeInTheDocument();
     });
 
+    describe("LOINC axes and SNOMED evidence sections", () => {
+      const openWithEvidence = async () => {
+        renderPage();
+        const originalGet = mockGet.getMockImplementation()!;
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => {
+          if (url === "/v1/code-mappings/7/loinc-axes/") return Promise.resolve({ data: {
+            mapping_id: 7, applies: true, loinc_axes: { system: "Ser" },
+            source_axes: { axes: { scale_type: { value: "Qn", basis: "value_type", evidence: "valueQuantity" } }, hints: {} },
+            axis_variant_count: 0, variants: [], variant_notes: [],
+          } });
+          if (url === "/v1/code-mappings/7/snomed-attributes/") return Promise.resolve({ data: {
+            mapping_id: 7, applies: true, snomed_attributes: { laterality: "Left" }, source: null,
+            hierarchies: { Disorder: "disorder" }, lateralities: ["Left", "Right", "Right and left"],
+          } });
+          return originalGet(url, ...rest);
+        });
+        fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
+        return {
+          axes: await screen.findByRole("region", { name: "LOINC axes" }),
+          snomed: await screen.findByRole("region", { name: "SNOMED evidence" }),
+        };
+      };
+
+      it("opens with both collapsed, each heading saying what it holds", async () => {
+        const { axes, snomed } = await openWithEvidence();
+        const axesToggle = within(axes).getByRole("button", { name: /LOINC axes/ });
+        const snomedToggle = within(snomed).getByRole("button", { name: /SNOMED evidence/ });
+        expect(axesToggle).toHaveAttribute("aria-expanded", "false");
+        expect(snomedToggle).toHaveAttribute("aria-expanded", "false");
+        await waitFor(() => expect(within(axes).getByTestId("section-marker")).toHaveTextContent("1 set · 1 inferred"));
+        expect(within(snomed).getByTestId("section-marker")).toHaveTextContent("1 set");
+        expect(within(axes).queryByTestId("axis-value-system")).not.toBeInTheDocument();
+        expect(within(axes).queryByRole("button", { name: "Save axes" })).not.toBeInTheDocument();
+        expect(within(snomed).queryByLabelText("Hierarchy")).not.toBeInTheDocument();
+      });
+
+      it("reveals a section's fields when its heading is clicked, and hides them again", async () => {
+        const { axes, snomed } = await openWithEvidence();
+        const axesToggle = within(axes).getByRole("button", { name: /LOINC axes/ });
+        await waitFor(() => expect(within(axes).getByTestId("section-marker")).toHaveTextContent("1 set"));
+        fireEvent.click(axesToggle);
+        expect(axesToggle).toHaveAttribute("aria-expanded", "true");
+        expect(within(axes).getByTestId("axis-value-system")).toHaveTextContent("Ser");
+        expect(within(axes).getByTestId("axis-value-scale_type")).toHaveTextContent("Qn");
+        expect(within(axes).queryByTestId("section-marker")).not.toBeInTheDocument();
+        fireEvent.click(within(snomed).getByRole("button", { name: /SNOMED evidence/ }));
+        expect(within(snomed).getByLabelText("Laterality")).toHaveValue("Left");
+        fireEvent.click(axesToggle);
+        expect(axesToggle).toHaveAttribute("aria-expanded", "false");
+        expect(within(axes).queryByTestId("axis-value-system")).not.toBeInTheDocument();
+      });
+
+      it("shows no marker on a section that holds nothing", async () => {
+        renderPage();
+        const originalGet = mockGet.getMockImplementation()!;
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => url === "/v1/code-mappings/7/loinc-axes/"
+          ? Promise.resolve({ data: { mapping_id: 7, applies: true, loinc_axes: {}, source_axes: { axes: {}, hints: {} },
+            axis_variant_count: 0, variants: [], variant_notes: [] } })
+          : originalGet(url, ...rest));
+        fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
+        const axes = await screen.findByRole("region", { name: "LOINC axes" });
+        await waitFor(() => expect(axes).not.toHaveAttribute("aria-busy"));
+        expect(within(axes).queryByTestId("section-marker")).not.toBeInTheDocument();
+      });
+
+      const glucose = { concept_id: 3004501, concept_name: "Glucose [Mass/volume] in Serum or Plasma", concept_code: "2345-7", vocabulary_id: "LOINC" };
+      const twoVariants = [
+        { id: 1, axis_key: "property=MCnc", axis_values: { property: "MCnc" }, units: ["mg/dL"], occurrence_count: 40, status: "proposed", target_concept: null, reviewed_at: null },
+        { id: 2, axis_key: "property=SCnc", axis_values: { property: "SCnc" }, units: ["mmol/L"], occurrence_count: 3, status: "proposed", target_concept: null, reviewed_at: null },
+      ];
+      const axesWith = (variants: unknown[], loinc_axes: Record<string, string | null> = {}) => ({
+        mapping_id: 7, applies: true, loinc_axes, source_axes: { axes: {}, hints: {} },
+        axis_variant_count: variants.length, variants, variant_notes: [],
+      });
+      /** A code the list did not flag, whose axes request finds two variants. */
+      const openWithVariants = async (current: { variants: unknown[] }) => {
+        renderPage();
+        const originalGet = mockGet.getMockImplementation()!;
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => url === "/v1/code-mappings/7/loinc-axes/"
+          ? Promise.resolve({ data: axesWith(current.variants) }) : originalGet(url, ...rest));
+        fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
+        const panel = await screen.findByRole("region", { name: "LOINC axes" });
+        await waitFor(() => expect(within(panel).getByTestId("section-marker")).toHaveTextContent("2 axis values"));
+        return panel;
+      };
+
+      it("opens LOINC axes when Suggest has filled in the variants it sends the curator to", async () => {
+        const current = { variants: twoVariants as unknown[] };
+        const panel = await openWithVariants(current);
+        const toggle = within(panel).getByRole("button", { name: /LOINC axes/ });
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        mockPost.mockImplementation((url: string) => {
+          if (url === "/v1/code-mappings/7/axis-variants/suggest/") {
+            current.variants = twoVariants.map(v => ({ ...v, target_concept: glucose }));
+            return Promise.resolve({ data: suggestRun({ run_id: "variants-run", activity: [{ stage: "result", mapping_id: 7,
+              suggestions: twoVariants.map(v => ({ axis_key: v.axis_key, suggested: glucose })), variants: current.variants }] }) });
+          }
+          return Promise.resolve({ data: suggestRun({ activity: [] }) });
+        });
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Suggest", exact: true }));
+        expect(await screen.findByTestId("variant-suggestion")).toHaveTextContent("approve each under LOINC axes");
+        // Opened without a click, showing what the run proposed.
+        await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "true"));
+        await waitFor(() => expect(within(panel).getAllByText(glucose.concept_name)).toHaveLength(2));
+      });
+
+      it("opens LOINC axes when a candidate is used for a variant while the section is closed", async () => {
+        const panel = await openWithVariants({ variants: twoVariants });
+        const toggle = within(panel).getByRole("button", { name: /LOINC axes/ });
+        fireEvent.click(toggle);
+        mockPost.mockImplementation((url: string, body: { axis_key?: string; target_concept_id?: number }) => url === "/v1/code-mappings/7/axis-variants/"
+          ? Promise.resolve({ data: { ...axesWith(twoVariants.map(v => v.axis_key === body.axis_key ? { ...v, target_concept: glucose } : v)), variant_status: "proposed" } })
+          : Promise.resolve({ data: suggestRun({ activity: [
+            { stage: "result", suggested: glucose, candidates: [glucose], alternatives: [{ concept_id: glucose.concept_id, confidence: 0.9 }] },
+          ] }) }));
+        fireEvent.click(within(panel).getAllByRole("button", { name: /^Suggest for / })[0]);
+        const candidates = await screen.findByRole("region", { name: "Individual suggestion candidates" });
+        await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/v1/code-mappings/suggest-one/", expect.objectContaining({ axis_key: "property=MCnc" })));
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+        fireEvent.click((await within(candidates).findAllByText(new RegExp("Glucose")))[0].closest("tr")!);
+        await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/v1/code-mappings/7/axis-variants/",
+          { axis_key: "property=MCnc", target_concept_id: glucose.concept_id, approve: false }));
+        // The outcome, and the Approve it leads to, are in the section: it opens.
+        await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "true"));
+        expect(await within(panel).findByText(/Variant destination saved/)).toBeInTheDocument();
+      });
+
+      it("starts a code the queue flagged with LOINC axes open, and any other closed", async () => {
+        renderPage([{ ...proposedRow, axis_variant_count: 2 }, { ...approvedRow, status: "proposed" as const, source_vocabulary_id: "" }]);
+        const originalGet = mockGet.getMockImplementation()!;
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => /\/loinc-axes\/$/.test(url)
+          ? Promise.resolve({ data: axesWith(url.includes("/7/") ? twoVariants : []) }) : originalGet(url, ...rest));
+        fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
+        const flagged = await screen.findByRole("region", { name: "LOINC axes" });
+        expect(within(flagged).getByRole("button", { name: /LOINC axes/ })).toHaveAttribute("aria-expanded", "true");
+        expect(await within(flagged).findByRole("table", { name: "Axis variants" })).toBeInTheDocument();
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+        fireEvent.click((await screen.findByText("C90.00", { selector: '[data-testid=source-code]' })).closest("tr")!);
+        const plain = await screen.findByRole("region", { name: "LOINC axes" });
+        expect(within(plain).getByRole("button", { name: /LOINC axes/ })).toHaveAttribute("aria-expanded", "false");
+      });
+
+      it("sends the axes and SNOMED settings with Suggest though neither section was opened", async () => {
+        const { axes } = await openWithEvidence();
+        await waitFor(() => expect(within(axes).getByTestId("section-marker")).toHaveTextContent("1 set"));
+        mockPost.mockResolvedValue({ data: suggestRun({ activity: [] }) });
+        const dialog = within(screen.getByRole("dialog"));
+        fireEvent.click(dialog.getByRole("button", { name: "Suggest", exact: true }));
+        await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/v1/code-mappings/suggest-one/", expect.objectContaining({
+          loinc_axes: { system: "Ser" }, snomed_attributes: { laterality: "Left" } })));
+      });
+
+      it("saves the mapping the same whether or not the sections were opened", async () => {
+        // Axes and SNOMED settings are saved by their own sections, never by
+        // the mapping's Save, so a closed section cannot drop them.
+        await openWithEvidence();
+        const dialog = within(screen.getByRole("dialog"));
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/", expect.any(Object)));
+        const [, payload] = mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>];
+        expect(payload).not.toHaveProperty("loinc_axes");
+        expect(payload).not.toHaveProperty("snomed_attributes");
+      });
+    });
+
     it("sends the SNOMED evidence settings with Suggest only while the source is unchanged", async () => {
       renderPage();
       const originalGet = mockGet.getMockImplementation()!;
@@ -818,6 +1550,7 @@ describe("CodeMappingPage", () => {
         : originalGet(url, ...rest));
       fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
       const panel = await screen.findByRole("region", { name: "SNOMED evidence" });
+      fireEvent.click(within(panel).getByRole("button", { name: /SNOMED evidence/ }));
       fireEvent.change(within(panel).getByLabelText("Hierarchy"), { target: { value: "__none__" } });
       mockPost.mockResolvedValue({ data: suggestRun({ activity: [] }) });
       const dialog = within(screen.getByRole("dialog"));
@@ -1092,9 +1825,116 @@ describe("CodeMappingPage", () => {
         "Destination Vocabulary ID",
         "Destination Concept Class",
         "Standard Concept",
-        "Destination Status",
+        "Destination Unit",
         "Destination Table",
       ]);
+    });
+
+    it("shows the mapping's destination unit in the destination block, once", async () => {
+      renderPage([{ ...proposedRow, destination_unit_concept_id: 8582, destination_unit_code: "cm", destination_unit_name: "centimeter" }]);
+      fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
+      await screen.findByText("Edit Mapping");
+      const unit = within(screen.getByTestId("destination-fields")).getByTestId("destination-unit-field");
+      expect(unit).toHaveTextContent("Destination Unit");
+      expect(within(unit).getByText("cm")).toBeInTheDocument();
+      expect(within(unit).getByText("centimeter")).toBeInTheDocument();
+      expect(within(unit).getByRole("button", { name: "Clear" })).toBeInTheDocument();
+      expect(within(screen.getByRole("dialog")).getAllByText("Destination Unit")).toHaveLength(1);
+      // Clearing it offers the search in the same place.
+      fireEvent.click(within(unit).getByRole("button", { name: "Clear" }));
+      expect(within(screen.getByTestId("destination-fields")).getByRole("textbox", { name: "Search UCUM units" })).toBeInTheDocument();
+    });
+
+    describe("the stored destination unit", () => {
+      const cm = { destination_unit_concept_id: 8582, destination_unit_code: "cm", destination_unit_name: "centimeter" };
+      const openRow = async () => {
+        fireEvent.click((await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).closest("tr")!);
+        await screen.findByText("Edit Mapping");
+        return within(screen.getByRole("dialog"));
+      };
+      const savedUnit = async (dialog: ReturnType<typeof within>) => {
+        fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+        await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/7/", expect.any(Object)));
+        return (mockPatch.mock.calls.at(-1) as [string, Record<string, unknown>])[1];
+      };
+
+      it("is sent back unchanged by a save that did not touch it", async () => {
+        renderPage([{ ...proposedRow, ...cm }]);
+        const payload = await savedUnit(await openRow());
+        expect(payload).toHaveProperty("destination_unit_concept_id", 8582);
+      });
+
+      it("is sent as null when the mapping has none", async () => {
+        renderPage([{ ...proposedRow, destination_unit_concept_id: null, destination_unit_code: "", destination_unit_name: "" }]);
+        const dialog = await openRow();
+        await waitFor(() => expect(dialog.getByRole("textbox", { name: "Search UCUM units" })).toBeInTheDocument());
+        expect(await savedUnit(dialog)).toHaveProperty("destination_unit_concept_id", null);
+      });
+
+      it("is read from the mapping when the row the dialog opened from is stale", async () => {
+        // The list row says no unit; another curator has set one since.
+        renderPage([{ ...proposedRow, destination_unit_concept_id: null, destination_unit_code: "", destination_unit_name: "" }]);
+        const originalGet = mockGet.getMockImplementation()!;
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => url === "/v1/code-mappings/7/"
+          ? Promise.resolve({ data: { ...proposedRow, ...cm, destination_options: [] } }) : originalGet(url, ...rest));
+        const dialog = await openRow();
+        const unit = await dialog.findByTestId("destination-unit-field");
+        await waitFor(() => expect(within(unit).getByText("cm")).toBeInTheDocument());
+        expect(within(unit).getByText("centimeter")).toBeInTheDocument();
+        expect(await savedUnit(dialog)).toHaveProperty("destination_unit_concept_id", 8582);
+      });
+
+      it("does not come back over a unit the curator cleared before the mapping loaded", async () => {
+        renderPage([{ ...proposedRow, ...cm }]);
+        const originalGet = mockGet.getMockImplementation()!;
+        let answer: (value: unknown) => void = () => {};
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => url === "/v1/code-mappings/7/"
+          ? new Promise(resolve => { answer = resolve; }) : originalGet(url, ...rest));
+        const dialog = await openRow();
+        fireEvent.click(within(dialog.getByTestId("destination-unit-field")).getByRole("button", { name: "Clear" }));
+        answer({ data: { ...proposedRow, ...cm, destination_options: [] } });
+        await waitFor(() => expect(dialog.queryByText("Loading source destinations...")).not.toBeInTheDocument());
+        expect(dialog.getByRole("textbox", { name: "Search UCUM units" })).toBeInTheDocument();
+        expect(await savedUnit(dialog)).toHaveProperty("destination_unit_concept_id", null);
+      });
+
+      it("is left out of a save when the mapping could not be read and the row never said", async () => {
+        // proposedRow carries no unit key, as a patient page row does not.
+        renderPage();
+        const originalGet = mockGet.getMockImplementation()!;
+        mockGet.mockImplementation((url: string, ...rest: unknown[]) => url === "/v1/code-mappings/7/"
+          ? Promise.reject(new Error("down")) : originalGet(url, ...rest));
+        const dialog = await openRow();
+        await dialog.findByText(/Could not load source evidence/);
+        const payload = await savedUnit(dialog);
+        // undefined is dropped from the request body: the server keeps its unit.
+        expect(payload.destination_unit_concept_id).toBeUndefined();
+        expect(JSON.parse(JSON.stringify(payload))).not.toHaveProperty("destination_unit_concept_id");
+      });
+
+      it("is shown, and can be cleared, on a row that is not a measurement and has no source unit", async () => {
+        renderPage([{ ...proposedRow, ...cm, domain_id: "Condition", destination_omop_table: "condition", destination_domain_id: "Condition" }]);
+        const dialog = await openRow();
+        expect(dialog.getByTestId("destination-table")).toHaveValue("condition");
+        const unit = within(dialog.getByTestId("destination-fields")).getByTestId("destination-unit-field");
+        expect(within(unit).getByText("cm")).toBeInTheDocument();
+        fireEvent.click(within(unit).getByRole("button", { name: "Clear" }));
+        expect(await savedUnit(dialog)).toHaveProperty("destination_unit_concept_id", null);
+      });
+    });
+
+    it("states an active destination as plain text beside Mint new concept, with no field name", async () => {
+      await openDialog();
+      const status = screen.getByTestId("destination-status");
+      expect(status.tagName).toBe("P");
+      expect(status).toHaveTextContent("Destination status: Active");
+      expect(status).toHaveAttribute("title", "Active concepts can be used as destinations.");
+      expect(screen.queryByText("Destination Status")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("Destination Status")).not.toBeInTheDocument();
+      // Same line: the text on the left, the button after it.
+      const mint = screen.getByRole("button", { name: "Mint new concept" });
+      expect(mint.parentElement).toBe(status.parentElement);
+      expect(status.compareDocumentPosition(mint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it("edits only the destination id; the rest follow from the concept", async () => {
@@ -1172,8 +2012,13 @@ describe("CodeMappingPage", () => {
 
       expect(screen.getByTestId("destination-concept-class")).toHaveValue("Undefined");
       expect(screen.getByTestId("standard-concept")).toHaveValue("");
-      expect(screen.getByTestId("destination-status"))
-        .toHaveValue("Retired / invalid (reason U)");
+      const status = screen.getByTestId("destination-status");
+      expect(status).toHaveTextContent("Destination status: Retired (reason U)");
+      // The reason is read on the page, not only on hover or by a screen reader.
+      expect(within(status).getByText("(reason U)").className).not.toMatch(/sr-only/);
+      expect(status).toHaveAttribute("title", expect.stringContaining("Retired / invalid (reason U)"));
+      expect(screen.queryByText("Destination Status")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Mint new concept" }).parentElement).toBe(status.parentElement);
       expect(screen.getByRole("button", { name: "Find replacement" })).toBeInTheDocument();
     });
 
@@ -1369,10 +2214,94 @@ describe("CodeMappingPage", () => {
       });
     });
 
-    it("deletes a mis-keyed mapping", async () => {
-      await openDialog();
-      fireEvent.click(screen.getByRole("button", { name: /Delete/ }));
-      await waitFor(() => expect(mockDelete).toHaveBeenCalledWith("/v1/code-mappings/7/"));
+    describe("Delete (#2744)", () => {
+      const confirmation = () => screen.getByRole("group", { name: "Confirm removal" });
+      const openOn = async (deleteEffect: "unmap" | "delete") => {
+        renderPage([{ ...proposedRow, delete_effect: deleteEffect }, approvedRow]);
+        fireEvent.click(await screen.findByRole("button", { name: "Edit M-PROTEIN, SERUM" }));
+        await screen.findByRole("dialog");
+      };
+
+      it("removes only the destination of a code patient data carries, after asking", async () => {
+        await openOn("unmap");
+        mockDelete.mockResolvedValue({ status: 200, data: { removed: false } });
+        fireEvent.click(await screen.findByRole("button", { name: "Remove destination" }));
+        expect(mockDelete).not.toHaveBeenCalledWith("/v1/code-mappings/7/");
+        expect(confirmation()).toHaveTextContent(
+          "Remove the destination from M-PROTEIN, SERUM? The source code stays in the list as unmapped, and its stored results go back to unmapped.");
+
+        fireEvent.click(within(confirmation()).getByRole("button", { name: "Remove destination" }));
+
+        await waitFor(() => expect(mockDelete).toHaveBeenCalledWith("/v1/code-mappings/7/"));
+        expect(await screen.findByText(
+          "Destination removed. M-PROTEIN, SERUM is back in the unmapped queue; its stored results are being moved back to unmapped.",
+        )).toBeInTheDocument();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      it("deletes the mapping of a code no patient data carries, and says that is what it will do", async () => {
+        await openOn("delete");
+        mockDelete.mockResolvedValue({ status: 204, data: "" });
+        fireEvent.click(await screen.findByRole("button", { name: "Delete mapping" }));
+        expect(confirmation()).toHaveTextContent(
+          "Delete this mapping? No patient data carries M-PROTEIN, SERUM, so it leaves the list.");
+
+        fireEvent.click(within(confirmation()).getByRole("button", { name: "Delete mapping" }));
+
+        expect(await screen.findByText("Mapping for M-PROTEIN, SERUM deleted.")).toBeInTheDocument();
+      });
+
+      it("sends nothing when the curator keeps it", async () => {
+        await openOn("unmap");
+        fireEvent.click(await screen.findByRole("button", { name: "Remove destination" }));
+        fireEvent.click(within(confirmation()).getByRole("button", { name: "Keep it" }));
+
+        expect(screen.queryByRole("group", { name: "Confirm removal" })).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Remove destination" })).toBeEnabled();
+        expect(mockDelete).not.toHaveBeenCalledWith("/v1/code-mappings/7/");
+      });
+
+      it("sends one request however often the button is pressed while it runs", async () => {
+        await openOn("unmap");
+        let finish: (value: unknown) => void = () => {};
+        mockDelete.mockImplementation((url: string) => (
+          url === "/v1/code-mappings/7/" ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({ data: {} })));
+        fireEvent.click(await screen.findByRole("button", { name: "Remove destination" }));
+        const confirm = within(confirmation()).getByRole("button", { name: "Remove destination" });
+
+        fireEvent.click(confirm);
+        const busy = await within(confirmation()).findByRole("button", { name: "Removing…" });
+        expect(busy).toBeDisabled();
+        fireEvent.click(busy);
+        fireEvent.click(busy);
+        expect(within(confirmation()).getByRole("button", { name: "Keep it" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Update Mapping" })).toBeDisabled();
+
+        expect(mockDelete.mock.calls.filter(([url]) => url === "/v1/code-mappings/7/")).toHaveLength(1);
+        finish({ status: 200, data: { removed: false } });
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      });
+
+      it("shows why the server refused, and leaves the dialog open", async () => {
+        await openOn("unmap");
+        mockDelete.mockImplementation((url: string) => (url === "/v1/code-mappings/7/"
+          ? Promise.reject({ response: { status: 423, data: { detail: "Mapping is locked by another user." } } })
+          : Promise.resolve({ data: {} })));
+        fireEvent.click(await screen.findByRole("button", { name: "Remove destination" }));
+        fireEvent.click(within(confirmation()).getByRole("button", { name: "Remove destination" }));
+
+        expect(await screen.findByText("Mapping is locked by another user.")).toBeInTheDocument();
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Remove destination" })).toBeEnabled();
+      });
+
+      it("words the question for either outcome when the mapping could not be read", async () => {
+        await openDialog();
+        fireEvent.click(screen.getByRole("button", { name: "Remove destination" }));
+
+        expect(confirmation()).toHaveTextContent(
+          "A code patient data carries stays in the list as unmapped; one no patient data carries is deleted.");
+      });
     });
   });
 
@@ -1891,7 +2820,7 @@ describe("server mapping pages", () => {
     expect(screen.getByText("Loading mappings…")).toBeInTheDocument();
   });
 
-  it("finishes an empty mapping load without waiting for reference or accuracy", async () => {
+  it("finishes an empty mapping load without waiting for reference", async () => {
     mockGet.mockImplementation((url: string) => url === "/v1/code-mappings/"
       ? Promise.resolve({ data: [] }) : new Promise(() => {}));
     render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
@@ -1975,6 +2904,81 @@ describe("server mapping pages", () => {
     expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ seen_only: "1", page_0: 1 }) });
   });
 
+  it("filters to codes with a curator note, off by default, and marks them (#2423)", async () => {
+    mockGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url !== "/v1/code-mappings/") return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      const noted = { ...proposedRow, source_code: "NOTED CODE", notes: "Ask the lab about the specimen.", has_curator_note: true };
+      const machine = { ...proposedRow, mapping_id: 9901, source_code: "MACHINE CODE", notes: "high confidence: same test.", has_curator_note: false };
+      const results = config?.params?.with_notes === "1" ? [noted] : [noted, machine];
+      return Promise.resolve({ data: browseData({
+        results, total: results.length,
+        pages: { ...browseData().pages, Unmapped: { page: 1, page_size: 100, total: results.length } },
+      }) });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("MACHINE CODE");
+    const filter = screen.getByRole("checkbox", { name: "Unmapped: only codes with a curator note" });
+    expect(filter).not.toBeChecked();
+    expect(mockGet).not.toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ with_notes: "1" }) });
+    // Suggest's rationale sits in the same field and gets no sticky note.
+    const marks = screen.getAllByTestId("curator-note");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveAttribute("title", "Ask the lab about the specimen.");
+    expect(marks[0].closest("tr")).toHaveTextContent("NOTED CODE");
+    fireEvent.click(filter);
+    await waitFor(() => expect(screen.queryByText("MACHINE CODE")).not.toBeInTheDocument());
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ with_notes: "1", page_0: 1 }) });
+  });
+
+  it("filters the list to what Suggest approved by itself, off by default", async () => {
+    mockGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url !== "/v1/code-mappings/") return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      const auto = { ...proposedRow, source_code: "AUTO CODE", origin_system: "suggest v0.4 auto-approved 100%" };
+      const other = { ...proposedRow, mapping_id: 9902, source_code: "OTHER CODE" };
+      const results = config?.params?.auto_approved === "1" ? [auto] : [auto, other];
+      return Promise.resolve({ data: browseData({
+        results, total: results.length,
+        pages: { ...browseData().pages, Unmapped: { page: 1, page_size: 100, total: results.length } },
+      }) });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("OTHER CODE");
+    const filter = screen.getByRole("checkbox", { name: "Unmapped: only codes Suggest approved by itself" });
+    expect(filter).not.toBeChecked();
+    expect(mockGet).not.toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ auto_approved: "1" }) });
+
+    fireEvent.click(filter);
+
+    await waitFor(() => expect(screen.queryByText("OTHER CODE")).not.toBeInTheDocument());
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ auto_approved: "1", page_0: 1 }) });
+  });
+
+  it("flags a proposal the rankers disagreed on and filters to them (#2950)", async () => {
+    mockGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url !== "/v1/code-mappings/") return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      const disputed = { ...proposedRow, source_code: "DISPUTED CODE", rankers_disagree: true };
+      const other = { ...proposedRow, mapping_id: 9903, source_code: "AGREED CODE" };
+      const results = config?.params?.disagreements === "1" ? [disputed] : [disputed, other];
+      return Promise.resolve({ data: browseData({
+        results, total: results.length,
+        pages: { ...browseData().pages, Unmapped: { page: 1, page_size: 100, total: results.length } },
+      }) });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("AGREED CODE");
+    const marks = screen.getAllByTestId("rankers-disagree");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].closest("tr")).toHaveTextContent("DISPUTED CODE");
+    const filter = screen.getByRole("checkbox", { name: "Unmapped: only proposals where the rankers disagree" });
+    expect(filter).not.toBeChecked();
+    expect(mockGet).not.toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ disagreements: "1" }) });
+
+    fireEvent.click(filter);
+
+    await waitFor(() => expect(screen.queryByText("AGREED CODE")).not.toBeInTheDocument());
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ disagreements: "1", page_0: 1 }) });
+  });
+
   it("shows and filters hospital organization on vendor tabs", async () => {
     const epicRow = {
       ...proposedRow,
@@ -2010,6 +3014,8 @@ describe("server mapping pages", () => {
   });
 
   it("shows observed hospital context while retaining the exact Epic system URI", async () => {
+    // The system link opens Source Systems management, a curation page (#2398).
+    mockUseAuth.mockReturnValue({ currentUser: { id: 1, is_staff: true } });
     const oid = "urn:oid:1.2.840.114350.1.13.88.2.7.5.737384.2050";
     const context: SourceSystemContext = {
       kind: "observed", label: "UPMC", names: ["UPMC"], name_count: 1,
@@ -2031,11 +3037,11 @@ describe("server mapping pages", () => {
     expect(picker.selectedOptions[0].textContent).toContain("UPMC");
     expect(screen.getByText(oid, { selector: "code" })).toBeInTheDocument();
     const systemLink = screen.getByRole("link", { name: oid });
-    expect(systemLink).toHaveAttribute("href", `/code-mappings/source-systems?system=${encodeURIComponent(oid)}`);
+    expect(systemLink).toHaveAttribute("href", `/code-mappings/facilities?system=${encodeURIComponent(oid)}`);
     expect(systemLink).toHaveAttribute("title", expect.stringContaining("review and manage facilities"));
     expect(screen.queryByRole("link", { name: "Manage hospitals for this source code system" })).not.toBeInTheDocument();
     const facilityLink = screen.getByRole("link", { name: "UPMC" });
-    expect(facilityLink).toHaveAttribute("href", `/code-mappings/source-systems?system=${encodeURIComponent(oid)}&facility=UPMC`);
+    expect(facilityLink).toHaveAttribute("href", `/code-mappings/facilities?system=${encodeURIComponent(oid)}`);
   });
 
   it("counts all matching sources even when the page contains one label group", async () => {
@@ -2153,6 +3159,190 @@ describe("server mapping pages", () => {
     });
   });
 
+  // A wearable metric is one code per label, so the Wearables tab opens
+  // ungrouped; every other tab still opens grouped.
+  const tabsWithWearables = [
+    { vocabulary_id: "EPIC", label: "Epic", is_standard: false, proposed: 3, approved: 0, athena: 0 },
+    { vocabulary_id: "OpenWearables", label: "Wearables", is_standard: false, proposed: 3, approved: 0, athena: 0 },
+  ];
+  const browseCalls = (source: string) => mockGet.mock.calls
+    .filter(([url, config]) => url === "/v1/code-mappings/" && config?.params?.source === source)
+    .map(([, config]) => config.params as Record<string, unknown>);
+
+  it("treats a server-sent HL7-PHR row as the Wearables tab's own, in search and in its counts", async () => {
+    // Browse mode, as production runs: the server files the row under
+    // OpenWearables, and the page must agree which tab that is.
+    mockUseAuth.mockReturnValue({ currentUser: { id: 1, is_staff: true } });
+    const phr = { ...proposedRow, mapping_id: 303, source_vocabulary_id: "HL7-PHR", source_code: "phr_steps", source_code_description: "Steps" };
+    let saved = false;
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/v1/code-mappings/") {
+        // After the save the refresh stays pending, so the counts on screen
+        // are the page's own arithmetic.
+        return saved ? new Promise(() => {}) : Promise.resolve({ data: browseData({
+          tabs: tabsWithWearables, selected_source: "OpenWearables", results: [phr],
+          pages: { ...browseData().pages, Proposed: { page: 1, page_size: 100, total: 1 } },
+        }) });
+      }
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    mockPatch.mockImplementation(() => { saved = true; return Promise.resolve({ data: { ...phr, status: "approved" } }); });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    const code = await screen.findByText("phr_steps", { selector: '[data-testid=source-code]' });
+    const wearables = screen.getByRole("tab", { name: /Wearables/ });
+    expect(wearables).toHaveAttribute("aria-selected", "true");
+    expect(wearables).toHaveTextContent("Wearables3");
+    // Its system is named as the tab, not as a vocabulary of its own.
+    expect(code.closest("td")).toHaveTextContent("Wearables");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search mappings" }), { target: { value: "steps" } });
+    expect(await screen.findByText(/Searching all coding systems — every match is on this tab\./)).toBeInTheDocument();
+    expect(screen.queryByText(/from other tabs/)).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Approve phr_steps" }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/303/", expect.objectContaining({ status: "approved" })));
+    await waitFor(() => expect(wearables).toHaveTextContent("Wearables2"));
+    expect(screen.getByRole("tab", { name: /Epic/ })).toHaveTextContent("Epic3");
+  });
+
+  it("opens the Wearables tab ungrouped and the other tabs grouped", async () => {
+    renderBrowse({ tabs: tabsWithWearables, selected_source: "EPIC" });
+    await screen.findByRole("table", { name: "Unmapped mappings" });
+    expect(screen.getByLabelText("Group by label")).toBeChecked();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Wearables/ }));
+    await waitFor(() => expect(browseCalls("OpenWearables")).not.toHaveLength(0));
+    browseCalls("OpenWearables").forEach((params) => expect(params).not.toHaveProperty("rollup"));
+    expect(screen.getByLabelText("Group by label")).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Epic/ }));
+    await waitFor(() => expect(browseCalls("EPIC")).not.toHaveLength(0));
+    browseCalls("EPIC").forEach((params) => expect(params).toHaveProperty("rollup", 1));
+    expect(screen.getByLabelText("Group by label")).toBeChecked();
+  });
+
+  it("groups the Wearables tab once the curator ticks the box, and keeps the choice", async () => {
+    renderBrowse({ tabs: tabsWithWearables, selected_source: "EPIC" });
+    await screen.findByRole("table", { name: "Unmapped mappings" });
+    fireEvent.click(screen.getByRole("tab", { name: /Wearables/ }));
+    await waitFor(() => expect(screen.getByLabelText("Group by label")).not.toBeChecked());
+
+    fireEvent.click(screen.getByLabelText("Group by label"));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", {
+      params: expect.objectContaining({ source: "OpenWearables", rollup: 1 }),
+    }));
+
+    // An explicit choice is the curator's, on every tab, as it was before.
+    fireEvent.click(screen.getByLabelText("Group by label"));
+    fireEvent.click(screen.getByRole("tab", { name: /Epic/ }));
+    await waitFor(() => expect(browseCalls("EPIC")).not.toHaveLength(0));
+    browseCalls("EPIC").forEach((params) => expect(params).not.toHaveProperty("rollup"));
+  });
+
+  it("opens ungrouped when the server opens the page on the Wearables tab", async () => {
+    renderBrowse({ tabs: tabsWithWearables, selected_source: "OpenWearables" });
+    await screen.findByRole("table", { name: "Unmapped mappings" });
+    await waitFor(() => expect(screen.getByLabelText("Group by label")).not.toBeChecked());
+    await waitFor(() => {
+      const last = mockGet.mock.calls.filter(([url]) => url === "/v1/code-mappings/").at(-1);
+      expect(last?.[1].params).not.toHaveProperty("rollup");
+    });
+  });
+
+  it("drops a sort a grouped queue cannot do when a tab's default groups it again", async () => {
+    // Sorting by Source exists only ungrouped; sent with rollup=1 it is a 400.
+    renderBrowse({ tabs: tabsWithWearables, selected_source: "EPIC" });
+    await screen.findByRole("table", { name: "Unmapped mappings" });
+    fireEvent.click(screen.getByRole("tab", { name: /Wearables/ }));
+    await waitFor(() => expect(browseCalls("OpenWearables")).not.toHaveLength(0));
+    const table = await screen.findByRole("table", { name: "Proposed mappings" });
+    fireEvent.click(within(table).getByRole("button", { name: /^Source$/ }));
+    await waitFor(() => expect(browseCalls("OpenWearables").at(-1)?.order_1).toMatch(/source_code$/));
+
+    mockGet.mockClear();
+    fireEvent.click(screen.getByRole("tab", { name: /Epic/ }));
+    await waitFor(() => expect(browseCalls("EPIC")).not.toHaveLength(0));
+    browseCalls("EPIC").forEach((params) => {
+      expect(params).toHaveProperty("rollup", 1);
+      expect(params.order_1).toBe("-occurrence_count");
+    });
+  });
+
+  it("sends a grouped queue's sort when the server moves the page onto a grouped tab", async () => {
+    // No tab is clicked, so the server names the tab on every response. When a
+    // refresh comes back on another tab the queue groups again by default.
+    let selected = "OpenWearables";
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/v1/code-mappings/") {
+        return Promise.resolve({ data: browseData({ tabs: tabsWithWearables, selected_source: selected }) });
+      }
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    const lastBrowse = () => mockGet.mock.calls.filter(([url]) => url === "/v1/code-mappings/").at(-1)?.[1].params;
+    await waitFor(() => expect(screen.getByLabelText("Group by label")).not.toBeChecked());
+    await waitFor(() => expect(lastBrowse()).not.toHaveProperty("rollup"));
+
+    selected = "EPIC";
+    const table = await screen.findByRole("table", { name: "Proposed mappings" });
+    fireEvent.click(within(table).getByRole("button", { name: /^Source$/ }));
+    await waitFor(() => expect(lastBrowse()).toHaveProperty("rollup", 1));
+    expect(lastBrowse().order_1).toBe("-occurrence_count");
+  });
+
+  it("shows a Suggest run's progress on the Wearables tab, and not its candidates", async () => {
+    const activity = [{ stage: "candidates", mapping_id: proposedRow.mapping_id, source_code: proposedRow.source_code, strategy: "umls",
+      candidates: [{ concept_id: 1, concept_name: "Live candidate", concept_code: "A", vocabulary_id: "SNOMED" }] }];
+    mockPost.mockResolvedValue({ data: { ...suggestRun({ state: "running", total: 4, retrieved: 1 }), activity } });
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes("/latest/")) return Promise.resolve({ data: { run_id: null } });
+      if (url.startsWith("/v1/code-mappings/suggest-runs/")) {
+        return Promise.resolve({ data: { ...suggestRun({ state: "running", total: 4, retrieved: 2 }), activity } });
+      }
+      if (url === "/v1/code-mappings/") {
+        return Promise.resolve({ data: browseData({ tabs: tabsWithWearables, selected_source: "EPIC" }) });
+      }
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByRole("table", { name: "Unmapped mappings" });
+    fireEvent.click(screen.getByRole("tab", { name: /Wearables/ }));
+    await waitFor(() => expect(browseCalls("OpenWearables")).not.toHaveLength(0));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Suggest" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+    await waitFor(() => expect(screen.getByTestId("suggest-progress")).toHaveTextContent("of 4"));
+    expect(screen.queryByRole("region", { name: "Suggestion candidates" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Live candidate")).not.toBeInTheDocument();
+  });
+
+  it("shows no Suggestion candidates panel on the Wearables tab", async () => {
+    const latest = {
+      run_id: "restored", state: "success",
+      activity: [{ stage: "candidates", mapping_id: proposedRow.mapping_id, source_code: proposedRow.source_code, strategy: "umls",
+        candidates: [{ concept_id: 1, concept_name: "Restored candidate", concept_code: "A", vocabulary_id: "SNOMED" }] }],
+    };
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes("/latest/")) return Promise.resolve({ data: latest });
+      if (url === "/v1/code-mappings/") {
+        return Promise.resolve({ data: browseData({ tabs: tabsWithWearables, selected_source: "EPIC" }) });
+      }
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    expect(await screen.findByRole("region", { name: "Suggestion candidates" })).toBeInTheDocument();
+
+    mockGet.mockClear();
+    fireEvent.click(screen.getByRole("tab", { name: /Wearables/ }));
+    await waitFor(() => expect(browseCalls("OpenWearables")).not.toHaveLength(0));
+    expect(screen.queryByRole("region", { name: "Suggestion candidates" })).not.toBeInTheDocument();
+    // Nothing to restore into, so the last run is not asked for either.
+    expect(mockGet.mock.calls.some(([url]) => String(url).includes("/latest/"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Epic/ }));
+    expect(await screen.findByRole("region", { name: "Suggestion candidates" })).toBeInTheDocument();
+  });
+
   it("asks the server to group and shows one row for the label", async () => {
     let payload = browseData();
     mockGet.mockImplementation((url: string) => {
@@ -2170,6 +3360,348 @@ describe("server mapping pages", () => {
     expect(within(table).getByText("2,557 codes")).toBeInTheDocument();
     expect(within(table).getByText("141,875")).toBeInTheDocument();
     expect(within(table).getByText("Albumin")).toBeInTheDocument();
+  });
+
+  describe("destination unit column", () => {
+    const unitCell = async (section = "Proposed") =>
+      within(await screen.findByRole("table", { name: `${section} mappings` })).getByTestId("destination-unit");
+
+    it("has its own header, told apart from the source Units", async () => {
+      renderBrowse();
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      const header = within(table).getByRole("columnheader", { name: "Destination unit" });
+      expect(header).toHaveTextContent("Dest. unit");
+      // The short form is spelled out for a mouse and for a screen reader.
+      expect(header.querySelector("abbr")).toHaveAttribute("title", "Destination unit");
+      expect(within(table).getByRole("columnheader", { name: "Units" })).toBeInTheDocument();
+    });
+
+    it("says the suggested unit once: in its column, not again under the destination", async () => {
+      renderBrowse({ results: [{ ...proposedRow, measurement_type: "quantitative", suggested_unit: "mg/dL", example_units: ["mg/dL", "g/L"] }] });
+      const cell = await unitCell();
+      expect(cell).toHaveTextContent("mg/dL suggested");
+      const row = cell.closest("tr")!;
+      // Measurement type and example units stay with the destination.
+      expect(within(row).getByText("Quantitative · Example units: mg/dL, g/L")).toBeInTheDocument();
+      expect(row).not.toHaveTextContent("Suggested unit:");
+    });
+
+    it("scrolls sideways rather than clip its last column on a narrow page", async () => {
+      renderBrowse();
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      expect(table.parentElement!.className).toMatch(/overflow-x-auto/);
+      expect(table.parentElement!.className).not.toMatch(/overflow-hidden/);
+    });
+
+    it("shows the mapping's curated unit, named on hover, over a suggested one", async () => {
+      renderBrowse({ results: [{ ...proposedRow, destination_unit_concept_id: 9546, destination_unit_code: "m",
+        destination_unit_name: "meter", suggested_unit: "cm" }] });
+      const cell = await unitCell();
+      expect(cell).toHaveTextContent(/^m$/);
+      expect(within(cell).getByText("m")).toHaveAttribute("title", "meter");
+    });
+
+    it("falls back to the destination's suggested unit, marked as suggested", async () => {
+      renderBrowse({ results: [{ ...proposedRow, destination_unit_concept_id: null, destination_unit_code: "",
+        destination_unit_name: "", suggested_unit: "mg/dL" }] });
+      const cell = await unitCell();
+      expect(cell).toHaveTextContent("mg/dL suggested");
+      expect(within(cell).getByText("mg/dL").parentElement).toHaveAttribute("title",
+        "LOINC example unit for the destination concept. No destination unit is set on this mapping.");
+      expect(within(cell).getByText("mg/dL").parentElement?.className).toMatch(/text-slate-500/);
+    });
+
+    it("shows a dash when the mapping has no unit and none is suggested", async () => {
+      renderBrowse();
+      expect(await unitCell()).toHaveTextContent(/^—$/);
+    });
+
+    it("says Mixed for a group whose members disagree on the unit", async () => {
+      renderBrowse({ results: [], rollup: true, groups: { Unmapped: [entry({
+        mixed_destination_units: true, destination_unit_code: "", suggested_unit: "g/dL",
+      })] } });
+      expect(await unitCell("Unmapped")).toHaveTextContent(/^Mixed$/);
+    });
+
+    it("shows a group's unit when every member agrees, else its suggested one", async () => {
+      renderBrowse({ results: [], rollup: true, groups: { Unmapped: [
+        entry({ destination_unit_code: "g/dL", destination_unit_name: "gram per deciliter", mixed_destination_units: false }),
+        entry({ label: "ferritin", description: "Ferritin", destination_unit_code: "", suggested_unit: "ng/mL" }),
+        entry({ label: "sodium", description: "Sodium" }),
+      ] } });
+      const table = await screen.findByRole("table", { name: "Unmapped mappings" });
+      const cells = within(table).getAllByTestId("destination-unit");
+      expect(cells.map(cell => cell.textContent)).toEqual(["g/dL", "ng/mL suggested", "—"]);
+      expect(within(cells[0]).getByText("g/dL")).toHaveAttribute("title", "gram per deciliter");
+    });
+
+    it("shows the unit on a group's expanded member rows", async () => {
+      mockGet.mockImplementation((url: string) => {
+        if (url.includes("/group/")) return Promise.resolve({ data: {
+          results: [{ ...proposedRow, source_code: "MEMBER-1", destination_unit_code: "g/L", destination_unit_name: "gram per liter" }],
+        } });
+        if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({ results: [], rollup: true, groups: { Unmapped: [entry()] } }) });
+        return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      });
+      render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole("button", { name: "Expand Albumin" }));
+      const member = (await screen.findByText("MEMBER-1", { selector: '[data-testid=source-code]' })).closest("tr")!;
+      expect(within(member).getByTestId("destination-unit")).toHaveTextContent(/^g\/L$/);
+      // The member row lines up under the group row, cell for cell.
+      const group = screen.getByRole("button", { name: "Collapse Albumin" }).closest("tr")!;
+      expect(member.querySelectorAll("td")).toHaveLength(group.querySelectorAll("td").length);
+    });
+  });
+
+  describe("Category and Metric columns", () => {
+    const wearableRow = (over: Record<string, unknown> = {}) => ({
+      ...proposedRow, mapping_id: 501, source_vocabulary_id: "OpenWearables",
+      source_code: "resting_heart_rate", source_code_description: "Resting heart rate (bpm)",
+      category: "Heart & Cardiovascular", measure_class: "Aggregate over interval",
+      metric_key: "resting_hr", ...over,
+    });
+    const onWearables = (overrides: Record<string, unknown> = {}) => renderBrowse({
+      tabs: tabsWithWearables, selected_source: "OpenWearables", results: [wearableRow()], ...overrides,
+    });
+    const headerNames = (table: HTMLElement) => within(table).getAllByRole("columnheader")
+      .map((header) => header.getAttribute("aria-label") ?? header.textContent?.replace(/[↕↑↓]/g, "").trim());
+    // The server opened the page on the tab, so no request names a source.
+    const lastBrowse = () => mockGet.mock.calls
+      .filter(([url]) => url === "/v1/code-mappings/").at(-1)?.[1].params as Record<string, unknown>;
+    // Columns a row spans: Qty and Units share one cell.
+    const columnsSpanned = (row: Element) => Array.from(row.querySelectorAll("td"))
+      .reduce((total, cell) => total + (cell as HTMLTableCellElement).colSpan, 0);
+
+    it("leads the Wearables tab with Source System, then Category, then Metric", async () => {
+      onWearables();
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      await waitFor(() => expect(headerNames(table).slice(0, 4)).toEqual(["Source System", "Category", "Metric", "Source"]));
+      expect(headerNames(table)).toHaveLength(11);
+
+      const row = within(table).getByText("resting_heart_rate", { selector: "[data-testid=source-code]" }).closest("tr")!;
+      const cells = within(row).getAllByRole("cell");
+      expect(columnsSpanned(row)).toBe(11);
+      // First cell: the source code system the row's code belongs to.
+      expect(cells[0]).toHaveAttribute("data-testid", "source-system");
+      // Second cell: the category, and the measure class as its muted second line.
+      expect(cells[1]).toHaveAttribute("data-testid", "category");
+      expect(within(cells[1]).getByText("Heart & Cardiovascular")).toBeInTheDocument();
+      const measureClass = within(cells[1]).getByTestId("measure-class");
+      expect(measureClass).toHaveTextContent(/^Aggregate over interval$/);
+      expect(measureClass.className).toMatch(/text-slate-500/);
+      expect(cells[1].firstElementChild).toHaveTextContent(/^Heart & Cardiovascular$/);
+      expect(cells[1].lastElementChild).toBe(measureClass);
+      // Third cell: the key, in the mono style the source code uses.
+      expect(cells[2]).toHaveAttribute("data-testid", "metric-key");
+      expect(cells[2]).toHaveTextContent(/^resting_hr$/);
+      expect(within(cells[2]).getByText("resting_hr").className).toMatch(/font-mono/);
+      // The source code is still where it was, one column further along.
+      expect(cellUnder(row, "Source")).toHaveTextContent("resting_heart_rate");
+      // Measure Class has no column of its own.
+      expect(headerNames(table)).not.toContain("Measure Class");
+    });
+
+    it("shows a dash for a blank category or metric key, and no second line", async () => {
+      onWearables({ results: [wearableRow({ category: "", measure_class: "", metric_key: "" })] });
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      const category = await within(table).findByTestId("category");
+      expect(category).toHaveTextContent(/^—$/);
+      expect(within(category).queryByTestId("measure-class")).not.toBeInTheDocument();
+      expect(within(table).getByTestId("metric-key")).toHaveTextContent(/^—$/);
+    });
+
+    it("shows the measure class under a blank category", async () => {
+      onWearables({ results: [wearableRow({ category: "" })] });
+      const category = await screen.findByTestId("category");
+      expect(category).toHaveTextContent("—Aggregate over interval");
+    });
+
+    it("has neither column on any other tab", async () => {
+      renderBrowse({ results: [{ ...proposedRow, category: "Sleep", measure_class: "Vendor score", metric_key: "sleep" }] });
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      await screen.findByText("M-PROTEIN, SERUM", { selector: "[data-testid=source-code]" });
+      expect(headerNames(table)).toEqual(
+        ["Source", "Domain", "Seen", "Qty", "Units", "Destination", "Destination unit", "Actions"]);
+      expect(screen.queryByTestId("category")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("metric-key")).not.toBeInTheDocument();
+      const row = within(table).getByText("M-PROTEIN, SERUM", { selector: "[data-testid=source-code]" }).closest("tr")!;
+      expect(columnsSpanned(row)).toBe(8);
+      expect(row.querySelector("td")).toContainElement(within(row).getByTestId("source-code"));
+      expect(within(table).queryByText("Sleep")).not.toBeInTheDocument();
+      // An empty section's placeholder still spans the eight columns.
+      const empty = within(await screen.findByRole("table", { name: "Unmapped mappings" })).getByRole("cell");
+      expect(empty).toHaveAttribute("colspan", "8");
+    });
+
+    it("spans every column in an empty section on the Wearables tab", async () => {
+      onWearables();
+      await screen.findByTestId("category");
+      const empty = within(screen.getByRole("table", { name: "Unmapped mappings" })).getByRole("cell");
+      expect(empty).toHaveAttribute("colspan", "11");
+    });
+
+    it("sorts by Category and by Metric, and drops the sort on leaving the tab", async () => {
+      onWearables();
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      fireEvent.click(await within(table).findByRole("button", { name: /^Category/ }));
+      await waitFor(() => expect(lastBrowse().order_1).toBe("category"));
+      expect(within(table).getByRole("columnheader", { name: /Category/ })).toHaveAttribute("aria-sort", "ascending");
+      fireEvent.click(within(table).getByRole("button", { name: /^Category/ }));
+      await waitFor(() => expect(lastBrowse().order_1).toBe("-category"));
+      fireEvent.click(within(table).getByRole("button", { name: /^Metric/ }));
+      await waitFor(() => expect(lastBrowse().order_1).toBe("metric_key"));
+      expect(within(table).getByRole("columnheader", { name: /Metric/ })).toHaveAttribute("aria-sort", "ascending");
+
+      // No other tab has the column, so the sort does not follow the curator there.
+      mockGet.mockClear();
+      fireEvent.click(screen.getByRole("tab", { name: /Epic/ }));
+      await waitFor(() => expect(browseCalls("EPIC")).not.toHaveLength(0));
+      browseCalls("EPIC").forEach((params) => expect(params.order_1).toBe("-occurrence_count"));
+    });
+
+    it("stops sending a Category sort when the server moves the page off the Wearables tab", async () => {
+      // No tab was clicked: the server names the tab on every response, and
+      // its default can change under a curator who sorted by Category.
+      let selected = "OpenWearables";
+      mockGet.mockImplementation((url: string) => {
+        if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({
+          tabs: tabsWithWearables, selected_source: selected, results: [wearableRow()] }) });
+        return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      });
+      render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      fireEvent.click(await within(table).findByRole("button", { name: /^Metric/ }));
+      await waitFor(() => expect(lastBrowse().order_1).toBe("metric_key"));
+      expect(lastBrowse()).not.toHaveProperty("source");
+
+      selected = "EPIC";
+      // Any refresh will do; this one touches no sort.
+      fireEvent.click(within(table).getByLabelText("Proposed: only codes with a curator note"));
+      // The tab the answer names has no Metric column, so the sort goes with it.
+      await waitFor(() => expect(headerNames(screen.getByRole("table", { name: "Proposed mappings" }))).not.toContain("Metric"));
+      await waitFor(() => expect(lastBrowse().order_1).toBe("-occurrence_count"));
+      expect(lastBrowse().order_0).toBe("-occurrence_count");
+      const proposed = screen.getByRole("table", { name: "Proposed mappings" });
+      expect(headerNames(proposed)).not.toContain("Category");
+      // The header that is sorted is one the table has.
+      expect(within(proposed).getByRole("columnheader", { name: "Seen" })).toHaveAttribute("aria-sort", "descending");
+    });
+
+    it("puts the three fields in the CSV download", async () => {
+      let saved: Blob | null = null;
+      const urls = URL as unknown as { createObjectURL: unknown; revokeObjectURL: unknown };
+      const original = { create: urls.createObjectURL, revoke: urls.revokeObjectURL };
+      urls.createObjectURL = vi.fn((blob: Blob) => { saved = blob; return "blob:code-mappings"; });
+      urls.revokeObjectURL = vi.fn();
+      const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      try {
+        onWearables({ results: [wearableRow(), wearableRow({
+          mapping_id: 502, source_code: "hydration", category: "", measure_class: "", metric_key: "" })] });
+        await screen.findAllByTestId("category");
+        fireEvent.click(screen.getByTitle("Download Proposed"));
+        fireEvent.click(screen.getByRole("button", { name: "CSV" }));
+        expect(click).toHaveBeenCalledTimes(1);
+        expect(saved).not.toBeNull();
+        const text = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.readAsText(saved!);
+        });
+        const [header, first, second] = text.split("\n").map((line) => line.split(","));
+        for (const column of ["category", "measure_class", "metric_key"]) expect(header).toContain(column);
+        const cell = (line: string[], column: string) => line[header.indexOf(column)];
+        expect(cell(first, "source_code")).toBe("resting_heart_rate");
+        expect(cell(first, "category")).toBe("Heart & Cardiovascular");
+        expect(cell(first, "measure_class")).toBe("Aggregate over interval");
+        expect(cell(first, "metric_key")).toBe("resting_hr");
+        expect([cell(second, "category"), cell(second, "measure_class"), cell(second, "metric_key")]).toEqual(["", "", ""]);
+      } finally {
+        click.mockRestore();
+        urls.createObjectURL = original.create;
+        urls.revokeObjectURL = original.revoke;
+      }
+    });
+
+    it("keeps a Category sort when the Wearables tab is grouped", async () => {
+      onWearables();
+      const table = await screen.findByRole("table", { name: "Proposed mappings" });
+      fireEvent.click(await within(table).findByRole("button", { name: /^Category/ }));
+      await waitFor(() => expect(lastBrowse().order_1).toBe("category"));
+      fireEvent.click(screen.getByLabelText("Group by label"));
+      await waitFor(() => expect(lastBrowse()).toMatchObject({ rollup: 1, order_1: "category" }));
+    });
+
+    it("shows a group's category, measure class and metric key, and lines members up under it", async () => {
+      mockGet.mockImplementation((url: string) => {
+        if (url.includes("/group/")) return Promise.resolve({ data: {
+          results: [wearableRow({ source_code: "MEMBER-1" })],
+        } });
+        if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({
+          tabs: tabsWithWearables, selected_source: "OpenWearables", results: [], rollup: true,
+          groups: { Unmapped: [
+            entry({ label: "restingheartrate", description: "Resting heart rate", members: 2,
+              category: "Heart & Cardiovascular", measure_class: "Aggregate over interval", metric_key: "resting_hr" }),
+            // Members that disagree name none of the three.
+            entry({ label: "steps", description: "Steps", category: "", measure_class: "", metric_key: "" }),
+          ] },
+        }) });
+        return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      });
+      render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+      const table = await screen.findByRole("table", { name: "Unmapped mappings" });
+      const categories = await within(table).findAllByTestId("category");
+      expect(categories.map((cell) => cell.textContent)).toEqual(
+        ["Heart & CardiovascularAggregate over interval", "—"]);
+      expect(within(table).getAllByTestId("metric-key").map((cell) => cell.textContent)).toEqual(["resting_hr", "—"]);
+      // A grouped queue can sort by both.
+      expect(within(table).getByRole("button", { name: /^Category/ })).toBeInTheDocument();
+      expect(within(table).getByRole("button", { name: /^Metric/ })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Expand Resting heart rate" }));
+      const member = (await screen.findByText("MEMBER-1", { selector: "[data-testid=source-code]" })).closest("tr")!;
+      const group = screen.getByRole("button", { name: "Collapse Resting heart rate" }).closest("tr")!;
+      expect(columnsSpanned(member)).toBe(11);
+      expect(columnsSpanned(group)).toBe(11);
+      expect(member.querySelectorAll("td")).toHaveLength(group.querySelectorAll("td").length);
+      expect(within(member).getByTestId("category")).toHaveTextContent("Heart & CardiovascularAggregate over interval");
+      expect(within(member).getByTestId("metric-key")).toHaveTextContent(/^resting_hr$/);
+      expect(member.querySelector("td")).toHaveAttribute("data-testid", "source-system");
+    });
+
+    it("opens the dialog with the row's three fields and saves a changed category", async () => {
+      // What the server holds: the list is re-read after a save.
+      let held = wearableRow();
+      mockPatch.mockImplementation((_url: string, payload: Record<string, unknown>) => {
+        held = wearableRow({ category: payload.category });
+        return Promise.resolve({ data: held });
+      });
+      mockGet.mockImplementation((url: string) => {
+        if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({
+          tabs: tabsWithWearables, selected_source: "OpenWearables", results: [held] }) });
+        if (url === "/v1/code-mappings/501/") return Promise.resolve({ data: { ...held, destination_options: [] } });
+        return Promise.resolve({ data: url.includes("reference") ? {
+          ...reference,
+          wearable_metric_categories: ["Activity", "Heart & Cardiovascular", "Sleep"],
+          wearable_measure_classes: ["Direct measurement", "Aggregate over interval"],
+          wearable_source_vocabularies: ["Apple", "Garmin", "HL7-PHR", "HealthConnect", "OpenWearables"],
+        } : {} });
+      });
+      render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+      fireEvent.click((await screen.findByText("resting_heart_rate", { selector: "[data-testid=source-code]" })).closest("tr")!);
+      const dialog = within(await screen.findByRole("dialog"));
+      const category = await dialog.findByLabelText("Category");
+      expect(category).toHaveValue("Heart & Cardiovascular");
+      expect(dialog.getByLabelText("Measure Class")).toHaveValue("Aggregate over interval");
+      expect(dialog.getByLabelText("Metric Key")).toHaveValue("resting_hr");
+      fireEvent.change(category, { target: { value: "Sleep" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Update Mapping" }));
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/v1/code-mappings/501/",
+        expect.objectContaining({ category: "Sleep", decision_surface: "code2concept" })));
+      expect(mockPatch.mock.calls.at(-1)![1]).not.toHaveProperty("measure_class");
+      expect(mockPatch.mock.calls.at(-1)![1]).not.toHaveProperty("metric_key");
+      // The list shows what was saved.
+      await waitFor(() => expect(screen.getByTestId("category")).toHaveTextContent("Sleep"));
+    });
   });
 
   it("names no concept for a group whose members disagree", async () => {
@@ -2437,103 +3969,48 @@ describe("server mapping pages", () => {
   });
 });
 
-describe("Overall review counters and refresh", () => {
-  const metrics = { approved: 0, accepted: 0, rejected: 0, overridden: 0, reviewed: 0, precision: null, recall: null, f1: null, model_version: "v0.2" };
-  beforeEach(() => { mockGet.mockReset(); mockPatch.mockReset(); });
+describe("Source Code to Concept carries no accuracy tracking", () => {
+  beforeEach(() => { mockGet.mockReset(); mockPatch.mockReset(); mockPost.mockReset(); });
 
-  it("shows overall reviews across models regardless of the selected vocabulary", async () => {
-    mockGet.mockImplementation((url: string) => Promise.resolve({ data: url.includes("accuracy") ? {
-      overall: { ...metrics, review_totals: { approved: 6, rejected: 2, overridden: 3 } },
-      by_source_vocabulary: { "": { ...metrics, review_totals: { approved: 99, rejected: 99, overridden: 99 } } },
-    } : url.includes("reference") ? reference : [proposedRow] }));
+  it("shows no accuracy strip and reads no accuracy: Concept to Source Code is where accuracy is tracked", async () => {
+    mockGet.mockImplementation((url: string) => Promise.resolve({
+      data: url.includes("reference") ? reference : [proposedRow],
+    }));
     render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
-    const section = await screen.findByRole("region", { name: "Suggestion accuracy" });
-    expect(within(section).getByText("Approved").parentElement).toHaveTextContent("6");
-    expect(within(section).getByText("Rejected").parentElement).toHaveTextContent("2");
-    expect(within(section).getByText("Other destination").parentElement).toHaveTextContent("3");
-    expect(within(section).queryByText(/^Metrics:/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Review counts: all models")).not.toBeInTheDocument();
-    const controls = screen.getByRole("group", { name: "Suggest controls" });
+
+    const controls = await screen.findByRole("group", { name: "Suggest controls" });
     expect(within(controls).getByRole("checkbox", { name: "Vectors" })).toBeInTheDocument();
     expect(within(controls).getByRole("checkbox", { name: "Replace Current Suggestions" })).toBeInTheDocument();
-    // Approved leads the strip now that no box names a model version.
-    expect(section.firstElementChild).toHaveTextContent("Approved");
+    expect(await screen.findByRole("button", { name: "Approve M-PROTEIN, SERUM" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Suggestion accuracy" })).not.toBeInTheDocument();
+    for (const label of ["Other destination", "Precision", "Recall", "F1"]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("link", { name: "History" })).not.toBeInTheDocument();
+
+    // Replace still asks first, and says nothing about a model's accuracy.
+    fireEvent.click(within(controls).getByRole("checkbox", { name: "Replace Current Suggestions" }));
+    fireEvent.click(within(controls).getByRole("button", { name: "Suggest" }));
+    expect(await screen.findByText("This will replace all current suggestions.")).toBeInTheDocument();
+    expect(screen.queryByText(/accuracy/i)).not.toBeInTheDocument();
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockGet.mock.calls.filter(([url]) => String(url).includes("accuracy"))).toHaveLength(0);
   });
 
-  it("scores precision, recall and F1 over every model rather than the newest reviewed one", async () => {
-    // v0.3 alone would read 100%; all models together are 2 of 4 accepted.
-    const latestReviewed = { ...metrics, model_version: "v0.3", reviewed: 1, approved: 1, precision: 1, recall: 1, f1: 1 };
-    const allModels = { ...metrics, model_versions: 2, suggestions: 4, reviewed: 4, approved: 2, rejected: 1, overridden: 1, precision: 0.5, recall: 2 / 3, f1: 4 / 7 };
-    mockGet.mockImplementation((url: string) => Promise.resolve({ data: url.includes("accuracy") ? {
-      overall: url.includes("dashboard") ? allModels : { ...metrics, all_models: allModels },
-      models: [latestReviewed, { ...metrics, model_version: "v0.2" }],
-      by_source_vocabulary: { "": { ...latestReviewed, all_models: { ...latestReviewed, model_versions: 1 } } },
-    } : url.includes("reference") ? reference : [proposedRow] }));
-    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
-    const section = await screen.findByRole("region", { name: "Suggestion accuracy" });
-    expect(await within(section).findByText("Precision")).toBeInTheDocument();
-    expect(within(section).getByText("Precision").parentElement).toHaveTextContent("50.0%");
-    expect(within(section).getByText("Recall").parentElement).toHaveTextContent("66.7%");
-    expect(within(section).getByText("F1").parentElement).toHaveTextContent("57.1%");
-    expect(within(section).getByText("Approved").parentElement).toHaveTextContent("2");
-    expect(within(section).getByText("Rejected").parentElement).toHaveTextContent("1");
-    expect(within(section).getByText("Other destination").parentElement).toHaveTextContent("1");
-    expect(within(section).queryByText(/model reviews/)).not.toBeInTheDocument();
-    const labels = ["Approved", "Rejected", "Other destination", "Precision", "Recall", "F1"];
-    const displayed = labels.map(label => within(section).getByText(label).parentElement?.lastElementChild?.textContent);
-    fireEvent.click(screen.getByRole("tab", { name: /Overall/ }));
-    expect(labels.map(label => within(section).getByText(label).parentElement?.lastElementChild?.textContent)).toEqual(displayed);
-    render(<MemoryRouter><CodeMappingAccuracyPage /></MemoryRouter>);
-    const historyRow = (await screen.findByText("All models (2)")).closest("tr")!;
-    expect(within(historyRow).getAllByRole("cell").slice(2).map(cell => cell.textContent)).toEqual(displayed);
-  });
-
-  it("shows dashes rather than one model's score when the API predates all_models", async () => {
-    // A web instance mid-roll answers without the key. Counts still span
-    // versions, so a single version's score beside them would be #1154 again
-    // with nothing left on the strip to explain it.
-    const latestReviewed = { ...metrics, model_version: "v0.2", reviewed: 2, approved: 2, precision: 1, recall: 1, f1: 1 };
-    mockGet.mockImplementation((url: string) => Promise.resolve({ data: url.includes("accuracy") ? {
-      overall: { ...metrics, latest_reviewed: latestReviewed, review_totals: { approved: 5, rejected: 1, overridden: 0 } },
-      by_source_vocabulary: {},
-    } : url.includes("reference") ? reference : [proposedRow] }));
-    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
-    const section = await screen.findByRole("region", { name: "Suggestion accuracy" });
-    expect(await within(section).findByText("Precision")).toBeInTheDocument();
-    expect(within(section).queryByText("100.0%")).not.toBeInTheDocument();
-    expect(within(section).getAllByText("—")).toHaveLength(3);
-    expect(within(section).getByText("Approved").parentElement).toHaveTextContent("5");
-  });
-
-  it("updates confirmed reviews and counters without waiting for the table reload", async () => {
+  it("updates a confirmed review without waiting for the table reload", async () => {
     let loads = 0;
     mockGet.mockImplementation((url: string) => {
       if (url === "/v1/code-mappings/") {
         loads += 1;
         return loads === 1 ? Promise.resolve({ data: [proposedRow] }) : new Promise(() => {});
       }
-      if (url.includes("reference")) return Promise.resolve({ data: reference });
-      return Promise.resolve({ data: { overall: { ...metrics, review_totals: { approved: loads > 1 ? 1 : 0, rejected: 0, overridden: 0 } }, by_source_vocabulary: {} } });
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
     });
     mockPatch.mockResolvedValue({ data: { ...proposedRow, status: "approved" } });
     render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Approve M-PROTEIN, SERUM" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Approve M-PROTEIN, SERUM" })).not.toBeInTheDocument());
-    const section = screen.getByRole("region", { name: "Suggestion accuracy" });
-    await waitFor(() => expect(within(section).getByText("Approved").parentElement).toHaveTextContent("1"));
     expect(mockGet.mock.calls.filter(([url]) => url === "/v1/code-mappings/reference/")).toHaveLength(1);
-  });
-
-  it("shows overall reviews even when the selected vocabulary has no suggestions", async () => {
-    mockGet.mockImplementation((url: string) => Promise.resolve({ data: url.includes("accuracy") ? {
-      overall: { ...metrics, approved: 99, review_totals: { approved: 99, rejected: 0, overridden: 0 } },
-      by_source_vocabulary: {},
-    } : url.includes("reference") ? reference : [proposedRow] }));
-    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
-    const section = await screen.findByRole("region", { name: "Suggestion accuracy" });
-    expect(within(section).getByText("Approved").parentElement).toHaveTextContent("99");
-    // Older API responses still cannot supply cross-version scores.
-    expect(within(section).getAllByText("—")).toHaveLength(3);
   });
 });
 
@@ -2593,5 +4070,78 @@ describe("CodeMappingPage links", () => {
     await screen.findByRole("table", { name: "Standard concept coverage" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(mockGet.mock.calls.filter(([url]) => url === "/v1/concept-to-code/4567/")).toHaveLength(1);
+  });
+});
+
+describe("write controls follow the role (#2416)", () => {
+  const grant = (role: string) => ({
+    currentUser: { id: 9, org_accesses: [{ org_slug: "acme", org_name: "Acme", role, expires_at: null }] },
+  });
+  afterEach(() => { mockUseAuth.mockReturnValue({ currentUser: ANALYST_USER }); });
+
+  it("shows an analyst Upload, New Mapping, Suggest, Source systems and the edit controls", async () => {
+    mockUseAuth.mockReturnValue(grant("analyst"));
+    renderPage([proposedRow]);
+    await screen.findByText("Code Mapping");
+    expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New Mapping" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Suggest controls" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Browse by facility" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: `Edit ${proposedRow.source_code}` })).toBeInTheDocument();
+  });
+
+  it("gives a doctor without the analyst grant a read-only page", async () => {
+    mockUseAuth.mockReturnValue(grant("doctor"));
+    renderPage([proposedRow]);
+    await screen.findByText("Code Mapping");
+    const cells = await screen.findAllByText(proposedRow.source_code);
+    expect(cells.length).toBeGreaterThan(0);
+    expect(screen.getByText("Read-only: mapping codes needs the analyst role.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Browse by facility" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New Mapping" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Suggest controls" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: `Edit ${proposedRow.source_code}` })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: `Approve ${proposedRow.source_code}` })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: `Choose destination for ${proposedRow.source_code}` })).not.toBeInTheDocument();
+    fireEvent.click(cells[0]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("restores the last Suggest run's candidates for a writer and not for a reader", async () => {
+    const latest = {
+      run_id: "restored", state: "success",
+      activity: [{ stage: "candidates", mapping_id: proposedRow.mapping_id, source_code: proposedRow.source_code, strategy: "umls",
+        candidates: [{ concept_id: 1, concept_name: "Restored candidate", concept_code: "A", vocabulary_id: "SNOMED" }] }],
+    };
+    const renderWithLatest = () => {
+      mockGet.mockReset();
+      mockGet.mockImplementation((url: string) => {
+        if (url.includes("/latest/")) return Promise.resolve({ data: latest });
+        if (url === "/v1/code-mappings/") return Promise.resolve({ data: [proposedRow] });
+        if (url === "/v1/code-mappings/reference/") return Promise.resolve({ data: reference });
+        return Promise.resolve({ data: {} });
+      });
+      return render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    };
+    mockUseAuth.mockReturnValue(grant("analyst"));
+    renderWithLatest();
+    expect(await screen.findByRole("region", { name: "Suggestion candidates" })).toBeInTheDocument();
+    cleanup();
+
+    mockUseAuth.mockReturnValue(grant("doctor"));
+    renderWithLatest();
+    await screen.findAllByText(proposedRow.source_code);
+    expect(screen.getByText("Read-only: mapping codes needs the analyst role.")).toBeInTheDocument();
+    expect(mockGet.mock.calls.some(([url]) => String(url).includes("/latest/"))).toBe(false);
+    expect(screen.queryByRole("region", { name: "Suggestion candidates" })).not.toBeInTheDocument();
+  });
+
+  it("shows Upload and Source systems to an org admin", async () => {
+    mockUseAuth.mockReturnValue({ currentUser: { id: 9, is_org_admin: true, org_accesses: [] } });
+    renderPage([proposedRow]);
+    await screen.findByText("Code Mapping");
+    expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Browse by facility" })).toBeInTheDocument();
   });
 });

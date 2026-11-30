@@ -65,7 +65,7 @@ _HEMONC_DRUG_ALIAS: dict[str, str] = {
 # RxNorm / concept IDs for individual drugs
 # ---------------------------------------------------------------------------
 # RxNorm ingredient RXCUIs, checked against the loaded RxNorm vocabulary
-# (vocabulary_id='RxNorm', concept_class_id='Ingredient'). Before the #0329
+# (vocabulary_id='RxNorm', concept_class_id='Ingredient'). Before the #0385
 # audit this table carried 11384 (Yeasts) for vincristine, 2393 (chloroquine)
 # for chlorambucil, 3423 (hydromorphone) for etoposide, 41493 (meloxicam) for
 # methylprednisolone, 77997 (a dexamethasone brand) for oxaliplatin and ten

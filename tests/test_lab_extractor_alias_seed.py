@@ -24,10 +24,10 @@ def test_alias_seed_covers_every_real_approved_extractor_alias():
     expected = {code for code, (field, _) in _LOINC_LAB_FIELDS.items()
                 if field in approved and code != approved[field]}
     # 0285 is applied history and still names the generator's old urine M-spike
-    # code, which is not LOINC; 0329 retires that alias and the table dropped it.
-    retired_by_0329 = {'32730-5'}
-    assert set(seed.ALIASES) - retired_by_0329 == expected
-    assert retired_by_0329 <= set(seed.ALIASES)
+    # code, which is not LOINC; 0385 retires that alias and the table dropped it.
+    retired_by_0385 = {'32730-5'}
+    assert set(seed.ALIASES) - retired_by_0385 == expected
+    assert retired_by_0385 <= set(seed.ALIASES)
 
 
 def _seed():

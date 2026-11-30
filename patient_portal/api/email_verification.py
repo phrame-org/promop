@@ -42,33 +42,41 @@ class ResendVerificationThrottle(UserRateThrottle):
     rate = '3/minute'
 
 
-def _verification_app(identity) -> tuple[str, str]:
-    """Where the account verifies, and what the email calls it: the phr
-    installation it signed up on (family auth), else PROMOP itself."""
-    from family_auth.installations import installation_for
-
-    installation = installation_for(identity)
-    if installation is not None:
-        return installation.url, installation.name
-    return settings.APP_BASE_URL, 'PROMOP'
+def _truthy(value) -> bool:
+    """A client's ``own_app`` flag: only a real true (JSON boolean or "true")."""
+    return value is True or (isinstance(value, str) and value.strip().lower() == 'true')
 
 
-def make_verification_link(identity) -> str:
+def make_verification_link(identity, app=None) -> str:
+    """The installation's /verify-email page, else PROMOP's
+    (family_auth.installations.app_for); ``app`` when already looked up."""
+    from family_auth.installations import app_for
+
     token = signing.dumps({'id': identity.pk, 'email': identity.email.lower()}, salt=_SALT)
-    base, _ = _verification_app(identity)
-    return f"{base.rstrip('/')}/verify-email?token={token}"
+    return f"{(app or app_for(identity)).url}/verify-email?token={token}"
 
 
-def send_verification_email(identity) -> bool:
+def send_verification_email(identity, own_app: bool = False) -> bool:
     """Send the link; return whether the backend accepted it. Never raises.
+
+    ``own_app`` is set by PROMOP's own pages (sign-up, sign-in, the resend
+    banner): the link then opens PROMOP's /verify-email and its patient list,
+    not the phr installation the account's org is configured for. It only
+    chooses between two configured origins; nothing from the request is used
+    to build the link.
 
     Signup must not fail because mail did: the account works without it, only
     email-derived access waits, and the user can ask for the link again.
     """
     if not identity.email or identity.has_verified_email:
         return False
-    url = make_verification_link(identity)
-    _, app_name = _verification_app(identity)
+    from family_auth.installations import app_for
+
+    from family_auth.installations import promop
+
+    app = promop() if own_app else app_for(identity)
+    url = make_verification_link(identity, app)
+    app_name = app.name
     body = (
         "Hi,\n\n"
         f"Please confirm this is your email address for {app_name}:\n\n"
@@ -77,7 +85,7 @@ def send_verification_email(identity) -> bool:
         "organization that trusts your email domain -- stays switched off.\n\n"
         f"The link expires in 3 days. If you did not create a {app_name} account, ignore "
         "this email; the account cannot use your address without this step.\n\n"
-        "— The HealthKey team"
+        f"— {app.sign_off}"
     )
     if settings.DEBUG:
         logger.info("Verification email preview\nTo: %s\n\n%s", identity.email, body)
@@ -96,20 +104,33 @@ def promote_trusted_domain_grants(identity) -> int:
 
     Signing up at a private organization that trusts the email domain records a
     self-access ('patient') grant, because at that moment the address is only a
-    claim. Once it is proved, that grant becomes 'analyst' -- what a trusted
-    domain signup is meant to receive (#1454). Returns the number promoted.
+    claim. Once it is proved, that grant becomes 'doctor' -- what a trusted
+    domain signup is meant to receive: the trusting org's patients (#1454). It
+    was 'analyst' until that role stopped reading patients (#2416); grants
+    promoted earlier are left as they are. Returns the number promoted.
     """
     from omop_core.models import GroupAccess, OrgTrust
     domain = identity.verified_email_domain
     if not domain:
         return 0
-    trusting = OrgTrust.objects.filter(
+    trusting = list(OrgTrust.objects.filter(
         trusted_domain__iexact=domain, granting_org__is_active=True,
-    ).values_list('granting_org_id', flat=True)
-    return GroupAccess.objects.filter(
+    ).values_list('granting_org_id', flat=True))
+    pending = GroupAccess.objects.filter(
         identity=identity, role='patient', pending_email_verification=True,
-        org_id__in=list(trusting),
-    ).update(role='analyst', pending_email_verification=False)
+        org_id__in=trusting,
+    )
+    # Roles are one row each (#2416). Where the account already holds a
+    # doctor row at the org -- it accepted a doctor invitation before
+    # following the link -- the pending row has nothing to become, so it is
+    # dropped rather than updated into a duplicate.
+    already_doctor = set(GroupAccess.objects.filter(
+        identity=identity, role='doctor', org_id__in=trusting,
+    ).values_list('org_id', flat=True))
+    pending.filter(org_id__in=already_doctor).delete()
+    return pending.exclude(org_id__in=already_doctor).update(
+        role='doctor', pending_email_verification=False,
+    )
 
 
 @csrf_exempt
@@ -161,7 +182,7 @@ def resend_verification_email(request):
     """Signed-in user asks for the link again."""
     if request.user.has_verified_email:
         return Response({'detail': 'Your email address is already confirmed.'})
-    sent = send_verification_email(request.user)
+    sent = send_verification_email(request.user, own_app=_truthy(request.data.get('own_app')))
     return Response(
         {'detail': 'Verification email sent.' if sent else 'The email could not be sent. Try again later.'},
         status=status.HTTP_200_OK if sent else status.HTTP_503_SERVICE_UNAVAILABLE,

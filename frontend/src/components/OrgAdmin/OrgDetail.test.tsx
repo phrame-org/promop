@@ -330,6 +330,159 @@ describe('OrgDetail access administration permissions', () => {
     for (const resource of ['trusts', 'access', 'invitations']) {
       expect(mockGet).not.toHaveBeenCalledWith(`/orgs/acme/${resource}/`);
     }
+    expect(mockGet).not.toHaveBeenCalledWith('/v1/orgs/acme/access/');
     expect(screen.queryByRole('button', { name: /send invite/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("role change into a role the user already holds (#2416)", () => {
+  it("shows the server's instruction instead of a generic retry message", async () => {
+    setupMocks();
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes("/orgs/acme/access/")) return Promise.resolve({ data: [
+        { id: 7, email: "both@test.com", name: "", is_premium: false, org_slug: "acme", group_name: null,
+          role: "doctor", redirect_url: null, expires_at: null, granted_at: "2024-01-01" },
+      ] });
+      if (url.includes("/orgs/acme/trusts/") || url.includes("/orgs/acme/invitations/")) return Promise.resolve({ data: [] });
+      if (url.includes("/orgs/acme/vocabulary/")) return Promise.resolve({ data: VOCABULARY_DATA });
+      if (url.includes("/orgs/acme/")) return Promise.resolve({ data: ORG_DATA });
+      return Promise.resolve({ data: [] });
+    });
+    mockPatch.mockRejectedValueOnce({ response: { status: 409, data: {
+      error: "This user already holds the analyst role here; revoke this grant instead.",
+    } } });
+    renderOrgDetail();
+    await waitFor(() => { expect(screen.getByText("Acme Clinic")).toBeInTheDocument(); });
+    fireEvent.click(screen.getByText("Access Grants"));
+    // The invite form's role select also reads "Doctor"; the grant row's is in the table.
+    const select = (await screen.findAllByDisplayValue("Doctor")).find((el) => el.closest("table"));
+    expect(select).toBeDefined();
+    fireEvent.change(select!, { target: { value: "analyst" } });
+    expect(await screen.findByText(/already holds the analyst role here; revoke this grant instead/)).toBeInTheDocument();
+  });
+});
+
+describe("adding a second role on the Access Grants tab (#2457)", () => {
+  const grant = (id: number, email: string, role: string) => ({
+    id, email, name: "", is_premium: false, org_slug: "acme", group_name: null,
+    role, redirect_url: null, expires_at: null, granted_at: "2024-01-01",
+  });
+  const mockGrants = (grants: ReturnType<typeof grant>[]) => {
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes("/orgs/acme/access/")) return Promise.resolve({ data: grants });
+      if (url.includes("/orgs/acme/trusts/") || url.includes("/orgs/acme/invitations/")) return Promise.resolve({ data: [] });
+      if (url.includes("/orgs/acme/vocabulary/")) return Promise.resolve({ data: VOCABULARY_DATA });
+      if (url.includes("/orgs/acme/")) return Promise.resolve({ data: ORG_DATA });
+      return Promise.resolve({ data: [] });
+    });
+  };
+
+  it("offers a doctor the analyst role and adds the row", async () => {
+    setupMocks();
+    mockGrants([grant(7, "doc@test.com", "doctor"), grant(8, "boss@test.com", "org_admin")]);
+    mockPost.mockResolvedValueOnce({ data: grant(9, "doc@test.com", "analyst") });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByText("Access Grants"));
+    const add = await screen.findByRole("button", { name: /also grant the analyst role to doc@test.com/i });
+    // An org admin needs no other role, so its row offers none.
+    expect(screen.queryByRole("button", { name: /boss@test.com/i })).not.toBeInTheDocument();
+    fireEvent.click(add);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/orgs/acme/access/", { email: "doc@test.com", role: "analyst" });
+    });
+    // Both rows are held now, so neither offers an addition.
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /also grant/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByText("doc@test.com")).toHaveLength(2);
+  });
+
+  it("shows the server's message when the add is refused", async () => {
+    setupMocks();
+    mockGrants([grant(7, "doc@test.com", "doctor")]);
+    mockPost.mockRejectedValueOnce({ response: { status: 409, data: { error: "This user already holds the analyst role here." } } });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByText("Access Grants"));
+    fireEvent.click(await screen.findByRole("button", { name: /also grant the analyst role/i }));
+    expect(await screen.findByText(/already holds the analyst role here/)).toBeInTheDocument();
+  });
+});
+
+describe("roles reference (#2473)", () => {
+  it("links the Access Grants tab to the roles page and explains each shown role", async () => {
+    setupMocks();
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes("/orgs/acme/access/")) return Promise.resolve({ data: [
+        { id: 7, email: "doc@test.com", name: "", is_premium: false, org_slug: "acme", group_name: null,
+          role: "doctor", redirect_url: null, expires_at: null, granted_at: "2024-01-01" },
+        { id: 8, email: "boss@test.com", name: "", is_premium: false, org_slug: "acme", group_name: null,
+          role: "org_admin", redirect_url: null, expires_at: null, granted_at: "2024-01-01" },
+      ] });
+      if (url.includes("/orgs/acme/trusts/") || url.includes("/orgs/acme/invitations/")) return Promise.resolve({ data: [] });
+      if (url.includes("/orgs/acme/vocabulary/")) return Promise.resolve({ data: VOCABULARY_DATA });
+      if (url.includes("/orgs/acme/")) return Promise.resolve({ data: ORG_DATA });
+      return Promise.resolve({ data: [] });
+    });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    fireEvent.click(screen.getByText("Access Grants"));
+    const links = await screen.findAllByRole("link", { name: "What each role can do" });
+    expect(links.length).toBeGreaterThanOrEqual(2);
+    expect(links[0]).toHaveAttribute("href", "/roles");
+    // The invite form's role select also says "Org Admin"; the grant row's label carries the tooltip.
+    const badge = screen.getAllByText("Org Admin").find((el) => el.closest("table"))!;
+    fireEvent.mouseEnter(badge);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/Includes what Doctor and Analyst can do/);
+    // Beside the Doctor select only the info link, not a second "Doctor".
+    expect(screen.getByRole("link", { name: "What the Doctor role can do" })).toHaveAttribute("href", "/roles");
+    expect(screen.getAllByText("Doctor").every((el) => el.tagName === "OPTION")).toBe(true);
+  });
+});
+
+describe("the Patient role on the Access Grants tab (#2838)", () => {
+  const grant = (id: number, email: string, role: string, person_id: number | null = null) => ({
+    id, email, name: "", is_premium: false, org_slug: "acme", group_name: null,
+    role, redirect_url: null, expires_at: null, granted_at: "2024-01-01", person_id,
+  });
+
+  it("links a patient grant to the record the server names, and no other role", async () => {
+    setupMocks();
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes("/orgs/acme/access/")) return Promise.resolve({ data: [
+        grant(1, "both@test.com", "patient", 42),
+        grant(2, "both@test.com", "doctor"),
+        grant(3, "hidden@test.com", "patient"),
+        grant(4, "boss@test.com", "org_admin"),
+      ] });
+      if (url.includes("/orgs/acme/trusts/") || url.includes("/orgs/acme/invitations/")) return Promise.resolve({ data: [] });
+      if (url.includes("/orgs/acme/")) return Promise.resolve({ data: ORG_DATA });
+      return Promise.resolve({ data: [] });
+    });
+    renderOrgDetail();
+    await screen.findByText("Acme Clinic");
+    // The grants come from the v1 list, the only one that names the record.
+    expect(mockGet).toHaveBeenCalledWith("/v1/orgs/acme/access/");
+    expect(mockGet).not.toHaveBeenCalledWith("/orgs/acme/access/");
+    fireEvent.click(screen.getByText("Access Grants"));
+
+    const link = await screen.findByRole("link", { name: "Open the patient record of both@test.com" });
+    expect(link).toHaveAttribute("href", "/patient/42");
+    expect(link).toHaveTextContent("Patient");
+    // A patient grant with no record this reader can open stays plain text.
+    expect(screen.queryByRole("link", { name: /patient record of hidden@test.com/ })).not.toBeInTheDocument();
+    const hidden = screen.getByText("hidden@test.com").closest("tr")!;
+    expect(hidden).toHaveTextContent("Patient");
+    // A patient grant is not a role to swap: only the doctor row has the select.
+    expect(hidden.querySelector("select")).toBeNull();
+    expect(link.closest("tr")!.querySelector("select")).toBeNull();
+    // Nor one to mark Premium: the server refuses any change to a patient grant.
+    expect(hidden.querySelector("input[type=checkbox]")).toBeNull();
+    expect(link.closest("tr")!.querySelector("input[type=checkbox]")).toBeNull();
+    // The invite form's role select also reads "Doctor"; the grant row's is in the table.
+    const doctorRow = screen.getAllByDisplayValue("Doctor").find((el) => el.closest("table"))!.closest("tr")!;
+    expect(doctorRow.querySelector("input[type=checkbox]")).not.toBeNull();
+    expect(screen.getAllByRole("link", { name: /^Open the patient record of/ })).toHaveLength(1);
   });
 });

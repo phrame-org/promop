@@ -6,7 +6,9 @@ concept assignments and which still need one.
 """
 from __future__ import annotations
 
-from omop_core.models import CustomPatientField, PatientRecord, FieldConceptMapping, FieldChoice, FieldFormula
+from omop_core.models import (
+    UNPLACED_TAB, CustomPatientField, PatientRecord, FieldConceptMapping, FieldChoice, FieldFormula,
+)
 from omop_core.services.mappings import (
     LAB_FIELD_TO_LOINC,
     LAB_FIELD_ALIAS_TO_CANONICAL,
@@ -218,6 +220,7 @@ _TAB_GENERAL = frozenset({
     'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
     'disease', 'stage', 'histologic_type',
     'ecog_performance_status', 'ecog_assessment_date', 'karnofsky_performance_score',
+    'disease_management', 'disease_status', 'care_setting',
     'preexisting_conditions', 'peripheral_neuropathy_grade',
     'no_other_active_malignancies', 'no_active_infection_status',
     'hiv_status', 'hepatitis_b_status',
@@ -378,11 +381,14 @@ _TAB_BEHAVIOR = frozenset({
 
 
 def _classify_tab(field_name: str) -> str:
-    """Return the clinical-tab label for a PatientRecord field.
+    """Return the tab the code places a built-in PatientRecord field on.
 
-    Internal fields are excluded from the API entirely (no tab).
-    Wearable _30d fields are computed — they go to 'other' and render
-    in the Computed section at the bottom of each tab.
+    Internal fields are excluded from the API entirely (no tab). A field no
+    list names is unplaced (``omop``): it keeps its mapping and derivation,
+    but no tab renders a control for it, so its facts show only as raw rows
+    on the patient's OMOP tab (#2328); ``blood_type``, ``red_blood_cell_count``
+    and ``pod24`` are such fields. A curator's ``FieldConceptMapping.tab``
+    overrides this; see :func:`resolve_tab`.
     """
     if field_name == 'genetic_mutations' or field_name.startswith('genomics_'):
         return 'genomics'
@@ -404,7 +410,23 @@ def _classify_tab(field_name: str) -> str:
     )
     if any(kw in field_name for kw in therapy_keywords):
         return 'treatment'
-    return 'other'
+    return UNPLACED_TAB
+
+
+def resolve_tab(field_name: str, mapping=None, custom=None) -> str:
+    """The tab a field renders on: the curator's placement first, then code.
+
+    A placed field renders last on its tab, on its own row; placement is one
+    value, not a layout. ``mapping`` is the field's ``FieldConceptMapping``
+    (its ``tab`` wins when set), ``custom`` its ``CustomPatientField`` (whose
+    own ``tab`` is what its dialog chose). A built-in field with neither falls
+    back to :func:`_classify_tab`.
+    """
+    if mapping is not None and mapping.tab:
+        return mapping.tab
+    if custom is not None:
+        return custom.tab or UNPLACED_TAB
+    return _classify_tab(field_name)
 
 
 def _classify_field(field_name: str) -> str:
@@ -584,11 +606,24 @@ def get_all_field_descriptors() -> list[dict]:
 
     # 3b. Load field choices (curator-managed value sets).
     choices_by_field: dict[str, list[dict]] = {}
-    for fc in FieldChoice.objects.prefetch_related('codes').all():
+    from omop_core.services import field_value_mappings
+    from omop_core.services.option_sources import LOOKUP_CONTEXT_PREFIX
+    answer_coverage = field_value_mappings.coverage()
+    # A row holding decisions about a lookup's entries is not an answer (option_sources).
+    for fc in (FieldChoice.objects.prefetch_related('codes', 'disease_scope')
+               .exclude(context_key__startswith=LOOKUP_CONTEXT_PREFIX)):
         choices_by_field.setdefault(fc.field_name, []).append({
             'id': fc.id,
             'display': fc.display,
             'sort_order': fc.sort_order,
+            # Stable identity and scope (#1224); a client that ignores them
+            # sees the shape it always had.
+            'code': fc.code,
+            'context_key': fc.context_key,
+            'value': fc.stored_value,
+            'value_type': fc.value_type,
+            'retired': fc.retired_at is not None,
+            'diseases': sorted(d.disease for d in fc.disease_scope.all()),
             'codes': [
                 {'code': c.code, 'vocabulary_id': c.vocabulary_id,
                  'display': c.display, 'is_primary': c.is_primary}
@@ -598,6 +633,15 @@ def get_all_field_descriptors() -> list[dict]:
 
     # 3c. Load field formulas.
     formulas_by_field = {f.field_name: f for f in FieldFormula.objects.all()}
+
+    # 3d. Load disease scope: the diseases whose extension each field is in.
+    # A field with none is part of the base record (#2331).
+    from omop_core.services import disease_profiles
+    scoped = disease_profiles.memberships()
+
+    def scope(field_name):
+        diseases = scoped.get(field_name, [])
+        return {'scope': disease_profiles.scope_of(diseases), 'diseases': list(diseases)}
 
     # 4. Build descriptors (excluding internal fields).
     result = []
@@ -641,6 +685,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'tab': mapping.tab,
             }
 
         formula = formulas_by_field.get(name)
@@ -662,7 +707,8 @@ def get_all_field_descriptors() -> list[dict]:
             'field_name': name,
             'field_type': _get_field_type_label(f),
             'category': category,
-            'tab': _classify_tab(name),
+            'tab': resolve_tab(name, mapping=mappings_by_field.get(name)),
+            **scope(name),
             'provenance': prov_dict,
             'mapping': mapping_dict,
             'suggestion': suggestion,
@@ -671,6 +717,9 @@ def get_all_field_descriptors() -> list[dict]:
             'mappable': _is_mappable(category),
             'locked_table': _get_locked_table(category),
             'choices': choices_by_field.get(name, []),
+            # How many of the answers are mapped, apart from the question's own
+            # mapping (#1224); null when the field has no choices.
+            'answer_coverage': answer_coverage.get(name),
             'formula': formula_dict,
             'explanation': _get_explanation(name, category),
             # Generic derivation health surface. Other extractors can add a
@@ -681,7 +730,7 @@ def get_all_field_descriptors() -> list[dict]:
     # Runtime PatientRecord fields use the JSON projection rather than Django
     # columns, so they are appended explicitly.  This keeps a newly added field
     # discoverable in the mapper immediately after its approved mapping saves.
-    for custom in CustomPatientField.objects.select_related('mapping__concept').all():
+    for custom in CustomPatientField.objects.active().select_related('mapping__concept'):
         mapping = custom.mapping
         formula = formulas_by_field.get(custom.field_name)
         formula_dict = None
@@ -699,7 +748,8 @@ def get_all_field_descriptors() -> list[dict]:
             'field_name': custom.field_name,
             'field_type': custom.field_type,
             'category': 'computed' if custom.mode == 'computed' else 'needs-concept-set',
-            'tab': custom.tab,
+            'tab': resolve_tab(custom.field_name, mapping=mapping, custom=custom),
+            **scope(custom.field_name),
             'provenance': None,
             'mapping': {
                 'id': mapping.id,
@@ -714,6 +764,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'tab': mapping.tab,
             },
             'suggestion': None,
             'suggest_query': _suggest_query(custom.field_name),
@@ -721,8 +772,11 @@ def get_all_field_descriptors() -> list[dict]:
             'mappable': True,
             'locked_table': None,
             'choices': choices_by_field.get(custom.field_name, []),
+            'answer_coverage': answer_coverage.get(custom.field_name),
             'formula': formula_dict,
             'explanation': 'Administrator-defined PatientRecord field.',
+            # An administrator-created field: removed with the field, not mapping by mapping.
+            'created_field': True,
             'derivation_error': derivation_error,
         })
 
@@ -734,7 +788,7 @@ def get_all_field_descriptors() -> list[dict]:
         mapping = mappings_by_field.get(name)
         result.append({
             'field_name': name, 'field_type': attribute['value_kind'],
-            'category': 'editable', 'tab': 'genomics', 'provenance': None,
+            'category': 'editable', 'tab': 'genomics', **scope(name), 'provenance': None,
             'mapping': {
                 'id': mapping.id, 'concept_id': mapping.concept_id,
                 'concept_name': mapping.concept.concept_name if mapping.concept else '',
@@ -747,7 +801,7 @@ def get_all_field_descriptors() -> list[dict]:
             } if mapping else None,
             'suggestion': None, 'suggest_query': _suggest_query(name),
             'unit_options': STANDARD_UNIT_CHOICES,
-            'mappable': True, 'locked_table': None, 'choices': [], 'formula': None,
+            'mappable': True, 'locked_table': None, 'choices': [], 'answer_coverage': None, 'formula': None,
             'explanation': 'Linked attribute of each Genomics finding; not a patient-level scalar.',
             'derivation_error': None,
         })

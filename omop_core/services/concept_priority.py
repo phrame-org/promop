@@ -7,7 +7,7 @@ curator can rank a concept from any page or filter without seeing the others.
 from django.db import connection, transaction
 from django.utils import timezone
 
-from omop_core.models import ConceptMappingPriority
+from omop_core.models import ConceptMappingDone, ConceptMappingPriority
 
 
 def _lock():
@@ -31,6 +31,9 @@ def move(concept, position, user=None):
             ConceptMappingPriority.objects.filter(concept_id=concept.pk).delete()
         else:
             order.insert(min(max(position, 1), len(order) + 1) - 1, concept.pk)
+            # Ranking a Done concept returns it to the queue: the two states
+            # are exclusive, or the tie-break would prefer a finished concept.
+            ConceptMappingDone.objects.filter(concept_id=concept.pk).delete()
 
         changed, now = [], timezone.now()
         for index, concept_id in enumerate(order, start=1):
@@ -47,9 +50,47 @@ def move(concept, position, user=None):
         return None if position is None else order.index(concept.pk) + 1
 
 
+def renumber():
+    """Close gaps in the priority list after rows were removed outside ``move``.
+
+    A vocabulary replacement deletes the rows of concepts Athena dropped.
+    Returns how many rows changed position.
+    """
+    with transaction.atomic():
+        _lock()
+        changed, now = [], timezone.now()
+        for index, row in enumerate(ConceptMappingPriority.objects.order_by('position', 'concept_id'), start=1):
+            if row.position != index:
+                row.position, row.updated_at = index, now  # bulk_update skips auto_now
+                changed.append(row)
+        if changed:
+            ConceptMappingPriority.objects.bulk_update(changed, ['position', 'updated_at'])
+        return len(changed)
+
+
 def positions(domain_id=None):
     """{concept_id: position} for ranked concepts, in one domain when given."""
     rows = ConceptMappingPriority.objects.all()
     if domain_id:
         rows = rows.filter(concept__domain_id=domain_id)
     return dict(rows.values_list('concept_id', 'position'))
+
+
+def mark_done(concept, done, user=None):
+    """Mark a concept Done -- its source codes are mapped -- or return it to the queue (#2388).
+
+    Done unranks the concept first, so the list stays dense and Suggest's
+    tie-break never prefers a finished concept. Returns whether it is Done.
+    """
+    with transaction.atomic():
+        if done:
+            move(concept, None, user)
+            row, created = ConceptMappingDone.objects.get_or_create(
+                concept=concept, defaults={'marked_by': user},
+            )
+            if not created:
+                row.marked_by = user
+                row.save(update_fields=['marked_by', 'marked_at'])
+            return True
+        ConceptMappingDone.objects.filter(concept=concept).delete()
+        return False
