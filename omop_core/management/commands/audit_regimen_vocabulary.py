@@ -4,15 +4,15 @@ Read-only. Checks each id in ``MYELOMA_REGIMEN_CONCEPT_IDS``,
 ``REGIMEN_CONCEPT_IDS`` and ``_GENERATOR_ALIASES``. For each one that is not an
 integer, missing, retired, not standard, unnamed, not a HemOnc Regimen, not
 counted as an asserted regimen by the derivation, or with no component the
-derivation takes from its edges, prints the id, the table entries that return it, the
-failed condition, and any live successor that would pass. Exits 1 when any are
+derivation takes from its edges, prints the id, the table entries that return
+it, the failed condition, and any live successor that would pass. Exits 1 when any are
 found, on the pattern of audit_retired_mapping_destinations, so a release
 checklist can gate on it.
 
 A missing, unnamed or component-less id usually points at the installed
 vocabulary, or at which edges the derivation reads and how; a retired or
-wrong-kind id means the table needs a new id. A table fix changes what the resolvers return from
-then on, and ids already written into DrugExposure or Episode rows (for example
+wrong-kind id means the table needs a new id. A table fix changes what the
+resolvers return from then on, and ids already written into DrugExposure or Episode rows (for example
 by the enrichment commands) stay until those rows are corrected. For either kind
 of fix, patient records keep the old answer until they are re-derived. Re-derive
 on staging, never production:
