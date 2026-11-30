@@ -22,7 +22,7 @@ def rename(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0381_rankers_disagree'),
+        ('omop_core', '0383_mint_phone_sync_local_concepts'),
     ]
 
     operations = [

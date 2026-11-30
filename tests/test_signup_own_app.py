@@ -73,7 +73,7 @@ def test_resend_from_promop_uses_the_own_app_link(settings, mailoutbox):
 
 
 def test_migration_renames_only_the_phr_org_and_is_idempotent():
-    migration = importlib.import_module("omop_core.migrations.0382_rename_phr_org_to_phrame")
+    migration = importlib.import_module("omop_core.migrations.0384_rename_phr_org_to_phrame")
     phr = OrganizationFactory(slug="phr", name="HealthKey PHR")
     other = OrganizationFactory(slug="other-org", name="HealthKey PHR")
     renamed = OrganizationFactory(slug="synthea-fl", name="Synthea FL")
