@@ -275,14 +275,16 @@ def test_with_no_accepted_reading_the_provisional_days_are_the_value(world):
 
 # ── Two devices, one concept: each device's own series and value ─────────────────────
 
-def sources_url(w):
-    return f"/api/v1/patient-records/{w['person'].person_id}/wearable-sources/"
-
-
 def hold(w, vocabulary, code, table='observation'):
     from omop_core.models import PatientSourceCode
     PatientSourceCode.objects.create(
         person=w['person'], source_vocabulary_id=vocabulary, source_value=code, omop_table=table)
+
+
+def device_obs(w, concept, day, *, value, source):
+    """An importer's row, as a device sync writes it (the wearable type concept)."""
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    return observation(w, concept, day, value=value, source=source, type_id=WEARABLE_TYPE_CONCEPT_ID)
 
 
 def test_two_devices_at_one_concept_are_two_series_with_their_own_values(world):
@@ -291,8 +293,8 @@ def test_two_devices_at_one_concept_are_two_series_with_their_own_values(world):
     hold(w, 'Oura', 'oura_steps')
     for offset, (garmin, oura) in enumerate(((8000, 7000), (9000, 7600))):
         day = DAY - timedelta(days=offset)
-        observation(w, w['steps'].concept_id, day, value=garmin, source='steps')
-        observation(w, w['steps'].concept_id, day, value=oura, source='oura_steps')
+        device_obs(w, w['steps'].concept_id, day, value=garmin, source='steps')
+        device_obs(w, w['steps'].concept_id, day, value=oura, source='oura_steps')
     anchor(w)
     body = get(w, 'staff', 'median_daily_steps_30d').json()
 
@@ -310,7 +312,7 @@ def test_two_devices_at_one_concept_are_two_series_with_their_own_values(world):
 def test_one_device_is_not_a_set_of_sources(world):
     w = world
     hold(w, 'Garmin', 'steps')
-    observation(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
     anchor(w)
     assert get(w, 'staff', 'median_daily_steps_30d').json()['sources'] == []
 
@@ -318,7 +320,7 @@ def test_one_device_is_not_a_set_of_sources(world):
 def test_a_row_no_device_holds_is_another_source(world):
     w = world
     hold(w, 'Garmin', 'steps')
-    observation(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
     observation(w, w['steps'].concept_id, DAY, value=100, source='hospital-steps')
     anchor(w)
     listed = get(w, 'staff', 'median_daily_steps_30d').json()['sources']
@@ -326,25 +328,33 @@ def test_a_row_no_device_holds_is_another_source(world):
         ('Garmin', 'Garmin'), ('other', 'Other sources')]
 
 
-def test_the_sources_endpoint_lists_only_fields_two_devices_feed(world):
+def test_a_hospital_row_spelled_like_a_device_code_is_not_the_devices(world):
+    """Only an importer's row (the wearable type concept) can be a device's."""
+    w = world
+    hold(w, 'Garmin', 'steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    observation(w, w['steps'].concept_id, DAY, value=100, source='steps', type_id=HOSPITAL_TYPE_ID)
+    anchor(w)
+    by = {s['source']: s for s in get(w, 'staff', 'median_daily_steps_30d').json()['sources']}
+    assert by['Garmin']['days'][0]['value'] == 8000
+    assert by['other']['days'][0]['value'] == 100
+
+
+def test_the_query_count_does_not_grow_with_the_devices_rows(world):
     w = world
     hold(w, 'Garmin', 'steps')
     hold(w, 'Oura', 'oura_steps')
-    hold(w, 'Garmin', 'resting_hr', table='measurement')
-    observation(w, w['steps'].concept_id, DAY, value=8000, source='steps')
-    observation(w, w['steps'].concept_id, DAY, value=7000, source='oura_steps')
-    measurement(w, w['rest_hr'].concept_id, DAY, value=58, source='resting_hr')
-    anchor(w)
-    body = client_as(w['staff']).get(sources_url(w)).json()
-    # steps feed two fields; resting heart rate has one device and is absent
-    assert set(body['fields']) == {'median_daily_steps_30d', 'activity_trend_30d'}
-    assert body['fields']['median_daily_steps_30d'] == [
-        {'source': 'Garmin', 'label': 'Garmin', 'value': 8000},
-        {'source': 'Oura', 'label': 'Oura Ring', 'value': 7000}]
 
+    def count():
+        with CaptureQueriesContext(connection) as queries:
+            assert get(w, 'staff', 'median_daily_steps_30d').status_code == 200
+        return len(queries)
 
-def test_who_may_read_the_sources(world):
-    w = world
-    assert client_as(w['doctor']).get(sources_url(w)).status_code == 200
-    assert client_as(w['outsider']).get(sources_url(w)).status_code == 404
-    assert client_as(w['analyst']).get(sources_url(w)).status_code == 404
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=7000, source='oura_steps')
+    few = count()
+    for offset in range(1, 20):
+        day = DAY - timedelta(days=offset)
+        device_obs(w, w['steps'].concept_id, day, value=8000, source='steps')
+        device_obs(w, w['steps'].concept_id, day, value=7000, source='oura_steps')
+    assert count() == few

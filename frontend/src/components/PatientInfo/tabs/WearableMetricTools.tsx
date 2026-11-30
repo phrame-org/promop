@@ -3,7 +3,7 @@ import { ChartLine, Database, ListTree } from 'lucide-react';
 import {
   CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import api from '@/api/axios';
+import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import ClinicalField from '../ClinicalField';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import { MetricContext } from './wearableMetricContext';
@@ -74,7 +74,7 @@ function groupName(group: MetricGroup) {
     : (group.concept_name || `Concept ${group.concept_id}`);
 }
 
-function useMetricSeries(personId: number | undefined, field: string, enabled: boolean) {
+function useMetricSeries(personId: number | undefined, field: string, enabled: boolean, refreshKey?: string) {
   const [series, setSeries] = useState<MetricSeries | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
   useEffect(() => {
@@ -83,7 +83,7 @@ function useMetricSeries(personId: number | undefined, field: string, enabled: b
     (async () => {
       setState('loading');
       try {
-        const res = await api.get(`/v1/patient-records/${personId}/wearable-metric/`, { params: { field } });
+        const res = await clinicalClient().get(clinicalUrl(`/v1/patient-records/${personId}/wearable-metric/`), { params: { field } });
         if (!cancelled) {
           setSeries(res.data);
           setState('idle');
@@ -95,7 +95,7 @@ function useMetricSeries(personId: number | undefined, field: string, enabled: b
     return () => {
       cancelled = true;
     };
-  }, [enabled, personId, field]);
+  }, [enabled, personId, field, refreshKey]);
   return { series, state };
 }
 
@@ -332,10 +332,11 @@ function MultiChart({ series, sources, compact = false }: {
  * 30-day number sits over the top-left of the chart, and where two or more
  * devices feed it each device's own value sits under it, in its line's colour.
  */
-function InlineChart({ personId, field, label, value }: {
+function InlineChart({ personId, field, label, value, refreshKey }: {
   personId: number; field: string; label: string; value: ComponentProps<typeof ClinicalField>['value'];
+  refreshKey?: string;
 }) {
-  const { series } = useMetricSeries(personId, field, true);
+  const { series } = useMetricSeries(personId, field, true, refreshKey);
   if (!series?.days?.length) return null;
   const sources = series.sources && series.sources.length > 1 ? series.sources : null;
   return (
@@ -456,7 +457,7 @@ function MetricTools({ field, label, hasValue }: { field: string; label: string;
     setOpening(true);
     setFailed(false);
     try {
-      const res = await api.get(`/v1/patient-records/${personId}/wearable-metric/`, { params: { field } });
+      const res = await clinicalClient().get(clinicalUrl(`/v1/patient-records/${personId}/wearable-metric/`), { params: { field } });
       if (!mounted.current) return;
       const groups: MetricGroup[] = res.data?.groups ?? [];
       if (groups.length === 0) {
@@ -535,23 +536,13 @@ type ClinicalFieldProps = ComponentProps<typeof ClinicalField>;
 export function MetricField(props: ClinicalFieldProps) {
   const { value } = props;
   const hasValue = value !== undefined && value !== null && value !== '';
-  const { personId, sourceValues, inlineCharts } = useContext(MetricContext);
-  // Where two or more devices feed this value, each device's own is shown too.
-  const bySource = hasValue && !inlineCharts ? sourceValues?.[props.name] : undefined;
+  const { personId, inlineCharts, refreshKey } = useContext(MetricContext);
   return (
     <div className="flex items-start gap-1">
       <div className="min-w-0 flex-1">
         <ClinicalField {...props} />
         {inlineCharts && hasValue && personId != null && (
-          <InlineChart personId={personId} field={props.name} label={props.label} value={value} />
-        )}
-        {bySource && bySource.length > 1 && (
-          <ul aria-label={`${props.label} by device`}
-            className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
-            {bySource.map((s) => (
-              <li key={s.source}><span className="font-medium">{s.label}</span> {formatValue(s.value)}</li>
-            ))}
-          </ul>
+          <InlineChart personId={personId} field={props.name} label={props.label} value={value} refreshKey={refreshKey} />
         )}
       </div>
       <MetricTools field={props.name} label={props.label} hasValue={hasValue} />

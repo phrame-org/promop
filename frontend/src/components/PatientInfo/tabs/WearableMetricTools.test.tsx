@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MetricField } from './WearableMetricTools';
 import { WearableMetricProvider } from './wearableMetricContext';
+import { resetClinicalTransport, setClinicalTransport } from '@/api/clinicalTransport';
 
 const mockGet = vi.fn();
 vi.mock('@/api/axios', () => ({ default: { get: (...args: unknown[]) => mockGet(...args) } }));
@@ -204,9 +205,9 @@ const twoDevices = () => series({
   ],
 });
 
-function renderInline(sourceValues?: Record<string, unknown[]>) {
+function renderInline() {
   return render(
-    <WearableMetricProvider value={{ personId: 7, inlineCharts: true, sourceValues: sourceValues as never }}>
+    <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
       <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number" value={8000} onChange={() => {}} />
     </WearableMetricProvider>,
   );
@@ -250,21 +251,36 @@ describe('a chart for every metric, with the value over it', () => {
     expect(screen.queryByRole('group', { name: /over time/ })).toBeNull();
   });
 
-  it('lists each device\'s value under a field when charts are not drawn in place', () => {
-    render(
-      <WearableMetricProvider value={{
-        personId: 7,
-        sourceValues: { median_daily_steps_30d: [
-          { source: 'Garmin', label: 'Garmin', value: 8500 },
-          { source: 'Oura', label: 'Oura Ring', value: 7300 },
-        ] },
-      }}>
+  it('reads the chart again when the record\'s readings change', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    const { rerender } = render(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true, refreshKey: '2026-11-20T10:00:00Z' }}>
         <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number" value={8000} onChange={() => {}} />
       </WearableMetricProvider>,
     );
-    const list = screen.getByRole('list', { name: 'Median Daily Steps by device' });
-    expect(within(list).getByText('Garmin')).toBeInTheDocument();
-    expect(list).toHaveTextContent('Oura Ring 7,300');
+    await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(mockGet).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true, refreshKey: '2026-11-21T10:00:00Z' }}>
+        <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number" value={8100} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+  });
+
+  it('reads through the clinical transport, which a federation host replaces', async () => {
+    const hostGet = vi.fn().mockResolvedValue({ data: series() });
+    setClinicalTransport({ get: hostGet } as never, '/host/api');
+    try {
+      renderInline();
+      await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+      expect(hostGet).toHaveBeenCalledWith(
+        '/host/api/v1/patient-records/7/wearable-metric/', { params: { field: 'median_daily_steps_30d' } });
+      expect(mockGet).not.toHaveBeenCalled();
+    } finally {
+      resetClinicalTransport();
+    }
   });
 
   it('opens the chart dialog with one line per device and each device\'s value', async () => {

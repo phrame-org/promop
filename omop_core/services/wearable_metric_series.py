@@ -36,7 +36,7 @@ from omop_core.services import omop_row_pages
 from omop_core.models import PatientSourceCode
 from omop_core.services.source_vocabularies import WEARABLE_DEVICE_VOCABULARIES
 from omop_core.services.mappings import (
-    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS,
+    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS, WEARABLE_TYPE_CONCEPT_ID,
 )
 
 # The newest days returned. A wearable adds a row per metric per day, so a
@@ -111,29 +111,24 @@ def _rows(person, table: str, metric: str):
         value_as_number__isnull=False, value_as_number__gte=lo, value_as_number__lte=hi)
 
 
-def _daily(person, metric: str) -> dict:
-    """``{day: {'accepted': {...}, 'provisional': {...}}}`` over both tables.
+def _merge_days(by_source: dict) -> dict:
+    """``{day: {'accepted': {...}, 'provisional': {...}}}``: every device's days as one.
 
     Each side is ``{'total', 'n', 'low'}``; the two are kept apart because the
     stored aggregate is computed from the accepted rows alone.
     """
-    days: dict[date, dict] = {}
-    for table in _TABLES:
-        spec, qs = _rows(person, table, metric)
-        for kind, rows in (('accepted', qs.filter(confidence__isnull=True)),
-                           ('provisional', qs.filter(confidence__isnull=False))):
-            for row in (rows.values(spec.date)
-                        .annotate(total=Sum('value_as_number'), n=Count(spec.pk),
-                                  low=Min('value_as_number'))
-                        .order_by()):
-                day = days.setdefault(row[spec.date], {
-                    side: {'total': 0.0, 'n': 0, 'low': None} for side in ('accepted', 'provisional')})
-                side = day[kind]
-                side['total'] += float(row['total'])
-                side['n'] += row['n']
-                low = float(row['low'])
-                side['low'] = low if side['low'] is None else min(side['low'], low)
-    return days
+    merged: dict[date, dict] = {}
+    for daily in by_source.values():
+        for day, entry in daily.items():
+            into = merged.setdefault(day, {
+                side: {'total': 0.0, 'n': 0, 'low': None} for side in ('accepted', 'provisional')})
+            for side in ('accepted', 'provisional'):
+                part, add = into[side], entry[side]
+                part['total'] += add['total']
+                part['n'] += add['n']
+                if add['low'] is not None:
+                    part['low'] = add['low'] if part['low'] is None else min(part['low'], add['low'])
+    return merged
 
 
 # What the tab calls each device a reading can come from.
@@ -165,9 +160,10 @@ def _daily_by_source(person, metric: str) -> dict:
     split by the device whose code each is filed under.
 
     A row belongs to the device that holds its source value in the patient's
-    inventory, so two devices' rows at one concept are two series. A row no
-    device claims (a hospital's, or an importer's with no inventory) is
-    ``other``.
+    inventory, so two devices' rows at one concept are two series, and only an
+    importer's row (wearable type concept) can be a device's: a hospital row
+    that spells a code like a device's (``spo2``) is not. A row no device
+    claims is ``other``.
     """
     owner = _source_of(person)
     by_source: dict[str, dict] = {}
@@ -175,11 +171,12 @@ def _daily_by_source(person, metric: str) -> dict:
         spec, qs = _rows(person, table, metric)
         for kind, rows in (('accepted', qs.filter(confidence__isnull=True)),
                            ('provisional', qs.filter(confidence__isnull=False))):
-            for row in (rows.values(spec.date, spec.source)
+            for row in (rows.values(spec.date, spec.source, spec.type)
                         .annotate(total=Sum('value_as_number'), n=Count(spec.pk),
                                   low=Min('value_as_number'))
                         .order_by()):
-                device = owner.get((table, row[spec.source] or ''), OTHER_SOURCE)
+                device = (owner.get((table, row[spec.source] or ''), OTHER_SOURCE)
+                          if row[spec.type] == WEARABLE_TYPE_CONCEPT_ID else OTHER_SOURCE)
                 days = by_source.setdefault(device, {})
                 day = days.setdefault(row[spec.date], {
                     side: {'total': 0.0, 'n': 0, 'low': None} for side in ('accepted', 'provisional')})
@@ -267,24 +264,6 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[
     return result
 
 
-def source_values(person, anchor) -> dict:
-    """``{field: [{source, label, value}]}`` for each 30-day field two or more devices feed.
-
-    One read per metric, however many fields it has.
-    """
-    cutoff = _recency_cutoff(person)
-    out: dict = {}
-    cache: dict = {}
-    for field, (metric, _label) in FIELD_METRICS.items():
-        if metric not in cache:
-            cache[metric] = _daily_by_source(person, metric)
-        listed = sources(person, field, anchor, by_source=cache[metric], cutoff=cutoff)
-        if listed:
-            out[field] = [{'source': s['source'], 'label': s['label'], 'value': s['value']}
-                          for s in listed]
-    return out
-
-
 def _groups(person, metric: str) -> list[dict]:
     """The concept groups holding the metric's rows, the largest first.
 
@@ -353,7 +332,8 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     """
     metric, label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
-    daily = _daily(person, metric)
+    by_source = _daily_by_source(person, metric)
+    daily = _merge_days(by_source)
     ordered = sorted(day for day, entry in daily.items()
                      if entry['accepted']['n'] or entry['provisional']['n'])
     truncated = len(ordered) > MAX_DAYS
@@ -375,7 +355,7 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'window': {'start': start.isoformat(), 'end': end.isoformat()} if end else None,
         'days': days,
         # One series per device when two or more feed this metric, else empty.
-        'sources': sources(person, field, anchor, cutoff=cutoff),
+        'sources': sources(person, field, anchor, by_source=by_source, cutoff=cutoff),
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
         'groups': _groups(person, metric) if include_groups else None,

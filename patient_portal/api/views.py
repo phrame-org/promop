@@ -7067,30 +7067,6 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         response['Cache-Control'] = 'no-store'
         return response
 
-    @action(detail=True, methods=['get'], url_path='wearable-sources',
-            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
-    def wearable_sources(self, request: Request, pk: str | None = None) -> Response:
-        """GET .../wearable-sources/
-
-        Each 30-day wearable field that two or more devices feed (Garmin and
-        Oura both reporting steps, say), with each device's own value:
-        ``{"fields": {field: [{"source", "label", "value"}]}}``. A field fed by
-        one device is absent. Whoever may read the record may read it; it holds
-        values and device names, no row ids.
-        """
-        from omop_core.services import wearable_metric_series as metric_series
-        from omop_core.services.provisional_record import overlay
-
-        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
-        if err:
-            return err
-        shown = overlay(patient_info, lists=False, custom=False)[0]
-        synced = getattr(shown, 'wearable_last_sync_at', None)
-        anchor = timezone.localtime(synced).date() if synced else None
-        response = Response({'fields': metric_series.source_values(person, anchor)})
-        response['Cache-Control'] = 'no-store'
-        return response
-
     def _patch_source_code(self, request: Request, person: Person) -> Response:
         """Correct displayed source context without rewriting ETL evidence."""
         from omop_core.models import PatientSourceCode
