@@ -420,6 +420,9 @@ export default function PatientDetail({
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveSeqRef = useRef(0);
+  // The "saved" badge fades after a moment; the timer must not outlive the page.
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(savedTimerRef.current), []);
   const saveRevisionRef = useRef(0);
   const dirtyFieldsRef = useRef(new Set<string>());
   // The added fields edited and not yet saved. custom_fields is one object,
@@ -656,7 +659,8 @@ export default function PatientDetail({
         // only shows up after a refetch.
         if (renamed) setPatientName(data.name);
         setSaveStatus("saved");
-        setTimeout(() => setSaveStatus((s) => (s === "saved" ? "idle" : s)), 1200);
+        clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = setTimeout(() => setSaveStatus((s) => (s === "saved" ? "idle" : s)), 1200);
       }
       return true;
     } catch (err) {
