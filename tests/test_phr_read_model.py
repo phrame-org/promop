@@ -896,6 +896,44 @@ def test_therapy_draws_each_line_with_its_medicines_procedures_and_outcome():
     assert second['outcome']['label'] == 'Partial response'
 
 
+def test_a_line_lists_no_pathology_exam_whatever_its_name_says():
+    """#2947: a CPT pathology code names the surgery its specimen came from; it is a test, not a treatment."""
+    from omop_core.models import PatientSourceCode, SourceCodeConceptMapping
+
+    record = PatientRecordFactory(
+        disease='Multiple myeloma', disease_slug='myeloma', first_line_therapy='VRd',
+        first_line_start_date='2024-03-12', first_line_end_date='2024-10-14',
+    )
+    therapy_line(record, 1, '2024-03-12', '2024-10-14', [('Bortezomib', '2024-03-12', '2024-08-26')])
+    cpt, epic = 'urn:oid:2.16.840.1.113883.6.12', 'urn:oid:1.2.840.114350.1.13.90.2.7.2.696580'
+    kind = ConceptFactory(concept_name='Procedure type', concept_code='TYPE-PROC')
+    unmapped = ConceptFactory(concept_id=0, concept_code='No matching concept', concept_name='No matching concept')
+    mastectomy_exam = ConceptFactory(concept_name='Surgical pathology, mastectomy specimen', concept_code='88307',
+                                     vocabulary=VocabularyFactory(vocabulary_id='CPT4', vocabulary_name='CPT4'))
+    rows = (
+        (1, '88305', cpt, 'Surgical pathology, colon resection specimen', None),
+        (2, '38241', cpt, 'Autologous stem cell transplant', None),
+        (3, '88123', epic, 'Tumor resection', None),  # a hospital's own id, not CPT
+        (4, '88307', None, None, mastectomy_exam),
+    )
+    with suppress_patient_record_refresh():
+        for pk, code, system, name, concept in rows:
+            if system:
+                PatientSourceCode.objects.create(person=record.person, source_value=code, source_vocabulary_id=system,
+                                                 omop_table='procedure_occurrence')
+                SourceCodeConceptMapping.objects.create(source_vocabulary_id=system, source_code=code,
+                                                        omop_table='procedure', source_code_description=name)
+            ProcedureOccurrence.objects.create(
+                procedure_occurrence_id=pk, person=record.person, procedure_date=f'2024-05-0{pk}',
+                procedure_concept=concept or unmapped,
+                procedure_source_value=code, procedure_type_concept=kind,
+            )
+
+    line = signed_in(record).get('/api/v1/phr/therapy/').data['tracks'][0]['lines'][0]
+
+    assert [p['name'] for p in line['procedures']] == ['Autologous stem cell transplant', 'Tumor resection']
+
+
 def test_therapy_is_empty_without_lines():
     record = PatientRecordFactory(disease='Multiple myeloma')
     assert signed_in(record).get('/api/v1/phr/therapy/').data == {'tracks': []}

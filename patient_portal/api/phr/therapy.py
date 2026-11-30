@@ -22,7 +22,7 @@ from omop_core.services.medication_context import drug_event_concepts, phr_medic
 from omop_core.services.provisional import real_or_provisional
 from omop_oncology.models import Episode, EpisodeEvent
 
-from .names import drug_name, procedure_name
+from .names import drug_name, procedure_codes, procedure_name
 from .sources import PATIENT, PATIENT_SELF_REPORT_TYPE_CONCEPT_ID, row_sources, source
 
 # Response categories, explained without disease-specific thresholds: the
@@ -48,6 +48,20 @@ _TREATMENT_PROCEDURE = re.compile(
     r'transplant|car[ -]?t\b|cell therapy|infusion|radiation|radiotherapy|ectomy|resection|surgery|ablation',
     re.IGNORECASE,
 )
+
+
+def _treatment_procedure(row, name: str) -> bool:
+    """A procedure the line lists: its name says treatment and its code is not a test.
+
+    CPT's Pathology and Laboratory section (80047-89398) examines a specimen;
+    its descriptors name the surgery the specimen came from (88305 lists
+    "resection" and "myomectomy"), which is not a treatment the patient had
+    in this line (#2947).
+    """
+    if not _TREATMENT_PROCEDURE.search(name):
+        return False
+    return not any(vocabulary_id == 'CPT4' and code.isdigit() and len(code) == 5 and code.startswith('8')
+                   for vocabulary_id, code in procedure_codes(row))
 
 
 def _d(value) -> date | None:
@@ -187,7 +201,7 @@ def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
     procs = []
     for row in ctx.procedures:
         name = procedure_name(row)
-        if start <= row.procedure_date <= window_end and _TREATMENT_PROCEDURE.search(name):
+        if start <= row.procedure_date <= window_end and _treatment_procedure(row, name):
             procs.append({'name': name.strip(), 'date': row.procedure_date.isoformat(),
                           'source': ctx.proc_sources[row.pk]})
     reason = (entry.get('discontinuation_reason') or '').strip()
