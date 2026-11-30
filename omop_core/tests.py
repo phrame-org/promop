@@ -8322,18 +8322,21 @@ class SeedHl7PhrSourceCodesTest(TestCase):
             OPENWEARABLES_METRIC_KEYS,
         )
         from omop_core.management.commands.seed_wearable_device_mappings import (
-            APPLE_METRIC_KEYS, GARMIN_METRIC_KEYS,
+            APPLE_METRIC_KEYS, APPLE_PHONE_METRIC_KEYS, GARMIN_METRIC_KEYS,
         )
         call_command('seed_openwearables_mappings', verbosity=0)
         call_command('seed_wearable_device_mappings', verbosity=0)
         call_command('seed_hl7_phr_mappings', verbosity=0)
+        # The phone sync's Apple codes (#2963) the HL7 table does not also list.
+        phone_only = (set(APPLE_PHONE_METRIC_KEYS) - set(APPLE_METRIC_KEYS)
+                      - {row[7] for row in PHR_SOURCE_METRICS})
         wearable = SourceCodeConceptMapping.objects.filter(source_vocabulary_id__in=(
             'OpenWearables', 'Apple', 'Garmin', 'HL7-PHR', 'HealthConnect'))
         stored = {(row.source_vocabulary_id, row.source_code): row for row in wearable}
         self.assertEqual(
             len(stored),
             len(OPENWEARABLES_METRIC_KEYS) + len(APPLE_METRIC_KEYS) + len(GARMIN_METRIC_KEYS)
-            + 217)
+            + 217 + len(phone_only))
 
         # Every code the proposal lists for a metric is a row with that key.
         self.assertEqual(len({row[0] for row in PHR_SOURCE_METRICS}), len(PHR_SOURCE_METRICS))
