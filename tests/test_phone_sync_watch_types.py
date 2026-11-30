@@ -211,7 +211,7 @@ def test_the_seed_proposes_every_watch_metric_with_its_category_class_and_key():
     for key, row in WEARABLE_PHONE_METRICS.items():
         sccm = SourceCodeConceptMapping.objects.get(
             source_vocabulary_id='Apple', source_code=codes[key], organization__isnull=True)
-        assert sccm.status == 'proposed', key
+        assert sccm.status == ('approved' if row.get('approved') else 'proposed'), key
         assert sccm.target_concept_id == concepts[key].pk, key
         assert (sccm.metric_key, sccm.category, sccm.measure_class) == (
             key, row['category'], row['measure_class']), key
