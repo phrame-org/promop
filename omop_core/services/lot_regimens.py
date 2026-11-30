@@ -212,7 +212,7 @@ MYELOMA_REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     frozenset({'carfilzomib', 'pomalidomide', 'dexamethasone'}):                 35806324,   # KPd
     frozenset({'daratumumab', 'carfilzomib', 'dexamethasone'}):                  None,       # Dara-Kd — not in HemOnc
     # ── Pomalidomide ─────────────────────────────────────────────────────
-    frozenset({'pomalidomide', 'dexamethasone'}):                                35806066,   # Pd
+    frozenset({'pomalidomide', 'dexamethasone'}):                                42542407,   # Pd (35806066 is retired; #2764)
     frozenset({'elotuzumab', 'pomalidomide', 'dexamethasone'}):                  35806313,   # Elo-Pd
     frozenset({'isatuximab', 'pomalidomide', 'dexamethasone'}):                  911941,     # Isa-Pd (verified in staging DB)
     frozenset({'daratumumab', 'pomalidomide', 'dexamethasone'}):                 35806326,   # Dara-Pd (verified in staging DB)
@@ -329,7 +329,7 @@ REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     # CLL
     frozenset({'fludarabine', 'cyclophosphamide', 'rituximab'}): 35803441,
     # Breast Cancer
-    frozenset({'doxorubicin', 'cyclophosphamide'}): 35101486,
+    frozenset({'doxorubicin', 'cyclophosphamide'}): 35804199,  # AC (35101486 is the brand 'Biomox'; #2764)
     frozenset({'paclitaxel', 'doxorubicin', 'cyclophosphamide'}): 35101507,
     frozenset({'docetaxel', 'cyclophosphamide'}): 35804232,
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}): 1525210,
@@ -459,7 +459,7 @@ _GENERATOR_ALIASES: dict[str, int] = {
     'isapd':  911941,    # Isatuximab + Pd    (canonical: 'IsaPd')
     'isavrd': 37557069,  # Isatuximab + VRd   (canonical: 'Isa-VRD')
     'vcd':    35806061,  # Bortezomib + Cy + D (canonical: 'VCD')
-    'pd':     35806066,  # Pomalidomide + D   (canonical: 'PomDex')
+    'pd':     42542407,  # Pomalidomide + D   (canonical: 'PomDex')
     'ixard':  35806283,  # Ixazomib + Rd      (canonical: 'IRD')
     'td':     35806268,  # Thalidomide + D    (canonical: 'ThalDex')
 }
