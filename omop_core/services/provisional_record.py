@@ -107,6 +107,7 @@ def _view(snapshot, measurements, observations, lab_routing_cache=None):
         # shared by the re-reads below, which only ever drop rows from it.
         lab_routing_cache={} if lab_routing_cache is None else lab_routing_cache,
         genomics_cache={},
+        slim_components_cache={},
     )
 
 

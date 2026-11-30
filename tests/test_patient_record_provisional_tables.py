@@ -101,3 +101,21 @@ def test_a_row_round_trips_and_follows_its_person():
     record.person.delete()
     assert not PatientRecordProvisional.objects.exists()
     assert not PatientRecordConfidence.objects.exists()
+
+
+def test_a_provisional_view_shares_no_per_refresh_memo_with_the_real_snapshot():
+    """Memos on OmopSnapshot describe the real rows; the provisional view is
+    another set. ``dataclasses.replace`` would carry the same dict across, so
+    ``_view`` must give each memo a fresh one. The lab routing is the one it may
+    share on purpose, and only when the caller passes it."""
+    import dataclasses
+
+    from omop_core.services.patient_record_service import _build_snapshot
+    from omop_core.services.provisional_record import _view
+
+    snapshot = _build_snapshot(PatientRecordFactory().person)
+    view = _view(snapshot, [], [])
+    memos = [f.name for f in dataclasses.fields(snapshot) if f.name.endswith('_cache')]
+    assert 'slim_components_cache' in memos
+    for name in memos:
+        assert getattr(view, name) is not getattr(snapshot, name), name
