@@ -5078,9 +5078,10 @@ class RefreshQueryCountTest(TestCase):
     """
 
     #: 21 for the derivation itself plus the #1924 therapy-history
-    #: attestation existence check and the #5666 explicit-negative
-    #: attestation existence check (cached for the refresh).
-    QUERY_BUDGET = 23
+    #: attestation existence check, the #5666 explicit-negative
+    #: attestation existence check (cached for the refresh), and the #2885
+    #: SLiM-mapping lookup when no routed marrow or chain value answers.
+    QUERY_BUDGET = 24
 
     @classmethod
     def setUpTestData(cls):

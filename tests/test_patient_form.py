@@ -54,14 +54,10 @@ def test_crab_navigation_uses_readable_canonical_clearance_without_lifting_gate(
     assert 'clinical review' in crab['compatibility_reason']
 
 
-def test_adequacy_subforms_are_navigable_but_results_are_gated():
+def test_renal_adequacy_is_navigable_but_its_result_is_gated():
     inputs = {
         'renal_adequacy_status': {'date_of_birth', 'gender', 'serum_creatinine_mg_dl',
                                   'creatinine_clearance_ml_min'},
-        'hepatic_adequacy_status': {'ast_u_l', 'alt_u_l', 'bilirubin_total_mg_dl',
-                                    'ethnicity', 'gender'},
-        'haematological_adequacy_status': {'anc_thousand_per_ul',
-                                           'platelet_count_thousand_per_ul', 'hemoglobin_g_dl'},
     }
     source = {name for names in inputs.values() for name in names}
     descriptors = patient_form_descriptors({
@@ -75,6 +71,25 @@ def test_adequacy_subforms_are_navigable_but_results_are_gated():
         assert entry['writable'] is False
         assert entry['compatibility_scope'] == 'result'
         assert all(name in descriptors for name in entry['inputs'])
+
+
+def test_hepatic_and_haematological_adequacy_are_patient_answers():
+    """#5986: these are answers now, not a lab-derived result."""
+    fields = {'hepatic_adequacy_status', 'haematological_adequacy_status'}
+    descriptors = patient_form_descriptors({
+        name: {
+            'kind': 'direct', 'writable': True, 'target': 'patient_record',
+            'value_kind': 'boolean', 'tri_state': True,
+        }
+        for name in fields
+    }, readable_fields=fields)
+    for name in fields:
+        entry = descriptors[name]
+        assert entry['kind'] == 'direct'
+        assert entry['writable'] is True
+        assert entry['tri_state'] is True
+        assert 'inputs' not in entry
+        assert 'compatibility_scope' not in entry
 
 
 def test_mcl_navigation_names_the_source_facts_that_exist():
@@ -180,10 +195,14 @@ def test_slim_verdict_keeps_the_involved_chain_burden_guard():
     assert derive_meets_slim(record) is None
 
 
-def test_slim_merge_keeps_the_records_marrow_when_the_scan_read_no_row():
-    """The light criterion never falls back to the record (two chains may come
-    from different draws), but Sixty does: a marrow percentage is a single
-    measurement, and an approved mapping can carry it as text (#2876)."""
+def test_slim_merge_does_not_fall_back_to_a_record_marrow_the_scan_could_not_read():
+    """The scan is the authority for an untouched criterion (#2885).
+
+    It reads Measurement rows and, when none carries the marrow, the same live
+    approved mapping the refresh fills the record from. A record column with no
+    live backing is not a fallback -- it may be a value whose row was deleted.
+    A pending marrow is an override, and then the record answers its own
+    criterion."""
     from omop_core.models import PatientRecord
     from omop_core.services.patient_record_service import derive_meets_slim
 
@@ -191,6 +210,10 @@ def test_slim_merge_keeps_the_records_marrow_when_the_scan_read_no_row():
     assert derive_meets_slim(
         record, scan_components={'sixty': None, 'light': None},
         changed_fields={'kappa_flc'},
+    ) is None
+    assert derive_meets_slim(
+        record, scan_components={'sixty': None, 'light': None},
+        changed_fields={'clonal_plasma_cells'},
     ) is True
 
 

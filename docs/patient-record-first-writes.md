@@ -312,6 +312,16 @@ LOINC/SNOMED recipes and approved curated mappings, to call
   OMOP history, even when projection creates or updates a fact. PatientRecord
   already contains the entered value. Aliases, BMI, receptor calculations, and
   approved formulas are recomputed from its current fields instead.
+  **Named exception: a computed verdict may read the facts that own it.** A save
+  that names a SLiM input (`clonal_plasma_cells`, `kappa_flc`, `lambda_flc`,
+  `kappa_lambda_ratio`) also reads the patient's SLiM evidence once, after
+  projection and under the record lock, through the refresh's own snapshot and
+  scan (`slim_components_for_edit`). Without it the save would state a
+  `meets_slim` the next refresh immediately corrects: the record selects the two
+  chains independently, and it holds only the newest marrow result, so it cannot
+  reconstruct the scan's same-event pair or an older qualifying marrow (#2885).
+  Every other direct save takes no OMOP read, and the verdict is still not
+  re-derived from OMOP into the record's other fields.
 - Successful scalar Measurement/Observation projections remove the field's pending
   edit marker, including when today's fact already has the same value. Failed,
   unmapped, structured, and occurrence-only writes retain their pending protection.

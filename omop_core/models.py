@@ -3962,6 +3962,18 @@ class PatientRecord(models.Model):
     preexisting_conditions = models.JSONField(blank=True, null=True, default=list, help_text="List of pre-existing condition categories from PreExistingConditionCategory vocabulary")
     peripheral_neuropathy_grade = models.IntegerField(blank=True, null=True)
 
+    # Organ-function adequacy: the patient's own qualitative answers, not a
+    # lab-derived verdict (#5986). NULL means Unknown; False is a real answer
+    # that leaves a trial requiring adequacy at POTENTIAL.
+    hepatic_adequacy_status = models.BooleanField(
+        blank=True, null=True, default=None,
+        help_text="Patient answer: is your liver function adequate for cancer treatment?",
+    )
+    haematological_adequacy_status = models.BooleanField(
+        blank=True, null=True, default=None,
+        help_text="Patient answer: are your blood counts adequate for cancer treatment?",
+    )
+
     # Cancer-specific fields
     cytogenetic_markers = models.TextField(blank=True, null=True)
     molecular_markers = models.TextField(blank=True, null=True)

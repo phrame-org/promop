@@ -69,6 +69,9 @@ export interface PatientInfo {
   care_setting?: string | null;
   no_other_active_malignancies?: boolean;
   no_active_infection_status?: boolean;
+  // #5986 qualitative organ-function answers; null = Unknown.
+  hepatic_adequacy_status?: boolean | null;
+  haematological_adequacy_status?: boolean | null;
   preexisting_conditions?: string[];
   peripheral_neuropathy_grade?: number;
   

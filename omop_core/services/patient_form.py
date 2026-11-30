@@ -14,8 +14,10 @@ from decimal import Decimal, InvalidOperation
 from omop_core.models import PatientRecord
 from omop_core.services.field_write_service import apply_field_writes, FieldWriteResult
 from omop_core.services.patient_record_service import (
+    MEETS_SLIM_INPUT_FIELDS,
     refresh_patient_record,
     recompute_patient_record_fields,
+    slim_components_for_edit,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from omop_core.services.write_refusal import WriteRefused
@@ -253,16 +255,11 @@ FORM_INPUTS = {
     'mipi_risk': ['date_of_birth', 'ecog_performance_status', 'ldh_u_l', 'ldh_upper_limit_normal', 'wbc_count_thousand_per_ul'],
     'mipi_c_risk': ['date_of_birth', 'ecog_performance_status', 'ldh_u_l', 'ldh_upper_limit_normal',
                     'wbc_count_thousand_per_ul', 'ki67_proliferation_index'],
-    # CB's subform metadata names these source facts. PROMOP has no native
-    # hepatic/haematological result column, so the nodes are navigation with a
-    # result gate; the renal verdict exists but uses PROMOP's own eGFR/creatinine
-    # rule. Editing an input never writes the verdict.
+    # The renal verdict uses PROMOP's own eGFR/creatinine rule; editing an input
+    # never writes the verdict. Hepatic and haematological adequacy are patient
+    # answers since #5986, not derivations, so they are not computed nodes.
     'renal_adequacy_status': ['date_of_birth', 'gender', 'serum_creatinine_mg_dl',
                               'creatinine_clearance_ml_min'],
-    'hepatic_adequacy_status': ['ast_u_l', 'alt_u_l', 'bilirubin_total_mg_dl',
-                                'ethnicity', 'gender'],
-    'haematological_adequacy_status': ['anc_thousand_per_ul',
-                                       'platelet_count_thousand_per_ul', 'hemoglobin_g_dl'],
     'high_risk_mcl_criteria': ['mipi_risk', 'mipi_c_risk', 'ki67_proliferation_index',
                                'cytogenetic_markers', 'largest_lymph_node_size',
                                'spleen_size', 'alc_thousand_per_ul'],
@@ -290,12 +287,6 @@ COMPATIBILITY_GATES = {
     'renal_adequacy_status': 'PROMOP derives its own renal verdict from eGFR and creatinine; Trial Details '
                              'uses CB\'s clearance/eGFR rule. The result is not authored here, while the '
                              'source facts remain editable.',
-    'hepatic_adequacy_status': 'PROMOP has no native hepatic-adequacy result; Trial Details derives it '
-                               'from these facts in CB. The result is not authored here, while the source '
-                               'facts remain editable.',
-    'haematological_adequacy_status': 'PROMOP has no native haematological-adequacy result; Trial Details '
-                                      'derives it from these facts in CB. The result is not authored here, '
-                                      'while the source facts remain editable.',
     'high_risk_mcl_criteria': 'The complete MCL result and source-field bindings require review. '
                               'Its navigable inputs remain editable; the result is not.',
 }
@@ -305,6 +296,10 @@ COMPATIBILITY_GATES = {
 # these; the shared form must agree with them, including inside computed
 # subforms (MIPI, #4559).
 FORM_LABELS = {
+    # #5986 qualitative organ-function answers.
+    'hepatic_adequacy_status': ('Hepatic adequacy', None),
+    'haematological_adequacy_status': ('Haematological adequacy', None),
+
     # Labs: the label carries the acronym, the second element the reviewed unit
     # in its storage code (the client maps UCUM to display wording, #2610).
     'ldh_u_l': ('LDH', 'U/L'),
@@ -759,6 +754,10 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     facts, direct, person_changes, profile_applied = {}, {}, set(), set()
     line_changes = {}
     profile_changes = {}
+    # The fields this save actually changed, as the native PATCH computes them.
+    # A full-form autosave echoes every value; an echo is written but is not an
+    # edit, and must not acquire a history read or re-open a settled verdict.
+    recompute_fields = set()
     therapy_overrides_applied = set()
     previous_override_values = {}
     override_values = {}
@@ -1628,6 +1627,14 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 profile_changes.setdefault('longitude', None)
     if direct:
         previous_direct = {name: getattr(record, name, None) for name in direct}
+        # A submitted SLiM value equal to the stored one is an autosave echo,
+        # not a reader edit. It must not become a pending pair or project a new
+        # same-day fact; the next refresh would then remove the marker and
+        # answer differently (#2885).
+        slim_echoes = {
+            name for name in MEETS_SLIM_INPUT_FIELDS
+            if name in direct and direct[name] == previous_direct.get(name)
+        }
         # Before the write: an unchanged pair is only an echo, and comparing
         # after `setattr` would make every write look like one (#2426).
         pair_date_values, echo_pairs = _pair_write_plan(
@@ -1641,8 +1648,16 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             canonical = SOURCE_PAIR_CANONICALS[source]
             echo_fields.add(canonical)
             side_effect_projections.pop(canonical, None)
+        for name in slim_echoes:
+            # An unchanged SLiM echo is not a fact anyone authored now.
+            side_effect_projections.pop(name, None)
         for name, value in direct.items():
             setattr(record, name, value)
+        recompute_fields = {
+            name for name in direct
+            if direct[name] != previous_direct.get(name)
+            or name in fact_dates
+        }
         unit_fields = set()
         for field, unit in (('height', 'cm'), ('weight', 'kg')):
             if field in direct:
@@ -1651,7 +1666,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 setattr(record, f'{field}_units', unit)
                 unit_fields.add(f'{field}_units')
         # An echo is written but not protected: it is not the reader's edit.
-        clinical_direct = set(direct) - set(profile_changes) - echo_fields
+        clinical_direct = (
+            set(direct) - set(profile_changes) - echo_fields - slim_echoes
+        )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
         # derived read-model, never a second pending edit: protecting it would
@@ -1668,7 +1685,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         write_record_revisions(record, previous_direct, changed_by=changed_by)
         # An echo was written (it just matched what was there); report it as
         # applied without making it pending, so a pure echo save is not a 400.
-        result.applied.extend(clinical_direct | (echo_fields & set(direct)))
+        result.applied.extend(
+            clinical_direct | (echo_fields & set(direct)) | slim_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))
@@ -1754,10 +1772,22 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # effect against the record's own history. Recompute the dependent
         # defining events from the record's own canonical inputs instead, so
         # the saved verdict is the one the form will read back.
+        trigger_fields = (
+            recompute_fields | profile_applied | therapy_overrides_applied
+        )
+        # A save that names a changed SLiM input reads the scan narrowly, under
+        # the lock taken above and after projection. The trigger is what was
+        # written and changed; the recompute overlays only what is still
+        # pending (#2885).
+        slim_components = slim_components_for_edit(
+            person, trigger_fields=trigger_fields)
         record = recompute_patient_record_fields(
             PatientRecord.objects.select_for_update().get(pk=record.pk),
-            changed_fields=set(direct) | profile_applied | therapy_overrides_applied,
+            changed_fields=(
+                set(direct) | profile_applied | therapy_overrides_applied),
             pair_derived=pair_derived,
+            slim_components=slim_components,
+            slim_trigger_fields=recompute_fields,
         )
         if therapy_overrides_applied:
             # Active formulas run after the save; reapply the explicit answers

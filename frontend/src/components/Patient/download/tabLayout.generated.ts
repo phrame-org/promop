@@ -116,6 +116,20 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
+      "title": "Organ Function",
+      "component": "GeneralTab",
+      "fields": [
+        [
+          "Hepatic adequacy",
+          "hepatic_adequacy_status"
+        ],
+        [
+          "Haematological adequacy",
+          "haematological_adequacy_status"
+        ]
+      ]
+    },
+    {
       "title": "Medical History",
       "component": "GeneralTab",
       "fields": [

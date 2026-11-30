@@ -22,6 +22,9 @@ FIELDS = (
     'bone_imaging_result',
     'pregnancy_test_result',
     'no_concomitant_medication_status',
+    # #5986 qualitative organ-function answers.
+    'hepatic_adequacy_status',
+    'haematological_adequacy_status',
 )
 
 
