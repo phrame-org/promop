@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { VocabSource } from '@/hooks/useVocabulary';
 import { VocabularyTooltip } from '../UI/VocabularyTooltip';
 import FieldMappingLink from './FieldMappingLink';
+import ProvisionalBadge, { AcceptedBadge } from './ProvisionalBadge';
 import SelectControl from './controls/SelectControl';
 import BooleanControl from './controls/BooleanControl';
 import MultiSelectControl from './controls/MultiSelectControl';
@@ -27,6 +28,17 @@ interface FieldProps {
   /** Accessible name for the control when the visible label is suppressed
    *  (compact Trial Details mounts) or not programmatically associated. */
   ariaLabel?: string;
+  /** Say "Accepted" beside the label when the field holds a value that is not a
+   *  proposal. Opt-in: the Wearables tab, where every value is one or the other. */
+  showAccepted?: boolean;
+  /** The name the field's proposal mark has in `provisional_fields`, when it is not `name`:
+   *  a created field's is `custom_fields.<name>` (#2857). */
+  markName?: string;
+}
+
+/** 0 and false are values; null, undefined, '' and an empty list are none. */
+function hasValue(value: unknown): boolean {
+  return value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0);
 }
 
 export default function Field({
@@ -43,6 +55,8 @@ export default function Field({
   vocabSource,
   precision,
   ariaLabel,
+  showAccepted,
+  markName,
 }: FieldProps) {
   // An empty string is not a name: fall through and emit no attribute rather
   // than aria-label="" which some readers announce as a nameless control.
@@ -162,6 +176,8 @@ export default function Field({
           {label}
           {readOnly && <span className="ml-1 text-xs font-normal text-portal-text-secondary">(computed)</span>}
         </label>
+        <ProvisionalBadge name={markName ?? name} fromDevice={showAccepted} label={label} />
+        {showAccepted && hasValue(value) && <AcceptedBadge name={markName ?? name} />}
         <FieldMappingLink name={name} label={label} />
         {vocabSource && <VocabularyTooltip name={vocabSource.name} url={vocabSource.url} />}
       </div>

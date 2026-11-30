@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Pencil } from 'lucide-react';
 import Field from '@/components/PatientInfo/Field';
+import type { OptionInput } from '@/components/PatientInfo/utils';
 import { PatientFormRenewContext, usePatientFormSnapshot } from './PatientFormContext';
 import ExplicitAnswerActions from '@/components/PatientInfo/ExplicitAnswerActions';
 import type { FormFieldDescriptor, PatientFormStore } from './patientFormStore';
@@ -22,8 +23,9 @@ interface Props {
   labelIncludesUnit?: boolean;
   /** The tab's own choices for a select. They apply only when the descriptor
    * carries no options of its own; curated descriptor options always win, and
-   * a date or boolean is never turned into a list of strings. */
-  options?: string[];
+   * a date or boolean is never turned into a list of strings. A tab choice may
+   * carry a label apart from its stored value (#1225). */
+  options?: OptionInput[];
   /** The control the caller's tab declared for this field (ClinicalField's
    * `type`). A tab that names `select` alongside its own choices is describing
    * a closed answer set — ECOG 0-5, Karnofsky 0-100 — and the model-derived

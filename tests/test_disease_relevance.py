@@ -7,13 +7,14 @@ from django.test import override_settings
 from rest_framework.test import APIClient
 
 from omop_core.models import FieldConceptMapping, GroupAccess, RelevanceSignal
-from omop_core.services import disease_relevance
+from omop_core.services import disease_profiles, disease_relevance
 from omop_core.services.genomics_catalog import markers
 from tests.factories import (
     ConceptFactory, ConditionOccurrenceFactory, OrganizationFactory, PatientRecordFactory,
 )
 
-pytestmark = pytest.mark.django_db
+# Relevance reads each disease's fields from the membership rows (#2331).
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('disease_extensions')]
 
 URL = '/api/v1/relevance/'
 SIGNALS = '/api/v1/relevance/signals/'
@@ -41,11 +42,18 @@ def test_disease_fields_match_what_the_disease_tab_renders():
               'frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx').read_text()
     sections = dict(zip(*[iter(re.split(r'\nfunction (\w+)\(', source)[1:])] * 2))
 
-    def fields(*names):
-        return {a or b or c for name in names for a, b, c in re.findall(
-            r'\bname="(\w+)"|data-patient-field="(\w+)"|field\(\'[^\']+\', \'(\w+)\'', sections[name])}
+    scopable = disease_profiles.field_names()
 
-    assert disease_relevance.DISEASE_FIELDS == {
+    def fields(*names):
+        # A MarkedControl names a base-record field the section happens to show (GELF,
+        # FLIPI); it is not part of the disease's own set, which is what is compared.
+        # A computed result the form shows but no column holds (cb-v2's MIPI and
+        # MIPI-c) has no scope to seed, so only scopable fields are compared.
+        return {a or b or c for name in names for a, b, c in re.findall(
+            r'(?<!MarkedControl )\bname="(\w+)"|data-patient-field="(\w+)"|field\(\'[^\']+\', \'(\w+)\'', sections[name])
+            } & scopable
+
+    assert disease_profiles.SEED_DISEASE_FIELDS == {
         'BC': fields('BreastCancerSection', 'StagingBiomarkersSection'),
         'FL': fields('LymphomaSection'),
         'MM': fields('MyelomaSection'),

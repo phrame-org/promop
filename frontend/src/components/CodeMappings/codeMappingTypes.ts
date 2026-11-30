@@ -17,6 +17,14 @@ export interface CodeMappingRow {
   source_system_context?: SourceSystemContext;
   source_code: string;
   source_code_description: string;
+  /** Wearable metric category (Activity, Sleep, ...); '' on other mappings. */
+  category?: string;
+  /** How the source produces a wearable metric's value; '' on other mappings. */
+  measure_class?: string;
+  /** Vendor-neutral key of the wearable metric, shared across its source codes. */
+  metric_key?: string;
+  /** Confirmed public votes on the row's current destination (#2678); on list rows only. */
+  votes?: import("./voteCounts").VoteCounts;
   organization_id?: number | null;
   organization_slug?: string;
   organization_name?: string;
@@ -38,17 +46,27 @@ export interface CodeMappingRow {
   notes: string;
   /** A curator wrote the note; Suggest's rationale in the same field is not one. */
   has_curator_note?: boolean;
+  /** Jev and the reranker both answered and did not choose the same concept; the row is still proposed (#2950). */
+  rankers_disagree?: boolean;
   origin: string;
   origin_system: string;
   /** The surface of the last curator save and the ranker's confidence in its destination (#2382). */
   decision_surface?: MappingSurface | "";
   decision_confidence?: number | null;
+  /** The ranker's confidence (0-1) in the destination; stays when the mapping is approved (#2668). */
+  suggestion_confidence?: number | null;
   suggest_strategy: string;
   suggested_action?: string;
   umls_cui: string;
   created_by: string;
   reviewer?: string;
+  /** Email of the account that approved the mapping; '' when none. */
+  reviewer_email?: string;
+  /** Email of the curator who proposed the destination; '' for a machine proposal. */
+  proposer_email?: string;
   reviewed_at?: string | null;
+  /** Who proposed the destination, while the two-person rule is on (#2726); null otherwise. */
+  proposed_by_id?: number | null;
   occurrence_count: number;
   destination_count: number;
   has_mapping: boolean;
@@ -72,6 +90,9 @@ export interface CodeMappingRow {
   example_quantity_override?: string | null;
   source_metadata?: Record<string, unknown>;
   destination_unit_concept_id?: number | null;
+  /** The curated destination unit's UCUM code and name; '' when the mapping has none. */
+  destination_unit_code?: string;
+  destination_unit_name?: string;
   /** 0, or how many LOINC axis sets this code's units imply (>= 2). */
   axis_variant_count?: number;
   /** Per-variant destinations, present when axis_variant_count >= 2. */
@@ -141,12 +162,55 @@ export interface Reference {
   destination_vocabularies: VocabularyRef[];
   omop_tables: Record<string, string>;
   source_vocabulary_tabs?: SourceVocabularyTab[];
+  /** The values a wearable mapping's Category and Measure Class may take. */
+  wearable_metric_categories?: string[];
+  wearable_measure_classes?: string[];
+  /** The source vocabularies of the Wearables tab, which those and the metric key apply to. */
+  wearable_source_vocabularies?: string[];
+  /** The systems a wearable download or share can be limited to, in tab order. */
+  wearable_source_systems?: WearableSourceSystem[];
+  /** Whether the proposer may not approve their own proposal (#2726). */
+  separate_approver?: boolean;
+  /**
+   * The Suggest auto-approval control (#1532): offered only when `allowed` (an account that
+   * may approve), prefilled with the curator's last choice (100 until they set one).
+   */
+  suggest_auto_approve?: {
+    allowed: boolean;
+    /** False under the inline dispatcher (no worker queue): runs there approve nothing. */
+    available: boolean;
+    unavailable_reason: string;
+    threshold: number;
+    /** The curator turned it off; `threshold` is kept for when they turn it on. */
+    off: boolean;
+    min: number;
+    max: number;
+    /** The least Jev confidence an agreement of the two rankers is approved at (#2950). */
+    agreement_min_percent?: number;
+    /** The most the Anthropic ranker can score; below every threshold, so it alone approves nothing. */
+    anthropic_max_percent?: number;
+  };
 }
 
-/** An approval queued the move of stored clinical rows; a job does it. */
+export interface WearableSourceSystem {
+  id: string;
+  label: string;
+}
+
+/**
+ * What an approval did to stored clinical rows. From a mapping tab the move of
+ * every patient's rows is queued for a job (`queued`). From a patient's page
+ * that patient's rows move in the request (`patient_id`, `rows_updated`) and
+ * every other patient waits for Generate OMOP (#2791). `held` means another
+ * update had the patient's rows locked, so none moved and they stay queued.
+ */
 export interface RepointResult {
   queued: boolean;
   from_concept_ids: number[];
+  patient_id?: number;
+  rows_updated?: number;
+  rows_collapsed?: number;
+  held?: boolean;
 }
 
 /** What to tell the curator after a save that queued a re-point, if anything. */
@@ -154,6 +218,24 @@ export function repointBanner(sourceCode: string, repoint: RepointResult | null)
   return repoint?.queued
     ? `${sourceCode}: saved. Patient records with this code are being updated to the new concept in the background.`
     : null;
+}
+
+/** What to tell the curator after an approval saved from a patient's page, if it was one. */
+export function patientRepointBanner(sourceCode: string, repoint: RepointResult | null): string | null {
+  if (!repoint || repoint.queued || repoint.patient_id == null) return null;
+  if (repoint.held) {
+    return `${sourceCode}: approved. Another update holds this patient's rows, so none were moved. `
+      + "Run Generate OMOP for this patient once it has finished.";
+  }
+  const moved = repoint.rows_updated ?? 0;
+  // Zero is also what a guard returns that held rows back (another code
+  // system, another hospital's rows), and a code that is only in the
+  // patient's inventory has no row yet: Generate OMOP handles both.
+  return moved === 0
+    ? `${sourceCode}: approved. None of this patient's stored rows were moved. `
+      + "Run Generate OMOP to create or resolve rows for this code."
+    : `${sourceCode}: approved. ${moved} of this patient's rows ${moved === 1 ? "was" : "were"} moved to the `
+      + "approved concept. Other patients are updated when Generate OMOP runs for them.";
 }
 
 export interface MappingForm {
@@ -181,6 +263,12 @@ export interface MappingForm {
   destination_unit_concept_code: string;
   destination_unit_concept_name: string;
   unit_match_type: "exact" | "close" | "none" | "";
+  /** The confidence (0-1) the mapping carries. ``undefined`` means the row this form was
+   *  built from did not say, so a save leaves the stored value alone; ``null`` clears it. */
+  suggestion_confidence?: number | null;
+  /** The server's signed token for that number, when this dialog got one from Calc or a
+   *  Suggest run. A save stores a confidence only through it (#2668). */
+  suggestion_confidence_token?: string | null;
 }
 
 // ── Constants ───────────────────────────────────────────────────────
@@ -275,6 +363,12 @@ export const TIP = {
     "Exactly what appears in the source data -- the code if there is one, otherwise the raw text.",
   source_description:
     "Human-readable description of the source code, where the source supplies one.",
+  category:
+    "The kind of wearable metric this is -- Activity, Sleep, Nutrition and so on. It groups and sorts the Wearables tab.",
+  metric_key:
+    "The vendor-neutral key of this metric, e.g. resting_hr: the same for the Apple, Garmin, OpenWearables, HL7 PHR and Health Connect codes that report it, which is what ties them together. Lowercase snake case.",
+  measure_class:
+    "How the source produces the value: a direct sensor reading, an aggregate over an interval, an algorithmic estimate, a vendor's own score, environmental context, or something the user or device logged. It describes this source metric, not the destination concept: two sources of one concept can differ.",
   destination_concept_id:
     "The OMOP concept this source code means. Type an id directly or pick one from the search above.",
   destination_concept_name:
@@ -325,8 +419,9 @@ export function retirementDetail(row: CodeMappingRow | null): string {
  */
 export function approvalNote(row: CodeMappingRow): string {
   if (row.status !== "approved") return "";
-  if (!row.reviewer && !row.reviewed_at) return "";
-  const who = row.reviewer ? ` by ${row.reviewer}` : "";
+  if (!row.reviewer && !row.reviewer_email && !row.reviewed_at) return "";
+  const approver = row.reviewer_email || row.reviewer;
+  const who = approver ? ` by ${approver}` : "";
   const when = row.reviewed_at
     ? ` on ${new Date(row.reviewed_at).toLocaleDateString()}`
     : "";
@@ -360,10 +455,46 @@ export function buildEditForm(row: CodeMappingRow, reference: Reference): Mappin
       ? Object.entries(row.source_metadata).map(([k, v]) => `${k}: ${v}`).join("\n")
       : "",
     destination_unit_concept_id: row.destination_unit_concept_id ? String(row.destination_unit_concept_id) : "",
-    destination_unit_concept_code: "",
-    destination_unit_concept_name: "",
+    destination_unit_concept_code: row.destination_unit_code || "",
+    destination_unit_concept_name: row.destination_unit_name || "",
     unit_match_type: "",
+    suggestion_confidence: row.destination_concept_id ? row.suggestion_confidence : null,
   };
+}
+
+/** A confidence (0-1) as the whole percent the dialog shows, or "" when there is none. */
+export function confidencePercent(confidence: number | null | undefined): string {
+  return typeof confidence === "number" && Number.isFinite(confidence)
+    ? String(Math.round(confidence * 100))
+    : "";
+}
+
+/**
+ * Follow a queued Suggest run to its end, as the dialog and the page both do.
+ * Returns the finished run, or null once ``shouldContinue`` says the caller moved on.
+ * Throws when the run does not finish in time or the polls keep failing.
+ */
+export async function pollSuggestRun(
+  started: SuggestRunProgress,
+  poll: (runId: string) => Promise<SuggestRunProgress>,
+  shouldContinue: () => boolean,
+): Promise<SuggestRunProgress | null> {
+  let current = started;
+  const deadline = Date.now() + SUGGEST_POLL_TIMEOUT_MS;
+  let failures = 0;
+  while (shouldContinue()) {
+    if (current.state !== "queued" && current.state !== "running") return current;
+    if (Date.now() > deadline) throw new Error("Suggestion timed out");
+    await new Promise((resolve) => setTimeout(resolve, SUGGEST_POLL_INTERVAL_MS));
+    if (!shouldContinue()) return null;
+    try {
+      current = await poll(started.run_id);
+      failures = 0;
+    } catch (fetchError) {
+      if (++failures > SUGGEST_POLL_MAX_FAILURES) throw fetchError;
+    }
+  }
+  return null;
 }
 
 /** Progress of one queued Suggest run, as /suggest-runs/<id>/ reports it. */
@@ -382,6 +513,14 @@ export type SuggestRunProgress = {
   landed_in: Record<string, number>;
   error: string;
   ranking_model?: string;
+  /** The confidence at or above which this run approved what it wrote; null when it approved nothing (#1532). */
+  auto_approve_threshold?: number | null;
+  /** How many proposals the run approved as it wrote them. */
+  auto_approved?: number;
+  /** Approvals that failed unexpectedly and were left proposed. */
+  auto_approve_errors?: number;
+  /** What the run did about auto-approval: on (with a threshold), off, or disabled with a reason. */
+  auto_approve?: { state: "on" | "off" | "disabled"; threshold: number | null; mode?: "threshold" | "agreement"; reason: string };
 };
 
 /**
@@ -424,3 +563,38 @@ export function rankedConfidence(activity: CandidateActivity[], conceptId: strin
   }
   return null;
 }
+
+/** A confidence and the server's signed token for it (#2668). */
+export interface ConfidenceScore {
+  confidence: number;
+  token: string;
+}
+
+/**
+ * The score a run signed for this concept, or null. The server signs only the score of
+ * the concept a ranker chose, so a candidate the curator picks from the table usually has
+ * none: it then stores no confidence, and Calc computes it.
+ */
+export function signedScore(activity: CandidateActivity[], conceptId: string): ConfidenceScore | null {
+  const id = Number(conceptId);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  for (let index = activity.length - 1; index >= 0; index -= 1) {
+    const alternatives = activity[index].alternatives;
+    if (!alternatives?.length) continue;
+    const signed = alternatives.find(alt => alt.concept_id === id && alt.confidence_token
+      && Number.isFinite(alt.confidence) && alt.confidence >= 0 && alt.confidence <= 1);
+    return signed ? { confidence: signed.confidence, token: signed.confidence_token as string } : null;
+  }
+  return null;
+}
+
+/** Whether the signed-in curator proposed this mapping's destination, and so may not approve it (#2726). */
+export function isOwnProposal(
+  row: { proposed_by_id?: number | null } | null | undefined,
+  userId: number | string | null | undefined,
+): boolean {
+  return row?.proposed_by_id != null && userId != null && String(row.proposed_by_id) === String(userId);
+}
+
+export const OWN_PROPOSAL_NOTE = "You proposed this mapping, so another approver must approve it.";
+export const NEW_DESTINATION_NOTE = "Choosing a destination proposes it, so another approver must approve it.";

@@ -31,6 +31,8 @@ type Alternative = {
   concept_name?: string;
   confidence: number;
   ranker?: string;
+  /** Signed by the server: the only way this score can be saved on a mapping (#2668). */
+  confidence_token?: string;
 };
 export type CandidateActivity = {
   stage: string;
@@ -68,6 +70,8 @@ type Props = {
   generation?: number;
   onSaved?: () => void;
   canApprove?: boolean;
+  /** The proposer may not approve their own pick (#2726): the inline picker's Save & approve is hidden. */
+  separateApprover?: boolean;
   vocabularies?: { vocabulary_id: string; vocabulary_name: string }[];
   domains?: { domain_id: string; label: string }[];
 };
@@ -148,7 +152,7 @@ function mergeCandidates(searches: CandidateActivity[], ranked?: CandidateActivi
   return applyAxisOrder([...byId.values()], ranked);
 }
 
-export default function SuggestCandidates({ activity, finished, generation, onSaved, canApprove = false, vocabularies = [], domains = [] }: Props) {
+export default function SuggestCandidates({ activity, finished, generation, onSaved, canApprove = false, separateApprover = false, vocabularies = [], domains = [] }: Props) {
   const [editing, setEditing] = useState<number | null>(null);
   const [minting, setMinting] = useState<number | null>(null);
   const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
@@ -419,7 +423,7 @@ export default function SuggestCandidates({ activity, finished, generation, onSa
           {canSearch && <div className="mt-3 flex items-center gap-2">
             {editing === mappingId ? <InlineDestinationPicker key={mappingId} mappingId={mappingId}
               sourceLabel={`${source.source_vocabulary_id || "Uncoded"}:${source.source_code}${description ? ` — ${description}` : ""}`}
-              canApprove={canApprove} vocabularies={vocabularies}
+              canApprove={canApprove} separateApprover={separateApprover} vocabularies={vocabularies}
               onCancel={() => setEditing(null)} onSaved={(saved, concept) => {
                 remember(mappingId, concept, saved.status === "approved");
                 setEditing(null);

@@ -1,12 +1,13 @@
 """Copy the field-curation tables from one PRomop instance to another.
 
-The field-mapping screen is backed by five tables, and they only mean anything
+The field-mapping screen is backed by six tables, and they only mean anything
 together: a ``FieldConceptMapping`` names the OMOP concept a PatientRecord field
 carries, ``FieldChoice``/``FieldChoiceCode`` bound its answers, ``FieldFormula``
-computes it, ``FieldSynonym`` names it, and a ``CustomPatientField`` is a field
+computes it, ``FieldSynonym`` names it, a ``FieldDiseaseMembership`` says which
+diseases' records it is part of, and a ``CustomPatientField`` is a field
 that exists *only* because a mapping was approved for it. Moving a subset
 produces a half-configured instance — a custom field whose mapping is missing
-cannot be saved at all — so the default is to move all five.
+cannot be saved at all — so the default is to move all six.
 
 ``SourceCodeConceptMapping`` (the ``/code-mappings`` screen) is carried too, but
 only when asked for: ingest reads it, so copying an approved row changes what a
@@ -20,7 +21,8 @@ The transfer is split in two so it is testable without a second database:
 Two things deliberately do not survive the trip:
 
 * **Row IDs.** Rows are matched on their natural key (``field_name``,
-  ``(field_name, display)`` for a choice, and ``(organization_slug,
+  ``(field_name, display)`` for a choice, ``(field_name, disease)`` for a
+  disease membership, and ``(organization_slug,
   source_vocabulary_id, source_code)`` for a code mapping), never on the source
   PK, because the two instances assign PKs independently.
 * **User foreign keys.** ``reviewer`` and ``created_by`` point at ``Identity``
@@ -45,6 +47,7 @@ from itertools import groupby
 from django.db import transaction
 from django.db.models import Case, CharField, F, Value, When
 from django.db.models.functions import Lower, Trim
+from django.utils import timezone
 
 from omop_core.services.field_mapping_provenance import CURATOR_PROVENANCE, portable_provenance
 from omop_core.models import (
@@ -53,6 +56,7 @@ from omop_core.models import (
     FieldChoice,
     FieldChoiceCode,
     FieldConceptMapping,
+    FieldDiseaseMembership,
     FieldFormula,
     FieldSynonym,
     Organization,
@@ -62,8 +66,8 @@ from omop_core.services.source_vocabularies import VOCABULARY_OID_ALIASES
 
 # Table keys, in dependency order: a CustomPatientField requires its mapping, so
 # mappings are written first and pruned last.
-TABLES = ('mappings', 'custom_fields', 'choices', 'formulas', 'synonyms',
-          'code_mappings')
+TABLES = ('mappings', 'custom_fields', 'memberships', 'choices', 'formulas',
+          'synonyms', 'code_mappings')
 # The field-mapping page calls these two APIs.  The other curation tables are
 # supported for explicit migrations, but copying them by default would broaden
 # a field-mapping copy into unrelated configuration.
@@ -87,6 +91,8 @@ _MAPPING_FIELDS = (
 _OPTIONAL_MAPPING_FIELDS = frozenset({'provenance', 'tab'})
 _NOT_CARRIED_WHEN_ABSENT = frozenset({'tab'})
 _CUSTOM_FIELD_FIELDS = ('display_name', 'tab', 'field_type', 'mode')
+# A field's scope (#2331): one row per disease whose extension it is in.
+_MEMBERSHIP_FIELDS = ('required', 'section', 'sort_order')
 
 # Excludes id, the concept FKs (re-resolved), the user FKs (cleared), the auto
 # timestamps, and the occurrence counters (see _apply_code_mappings).
@@ -106,10 +112,26 @@ _CODE_MAPPING_OPTIONAL_FIELDS: dict[str, object] = {
     # The last curator decision's surface and ranker confidence (#2382).
     'decision_surface': '',
     'decision_confidence': None,
+    # Whether the stored suggestion is a ranker-unavailable fallback (#2743):
+    # it travels with the suggestion and outcome it describes.
+    'suggestion_fallback': False,
+    # Whether Suggest approved the stored suggestion itself (#2856): travels
+    # with the outcome that says whether a curator upheld it.
+    'suggestion_auto_approved': False,
+    # The score it was approved at, which the analytics bands read (#2856).
+    'auto_approved_confidence': None,
     # Travels with the note it describes (#2423): the copy replaces the text,
     # so a payload without the key leaves no mark over the source's note.
     'curator_note_at': None,
+    # The wearable metric category, measure class and metric key. See
+    # _CODE_MAPPING_NOT_CARRIED_WHEN_ABSENT.
+    'category': '',
+    'measure_class': '',
+    'metric_key': '',
 }
+# Curation a payload written before the column cannot speak for: blank on a
+# row it creates, left as it is on a row that exists here.
+_CODE_MAPPING_NOT_CARRIED_WHEN_ABSENT = frozenset({'category', 'measure_class', 'metric_key'})
 _CODE_MAPPING_CONCEPT_FKS = (
     'source_concept', 'target_concept', 'suggested_target_concept',
 )
@@ -195,11 +217,34 @@ def read_payload(
                 'field_name': c.field_name,
                 'mapping_field_name': c.mapping.field_name,
                 **{name: getattr(c, name) for name in _CUSTOM_FIELD_FIELDS},
+                # A removed field travels as removed, with its rejected mapping (#2920);
+                # a payload written before this reads as "leave alone".
+                'retired': c.retired_at is not None,
             }
             for c in CustomPatientField.objects.using(using)
             .select_related('mapping')
             .order_by('field_name')
         ]
+
+    if 'memberships' in tables:
+        payload['memberships'] = [
+            {
+                'field_name': m.field_name,
+                'disease': m.disease,
+                **{name: getattr(m, name) for name in _MEMBERSHIP_FIELDS},
+                'provenance': _portable_membership_provenance(m.provenance),
+            }
+            for m in FieldDiseaseMembership.objects.using(using)
+            .order_by('field_name', 'disease')
+        ]
+        # What the source can vouch for. A field's scope is replaced on the
+        # target only for the fields and categories named here: a field or a
+        # category the source has never heard of is left as the target has it.
+        from omop_core.services.disease_profiles import category_codes, field_names
+        payload['membership_source'] = {
+            'fields': sorted(field_names(using)),
+            'categories': sorted(category_codes(using)),
+        }
 
     if 'choices' in tables:
         payload['choices'] = [
@@ -207,6 +252,32 @@ def read_payload(
                 'field_name': fc.field_name,
                 'display': fc.display,
                 'sort_order': fc.sort_order,
+                # Identity, scope and spellings (#1224). An older payload has
+                # none of these and is read as one unscoped choice per display.
+                'code': fc.code,
+                'context_key': fc.context_key,
+                'value': fc.value,
+                'value_type': fc.value_type,
+                'retired': fc.retired_at is not None,
+                'aliases': sorted(
+                    ({'alias': a.alias, 'source': a.source} for a in fc.aliases.all()),
+                    key=lambda a: a['alias'].casefold()),
+                'diseases': sorted(d.disease for d in fc.disease_scope.all()),
+                # What the answer means and who decided it: only the decision in
+                # force and the open proposal. Concepts travel as vocabulary and
+                # code; the reviewer, ids and revision log stay on their instance.
+                'value_mappings': [
+                    {
+                        'role': m.role, 'outcome': m.outcome, 'status': m.status,
+                        'vocabulary_id': m.vocabulary_id, 'concept_code': m.concept_code,
+                        'question_vocabulary_id': m.question_vocabulary_id,
+                        'question_concept_code': m.question_concept_code,
+                        'rationale': m.rationale, 'vocabulary_release': m.vocabulary_release,
+                        'provenance': m.provenance,
+                    }
+                    for m in sorted(fc.value_mappings.all(), key=lambda m: (m.role, m.status))
+                    if m.status in ('approved', 'proposed')
+                ],
                 'codes': [
                     {
                         'code': code.code,
@@ -220,8 +291,8 @@ def read_payload(
                 ],
             }
             for fc in FieldChoice.objects.using(using)
-            .prefetch_related('codes')
-            .order_by('field_name', 'sort_order', 'display')
+            .prefetch_related('codes', 'aliases', 'disease_scope', 'value_mappings')
+            .order_by('field_name', 'context_key', 'sort_order', 'display')
         ]
 
     if 'formulas' in tables:
@@ -251,6 +322,13 @@ def read_payload(
         payload['code_mappings'] = rows if stream else list(rows)
 
     return payload
+
+
+def _portable_membership_provenance(value: str) -> str:
+    """The seed's label travels; whoever set a scope by hand becomes ``curator``."""
+    from omop_core.services.disease_profiles import SEED_PROVENANCE
+
+    return value if value in ('', SEED_PROVENANCE) else CURATOR_PROVENANCE
 
 
 def _person_labels(using: str) -> frozenset[str]:
@@ -334,6 +412,11 @@ def apply_payload(
     Existing rows matching on the natural key are overwritten from the payload.
     With ``prune``, rows the payload does not mention are deleted, making the
     target an exact mirror of the source.
+
+    One table is not additive without ``prune``: a field's disease scope
+    (``memberships``) is a single value, so it is replaced from the source for
+    the fields and categories the payload's ``membership_source`` names. See
+    :func:`_apply_memberships`.
     """
     stats = TransferStats()
     try:
@@ -342,6 +425,11 @@ def apply_payload(
                 _apply_mappings(payload.get('mappings', []), stats)
             if 'custom_fields' in tables:
                 _apply_custom_fields(payload.get('custom_fields', []), stats)
+            # Only a payload that carries the table can say what a field's
+            # scope is: one written before memberships existed (the committed
+            # fixture) changes none.
+            if 'memberships' in tables and 'memberships' in payload:
+                _apply_memberships(payload, stats)
             if 'choices' in tables:
                 _apply_choices(payload.get('choices', []), stats)
             if 'formulas' in tables:
@@ -461,6 +549,10 @@ def _apply_custom_fields(rows: list[dict], stats: TransferStats) -> None:
         values['mapping'] = mapping
         values['created_by'] = None
         custom = existing.get(row['field_name'])
+        if 'retired' in row:
+            was_retired = custom is not None and custom.retired_at is not None
+            values['retired_at'] = (
+                (custom.retired_at if was_retired else timezone.now()) if row['retired'] else None)
         if custom is None:
             CustomPatientField.objects.create(field_name=row['field_name'], **values)
             stats._bump(stats.created, 'custom_fields')
@@ -471,30 +563,306 @@ def _apply_custom_fields(rows: list[dict], stats: TransferStats) -> None:
         stats._bump(stats.updated, 'custom_fields')
 
 
+def _apply_memberships(payload: dict, stats: TransferStats) -> None:
+    """Make each field's scope here what it is at the source.
+
+    A scope is one value, the set of diseases, and narrowing it or making a
+    field base is done by removing rows. Adding the source's rows to the
+    target's would leave a union neither curator chose, so the set is
+    replaced, but only as far as the source can vouch for it. The payload's
+    ``membership_source`` names the fields and the categories the source
+    knows; a row here is removed when the source knows both its field and its
+    disease and does not have it. A field created only on this instance, a
+    category added only here, and a payload without ``membership_source``
+    (written by hand, or before the key existed) remove nothing.
+
+    A membership names a Disease Category by code. copy_reference_data copies
+    the categories first; a payload loaded on its own may name one this
+    instance does not have. That row is skipped, and the field's scope here
+    is then left exactly as it is: skipping the row and replacing the rest
+    would make a disease-specific field base. A row for a field that does not
+    exist here is skipped too.
+    """
+    from omop_core.services.disease_profiles import extension_codes, field_names
+
+    known = set(extension_codes())
+    # A removed field keeps its scope here too, so a restore on this instance is right.
+    fields = field_names(include_retired=True)
+    source = payload.get('membership_source') or {}
+    source_fields = set(source.get('fields', ()))
+    source_categories = set(source.get('categories', ()))
+
+    wanted: dict[str, dict[str, dict]] = defaultdict(dict)
+    unresolved: set[str] = set()
+    for row in payload['memberships']:
+        field_name, disease = row['field_name'], row['disease']
+        if field_name not in fields:
+            stats.warn(f'membership {field_name}: no such field on this instance; skipped.')
+        elif disease not in known:
+            unresolved.add(field_name)
+            stats.warn(
+                f'membership {field_name}: disease category {disease!r} does not exist on '
+                f'this instance; skipped, and the scope the field has here is left as it is.'
+            )
+        else:
+            wanted[field_name][disease] = row
+            continue
+        stats._bump(stats.skipped, 'memberships')
+
+    existing: dict[str, dict[str, FieldDiseaseMembership]] = defaultdict(dict)
+    for membership in FieldDiseaseMembership.objects.all():
+        existing[membership.field_name][membership.disease] = membership
+    stale = [
+        membership.pk
+        for field_name, held in existing.items()
+        if field_name in source_fields and field_name not in unresolved
+        for disease, membership in held.items()
+        if disease in source_categories and disease not in wanted.get(field_name, {})
+    ]
+    if stale:
+        FieldDiseaseMembership.objects.filter(pk__in=stale).delete()
+        stats._bump(stats.deleted, 'memberships', len(stale))
+
+    for field_name, by_disease in wanted.items():
+        if field_name in unresolved:
+            continue
+        for disease, row in by_disease.items():
+            values = {name: row[name] for name in _MEMBERSHIP_FIELDS}
+            values['provenance'] = row.get('provenance', '')
+            # Attribution does not cross instances, see module docstring.
+            values['created_by'] = None
+            membership = existing[field_name].get(disease)
+            if membership is None:
+                FieldDiseaseMembership.objects.create(
+                    field_name=field_name, disease=disease, **values)
+                stats._bump(stats.created, 'memberships')
+                continue
+            for name, value in values.items():
+                setattr(membership, name, value)
+            membership.save(update_fields=[*values, 'updated_at'])
+            stats._bump(stats.updated, 'memberships')
+
+
 def _apply_choices(rows: list[dict], stats: TransferStats) -> None:
-    existing = {(c.field_name, c.display): c for c in FieldChoice.objects.all()}
+    from django.utils import timezone
+
+    from omop_core.models import FieldChoiceAlias, FieldChoiceDisease
+    from omop_core.services import disease_profiles, field_choices
+
+    known = disease_profiles.category_codes() - {disease_profiles.OTHER}
+    claimed = {(r['field_name'], r.get('context_key', ''), r['code'])
+               for r in rows if r.get('code')}
+
+    def local():
+        by_code, by_display = {}, {}
+        for c in FieldChoice.objects.all():
+            by_code[(c.field_name, c.context_key, c.code)] = c
+            by_display[(c.field_name, c.context_key, c.display)] = c
+        return by_code, by_display
+
+    def find(row):
+        """The local choice a payload row is, or None for a new one.
+
+        A choice is found by its stable code. One the code does not find is
+        found by its display only when the payload has no code (it predates
+        codes) or the local choice's own code is one the payload does not
+        name: an instance that numbered a label that slugs alike differently
+        still has the same choice, which then takes the payload's code.
+        """
+        context = row.get('context_key', '')
+        if row.get('code'):
+            hit = by_code.get((row['field_name'], context, row['code']))
+            if hit is not None:
+                return hit
+        hit = by_display.get((row['field_name'], context, row['display']))
+        if hit is None:
+            return None
+        if row.get('code') and (hit.field_name, hit.context_key, hit.code) in claimed:
+            return None
+        return hit
+
+    by_code, by_display = local()
+    # A source that renamed one choice and gave its old label to another, or
+    # swapped two labels, would collide with the label rule midway. Move every
+    # label that is about to change aside first; each is set again below.
+    moving = []
     for row in rows:
-        key = (row['field_name'], row['display'])
-        choice = existing.get(key)
+        hit = find(row)
+        if hit is not None and hit.display != row['display']:
+            moving.append(hit)
+    for choice in moving:
+        choice.display = f'~moving~{choice.pk}'
+        choice.save(update_fields=['display'])
+    if moving:
+        by_code, by_display = local()
+
+    for row in rows:
+        context = row.get('context_key', '')
+        choice = find(row)
+        value_type = row.get('value_type', 'text')
+        try:
+            value = field_choices.clean_value(value_type, row.get('value', ''))
+        except field_choices.ChoiceError as exc:
+            stats.warnings.append(f'choice {row["field_name"]}/{row["display"]}: {exc}')
+            value, value_type = '', 'text'
         if choice is None:
             choice = FieldChoice.objects.create(
                 field_name=row['field_name'],
                 display=row['display'],
                 sort_order=row['sort_order'],
+                code=row.get('code', ''),
+                context_key=context,
+                value=value,
+                value_type=value_type,
+                retired_at=timezone.now() if row.get('retired') else None,
                 created_by=None,
             )
             stats._bump(stats.created, 'choices')
         else:
+            choice.display = row['display']
             choice.sort_order = row['sort_order']
+            if row.get('code') and choice.code != row['code'] and (
+                    choice.field_name, choice.context_key, row['code']) not in by_code:
+                choice.code = row['code']
+            if 'value' in row:
+                choice.value = value
+                choice.value_type = value_type
+                if row.get('retired'):
+                    # Keep when it was retired, not when it was last copied.
+                    choice.retired_at = choice.retired_at or timezone.now()
+                else:
+                    choice.retired_at = None
             choice.created_by = None
-            choice.save(update_fields=['sort_order', 'created_by'])
+            choice.save()
             stats._bump(stats.updated, 'choices')
-        # Codes are pure data hanging off the choice, so the source's set
-        # replaces the local one wholesale rather than being merged.
+        by_code[(choice.field_name, choice.context_key, choice.code)] = choice
+        by_display[(choice.field_name, choice.context_key, choice.display)] = choice
+        # Codes, spellings and scope are pure data hanging off the choice, so
+        # the source's set replaces the local one wholesale rather than being
+        # merged. A payload from before #1224 names none and leaves them be.
         choice.codes.all().delete()
         FieldChoiceCode.objects.bulk_create([
             FieldChoiceCode(choice=choice, **code) for code in row['codes']
         ])
+        if 'aliases' in row:
+            choice.aliases.all().delete()
+            FieldChoiceAlias.objects.bulk_create([
+                FieldChoiceAlias(
+                    choice=choice, field_name=choice.field_name,
+                    context_key=choice.context_key, alias=a['alias'],
+                    alias_key=field_choices.fold(a['alias']),
+                    source=a.get('source', 'curator'))
+                for a in row['aliases']
+            ], ignore_conflicts=True)
+        if 'diseases' in row:
+            choice.disease_scope.all().delete()
+            # A category this instance does not have cannot scope anything here.
+            FieldChoiceDisease.objects.bulk_create([
+                FieldChoiceDisease(choice=choice, disease=d)
+                for d in sorted(set(row['diseases'])) if d in known
+            ])
+        if 'value_mappings' in row:
+            _apply_value_mappings(choice, row['value_mappings'], stats)
+
+
+def _apply_value_mappings(choice, rows: list[dict], stats: TransferStats) -> None:
+    """Make the choice's current answer mappings the source's.
+
+    A concept is found again by vocabulary and code, never by the source's id.
+    An approval whose concept this instance has not loaded, or that is not a
+    valid target here, cannot be approved here, so the decision already in
+    force locally is left as it is and the source's answer is kept as an
+    unresolved proposal (unless the source also has an open proposal for the
+    role, which then wins), with a warning. A decision the source no longer has
+    in force is superseded (approved) or rejected (proposed) rather than
+    deleted, so its revisions stay. Reviewers are not copied; the same account
+    id is another person on another instance, and a transferred row is
+    attributed to the transfer, with no review date.
+    """
+    from omop_core.models import FieldValueConceptMapping as Mapping
+    from omop_core.services import field_value_mappings as fvm
+
+    label = 'transfer'
+    where = f'value mapping {choice.field_name}/{choice.display}'
+    wanted: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        role, outcome = row.get('role'), row.get('outcome')
+        if (role not in fvm.ROLES or outcome not in fvm.OUTCOMES
+                or row.get('status') not in ('approved', 'proposed')):
+            stats.warnings.append(f'{where}: skipped a row with an unknown role, outcome or status.')
+            continue
+        if outcome == 'no_equivalent' and row.get('concept_code'):
+            stats.warnings.append(f'{where}: skipped a "no equivalent" row that names a concept.')
+            continue
+        if role != 'context_recipe' and row.get('question_concept_code'):
+            stats.warnings.append(f'{where}: skipped a row with a question outside a recipe.')
+            continue
+        wanted[(role, row['status'])] = row
+
+    ctx = fvm.CheckContext()
+    plan = []
+    blocked_approvals = set()
+    for (role, status), row in sorted(wanted.items()):
+        target = question = None
+        resolution = ''
+        if row['outcome'] == 'mapped':
+            target = fvm.lookup_concept(vocabulary_id=row.get('vocabulary_id', ''),
+                                        concept_code=row.get('concept_code', ''))
+            problem = fvm.target_problem(target, role, choice.field_name, ctx=ctx)
+            if problem:
+                resolution = 'unresolved' if target is None else 'invalid'
+                stats.warnings.append(f'{where}: {problem}')
+                target = None
+            if role == 'context_recipe':
+                question = fvm.lookup_concept(vocabulary_id=row.get('question_vocabulary_id', ''),
+                                              concept_code=row.get('question_concept_code', ''))
+                if fvm.target_problem(question, role, choice.field_name, question=True, ctx=ctx):
+                    question = None
+                    resolution = resolution or 'unresolved'
+        if status == 'approved' and row['outcome'] == 'mapped' and (
+                target is None or (role == 'context_recipe' and question is None)):
+            blocked_approvals.add(role)
+            if (role, 'proposed') in wanted:
+                continue                      # the source's own open proposal holds the place
+            status = 'proposed'
+        plan.append((role, status, row, target, question, resolution))
+
+    applied = set()
+    for role, status, row, target, question, resolution in plan:
+        applied.add((role, status))
+        fields = dict(
+            outcome=row['outcome'], target_concept=target,
+            vocabulary_id=row.get('vocabulary_id', ''), concept_code=row.get('concept_code', ''),
+            question_concept=question,
+            question_vocabulary_id=row.get('question_vocabulary_id', ''),
+            question_concept_code=row.get('question_concept_code', ''),
+            source_resolution=resolution, rationale=row.get('rationale', ''),
+            vocabulary_release=(fvm.release_of(target.vocabulary_id) if target else ''),
+            provenance=(row.get('provenance', '') or label)[:100],
+            reviewer=None, reviewed_at=None, proposed_by=None,
+        )
+        existing = Mapping.objects.filter(choice=choice, role=role, status=status).first()
+        if existing is None:
+            if status == 'approved':
+                for old in Mapping.objects.filter(choice=choice, role=role, status='approved'):
+                    old.status = 'superseded'
+                    old.save(update_fields=['status', 'updated_at'])
+                    fvm._record(old, 'superseded', None, label)
+            existing = Mapping.objects.create(choice=choice, role=role, status=status, **fields)
+        else:
+            for name, value in fields.items():
+                setattr(existing, name, value)
+            existing.save()
+        fvm._record(existing, 'transferred', None, label)
+    # What the source no longer has in force. A local approval an incoming one
+    # could not replace here stays in force.
+    for old in Mapping.objects.filter(choice=choice, status__in=('approved', 'proposed')):
+        key = (old.role, old.status)
+        if key in applied or (old.status == 'approved' and old.role in blocked_approvals):
+            continue
+        old.status = 'superseded' if old.status == 'approved' else 'rejected'
+        old.save(update_fields=['status', 'updated_at'])
+        fvm._record(old, 'transferred', None, label)
 
 
 def _apply_formulas(rows: list[dict], stats: TransferStats) -> None:
@@ -689,6 +1057,9 @@ def _write_code_mapping(
     label = f"{row['source_vocabulary_id'] or '(uncoded)'}:{row['source_code']}"
     values = {name: row[name] for name in _CODE_MAPPING_FIELDS}
     for name, default in _CODE_MAPPING_OPTIONAL_FIELDS.items():
+        if (mapping is not None and name not in row
+                and name in _CODE_MAPPING_NOT_CARRIED_WHEN_ABSENT):
+            continue
         values[name] = row.get(name, default() if callable(default) else default)
     organization_slug = row.get('organization_slug') or ''
     if organization_slug:
@@ -730,7 +1101,12 @@ def _prune(payload: dict, tables: tuple[str, ...], stats: TransferStats) -> None
     """
     if 'custom_fields' in tables:
         keep = {row['field_name'] for row in payload.get('custom_fields', [])}
-        deleted, _ = CustomPatientField.objects.exclude(field_name__in=keep).delete()
+        gone = list(CustomPatientField.objects.exclude(field_name__in=keep)
+                    .values_list('field_name', flat=True))
+        # Memberships are keyed by name: left behind, a field created later
+        # under the same name would inherit a scope nobody gave it.
+        FieldDiseaseMembership.objects.filter(field_name__in=gone).delete()
+        deleted, _ = CustomPatientField.objects.filter(field_name__in=gone).delete()
         stats._bump(stats.deleted, 'custom_fields', deleted)
 
     if 'mappings' in tables:
@@ -739,9 +1115,13 @@ def _prune(payload: dict, tables: tuple[str, ...], stats: TransferStats) -> None
         stats._bump(stats.deleted, 'mappings', deleted)
 
     if 'choices' in tables:
-        keep = {(row['field_name'], row['display']) for row in payload.get('choices', [])}
+        rows = payload.get('choices', [])
+        keep_code = {(r['field_name'], r.get('context_key', ''), r['code'])
+                     for r in rows if r.get('code')}
+        keep_display = {(r['field_name'], r.get('context_key', ''), r['display']) for r in rows}
         stale = [c.pk for c in FieldChoice.objects.all()
-                 if (c.field_name, c.display) not in keep]
+                 if (c.field_name, c.context_key, c.code) not in keep_code
+                 and (c.field_name, c.context_key, c.display) not in keep_display]
         if stale:
             # Cascades to FieldChoiceCode; count only the choices themselves.
             FieldChoice.objects.filter(pk__in=stale).delete()

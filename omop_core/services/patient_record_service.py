@@ -6,6 +6,8 @@ Usage:
     patient_info = refresh_patient_record(person)
 """
 
+import contextlib
+import contextvars
 import dataclasses
 import logging
 import math
@@ -15,10 +17,11 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date, datetime, timedelta
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError, models, transaction
 from django.db.models import DateTimeField, Q
-from django.db.models.functions import Cast, Coalesce
+from django.db.models.functions import Cast, Coalesce, Lower
 from django.utils import timezone
 from omop_core.models import (
     Person, PatientRecord, ConditionOccurrence, Concept, ConceptAncestor,
@@ -218,184 +221,14 @@ DERIVED_LANGUAGE_FIELDS = frozenset({
     'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
 })
 
-# Fields that are entirely derived from OMOP tables and must be reset before
-# each refresh so deletions are reflected (not just additions).
-_OMOP_DERIVED_FIELDS = [
-    # Demographics. patient_age is a pure function of the birth date, so a value
-    # left over from an earlier derivation is stale by construction and has to be
-    # cleared. date_of_birth is deliberately not cleared: a manually supplied
-    # DOB remains useful when Person has only the registration placeholder.
-    'patient_age',
-    'blood_type',
-    # Person extension fields projected onto PatientRecord for compatibility.
-    'email', 'phone_number', 'facility_name', 'validated', 'validated_by',
-    'validation_date', 'suppress_demographics_for_others',
-    # Disease / condition
-    'disease', 'diagnosis_date', 'diagnosis_date_precision',
-    'death_date', 'condition_clinical_status', 'disease_slug', 'disease_slugs',
-    'active_infection_status', 'no_active_infection_status',
-    'active_malignancies', 'no_other_active_malignancies',
-    # Therapy lines
-    'first_line_therapy', 'first_line_date', 'first_line_start_date', 'first_line_end_date',
-    'first_line_therapy_id',
-    'second_line_therapy', 'second_line_date', 'second_line_start_date', 'second_line_end_date',
-    'second_line_therapy_id',
-    'later_therapy', 'later_date', 'later_start_date', 'later_end_date',
-    'later_therapies', 'later_therapy_ids',
-    'first_line_component_ids', 'second_line_component_ids',
-    'later_component_ids', 'therapy_component_ids',
-    'first_line_therapy_type_ids', 'second_line_therapy_type_ids',
-    'later_therapy_type_ids', 'therapy_type_ids',
-    'therapy_ids_provenance',
-    'therapy_lines_count', 'last_treatment',
-    # Set only when the patient has confirmed the list is complete (#1924), so a
-    # withdrawn confirmation must clear it on the next refresh.
-    'therapy_history_complete',
-    'concomitant_medications', 'medication_contexts',
-    # Treatment assertions and summaries. These are set from dated OMOP rows
-    # below; clearing them prevents legacy PatientRecord patches surviving a
-    # source deletion.
-    'first_line_outcome', 'first_line_intent', 'first_line_discontinuation_reason',
-    'second_line_outcome', 'second_line_intent', 'second_line_discontinuation_reason',
-    'later_outcome', 'later_intent', 'later_discontinuation_reason',
-    'first_line_progression_date', 'second_line_progression_date', 'later_progression_date', 'pod24',
-    'therapy_intent', 'reason_for_discontinuation', 'relapse_count',
-    'treatment_refractory_status', 'washout_period_duration',
-    'remission_duration_min', 'remission_duration',
-    'line_of_therapy', 'prior_therapy',
-    # Legacy labs (derived via name-based Measurement lookup)
-    'hemoglobin_level', 'hemoglobin_level_units',
-    'white_blood_cell_count', 'white_blood_cell_count_units',
-    'serum_creatinine_level', 'serum_creatinine_level_units',
-    'platelet_count', 'platelet_count_units',
-    'serum_calcium_level', 'serum_calcium_level_units',
-    'serum_bilirubin_level_total', 'serum_bilirubin_level_total_units',
-    'albumin_level', 'albumin_level_units',
-    # CBC (LOINC-derived)
-    'hemoglobin_g_dl', 'hematocrit_percent', 'wbc_count_thousand_per_ul',
-    'rbc_million_per_ul', 'platelet_count_thousand_per_ul',
-    'anc_thousand_per_ul', 'alc_thousand_per_ul', 'amc_thousand_per_ul',
-    # CMP (LOINC-derived)
-    'serum_calcium_mg_dl', 'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
-    'egfr_ml_min_173m2', 'bun_mg_dl', 'sodium_meq_l', 'potassium_meq_l', 'magnesium_mg_dl',
-    # LFT / cardiac (LOINC-derived)
-    'bilirubin_total_mg_dl', 'serum_bilirubin_level_direct', 'alt_u_l', 'ast_u_l', 'alkaline_phosphatase_u_l',
-    'albumin_g_dl', 'total_protein', 'troponin_ng_ml', 'bnp_pg_ml',
-    'glucose_mg_dl', 'hba1c_percent', 'ldh_u_l',
-    # These FHIR Observations are persisted as OMOP Measurements and must not
-    # retain a projection-only copy after their source is removed.
-    'inr', 'pt_seconds', 'ptt_seconds', 'cea_ng_ml', 'ca19_9_u_ml',
-    'prothrombin_time_uln', 'activated_partial_thromboplastin_time_uln',
-    'able_to_swallow_tablets_capsules',
-    'psa_ng_ml', 'phosphorus',
-    # Remaining numeric Measurement projections (#504).
-    'heartrate_variability', 'ejection_fraction', 'qtcf_value',
-    'liver_enzyme_levels_ast', 'liver_enzyme_levels_alt',
-    'liver_enzyme_levels_alp', 'liver_enzyme_levels',
-    # Legacy aliases for deduplicated LOINC fields (issue #471).
-    # These model columns still exist for backward compatibility; they are
-    # populated from their canonical counterpart during derivation, converting
-    # counts to the legacy cells/µL scale where needed. See below.
-    'calcium_mg_dl', 'creatinine_mg_dl', 'egfr', 'blood_urea_nitrogen',
-    'serum_sodium', 'serum_potassium', 'magnesium', 'alkaline_phosphatase',
-    'ldh_level', 'ldh',
-    'absolute_neutrophile_count', 'red_blood_cell_count',
-    'estimated_glomerular_filtration_rate', 'creatinine_clearance_rate',
-    'serum_bilirubin_level', 'lactate_dehydrogenase_level',
-    # Other markers (LOINC-derived)
-    'beta2_microglobulin', 'c_reactive_protein', 'esr',
-    # MM disease burden (LOINC-derived)
-    'monoclonal_protein_serum', 'monoclonal_protein_urine',
-    'kappa_flc', 'lambda_flc', 'clonal_plasma_cells', 'kappa_lambda_ratio',
-    'involved_uninvolved_ratio',
-    # MM boolean/coded fields (derived by _get_mm_specific_data)
-    'plasma_cell_leukemia', 'bone_lesions', 'meets_crab', 'meets_slim',
-    # MM cytogenetics + SCT (derived by _get_sct_cytogenetic_data)
-    'cytogenetic_markers', 'sct_date', 'sct_date_precision',
-    'stem_cell_transplant_history', 'sct_eligibility',
-    # Vitals
-    'systolic_blood_pressure', 'diastolic_blood_pressure', 'heartrate',
-    'weight', 'weight_units', 'height', 'height_units', 'temperature',
-    # Performance
-    'ecog_performance_status', 'ecog_assessment_date', 'karnofsky_performance_score',
-    # Biomarkers
-    'pd_l1_tumor_cells', 'pd_l1_assay',
-    'pd_l1_ic_percentage', 'pd_l1_combined_positive_score', 'ki67_proliferation_index',
-    'estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status', 'tnbc_status',
-    'hr_status', 'hrd_status', 'menopausal_status',
-    # Genomics and pathology report metadata.  These are all projections of
-    # dated OMOP Measurement/Observation facts; keeping them here is important
-    # so deleting a source report cannot leave a stale clinical assertion.
-    'molecular_markers', 'test_methodology', 'test_date', 'test_specimen_type',
-    'report_interpretation', 'oncotype_dx_score', 'androgen_receptor_status',
-    'lymph_node_status', 'metastasis_status', 'mrd_status',
-    'biopsy_grade_depr',
-    # Behavior / lifestyle
-    'smoking_status', 'pack_years', 'alcohol_use', 'drinks_per_week',
-    'no_tobacco_use_status', 'tobacco_use_details',
-    'exercise_frequency', 'exercise_minutes_per_week', 'diet_type',
-    'sleep_hours_per_night', 'sleep_quality', 'stress_level', 'social_support',
-    'employment_status', 'education_level', 'marital_status', 'insurance_type',
-    'number_of_dependents', 'annual_household_income',
-    # Dated clinical eligibility / social assertions (#505).  These columns
-    # are nullable because no OMOP assertion means unknown, not the model's
-    # historical default answer.
-    'pregnancy_test_date', 'pregnancy_test_result_value',
-    'contraceptive_use', 'consent_capability', 'caregiver_availability_status',
-    'no_mental_health_disorder_status', 'no_substance_use_status',
-    'no_geographic_exposure_risk',
-    # Staging
-    'stage', 'tumor_stage', 'nodes_stage', 'distant_metastasis_stage', 'staging_modalities',
-    'metastatic_status', 'bone_only_metastasis_status',
-    # Tumour measurements.  LOINC 21889-1 is tumour size; a lymph-node
-    # measurement using that code is accepted only with an explicit OMOP
-    # qualifier_source_value of ``lymph-node``.
-    'tumor_size', 'largest_lymph_node_size',
-    # Biopsy
-    'histologic_type', 'biopsy_grade',
-    # Genomics
-    'genetic_mutations',
-    # CLL (absolute_lymphocyte_count is no longer actively derived —
-    # canonical source is alc_thousand_per_ul; kept here so the API
-    # contract test still treats it as a read-only derived column)
-    'absolute_lymphocyte_count',
-    'serum_beta2_microglobulin_level',
-    'binet_stage', 'tumor_burden', 'disease_activity',
-    'bone_marrow_involvement', 'hepatomegaly', 'splenomegaly', 'lymphadenopathy',
-    'btk_inhibitor_refractory', 'bcl2_inhibitor_refractory', 'lymphocyte_doubling_time',
-    # Lymphoma
-    'flipi_score', 'gelf_criteria_status', 'tumor_grade',
-    'flipi_risk_category', 'number_of_nodal_sites', 'bulky_disease', 'b_symptoms',
-    'b_symptom_fever', 'b_symptom_night_sweats', 'b_symptom_weight_loss',
-    'gelf_criteria_options', 'ldh_upper_limit_normal',
-    'transformed_to_dlbcl', 'dlbcl_transformation_date', 'dlbcl_transformation_date_precision',
-    'post_transformation_outcome',
-    # Assessment
-    'measurable_disease_by_recist_status',
-    # Clinical (breast cancer)
-    'peripheral_neuropathy_grade', 'toxicity_grade', 'renal_adequacy_status',
-    # Procedures
-    'prior_procedures',
-    # BMI (computed from weight + height)
-    'bmi',
-    # Wearable summaries
-    'wearable_last_sync_at', 'wearable_coverage_ratio_30d',
-    'median_daily_steps_30d', 'active_minutes_per_day_30d', 'activity_trend_30d',
-    'resting_heart_rate_avg_30d', 'hrv_sdnn_avg_30d', 'hrv_rmssd_avg_30d',
-    'oxygen_saturation_min_30d', 'oxygen_saturation_avg_30d', 'respiratory_rate_avg_30d',
-    'sleep_duration_hours_avg_30d', 'vo2_max_avg_30d',
-    'distance_km_per_day_30d', 'walking_speed_avg_30d', 'walking_step_length_avg_30d',
-    'walking_double_support_pct_avg_30d', 'walking_hr_avg_30d',
-    'flights_climbed_per_day_30d', 'active_energy_per_day_30d', 'basal_energy_per_day_30d',
-    'body_mass_avg_30d',
-]
-
 # Public ownership contract for API serializers and writers.  This is broader
 # than ``_OMOP_DERIVED_FIELDS`` because a few Person/Location fields are
 # populated by refresh but intentionally not cleared when their source is
 # incomplete.  They are still OMOP-backed facts, not projection-owned values.
+# The derived field list itself (reset before each refresh so deletions show)
+# lives in omop_core/derived_fields.py, which the provisional models also read.
+from omop_core.derived_fields import _OMOP_DERIVED_FIELDS
 from omop_core.services.genomics_catalog import patient_fields as _genomic_patient_fields
-_OMOP_DERIVED_FIELDS.extend(_genomic_patient_fields())
 
 #: Patient-stated answers that no OMOP fact may populate or replace (#5986).
 #: They are in the descriptor registry for coverage, but an approved concept
@@ -457,6 +290,9 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'no_concomitant_medication_status', 'substance_use_details',
     'geographic_exposure_risk_details', 'no_active_infection_status',
     'concomitant_medication_date', 'planned_therapies', 'spleen_size',
+    # How the cancer is managed now, how it is today, and the main care setting:
+    # patient-described, written to PatientRecord until concepts are curated.
+    'disease_management', 'disease_status', 'care_setting',
 })
 
 
@@ -984,8 +820,8 @@ class OmopSnapshot:
     # Rows whose concept is a proposed mapping's (confidence is not null). The
     # lists above hold real rows only, so a provisional value never reaches
     # patient_record (docs/provisional_data_plan.md, invariant 3).
-    # Raw: not read through _read_values_in_source_units (#2249), so a consumer of
-    # these lists must prove the unit itself before trusting a value.
+    # provisional_measurements is read through _read_values_in_source_units like
+    # the real list (#2249).
     provisional_measurements: list = dataclasses.field(default_factory=list)
     provisional_observations: list = dataclasses.field(default_factory=list)
     provisional_conditions: list = dataclasses.field(default_factory=list)
@@ -1124,6 +960,30 @@ def _split_provisional(rows) -> tuple[list, list]:
     return real, provisional
 
 
+def _code_source_indexes(measurements, observations):
+    """(meas_by_code, meas_by_source, obs_by_code, obs_by_source) for two row lists."""
+    meas_by_code: dict[str, list] = defaultdict(list)
+    meas_by_source: dict[str, list] = defaultdict(list)
+    for m in measurements:
+        cc = getattr(m.measurement_concept, 'concept_code', None)
+        if cc:
+            meas_by_code[cc].append(m)
+        sv = m.measurement_source_value
+        if sv:
+            meas_by_source[sv].append(m)
+
+    obs_by_code: dict[str, list] = defaultdict(list)
+    obs_by_source: dict[str, list] = defaultdict(list)
+    for o in observations:
+        cc = getattr(o.observation_concept, 'concept_code', None)
+        if cc:
+            obs_by_code[cc].append(o)
+        sv = o.observation_source_value
+        if sv:
+            obs_by_source[sv].append(o)
+    return dict(meas_by_code), dict(meas_by_source), dict(obs_by_code), dict(obs_by_source)
+
+
 def _build_snapshot(person: Person) -> OmopSnapshot:
     """Fetch all OMOP rows for *person* in ~6 SQL queries and build lookup indexes.
 
@@ -1143,6 +1003,11 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     measurements, provisional_measurements = _split_provisional(measurements)
     _read_values_in_source_units(person, measurements)
+    # Provisional rows are not unit-converted on write, but read them the same
+    # way, so a consumer never has to prove the unit itself (#2249). With the
+    # switch off nothing reads them, so no work is spent on them.
+    if settings.PROVISIONAL_DATA_ENABLED:
+        _read_values_in_source_units(person, provisional_measurements)
     observations = list(
         Observation.objects
         .filter(person=person, is_erroneous=False)
@@ -1195,25 +1060,8 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     observations = without_cleared_history(observations, 'observation')
 
     # Build code/source indexes
-    meas_by_code: dict[str, list] = defaultdict(list)
-    meas_by_source: dict[str, list] = defaultdict(list)
-    for m in measurements:
-        cc = getattr(m.measurement_concept, 'concept_code', None)
-        if cc:
-            meas_by_code[cc].append(m)
-        sv = m.measurement_source_value
-        if sv:
-            meas_by_source[sv].append(m)
-
-    obs_by_code: dict[str, list] = defaultdict(list)
-    obs_by_source: dict[str, list] = defaultdict(list)
-    for o in observations:
-        cc = getattr(o.observation_concept, 'concept_code', None)
-        if cc:
-            obs_by_code[cc].append(o)
-        sv = o.observation_source_value
-        if sv:
-            obs_by_source[sv].append(o)
+    meas_by_code, meas_by_source, obs_by_code, obs_by_source = _code_source_indexes(
+        measurements, observations)
 
     return OmopSnapshot(
         measurements=measurements,
@@ -1227,10 +1075,10 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         cytogenetic_observations=cytogenetic_observations,
         breast_measurements=breast_measurements,
         clinical_input_observations=clinical_input_observations,
-        meas_by_code=dict(meas_by_code),
-        obs_by_code=dict(obs_by_code),
-        meas_by_source=dict(meas_by_source),
-        obs_by_source=dict(obs_by_source),
+        meas_by_code=meas_by_code,
+        obs_by_code=obs_by_code,
+        meas_by_source=meas_by_source,
+        obs_by_source=obs_by_source,
         provisional_measurements=provisional_measurements,
         provisional_observations=provisional_observations,
         provisional_conditions=provisional_conditions,
@@ -1239,73 +1087,76 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
 
 
-def _get_custom_patient_field_data(snapshot: OmopSnapshot) -> dict[str, object]:
+def _get_custom_patient_field_data(snapshot: OmopSnapshot, person: Person = None) -> dict[str, object]:
     """Project approved editable custom mappings from the latest OMOP facts.
 
-    A selected concept is sufficient for imported data; the generated source key
-    makes user-authored corrections unambiguous when concepts are shared.
+    The values of ``custom_field_answers``, which also says which row answered
+    each field (the provisional pass reads that row's confidence).
+    """
+    return {name: value for name, (value, _row) in custom_field_answers(snapshot, person).items()}
+
+
+def custom_field_answers(snapshot: OmopSnapshot, person: Person = None) -> dict[str, tuple[object, object]]:
+    """``{name: (value, row)}`` for each approved editable custom field a fact answers.
+
+    A selected concept is sufficient for imported data; the field's own source
+    key (``custom:<name>``) marks a value entered in the record editor, which
+    is read back as entered (``custom_field_values.read_value``). The latest
+    fact answers the field, so a newer import replaces an entered value, and
+    on one day the entered value wins. With ``person``, a value cleared in the
+    editor stays cleared against facts of that day or before. Values are
+    JSON-ready.
     """
     from omop_core.models import CustomPatientField
+    from omop_core.services import custom_field_values
 
-    values: dict[str, object] = {}
-    fields = CustomPatientField.objects.filter(
+    values: dict[str, tuple[object, object]] = {}
+    fields = list(CustomPatientField.objects.active().filter(
         mode='editable', mapping__status='approved',
-    ).select_related('mapping__concept')
+    ).select_related('mapping__concept'))
+    cleared = custom_field_values.cleared_days(person, fields) if person is not None else {}
+    # A dropdown reads only as one of its answers (a fact's text or concept); read once.
+    choice_names = [f.field_name for f in fields if f.field_type == 'choice']
+    answers = custom_field_values.AnswerIndex(choice_names) if choice_names else None
     for field in fields:
         mapping = field.mapping
-        table = mapping.omop_table.strip().lower()
-        source = mapping.source_value
+        target = custom_field_values.target_for(mapping.omop_table)
+        source = custom_field_values.source_key(field)
         concept_id = mapping.concept_id
-        rows = []
-        if table == 'measurement':
+        entered: list = []
+        imported: list = []
+        if target in ('measurement', 'observation'):
+            by_source = snapshot.meas_by_source if target == 'measurement' else snapshot.obs_by_source
+            rows = snapshot.measurements if target == 'measurement' else snapshot.observations
+            concept_attr = f'{target}_concept_id'
             if source:
-                rows = list(snapshot.meas_by_source.get(source, ()))
+                entered = list(by_source.get(source, ()))
             if concept_id:
-                seen_ids = {r.measurement_id for r in rows}
-                rows.extend(r for r in snapshot.measurements
-                            if r.measurement_concept_id == concept_id
-                            and r.measurement_id not in seen_ids)
-        elif table == 'observation':
-            if source:
-                rows = list(snapshot.obs_by_source.get(source, ()))
-            if concept_id:
-                seen_ids = {r.observation_id for r in rows}
-                rows.extend(r for r in snapshot.observations
-                            if r.observation_concept_id == concept_id
-                            and r.observation_id not in seen_ids)
-        elif table == 'conditionoccurrence':
-            rows = [row for row in snapshot.conditions if row.condition_concept_id == concept_id]
-        elif table == 'drugexposure':
-            rows = [row for row in snapshot.drug_exposures if row.drug_concept_id == concept_id]
-        elif table == 'procedureoccurrence':
-            rows = [row for row in snapshot.procedures if row.procedure_concept_id == concept_id]
-        if not rows:
+                seen_ids = {row.pk for row in entered}
+                imported = [row for row in rows
+                            if getattr(row, concept_attr) == concept_id and row.pk not in seen_ids]
+        elif target == 'condition':
+            imported = [row for row in snapshot.conditions if row.condition_concept_id == concept_id]
+        elif target == 'drug_exposure':
+            imported = [row for row in snapshot.drug_exposures if row.drug_concept_id == concept_id]
+        elif target == 'procedure':
+            imported = [row for row in snapshot.procedures if row.procedure_concept_id == concept_id]
+        if field.field_type == 'choice':
+            # A fact that matches no answer is not read, and does not hide an
+            # older one that does. A value the editor wrote reads as entered.
+            def reads(row, was_entered, name=field.field_name):
+                return custom_field_values.read_value(
+                    'choice', row, entered=was_entered, answers=answers, name=name) is not None
+            entered = [row for row in entered if reads(row, True)]
+            imported = [row for row in imported if reads(row, False)]
+        row, was_entered = custom_field_values.latest_row(
+            entered, imported, cleared.get((target, source)))
+        if row is None:
             continue
-        row = rows[0]
-        if field.field_type == 'number':
-            value = getattr(row, 'value_as_number', None)
-        elif field.field_type == 'boolean':
-            value = True
-        elif field.field_type == 'date':
-            value = (
-                getattr(row, 'measurement_date', None)
-                or getattr(row, 'observation_date', None)
-                or getattr(row, 'condition_start_date', None)
-                or getattr(row, 'drug_exposure_start_date', None)
-                or getattr(row, 'procedure_date', None)
-            )
-        else:
-            value = (
-                getattr(row, 'value_as_string', None)
-                or getattr(getattr(row, 'value_as_concept', None), 'concept_name', None)
-                or getattr(getattr(row, 'measurement_concept', None), 'concept_name', None)
-                or getattr(getattr(row, 'observation_concept', None), 'concept_name', None)
-                or getattr(getattr(row, 'condition_concept', None), 'concept_name', None)
-                or getattr(getattr(row, 'drug_concept', None), 'concept_name', None)
-                or getattr(getattr(row, 'procedure_concept', None), 'concept_name', None)
-            )
+        value = custom_field_values.read_value(
+            field.field_type, row, entered=was_entered, answers=answers, name=field.field_name)
         if value is not None:
-            values[field.field_name] = value
+            values[field.field_name] = (value, row)
     return values
 
 
@@ -1329,6 +1180,77 @@ def _get_blood_type_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     from omop_core.services.blood_type import blood_type_from_measurements
     rows = snapshot.measurements if snapshot is not None else _build_snapshot(person).measurements
     return {'blood_type': blood_type_from_measurements(rows)}
+
+
+def _section_readers():
+    """The section extractors ``refresh_patient_record`` runs, in the order it runs them.
+
+    One definition, read by the real refresh and by the provisional pass
+    (``PROVISIONAL_SECTION_READERS`` names the subset the pass runs), so the two
+    cannot disagree about which readers run or which wins a field (#2646).
+    """
+    return (
+        _get_demographics,
+        _get_blood_type_data,
+        _get_location_data,
+        _get_disease_data,
+        _get_active_condition_data,
+        _get_treatment_data,
+        _get_vitals_data,
+        _get_biomarker_data,
+        _get_genomics_pathology_data,
+        _get_staging_data,
+        _get_social_data,
+        _get_behavior_data,
+        _get_assertion_data,
+        _get_infection_data,
+        _get_assessment_data,
+        _get_laboratory_data,
+        _get_performance_data,
+        _get_genetic_mutations,
+        _get_tumor_size_data,
+        _get_cll_data,
+        _get_lymphoma_data,
+        _get_bc_clinical_data,
+        _get_prior_procedures,
+        _get_wearable_data,
+        _get_mm_specific_data,
+        _get_sct_cytogenetic_data,
+    )
+
+
+def provisional_section_readers():
+    """The readers the provisional pass runs: those whose fields can carry a confidence,
+    in the real refresh's relative order."""
+    # Vitals are here so a proposed weight and height can give a BMI (#2661).
+    # The wearable summaries are here so a 30-day metric whose readings came in
+    # under a proposed wearable mapping is shown, marked provisional (#2835).
+    wanted = {_get_assertion_data, _get_laboratory_data, _get_vitals_data, _get_wearable_data}
+    return tuple(fn for fn in _section_readers() if fn in wanted)
+
+
+def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs,
+                    seen=None) -> dict:
+    """Values from approved field mappings, as the refresh applies them.
+
+    The lab extractor has already selected the latest code across canonical and
+    approved-alias results (including unit handling), so an older exact mapping
+    row must not overwrite a field it decided. Shared with the provisional pass.
+    ``seen``, when given, collects every field a mapping produced, including
+    those not applied, as the refresh's ``derived_fields`` record.
+    """
+    from omop_core.services.omop_projection import curated_values_from_snapshot
+    values = {}
+    for field, value in curated_values_from_snapshot(
+        snapshot, confirmed_clinical_fields=confirmed_inputs,
+    ).items():
+        if seen is not None:
+            seen.add(field)
+        if field in _ANSWER_LINE_FIELDS and value is not None:
+            value = _answer_line(field, value)
+        if field not in lab_derived_fields and _fits_column(patient_info, field, value):
+            values[field] = value
+    return values
 
 
 def refresh_patient_record(person: Person) -> PatientRecord:
@@ -1367,12 +1289,19 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             if value_field in preserved and hasattr(patient_info, unit_field):
                 preserved[unit_field] = getattr(patient_info, unit_field)
                 preserved_units.add(unit_field)
+        # Created fields have no column: their pending edits are named
+        # ``custom_fields.<name>`` and held in the custom_fields object.
+        from omop_core.services import custom_field_removal, custom_field_values
+        pending_custom = custom_field_values.pending_values(patient_info)
+        previous_custom_fields = dict(patient_info.custom_fields or {})
+        previous_user_edited = list(patient_info.user_edited_fields or [])
 
         # Clear all OMOP-derived fields before re-deriving so deletions are reflected.
         _clear_derived_fields(patient_info)
 
         # Pre-fetch all OMOP rows once (~6 queries) instead of per-section.
         snapshot = _build_snapshot(person)
+        full_snapshot = snapshot   # keeps the provisional_* lists for the provisional pass
         from omop_core.services.cancer_details import primary_snapshot
         snapshot, linked_cancer_values = primary_snapshot(person, snapshot)
 
@@ -1387,34 +1316,7 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         # Populate all sections
         lab_derived_fields = set()
         lab_dates = {}
-        for section_fn in [
-            _get_demographics,
-            _get_blood_type_data,
-            _get_location_data,
-            _get_disease_data,
-            _get_active_condition_data,
-            _get_treatment_data,
-            _get_vitals_data,
-            _get_biomarker_data,
-            _get_genomics_pathology_data,
-            _get_staging_data,
-            _get_social_data,
-            _get_behavior_data,
-            _get_assertion_data,
-            _get_infection_data,
-            _get_assessment_data,
-            _get_laboratory_data,
-            _get_performance_data,
-            _get_genetic_mutations,
-            _get_tumor_size_data,
-            _get_cll_data,
-            _get_lymphoma_data,
-            _get_bc_clinical_data,
-            _get_prior_procedures,
-            _get_wearable_data,
-            _get_mm_specific_data,
-            _get_sct_cytogenetic_data,
-        ]:
+        for section_fn in _section_readers():
             if section_fn is _get_laboratory_data:
                 # The extractor's own selection names the day of the winning
                 # fact per field; a newer import retires an older pending pair
@@ -1434,20 +1336,24 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         # for it, and the snapshot memo makes this the same answer.
         slim_components = _slim_components_from_snapshot(snapshot)
 
-        patient_info.custom_fields = _get_custom_patient_field_data(snapshot)
-        from omop_core.services.omop_projection import curated_values_from_snapshot
+        # A pending created-field edit wins until derivation represents it,
+        # and is put back before any formula reads these values.
+        patient_info.custom_fields, pending_custom_keys = custom_field_values.restore_pending(
+            _get_custom_patient_field_data(snapshot, person), pending_custom)
+        # A retired created field has no reader, but its stored value is kept as it was
+        # so that restoring the field finds it (custom_field_removal).
+        retired_custom = custom_field_removal.retired_values(previous_custom_fields)
+        if retired_custom:
+            patient_info.custom_fields = {**(patient_info.custom_fields or {}), **retired_custom}
+        pending_custom_keys = set(pending_custom_keys) | custom_field_removal.retired_pins(
+            previous_user_edited)
+
         confirmed_inputs = set()
-        for field, value in curated_values_from_snapshot(
-            snapshot, confirmed_clinical_fields=confirmed_inputs,
+        for field, value in _curated_values(
+            patient_info, snapshot, lab_derived_fields, confirmed_inputs,
+            seen=derived_fields,
         ).items():
-            # The lab extractor has already selected the latest code across
-            # canonical and approved-alias results (including unit handling).
-            # An older exact FCM row must not overwrite that latest result.
-            if field in _ANSWER_LINE_FIELDS and value is not None:
-                value = _answer_line(field, value)
-            if field not in lab_derived_fields and _fits_column(patient_info, field, value):
-                setattr(patient_info, field, value)
-            derived_fields.add(field)
+            setattr(patient_info, field, value)
 
         for field, value in linked_cancer_values.items():
             width = PatientRecord._meta.get_field(field).max_length
@@ -1588,7 +1494,8 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         course_values = supportive_course_summary(person)
         for field, value in course_values.items():
             setattr(patient_info, field, value)
-        patient_info.user_edited_fields = sorted(set(still_orphaned) - course_values.keys())
+        patient_info.user_edited_fields = sorted(
+            (set(still_orphaned) - course_values.keys()) | pending_custom_keys)
 
         patient_info.derivation_version = DERIVATION_VERSION
         patient_info.derived_at = timezone.now()
@@ -1614,7 +1521,26 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         )
         if retired_values:
             write_record_revisions(record, retired_values, changed_by='system')
+        if settings.PROVISIONAL_DATA_ENABLED:
+            # The second, provisional picture, in the same transaction so it is
+            # as fresh as the record it overlays (docs/provisional_data_plan.md).
+            from omop_core.services.provisional_record import write_provisional_pair
+            write_provisional_pair(person, full_snapshot, record, user_edited)
         return record
+
+
+def combine_b_symptoms(values) -> bool | None:
+    """The composite B-symptoms answer from fever, night sweats and weight loss.
+
+    Any present symptom is True, all three recorded absent is False, anything
+    else is unknown. The real recompute and the provisional computation share it.
+    """
+    values = list(values)
+    if any(v is True for v in values):
+        return True
+    if all(v is False for v in values):
+        return False
+    return None
 
 
 def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fields=(),
@@ -1948,12 +1874,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     _b_symptom_fields = ('b_symptom_fever', 'b_symptom_night_sweats', 'b_symptom_weight_loss')
     _vals = [getattr(patient_info, f) for f in _b_symptom_fields]
     if any(f in changed_fields for f in _b_symptom_fields) or any(v is not None for v in _vals):
-        if any(v is True for v in _vals):
-            patient_info.b_symptoms = True
-        elif all(v is False for v in _vals):
-            patient_info.b_symptoms = False
-        else:
-            patient_info.b_symptoms = None
+        patient_info.b_symptoms = combine_b_symptoms(_vals)
     _compute_derived_fields(patient_info, apply_formulas=False)
     _clear_overflowing_decimal_fields(patient_info)
     patient_info.save()
@@ -2267,6 +2188,45 @@ def _is_context_only_disease(name):
     ))
 
 
+# One answer per name while a caller holds ``canonical_disease_names()``: the
+# provisional pass asks for the same few cancer names over and over (one per
+# condition row, per reader) and a curator's edit cannot land inside one pass.
+# Outside it every call reads the table, as before.
+_DISEASE_NAME_MEMO = contextvars.ContextVar('disease_name_memo', default=None)
+
+
+@contextlib.contextmanager
+def canonical_disease_names(names=()):
+    """Memoize ``_canonicalize_disease`` inside the block; *names* are read in one query.
+
+    A name outside the alias table costs one lookup. A pass that knows its names
+    up front reads them together, so its cost does not grow with the number of
+    distinct names.
+    """
+    memo = {}
+    wanted = {name.strip() for name in names if name and name.strip()
+              and name.strip().lower() not in _DISEASE_ALIASES}
+    if wanted:
+        try:
+            from omop_core.models import DiseaseCategoryMapping
+            lowered = {name.lower(): name for name in wanted}
+            found = {}
+            for row in (DiseaseCategoryMapping.objects.annotate(_lower=Lower('disease_name'))
+                        .filter(_lower__in=list(lowered)).order_by('disease_name')):
+                found.setdefault(row._lower, row)      # the first row, as ``.first()`` would take
+            titles = _category_titles()
+            for key in lowered:
+                row = found.get(key)
+                memo[key] = titles.get(row.category) if row else None
+        except DatabaseError:
+            memo.clear()      # Table may not exist during early migrations
+    token = _DISEASE_NAME_MEMO.set(memo)
+    try:
+        yield
+    finally:
+        _DISEASE_NAME_MEMO.reset(token)
+
+
 def _canonicalize_disease(name: str) -> str:
     """Map a raw OMOP condition concept name to EXACT's canonical disease title.
 
@@ -2281,15 +2241,21 @@ def _canonicalize_disease(name: str) -> str:
     alias = _DISEASE_ALIASES.get(normalized)
     if alias:
         return alias
+    memo = _DISEASE_NAME_MEMO.get()
+    if memo is not None and normalized in memo:
+        return memo[normalized] or name         # None: no title, keep the caller's spelling
     # Fallback: consult the DiseaseCategoryMapping table
+    title = None
     try:
         from omop_core.models import DiseaseCategoryMapping
         row = DiseaseCategoryMapping.objects.filter(disease_name__iexact=name.strip()).first()
         if row:
-            return _category_titles().get(row.category, name)
+            title = _category_titles().get(row.category)
     except DatabaseError:
         pass  # Table may not exist during early migrations
-    return name
+    if memo is not None:
+        memo[normalized] = title
+    return title or name
 
 
 SAMPLE_DISEASE_STATUS_SOURCE_VALUE = 'sample-patient-disease-status'
@@ -2338,9 +2304,16 @@ _CANONICAL_DISEASES = frozenset({
 
 
 def _condition_slug(condition) -> str:
-    concept_name = _usable_concept_name(condition.condition_concept) if condition.condition_concept_id else None
-    name = concept_name or condition.condition_source_value or ''
-    return _disease_name_to_slug(_canonicalize_disease(name)) if name.strip() else ''
+    # Canonicalizing a name reads the curated disease categories, and the ranking
+    # and the slug list both ask for every cancer's slug on each refresh: one
+    # answer per row object, which lives as long as one snapshot.
+    memo = condition.__dict__.get('_slug_memo')
+    if memo is None:
+        concept_name = _usable_concept_name(condition.condition_concept) if condition.condition_concept_id else None
+        name = concept_name or condition.condition_source_value or ''
+        memo = condition.__dict__['_slug_memo'] = (
+            _disease_name_to_slug(_canonicalize_disease(name)) if name.strip() else '')
+    return memo
 
 
 def _cancers_with_lines(person, snapshot: OmopSnapshot, today) -> tuple[set, set]:
@@ -2644,20 +2617,33 @@ def _get_active_condition_data(person: Person, snapshot: OmopSnapshot = None) ->
             for condition in current_conditions
         )
 
+    malignancies = malignancy_rows(current_conditions)
+    if malignancies is not None:
+        data['active_malignancies'] = sorted(malignancies)
+
+    return data
+
+
+def malignancy_rows(current_conditions) -> dict | None:
+    """Name -> the conditions that give it, for ``active_malignancies``; None when the
+    malignancy hierarchy is not loaded.
+
+    *current_conditions* are already filtered to the current ones. Shared with the
+    provisional pass, which runs it over provisional conditions and needs the rows
+    to say which proposals decided each name.
+    """
     malignancy_ids = _active_condition_descendant_ids(
         _ACTIVE_CONDITION_ROOT_CODES['active_malignancies']
     )
-    if malignancy_ids is not None:
-        names = {
-            name
-            for condition in current_conditions
-            if condition.condition_concept_id in malignancy_ids
-            for name in [_usable_concept_name(condition.condition_concept)]
-            if name
-        }
-        data['active_malignancies'] = sorted(names)
-
-    return data
+    if malignancy_ids is None:
+        return None
+    named = {}
+    for condition in current_conditions:
+        if condition.condition_concept_id in malignancy_ids:
+            name = _usable_concept_name(condition.condition_concept)
+            if name:
+                named.setdefault(name, []).append(condition)
+    return named
 
 
 def _disease_name_to_slug(name: str) -> str:
@@ -2667,6 +2653,24 @@ def _disease_name_to_slug(name: str) -> str:
     slug = re.sub(r'[^a-z0-9]+', '-', slug)
     slug = slug.strip('-')
     return slug[:100]
+
+
+def recent_medications(drug_exposures) -> tuple[list, list]:
+    """(names, rows) of the medications ``concomitant_medications`` lists.
+
+    *drug_exposures* is ordered oldest first. Of the last ten rows, the five
+    newest are taken, newest first, and a nameless one among them is dropped
+    rather than replaced by an older row, so fewer than five names are possible. Shared with the
+    provisional pass, which runs it over provisional rows only and needs the
+    rows to say which proposals decided the field.
+    """
+    names, rows = [], []
+    for drug in list(reversed(drug_exposures[-10:]))[:5]:
+        name = _usable_concept_name(drug.drug_concept) or drug.drug_source_value
+        if name:
+            names.append(name)
+            rows.append(drug)
+    return names, rows
 
 
 def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -2684,13 +2688,7 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data['medication_contexts'] = {str(pk): values for pk, values in
         medication_contexts(person.pk, [row.pk for row in drug_exposures]).items()}
 
-    recent_drugs = list(reversed(drug_exposures[-10:]))
-
-    current_meds = []
-    for drug in recent_drugs[:5]:
-        name = _usable_concept_name(drug.drug_concept) or drug.drug_source_value
-        if name:
-            current_meds.append(name)
+    current_meds, _ = recent_medications(drug_exposures)
     if current_meds:
         data['concomitant_medications'] = ', '.join(current_meds)
 
@@ -6379,16 +6377,18 @@ def _get_prior_procedures(person: Person, snapshot: OmopSnapshot = None) -> dict
     procedures = snapshot.procedures  # already ordered -procedure_date
 
     if procedures:
-        procedure_list = []
-        for proc in procedures:
-            procedure_list.append({
-                'procedure': proc.procedure_concept.concept_name if proc.procedure_concept else 'Unknown',
-                'date': str(proc.procedure_date) if proc.procedure_date else None,
-                'concept_id': proc.procedure_concept_id,
-            })
-        data['prior_procedures'] = procedure_list
+        data['prior_procedures'] = [procedure_item(proc) for proc in procedures]
 
     return data
+
+
+def procedure_item(proc) -> dict:
+    """One ``prior_procedures`` entry. Shared with the provisional pass."""
+    return {
+        'procedure': proc.procedure_concept.concept_name if proc.procedure_concept else 'Unknown',
+        'date': str(proc.procedure_date) if proc.procedure_date else None,
+        'concept_id': proc.procedure_concept_id,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -6659,9 +6659,15 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
             setattr(patient_info, field, overrides[field])
     values = _formula_values(patient_info)
     custom_fields = dict(patient_info.custom_fields or {})
-    custom_field_names = set(CustomPatientField.objects.filter(
-        mode='computed', mapping__status='approved',
-    ).values_list('field_name', flat=True))
+    # A retired created field's formula does not run: its stored result is kept as it was.
+    custom_field_names, retired_names = set(), set()
+    for name, mode, retired_at, approved in CustomPatientField.objects.filter(
+            Q(retired_at__isnull=False) | Q(mode='computed', mapping__status='approved'),
+    ).values_list('field_name', 'mode', 'retired_at', 'mapping__status'):
+        if retired_at is not None:
+            retired_names.add(name)
+        elif mode == 'computed' and approved == 'approved':
+            custom_field_names.add(name)
     changed_fields = set()
     # #5666/#2343: these are explicit answers. The database also refuses an
     # active formula row, but the evaluator skips them defensively so an older
@@ -6673,7 +6679,7 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
     for field_formula in FieldFormula.objects.filter(is_active=True).order_by('field_name'):
         if field_formula.field_name in AUTHORED_ANSWER_FORMULA_FIELDS:
             continue
-        if field_formula.field_name in overrides:
+        if field_formula.field_name in overrides or field_formula.field_name in retired_names:
             continue
         try:
             value = evaluate_formula(field_formula.formula, values)
@@ -6701,7 +6707,7 @@ def recompute_formula_field(field_formula) -> int:
         return 0
     updated = 0
     from omop_core.models import CustomPatientField
-    custom_field_names = set(CustomPatientField.objects.values_list('field_name', flat=True))
+    custom_field_names = set(CustomPatientField.objects.active().values_list('field_name', flat=True))
     for patient_info in PatientRecord.objects.iterator(chunk_size=500):
         changed_fields = _apply_active_field_formulas(patient_info)
         if changed_fields:
@@ -6709,10 +6715,22 @@ def recompute_formula_field(field_formula) -> int:
                 field: getattr(patient_info, field) for field in changed_fields
                 if field in {model_field.name for model_field in PatientRecord._meta.concrete_fields}
             }
-            if changed_fields & custom_field_names:
-                updates['custom_fields'] = patient_info.custom_fields
             updates['updated_at'] = timezone.now()
-            PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
+            computed = changed_fields & custom_field_names
+            if not computed:
+                PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
+            else:
+                # custom_fields also holds values people entered. Only the
+                # computed keys are written, over the object as it is now and
+                # under the record's lock, so an edit saved since this record
+                # was read is not put back to what it was.
+                with transaction.atomic():
+                    current = (PatientRecord.objects.select_for_update()
+                               .values_list('custom_fields', flat=True).get(pk=patient_info.pk))
+                    results = patient_info.custom_fields or {}
+                    updates['custom_fields'] = {
+                        **(current or {}), **{name: results.get(name) for name in computed}}
+                    PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
             updated += 1
     return updated
 

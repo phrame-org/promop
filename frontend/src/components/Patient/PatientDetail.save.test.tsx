@@ -111,7 +111,7 @@ beforeEach(() => {
   __resetWritableFieldsCache();
   (api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
     if (url.includes('writable-fields')) return Promise.resolve({ data: DESCRIPTORS });
-    if (url.includes('/patient-info/')) {
+    if (/\/v1\/patient-records\/\d+\//.test(url)) {  // the page and the Labs store both read v1 (#2845)
       return Promise.resolve({
         data: { patient_info: { ...PATIENT }, user: null, patient_name: PATIENT.patient_name },
       });
@@ -267,7 +267,8 @@ describe('PatientDetail save — the edit, not the record', () => {
   it('shows the standalone Labs rows read-only when the record read says so (#2577)', async () => {
     (api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
       if (url.includes('writable-fields')) return Promise.resolve({ data: DESCRIPTORS });
-      if (url.includes('/patient-info/')) {
+      // The page and the Labs store both read the v1 record (#2845).
+      if (/\/v1\/patient-records\/\d+\//.test(url)) {
         return Promise.resolve({
           data: {
             patient_info: { ...PATIENT }, user: null,
@@ -366,7 +367,7 @@ describe('PatientDetail save — the edit, not the record', () => {
   it('does not PATCH at all when the descriptor cannot be fetched', async () => {
     (api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
       if (url.includes('writable-fields')) return Promise.reject(new Error('offline'));
-      if (url.includes('/patient-info/')) {
+      if (/\/v1\/patient-records\/\d+\//.test(url)) {  // the page and the Labs store both read v1 (#2845)
         return Promise.resolve({
           data: { patient_info: { ...PATIENT }, user: null, patient_name: PATIENT.patient_name },
         });

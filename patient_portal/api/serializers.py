@@ -2,6 +2,8 @@ from typing import Any
 
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
+
+from .public_errors import public_errors
 from patient_portal.models import Identity, PatientConsent, PatientMessage
 from omop_core.models import (
     UNPLACED_TAB,
@@ -16,6 +18,7 @@ from omop_core.models import (
 from omop_oncology.models import Episode, EpisodeEvent
 from datetime import date
 import re
+from django.db import transaction
 from django.utils.timezone import localdate
 from django.utils import timezone
 from omop_core.services.access import get_admin_access_paths, has_org_admin_access, has_explicit_org_admin_access
@@ -197,6 +200,21 @@ class UserSerializer(serializers.ModelSerializer):
         return sorted(accesses, key=lambda access: access['org_name'].lower())
 
 
+class ReaderAccountSerializer(serializers.ModelSerializer):
+    """What a reader of a patient's record learns of the account linked to it.
+
+    Identity only: no staff flag, role, grant, delegation or password state.
+    ``PatientRecordViewSet`` returns the full ``UserSerializer`` to anyone who
+    can read the record; ``PatientRecordV1ViewSet`` uses this unless the reader
+    is that account or administers its organization (#2845).
+    """
+
+    class Meta:
+        model = Identity
+        fields = ['id', 'name', 'email']
+        read_only_fields = fields
+
+
 class OrganizationSerializer(serializers.ModelSerializer):
     can_manage_access = serializers.SerializerMethodField()
 
@@ -317,6 +335,23 @@ class GroupAccessSerializer(serializers.ModelSerializer):
         return obj.redirect_url or None
 
 
+class GroupAccessV1Serializer(GroupAccessSerializer):
+    """A grant on /api/v1/: a patient grant names the record it is for (#2838).
+
+    ``person_id`` comes from the view's ``patient_record_links`` context,
+    which holds only the records this reader can open; the serializer looks
+    nothing up, so a grant without an entry is null.
+    """
+    person_id = serializers.SerializerMethodField()
+
+    class Meta(GroupAccessSerializer.Meta):
+        fields = GroupAccessSerializer.Meta.fields + ['person_id']
+        read_only_fields = fields
+
+    def get_person_id(self, obj):
+        return self.context.get('patient_record_links', {}).get(obj.id)
+
+
 class PatientListSerializer(serializers.ModelSerializer):
     """Serializer for patient list view with key fields"""
     person_id = serializers.IntegerField(source='person.person_id', read_only=True)
@@ -382,7 +417,17 @@ class PatientListSerializer(serializers.ModelSerializer):
         return ', '.join(str(value).strip() for value in (obj.city, obj.region, obj.country) if value and str(value).strip())
 
     def to_representation(self, instance):
+        # With the site switch on, a column the record leaves empty shows its
+        # proposal (omop_core.services.provisional_record.overlay), and
+        # ``provisional_fields`` says which. The page's queryset carries the
+        # provisional rows (select_related), so this adds no query per row.
+        from omop_core.services.provisional_record import overlay
+        # The list rows show scalars only: the list summaries (genomics, data gaps)
+        # read the approved lists, and the proposed items are the record read's.
+        instance, marks = overlay(instance, lists=False, custom=False)
         data = super().to_representation(instance)
+        if marks:
+            data['provisional_fields'] = marks
         # A reader without curation access -- a demo-org browse by an
         # analyst or a patient-role grant (#2460) -- is withheld every
         # patient's demographics, as if each had opted in; otherwise only
@@ -1017,6 +1062,18 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         # Server-managed bookkeeping, not a clinical value the client reads or
         # writes (#2426). `fields = '__all__'` would otherwise expose it.
         data.pop('pending_source_pair_dates', None)
+        # A record seen through ``overlay`` says which items of a list it holds
+        # are proposals; the views add the field marks (``provisional_fields``).
+        proposed_items = getattr(instance, 'provisional_items', None)
+        if proposed_items:
+            data['provisional_items'] = proposed_items
+        # A record with more than one cancer has each one's extension, not only the
+        # primary's (#2182): the Disease Categories to draw, primary first. Only for
+        # such a record, so the usual one costs nothing extra.
+        slugs = instance.disease_slugs or []
+        if len(slugs) > 1:
+            from omop_core.services import disease_profiles
+            data['disease_categories'] = disease_profiles.record_categories(instance.disease, slugs)
         return self._apply_demographic_redaction(instance, data)
 
     # PHR-S FM PH.1.2#05 — consent/preference-driven demographic rendering.
@@ -1990,9 +2047,52 @@ class InterchangeAgreementSerializer(serializers.ModelSerializer):
         return obj.is_in_effect()
 
 
+def _clean_field_diseases(value):
+    """The Disease Category codes a field's scope may name (#2331)."""
+    from omop_core.services import disease_profiles
+    with public_errors(disease_profiles.ScopeError):
+        return disease_profiles.clean_codes(value)
+
+
 class FieldConceptMappingSerializer(serializers.ModelSerializer):
     reviewer = serializers.CharField(source='reviewer.username', read_only=True, default=None)
     makes_field_writable = serializers.SerializerMethodField()
+    # The field's scope: the diseases whose extension it is in, by Disease
+    # Category code. An empty list makes it part of the base record; leaving
+    # the key out changes nothing. Stored as FieldDiseaseMembership rows keyed
+    # by the field's name, not on this row (#2331).
+    diseases = serializers.ListField(
+        child=serializers.CharField(max_length=30), required=False, write_only=True,
+    )
+
+    def validate_diseases(self, value):
+        # A scope takes effect at once and has no proposal stage, so it is
+        # for approvers, as ``PUT field-mappings/<name>/diseases/`` is.
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if request is not None and not (getattr(user, 'is_staff', False) or has_org_admin_access(user)):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied(
+                'Only org admins and staff can change which Disease Categories a field belongs to.')
+        return _clean_field_diseases(value)
+
+    def to_representation(self, instance):
+        from omop_core.services import disease_profiles
+        from omop_core.models import FieldDiseaseMembership
+        data = super().to_representation(instance)
+        data['diseases'] = sorted(FieldDiseaseMembership.objects.filter(
+            field_name=instance.field_name).values_list('disease', flat=True))
+        data['scope'] = disease_profiles.scope_of(data['diseases'])
+        return data
+
+    def _set_diseases(self, field_name, diseases):
+        """Apply a scope sent with the mapping; ``None`` means it was not sent."""
+        if diseases is None:
+            return
+        from omop_core.services import disease_profiles
+        request = self.context.get('request')
+        disease_profiles.set_field_diseases(
+            field_name, diseases, user=request.user if request else None)
 
     def get_makes_field_writable(self, obj) -> bool:
         """Whether this row is complete enough to make its field editable.
@@ -2027,6 +2127,7 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
             # Which patient tab the field renders on, last and on its own row
             # (#2328). Blank keeps the code's placement; "omop" is unplaced.
             'tab',
+            'diseases',
         ]
         read_only_fields = ['provenance', 'id', 'reviewer', 'reviewed_at', 'created_at', 'updated_at']
 
@@ -2081,10 +2182,16 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
             genomic_components = {'genetic_mutations.' + a['key'] for a in components()}
             # A custom field lives in custom_fields, not a column, and its
             # mapping is curated through this same endpoint (#2328).
-            custom_names = set(CustomPatientField.objects.values_list('field_name', flat=True))
+            custom_names = set(CustomPatientField.objects.active().values_list('field_name', flat=True))
             if field_name not in concrete_names | genomic_components | custom_names:
                 raise serializers.ValidationError({
                     'field_name': f"'{field_name}' is not a concrete PatientRecord field."
+                })
+        if attrs.get('diseases'):
+            from omop_core.services import disease_profiles
+            if field_name not in disease_profiles.field_names():
+                raise serializers.ValidationError({
+                    'diseases': f"'{field_name}' is not a field that can have a scope."
                 })
         status_value = attrs.get('status', getattr(self.instance, 'status', None))
         omop_table = attrs.get('omop_table', getattr(self.instance, 'omop_table', ''))
@@ -2106,7 +2213,27 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
                         f'omop_table/source_value key; already used by {other.field_name}.'
                     )
                 })
+        self._validate_dropdown_recipe(attrs)
         return attrs
+
+    def _validate_dropdown_recipe(self, attrs):
+        """A created dropdown's mapping stays one that can hold and read back a coded answer.
+
+        Re-pointed to a table with no value columns, every later edit would stay pending and
+        values already saved would stop reading back; the value kind is what writes the concept.
+        """
+        custom = getattr(self.instance, 'custom_patient_field', None) if self.instance else None
+        if custom is None or custom.field_type != 'choice':
+            return
+        from omop_core.services import custom_field_values
+        errors = {}
+        if 'omop_table' in attrs and (
+                custom_field_values.target_for(attrs['omop_table']) not in custom_field_values.CHOICE_TABLES):
+            errors['omop_table'] = 'A dropdown is stored in Measurement or Observation, the tables that hold a coded answer.'
+        if 'value_kind' in attrs and attrs['value_kind'] != 'concept':
+            errors['value_kind'] = 'A dropdown stores its answer as a concept.'
+        if errors:
+            raise serializers.ValidationError(errors)
 
     def create(self, validated_data):
         from omop_core.services.field_mapping_provenance import CURATOR_PROVENANCE, user_provenance
@@ -2116,7 +2243,11 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
             validated_data['reviewer'] = request.user
             validated_data['reviewed_at'] = timezone.now()
             validated_data['provenance'] = user_provenance(request.user)
-        return super().create(validated_data)
+        diseases = validated_data.pop('diseases', None)
+        with transaction.atomic():
+            instance = super().create(validated_data)
+            self._set_diseases(instance.field_name, diseases)
+        return instance
 
     def update(self, instance, validated_data):
         """Provenance names whoever supplied the mapping in force (#1719).
@@ -2150,14 +2281,23 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
             validated_data['provenance'] = user_provenance(request.user)
         elif recipe_changed:
             validated_data['provenance'] = CURATOR_PROVENANCE
-        instance = super().update(instance, validated_data)
-        # A custom field carries its own tab for the custom-field list and its
-        # ordering; the mapping's placement is the one readers resolve, so a
-        # change here follows through (#2328).
-        custom = getattr(instance, 'custom_patient_field', None)
-        if 'tab' in validated_data and custom is not None:
-            custom.tab = instance.tab or UNPLACED_TAB
-            custom.save(update_fields=['tab', 'updated_at'])
+        # Scope is a membership edit and nothing else: it is not part of the
+        # recipe, so setting it neither signs the mapping off nor re-attributes it.
+        diseases = validated_data.pop('diseases', None)
+        with transaction.atomic():
+            # A save that carries only a scope does not touch the mapping row:
+            # saving it would re-run the field's OMOP projection over every
+            # patient record for an edit that changes no fact.
+            if validated_data:
+                instance = super().update(instance, validated_data)
+                # A custom field carries its own tab for the custom-field list and its
+                # ordering; the mapping's placement is the one readers resolve, so a
+                # change here follows through (#2328).
+                custom = getattr(instance, 'custom_patient_field', None)
+                if 'tab' in validated_data and custom is not None:
+                    custom.tab = instance.tab or UNPLACED_TAB
+                    custom.save(update_fields=['tab', 'updated_at'])
+            self._set_diseases(instance.field_name, diseases)
         return instance
 
 
@@ -2170,16 +2310,55 @@ class CustomPatientFieldSerializer(serializers.ModelSerializer):
     concept_code = serializers.CharField(source='mapping.concept_code', read_only=True)
     omop_table = serializers.CharField(source='mapping.omop_table', read_only=True)
     unit = serializers.CharField(source='mapping.unit', read_only=True)
+    # Whose record the field is part of (#2331): the base record, or the
+    # extension of the diseases listed. A list view passes every field's
+    # diseases in the context so this is not a query per row.
+    diseases = serializers.SerializerMethodField()
+    scope = serializers.SerializerMethodField()
+    # A dropdown's answers as a built-in select lists them (``{value, code,
+    # label?}``); none for any other type. A list view passes them in the context.
+    options = serializers.SerializerMethodField()
+
+    def get_options(self, obj) -> list[dict] | None:
+        if obj.field_type != 'choice':
+            return None
+        by_field = self.context.get('field_options')
+        if by_field is None:
+            from omop_core.services import custom_field_values
+            by_field = custom_field_values.options_for([obj.field_name])
+        return list(by_field.get(obj.field_name, []))
+
+    def get_diseases(self, obj) -> list[str]:
+        by_field = self.context.get('field_diseases')
+        if by_field is None:
+            from omop_core.models import FieldDiseaseMembership
+            return sorted(FieldDiseaseMembership.objects.filter(
+                field_name=obj.field_name).values_list('disease', flat=True))
+        return list(by_field.get(obj.field_name, []))
+
+    def get_scope(self, obj) -> str:
+        from omop_core.services import disease_profiles
+        return disease_profiles.scope_of(self.get_diseases(obj))
 
     class Meta:
         model = CustomPatientField
         fields = [
             'id', 'field_name', 'display_name', 'tab', 'field_type',
-            'mode',
+            'mode', 'scope', 'diseases',
             'mapping_status', 'concept_id', 'concept_name', 'vocabulary_id',
-            'concept_code', 'omop_table', 'unit', 'created_at', 'updated_at',
+            'concept_code', 'omop_table', 'unit', 'options', 'retired_at', 'created_at', 'updated_at',
         ]
         read_only_fields = fields
+
+
+class CustomFieldAnswerSerializer(serializers.Serializer):
+    """One answer of a dropdown being created: the label, what is stored, its concept."""
+    label = serializers.CharField(max_length=200)
+    # What a save stores; the label when omitted, as for any answer (#1225).
+    value = serializers.CharField(max_length=200, required=False, allow_blank=True, default='')
+    # The standard concept the answer means, written as value_as_concept_id.
+    concept = serializers.PrimaryKeyRelatedField(
+        queryset=Concept.objects.all(), required=False, allow_null=True, default=None)
 
 
 class CustomPatientFieldCreateSerializer(serializers.Serializer):
@@ -2196,6 +2375,16 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
     unit = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
     notes = serializers.CharField(required=False, allow_blank=True, default='')
     formula = serializers.CharField(required=False, allow_blank=False)
+    # Disease Category codes; empty or omitted makes the field part of the
+    # base record, a field of every patient (#2331).
+    diseases = serializers.ListField(
+        child=serializers.CharField(max_length=30), required=False, default=list,
+    )
+    # A dropdown's answers, in order; required for one and refused for any other type.
+    answers = CustomFieldAnswerSerializer(many=True, required=False, default=list, max_length=200)
+
+    def validate_diseases(self, value):
+        return _clean_field_diseases(value)
 
     def validate_confirm_patient_record(self, value):
         if not value:
@@ -2214,7 +2403,12 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
         }
         if candidate in concrete_names:
             raise serializers.ValidationError('This name is already a PatientRecord field.')
-        if CustomPatientField.objects.filter(field_name=candidate).exists():
+        existing = CustomPatientField.objects.filter(field_name=candidate).first()
+        if existing is not None and existing.retired_at is not None:
+            raise serializers.ValidationError(
+                'A removed field uses this name. Restore it from the removed fields '
+                '(its stored values are kept), or delete it permanently first.')
+        if existing is not None:
             raise serializers.ValidationError('A custom PatientRecord field already uses this name.')
         if FieldConceptMapping.objects.filter(field_name=candidate).exists():
             raise serializers.ValidationError('A field mapping already uses this name.')
@@ -2226,7 +2420,76 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError('Select the OMOP table where this fact is stored.')
         return value
 
+    def _validate_answers(self, attrs):
+        """A dropdown needs answers that are distinct, stored distinctly, with usable concepts."""
+        from omop_core.services import custom_field_values, field_choices, field_value_mappings
+
+        answers = attrs.get('answers') or []
+        if attrs['field_type'] != 'choice':
+            if answers:
+                raise serializers.ValidationError(
+                    {'answers': 'Only a dropdown field has answers.'})
+            return attrs
+        if attrs['mode'] != 'editable':
+            raise serializers.ValidationError(
+                {'mode': 'A dropdown is chosen by a person; it cannot be computed.'})
+        if custom_field_values.target_for(attrs['omop_table']) not in custom_field_values.CHOICE_TABLES:
+            raise serializers.ValidationError(
+                {'omop_table': 'A dropdown is stored in Measurement or Observation, '
+                               'the tables that hold a coded answer.'})
+        if not answers:
+            raise serializers.ValidationError(
+                {'answers': 'A dropdown needs at least one answer.'})
+        if FieldChoice.objects.filter(field_name=attrs['field_name']).exists():
+            # Answers are keyed by the field's name, not by the field: those of a field
+            # since removed would be inherited, with their scope and concept decisions.
+            raise serializers.ValidationError({
+                'field_name': 'Answers already exist under this name (from a field since removed); '
+                              'choose another name.'})
+        errors: list[dict] = []
+        labels: dict[str, int] = {}
+        stored: dict[str, int] = {}
+        spellings: dict[str, int] = {}
+        concepts: dict[int, int] = {}
+        ctx = field_value_mappings.CheckContext()
+        for index, answer in enumerate(answers):
+            problems: dict[str, str] = {}
+            answer['label'] = ' '.join(answer['label'].split())
+            answer['value'] = answer['value'].strip()
+            shown = answer['value'] or answer['label']
+            if not answer['label']:
+                problems['label'] = 'An answer needs a label.'
+            elif field_choices.fold(answer['label']) in labels:
+                problems['label'] = f"{answer['label']!r} is already an answer."
+            if shown in stored:
+                problems['value'] = f'{shown!r} is already stored for another answer.'
+            # An answer's spelling (its label or its value) must name one answer.
+            for text in {answer['label'], shown}:
+                other = spellings.get(field_choices.fold(text))
+                if other is not None and other != index and 'label' not in problems and 'value' not in problems:
+                    problems['value'] = f'{text!r} already means another answer.'
+            concept = answer.get('concept')
+            if concept is not None:
+                reason = field_value_mappings.target_problem(
+                    concept, 'value_as_concept', attrs['field_name'], ctx=ctx)
+                if reason:
+                    problems['concept'] = reason
+                elif concept.pk in concepts:
+                    problems['concept'] = 'Another answer already has this concept.'
+            if not problems:
+                labels[field_choices.fold(answer['label'])] = index
+                stored[shown] = index
+                for text in {answer['label'], shown}:
+                    spellings[field_choices.fold(text)] = index
+                if concept is not None:
+                    concepts[concept.pk] = index
+            errors.append(problems)
+        if any(errors):
+            raise serializers.ValidationError({'answers': errors})
+        return attrs
+
     def validate(self, attrs):
+        attrs = self._validate_answers(attrs)
         if attrs['mode'] == 'computed':
             formula = attrs.get('formula', '').strip()
             if not formula:
@@ -2240,6 +2503,26 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
             attrs.pop('formula', None)
         return attrs
 
+    @staticmethod
+    def _create_answers(field_name, answers, user):
+        """The dropdown's ``FieldChoice`` rows, each with its concept as an approved decision.
+
+        The same rows, ordering and decisions the answer editor writes, so the
+        field's answers are edited, scoped and mapped there afterwards.
+        The creator is an approver, so a concept is decided as it is chosen.
+        """
+        from omop_core.services import field_value_mappings
+
+        for index, answer in enumerate(answers):
+            choice = FieldChoice.objects.create(
+                field_name=field_name, display=answer['label'], sort_order=index,
+                value=answer['value'], value_type='text', created_by=user)
+            if answer.get('concept') is not None:
+                proposal = field_value_mappings.propose(
+                    choice, concept_id=answer['concept'].pk, user=user,
+                    rationale='Chosen when the field was created.')
+                field_value_mappings.approve(proposal, user=user)
+
     def create(self, validated_data):
         from django.db import transaction
 
@@ -2247,6 +2530,8 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
         concept = validated_data.pop('concept')
         validated_data.pop('confirm_patient_record')
         formula = validated_data.pop('formula', None)
+        diseases = validated_data.pop('diseases', [])
+        answers = validated_data.pop('answers', [])
         field_formula = None
         from omop_core.services.field_mapping_provenance import user_provenance
         with transaction.atomic():
@@ -2266,6 +2551,7 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
                     'number' if validated_data['field_type'] == 'number'
                     else 'boolean' if validated_data['field_type'] == 'boolean'
                     else 'date' if validated_data['field_type'] == 'date'
+                    else 'concept' if validated_data['field_type'] == 'choice'
                     else 'string'
                 ),
                 status='approved',
@@ -2279,6 +2565,12 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
             )
             custom_field.full_clean()
             custom_field.save()
+            # Always, so a new field starts from exactly the scope sent: rows
+            # left under this name by a field since removed are not inherited.
+            from omop_core.services import disease_profiles
+            disease_profiles.set_field_diseases(
+                custom_field.field_name, diseases, user=request.user)
+            self._create_answers(custom_field.field_name, answers, request.user)
             if custom_field.mode == 'computed':
                 field_formula = FieldFormula.objects.create(
                     field_name=custom_field.field_name,
@@ -2323,19 +2615,92 @@ class FieldChoiceCodeSerializer(serializers.ModelSerializer):
         read_only_fields = ['id']
 
 
+def _concept_brief(concept):
+    if concept is None:
+        return None
+    return {
+        'concept_id': concept.pk, 'vocabulary_id': concept.vocabulary_id,
+        'concept_code': concept.concept_code, 'concept_name': concept.concept_name,
+        'domain_id': concept.domain_id, 'standard_concept': concept.standard_concept,
+        'invalid_reason': concept.invalid_reason,
+    }
+
+
+def value_mapping_data(mapping, ctx=None) -> dict:
+    """One answer-to-concept decision for a curator (#1224). Read-only."""
+    from omop_core.services import field_value_mappings
+
+    def person(user):
+        return getattr(user, 'username', None) or getattr(user, 'email', None) if user else None
+
+    return {
+        'id': mapping.pk, 'choice_id': mapping.choice_id, 'role': mapping.role,
+        'outcome': mapping.outcome, 'status': mapping.status,
+        'target': _concept_brief(mapping.target_concept),
+        'vocabulary_id': mapping.vocabulary_id, 'concept_code': mapping.concept_code,
+        'question': _concept_brief(mapping.question_concept),
+        'source_resolution': mapping.source_resolution,
+        'target_state': field_value_mappings.target_state(mapping, ctx) if mapping.status == 'approved' else None,
+        'rationale': mapping.rationale, 'vocabulary_release': mapping.vocabulary_release,
+        'provenance': mapping.provenance,
+        'proposed_by': person(mapping.proposed_by), 'reviewer': person(mapping.reviewer),
+        'reviewed_at': mapping.reviewed_at, 'revision': mapping.revision,
+        'created_at': mapping.created_at, 'updated_at': mapping.updated_at,
+    }
+
+
 class FieldChoiceSerializer(serializers.ModelSerializer):
+    """A choice with its stable identity, spellings and scope (#1224).
+
+    The legacy shape (``id``, ``field_name``, ``display``, ``sort_order``,
+    ``codes``) is unchanged; the rest is additive. ``code`` is made from the
+    label when a choice is created and cannot be changed afterwards: a label
+    edit goes through ``field_choices.rename`` so the old label survives as an
+    alias. ``aliases`` and ``diseases`` replace the stored set when sent.
+    """
     codes = FieldChoiceCodeSerializer(many=True, required=False)
+    aliases = serializers.ListField(
+        child=serializers.CharField(max_length=200), required=False, write_only=True)
+    diseases = serializers.ListField(
+        child=serializers.CharField(max_length=30), required=False, write_only=True)
+    retired = serializers.BooleanField(required=False, write_only=True)
     created_by = serializers.CharField(
         source='created_by.username', read_only=True, default=None,
     )
+    # What a save writes for this answer: its value, or its label while it has
+    # none. Read only, so the editor shows the rule instead of repeating it.
+    stored_value = serializers.CharField(read_only=True)
 
     class Meta:
         model = FieldChoice
         fields = [
             'id', 'field_name', 'display', 'sort_order',
+            'code', 'context_key', 'value', 'stored_value', 'value_type', 'retired',
+            'aliases', 'diseases',
             'codes', 'created_by', 'created_at',
         ]
         read_only_fields = ['id', 'created_by', 'created_at']
+        extra_kwargs = {'code': {'required': False}}
+        # The model's unique constraints are checked by ``validate`` with
+        # wording a curator can act on, rather than DRF's generic message.
+        validators: list = []
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['retired'] = instance.retired_at is not None
+        data['aliases'] = sorted(a.alias for a in instance.aliases.all())
+        data['diseases'] = sorted(d.disease for d in instance.disease_scope.all())
+        if self.context.get('include_value_mappings'):
+            # The decision in force and what is waiting to replace it; history
+            # is its own endpoint. Only for a reader of the mapping pages: a
+            # patient's dropdown has no use for who reviewed what.
+            from omop_core.services import field_value_mappings
+            ctx = self.context.setdefault('_value_mapping_check', field_value_mappings.CheckContext())
+            data['value_mappings'] = [
+                value_mapping_data(m, ctx) for m in instance.value_mappings.all()
+                if m.status in ('approved', 'proposed')
+            ]
+        return data
 
     def validate_field_name(self, value):
         from omop_core.models import PatientRecord
@@ -2344,13 +2709,99 @@ class FieldChoiceSerializer(serializers.ModelSerializer):
             if getattr(f, 'concrete', False)
         }
         if value not in concrete_names:
+            # A dropdown created through Add Field keeps its answers here too.
+            if CustomPatientField.objects.active().filter(field_name=value, field_type='choice').exists():
+                return value
             raise serializers.ValidationError(
-                f"'{value}' is not a concrete PatientRecord field."
+                f"'{value}' is not a concrete PatientRecord field or a created dropdown."
             )
         return value
 
+    def validate(self, attrs):
+        from omop_core.models import FieldChoice as Choice
+        from omop_core.services import field_choices
+
+        instance = self.instance
+        if instance is not None:
+            if 'field_name' in attrs and attrs['field_name'] != instance.field_name:
+                raise serializers.ValidationError(
+                    {'field_name': 'A choice cannot move to another field.'})
+            if 'code' in attrs and attrs['code'] != instance.code:
+                raise serializers.ValidationError(
+                    {'code': 'A choice keeps its code; change the label instead.'})
+            if 'context_key' in attrs and attrs['context_key'] != instance.context_key:
+                raise serializers.ValidationError(
+                    {'context_key': 'A choice cannot move to another context.'})
+        field_name = attrs.get('field_name', getattr(instance, 'field_name', None))
+        context = attrs.get('context_key', getattr(instance, 'context_key', ''))
+        from omop_core.services.option_sources import is_lookup_context
+        if instance is None and is_lookup_context(context):
+            raise serializers.ValidationError(
+                {'context_key': 'That context is reserved for the decisions made about a lookup\'s entries.'})
+        display = ' '.join(str(attrs.get('display', getattr(instance, 'display', ''))).split())
+        value_type = attrs.get('value_type', getattr(instance, 'value_type', 'text'))
+        errors = {}
+        if instance is None or 'value' in attrs or 'value_type' in attrs:
+            # Not on every edit: a value frozen at a rename is the old label, which a
+            # non-text type need not accept, and a reorder must not be refused for it.
+            try:
+                attrs['value'] = field_choices.clean_value(
+                    value_type, attrs.get('value', getattr(instance, 'value', '')))
+            except field_choices.ChoiceError as exc:
+                errors['value'] = str(exc)
+        code = attrs.get('code')
+        if code is not None and code != '' and field_choices.slug(code) != code:
+            errors['code'] = 'Use lower case letters, digits and underscores.'
+        same = Choice.objects.filter(field_name=field_name, context_key=context)
+        if instance is not None:
+            same = same.exclude(pk=instance.pk)
+        if display and 'display' in attrs and same.filter(display=display).exists():
+            errors['display'] = f'{display!r} is already a choice of {field_name} in this context.'
+        elif display and 'display' in attrs and instance is None:
+            # A new choice may not take a spelling another already answers to,
+            # an earlier label included; a rename is checked by ``rename``.
+            owner = field_choices._taken_spellings(field_name, context).get(field_choices.fold(display))
+            if owner is not None:
+                errors['display'] = (
+                    f'{display!r} is already another spelling of a choice of {field_name} '
+                    'in this context.')
+        if code and same.filter(code=code).exists():
+            errors['code'] = f'The code {code!r} is already used for {field_name} in this context.'
+        if 'value' in attrs and attrs['value'] and 'value' not in errors:
+            # A created dropdown reads a saved value back by what it spells, so a value another
+            # answer of the field answers to (its label, value or an alias) would be ambiguous.
+            if CustomPatientField.objects.filter(field_name=field_name, field_type='choice').exists():
+                owner = field_choices._taken_spellings(
+                    field_name, context, exclude_choice=instance).get(field_choices.fold(attrs['value']))
+                if owner is not None:
+                    errors['value'] = (f'{attrs["value"]!r} is already another spelling of an answer of '
+                                       f'{field_name}; choose a different stored value.')
+        if errors:
+            raise serializers.ValidationError(errors)
+        if 'display' in attrs:
+            attrs['display'] = display
+        return attrs
+
+    def _apply_related(self, choice, aliases, diseases, retired):
+        from omop_core.services import field_choices
+        try:
+            if diseases is not None:
+                field_choices.set_diseases(choice, diseases)
+            if aliases is not None:
+                field_choices.set_aliases(choice, aliases)
+        except field_choices.ChoiceError as exc:
+            raise serializers.ValidationError(str(exc)) from None
+        if retired is not None:
+            field_choices.set_retired(choice, retired)
+        # The view prefetched aliases and scope before they were rewritten.
+        getattr(choice, '_prefetched_objects_cache', {}).clear()
+
+    @transaction.atomic
     def create(self, validated_data):
         codes_data = validated_data.pop('codes', [])
+        aliases = validated_data.pop('aliases', None)
+        diseases = validated_data.pop('diseases', None)
+        retired = validated_data.pop('retired', None)
         request = self.context.get('request')
         choice = FieldChoice.objects.create(
             **validated_data,
@@ -2358,17 +2809,44 @@ class FieldChoiceSerializer(serializers.ModelSerializer):
         )
         for code_data in codes_data:
             FieldChoiceCode.objects.create(choice=choice, **code_data)
+        self._apply_related(choice, aliases, diseases, retired)
         return choice
 
+    @transaction.atomic
     def update(self, instance, validated_data):
+        from omop_core.services import field_choices
+
         codes_data = validated_data.pop('codes', None)
+        aliases = validated_data.pop('aliases', None)
+        diseases = validated_data.pop('diseases', None)
+        retired = validated_data.pop('retired', None)
+        display = validated_data.pop('display', None)
+        validated_data.pop('code', None)
+        try:
+            if display is not None:
+                field_choices.rename(instance, display)
+        except field_choices.ChoiceError as exc:
+            raise serializers.ValidationError({'display': str(exc)}) from None
+        earlier_value = instance.stored_value
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
+        if instance.stored_value != earlier_value and CustomPatientField.objects.filter(
+                field_name=instance.field_name, field_type='choice').exists():
+            # Values already saved under the old stored value must still name this answer.
+            from omop_core.models import FieldChoiceAlias
+            taken = field_choices._taken_spellings(
+                instance.field_name, instance.context_key, exclude_choice=instance)
+            key = field_choices.fold(earlier_value)
+            if key not in taken and key != field_choices.fold(instance.display):
+                FieldChoiceAlias.objects.get_or_create(
+                    field_name=instance.field_name, context_key=instance.context_key, alias_key=key,
+                    defaults={'choice': instance, 'alias': earlier_value, 'source': 'label'})
         if codes_data is not None:
             instance.codes.all().delete()
             for code_data in codes_data:
                 FieldChoiceCode.objects.create(choice=instance, **code_data)
+        self._apply_related(instance, aliases, diseases, retired)
         return instance
 
 
@@ -2439,7 +2917,7 @@ class FieldFormulaSerializer(serializers.ModelSerializer):
                 'field_name': 'This field is an explicit answer; a formula cannot be active.',
             })
         from omop_core.services.field_descriptor import _COMPUTED_FIELDS
-        if field_name not in _COMPUTED_FIELDS and not CustomPatientField.objects.filter(
+        if field_name not in _COMPUTED_FIELDS and not CustomPatientField.objects.active().filter(
             field_name=field_name, mode='computed',
         ).exists():
             raise serializers.ValidationError(

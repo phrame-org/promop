@@ -8,6 +8,7 @@ const STRATEGY_LABELS: Record<string, string> = { umls: "U", lexical: "L", vecto
 const RANKER_STYLE: Record<string, string> = {
   jev: "bg-indigo-100 text-indigo-700",
   anthropic: "bg-sky-100 text-sky-700",
+  reranker: "bg-emerald-100 text-emerald-700",
 };
 
 type MergedCandidate = SuggestCandidate & { strategies: Set<string> };

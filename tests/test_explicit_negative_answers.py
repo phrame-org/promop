@@ -286,3 +286,15 @@ def test_audit_classifies_every_confirmation_in_one_query():
             'more than one active malignancy is recorded') in output
     assert f'person={clean.person_id}' not in output
     assert '2 conflict(s) out of 3' in output
+
+
+def test_the_revision_names_the_user_who_answered(editor):
+    """The endpoint hands ``write_answer`` a writer that takes the request (#2870 history)."""
+    from omop_core.models import RecordRevision
+
+    record, client = editor
+    user = Identity.objects.get(email='negative-answer@example.test')
+    assert answer(editor, INFECTION, 'confirm_negative').status_code == 200
+    revisions = RecordRevision.objects.filter(patient_record=record, field=INFECTION)
+    assert revisions.exists()
+    assert set(revisions.values_list('changed_by', flat=True)) == {str(user.pk)}

@@ -10,6 +10,7 @@ what this file is here to prevent.
 import re
 from pathlib import Path
 
+from omop_core.mapping.reranker import RERANKER_MODEL_NAME
 from omop_core.mapping.suggestions import EMBEDDING_MODEL_NAME
 
 DOCKERFILE = Path(__file__).resolve().parent.parent / 'Dockerfile.gcp'
@@ -38,3 +39,12 @@ def test_the_model_download_is_cached_above_the_source_copy():
     """A code change must not invalidate the download layer."""
     text = _dockerfile()
     assert text.index('EMBEDDING_MODEL_NAME') < text.index('COPY . .')
+
+
+def test_dockerfile_bakes_the_reranker_the_code_loads():
+    """The second ranker's cross-encoder (#2950) is read offline like the embedding model."""
+    text = _dockerfile()
+    match = re.search(r'^ENV RERANKER_MODEL_NAME=(\S+)', text, re.MULTILINE)
+    assert match, 'Dockerfile.gcp no longer declares RERANKER_MODEL_NAME'
+    assert match.group(1) == RERANKER_MODEL_NAME
+    assert text.index('RERANKER_MODEL_NAME') < text.index('COPY . .')

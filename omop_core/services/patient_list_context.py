@@ -8,7 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from omop_core.models import Measurement, Observation, PatientSourceCode, SourceCodeConceptMapping
 from omop_core.mapping.code_resolution import CLINICAL_TABLES
-from omop_core.services.source_vocabularies import VOCABULARY_OID_ALIASES
+from omop_core.services.source_vocabularies import VOCABULARY_OID_ALIASES, WEARABLE_DEVICE_VOCABULARIES
 from patient_portal.models import PatientUser
 
 
@@ -80,22 +80,32 @@ def annotate_unmapped_source_codes(queryset):
             rows.order_by().values('person_id').annotate(total=Count(source_column, distinct=True)).values('total'),
             output_field=IntegerField(),
         ), Value(0))
+    # A wearable import lists its own codes only (#2835): a person whose whole
+    # inventory is a device's has no ETL inventory, and is counted from the
+    # clinical tables like anyone else without one.
+    from_etl = inventory.exclude(source_vocabulary_id__in=WEARABLE_DEVICE_VOCABULARIES)
     return queryset.annotate(unmapped_source_code_count=Case(
-        When(Exists(inventory), then=inventory_count), default=fallback,
+        When(Exists(from_etl), then=inventory_count), default=fallback,
         output_field=IntegerField(),
     ))
 
 def annotate_context(queryset):
-    """One SQL query with indexed latest-result lookups, independent of page size."""
+    """One SQL query with indexed latest-result lookups, independent of page size.
+
+    Freshness counts real results only: a provisional row is a guess from a
+    proposed mapping, and must not make a stale chart look recently updated.
+    """
     today = timezone.localdate()
     measurements = Measurement.objects.filter(
-        person_id=OuterRef('person_id'), is_erroneous=False, measurement_date__lte=today,
+        person_id=OuterRef('person_id'), is_erroneous=False, confidence__isnull=True,
+        measurement_date__lte=today,
     ).exclude(value_source_value='PatientRecord:cleared').filter(
         Q(value_as_number__isnull=False) | Q(value_as_concept__isnull=False) |
         (Q(value_as_string__isnull=False) & ~Q(value_as_string='')),
     ).order_by('-measurement_date', '-measurement_id')
     observations = Observation.objects.filter(
-        person_id=OuterRef('person_id'), is_erroneous=False, observation_date__lte=today,
+        person_id=OuterRef('person_id'), is_erroneous=False, confidence__isnull=True,
+        observation_date__lte=today,
     ).exclude(value_source_value='PatientRecord:cleared').filter(
         Q(value_as_number__isnull=False) | Q(value_as_concept__isnull=False) |
         (Q(value_as_string__isnull=False) & ~Q(value_as_string='')),

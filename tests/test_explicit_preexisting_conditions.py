@@ -188,3 +188,16 @@ def test_audit_accepts_only_the_explicit_endpoint_provenance(editor, tmp_path):
     call_command('audit_pre_existing_conditions', output=str(output), stdout=StringIO())
     row = next(row for row in json.loads(output.read_text())['records'] if row['id'] == record.id)
     assert row['classification'] == 'authored_true'
+
+
+def test_the_revision_names_the_user_who_answered(editor):
+    """The endpoint hands ``write_answer`` a writer that takes the request (#2870 history)."""
+    from omop_core.models import RecordRevision
+
+    record, client = editor
+    user = Identity.objects.get(email='explicit@example.test')
+    assert answer(editor, 'withdraw').status_code == 200
+    revisions = RecordRevision.objects.filter(
+        patient_record=record, field='no_pre_existing_conditions')
+    assert revisions.exists()
+    assert set(revisions.values_list('changed_by', flat=True)) == {str(user.pk)}

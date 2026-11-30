@@ -145,6 +145,8 @@ const NON_EDITING = [
   /^Choose conditions( \(\d+ selected\))?[▴▾]?$/,
   /^View trend chart for /,
   /^Labs tab$/,
+  // The upload list's disclosure (#2861): it only opens the list.
+  /^Uploads ?\(\d+\)$/,
   /^Apple ?export\.zip/,
 ];
 
@@ -171,7 +173,11 @@ describe('read-only federated PatientInfo controls', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     await visit('Wearable');
-    const expand = await screen.findByRole('button', { name: /export\.zip/ });
+    // Each device's uploads sit collapsed under their own disclosure (#2861).
+    const list = await screen.findByRole('button', { name: /^Uploads ?\(1\)$/ });
+    expect(list).toBeEnabled();
+    fireEvent.click(list);
+    const expand = await screen.findByRole('button', { name: /^Apple ?export\.zip/ });
     expect(expand).toBeEnabled();
     fireEvent.click(expand);
     expect(await screen.findByRole('columnheader', { name: 'Metric' })).toBeInTheDocument();

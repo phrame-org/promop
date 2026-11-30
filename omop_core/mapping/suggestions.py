@@ -71,7 +71,6 @@ down is worse than one that returns a decent guess a curator can correct.
 """
 import json
 import logging
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -95,6 +94,7 @@ from omop_core.models import (
 )
 
 from omop_core.mapping.search_expansion import generate_search_query
+from omop_core.mapping.reranker import rank_candidates_reranker
 from omop_core.mapping.source_text import narrowing_text
 from omop_core.mapping import axis_variants, loinc_axes, snomed_attributes, source_metadata
 from omop_core.mapping.suggestion_context import (
@@ -190,12 +190,15 @@ DEFAULT_STRATEGIES = [STRATEGY_UMLS, STRATEGY_LEXICAL, STRATEGY_VECTORS]
 ALL_STRATEGIES = [*DEFAULT_STRATEGIES, STRATEGY_SEMANTIC]
 RANKING_MODEL_ANTHROPIC = 'claude-opus-5'
 RANKING_MODEL_JEV = 'jev'
-RANKING_MODELS = {'anthropic', 'jev', 'both'}
+RANKING_MODEL_RERANKER = 'reranker'
+#: ``'anthropic'`` stays selectable alone for existing clients and stored runs; "Both" is
+#: Jev and the reranker (#2950).
+RANKING_MODELS = {'anthropic', 'jev', 'reranker', 'both'}
 
 # Map Anthropic's qualitative confidence labels to numeric values for comparison
 # with Jev's probabilistic scores.
 ANTHROPIC_CONFIDENCE_MAP = {'high': 0.85, 'medium': 0.55, 'low': 0.25}
-DEFAULT_RANKING_MODEL = 'anthropic'
+DEFAULT_RANKING_MODEL = 'jev'
 # Backwards compat: old code that reads RANKING_MODEL gets the Anthropic model.
 RANKING_MODEL = RANKING_MODEL_ANTHROPIC
 
@@ -464,12 +467,12 @@ def vocabulary_aliases(source_vocabulary_id):
 def suggestable_mappings(omop_table=None, *, source_vocabulary_id=None,
                          min_occurrences=DEFAULT_MIN_OCCURRENCES,
                          limit=None, resuggest=False,
-                         ranking_model=DEFAULT_RANKING_MODEL):
+                         ranking_model=DEFAULT_RANKING_MODEL, mapping_ids=None):
     """The rows a run will work through, at most *limit* of them."""
     rows = suggestable_queryset(
         omop_table, source_vocabulary_id=source_vocabulary_id,
         min_occurrences=min_occurrences, resuggest=resuggest,
-        ranking_model=ranking_model,
+        ranking_model=ranking_model, mapping_ids=mapping_ids,
     )
     return list(rows[:limit] if limit else rows)
 
@@ -477,7 +480,7 @@ def suggestable_mappings(omop_table=None, *, source_vocabulary_id=None,
 def suggestable_queryset(omop_table=None, *, source_vocabulary_id=None,
                          min_occurrences=DEFAULT_MIN_OCCURRENCES,
                          resuggest=False,
-                         ranking_model=DEFAULT_RANKING_MODEL):
+                         ranking_model=DEFAULT_RANKING_MODEL, mapping_ids=None):
     """The queue rows on one tab that a Suggest run is allowed to write to.
 
     **Every row on the tab with no destination yet.**  That is the whole default
@@ -513,6 +516,10 @@ def suggestable_queryset(omop_table=None, *, source_vocabulary_id=None,
 
     ``min_occurrences <= 1`` drops the threshold rather than comparing against 1,
     so rows seeded with no count at all still appear.
+
+    *mapping_ids*, when given, narrows the set to those queue rows (every rule
+    above still applies to them): ``fill_provisional_record`` proposes for one
+    person's codes only.
     """
     machine_set = Q(origin_system='') | Q(origin_system__istartswith='suggest')
     rows = (
@@ -528,6 +535,8 @@ def suggestable_queryset(omop_table=None, *, source_vocabulary_id=None,
     if source_vocabulary_id is not None:
         from omop_core.services.athena_mapping_guard import source_tab_filter
         rows = rows.filter(source_tab_filter(source_vocabulary_id))
+    if mapping_ids is not None:
+        rows = rows.filter(pk__in=list(mapping_ids))
     if resuggest:
         # Rows with no destination, plus ones whose destination only a previous
         # Suggest run put there.
@@ -1163,12 +1172,8 @@ def rank_candidates_jev(source_value, candidates, source_description='', *, sour
         return fallback, f'{fallback_note} Details: {detail}', None
 
     jev_key = getattr(settings, 'JEV_API_KEY', '')
-    logger.info(
-        'Jev ranking: JEV_API_KEY from settings=%r, from env=%r, bool=%s',
-        jev_key[:8] + '...' if jev_key else '',
-        (os.environ.get('JEV_API_KEY', '') or '')[:8] + '...' if os.environ.get('JEV_API_KEY') else '',
-        bool(jev_key),
-    )
+    # Whether a key is configured, never any part of it: this runs once per code.
+    logger.info('Jev ranking: JEV_API_KEY configured=%s', bool(jev_key))
     if not jev_key:
         return unavailable('missing_api_key', 'JEV_API_KEY is not configured.')
 
@@ -1318,9 +1323,44 @@ def rank_candidates_jev(source_value, candidates, source_description='', *, sour
     return chosen, note, alternatives
 
 
+def is_fallback_note(note):
+    """Whether *note* is the one a ranker that could not run leaves behind.
+
+    The note is how a fallback is told from a selection everywhere a result is
+    handled, and what migration 0360 backfilled ``suggestion_fallback`` from.
+    """
+    return 'ranking model unavailable' in (note or '').lower()
+
+
 def _is_retrieval_fallback(chosen, note):
     """Whether a ranker's pick is the retrieval-order stand-in, not a selection."""
-    return chosen is not None and 'ranking model unavailable' in (note or '').lower()
+    return chosen is not None and is_fallback_note(note)
+
+
+def archive_suggestion_review(mapping):
+    """Move *mapping*'s completed review aside before its suggestion is replaced.
+
+    The mapping holds one suggestion and its first disposition. A new
+    suggestion, from a forward run or a ranker-chosen reverse proposal, would
+    otherwise erase a review that happened, or be scored against it. The
+    caller clears ``suggestion_outcome``. No-op for a row never reviewed.
+    """
+    if not mapping.suggestion_outcome:
+        return
+    from omop_core.models import MappingSuggestionReview
+    MappingSuggestionReview.objects.create(
+        mapping=mapping,
+        source_vocabulary_id=mapping.source_vocabulary_id,
+        source_code=mapping.source_code,
+        suggested_target_concept_id=(
+            mapping.suggested_target_concept_id or mapping.target_concept_id
+        ),
+        suggestion_model_version=mapping.suggestion_model_version,
+        suggestion_outcome=mapping.suggestion_outcome,
+        suggestion_fallback=mapping.suggestion_fallback,
+        suggestion_auto_approved=mapping.suggestion_auto_approved,
+        auto_approved_confidence=mapping.auto_approved_confidence,
+    )
 
 
 def _ranker_answered(chosen, note):
@@ -1398,6 +1438,12 @@ def _rank_dispatch(source_value, candidates, source_description, *, source_conte
         )
         ms = round((_time.monotonic() - t0) * 1000)
         return (*result, {'jev_ms': ms})
+    if ranking_model == RANKING_MODEL_RERANKER:
+        result = rank_candidates_reranker(
+            source_value, candidates, source_description, **kwargs,
+        )
+        ms = round((_time.monotonic() - t0) * 1000)
+        return (*result, {'reranker_ms': ms})
     # Default: Anthropic.
     result = rank_candidates(
         source_value, candidates, source_description, **kwargs,
@@ -1407,25 +1453,31 @@ def _rank_dispatch(source_value, candidates, source_description, *, source_conte
 
 
 def _rank_both(source_value, candidates, source_description, **kwargs):
-    """Run Anthropic and Jev concurrently, pick the higher-confidence winner."""
+    """Run Jev and the reranker concurrently and combine them (#2950).
+
+    Jev's probability is the confidence a mapping keeps: the reranker's score is a
+    relevance score, so its choice counts as a vote and Jev's pick wins whenever Jev
+    answered. The timings dict carries ``agreement``: ``'agree'`` when both rankers
+    answered and chose the same concept, ``'disagree'`` when both answered and chose
+    differently or one declined where the other chose, and ``None`` when a ranker did
+    not answer or both declined (nothing to compare). "Auto-approve on agreement"
+    reads it.
+    """
     import time as _time
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    def run_anthropic():
-        t0 = _time.monotonic()
-        chosen, note, alts = rank_candidates(source_value, candidates, source_description, **kwargs)
-        return chosen, note, alts, round((_time.monotonic() - t0) * 1000)
-
-    def run_jev():
-        t0 = _time.monotonic()
-        chosen, note, alts = rank_candidates_jev(source_value, candidates, source_description, **kwargs)
-        return chosen, note, alts, round((_time.monotonic() - t0) * 1000)
+    def timed(fn):
+        def run():
+            t0 = _time.monotonic()
+            chosen, note, alts = fn(source_value, candidates, source_description, **kwargs)
+            return chosen, note, alts, round((_time.monotonic() - t0) * 1000)
+        return run
 
     results = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {
-            pool.submit(run_anthropic): 'anthropic',
-            pool.submit(run_jev): 'jev',
+            pool.submit(timed(rank_candidates_jev)): 'jev',
+            pool.submit(timed(rank_candidates_reranker)): 'reranker',
         }
         for future in as_completed(futures):
             ranker = futures[future]
@@ -1435,59 +1487,68 @@ def _rank_both(source_value, candidates, source_description, **kwargs):
                 logger.warning('Dual-ranker %s failed.', ranker, exc_info=True)
                 results[ranker] = (None, f'{ranker} ranking failed.', None, 0)
 
-    a_chosen, a_note, a_alts, a_ms = results.get('anthropic', (None, '', None, 0))
     j_chosen, j_note, j_alts, j_ms = results.get('jev', (None, '', None, 0))
+    r_chosen, r_note, r_alts, r_ms = results.get('reranker', (None, '', None, 0))
 
     # A ranker that could not run hands back the first retrieval hit as a
     # "best-match fallback". That is not a verdict, and beside a ranker that
-    # did run it must not stand in for one: on HealthTree a rejected Anthropic
-    # key made the dialog show a visual-acuity finding for "M Spike 1" while
-    # Jev had declined every candidate (#2355). The side that answered decides;
+    # did run it must not stand in for one (#2355). The side that answered decides;
     # the fallback is used only when neither did.
-    a_fell_back = _is_retrieval_fallback(a_chosen, a_note)
     j_fell_back = _is_retrieval_fallback(j_chosen, j_note)
-    if a_fell_back and _ranker_answered(j_chosen, j_note):
-        a_chosen = None
-    elif j_fell_back and _ranker_answered(a_chosen, a_note):
+    r_fell_back = _is_retrieval_fallback(r_chosen, r_note)
+    if j_fell_back and _ranker_answered(r_chosen, r_note):
         j_chosen = None
+    elif r_fell_back and _ranker_answered(j_chosen, j_note):
+        r_chosen = None
 
-    # Merge alternatives from both rankers.
-    combined_alts = list(a_alts or []) + list(j_alts or [])
-
-    def _best_confidence(chosen, alternatives):
-        """Return the numeric confidence for the chosen concept, or 0."""
-        if chosen is None or not alternatives:
-            return 0.0
-        cid = chosen['concept_id']
-        for a in alternatives:
-            if a['concept_id'] == cid:
-                return a.get('confidence', 0.0)
-        return 0.0
-
-    a_conf = _best_confidence(a_chosen, a_alts)
-    j_conf = _best_confidence(j_chosen, j_alts)
-    a_status = _anthropic_status(a_chosen, a_note, a_alts, a_conf)
-
-    if j_chosen is not None and j_conf > a_conf:
-        winner, note = j_chosen, f'Jev wins ({j_conf:.0%} vs Anthropic {a_status}). {j_note}'
-    elif a_chosen is not None:
-        note_suffix = f' (Anthropic {a_conf:.0%} vs Jev {j_conf:.0%})' if j_chosen else ''
-        winner, note = a_chosen, f'{a_note}{note_suffix}'
-    elif j_chosen is not None:
-        winner, note = j_chosen, f'{j_note} (Anthropic {a_status})'
-    elif a_fell_back and a_chosen is None:
-        winner, note = None, f'{j_note} (Anthropic {a_status})'
-    elif j_fell_back and j_chosen is None:
-        winner, note = None, f'{a_note} (Jev {_unavailable_status(j_note)})'
+    j_answered = _ranker_answered(j_chosen, j_note)
+    r_answered = _ranker_answered(r_chosen, r_note)
+    if j_answered and r_answered and not (j_chosen is None and r_chosen is None):
+        agree = (j_chosen is not None and r_chosen is not None
+                 and j_chosen['concept_id'] == r_chosen['concept_id'])
+        agreement = 'agree' if agree else 'disagree'
     else:
-        winner, note = None, f'Both rankers declined. Anthropic: {a_note} | Jev: {j_note}'
-    # The winner's own ranker first: chosen_confidence reads the first score
-    # for the chosen concept, and a declining Jev still scores every candidate.
-    if winner is not None and winner is j_chosen:
-        combined_alts = list(j_alts or []) + list(a_alts or [])
+        agreement = None
 
-    ranking_timings = {'anthropic_ms': a_ms, 'jev_ms': j_ms}
+    j_status = _anthropic_status(j_chosen, j_note, j_alts, _confidence_of(j_chosen, j_alts))
+    r_status = _anthropic_status(r_chosen, r_note, r_alts, _confidence_of(r_chosen, r_alts))
+
+    if j_chosen is not None:
+        winner = j_chosen
+        note = j_note
+        if r_chosen is not None and agreement == 'agree':
+            note += f' (reranker agrees, {r_status})'
+        elif r_chosen is not None and not r_fell_back:
+            note += (f' (reranker disagrees: {r_chosen.get("concept_name", "another concept")} '
+                     f'({r_chosen["concept_id"]}), {r_status})')
+        else:
+            note += f' (reranker {r_status})'
+    elif r_chosen is not None:
+        winner = r_chosen
+        note = f'{r_note} (Jev {j_status})'
+    elif r_fell_back:
+        winner, note = None, f'{j_note} (reranker {r_status})'
+    elif j_fell_back:
+        winner, note = None, f'{r_note} (Jev {j_status})'
+    else:
+        winner, note = None, f'Both rankers declined. Jev: {j_note} | Reranker: {r_note}'
+    # The winner's own ranker first: chosen_confidence reads the first score for the
+    # chosen concept, and a declining Jev still scores every candidate.
+    if winner is not None and winner is r_chosen and winner is not j_chosen:
+        combined_alts = list(r_alts or []) + list(j_alts or [])
+    else:
+        combined_alts = list(j_alts or []) + list(r_alts or [])
+
+    ranking_timings = {'jev_ms': j_ms, 'reranker_ms': r_ms, 'agreement': agreement}
     return winner, note, combined_alts, ranking_timings
+
+
+def _confidence_of(chosen, alternatives):
+    """The numeric confidence for *chosen* in *alternatives*, or 0."""
+    if chosen is None or not alternatives:
+        return 0.0
+    return next((a.get('confidence', 0.0) for a in alternatives
+                 if a['concept_id'] == chosen['concept_id']), 0.0)
 
 
 def _without_no_match(hits):
@@ -1649,7 +1710,8 @@ def _axis_note(job):
 
 def _prepare(*, source_code, source_vocabulary_id, source_text, domain_id,
              strategies, lexical_limit, source_context=None, on_candidates=None,
-             source_axes=None, axis_hints=None, snomed_source=None, lab_reason=None):
+             source_axes=None, axis_hints=None, snomed_source=None, lab_reason=None,
+             extra_candidates=None):
     """Everything for one source code that needs the database, and nothing more.
 
     Split out so the ranking that follows is pure network work and can be run
@@ -1678,6 +1740,12 @@ def _prepare(*, source_code, source_vocabulary_id, source_text, domain_id,
             description=source_text, source_concept=None, umls_name='',
             domain_id=domain_id, omop_table='',
         )
+    # A destination the curator already chose, being scored: it joins the pool
+    # before enrichment and the axis rules, so it is judged exactly as a
+    # retrieved candidate would be (and excluded as one would be).
+    if extra_candidates:
+        present = {c['concept_id'] for c in candidates}
+        candidates = candidates + [dict(c) for c in extra_candidates if c['concept_id'] not in present]
     # Always enrich — even UMLS-only candidates benefit from synonym/
     # relationship data that helps the ranker make an informed choice.
     loaded_source = source_context.get('loaded_source_concept') or {}
@@ -2015,7 +2083,9 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
                      limit=None, dry_run=False, source_vocabulary_id=None,
                      strategies=None, lexical_limit=CANDIDATE_LIMIT,
                      resuggest=False, progress=None, activity=None,
-                     ranking_model=DEFAULT_RANKING_MODEL):
+                     ranking_model=DEFAULT_RANKING_MODEL, mapping_ids=None,
+                     skip_fallback=False, auto_approve_threshold=None, approve_as=None,
+                     on_auto_approve=None):
     """Propose destinations for the unanswered queue rows on one tab.
 
     The candidate set is :func:`suggestable_mappings` -- rows already on the
@@ -2041,6 +2111,30 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
     - ``lexical`` — GIN trigram, the best *lexical_limit* survivors.
     - ``vectors`` — up to ten cosine neighbours, even when lexical has hits.
 
+    *mapping_ids* narrows the run to those queue rows (see
+    :func:`suggestable_queryset`); the tab-wide run leaves it unset.
+
+    *skip_fallback* (off: every existing caller is unchanged) stops the run from
+    writing what is not an answer. A ranker that could not run (a rejected key, a
+    429, a timeout) does not raise: it hands back the first retrieval hit with a
+    "ranking model unavailable" note, which an ordinary run writes as the
+    destination. With *skip_fallback* such a row, and one whose ranking raised, is
+    left exactly as it was, unwritten and unstamped (so a rerun retries it), and
+    its result entry carries ``unanswered: True``. A ranker's explicit decline is
+    an answer and is still written and stamped.
+
+    *auto_approve_threshold* (a whole percent, with *approve_as*, the person the run
+    belongs to) approves a proposal as it is written when a ranker's confidence in
+    it, as it is and not rounded, is at or above the threshold (#1532,
+    ``suggest_auto_approve``). Off when either is ``None`` and for a dry run, so every
+    existing caller is unchanged. The result entry of a row it approved carries
+    ``auto_approved: True``; one whose approval failed unexpectedly carries
+    ``auto_approve_error: True`` and the run carries on. A row the approval is refused
+    for (a locked destination concept, an Athena duplicate, the approver being its
+    proposer) stays proposed. *on_auto_approve*, when given, is called with
+    ``'approved'`` or ``'error'`` right after each such attempt, so a caller can keep
+    count while the run is still going.
+
     *progress*, when given, is called as ``progress(stage, done, total)`` with
     *stage* ``'retrieving'`` then ``'writing'``.  Retrieval is two thirds of the
     run and completes for every code before the first destination is written, so
@@ -2062,7 +2156,7 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
     mappings = suggestable_mappings(
         omop_table, source_vocabulary_id=source_vocabulary_id,
         min_occurrences=min_occurrences, limit=limit, resuggest=resuggest,
-        ranking_model=ranking_model,
+        ranking_model=ranking_model, mapping_ids=mapping_ids,
     )
 
     # Attach source samples (units, basedOn) so the activity log can carry them.
@@ -2253,6 +2347,12 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
             # and both have `suggested` None. `ranked` counts destinations.
             'updated': False,
         }
+        if skip_fallback and (job.get('ranking_failed') or _is_retrieval_fallback(chosen, note)):
+            entry.update(suggested=None, strategy_used=None, unanswered=True)
+            results.append(entry)
+            emit('result', **entry, dry_run=dry_run)
+            report('writing', len(results))
+            continue
         if chosen and athena_supplies_mapping(
             mapping.source_vocabulary_id, mapping.source_code[:SOURCE_CODE_MAX],
             chosen['concept_id'],
@@ -2327,28 +2427,29 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
             mapping.suggest_strategy = job['strategy_used'] or ''
             mapping.umls_cui = job['umls_cui'] or ''
             fields = ['last_suggest_attempt', 'suggest_strategy', 'umls_cui', 'updated_at']
+            # Replace can move a proposal off the concept it had. Rows a
+            # provisional write put on that concept follow the proposal back to
+            # unresolved (#2530); the next Generate OMOP run writes new ones.
+            moved_off = None
+            destination_moved = False
 
             if concept is not None and not athena_duplicate:
-                if mapping.suggestion_outcome:
-                    from omop_core.models import MappingSuggestionReview
-                    MappingSuggestionReview.objects.create(
-                        mapping=mapping,
-                        source_vocabulary_id=mapping.source_vocabulary_id,
-                        source_code=mapping.source_code,
-                        suggested_target_concept_id=(
-                            mapping.suggested_target_concept_id or mapping.target_concept_id
-                        ),
-                        suggestion_model_version=mapping.suggestion_model_version,
-                        suggestion_outcome=mapping.suggestion_outcome,
-                    )
+                if concept.pk != mapping.target_concept_id:
+                    moved_off = mapping.target_concept_id
+                    destination_moved = True
+                archive_suggestion_review(mapping)
                 mapping.status = 'proposed'
                 mapping.suggestion_outcome = ''
+                # The auto-approval belonged to the suggestion being replaced
+                # (the archive above kept it with that suggestion's review).
+                mapping.suggestion_auto_approved = False
+                mapping.auto_approved_confidence = None
                 mapping.suggested_action = ''
                 mapping.reviewer = None
                 mapping.reviewed_at = None
                 fields += [
-                    'status', 'suggestion_outcome', 'suggested_action',
-                    'reviewer', 'reviewed_at',
+                    'status', 'suggestion_outcome', 'suggestion_auto_approved',
+                    'auto_approved_confidence', 'suggested_action', 'reviewer', 'reviewed_at',
                 ]
                 mapping.target_concept = concept
                 mapping.suggested_target_concept = concept
@@ -2363,11 +2464,26 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
                 # be recorded as having overridden one.
                 mapping.origin_system = SUGGESTION_PROVENANCE
                 mapping.suggestion_model_version = SUGGESTION_MODEL_VERSION
+                # The first retrieval hit, written because no ranker could be
+                # reached, is a destination to review and not the model's
+                # answer: it is never scored as one (#2743). A real pick that
+                # replaces it takes the mark off.
+                mapping.suggestion_fallback = _is_retrieval_fallback(chosen, note)
                 mapping.suggestion_confidence = chosen_confidence(chosen, job.get('alternatives'))
+                # Both rankers answered and did not choose the same concept: a curator
+                # reviews it, and agreement approval never touches it (#2950).
+                mapping.rankers_disagree = (
+                    (job.get('ranking_timings') or {}).get('agreement') == 'disagree')
+                # A destination the machine moved is its own, not whoever proposed
+                # the one it replaced; one it re-confirms stays its proposer's
+                # (#2726).
+                if destination_moved:
+                    mapping.proposed_by = None
                 fields += [
                     'target_concept', 'suggested_target_concept',
                     'destination_vocabulary_id', 'origin_system',
-                    'suggestion_model_version', 'suggestion_confidence',
+                    'suggestion_model_version', 'suggestion_fallback',
+                    'suggestion_confidence', 'proposed_by', 'rankers_disagree',
                 ]
             # Notes is a free-text field a curator writes in, and the row we are
             # writing to may not be one a Suggest run created -- the candidate set is
@@ -2387,9 +2503,11 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
             # is blank, so a note ingest supplied through _record_proposal survives
             # too. Only a note left by a previous run of this code is rewritten.
             ours = attempted_before and mapping.updated_by_id is None
+            note_written = False
             if (not mapping.notes and mapping.updated_by_id is None) or ours:
                 mapping.notes = note
                 fields.append('notes')
+                note_written = True
             # Source-side enrichment is written only when it was missing: these
             # describe the code, not the suggestion, and a curator may have
             # corrected them.
@@ -2403,6 +2521,26 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
                 mapping.source_code_description = job['source_description'][:255]
                 fields.append('source_code_description')
             mapping.save(update_fields=fields)
+            if moved_off:
+                from omop_core.mapping.code_resolution import revert_provisional_rows
+                revert_provisional_rows(mapping=mapping, concept_id=moved_off)
+            # The proposal is written; a ranker certain enough of it gets it
+            # approved by the person the run belongs to, through the approval a
+            # curator's save makes.
+            if (auto_approve_threshold is not None and approve_as is not None
+                    and concept is not None and not athena_duplicate):
+                from omop_core.services import suggest_auto_approve
+                if suggest_auto_approve.qualifies(
+                        mapping, auto_approve_threshold, concept=concept,
+                        agreement=(job.get('ranking_timings') or {}).get('agreement')):
+                    outcome = suggest_auto_approve.approve(
+                        mapping, approve_as, auto_approve_threshold, note_written=note_written)
+                    if outcome == 'approved':
+                        entry['auto_approved'] = True
+                    elif outcome == 'error':
+                        entry['auto_approve_error'] = True
+                    if outcome in ('approved', 'error') and on_auto_approve is not None:
+                        on_auto_approve(outcome)
         entry['updated'] = True
         results.append(entry)
         emit('result', **entry, dry_run=False)
@@ -2428,12 +2566,147 @@ def _row_still_open(current, *, selected_target_id, selected_provenance):
     )
 
 
+def selected_candidate(concept):
+    """A concept a curator already chose, in the shape retrieval hands the ranker."""
+    return {
+        'concept_id': concept.concept_id, 'concept_name': concept.concept_name,
+        'concept_code': concept.concept_code, 'vocabulary_id': concept.vocabulary_id,
+        'concept_class_id': concept.concept_class_id, 'domain_id': concept.domain_id,
+        'standard_concept': concept.standard_concept, 'retrieval': 'selected',
+    }
+
+
+def _rank_for_score(job, ranking_model):
+    """Each requested ranker's own verdict on the pool: ``{ranker: (chosen, note, alternatives)}``.
+
+    Run per ranker rather than through the dispatcher, because scoring needs to
+    know which ranker chose what: in dual mode the dispatcher merges both into
+    one winner and one list of alternatives. The rankers read no database, so
+    both run concurrently.
+    """
+    if not job['candidates']:
+        return {}
+    wanted = ['jev', RANKING_MODEL_RERANKER] if ranking_model == 'both' else [ranking_model]
+    runners = {'anthropic': rank_candidates, 'jev': rank_candidates_jev,
+               RANKING_MODEL_RERANKER: rank_candidates_reranker}
+
+    def run(ranker):
+        try:
+            return runners[ranker](
+                job['source_code'], job['candidates'], job['source_text'],
+                source_context=job.get('source_context'),
+            )
+        except Exception:  # noqa: BLE001 - degrade, never fail
+            logger.warning('Scoring ranker %s failed.', ranker, exc_info=True)
+            return None, f'{ranker} ranking failed.', None
+
+    if len(wanted) == 1:
+        return {wanted[0]: run(wanted[0])}
+    with ThreadPoolExecutor(max_workers=len(wanted)) as pool:
+        futures = {ranker: pool.submit(run, ranker) for ranker in wanted}
+        return {ranker: future.result() for ranker, future in futures.items()}
+
+
+def scored_destination(results, concept, job):
+    """How the rankers judged one named destination.
+
+    ``{concept_id, confidence, ranked, note}``. ``confidence`` (0-1) is returned
+    only when a ranker *chose* the destination, and is that ranker's score for it
+    (the higher, when both chose it). A ranker that preferred another concept or
+    declined gives no number even if it scored every candidate (Jev does): a
+    destination the ranker would not pick is not one it is confident in. It is
+    ``None``, with a note, when the destination conflicts with the source's
+    evidence, the ranking model was unavailable (its retrieval-order stand-in is
+    not a verdict and is never scored), or the rankers declined or preferred
+    another. Never a guess: provisional data reads this number as evidence.
+    """
+    concept_id, name = concept.concept_id, concept.concept_name
+    excluded = next((c for c in job.get('axis_excluded') or [] if c.get('concept_id') == concept_id), None)
+    if excluded is not None:
+        reasons = ', '.join(
+            [loinc_axes.AXIS_LABELS.get(a, a) for a in excluded.get('axis_conflicts', [])]
+            + [f'SNOMED {n}' for n in excluded.get('snomed_conflicts', [])]
+        ) or str(excluded.get('exclusion_reason') or 'the source evidence')
+        return {'concept_id': concept_id, 'confidence': None, 'ranked': False,
+                'note': f'{name} conflicts with the source ({reasons}), so it was not scored.'}
+    scores, preferred, declined, chose_unscored, unavailable = [], None, False, False, []
+    for ranker, (chosen, note, alternatives) in results.items():
+        if chosen is not None and _is_retrieval_fallback(chosen, note):
+            unavailable.append(note)
+        elif chosen is None:
+            if _ranker_answered(None, note):
+                declined = True
+            else:
+                unavailable.append(note)
+        elif chosen.get('concept_id') == concept_id:
+            score = next((
+                a['confidence'] for a in alternatives or []
+                if isinstance(a, dict) and a.get('concept_id') == concept_id
+                and isinstance(a.get('confidence'), (int, float)) and not isinstance(a['confidence'], bool)
+                and 0.0 <= a['confidence'] <= 1.0
+            ), None)
+            if score is None:
+                chose_unscored = True
+            else:
+                scores.append(score)
+        elif preferred is None:
+            preferred = chosen
+    if scores:
+        return {'concept_id': concept_id, 'confidence': max(scores), 'ranked': True, 'note': ''}
+    if chose_unscored:
+        return {'concept_id': concept_id, 'confidence': None, 'ranked': True,
+                'note': 'The ranker chose this concept but gave no score, so none was computed.'}
+    if preferred is not None:
+        return {'concept_id': concept_id, 'confidence': None, 'ranked': True,
+                'note': f"The ranker preferred {preferred.get('concept_name', 'another concept')} "
+                        f"({preferred.get('concept_id')}) over {name}; choose that one or review."}
+    if declined:
+        return {'concept_id': concept_id, 'confidence': None, 'ranked': True,
+                'note': 'The ranker found no suitable concept.'}
+    detail = next((_unavailable_status(n) for n in unavailable if 'Details: ' in (n or '')), 'unavailable')
+    return {'concept_id': concept_id, 'confidence': None, 'ranked': False,
+            'note': f'The ranking model is unavailable, so no confidence was computed ({detail}).'}
+
+
+def signed_alternatives(alternatives, chosen, *, source_vocabulary_id, source_code, omop_table,
+                        source_description):
+    """*alternatives* with a ``confidence_token`` on the chosen concept's own score.
+
+    The dialog saves a Suggest winner's score only through this token (see
+    ``confidence_token``), so only a score a ranker stood behind is signed: the
+    first entry for the concept that was *chosen* (the winner's own ranker lists
+    first). Nothing is signed when no ranker chose a concept, and never an
+    alternative a ranker merely scored (Jev lists every candidate it was shown,
+    declined or not).
+    """
+    from omop_core.mapping import confidence_token
+    signed, done = [], chosen is None
+    for alt in alternatives or []:
+        alt = dict(alt) if isinstance(alt, dict) else alt
+        if (not done and isinstance(alt, dict) and alt.get('concept_id') == chosen.get('concept_id')
+                and isinstance(alt.get('confidence'), (int, float)) and not isinstance(alt['confidence'], bool)
+                and 0.0 <= alt['confidence'] <= 1.0):
+            alt['confidence_token'] = confidence_token.issue(
+                source_vocabulary_id=source_vocabulary_id, source_code=source_code,
+                omop_table=omop_table, destination_concept_id=alt['concept_id'],
+                source_description=source_description, confidence=alt['confidence'],
+            )
+            done = True
+        signed.append(alt)
+    return signed
+
+
 def suggest_one_mapping(source_code, source_vocabulary_id, omop_table, *,
                         source_description='', row_metadata=None, strategies=None,
                         lexical_limit=CANDIDATE_LIMIT, activity=None,
                         ranking_model=DEFAULT_RANKING_MODEL, axis_overrides=None,
-                        observed_units=None, snomed_overrides=None):
+                        observed_units=None, snomed_overrides=None, score_concept_id=None):
     """Run the shared retrieval and ranking pipeline for one dialog row.
+
+    With *score_concept_id* the pipeline instead scores that one destination
+    (the dialog's Calc): the concept is guaranteed to be in the pool, the rankers
+    run once with no query-expansion retry, and the result carries ``scored``
+    (see :func:`scored_destination`). Nothing is written either way.
 
     *row_metadata* is the Source Metadata the dialog shows for the row. The
     rankers read it de-identified; the LOINC axes are inferred from it as
@@ -2461,6 +2734,11 @@ def suggest_one_mapping(source_code, source_vocabulary_id, omop_table, *,
                 "source_vocabulary_id": source_vocabulary_id, **details,
             })
 
+    scored_concept = None
+    if score_concept_id is not None:
+        scored_concept = Concept.objects.filter(concept_id=score_concept_id).first()
+        if scored_concept is None or not scored_concept.concept_id:
+            raise ValueError(f'No concept {score_concept_id!r} to score.')
     emit("retrieving")
     source_axes, axis_hints = source_loinc_axes(
         domain_id=domain_id, source_vocabulary_id=source_vocabulary_id,
@@ -2477,6 +2755,7 @@ def suggest_one_mapping(source_code, source_vocabulary_id, omop_table, *,
         ),
         lab_reason=loinc_axes.lab_signal(source_vocabulary_id, metadata, source_axes),
         strategies=strategies, lexical_limit=lexical_limit,
+        extra_candidates=[selected_candidate(scored_concept)] if scored_concept else None,
         on_candidates=lambda strategy, candidates: emit(
             "candidates", strategy=strategy, candidates=candidates,
         ),
@@ -2488,6 +2767,33 @@ def suggest_one_mapping(source_code, source_vocabulary_id, omop_table, *,
         ),
     )
     emit("ranking")
+    if scored_concept is not None:
+        # One selection per ranker, no expansion retry: a retry would widen the
+        # pool the curator's destination is judged against.
+        results = _rank_for_score(job, ranking_model)
+        scored = scored_destination(results, scored_concept, job)
+        # Only the destination's own score, when a ranker chose it, is signed; the
+        # alternatives (Jev scores every candidate) are shown unsigned.
+        alternatives = [dict(a) for _chosen, _note, alts in results.values() for a in alts or []]
+        if scored['confidence'] is not None:
+            from omop_core.mapping import confidence_token
+            scored['token'] = confidence_token.issue(
+                source_vocabulary_id=source_vocabulary_id, source_code=source_code,
+                omop_table=omop_table, destination_concept_id=scored_concept.concept_id,
+                source_description=source_description, confidence=scored['confidence'],
+            )
+        emit("ranked", source_code=source_code, source_vocabulary_id=source_vocabulary_id,
+             suggested=None, note=scored['note'], strategy_used=None,
+             candidates=job['candidates'], alternatives=alternatives,
+             scored=scored, **_axis_activity(job))
+        return {
+            'scored': scored, 'suggested': None, 'note': scored['note'],
+            'strategy_used': None, 'umls_cui': job['umls_cui'],
+            'candidates_considered': len(job['candidates']),
+            'candidates': job['candidates'], 'vector_reranked': job['vector_reranked'],
+            'alternatives': alternatives, 'ranking_timings': None,
+            **_axis_activity(job),
+        }
     rank_and_expand_jobs([job], ranking_model=ranking_model)
 
     from omop_core.services.athena_mapping_guard import (
@@ -2498,9 +2804,17 @@ def suggest_one_mapping(source_code, source_vocabulary_id, omop_table, *,
                                           chosen['concept_id']):
         chosen, note = None, ATHENA_DUPLICATE_MESSAGE
 
+    # Each scored alternative carries a signed token, the only way the dialog can
+    # save its score on a mapping (see confidence_token).
+    alternatives = (
+        signed_alternatives(job['alternatives'], chosen, source_vocabulary_id=source_vocabulary_id,
+                            source_code=source_code, omop_table=omop_table,
+                            source_description=source_description)
+        if job.get('alternatives') else job.get('alternatives')
+    )
     emit("ranked", source_code=source_code, source_vocabulary_id=source_vocabulary_id,
          suggested=chosen, note=note, strategy_used=job['strategy_used'],
-         candidates=job['candidates'], alternatives=job.get('alternatives'),
+         candidates=job['candidates'], alternatives=alternatives,
          ranking_timings=job.get('ranking_timings'), **_axis_activity(job))
 
     return {
@@ -2512,7 +2826,7 @@ def suggest_one_mapping(source_code, source_vocabulary_id, omop_table, *,
         'candidates': job['candidates'],
         'vector_reranked': job['vector_reranked'],
         'query_expansion': job.get('query_expansion'),
-        'alternatives': job.get('alternatives'),
+        'alternatives': alternatives,
         'ranking_timings': job.get('ranking_timings'),
         **_axis_activity(job),
     }

@@ -44,7 +44,8 @@ beforeEach(() => {
       // a malformed contract.
       return Promise.resolve({ data: {} });
     }
-    if (url.includes("/patient-info/")) {
+    // The page and the Labs store both read the v1 record (#2845).
+    if (/\/v1\/patient-records\/\d+\//.test(url)) {
       return Promise.resolve({
         data: { patient_info: PATIENT, user: null, patient_name: PATIENT.patient_name },
       });

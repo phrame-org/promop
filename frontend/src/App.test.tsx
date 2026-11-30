@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { vi, describe, it, expect, beforeEach } from "vitest";
 import App from "./App";
 
@@ -30,6 +30,8 @@ vi.mock("@/components/Auth/VerifyEmailBanner", () => ({ default: () => <div>VERI
 vi.mock("@/components/Auth/ChangePassword", () => ({ default: () => <div>CHANGE_PASSWORD</div> }));
 vi.mock("@/components/Auth/OrgLogin", () => ({ default: () => <div>ORG_LOGIN</div> }));
 vi.mock("@/components/Auth/OrgSignup", () => ({ default: () => <div>ORG_SIGNUP</div> }));
+vi.mock("@/components/MappingVotes/PublicVotePage", () => ({ default: () => <div>PUBLIC_VOTE</div> }));
+vi.mock("@/components/MappingVotes/ConfirmVotesPage", () => ({ default: () => <div>CONFIRM_VOTES</div> }));
 
 const baseAuth = { loading: false, refresh: vi.fn(), logout: vi.fn(), login: vi.fn() };
 
@@ -37,6 +39,21 @@ function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <App />
+    </MemoryRouter>
+  );
+}
+
+/** Where the app ended up: the route targets are stand-ins and say nothing of it. */
+function Landing() {
+  const location = useLocation();
+  return <div data-testid="landing">{`${location.pathname}${location.search}`}</div>;
+}
+
+function renderWithLanding(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+      <Landing />
     </MemoryRouter>
   );
 }
@@ -159,6 +176,67 @@ describe("App role-gated routing", () => {
     cleanup();
     renderAt("/");
     expect(screen.getByText("PROVIDER_LIST")).toBeInTheDocument();
+  });
+});
+
+describe("return from Garmin's consent page (#2816)", () => {
+  const patientLink = { role: "patient", scope: "patient", source: "patient_link", person_id: 44, expires_at: null };
+
+  it("takes an admin who is also a patient on to their own record", () => {
+    mockUseAuth.mockReturnValue({
+      ...baseAuth,
+      currentUser: { id: 9, is_staff: true, is_org_admin: true, is_patient: false, person_id: null, effective_roles: [patientLink] },
+    });
+    renderWithLanding("/?garmin=connected");
+    expect(screen.getByText("PATIENT_DETAIL:9")).toBeInTheDocument();
+    expect(screen.queryByText("PROVIDER_LIST")).not.toBeInTheDocument();
+    // The record of the patient link, not the account's id, with the outcome
+    // still in the address for the Wearables tab to read.
+    expect(screen.getByTestId("landing")).toHaveTextContent("/patient/44?garmin=connected");
+  });
+
+  it("keeps whatever outcome Garmin's callback sent", () => {
+    mockUseAuth.mockReturnValue({
+      ...baseAuth,
+      currentUser: { id: 9, is_staff: true, is_patient: false, person_id: null, effective_roles: [patientLink] },
+    });
+    renderWithLanding("/?garmin=in_use");
+    expect(screen.getByTestId("landing")).toHaveTextContent("/patient/44?garmin=in_use");
+  });
+
+  it("still sends an analyst-only account to Code Mapping, which is all it can open", () => {
+    mockUseAuth.mockReturnValue({
+      ...baseAuth,
+      currentUser: {
+        id: 7, is_patient: false, person_id: null, effective_roles: [patientLink],
+        org_accesses: [{ org_name: "Org", org_slug: "org", role: "analyst", expires_at: null }],
+      },
+    });
+    renderWithLanding("/?garmin=connected");
+    expect(screen.getByText("CODE_MAPPINGS")).toBeInTheDocument();
+    expect(screen.getByTestId("landing")).toHaveTextContent("/code-mappings");
+  });
+
+  it("leaves that admin on the patient list without a return from Garmin", () => {
+    mockUseAuth.mockReturnValue({
+      ...baseAuth,
+      currentUser: { id: 9, is_staff: true, is_org_admin: true, is_patient: false, person_id: null, effective_roles: [patientLink] },
+    });
+    renderWithLanding("/");
+    expect(screen.getByText("PROVIDER_LIST")).toBeInTheDocument();
+    expect(screen.getByTestId("landing")).toHaveTextContent(/^\/$/);
+  });
+
+  it("leaves an admin with no record of their own on the patient list", () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, currentUser: { id: 2, is_org_admin: true } });
+    renderAt("/?garmin=connected");
+    expect(screen.getByText("PROVIDER_LIST")).toBeInTheDocument();
+  });
+
+  it("keeps a patient on their home, which is their record", () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, currentUser: { id: 1, is_patient: true, person_id: 5 } });
+    renderAt("/?garmin=connected");
+    expect(screen.getByText("PATIENT_HOME")).toBeInTheDocument();
   });
 });
 
@@ -346,5 +424,50 @@ describe("retired OAuth callback", () => {
     mockUseAuth.mockReturnValue({ ...baseAuth, currentUser: { id: 2, is_org_admin: true } });
     renderAt("/auth/callback?code=old-code&state=old-state");
     expect(screen.getByText("PROVIDER_LIST")).toBeInTheDocument();
+  });
+});
+
+describe("the public voting pages", () => {
+  // A stranger with a link: nothing may read the session, which would send
+  // them to the login page.
+  it.each([
+    ["/vote#some-share-token", "PUBLIC_VOTE"],
+    ["/vote/confirm#some-confirm-token", "CONFIRM_VOTES"],
+    ["/vote", "PUBLIC_VOTE"],
+    ["/vote/confirm", "CONFIRM_VOTES"],
+  ])("renders %s without asking who is signed in", (path, marker) => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, loading: true, currentUser: null });
+    renderAt(path);
+    expect(screen.getByText(marker)).toBeInTheDocument();
+    expect(mockUseAuth).not.toHaveBeenCalled();
+    expect(screen.queryByText("LOGIN")).not.toBeInTheDocument();
+  });
+
+  it("renders them the same for someone who is signed in, without the app around them", () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, currentUser: { id: 2, is_org_admin: true, email_verified: false } });
+    renderAt("/vote#some-share-token");
+    expect(screen.getByText("PUBLIC_VOTE")).toBeInTheDocument();
+    expect(screen.queryByText("VERIFY_BANNER")).not.toBeInTheDocument();
+    expect(mockUseAuth).not.toHaveBeenCalled();
+  });
+
+  // A token belongs in the fragment. One in the path is an old or mistyped
+  // link: it gets the neutral page, and is never read.
+  it.each(["/vote/some-share-token", "/vote/confirm/some-confirm-token", "/vote/a/b/c"])(
+    "shows a neutral page at %s instead of redirecting into the app", (path) => {
+      mockUseAuth.mockReturnValue({ ...baseAuth, currentUser: null });
+      renderAt(path);
+      expect(screen.getByRole("heading", { name: "This link is not available" })).toBeInTheDocument();
+      expect(screen.queryByText("PUBLIC_VOTE")).not.toBeInTheDocument();
+      expect(screen.queryByText("CONFIRM_VOTES")).not.toBeInTheDocument();
+      expect(screen.queryByText("LOGIN")).not.toBeInTheDocument();
+      expect(mockUseAuth).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not capture paths that merely begin with the same letters", () => {
+    mockUseAuth.mockReturnValue({ ...baseAuth, currentUser: null });
+    renderAt("/voters");
+    expect(screen.getByText("LOGIN")).toBeInTheDocument();
   });
 });

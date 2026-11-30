@@ -342,7 +342,7 @@ def _build_encounter(visit: VisitOccurrence, patient_ref: str) -> dict[str, Any]
 # Main export function
 # ---------------------------------------------------------------------------
 
-def build_fhir_bundle(person: Person) -> dict[str, Any]:
+def build_fhir_bundle(person: Person, add_resources=None) -> dict[str, Any]:
     """
     Build a FHIR R4 Bundle of type "searchset" from a patient's OMOP data.
 
@@ -350,13 +350,24 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     per table, with select_related for concept FKs) and converts each row
     to its corresponding FHIR resource.
 
+    Rows written from a proposed, not yet approved, mapping carry a
+    ``confidence`` and are always left out: provisional data is never exported,
+    and there is no switch to include it. It lives in the PHR, which is the
+    patient's source of truth; a patient who approves a value makes it real and
+    it then exports like any other row.
+
     Args:
         person: An OMOP Person model instance.
+        add_resources: Optional ``callable(patient_ref) -> list of resources`` added
+            to the bundle: the member's own export adds their Consent
+            resources (patient_portal.consent.consent_fhir_resources).
 
     Returns:
         A JSON-serializable dict representing a FHIR R4 Bundle.
     """
     entries: list[dict[str, Any]] = []
+    # One kwargs dict for the five clinical tables; visits carry no confidence.
+    real = {"confidence__isnull": True}
 
     # Patient resource
     patient_resource = _build_patient(person)
@@ -366,7 +377,7 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     # --- ConditionOccurrence → Condition ---
     conditions = (
         ConditionOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, **real)
         .select_related("condition_concept", "condition_concept__vocabulary")
     )
     for cond in conditions:
@@ -375,7 +386,7 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     # --- Measurement → Observation ---
     measurements = (
         Measurement.objects
-        .filter(person=person)
+        .filter(person=person, **real)
         .select_related(
             "measurement_concept", "measurement_concept__vocabulary",
             "value_as_concept", "value_as_concept__vocabulary",
@@ -387,7 +398,7 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     # --- Observation → Observation ---
     observations = (
         Observation.objects
-        .filter(person=person)
+        .filter(person=person, **real)
         .select_related(
             "observation_concept", "observation_concept__vocabulary",
             "value_as_concept", "value_as_concept__vocabulary",
@@ -399,7 +410,7 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     # --- DrugExposure → MedicationStatement ---
     drug_exposures = (
         DrugExposure.objects
-        .filter(person=person)
+        .filter(person=person, **real)
         .select_related("drug_concept", "drug_concept__vocabulary")
     )
     for drug in drug_exposures:
@@ -408,7 +419,7 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     # --- ProcedureOccurrence → Procedure ---
     procedures = (
         ProcedureOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, **real)
         .select_related("procedure_concept", "procedure_concept__vocabulary")
     )
     for proc in procedures:
@@ -423,6 +434,9 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     for visit in visits:
         entries.append(_make_entry(_build_encounter(visit, patient_ref)))
 
+    for resource in (add_resources(patient_ref) if add_resources else []):
+        entries.append(_make_entry(resource))
+
     return {
         "resourceType": "Bundle",
         "type": "searchset",
@@ -436,7 +450,7 @@ def build_fhir_bundle(person: Person) -> dict[str, Any]:
     }
 
 
-def serialize_signed_fhir_bundle(person: Person) -> tuple[bytes, str, str]:
+def serialize_signed_fhir_bundle(person: Person, add_resources=None) -> tuple[bytes, str, str]:
     """Build, serialize, digest, and sign a FHIR bundle for content integrity.
 
     Returns ``(body_bytes, sha256_hex, hmac_signature_hex)`` where the digest and
@@ -449,7 +463,7 @@ def serialize_signed_fhir_bundle(person: Person) -> tuple[bytes, str, str]:
     import json as _json
     from patient_portal.api.fhir.integrity import export_signature, sha256_hex
 
-    bundle = build_fhir_bundle(person)
+    bundle = build_fhir_bundle(person, add_resources)
     # Canonical, deterministic serialization so the digest is reproducible.
     body_bytes = _json.dumps(
         bundle, sort_keys=True, separators=(',', ':'), default=str

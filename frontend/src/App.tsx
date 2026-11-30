@@ -21,13 +21,13 @@ import OrgAdminPage from "@/components/OrgAdmin/OrgAdminPage";
 import ServiceApplicationsPage from "@/components/OrgAdmin/ServiceApplicationsPage";
 import FieldMappingPage from "@/components/FieldMappings/FieldMappingPage";
 import CodeMappingPage from "@/components/CodeMappings/CodeMappingPage";
-import SourceSystemManagementPage from "@/components/CodeMappings/SourceSystemManagementPage";
+import FacilityBrowsePage from "@/components/CodeMappings/FacilityBrowsePage";
 import SuggestRunLogPage from "@/components/CodeMappings/SuggestRunLogPage";
 import RelevanceSignalsPage from "@/components/MappingHub/RelevanceSignalsPage";
 import CodeMappingAccuracyPage from "@/components/CodeMappings/CodeMappingAccuracyPage";
 import MappingAccuracyAnalyticsPage from "@/components/CodeMappings/MappingAccuracyAnalyticsPage";
 import MappingHubPage from "@/components/MappingHub/MappingHubPage";
-import { canViewMappings, isAnalystOnly, isStaffOrOrgAdmin } from "@/utils/roles";
+import { canViewMappings, isAnalystOnly, isStaffOrOrgAdmin, ownPersonId } from "@/utils/roles";
 import DiseaseCategoryPage from "@/components/MappingHub/DiseaseCategoryPage";
 import ChronicConditionOverridesPage from "@/components/MappingHub/ChronicConditionOverridesPage";
 import TherapyMappingPage from "@/components/TherapyMappings/TherapyMappingPage";
@@ -39,6 +39,8 @@ import VerifyEmailBanner from "@/components/Auth/VerifyEmailBanner";
 import UserProfilePage from "@/components/User/UserProfilePage";
 import RolesPage from "@/components/Roles/RolesPage";
 import { useAuth } from "@/hooks/useAuth";
+import PublicVotePage from "@/components/MappingVotes/PublicVotePage";
+import ConfirmVotesPage from "@/components/MappingVotes/ConfirmVotesPage";
 
 function OrgHome({
   currentUser,
@@ -103,6 +105,15 @@ function AppRoutes() {
   // An analyst-only account sees no patient data (#2416): its home is the
   // Code Mapping page, and the patient pages send it there.
   const analystOnly = isAnalystOnly(currentUser);
+  // Garmin's and Oura's consent pages return to "/?garmin=<outcome>" (#2802)
+  // and "/?oura=<outcome>" (#2900). A patient's
+  // home is their record; an account that is also staff or a professional has
+  // the patient list there, so it is taken on to its own record, where the
+  // Wearables tab shows the outcome (#2816).
+  const ownRecordId = ownPersonId(currentUser);
+  const garminReturn = ownRecordId != null && ["garmin", "oura"].some((name) => new URLSearchParams(location.search).has(name))
+    ? `/patient/${ownRecordId}${location.search}`
+    : null;
 
   // Provider-only routes: require a signed-in provider. Signed-in patients are
   // redirected home (their own record); logged-out users go to login.
@@ -162,6 +173,8 @@ function AppRoutes() {
               <PatientHome user={currentUser} onLogout={logout} />
             ) : analystOnly ? (
               <Navigate to="/code-mappings" replace />
+            ) : garminReturn ? (
+              <Navigate to={garminReturn} replace />
             ) : (
               <PatientList />
             )
@@ -181,7 +194,8 @@ function AppRoutes() {
       <Route path="/mappings" element={mappingRoute(<MappingHubPage />)} />
       <Route path="/field-mappings" element={mappingRoute(<FieldMappingPage />)} />
       <Route path="/code-mappings" element={mappingRoute(<CodeMappingPage />)} />
-      <Route path="/code-mappings/source-systems" element={mappingRoute(<SourceSystemManagementPage />)} />
+      <Route path="/code-mappings/facilities" element={mappingRoute(<FacilityBrowsePage />)} />
+      <Route path="/code-mappings/source-systems" element={<Navigate to="/code-mappings/facilities" replace />} />
       <Route path="/code-mappings/suggest-runs/:runId" element={mappingRoute(<SuggestRunLogPage />)} />
       <Route path="/code-mappings/accuracy" element={mappingRoute(<CodeMappingAccuracyPage />)} />
       <Route path="/code-mappings/accuracy/analytics" element={mappingRoute(<MappingAccuracyAnalyticsPage />)} />
@@ -202,7 +216,36 @@ function AppRoutes() {
   );
 }
 
+/**
+ * The public voting pages (#2678): `/vote#<token>` and the emailed
+ * `/vote/confirm#<token>`. The token is the URL fragment, so it never reaches
+ * a server log. Their visitors have no account, so these routes are chosen
+ * before anything reads the session: `AppRoutes` calls `useAuth`, which asks
+ * the server who is signed in and sends a stranger to the login page.
+ * Nothing here redirects into the app either.
+ */
+const isPublicVotePath = (path: string) => path === "/vote" || path.startsWith("/vote/");
+
+function PublicVoteRoutes() {
+  return (
+    <Routes>
+      <Route path="/vote" element={<PublicVotePage />} />
+      <Route path="/vote/confirm" element={<ConfirmVotesPage />} />
+      <Route
+        path="*"
+        element={
+          <div className="flex min-h-dvh items-start justify-center bg-slate-50 px-4 py-12">
+            <h1 className="text-xl font-semibold text-slate-900">This link is not available</h1>
+          </div>
+        }
+      />
+    </Routes>
+  );
+}
+
 export default function App() {
+  const location = useLocation();
+  if (isPublicVotePath(location.pathname)) return <PublicVoteRoutes />;
   return (
     <div className="min-h-dvh">
       <div className="app-page-content">
