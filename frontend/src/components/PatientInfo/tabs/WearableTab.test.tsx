@@ -350,8 +350,12 @@ describe('WearableTab — Garmin Connect sync', () => {
   // The button is aria-disabled, not disabled, so it keeps focus through a sync.
   const canSync = () => syncButton().getAttribute('aria-disabled') !== 'true';
   /** The tab as the patient sees it on their own record. */
-  const renderOwn = (props: Partial<React.ComponentProps<typeof WearableTab>> = {}) =>
-    renderTab({ canSyncOwnDevice: true, ...props });
+  const renderOwn = (props: Partial<React.ComponentProps<typeof WearableTab>> = {}) => {
+    const view = renderTab({ canSyncOwnDevice: true, ...props });
+    // The sync section starts closed; the tests below work with it open.
+    fireEvent.click(screen.getByRole('button', { name: /sync past days/i }));
+    return view;
+  };
 
   function typeKey(value = KEY) {
     fireEvent.change(keyField(), { target: { value } });
@@ -404,10 +408,10 @@ describe('WearableTab — Garmin Connect sync', () => {
     // The account first, the sync by key under it.
     expect(account.compareDocumentPosition(sync) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(connect.compareDocumentPosition(sync) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The phone app is a panel of its own, after Garmin and not inside it.
+    // The phone app is a panel of its own, at the top: before Garmin, not inside it.
     const phone = await screen.findByRole('heading', { name: 'Phone health app' });
     expect(garmin).not.toContainElement(phone);
-    expect(garmin.compareDocumentPosition(phone) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(phone.compareDocumentPosition(garmin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows the Garmin section with the sync by key alone where no Garmin app is set up (#2832)', async () => {
@@ -865,6 +869,7 @@ describe('WearableTab — samples stored as provisional or still waiting (#2835)
   async function sync(data: Record<string, unknown>) {
     mockPost.mockResolvedValue({ data });
     renderTab({ canSyncOwnDevice: true });
+    fireEvent.click(screen.getByRole('button', { name: /sync past days/i }));
     fireEvent.change(screen.getByLabelText('Garmin Connect Personal API key'), { target: { value: 'gcpk_TEST-key' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sync' }));
     await waitFor(() => expect(mockPost).toHaveBeenCalled());

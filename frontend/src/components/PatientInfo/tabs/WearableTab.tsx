@@ -332,6 +332,17 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       )}
 
+      {/* A phone app built on Open Wearables, connected with a one-time code:
+          it then sends what it reads from Apple Health or Health Connect. */}
+      {canSyncOwnDevice && (
+        <OpenWearablesLink
+          disabled={uploading || syncing || deletingId !== null}
+          onShownChange={setPhonePanelShown}
+        >
+          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={phoneUploads} name="phone" />}
+        </OpenWearablesLink>
+      )}
+
       {/* Garmin, in one place (#2832): the account linked once, where this
           deployment has a Garmin app, after which Garmin sends each day by
           itself (#2802); and under it the sync by Personal API key, which
@@ -379,17 +390,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         >
           {!uploadsLoading && <UploadsList {...uploadsProps} uploads={ouraUploads} name="oura" />}
         </OuraUpload>
-      )}
-
-      {/* A phone app built on Open Wearables, connected with a one-time code:
-          it then sends what it reads from Apple Health or Health Connect. */}
-      {canSyncOwnDevice && (
-        <OpenWearablesLink
-          disabled={uploading || syncing || deletingId !== null}
-          onShownChange={setPhonePanelShown}
-        >
-          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={phoneUploads} name="phone" />}
-        </OpenWearablesLink>
       )}
 
       {/* Uploads with no section above to sit in (#2861): a device whose panel

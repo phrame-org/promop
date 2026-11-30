@@ -1701,7 +1701,8 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
   that is also staff or a professional never gets patient mode. The tab's
   one "Garmin" section holds both ways in (#2832): the linked account below
   first ("Automatic updates", new days from the day it is connected), then
-  this sync ("Sync past days"). The linked account follows the same
+  this sync ("Sync past days", closed until its heading is opened; the phone
+  health app panel sits above the Garmin section). The linked account follows the same
   own-record rule, and the home route takes such an
   account from `/?garmin=<outcome>` on to its own record.
 - **The file upload is the caller's own too (#2819).** `upload-wearable`,
