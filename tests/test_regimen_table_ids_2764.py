@@ -48,9 +48,9 @@ def test_docetaxel_pertuzumab_trastuzumab_resolve_to_thp():
 
 
 def test_the_breast_cancer_generator_emits_thp_for_its_docetaxel_triplet():
-    from omop_core.management.commands.generate_synthea_bc import _BC_2L_PLANS, _BC_REGIMEN_PLANS
+    from omop_core.management.commands.generate_synthea_bc import _BC_2L_PLANS, _BC_3L_PLANS, _BC_REGIMEN_PLANS
 
-    plans = [p for stage in _BC_REGIMEN_PLANS.values() for p in stage] + list(_BC_2L_PLANS)
+    plans = [p for stage in _BC_REGIMEN_PLANS.values() for p in stage] + list(_BC_2L_PLANS) + list(_BC_3L_PLANS)
     [plan] = {(p['name'], p['hemonc_id']) for p in plans
               if set(p['drugs']) == {'docetaxel', 'pertuzumab', 'trastuzumab'}}
     assert plan == ('THP (Docetaxel)', THP_DOCETAXEL)
