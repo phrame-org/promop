@@ -37185,7 +37185,11 @@ class OpenWearablesEndpointTest(TestCase):
         row = data['types'][0]
         self.assertEqual((row['type'], row['records'], row['phones']),
                          ('HKQuantityTypeIdentifierBloodGlucose', 2, 1))
-        self.assertNotIn('99', str(data))
+        # Counts and dates only, never a reading. Checked by the keys returned:
+        # searching the text for the value (99) also matches a timestamp's
+        # microseconds, which failed about one run in ten.
+        self.assertEqual(set(data), {'types', 'connections'})
+        self.assertEqual(set(row), {'type', 'records', 'phones', 'first_seen', 'last_seen'})
         narrowed = self._as(admin).get(url, {'person_id': self.other_person.person_id}).json()
         self.assertEqual(narrowed, {'types': [], 'connections': 0})
         self.assertEqual(self._as(admin).get(url, {'person_id': 'x'}).status_code, 400)
@@ -37813,6 +37817,10 @@ class WearableCodesBesideOtherCodesTest(RunsRepointJobsMixin, TestCase):
 
     def test_a_queued_device_code_is_not_an_import_row_whose_description_is_a_row_key(self):
         from omop_core.models import SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966; without its row the sync has
+        # to queue the code itself, which is the row this test is about.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         self._sync([self._sample('body_mass', 70.0)])
         queued = SourceCodeConceptMapping.objects.get(source_vocabulary_id='Garmin', source_code='body_mass')
         self.assertNotEqual(queued.origin, 'import')
