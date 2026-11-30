@@ -446,6 +446,21 @@ _CONCEPTS = [
     # is what installs them on a deployment.
     _hk(5, 'Workout effort score (vendor-specific)',        'Observation', 'Clinical Observation', 'HK-WEAR-OW-WORKOUT-EFFORT'),
     _hk(6, 'Cardiovascular age estimate (vendor-specific)', 'Measurement', 'Clinical Observation', 'HK-WEAR-OW-CARDIO-AGE'),
+    # The phone sync's Apple Watch metrics (#2963), minted by migration 0383.
+    _hk(7, 'Heart rate, lowest of the day', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-MIN'),
+    _hk(8, 'Heart rate, highest of the day', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-MAX'),
+    _hk(9, 'Heart rate recovery, 1 minute after exercise (drop in beats per minute)', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-RECOVERY-1MIN'),
+    _hk(10, 'Walking asymmetry percentage', 'Measurement', 'Clinical Observation', 'HK-WEAR-WALK-ASYMMETRY'),
+    _hk(11, 'Sleeping wrist temperature', 'Measurement', 'Clinical Observation', 'HK-WEAR-WRIST-TEMP'),
+    _hk(12, 'Running power', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUNNING-POWER'),
+    _hk(13, 'Running vertical oscillation', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUN-VERT-OSC'),
+    _hk(14, 'Running ground contact time', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUN-GCT'),
+    _hk(15, 'Cycling power', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-POWER'),
+    _hk(16, 'Cycling cadence', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-CADENCE'),
+    _hk(17, 'Cycling speed', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-SPEED'),
+    _hk(18, 'Mindful session time', 'Measurement', 'Clinical Observation', 'HK-WEAR-MINDFUL-MIN'),
+    _hk(19, 'Workout time', 'Measurement', 'Clinical Observation', 'HK-WEAR-WORKOUT-MIN'),
+    _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'HK-WEAR-WORKOUT-COUNT'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do

@@ -8058,14 +8058,25 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         # 17 approved device rows and 60 proposed ones beside them.
         apple = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Apple')
         self.assertEqual(apple.filter(status='approved').count(), 17)
-        self.assertEqual(apple.filter(status='proposed').count(), 60)
-        self.assertEqual(apple.values('source_code').distinct().count(), 77)
+        # ...beside them, plus the phone sync's own where their concepts exist.
+        self.assertGreaterEqual(apple.filter(status='proposed').count(), 60)
+        self.assertEqual(apple.values('source_code').distinct().count(), apple.count())
 
     def test_the_device_seed_still_seeds_its_rows_after_this_one(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         before = self._snapshot(origin_system='HL7 PHR')
         call_command('seed_wearable_device_mappings', verbosity=0)
-        self.assertEqual(self._snapshot(origin_system='HL7 PHR'), before)
+        # The phone sync's codes (#2963) are the one exception: the device seed
+        # gives a queued row with no destination its destination, still proposed.
+        from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+        from omop_core.services.wearable_parsers import apple_metric_codes
+        phone = [c for k, c in apple_metric_codes().items() if k in WEARABLE_PHONE_METRICS]
+        after = self._snapshot(origin_system='HL7 PHR')
+        keep = lambda rows: [r for r in rows if r['source_code'] not in phone]
+        self.assertEqual(keep(after), keep(before))
+        for row in after:
+            if row['source_code'] in phone:
+                self.assertEqual(row['status'], 'proposed')
         self.assertEqual(SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Apple', status='approved').count(), 17)
 
@@ -8322,16 +8333,21 @@ class SeedHl7PhrSourceCodesTest(TestCase):
             OPENWEARABLES_METRIC_KEYS,
         )
         from omop_core.management.commands.seed_wearable_device_mappings import (
-            APPLE_METRIC_KEYS, GARMIN_METRIC_KEYS,
+            APPLE_METRIC_KEYS, APPLE_PHONE_METRIC_KEYS, GARMIN_METRIC_KEYS,
         )
         call_command('seed_openwearables_mappings', verbosity=0)
         call_command('seed_wearable_device_mappings', verbosity=0)
         call_command('seed_hl7_phr_mappings', verbosity=0)
+        # The phone sync's Apple codes (#2963) the HL7 table does not also list.
+        phone_only = (set(APPLE_PHONE_METRIC_KEYS) - set(APPLE_METRIC_KEYS)
+                      - {row[7] for row in PHR_SOURCE_METRICS})
         wearable = SourceCodeConceptMapping.objects.filter(source_vocabulary_id__in=(
             'OpenWearables', 'Apple', 'Garmin', 'HL7-PHR', 'HealthConnect'))
         stored = {(row.source_vocabulary_id, row.source_code): row for row in wearable}
+        # A phone-sync code is seeded only where its destination concept exists.
+        seeded_phone = [code for code in phone_only if ('Apple', code) in stored]
         self.assertEqual(
-            len(stored),
+            len(stored) - len(seeded_phone),
             len(OPENWEARABLES_METRIC_KEYS) + len(APPLE_METRIC_KEYS) + len(GARMIN_METRIC_KEYS)
             + 217)
 
@@ -8567,6 +8583,8 @@ class SeedWearableDeviceMappingsTest(TestCase):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_METRICS, GARMIN_METRICS,
         )
+        # The phone sync's metrics point at concepts these fixtures do not seed
+        # (tests/test_phone_sync_watch_types.py seeds and checks them).
         cls.apple_count = len(APPLE_METRICS)
         cls.garmin_count = len(GARMIN_METRICS)
         seed_test_concepts()
@@ -8585,7 +8603,9 @@ class SeedWearableDeviceMappingsTest(TestCase):
         count = SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Apple',
         ).count()
-        self.assertEqual(count, self.apple_count)
+        # At least the long-standing ones; the phone sync's (#2963) are seeded
+        # beside them wherever their concepts exist.
+        self.assertGreaterEqual(count, self.apple_count)
 
     def test_creates_all_garmin_metrics(self):
         call_command('seed_wearable_device_mappings', verbosity=0)
@@ -8700,11 +8720,14 @@ class SeedWearableDeviceSourceUnitsTest(TestCase):
     def test_new_rows_carry_the_category_measure_class_and_metric_key(self):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS,
+            APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS,
             GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS,
         )
         call_command('seed_wearable_device_mappings', verbosity=0)
         for vocabulary, categories, measure_classes, metric_keys in (
-            ('Apple', APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS),
+            ('Apple', {**APPLE_CATEGORIES, **APPLE_PHONE_CATEGORIES},
+             {**APPLE_MEASURE_CLASSES, **APPLE_PHONE_MEASURE_CLASSES},
+             {**APPLE_METRIC_KEYS, **APPLE_PHONE_METRIC_KEYS}),
             ('Garmin', GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS),
         ):
             rows = self._rows().filter(source_vocabulary_id=vocabulary)

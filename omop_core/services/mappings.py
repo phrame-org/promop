@@ -368,6 +368,105 @@ WEARABLE_METRIC_FIELDS = {
     'body_mass': (('body_mass_avg_30d', 'Body Mass (kg)'),),
 }
 
+# Metrics only the phone sync stores (#2963): what an Apple Watch writes beyond
+# WEARABLE_CONCEPT_CODE. They are filed under the device's own source code and
+# resolved through the Apple mapping rows like any other code (seeded
+# *proposed*), but they feed no 30-day PatientRecord field: the OMOP tab and
+# the Source Codes tab show them. Giving one a field is a decision per metric
+# (the new-attribute layers in AGENTS.md), so none is made here.
+# metric -> dict(name, unit [UCUM, written to *_source_value], seed_unit [label],
+#   vocab, code, bounds [day value], category, measure_class, observation)
+# A code in the HK-Wearable vocabulary is minted by migration 0382 and
+# omop_core/concept_fixtures.py; every other code was checked against Athena.
+WEARABLE_PHONE_METRICS = {
+    'distance_cycling': dict(
+        name='Cycling distance', unit='m', seed_unit='m', vocab='LOINC', code='93818-3',
+        bounds=(0.0, 500_000.0), category='Activity', measure_class='Aggregate over interval'),
+    'heart_rate': dict(
+        name='Heart rate (day mean)', unit='/min', seed_unit='bpm', vocab='LOINC', code='8867-4',
+        bounds=(20.0, 250.0), category='Heart & Cardiovascular',
+        measure_class='Direct measurement'),
+    'heart_rate_min': dict(
+        name='Heart rate, lowest of the day', unit='/min', seed_unit='bpm',
+        vocab='HK-Wearable', code='HK-WEAR-HR-MIN', bounds=(20.0, 250.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'heart_rate_max': dict(
+        name='Heart rate, highest of the day', unit='/min', seed_unit='bpm',
+        vocab='HK-Wearable', code='HK-WEAR-HR-MAX', bounds=(20.0, 250.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'heart_rate_recovery_one_minute': dict(
+        name='Heart rate recovery, 1 minute after exercise', unit='/min', seed_unit='bpm',
+        vocab='HK-Wearable', code='HK-WEAR-HR-RECOVERY-1MIN', bounds=(0.0, 120.0),
+        category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
+    'walking_asymmetry_percentage': dict(
+        name='Walking asymmetry percentage', unit='%', seed_unit='%',
+        vocab='HK-Wearable', code='HK-WEAR-WALK-ASYMMETRY', bounds=(0.0, 100.0),
+        category='Mobility & Gait', measure_class='Algorithmic estimate'),
+    'six_minute_walk_test_distance': dict(
+        name='Six minute walk test distance', unit='m', seed_unit='m', vocab='LOINC',
+        code='64098-7', bounds=(0.0, 2000.0), category='Fitness',
+        measure_class='Algorithmic estimate'),
+    'body_temperature': dict(
+        name='Body temperature', unit='Cel', seed_unit='\u00b0C', vocab='LOINC', code='8310-5',
+        bounds=(30.0, 45.0), category='Body Composition', measure_class='Direct measurement'),
+    'apple_sleeping_wrist_temperature': dict(
+        name='Sleeping wrist temperature', unit='Cel', seed_unit='\u00b0C',
+        vocab='HK-Wearable', code='HK-WEAR-WRIST-TEMP', bounds=(25.0, 42.0),
+        category='Body Composition', measure_class='Direct measurement'),
+    'running_power': dict(
+        name='Running power', unit='W', seed_unit='W', vocab='HK-Wearable',
+        code='HK-WEAR-RUNNING-POWER', bounds=(0.0, 2000.0), category='Activity',
+        measure_class='Direct measurement'),
+    'running_vertical_oscillation': dict(
+        name='Running vertical oscillation', unit='cm', seed_unit='cm', vocab='HK-Wearable',
+        code='HK-WEAR-RUN-VERT-OSC', bounds=(0.0, 30.0), category='Activity',
+        measure_class='Algorithmic estimate'),
+    'running_ground_contact_time': dict(
+        name='Running ground contact time', unit='ms', seed_unit='ms', vocab='HK-Wearable',
+        code='HK-WEAR-RUN-GCT', bounds=(0.0, 2000.0), category='Activity',
+        measure_class='Algorithmic estimate'),
+    'cycling_power': dict(
+        name='Cycling power', unit='W', seed_unit='W', vocab='HK-Wearable',
+        code='HK-WEAR-CYCLING-POWER', bounds=(0.0, 3000.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'cycling_cadence': dict(
+        name='Cycling cadence', unit='/min', seed_unit='rpm', vocab='HK-Wearable',
+        code='HK-WEAR-CYCLING-CADENCE', bounds=(0.0, 250.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'cycling_speed': dict(
+        name='Cycling speed', unit='km/h', seed_unit='km/hr', vocab='HK-Wearable',
+        code='HK-WEAR-CYCLING-SPEED', bounds=(0.0, 120.0), category='Fitness',
+        measure_class='Direct measurement'),
+    'mindful_minutes': dict(
+        name='Mindful session time', unit='min', seed_unit='min', vocab='HK-Wearable',
+        code='HK-WEAR-MINDFUL-MIN', bounds=(0.0, 1440.0), category='Mental Wellbeing',
+        measure_class='User-entered or device log'),
+    'workout_minutes': dict(
+        name='Workout time', unit='min', seed_unit='min', vocab='HK-Wearable',
+        code='HK-WEAR-WORKOUT-MIN', bounds=(0.0, 1440.0), category='Activity',
+        measure_class='User-entered or device log'),
+    'workout_count': dict(
+        name='Workout sessions', unit='{sessions}', seed_unit='count', vocab='HK-Wearable',
+        code='HK-WEAR-WORKOUT-COUNT', bounds=(0.0, 50.0), category='Activity',
+        measure_class='User-entered or device log'),
+    'sleep_rem_duration': dict(
+        name='REM sleep duration', unit='h', seed_unit='h', vocab='LOINC', code='93829-0',
+        bounds=(0.0, 24.0), category='Sleep', measure_class='Algorithmic estimate',
+        observation=True),
+    'sleep_deep_duration': dict(
+        name='Deep sleep duration', unit='h', seed_unit='h', vocab='LOINC', code='93831-6',
+        bounds=(0.0, 24.0), category='Sleep', measure_class='Algorithmic estimate',
+        observation=True),
+    'sleep_light_duration': dict(
+        name='Light (core) sleep duration', unit='h', seed_unit='h', vocab='LOINC',
+        code='93830-8', bounds=(0.0, 24.0), category='Sleep',
+        measure_class='Algorithmic estimate', observation=True),
+}
+WEARABLE_PHONE_UNITS = {key: row['unit'] for key, row in WEARABLE_PHONE_METRICS.items()}
+WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_PHONE_METRICS.items()})
+WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
+    key for key, row in WEARABLE_PHONE_METRICS.items() if row.get('observation'))
+
 # Provenance type concept for wearable rows: 32865 'Patient self-report'.
 #
 # OMOP's Type Concept vocabulary contains no device or wearable type — all 81

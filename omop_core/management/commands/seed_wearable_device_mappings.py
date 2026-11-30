@@ -22,6 +22,8 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     unit_evidence,
 )
 from omop_core.models import Concept, SourceCodeConceptMapping
+from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+from omop_core.services.wearable_parsers import apple_metric_codes
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
 
 logger = logging.getLogger(__name__)
@@ -52,6 +54,29 @@ APPLE_METRICS = [
     ('HKQuantityTypeIdentifierBodyMass', 'Body weight', 'kg', 'Measurement', 'LOINC', '29463-7', 'body_mass'),
     ('HKCategoryTypeIdentifierSleepAnalysis', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4', 'sleep_duration'),
 ]
+
+# What the phone sync reads from an Apple Watch beyond the list above (#2963),
+# from ``WEARABLE_PHONE_METRICS``. Seeded *proposed*: nobody has reviewed them,
+# so a reading is provisional (an unscored proposal qualifies at the floor) or
+# unresolved until a curator approves the mapping. A row the HL7 PHR seed already
+# queued for the same code is kept, and only gets a destination it has none of.
+_APPLE_CODES = apple_metric_codes()
+APPLE_PHONE_METRICS = [
+    (_APPLE_CODES[key], row['name'], row['seed_unit'],
+     'Observation' if row.get('observation') else 'Measurement', row['vocab'], row['code'], key)
+    for key, row in WEARABLE_PHONE_METRICS.items()
+]
+APPLE_PHONE_CATEGORIES = by_code({
+    category: tuple(_APPLE_CODES[key] for key, row in WEARABLE_PHONE_METRICS.items()
+                    if row['category'] == category)
+    for category in {row['category'] for row in WEARABLE_PHONE_METRICS.values()}
+})
+APPLE_PHONE_MEASURE_CLASSES = by_code({
+    measure_class: tuple(_APPLE_CODES[key] for key, row in WEARABLE_PHONE_METRICS.items()
+                         if row['measure_class'] == measure_class)
+    for measure_class in {row['measure_class'] for row in WEARABLE_PHONE_METRICS.values()}
+})
+APPLE_PHONE_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_PHONE_METRICS}
 
 GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
@@ -184,7 +209,7 @@ class Command(BaseCommand):
 
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
-        for metrics in (APPLE_METRICS, GARMIN_METRICS, OURA_METRICS):
+        for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, GARMIN_METRICS, OURA_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
                 lookup_keys.add((d_vocab, d_code))
 
@@ -204,6 +229,8 @@ class Command(BaseCommand):
         device_sets = [
             ('Apple', APPLE_METRICS, 'hk-wearables-apple',
              APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
+            ('Apple', APPLE_PHONE_METRICS, 'hk-wearables-apple-watch',
+             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
             ('Garmin', GARMIN_METRICS, 'hk-wearables-garmin',
              GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
             # Not yet reviewed by a curator: proposed, so an Oura reading is
@@ -317,7 +344,7 @@ class Command(BaseCommand):
                         f'{unresolved} without target concept (of {count} total).'
                     ))
 
-        total = len(APPLE_METRICS) + len(GARMIN_METRICS) + len(OURA_METRICS)
+        total = len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(GARMIN_METRICS) + len(OURA_METRICS)
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '
