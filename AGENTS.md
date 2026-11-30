@@ -1702,7 +1702,11 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
   one "Garmin" section holds both ways in (#2832): the linked account below
   first ("Automatic updates", new days from the day it is connected), then
   this sync ("Sync past days", closed until its heading is opened; the phone
-  health app panel sits above the Garmin section). The linked account follows the same
+  health app panel sits above the Garmin section). All three device setup
+  panels (phone, Garmin, Oura) stay hidden until the gear icon at the top of the
+  Wearables tab is pressed, so the page opens on the patient's data; they open
+  by themselves on a return from a Garmin or Oura consent page (`?garmin=` /
+  `?oura=`). Wearables is the last patient tab. The linked account follows the same
   own-record rule, and the home route takes such an
   account from `/?garmin=<outcome>` on to its own record.
 - **The file upload is the caller's own too (#2819).** `upload-wearable`,

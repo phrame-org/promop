@@ -33,7 +33,10 @@ vi.mock('../Section', () => ({
 // Helpers
 // ---------------------------------------------------------------------------
 
-function renderTab(props: Partial<React.ComponentProps<typeof WearableTab>> = {}) {
+function renderTab(
+  props: Partial<React.ComponentProps<typeof WearableTab>> = {},
+  { openSetup = true }: { openSetup?: boolean } = {},
+) {
   const defaultProps = {
     formData: {},
     onChange: vi.fn(),
@@ -42,7 +45,13 @@ function renderTab(props: Partial<React.ComponentProps<typeof WearableTab>> = {}
     ownRecord: true,
     ...props,
   };
-  return render(<WearableTab {...defaultProps} />);
+  const view = render(<WearableTab {...defaultProps} />);
+  // The setup panels start closed behind the gear; most tests are about them.
+  if (openSetup) {
+    const gear = screen.queryByRole('button', { name: 'Wearable settings' });
+    if (gear) fireEvent.click(gear);
+  }
+  return view;
 }
 
 /** Upload through the Oura section, the one file upload the tab still offers. */
@@ -85,6 +94,42 @@ const DESCRIPTORS: Record<string, unknown> = {
   vo2_max_avg_30d: aggregate('vo2_max'),
   body_mass_avg_30d: aggregate('body_mass'),
 };
+
+describe('WearableTab — settings gear', () => {
+  it('shows the data and no setup panel until the gear is pressed', () => {
+    renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } }, { openSetup: false });
+    const gear = screen.getByRole('button', { name: 'Wearable settings' });
+    expect(gear).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('region', { name: 'Garmin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Oura Ring' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Phone health app' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('section-Data Coverage')).toBeInTheDocument();
+
+    fireEvent.click(gear);
+    expect(gear).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: 'Garmin' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Oura Ring' })).toBeInTheDocument();
+
+    fireEvent.click(gear);
+    expect(screen.queryByRole('region', { name: 'Garmin' })).not.toBeInTheDocument();
+  });
+
+  it('opens by itself on the way back from a Garmin or Oura consent page', () => {
+    window.history.pushState({}, '', '/?oura=connected');
+    try {
+      renderTab({ canSyncOwnDevice: true }, { openSetup: false });
+      expect(screen.getByRole('button', { name: 'Wearable settings' })).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('region', { name: 'Oura Ring' })).toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it("has no gear on somebody else's record, which has no setup", () => {
+    renderTab({ ownRecord: false, formData: { person_id: 202 } }, { openSetup: false });
+    expect(screen.queryByRole('button', { name: 'Wearable settings' })).not.toBeInTheDocument();
+  });
+});
 
 describe('WearableTab', () => {
   it('shows no-data message when wearable_last_sync_at is absent', async () => {
@@ -237,19 +282,19 @@ describe("WearableTab — somebody else's record (#2819)", () => {
   it('says only that nothing is synced when the record has no wearable data', async () => {
     renderTab({ ownRecord: false, formData: { person_id: 202 } });
     expect(await screen.findByText('No wearable data synced yet.')).toBeInTheDocument();
-    expect(screen.queryByText(/connect a device or sync your phone/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/settings icon above/i)).not.toBeInTheDocument();
   });
 
   it('still shows the wearable fields, and does not point at an upload that is not there', () => {
     renderTab({ ownRecord: false, formData: { person_id: 202, wearable_last_sync_at: '2024-07-01T00:00:00Z' } });
     expect(screen.getByTestId('section-Data Coverage')).toBeInTheDocument();
-    expect(screen.queryByText(/Connect a device above/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/settings icon above/i)).not.toBeInTheDocument();
     expect(screen.getByText(/follow from the device data the patient adds/i)).toBeInTheDocument();
   });
 
-  it('points at the upload on the own record', () => {
+  it('points at the settings icon on the own record', () => {
     renderTab({ formData: { person_id: 101 } });
-    expect(screen.getByText(/Connect a device above and these follow/i)).toBeInTheDocument();
+    expect(screen.getByText(/settings icon above to connect a device/i)).toBeInTheDocument();
   });
 
   it('is what a caller that says nothing gets', async () => {

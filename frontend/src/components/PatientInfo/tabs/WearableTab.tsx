@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState } from 'react';
+import { Settings } from 'lucide-react';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import { MetricField } from './WearableMetricTools';
 import { WearableMetricProvider } from './wearableMetricContext';
@@ -147,6 +148,14 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   const { descriptors } = useWritableFields(personId);
   const noData = !formData?.wearable_last_sync_at;
   const garminHeadingId = useId();
+  const setupId = useId();
+  // The device setup panels (phone app, Garmin, Oura) stay out of sight until
+  // the gear is pressed, so the page opens on the patient's data. They open by
+  // themselves when the browser comes back from a Garmin or Oura consent page,
+  // whose outcome they report and, for Oura, act on.
+  const [showSetup, setShowSetup] = useState(
+    () => ['garmin', 'oura'].some(name => new URLSearchParams(window.location.search).has(name)),
+  );
   const [uploading, setUploading] = useState(false);
   // A Garmin Connect sync in flight: uploads and deletes wait for it, as it
   // waits for them.
@@ -325,6 +334,22 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         <p className="mb-4 text-sm text-red-600">{uploadError}</p>
       )}
 
+      {ownRecord && (
+        <div className="mb-3 flex justify-end">
+          <button
+            type="button"
+            aria-label="Wearable settings"
+            title="Wearable settings"
+            aria-expanded={showSetup}
+            aria-controls={setupId}
+            onClick={() => setShowSetup(open => !open)}
+            className={`rounded-md p-1.5 hover:bg-gray-100 ${showSetup ? 'bg-gray-100 text-portal-brand' : 'text-gray-500'}`}
+          >
+            <Settings className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Somebody else's record: nothing here can add to it. */}
       {!ownRecord && (
         <p className="mb-4 text-sm text-gray-500">
@@ -332,6 +357,10 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       )}
 
+      {/* Hidden, not unmounted: a sync in flight and the return from a consent
+          page keep working with the panels closed. */}
+      {ownRecord && (
+        <div id={setupId} hidden={!showSetup}>
       {/* A phone app built on Open Wearables, connected with a one-time code:
           it then sends what it reads from Apple Health or Health Connect. */}
       {canSyncOwnDevice && (
@@ -400,11 +429,13 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           <UploadsList {...uploadsProps} uploads={leftoverUploads} name="other" />
         </div>
       )}
+        </div>
+      )}
 
       {noData && !uploadsLoading && uploads.length === 0 && (
         <p className="mb-4 text-sm text-gray-500 italic">
           {ownRecord
-            ? <>No wearable data synced yet. Connect a device or sync your phone to add data to your record.</>
+            ? <>No wearable data synced yet. Use the settings icon above to connect a device or your phone.</>
             : 'No wearable data synced yet.'}
         </p>
       )}
@@ -443,7 +474,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           Every value below is a 30-day aggregate over device readings, so none of
           them is typed in: a clinician does not enter a median.{' '}
           {ownRecord
-            ? 'Connect a device above and these follow.'
+            ? 'Use the settings icon above to connect a device, and these follow.'
             : 'They follow from the device data the patient adds.'}
           {' '}Each value is marked Accepted or Provisional. Provisional means the
           readings behind it have been stored and are not yet confirmed.
