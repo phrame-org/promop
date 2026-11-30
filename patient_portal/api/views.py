@@ -250,7 +250,7 @@ def _drop_proposed_list_items(patient_info, patch_data):
 
 
 def apply_patient_record_patch(person, patient_info, data, *, actor, allow_reject=False, as_of=None,
-                               revision_source=''):
+                               revision_source='', enforce_read_only=False):
     """Apply a partial update to a person's PatientRecord, as ``actor`` writes it.
 
     The save path of ``PATCH /api/v1/patient-records/<id>/`` and ``/me/``,
@@ -306,10 +306,14 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patch_data.pop(f, None)
     # A field a curator set read-only (FieldConceptMapping.read_only) takes no edit.
     # Dropped, not refused, like the staff-only fields: auto-save echoes every field.
-    from omop_core.models import FieldConceptMapping
-    for f in FieldConceptMapping.objects.filter(read_only=True, field_name__in=list(patch_data)
-                                                ).values_list('field_name', flat=True):
-        patch_data.pop(f, None)
+    # Only the interactive editor: a questionnaire answer or a staff confirmation of a
+    # proposal is not typing into the field, and must not be dropped unseen.
+    if enforce_read_only:
+        from omop_core.models import FieldConceptMapping
+        for f in FieldConceptMapping.objects.filter(read_only=True, status='approved',
+                                                    field_name__in=list(patch_data)
+                                                    ).values_list('field_name', flat=True):
+            patch_data.pop(f, None)
     # language_skills are PersonLanguageSkill rows, not PatientRecord columns.
     # Pop them before the serializer sees an unknown key.
     language_skills = patch_data.pop('language_skills', None) if 'language_skills' in patch_data else None
@@ -1755,6 +1759,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         allow_reject = is_interactive_session(request) and not is_machine_request(request)
         patient_info, previous_values = apply_patient_record_patch(
             person, patient_info, request.data, actor=request.user, allow_reject=allow_reject,
+            enforce_read_only=True,
         )
         return Response({**PatientRecordSerializer(patient_info).data, 'previous_values': previous_values})
 

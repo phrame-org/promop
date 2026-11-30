@@ -35,7 +35,7 @@ def test_a_read_only_created_field_takes_no_value(record, staff):
 def test_a_built_in_field_set_read_only_is_not_writable():
     before = build_writable_field_descriptor()
     field = next(f for f, e in sorted(before.items()) if e.get('writable') and not e.get('custom'))
-    FieldConceptMapping.objects.create(field_name=field, read_only=True, status='proposed')
+    FieldConceptMapping.objects.create(field_name=field, read_only=True, status='approved')
     after = build_writable_field_descriptor()
     assert after[field]['writable'] is False and after[field]['read_only'] is True
 
@@ -47,7 +47,25 @@ def test_read_only_defaults_off():
 def test_a_built_in_field_set_read_only_refuses_an_edit(record, staff):
     field = 'ecog_performance_status'
     assert build_writable_field_descriptor()[field]['writable'] is True
-    FieldConceptMapping.objects.create(field_name=field, read_only=True, status='proposed')
+    FieldConceptMapping.objects.create(field_name=field, read_only=True, status='approved')
     response = staff.patch(f'/api/patient-info/{record.person_id}/', {field: 1}, format='json')
     assert response.status_code == 200
     assert getattr(stored(record), field) != 1
+
+
+def test_a_rejected_mapping_does_not_lock_the_field(db, staff, record):
+    field = 'ecog_performance_status'
+    FieldConceptMapping.objects.create(field_name=field, read_only=True, status='rejected')
+    assert build_writable_field_descriptor()[field]['writable'] is True
+    response = staff.patch(f'/api/patient-info/{record.person_id}/', {field: 1}, format='json')
+    assert response.status_code == 200
+    assert getattr(stored(record), field) == 1
+
+
+def test_a_questionnaire_style_write_is_not_dropped(db, record):
+    from patient_portal.api.views import apply_patient_record_patch
+    field = 'ecog_performance_status'
+    FieldConceptMapping.objects.create(field_name=field, read_only=True, status='approved')
+    actor = Identity.objects.create_user(email='survey@example.org', is_staff=True)
+    apply_patient_record_patch(record.person, record, {field: 2}, actor=actor)
+    assert getattr(stored(record), field) == 2

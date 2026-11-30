@@ -993,7 +993,7 @@ def _apply_read_only(descriptor):
     still works.
     """
     from omop_core.models import FieldConceptMapping
-    names = set(FieldConceptMapping.objects.filter(read_only=True).values_list('field_name', flat=True))
+    names = set(FieldConceptMapping.objects.filter(read_only=True, status='approved').values_list('field_name', flat=True))
     for field in names & set(descriptor):
         entry = descriptor[field]
         if entry.get('writable'):
