@@ -209,6 +209,56 @@ def connection(request):
     return Response(_describe(None))
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@throttle_classes([UserRateThrottle])
+def unrecognized_types(request):
+    """What phones send that this server does not read (#2963), for an administrator.
+
+    ``GET open-wearables/unrecognized-types/`` adds up every connection's
+    count per HealthKit or Health Connect type: ``{types: [{type, records,
+    phones, first_seen, last_seen}], connections}`` most records first;
+    ``?person_id=`` narrows it to one patient's phones. Counts and dates only,
+    never a value. Staff, and org admins for the patients of their own
+    organizations (a person_id outside them reads as nothing), signed in: not a
+    patient, an analyst or a machine credential.
+    """
+    from omop_core.services.access import get_admin_orgs
+
+    admin_orgs = get_admin_orgs(request.user)
+    if (not is_interactive_session(request)
+            or not (request.user.is_staff or admin_orgs.exists())):
+        return Response({'error': 'Administrators only.'}, status=status.HTTP_403_FORBIDDEN)
+    rows = OpenWearablesConnection.objects.exclude(unrecognized_types={})
+    person_id = request.query_params.get('person_id')
+    if person_id:
+        if not person_id.isdigit():
+            return Response({'error': 'person_id must be a number.'}, status=status.HTTP_400_BAD_REQUEST)
+        rows = rows.filter(person_id=int(person_id))
+    if not request.user.is_staff:
+        rows = rows.filter(person__patient_record__organization__in=admin_orgs)
+    totals = {}
+    seen_connections = 0
+    for held in rows.values_list('unrecognized_types', flat=True).iterator():
+        if not isinstance(held, dict):
+            continue
+        seen_connections += 1
+        for name, entry in held.items():
+            if not isinstance(entry, dict):
+                continue
+            total = totals.setdefault(name, {'type': name, 'records': 0, 'phones': 0,
+                                             'first_seen': None, 'last_seen': None})
+            total['records'] += int(entry.get('records') or 0)
+            total['phones'] += 1
+            first, last = entry.get('first_seen'), entry.get('last_seen')
+            if first and (total['first_seen'] is None or first < total['first_seen']):
+                total['first_seen'] = first
+            if last and (total['last_seen'] is None or last > total['last_seen']):
+                total['last_seen'] = last
+    ordered = sorted(totals.values(), key=lambda t: (-t['records'], t['type']))
+    return Response({'types': ordered, 'connections': seen_connections})
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 @throttle_classes([UserRateThrottle, OpenWearablesPatientThrottle])
@@ -419,6 +469,9 @@ def _ingest(device, provider, device_type, batch):
         open_wearables.close_idle_days(row, now)
         outcome.update(stored=applied.counted, repeated=applied.repeated, late=applied.late)
         row.last_sync_at = now
+        if batch.unrecognized_counts:
+            row.unrecognized_types = open_wearables.merge_unrecognized(
+                row.unrecognized_types, batch.unrecognized_counts, now)
         if batch.newest is not None:
             synced = dict(row.synced_until or {})
             try:
@@ -428,7 +481,7 @@ def _ingest(device, provider, device_type, batch):
             if held is None or batch.newest > held:
                 synced[provider] = batch.newest.isoformat()
             row.synced_until = synced
-        row.save(update_fields=['last_sync_at', 'synced_until'])
+        row.save(update_fields=['last_sync_at', 'synced_until', 'unrecognized_types'])
         if not applied.samples:
             return None, outcome
         # A day's value here is the day's total so far, so it replaces what

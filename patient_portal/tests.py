@@ -36678,7 +36678,7 @@ class OpenWearablesEndpointTest(TestCase):
         response, _ = self._sync(tokens, [
             *self._steps_records(1000),
             self._record('HKQuantityTypeIdentifierDistanceWalkingRunning', 2, at, 'furlong', record_id='bad-unit'),
-            self._record('HKQuantityTypeIdentifierHeartRate', 71, at, 'bpm', record_id='general-hr'),
+            self._record('HKQuantityTypeIdentifierBloodGlucose', 99, at, 'mg/dL', record_id='glucose'),
             self._record('HKQuantityTypeIdentifierStepCount', 'many', at, record_id='bad-value'),
             self._record('HKQuantityTypeIdentifierStepCount', 5, 'yesterday', record_id='bad-time'),
             'not a record',
@@ -36687,7 +36687,7 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(data['stored'], 1)
         self.assertEqual(data['rejected'], 4)
-        self.assertEqual(data['unrecognized'], ['HKQuantityTypeIdentifierHeartRate'])
+        self.assertEqual(data['unrecognized'], ['HKQuantityTypeIdentifierBloodGlucose'])
         self.assertEqual(self._values('steps'), [1000.0])
         self.assertEqual(self._values('distance'), [])
 
@@ -37108,6 +37108,87 @@ class OpenWearablesEndpointTest(TestCase):
         call_command('close_open_wearables_days', stdout=out)
         self.assertIn('Closed 1 day total(s).', out.getvalue())
         self.assertEqual(OpenWearablesDay.objects.get().seen, {})
+
+    # -- Apple Watch types (#2963) --
+
+    def _sync_body(self, tokens, records=(), workouts=(), sleep=()):
+        from omop_core.services.derivation_jobs import FakeDispatcher, use_dispatcher
+        body = {'provider': 'apple', 'sdkVersion': '1.0.0', 'syncTimestamp': '2026-11-23T10:00:00Z',
+                'data': {'records': list(records), 'sleep': list(sleep), 'workouts': list(workouts)}}
+        with use_dispatcher(FakeDispatcher()):
+            return self._post(f'/api/v1/sdk/users/{tokens["user_id"]}/sync', body,
+                              token=tokens['access_token'])
+
+    def test_watch_types_are_stored_under_their_apple_codes_and_wait_for_a_mapping(self):
+        from omop_core.models import Measurement, SourceCodeConceptMapping
+        tokens = self._connect()
+        day = self.day.isoformat()
+        hr = lambda value, hour, rid: self._record(
+            'HKQuantityTypeIdentifierHeartRate', value, f'{day}T{hour}:00:00Z', 'bpm', record_id=rid)
+        response = self._sync_body(
+            tokens,
+            records=[hr(60, 17, 'h1'), hr(120, 18, 'h2'), hr(90, 19, 'h3'),
+                     self._record('HKCategoryTypeIdentifierMindfulSession', 0, f'{day}T18:00:00Z',
+                                  None, end=f'{day}T18:10:00Z', record_id='m1')],
+            workouts=[{'id': 'w1', 'type': 'running', 'startDate': f'{day}T17:00:00Z',
+                       'endDate': f'{day}T17:30:00Z', 'values': []}],
+            sleep=[{'id': 'r1', 'stage': 'rem', 'startDate': f'{day}T07:00:00Z', 'endDate': f'{day}T08:30:00Z'}])
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()['unrecognized'], [])
+        stored = {m.measurement_source_value: m.value_as_number
+                  for m in Measurement.objects.filter(person=self.person, measurement_date=self.day)}
+        base = 'HKQuantityTypeIdentifierHeartRate'
+        self.assertEqual(stored[base], 90.0)
+        self.assertEqual(stored[base + '#min'], 60.0)
+        self.assertEqual(stored[base + '#max'], 120.0)
+        self.assertEqual(stored['HKCategoryTypeIdentifierMindfulSession'], 10.0)
+        self.assertEqual(stored['HKWorkoutType#minutes'], 30.0)
+        self.assertEqual(stored['HKWorkoutType#count'], 1.0)
+        # Each is a code in the Apple queue, proposed, for a curator.
+        queued = SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Apple', source_code__startswith='HKWorkoutType')
+        self.assertEqual({row.status for row in queued}, {'proposed'})
+        # Unresolved rows, since nothing approved them.
+        self.assertTrue(all(m.measurement_concept_id == 0 for m in Measurement.objects.filter(
+            person=self.person, measurement_source_value__in=[base, base + '#min', base + '#max'])))
+
+    def test_a_second_batch_moves_the_stored_highest_heart_rate(self):
+        from omop_core.models import Measurement
+        tokens = self._connect()
+        day = self.day.isoformat()
+        for value, rid in ((100, 'a'), (140, 'b'), (130, 'c')):
+            self._sync_body(tokens, records=[self._record(
+                'HKQuantityTypeIdentifierHeartRate', value, f'{day}T18:00:00Z', 'bpm', record_id=rid)])
+        rows = Measurement.objects.filter(
+            person=self.person, measurement_source_value='HKQuantityTypeIdentifierHeartRate#max')
+        self.assertEqual([m.value_as_number for m in rows], [140.0])
+
+    def test_unrecognized_types_are_counted_per_connection_and_an_administrator_reads_them(self):
+        tokens = self._connect()
+        at = f'{self.day.isoformat()}T18:00:00Z'
+        for rid in ('a', 'b'):
+            self._sync_body(tokens, records=[
+                self._record('HKQuantityTypeIdentifierBloodGlucose', 99, at, 'mg/dL', record_id=rid)])
+        url = '/api/v1/open-wearables/unrecognized-types/'
+        admin = Identity.objects.create_user(email='ow-staff@test.com', password='pw')
+        admin.is_staff = True
+        admin.save()
+        data = self._as(admin).get(url).json()
+        self.assertEqual(data['connections'], 1)
+        self.assertEqual(len(data['types']), 1)
+        row = data['types'][0]
+        self.assertEqual((row['type'], row['records'], row['phones']),
+                         ('HKQuantityTypeIdentifierBloodGlucose', 2, 1))
+        self.assertNotIn('99', str(data))
+        narrowed = self._as(admin).get(url, {'person_id': self.other_person.person_id}).json()
+        self.assertEqual(narrowed, {'types': [], 'connections': 0})
+        self.assertEqual(self._as(admin).get(url, {'person_id': 'x'}).status_code, 400)
+
+    def test_only_an_administrator_reads_what_phones_send_unread(self):
+        url = '/api/v1/open-wearables/unrecognized-types/'
+        self.assertIn(APIClient().get(url).status_code, (401, 403))
+        self.assertEqual(self._as(self.identity).get(url).status_code, 403)
+        self.assertEqual(self._as(self.provider).get(url).status_code, 403)
 
 
 @override_settings(PROVISIONAL_DATA_ENABLED=True, PROVISIONAL_CONFIDENCE_FLOOR=70)

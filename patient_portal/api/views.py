@@ -5270,6 +5270,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         from omop_core.services import wearable_rows as device_rows
         from omop_core.services.mappings import (
             WEARABLE_ARTIFACT_BOUNDS,
+            WEARABLE_PHONE_UNITS,
             WEARABLE_TYPE_CONCEPT_ID,
         )
         from omop_core.services.wearable_parsers import CUMULATIVE_METRICS
@@ -5354,6 +5355,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'active_energy': 'kcal',
             'basal_energy': 'kcal',
             'body_mass': 'kg',
+            **WEARABLE_PHONE_UNITS,
         }
 
         # A row is filed in its code's table (``DeviceCode.table``): the

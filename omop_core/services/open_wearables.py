@@ -55,7 +55,8 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from omop_core.services.wearable_parsers import (
-    CUMULATIVE_METRICS, WearableSample, _APPLE_TYPE_MAP,
+    CUMULATIVE_METRICS, WearableSample, _APPLE_PHONE_DURATION_TYPES, _APPLE_PHONE_TYPE_MAP,
+    _APPLE_TYPE_MAP,
 )
 
 # ── Limits ──────────────────────────────────────────────────────────────────
@@ -128,10 +129,25 @@ _ANDROID_TYPE_MAP = {
     'WEIGHT': 'body_mass',
 }
 
-_TYPE_MAPS = {APPLE: _APPLE_TYPE_MAP, ANDROID: _ANDROID_TYPE_MAP}
+_TYPE_MAPS = {APPLE: {**_APPLE_TYPE_MAP, **_APPLE_PHONE_TYPE_MAP}, ANDROID: _ANDROID_TYPE_MAP}
 
 #: Sleep stages that are time asleep (Open Wearables' ``ASLEEP_STAGES``).
 ASLEEP_STAGES = frozenset({'sleeping', 'light', 'deep', 'rem'})
+#: The stages the SDK names, and the metric each is the time in (#2963). 'sleeping'
+#: is asleep with no stage (an older watch, a phone): it is in the total only.
+#: 'awake' and 'in_bed' are not stored: in bed is not sleep, and an awake span
+#: means different things to different sources.
+SLEEP_STAGE_METRICS = {'light': 'sleep_light_duration', 'deep': 'sleep_deep_duration',
+                       'rem': 'sleep_rem_duration'}
+#: Metrics derived from a heart rate record's day: the lowest and highest
+#: reading. An extremum needs no record keys (taking one again changes
+#: nothing), so a day's keys can run out and the extremes stay right.
+EXTREMA = {'heart_rate_min': ('heart_rate', min), 'heart_rate_max': ('heart_rate', max)}
+#: A single record outside these is a sensor artifact, not a reading: it would
+#: set the day's highest or lowest. Counted as rejected.
+RECORD_BOUNDS = {'heart_rate': (20.0, 250.0)}
+#: The longest a workout or mindful session can be taken to last.
+MAX_SESSION = timedelta(days=1)
 
 # Units, as factors to the unit the stored row is in (the writer's unit_map).
 # Only metrics that arrive in more than one unit are listed: for those an
@@ -146,9 +162,22 @@ _UNIT_FACTORS = {
     'basal_energy': {'kcal': 1.0, 'Cal': 1.0, 'kJ': 1 / 4.184},
     'body_mass': {'kg': 1.0, 'g': 0.001, 'lb': 0.45359237, 'lbs': 0.45359237},
     'active_minutes': {'min': 1.0, 'h': 60.0, 'hr': 60.0, 's': 1 / 60},
+    # The phone sync's own (#2963). The SDK sends m, degC, W, cm, ms, count/min, m/s.
+    'distance_cycling': {'m': 1.0, 'km': 1000.0, 'mi': 1609.344},
+    'six_minute_walk_test_distance': {'m': 1.0, 'km': 1000.0, 'mi': 1609.344, 'ft': 0.3048},
+    'body_temperature': {'degC': 1.0, '\u00b0C': 1.0, 'C': 1.0},
+    'apple_sleeping_wrist_temperature': {'degC': 1.0, '\u00b0C': 1.0, 'C': 1.0},
+    'running_power': {'W': 1.0},
+    'cycling_power': {'W': 1.0},
+    'running_vertical_oscillation': {'cm': 1.0, 'm': 100.0, 'mm': 0.1},
+    'running_ground_contact_time': {'ms': 1.0, 's': 1000.0},
+    'cycling_cadence': {'count/min': 1.0, 'rpm': 1.0},
+    'cycling_speed': {'m/s': 3.6, 'km/hr': 1.0, 'km/h': 1.0, 'mph': 1.609344, 'mi/hr': 1.609344},
+    'heart_rate': {'bpm': 1.0, 'count/min': 1.0},
+    'heart_rate_recovery_one_minute': {'bpm': 1.0, 'count/min': 1.0},
 }
 # The SDK sends "%" on a 0-100 scale; a 0-1 fraction is HealthKit's own.
-_PERCENT_METRICS = frozenset({'spo2', 'walking_double_support_pct'})
+_PERCENT_METRICS = frozenset({'spo2', 'walking_double_support_pct', 'walking_asymmetry_percentage'})
 
 _OFFSET_RE = re.compile(r'([+-])(\d{2}):?(\d{2})')
 _MAX_NAMES = 20
@@ -238,6 +267,8 @@ class Batch(NamedTuple):
     readings: list
     #: Record types this module does not read, as the phone sent them.
     unrecognized: list
+    #: How many records of each of those arrived in this body (no values).
+    unrecognized_counts: dict
     #: Records dropped: no usable time or value, or a unit that cannot be converted.
     rejected: int
     #: The newest instant any record in the body ends at, or None.
@@ -312,7 +343,7 @@ class _Reader:
         self.earliest = datetime.combine(EARLIEST_DAY - timedelta(days=1), datetime.min.time(), dt_timezone.utc)
         self.latest = datetime.combine(self.last_day + timedelta(days=1), datetime.min.time(), dt_timezone.utc)
         self.readings = []
-        self.unrecognized = set()
+        self.unrecognized = {}
         self.rejected = 0
         self.newest = None
 
@@ -374,7 +405,11 @@ class _Reader:
         kind = record.get('type')
         metric_key = self.types.get(kind) if isinstance(kind, str) else None
         if metric_key is None:
-            self.unrecognized.add(_name(kind))
+            if kind in _APPLE_PHONE_DURATION_TYPES and self.device_type == APPLE:
+                self._duration(record, kind)
+                return
+            name = _name(kind)
+            self.unrecognized[name] = self.unrecognized.get(name, 0) + 1
             return
         start, end = _instant(record.get('startDate')), _instant(record.get('endDate'))
         if start is None:
@@ -384,6 +419,7 @@ class _Reader:
             self.rejected += 1
             return
         number = _number(record.get('value'))
+        bounds = RECORD_BOUNDS.get(metric_key)
         factors = _UNIT_FACTORS.get(metric_key)
         if number is not None and factors is not None:
             unit = record.get('unit')
@@ -394,12 +430,55 @@ class _Reader:
             return
         if metric_key in _PERCENT_METRICS and 0 < number <= 1.0:
             number *= 100.0
+        if bounds is not None and not bounds[0] <= number <= bounds[1]:
+            self.rejected += 1
+            return
         day = self._day(start, record)
         if day is None:
             self.rejected += 1
             return
         self._seen_time(end or start)
         self._keep(Reading(metric_key, day, self._key(record, kind, start, end, number), number))
+
+    def _duration(self, record, kind):
+        """A category record whose value is how long it lasted (a mindful session)."""
+        start, end = _instant(record.get('startDate')), _instant(record.get('endDate'))
+        if (start is None or end is None or not self.earliest <= start <= self.latest
+                or not start < end <= start + MAX_SESSION):
+            self.rejected += 1
+            return
+        day = self._day(start, record)
+        if day is None:
+            self.rejected += 1
+            return
+        minutes = (end - start).total_seconds() / 60.0
+        self._seen_time(end)
+        self._keep(Reading(_APPLE_PHONE_DURATION_TYPES[kind], day,
+                           self._key(record, kind, start, end, minutes), minutes))
+
+    def workout(self, record):
+        """A workout is a day's minutes and one more session, not a row of its own.
+
+        What happened in it (its steps, energy, heart rate) is in the day's
+        records already; its type, route and laps are not stored.
+        """
+        if not isinstance(record, dict):
+            self.rejected += 1
+            return
+        start, end = _instant(record.get('startDate')), _instant(record.get('endDate'))
+        if (start is None or end is None or not self.earliest <= start <= self.latest
+                or not start < end <= start + MAX_SESSION):
+            self.rejected += 1
+            return
+        day = self._day(start, record)
+        if day is None:
+            self.rejected += 1
+            return
+        minutes = (end - start).total_seconds() / 60.0
+        self._seen_time(end)
+        key = self._key(record, 'workout', start, end, minutes)
+        self._keep(Reading('workout_minutes', day, key, minutes))
+        self._keep(Reading('workout_count', day, key, 1.0))
 
     def sleep(self, record):
         if not isinstance(record, dict):
@@ -421,13 +500,17 @@ class _Reader:
         hours = (end - start).total_seconds() / 3600.0
         self._seen_time(end)
         self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours))
+        stage_metric = SLEEP_STAGE_METRICS.get(stage.strip().lower())
+        if stage_metric is not None:
+            self._keep(Reading(stage_metric, day,
+                               self._key(record, 'sleep:' + stage_metric, start, end, hours), hours))
 
 
 def read_sync(body, device_type, *, time_zone='', today=None):
     """Turn a sync body into per-day readings.
 
-    ``body`` is the SDK's ``SyncRequest`` as parsed JSON. Workouts are not
-    read: the patient's record holds daily values, and a workout's steps and
+    ``body`` is the SDK's ``SyncRequest`` as parsed JSON. Workouts are read
+    as a day's minutes and sessions (``_Reader.workout``); their steps and
     energy are in the day's records already. Raises ``SyncError`` for a body
     with no ``data`` object, or one that holds more readings than ``MAX_ITEMS``.
     """
@@ -439,7 +522,8 @@ def read_sync(body, device_type, *, time_zone='', today=None):
     except (ZoneInfoNotFoundError, ValueError, OSError):
         zone = None
     reader = _Reader(device_type, zone, today or timezone.now().date())
-    for name, read in (('records', reader.record), ('sleep', reader.sleep)):
+    for name, read in (('records', reader.record), ('sleep', reader.sleep),
+                       ('workouts', reader.workout)):
         items = data.get(name)
         if items is None:
             continue
@@ -450,9 +534,35 @@ def read_sync(body, device_type, *, time_zone='', today=None):
     return Batch(
         readings=reader.readings,
         unrecognized=sorted(reader.unrecognized)[:_MAX_NAMES],
+        unrecognized_counts=dict(sorted(reader.unrecognized.items())[:_MAX_NAMES]),
         rejected=reader.rejected,
         newest=reader.newest,
     )
+
+
+#: Record types kept per connection in ``unrecognized_types``.
+MAX_UNRECOGNIZED_TYPES = 100
+
+
+def merge_unrecognized(held, counts, now):
+    """``held`` plus this body's ``{type: records}``, as the connection stores it.
+
+    ``{type: {"records": n, "first_seen": ISO, "last_seen": ISO}}``: how many
+    records of a type the phone has sent that this module does not read, and
+    when. Counts and dates, never a value. Once ``MAX_UNRECOGNIZED_TYPES`` are
+    held a further new type is not added (a phone cannot grow the row).
+    """
+    held = dict(held) if isinstance(held, dict) else {}
+    stamp = now.isoformat()
+    for name, count in counts.items():
+        entry = held.get(name)
+        if not isinstance(entry, dict):
+            if len(held) >= MAX_UNRECOGNIZED_TYPES:
+                continue
+            entry = {'records': 0, 'first_seen': stamp}
+        held[name] = {'records': int(entry.get('records') or 0) + int(count),
+                      'first_seen': entry.get('first_seen') or stamp, 'last_seen': stamp}
+    return held
 
 
 # ── Day totals ──────────────────────────────────────────────────────────────
@@ -480,11 +590,14 @@ def apply_readings(connection, device_type, readings, now=None):
     if not grouped:
         return Applied([], 0, 0, 0)
 
+    # A heart rate day also has its lowest and highest reading (``EXTREMA``).
+    derived = {(extreme, day): [(fn, source)] for extreme, (source, fn) in EXTREMA.items()
+               for (metric, day) in grouped if metric == source}
     stored = {
         (row.metric_key, row.day): row
         for row in OpenWearablesDay.objects.filter(
             connection=connection, device_type=device_type,
-            metric_key__in={metric for metric, _day in grouped},
+            metric_key__in={metric for metric, _day in grouped} | {m for m, _d in derived},
             day__in={day for _metric, day in grouped},
         )
     }
@@ -530,6 +643,22 @@ def apply_readings(connection, device_type, readings, now=None):
         (created if is_new else updated).append(row)
         value = row.total if metric_key in CUMULATIVE_METRICS else row.total / row.count
         samples.append(WearableSample(metric_key=metric_key, date=day, value=round(value, 2)))
+    for (extreme, day), ((fn, source),) in sorted(derived.items(), key=lambda kv: kv[0]):
+        values = [round(r.value, 4) for r in grouped[source, day]]
+        row = stored.get((extreme, day))
+        if row is None:
+            row = OpenWearablesDay(connection=connection, device_type=device_type,
+                                   metric_key=extreme, day=day, seen={}, count=1,
+                                   total=fn(values))
+            is_new = True
+        elif row.closed or fn(values + [row.total]) == row.total:
+            continue                # nothing new for this day's extreme
+        else:
+            row.total = fn(values + [row.total])
+            is_new = False
+        row.updated_at = now
+        (created if is_new else updated).append(row)
+        samples.append(WearableSample(metric_key=extreme, date=day, value=round(row.total, 2)))
     if created:
         OpenWearablesDay.objects.bulk_create(created)
     if updated:

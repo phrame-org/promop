@@ -267,6 +267,8 @@ urlpatterns = [
     # under {host}/api/v1/, with no final slash, so both spellings answer: a
     # POST cannot follow the redirect that would add one.
     path('open-wearables/connection/', open_wearables.connection, name='v1-open-wearables-connection'),
+    path('open-wearables/unrecognized-types/', open_wearables.unrecognized_types,
+         name='v1-open-wearables-unrecognized-types'),
     path('open-wearables/invitation-code/', open_wearables.invitation_code,
          name='v1-open-wearables-invitation-code'),
     re_path(r'^invitation-code/redeem/?$', open_wearables.redeem, name='v1-open-wearables-redeem'),

@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 CUMULATIVE_METRICS = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'distance', 'flights_climbed',
     'active_energy', 'basal_energy',
+    # What only the phone sync reads (``_APPLE_PHONE_TYPE_MAP``, #2963).
+    'distance_cycling', 'mindful_minutes', 'workout_minutes', 'workout_count',
+    'sleep_rem_duration', 'sleep_deep_duration', 'sleep_light_duration',
 })
 
 
@@ -386,6 +389,60 @@ _APPLE_TYPE_MAP = {
 }
 
 _APPLE_SLEEP_TYPE = 'HKCategoryTypeIdentifierSleepAnalysis'
+
+# What the phone sync reads and ``export.zip`` does not (#2963). Kept apart from
+# ``_APPLE_TYPE_MAP`` on purpose: the export parser ignores each record's unit
+# (a distance in miles would be stored as kilometres), the phone sync converts
+# units, so the export parser must not start storing a type it cannot convert.
+# HealthKit identifier -> metric key. Every one is a Measurement.
+_APPLE_PHONE_TYPE_MAP = {
+    'HKQuantityTypeIdentifierDistanceCycling': 'distance_cycling',
+    'HKQuantityTypeIdentifierHeartRate': 'heart_rate',
+    'HKQuantityTypeIdentifierHeartRateRecoveryOneMinute': 'heart_rate_recovery_one_minute',
+    'HKQuantityTypeIdentifierWalkingAsymmetryPercentage': 'walking_asymmetry_percentage',
+    'HKQuantityTypeIdentifierSixMinuteWalkTestDistance': 'six_minute_walk_test_distance',
+    'HKQuantityTypeIdentifierBodyTemperature': 'body_temperature',
+    'HKQuantityTypeIdentifierAppleSleepingWristTemperature': 'apple_sleeping_wrist_temperature',
+    'HKQuantityTypeIdentifierRunningPower': 'running_power',
+    'HKQuantityTypeIdentifierRunningVerticalOscillation': 'running_vertical_oscillation',
+    'HKQuantityTypeIdentifierRunningGroundContactTime': 'running_ground_contact_time',
+    'HKQuantityTypeIdentifierCyclingPower': 'cycling_power',
+    'HKQuantityTypeIdentifierCyclingCadence': 'cycling_cadence',
+    'HKQuantityTypeIdentifierCyclingSpeed': 'cycling_speed',
+}
+# Category records whose value is how long they lasted, in minutes.
+_APPLE_PHONE_DURATION_TYPES = {
+    'HKCategoryTypeIdentifierMindfulSession': 'mindful_minutes',
+}
+# Metrics the phone sync derives from another record type, and the source code
+# each is filed under: the code of the record it comes from plus a suffix, so a
+# mapping can say what each one means. A heart rate record gives the day's mean
+# and its lowest and highest; a sleep stage the total and its own stage; a
+# workout its minutes and one session.
+_APPLE_DERIVED_CODES = {
+    'heart_rate_min': 'HKQuantityTypeIdentifierHeartRate#min',
+    'heart_rate_max': 'HKQuantityTypeIdentifierHeartRate#max',
+    'sleep_rem_duration': 'HKCategoryTypeIdentifierSleepAnalysis#rem',
+    'sleep_deep_duration': 'HKCategoryTypeIdentifierSleepAnalysis#deep',
+    'sleep_light_duration': 'HKCategoryTypeIdentifierSleepAnalysis#light',
+    'workout_minutes': 'HKWorkoutType#minutes',
+    'workout_count': 'HKWorkoutType#count',
+}
+
+
+def apple_metric_codes() -> dict:
+    """Metric key -> the source code an Apple Health reading of it is filed under.
+
+    Everything an Apple device can be read as, by any path: the export
+    parser's types, the phone sync's, sleep and the derived metrics.
+    """
+    return {
+        **{metric: code for code, metric in _APPLE_TYPE_MAP.items()},
+        **{metric: code for code, metric in _APPLE_PHONE_TYPE_MAP.items()},
+        **{metric: code for code, metric in _APPLE_PHONE_DURATION_TYPES.items()},
+        'sleep_duration': _APPLE_SLEEP_TYPE,
+        **_APPLE_DERIVED_CODES,
+    }
 # General HeartRate can be used to derive resting HR when RestingHeartRate isn't available
 _APPLE_GENERAL_HR_TYPE = 'HKQuantityTypeIdentifierHeartRate'
 

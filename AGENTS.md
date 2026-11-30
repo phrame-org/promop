@@ -1938,10 +1938,46 @@ redirect that would add one.
   `export.zip`. From Android, `_ANDROID_TYPE_MAP`: steps, resting heart
   rate, HRV, SpO2, respiratory rate, VO2 max, flights, active energy and
   weight. Not `DISTANCE`, which is walking, running and cycling together.
-  Sleep stages from both. Not read: the general heart rate series (so
-  resting heart rate is never estimated from it, as the export parser does
-  when the watch reports none), workouts, blood pressure, glucose and the
-  rest; their types come back in `unrecognized`. A unit this module does not
+  Sleep stages from both. Beyond that, an iPhone's **Apple Watch types**
+  (#2963, `_APPLE_PHONE_TYPE_MAP` and `WEARABLE_PHONE_METRICS`, kept out of
+  `_APPLE_TYPE_MAP` because the export parser ignores units): cycling distance,
+  heart rate, heart rate recovery, walking asymmetry, six minute walk distance,
+  body and sleeping wrist temperature, running power / vertical oscillation /
+  ground contact time, cycling power / cadence / speed, mindful session
+  minutes, and workouts and sleep stages as below. They have **no 30-day
+  `PatientRecord` field**: the OMOP tab and the Source Codes tab show them,
+  and a field is a decision per metric. Not read: blood pressure, glucose and
+  the rest; their types come back in `unrecognized`, and every sync adds their
+  record counts to the connection's `unrecognized_types` (type, records, first
+  and last seen; never a value; 100 types at most), which staff and org
+  admins read at `GET /api/v1/open-wearables/unrecognized-types/`
+  (`?person_id=` narrows it).
+  - **Heart rate is day aggregates, not samples.** A watch writes thousands of
+    samples a day (one a second in a workout); a row each would swamp the
+    clinical tables for a value nobody reads singly. A day is its mean
+    (`heart_rate`, record keys as every mean) and its lowest and highest
+    (`heart_rate_min`, `heart_rate_max`: `OpenWearablesDay.total` holds the
+    extreme, no keys, so a repeat changes nothing and a full day still moves
+    them). A single record outside 20-250 bpm is rejected, since one artifact
+    would otherwise become the day's highest.
+  - **A workout is the day's minutes and sessions** (`workout_minutes`,
+    `workout_count`), not a row per workout: its steps and energy are in the
+    day's records already, and its type, route and laps are not stored. A
+    workout record is a session of a day, so the day is the day it started.
+  - **Sleep keeps the total and adds REM, deep and light (core) hours**
+    (`sleep_*_duration`, LOINC 93829-0, 93831-6, 93830-8). Awake and in-bed
+    spans are not stored.
+  - **Codes.** Each is filed under its HealthKit identifier in the `Apple`
+    vocabulary; a derived one adds a suffix (`...HeartRate#min`,
+    `HKWorkoutType#minutes`, `...SleepAnalysis#rem`;
+    `wearable_parsers.apple_metric_codes`). Seeded *proposed* by
+    `seed_wearable_device_mappings` (`APPLE_PHONE_METRICS`); a standard concept
+    where Athena has one, else a local HK-Wearable concept minted by
+    migration 0383 and `concept_fixtures.py`. Until a curator approves a
+    mapping the rows are unresolved or provisional.
+  - **Not available through the SDK** (so nothing to map): exercise and
+    stand minutes, walking heart rate average, environmental and headphone
+    audio levels, AFib burden, ECG. A unit this module does not
   know for a metric that has several is rejected, never guessed. Units are
   converted here (m to km, m/s to km/hr, m to cm), which the export parser
   does not do, so for distance, walking speed and step length the two paths
