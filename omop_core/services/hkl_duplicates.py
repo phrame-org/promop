@@ -1,4 +1,4 @@
-"""Remove the auto-created HK-Labs (``hkl:``) concepts (#2922).
+"""Remove the auto-created phrame-labs (``hkl:``) concepts (#2922).
 
 ``hkl:<slug>`` concepts are local, non-standard concepts that were created
 automatically for a lab name with no LOINC match (see docs/vocabularies.md).
@@ -43,7 +43,7 @@ from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
-HK_LABS_VOCABULARY = 'HK-Labs'
+HK_LABS_VOCABULARY = 'phrame-labs'
 STANDARD_VOCABULARY = 'LOINC'
 HKL_PREFIX = 'hkl:'
 # ``hkl:fallback-<id>`` concepts stand in for a standard visit or type concept
@@ -51,7 +51,7 @@ HKL_PREFIX = 'hkl:'
 HKL_FALLBACK_PREFIX = 'hkl:fallback-'
 # The OHDSI range for local concepts; Athena never allocates there.
 LOCAL_CONCEPT_MIN_ID = 2_000_000_000
-# A LOINC code filed under HK-Labs (``hkl:85319-5``): matched to the standard
+# A LOINC code filed under phrame-labs (``hkl:85319-5``): matched to the standard
 # concept with that code when one is loaded.
 _LOINC_CODE_TAIL = re.compile(r'^hkl:(\d{1,7}-\d)$')
 
@@ -157,7 +157,7 @@ INFORMATIONAL_ID_COLUMNS: tuple[tuple[str, str], ...] = (
     ('omop_core.FieldValueConceptMappingRevision', 'concept_id'),
     ('omop_core.FieldValueConceptMappingRevision', 'question_concept_id'),
 )
-# A source code keyed on the HK-Labs vocabulary is the source's identity, not a
+# A source code keyed on the phrame-labs vocabulary is the source's identity, not a
 # reference to the concept: deleting the concept leaves it, and it resolves
 # afresh. Reported only.
 INFORMATIONAL_CODE_COLUMNS: tuple[tuple[str, str, str], ...] = (
@@ -316,7 +316,7 @@ def standard_target_code(hkl_code: str) -> tuple[str, str]:
     """``(LOINC code, kind)`` an hkl: concept is repointed to, or ``('', '')`` to clear it.
 
     ``table`` is one of :data:`RETIRED_HKL_DUPLICATES`; ``same_code`` is a LOINC
-    code filed under HK-Labs (``hkl:85319-5``), which means the standard concept
+    code filed under phrame-labs (``hkl:85319-5``), which means the standard concept
     with that code once it is loaded.
     """
     if hkl_code in RETIRED_HKL_DUPLICATES:
@@ -326,7 +326,7 @@ def standard_target_code(hkl_code: str) -> tuple[str, str]:
 
 
 def build_plan(registry, using: str = 'default') -> list[ConceptPlan]:
-    """One :class:`ConceptPlan` per auto-created HK-Labs concept present on this database."""
+    """One :class:`ConceptPlan` per auto-created phrame-labs concept present on this database."""
     Concept = registry.get_model('omop_core', 'Concept')
     present = {
         c.concept_code: c for c in Concept.objects.using(using).filter(
@@ -514,7 +514,7 @@ def apply_plan(registry, plans: list[ConceptPlan], using: str = 'default') -> Su
     for plan in plans:
         if plan.outcome != 'delete':
             summary.skipped += 1
-            logger.warning('HK-Labs cleanup: kept %s (%s): %s', plan.hkl_code, plan.outcome, plan.detail)
+            logger.warning('phrame-labs cleanup: kept %s (%s): %s', plan.hkl_code, plan.outcome, plan.detail)
             continue
         try:
             with transaction.atomic(using=using):
@@ -528,7 +528,7 @@ def apply_plan(registry, plans: list[ConceptPlan], using: str = 'default') -> Su
         except (DatabaseError, RuntimeError) as exc:
             plan.outcome, plan.detail = 'failed', f'{type(exc).__name__}: {exc}'.splitlines()[0]
             summary.skipped += 1
-            logger.warning('HK-Labs cleanup: kept %s (failed, rolled back): %s', plan.hkl_code, plan.detail)
+            logger.warning('phrame-labs cleanup: kept %s (failed, rolled back): %s', plan.hkl_code, plan.detail)
             continue
         summary.rows_repointed += stats['repointed']
         summary.rows_cleared += stats['cleared']
@@ -537,23 +537,23 @@ def apply_plan(registry, plans: list[ConceptPlan], using: str = 'default') -> Su
         summary.demoted += stats['demoted']
         priorities_removed = priorities_removed or stats['priority_deleted']
         for line in plan.demotions:
-            logger.warning('HK-Labs cleanup: approved mapping demoted to proposed, destination %s '
+            logger.warning('phrame-labs cleanup: approved mapping demoted to proposed, destination %s '
                            'removed: %s', plan.hkl_code, line)
         summary.deleted += 1
         if plan.action == 'repoint':
-            logger.info('HK-Labs cleanup: removed %s -> LOINC %s (%d row(s) repointed, %d cleared)',
+            logger.info('phrame-labs cleanup: removed %s -> LOINC %s (%d row(s) repointed, %d cleared)',
                         plan.hkl_code, plan.target_code, stats['repointed'], stats['cleared'])
             if plan.non_serum_total:
-                logger.warning('HK-Labs cleanup: %s: %s', plan.hkl_code, plan.detail)
+                logger.warning('phrame-labs cleanup: %s: %s', plan.hkl_code, plan.detail)
         else:
-            logger.warning('HK-Labs cleanup: removed %s with no standard equivalent: %d '
+            logger.warning('phrame-labs cleanup: removed %s with no standard equivalent: %d '
                            'reference(s) cleared', plan.hkl_code, stats['cleared'])
     if priorities_removed:
         try:
             with transaction.atomic(using=using):
                 _renumber_priorities(registry, using)
         except DatabaseError:
-            logger.warning('HK-Labs cleanup: could not renumber curator priority positions', exc_info=True)
+            logger.warning('phrame-labs cleanup: could not renumber curator priority positions', exc_info=True)
     return summary
 
 
@@ -570,7 +570,7 @@ def _timestamp_update(model, update: dict) -> dict:
 
 def _demote(model, qs, plan, label: str) -> int:
     """Clear a mapping's destination and demote an approved one to proposed, with a note."""
-    note = (f'HK-Labs concept {plan.hkl_code} "{plan.concept_name}" was removed (#2922). '
+    note = (f'phrame-labs concept {plan.hkl_code} "{plan.concept_name}" was removed (#2922). '
             'The destination was cleared and the code is back in the queue for a standard '
             'concept or a curator mint.')
     cleared = {
@@ -634,7 +634,7 @@ def _apply_one(registry, using, plan) -> dict:
             if n:
                 if key[0] == 'omop_core.ConceptMappingPriority':
                     stats['priority_deleted'] = True
-                logger.warning('HK-Labs cleanup: %s: deleting %d %s row(s)', plan.hkl_code, n, key[0])
+                logger.warning('phrame-labs cleanup: %s: deleting %d %s row(s)', plan.hkl_code, n, key[0])
                 qs._raw_delete(using)
                 stats['deleted'] += n
         elif key in MOVE_OR_DROP_COLUMNS:
@@ -642,7 +642,7 @@ def _apply_one(registry, using, plan) -> dict:
                 taken = tid is not None and model._default_manager.using(using).filter(
                     **{fld.attname: tid}).exists()
                 if tid is None or taken:
-                    logger.warning('HK-Labs cleanup: %s: dropped a %s', plan.hkl_code, key[0])
+                    logger.warning('phrame-labs cleanup: %s: dropped a %s', plan.hkl_code, key[0])
                     row.delete()
                     stats['deleted'] += 1
                 else:
@@ -738,7 +738,7 @@ def active_standard(queryset):
 
 def find_standard_duplicate(name: str | None = None, code: str | None = None,
                             domain_id: str = 'Measurement'):
-    """An active standard LOINC concept a new HK-Labs concept would duplicate, or None.
+    """An active standard LOINC concept a new phrame-labs concept would duplicate, or None.
 
     Duplicate means the same LOINC code once an ``hkl:`` prefix is taken off, or
     the same name (case and spacing aside) in the domain. A name is matched on
@@ -785,7 +785,7 @@ def alias_for(vocabulary_id: str | None, concept_code: str | None) -> tuple[str,
 
 
 def is_removed_hkl_concept(vocabulary_id: str | None, concept_code: str | None) -> bool:
-    """Whether (vocabulary, code) names an auto-created HK-Labs concept this cleanup removes.
+    """Whether (vocabulary, code) names an auto-created phrame-labs concept this cleanup removes.
 
     ``copy_reference_data`` skips these, so an older instance cannot bring one back.
     """

@@ -357,16 +357,16 @@ class TestSuggestableMappings:
         queue_row('MACHINE GUESS', origin_system='suggest v0.1')
         assert [m.source_code for m in suggestable_mappings('measurement')] == ['MACHINE GUESS']
 
-    @pytest.mark.parametrize('provenance', ['HT-One', 'HT-FHIR', 'athena', 'hk-labs',
+    @pytest.mark.parametrize('provenance', ['HT-One', 'HT-FHIR', 'athena', 'phrame-labs',
                                             'open-wearables-seed', 'fhir-upload'])
     def test_an_importer_row_with_no_destination_is_eligible(self, provenance):
         """There is nothing to overwrite. Staging has 69 of these -- 67
-        open-wearables-seed and 2 hk-labs -- and they are exactly what Suggest
+        open-wearables-seed and 2 phrame-labs -- and they are exactly what Suggest
         is for."""
         queue_row('IMPORTED', origin_system=provenance)
         assert [m.source_code for m in suggestable_mappings('measurement')] == ['IMPORTED']
 
-    @pytest.mark.parametrize('provenance', ['HT-One', 'HT-FHIR', 'athena', 'hk-labs'])
+    @pytest.mark.parametrize('provenance', ['HT-One', 'HT-FHIR', 'athena', 'phrame-labs'])
     def test_an_importer_destination_is_never_re_answered(self, provenance,
                                                           measurement_concept):
         """Its importer knew more than the source text does -- 75,257 of
@@ -720,7 +720,7 @@ class TestSuggestAPIStrategies:
     def test_replace_requires_a_vocabulary(self):
         resp = self.client.post(
             '/api/v1/code-mappings/suggest/',
-            data={'destination_vocabulary_id': 'HK-Labs', 'replace': True},
+            data={'destination_vocabulary_id': 'phrame-labs', 'replace': True},
             format='json',
         )
         assert resp.status_code == 400
@@ -1203,13 +1203,13 @@ class TestPipelineIntegration:
         the accuracy figures: code_mapping_detail reads an origin_system
         beginning "suggest" as one, so a curator's own hand-picked concept
         would later be recorded as having overridden a suggestion."""
-        row = queue_row('ZZQQ NOTHING LIKE THIS', origin_system='hk-labs')
+        row = queue_row('ZZQQ NOTHING LIKE THIS', origin_system='phrame-labs')
 
         suggest_mappings('measurement', min_occurrences=10)
 
         row.refresh_from_db()
         assert row.target_concept_id is None
-        assert row.origin_system == 'hk-labs'
+        assert row.origin_system == 'phrame-labs'
         assert row.suggestion_model_version == ''
         assert row.last_suggest_attempt == _ATTEMPT_STAMP, (
             'but it must still record that it tried, or it retries for ever'
@@ -1217,14 +1217,14 @@ class TestPipelineIntegration:
 
     def test_an_unmatchable_code_keeps_no_destination(self, measurement_domain,
                                                       loinc_vocab, lab_class):
-        """A raw code is evidence, not a meaningful HK-* concept name."""
+        """A raw code is evidence, not a meaningful phrame-* concept name."""
         row = queue_row('ZZQQ NOTHING LIKE THIS', source_vocabulary_id='LOINC')
         suggest_mappings('measurement', min_occurrences=10)
         row.refresh_from_db()
         assert row.target_concept_id is None
         assert row.destination_vocabulary_id == ''
         assert not Concept.objects.filter(
-            vocabulary_id='HK-Labs', concept_name='ZZQQ NOTHING LIKE THIS',
+            vocabulary_id='phrame-labs', concept_name='ZZQQ NOTHING LIKE THIS',
         ).exists()
 
 
@@ -1309,7 +1309,7 @@ class TestSourceEnrichment:
         curator = django_user_model.objects.create_user(
             email='curator@test.com', password='pass', is_staff=True,
         )
-        queue_row('2345-7', source_vocabulary_id='LOINC', origin_system='hk-labs',
+        queue_row('2345-7', source_vocabulary_id='LOINC', origin_system='phrame-labs',
                   notes='waiting on lab confirmation', updated_by=curator,
                   last_suggest_attempt='v0.1')
 
@@ -1325,7 +1325,7 @@ class TestSourceEnrichment:
                                                    loinc_vocab, lab_class):
         """_record_proposal can supply a note, and on the first run nothing here
         has written one yet, so there is nothing of ours to refresh."""
-        queue_row('2345-7', source_vocabulary_id='LOINC', origin_system='hk-labs',
+        queue_row('2345-7', source_vocabulary_id='LOINC', origin_system='phrame-labs',
                   notes='code arrived without a display name')
         suggest_mappings('measurement', min_occurrences=10, strategies=['lexical'])
         assert SourceCodeConceptMapping.objects.get(

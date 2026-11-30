@@ -333,7 +333,7 @@ def test_expanding_honours_the_filters_the_entry_was_counted_under(api):
     says "1 code" under a provenance filter must not open into all of them."""
     _, members = api
     row('KEEP', 'Albumin', seen=1, origin_system='curator')
-    row('HIDDEN', 'ALBUMIN', seen=1, origin_system='hk-labs')
+    row('HIDDEN', 'ALBUMIN', seen=1, origin_system='phrame-labs')
     assert len(members(label='albumin').data['results']) == 2
     filtered = members(label='albumin', provenance='curator').data['results']
     assert [r['source_code'] for r in filtered] == ['KEEP']

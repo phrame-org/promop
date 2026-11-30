@@ -698,7 +698,7 @@ class Command(BaseCommand):
         """Build a minimal FHIR Observation entry (not wrapped in fullUrl yet).
 
         ``loinc`` is the code under ``system``: LOINC by default, SNOMED where
-        the field's approved mapping is a SNOMED concept, HK-Observation for a
+        the field's approved mapping is a SNOMED concept, phrame-observation for a
         HealthKey-minted concept. Never a made-up code under a standard system.
         """
         resource = {

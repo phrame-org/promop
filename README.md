@@ -78,7 +78,7 @@ PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
 
 Production and clinical environments must load the **full** Athena vocabulary
 before applying migrations after `omop_core` migration `0200`. In particular,
-migration `0201` creates approved HK-Labs-to-LOINC mappings and requires its
+migration `0201` creates approved phrame-labs-to-loinc mappings and requires its
 LOINC destination concepts to exist. Do not use the retired
 `seed_omop_concepts` development fixture in a deployed environment.
 
@@ -110,7 +110,7 @@ Set `ATHENA_VOCABULARY_LFS_URL` to the Git LFS repository publishing the
 deploying. The production startup script fails closed when neither is set,
 migrates the schema through `0200`, loads that export, and then runs
 the remaining migrations. This ordering is required; it prevents migration
-`0201` from creating null-target HK-Labs-to-LOINC mappings.
+`0201` from creating null-target phrame-labs-to-loinc mappings.
 
 ### 5. Apply the remaining migrations
 

@@ -61,7 +61,7 @@ class Command(BaseCommand):
             FieldConceptMapping.objects.filter(wrong_breast_field_mappings())
             .order_by('field_name').values('field_name', 'status', 'concept_id', 'concept_code', 'source_value')
         )
-        # Uncoded HK-Labs aliases were seeded against ER in migration 0201.
+        # Uncoded phrame-labs aliases were seeded against ER in migration 0201.
         # Count for review, including target metadata rather than assuming IDs.
         report['suspect_ki67_source_mappings'] = SourceCodeConceptMapping.objects.filter(
             target_concept__vocabulary_id='LOINC',

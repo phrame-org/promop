@@ -351,7 +351,7 @@ def _seed_code_mapping(**overrides):
     kwargs = dict(
         domain_id='Measurement',
         # Uncoded: a paper lab test name, which the model calls out as
-        # An HK-* value would be invalid here. clean() rejects those as source
+        # An phrame-* value would be invalid here. clean() rejects those as source
         # systems and create() does not run clean().
         source_vocabulary_id='',
         source_code='CREAT',

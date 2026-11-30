@@ -133,7 +133,7 @@ def test_imported_gap_invalidates_empty_snapshot(queue, encoder):
     mapping.save(update_fields=['status'])
     precompute()
     mapping.status = 'proposed'
-    mapping.origin_system = 'hk-labs'
+    mapping.origin_system = 'phrame-labs'
     mapping.save(update_fields=['status', 'origin_system'])
     precompute()
     assert ConceptEmbedding.objects.filter(concept=concept).exists()

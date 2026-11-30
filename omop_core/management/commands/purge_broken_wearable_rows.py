@@ -24,7 +24,7 @@ paths too — matching them would delete non-wearable clinical data. Rows for th
 metrics are only removed when they sit on a retired mint, which is unambiguous.
 
 Also NOT matched: hrv_sdnn (80404-7), despite #438 establishing that Garmin
-values under that code are RMSSD and belong on HK-WEAR-HRV-RMSSD. Apple values
+values under that code are RMSSD and belong on phrame-wear-hrv-rmssd. Apple values
 under the same code are correct SDNN, and a wearable OMOP row records nothing
 about which device produced it (#442), so the two cannot be separated here.
 Deleting by code would destroy correct Apple data. Garmin patients get correct

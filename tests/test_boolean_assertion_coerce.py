@@ -211,7 +211,7 @@ class TestSerializerBooleanCoercion:
         from tests.factories import ConceptFactory, PersonFactory, VocabularyFactory
 
         person = PersonFactory()
-        concept = ConceptFactory(concept_code='hko:consent-capability', vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'), concept_name='Capacity to consent to treatment')
+        concept = ConceptFactory(concept_code='hko:consent-capability', vocabulary=VocabularyFactory(vocabulary_id='phrame-observation'), concept_name='Capacity to consent to treatment')
         type_concept = ConceptFactory(concept_code='32817', concept_name='EHR')
 
         data = {
@@ -232,7 +232,7 @@ class TestSerializerBooleanCoercion:
         from tests.factories import ConceptFactory, PersonFactory, VocabularyFactory
 
         person = PersonFactory()
-        concept = ConceptFactory(concept_code='hko:consent-capability', vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'), concept_name='Capacity to consent to treatment')
+        concept = ConceptFactory(concept_code='hko:consent-capability', vocabulary=VocabularyFactory(vocabulary_id='phrame-observation'), concept_name='Capacity to consent to treatment')
         type_concept = ConceptFactory(concept_code='32817', concept_name='EHR')
 
         data = {
