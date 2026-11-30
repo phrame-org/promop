@@ -88,8 +88,10 @@ _MAPPING_FIELDS = (
 # blank: attribution does not cross instances. A placement is curation the
 # target owns, so an absent ``tab`` is not carried: blank on create, left
 # alone on update (the committed fixture predates the column, #2328).
-_OPTIONAL_MAPPING_FIELDS = frozenset({'provenance', 'tab'})
-_NOT_CARRIED_WHEN_ABSENT = frozenset({'tab'})
+# ``read_only`` (editable is the default) is absent from payloads written before it
+# existed: false on create, left alone on update.
+_OPTIONAL_MAPPING_FIELDS = frozenset({'provenance', 'tab', 'read_only'})
+_NOT_CARRIED_WHEN_ABSENT = frozenset({'tab', 'read_only'})
 _CUSTOM_FIELD_FIELDS = ('display_name', 'tab', 'field_type', 'mode')
 # A field's scope (#2331): one row per disease whose extension it is in.
 _MEMBERSHIP_FIELDS = ('required', 'section', 'sort_order')
@@ -508,7 +510,7 @@ def _resolve_concept(row: dict, stats: TransferStats) -> Concept | None:
 def _apply_mappings(rows: list[dict], stats: TransferStats) -> None:
     existing = {m.field_name: m for m in FieldConceptMapping.objects.all()}
     for row in rows:
-        values = {name: row.get(name, '') if name in _OPTIONAL_MAPPING_FIELDS else row[name]
+        values = {name: row.get(name, False if name == 'read_only' else '') if name in _OPTIONAL_MAPPING_FIELDS else row[name]
                   for name in _MAPPING_FIELDS}
         values['concept'] = _resolve_concept(row, stats)
         # Attribution does not cross instances, see module docstring.
