@@ -41,10 +41,12 @@ from omop_core.services.clinical_units import (
     count_in_cells_per_ul, measurement_count_unit, measurement_creatinine_mg_dl,
 )
 from omop_core.services.lot_regimens import (
+    HEMONC_COMPONENT_RELATIONSHIP_IDS,
     get_regimen_concept_id,
     get_regimen_name,
     get_regimen_concept_id_by_name,
     normalize_drug_name,
+    regimen_components,
 )
 
 
@@ -72,7 +74,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 29
+DERIVATION_VERSION = 30
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -2107,10 +2109,7 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
 # HemOnc regimen→component relationship ids. Direction: concept_id_1 is the
 # HemOnc Regimen concept, concept_id_2 is a component drug concept.
-_COMPONENT_RELATIONSHIP_IDS = (
-    'Has cytotoxic chemo', 'Has targeted therapy', 'Has immunotherapy',
-    'Has steroid tx', 'Has hormonal tx',
-)
+_COMPONENT_RELATIONSHIP_IDS = HEMONC_COMPONENT_RELATIONSHIP_IDS
 
 # Relationships used to level any drug concept to its standard/ingredient
 # forms so consumers (EXACT/SoC) can match by plain concept_id overlap (#189):
@@ -2128,6 +2127,7 @@ def _expand_component_ids(regimen_concept_ids, drug_concept_ids):
 
     The returned set is the union of:
       1. HemOnc components of the regimen(s) via _COMPONENT_RELATIONSHIP_IDS,
+         under the rules in lot_regimens.regimen_components,
       2. the exposure drug concept_ids themselves,
       3. 'Maps to' / 'Has ingredient' targets of (1) and (2) — ingredient leveling,
       4. 'Has ingredient' targets of the 'Maps to' targets from (3), covering
@@ -2138,12 +2138,13 @@ def _expand_component_ids(regimen_concept_ids, drug_concept_ids):
     base = set()
     regimen_ids = {int(r) for r in (regimen_concept_ids or ()) if r}
     if regimen_ids:
-        base.update(
-            ConceptRelationship.objects.filter(
-                concept_1_id__in=regimen_ids,
-                relationship_id__in=_COMPONENT_RELATIONSHIP_IDS,
-            ).values_list('concept_2_id', flat=True)
-        )
+        edges = ConceptRelationship.objects.filter(
+            concept_1_id__in=regimen_ids,
+            relationship_id__in=_COMPONENT_RELATIONSHIP_IDS,
+        ).values_list('concept_1_id', 'relationship_id',
+                      'concept_2__concept_class_id', 'concept_2_id')
+        for components in regimen_components(edges).values():
+            base.update(components)
     base.update(int(d) for d in (drug_concept_ids or ()) if d)
     if not base:
         return set()
