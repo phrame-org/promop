@@ -410,6 +410,13 @@ _APPLE_PHONE_TYPE_MAP = {
     'HKQuantityTypeIdentifierCyclingPower': 'cycling_power',
     'HKQuantityTypeIdentifierCyclingCadence': 'cycling_cadence',
     'HKQuantityTypeIdentifierCyclingSpeed': 'cycling_speed',
+    # Body measures and blood pressure, each with a standard LOINC code.
+    'HKQuantityTypeIdentifierBodyMassIndex': 'body_mass_index',
+    'HKQuantityTypeIdentifierBodyFatPercentage': 'body_fat_percentage',
+    'HKQuantityTypeIdentifierHeight': 'height',
+    'HKQuantityTypeIdentifierWaistCircumference': 'waist_circumference',
+    'HKQuantityTypeIdentifierBloodPressureSystolic': 'blood_pressure_systolic',
+    'HKQuantityTypeIdentifierBloodPressureDiastolic': 'blood_pressure_diastolic',
 }
 # Category records whose value is how long they lasted, in minutes.
 _APPLE_PHONE_DURATION_TYPES = {

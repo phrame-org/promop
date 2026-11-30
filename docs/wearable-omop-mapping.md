@@ -1388,3 +1388,17 @@ A vote share's public page offers the same two downloads
 (`POST /api/v1/public/mapping-votes/export/`, the link's token in the body),
 with the provenance and source-unit columns left empty: the public page shows
 neither.
+
+
+### Body measures and blood pressure (phone sync)
+
+BMI, body fat percentage, height, waist circumference and systolic and diastolic blood
+pressure arrive from an iPhone as day means under their HealthKit identifiers
+(`HKQuantityTypeIdentifierBodyMassIndex`, `...BodyFatPercentage`, `...Height`,
+`...WaistCircumference`, `...BloodPressureSystolic`, `...BloodPressureDiastolic`). Each has a
+standard LOINC code, so `seed_wearable_device_mappings` seeds the `Apple` mapping
+**approved** (39156-5, 41982-0, 8302-2, 8280-0, 8480-6, 8462-4), and approves the one the HL7
+PHR seed had queued as a proposal when it has no proposer or reviewer and its destination
+is that concept or none. Units: height and waist in cm (m, in, ft converted), body fat in
+percent (a 0-1 fraction is scaled), pressure in mmHg. They have no 30-day `PatientRecord`
+field.

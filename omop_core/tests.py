@@ -8125,7 +8125,12 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(self._snapshot(**device), before)
         # 17 approved device rows and 60 proposed ones beside them.
         apple = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Apple')
-        self.assertEqual(apple.filter(status='approved').count(), 17)
+        from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+        from omop_core.services.wearable_parsers import apple_metric_codes
+        approved_phone = [c for k, c in apple_metric_codes().items()
+                          if WEARABLE_PHONE_METRICS.get(k, {}).get('approved')]
+        self.assertEqual(apple.filter(status='approved').exclude(
+            source_code__in=approved_phone).count(), 17)
         # ...beside them, plus the phone sync's own where their concepts exist.
         self.assertGreaterEqual(apple.filter(status='proposed').count(), 60)
         self.assertEqual(apple.values('source_code').distinct().count(), apple.count())
@@ -8142,11 +8147,20 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         after = self._snapshot(origin_system='HL7 PHR')
         keep = lambda rows: [r for r in rows if r['source_code'] not in phone]
         self.assertEqual(keep(after), keep(before))
+        approved_phone = [c for k, c in apple_metric_codes().items()
+                          if WEARABLE_PHONE_METRICS.get(k, {}).get('approved')
+                          and Concept.objects.filter(
+                              vocabulary_id='LOINC', concept_code=WEARABLE_PHONE_METRICS[k]['code']).exists()]
         for row in after:
             if row['source_code'] in phone:
-                self.assertEqual(row['status'], 'proposed')
+                # Body measures and blood pressure are approved (standard LOINC codes),
+                # a proposal the HL7 seed queued first included, once their concept is
+                # loaded; the rest stay proposed.
+                self.assertEqual(
+                    row['status'], 'approved' if row['source_code'] in approved_phone else 'proposed')
         self.assertEqual(SourceCodeConceptMapping.objects.filter(
-            source_vocabulary_id='Apple', status='approved').count(), 17)
+            source_vocabulary_id='Apple', status='approved').exclude(
+            source_code__in=approved_phone).count(), 17)
 
     def test_proposed_apple_rows_do_not_reach_the_apple_adapter(self):
         from omop_core.services.mappings import resolve_wearable_mappings
