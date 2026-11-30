@@ -372,7 +372,7 @@ export const TIP = {
   destination_concept_id:
     "The OMOP concept this source code means. Type an id directly or pick one from the search above.",
   destination_concept_name:
-    "Name of the destination concept. Editable only for a HealthKey-minted concept; Athena concepts are named by Athena.",
+    "Name of the destination concept. Editable only for a PHRAME-minted concept; Athena concepts are named by Athena.",
   destination_concept_code:
     "The destination concept's own code in its vocabulary, e.g. 33358-3.",
   destination_vocabulary_id:
@@ -388,7 +388,7 @@ export const TIP = {
   search_include_retired:
     "Retired concepts are hidden because they should not be new destinations. Turn this on only to find the retired concept a mapping already points at.",
   search_include_non_standard:
-    "Only standard concepts (and HealthKey's own phrame-* concepts) are offered, since OMOP analytics read standard concepts. Turn this on to see non-standard ones, such as ICD-10 or source-vocabulary codes.",
+    "Only standard concepts (and PHRAME's own phrame-* concepts) are offered, since OMOP analytics read standard concepts. Turn this on to see non-standard ones, such as ICD-10 or source-vocabulary codes.",
   search_vocabulary:
     "Which vocabulary the search looks in. Defaults to the destination's own vocabulary; widen it to re-point a minted phrame-* mapping at a standard concept.",
   status:
