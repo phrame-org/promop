@@ -174,27 +174,30 @@ def backfill_source_descriptions(Mapping, Concept, UmlsSourceCode, *, using='def
     return counts
 
 
-# UMLS term types a reader is shown when the preferred term would be cut, best
-# first: the AMA's consumer-friendly descriptor, the short descriptor, the
+# UMLS term types a reader is shown instead when the usual name would be cut,
+# best first: the AMA's consumer-friendly descriptor, the short descriptor, the
 # abbreviation. CPT's preferred term for a pathology code lists every specimen
 # it covers, 1,741 characters for 88305 (#2947).
-_WHOLE_TERM_TYPES = ('PT', 'ETCF', 'SY', 'AB')
+_WHOLE_TERM_TYPES = ('ETCF', 'SY', 'AB')
+
+
+def _atom_key(atom):
+    return (atom[0] == 'PT', atom[1], len(atom[2]), atom[2])
 
 
 def _whole_atom_key(atom):
     term_type, is_preferred, name = atom
     rank = _WHOLE_TERM_TYPES.index(term_type) if term_type in _WHOLE_TERM_TYPES else len(_WHOLE_TERM_TYPES)
-    return (len(name) <= DESCRIPTION_MAX, -rank, is_preferred, len(name), name)
+    return (-rank, is_preferred, len(name), name)
 
 
 def describe_source_code(source_vocabulary_id, source_code, *, whole=False):
     """The name for one code, or ``''`` when neither Athena nor UMLS knows it.
 
     Same tiers and the same atom preference as the bulk routine, for the
-    moment ingest creates a queue row. ``whole`` is for a reader (the PHR): a
-    UMLS name that fits whole beats one that would be cut, so the preferred
-    term is kept while it fits and otherwise gives way to
-    ``_WHOLE_TERM_TYPES``.
+    moment ingest creates a queue row. ``whole`` is for a reader (the PHR):
+    the usual UMLS name is kept while it fits, and otherwise gives way to the
+    best name that does, by ``_WHOLE_TERM_TYPES``.
     """
     from omop_core.models import Concept, UmlsSourceCode
 
@@ -221,12 +224,13 @@ def describe_source_code(source_vocabulary_id, source_code, *, whole=False):
     root = dict(UMLS_ROOTS).get(source_vocabulary_id)
     if not root:
         return ''
-    atoms = (
+    atoms = list(
         UmlsSourceCode.objects
         .filter(root_source=root, code=source_code)
         .exclude(name='')
         .values_list('term_type', 'is_preferred', 'name')
     )
-    preference = _whole_atom_key if whole else (lambda a: (a[0] == 'PT', a[1], len(a[2]), a[2]))
-    best = max(atoms, key=preference, default=None)
+    best = max(atoms, key=_atom_key, default=None)
+    if whole and best and len(best[2]) > DESCRIPTION_MAX:
+        best = max((a for a in atoms if len(a[2]) <= DESCRIPTION_MAX), key=_whole_atom_key, default=best)
     return best[2][:DESCRIPTION_MAX] if best else ''

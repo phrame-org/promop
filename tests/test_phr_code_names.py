@@ -305,11 +305,11 @@ SPECIMEN_LIST = ('Level IV - Surgical pathology, gross and microscopic examinati
                  + 'Artery, biopsy Bone marrow, biopsy Brain/meninges, other than for tumor resection ' * 20)
 
 
-def umls_cpt(code, **atoms):
+def umls_cpt(code, root='CPT', **atoms):
     release, _ = UmlsRelease.objects.get_or_create(release_version='phr-names')
-    cui = UmlsConcept.objects.create(cui=f'C{code}', preferred_name=code, release=release)
+    cui = UmlsConcept.objects.create(cui=f'C{code}'[:8], preferred_name=code, release=release)
     for term_type, name in atoms.items():
-        UmlsSourceCode.objects.create(concept=cui, root_source='CPT', code=code, term_type=term_type,
+        UmlsSourceCode.objects.create(concept=cui, root_source=root, code=code, term_type=term_type,
                                       name=name, is_preferred=True)
 
 
@@ -348,3 +348,10 @@ def test_a_cpt_name_that_fits_stays_the_official_one(record):
     items = signed_in(record).get('/api/v1/phr/procedures/').data['procedures']
 
     assert [p['name'] for p in items] == [official]
+
+
+def test_a_name_that_fits_is_kept_in_a_vocabulary_without_these_term_types():
+    # RxNorm has no PT; its usual pick (preferred, longest) stays when it fits.
+    umls_cpt('313782', root='RXNORM', SCD='acetaminophen 325 MG Oral Tablet', SY='APAP 325 MG Oral Tablet')
+
+    assert describe_source_code('RxNorm', '313782', whole=True) == 'acetaminophen 325 MG Oral Tablet'

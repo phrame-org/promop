@@ -207,7 +207,8 @@ def drug_name(row, memo: dict | None = None) -> str:
 
 def procedure_codes(row, memo: dict | None = None) -> list[tuple[str, str]]:
     """The ``(vocabulary_id, code)`` pairs the row is coded in: its concept, its
-    source concept, and its bare code in the system that names it."""
+    source concept, and its bare code in the best system the patient's source
+    codes record it in, else the first usual vocabulary that names it."""
     if not hasattr(row, '_phr_codes'):
         codes = [(concept.vocabulary_id, concept.concept_code)
                  for concept_id, concept in ((row.procedure_concept_id, row.procedure_concept),

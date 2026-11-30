@@ -50,18 +50,21 @@ _TREATMENT_PROCEDURE = re.compile(
 )
 
 
-def _treatment_procedure(row, name: str) -> bool:
+_LAB_CPT = re.compile(r'8\d{4}')
+
+
+def _treatment_procedure(row, name: str, memo: dict) -> bool:
     """A procedure the line lists: its name says treatment and its code is not a test.
 
-    CPT's Pathology and Laboratory section (80047-89398) examines a specimen;
+    CPT's Pathology and Laboratory section (80000-89999) examines a specimen;
     its descriptors name the surgery the specimen came from (88305 lists
     "resection" and "myomectomy"), which is not a treatment the patient had
-    in this line (#2947).
+    in this line (#2947). A five-digit HCPCS code is CPT (HCPCS Level I).
     """
     if not _TREATMENT_PROCEDURE.search(name):
         return False
-    return not any(vocabulary_id == 'CPT4' and code.isdigit() and len(code) == 5 and code.startswith('8')
-                   for vocabulary_id, code in procedure_codes(row))
+    return not any(vocabulary_id in ('CPT4', 'HCPCS') and _LAB_CPT.fullmatch(code)
+                   for vocabulary_id, code in procedure_codes(row, memo))
 
 
 def _d(value) -> date | None:
@@ -174,6 +177,7 @@ class _Context:
 
         self.person, self.record = person, record
         self.today = timezone.localdate()
+        self.memo: dict = {}  # code names and systems, shared by every line
         self.procedures = list(
             real_or_provisional(ProcedureOccurrence.objects.filter(person=person, is_erroneous=False))
             .select_related('procedure_concept', 'procedure_source_concept', 'visit_occurrence')
@@ -200,8 +204,8 @@ def _shape(ctx: _Context, entry: dict) -> dict[str, Any] | None:
     window_end = end or ctx.today
     procs = []
     for row in ctx.procedures:
-        name = procedure_name(row)
-        if start <= row.procedure_date <= window_end and _treatment_procedure(row, name):
+        name = procedure_name(row, ctx.memo)
+        if start <= row.procedure_date <= window_end and _treatment_procedure(row, name, ctx.memo):
             procs.append({'name': name.strip(), 'date': row.procedure_date.isoformat(),
                           'source': ctx.proc_sources[row.pk]})
     reason = (entry.get('discontinuation_reason') or '').strip()
