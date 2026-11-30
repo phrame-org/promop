@@ -13,10 +13,10 @@ authors:
   - given-names: Adam
     surname: Blum
     orcid: 0009-0009-4985-7615
-    email: adam@healthkey.ai
+    email: adam@phrame.org
     affiliation: 1
 affiliations:
-  - name: HealthKey AI
+  - name: PHRAME
     index: 1
 date: 18 September 2026
 bibliography: paper.bib
