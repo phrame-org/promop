@@ -436,8 +436,11 @@ class _SweepTask(Task):
 
 
 # Below CELERY_TASK_TIME_LIMIT, so SoftTimeLimitExceeded can fire and the chunk
-# can save its progress before the hard limit kills it.
-_SOFT_TIME_LIMIT = max(60, int(settings.CELERY_TASK_TIME_LIMIT) - 60)
+# can save its progress before the hard limit kills it. Read with a default
+# because this runs at import time and a host embedding omop_core (CancerBot)
+# need not define it: a missing setting there stops the worker at task
+# discovery. 900 is PROMOP's own default in promop/settings.py.
+_SOFT_TIME_LIMIT = max(60, int(getattr(settings, 'CELERY_TASK_TIME_LIMIT', None) or 900) - 60)
 
 
 @shared_task(base=_SweepTask, name='omop_core.provisional_sweep', autoretry_for=(Exception,),
