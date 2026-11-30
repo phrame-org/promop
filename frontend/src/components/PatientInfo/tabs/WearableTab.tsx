@@ -344,6 +344,38 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     busy: syncing,
   };
 
+  // Last sync and coverage: part of the settings view on the person's own record.
+  const dataCoverage = (
+    <Section title="Data Coverage">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              <label className="text-sm font-medium text-portal-text-primary">Last Sync</label>
+              {/* Both are read from the same readings as the values below, so
+                  they are provisional when all of those are (#2835). */}
+              <ProvisionalBadge name="wearable_last_sync_at" fromDevice />
+            </div>
+            <p className="text-sm text-gray-700 py-1.5">
+              {formatSyncDate(formData?.wearable_last_sync_at) || '\u2014'}
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5">
+              <label className="text-sm font-medium text-portal-text-primary">
+                Coverage Ratio (30 days)
+              </label>
+              <ProvisionalBadge name="wearable_coverage_ratio_30d" fromDevice />
+            </div>
+            <p className="text-sm text-gray-700 py-1.5">
+              {formData?.wearable_coverage_ratio_30d != null
+                ? `${(Number(formData.wearable_coverage_ratio_30d) * 100).toFixed(0)}%`
+                : '\u2014'}
+            </p>
+          </div>
+        </div>
+    </Section>
+  );
+
   return (
     <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, sourceValues, inlineCharts: true }}>
     <div className="relative">
@@ -379,6 +411,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           page keep working with the panels closed. */}
       {ownRecord && (
         <div id={setupId} hidden={!showSetup}>
+          {dataCoverage}
       {/* A phone app built on Open Wearables, connected with a one-time code:
           it then sends what it reads from Apple Health or Health Connect. */}
       {canSyncOwnDevice && (
@@ -458,34 +491,8 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       )}
 
-      <Section title="Data Coverage">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <label className="text-sm font-medium text-portal-text-primary">Last Sync</label>
-              {/* Both are read from the same readings as the values below, so
-                  they are provisional when all of those are (#2835). */}
-              <ProvisionalBadge name="wearable_last_sync_at" fromDevice />
-            </div>
-            <p className="text-sm text-gray-700 py-1.5">
-              {formatSyncDate(formData?.wearable_last_sync_at) || '\u2014'}
-            </p>
-          </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <label className="text-sm font-medium text-portal-text-primary">
-                Coverage Ratio (30 days)
-              </label>
-              <ProvisionalBadge name="wearable_coverage_ratio_30d" fromDevice />
-            </div>
-            <p className="text-sm text-gray-700 py-1.5">
-              {formData?.wearable_coverage_ratio_30d != null
-                ? `${(Number(formData.wearable_coverage_ratio_30d) * 100).toFixed(0)}%`
-                : '\u2014'}
-            </p>
-          </div>
-        </div>
-      </Section>
+      {/* Where the record has no settings (somebody else's), coverage stays on the page. */}
+      {!ownRecord && dataCoverage}
 
       <div className="mb-5 rounded-md border border-border bg-muted/40 px-4 py-3">
         <p className="text-xs text-muted-foreground">

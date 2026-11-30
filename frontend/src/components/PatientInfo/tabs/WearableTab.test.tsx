@@ -103,10 +103,13 @@ describe('WearableTab — settings gear', () => {
     expect(screen.queryByRole('region', { name: 'Garmin' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Oura Ring' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Phone health app' })).not.toBeInTheDocument();
-    expect(screen.getByTestId('section-Data Coverage')).toBeInTheDocument();
+    // Last sync and coverage are settings, not data: they open with the panels.
+    expect(screen.getByTestId('section-Data Coverage')).not.toBeVisible();
+    expect(screen.getByTestId('section-Activity (30-Day)')).toBeVisible();
 
     fireEvent.click(gear);
     expect(gear).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('section-Data Coverage')).toBeVisible();
     expect(screen.getByRole('region', { name: 'Garmin' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Oura Ring' })).toBeInTheDocument();
 
