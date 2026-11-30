@@ -1171,29 +1171,43 @@ describe('WearableTab — uploads sit in the section of their device (#2861)', (
     expect(screen.queryByTestId('uploads-phone')).not.toBeInTheDocument();
   });
 
-  it('lists an upload\'s days newest first, each closed until clicked', async () => {
-    const history = [{
-        id: 7, device_type: 'oura', filename: 'Oura Ring sync 2026-11', samples_created: 3,
+  it('lists a device\'s days as one list, newest first, each closed until clicked', async () => {
+    const history = [
+      {
+        id: 7, device_type: 'oura', filename: 'Oura Ring sync 2026-10', samples_created: 2,
+        duplicates_skipped: 0, uploaded_at: '2026-10-30T10:00:00Z',
+        sample_summary: [
+          { metric: 'steps', date: '2026-11-28', value: 4000 },
+          { metric: 'resting_hr', date: '2026-10-30', value: 55 },
+        ],
+      },
+      {
+        id: 8, device_type: 'oura', filename: 'Oura Ring sync 2026-11', samples_created: 3,
         duplicates_skipped: 0, uploaded_at: '2026-11-30T10:00:00Z',
         sample_summary: [
           { metric: 'steps', date: '2026-11-28', value: 5000 },
           { metric: 'steps', date: '2026-11-30', value: 9000 },
           { metric: 'resting_hr', date: '2026-11-30', value: 51 },
         ],
-      }];
+      },
+    ];
     mockGet.mockImplementation((url: string) => Promise.resolve({
       data: url.includes('writable-fields') ? DESCRIPTORS : url.includes('wearable-uploads') ? history : {},
     }));
     renderTab({ ownRecord: true });
     const oura = await screen.findByTestId('uploads-oura');
-    fireEvent.click(within(oura).getByRole('button', { name: 'Uploads (1)' }));
-    fireEvent.click(within(oura).getByText('Oura Ring sync 2026-11'));
-    const days = (await within(oura).findAllByRole('button', { name: /^2026-11-\d\d/ })).map(b => b.textContent);
-    expect(days[0]).toContain('2026-11-30');
-    expect(days[1]).toContain('2026-11-28');
-    expect(within(oura).queryByText('51 bpm')).not.toBeInTheDocument();
-    fireEvent.click(within(oura).getByRole('button', { name: /2026-11-30/ }));
-    expect(within(oura).getByText('51 bpm')).toBeInTheDocument();
+    fireEvent.click(within(oura).getByRole('button', { name: 'Uploads (2)' }));
+    const merged = within(await within(oura).findByTestId('days-oura'));
+    const days = merged.getAllByRole('button').map(b => b.textContent ?? '');
+    // Both uploads' days in one list, newest first.
+    expect(days.map(text => text.slice(0, 10))).toEqual(['2026-11-30', '2026-11-28', '2026-10-30']);
+    expect(merged.queryByText('51 bpm')).not.toBeInTheDocument();
+    fireEvent.click(merged.getByRole('button', { name: /2026-11-30/ }));
+    expect(merged.getByText('51 bpm')).toBeInTheDocument();
+    // A day two uploads hold is the newest upload's value.
+    fireEvent.click(merged.getByRole('button', { name: /2026-11-28/ }));
+    expect(merged.getByText('5,000')).toBeInTheDocument();
+    expect(merged.queryByText('4,000')).not.toBeInTheDocument();
   });
 
   it('opens an upload to its samples and deletes it from inside its section', async () => {
@@ -1205,8 +1219,8 @@ describe('WearableTab — uploads sit in the section of their device (#2861)', (
     const garmin = await screen.findByTestId('uploads-garmin');
     fireEvent.click(within(garmin).getByRole('button', { name: 'Uploads (2)' }));
     fireEvent.click(within(garmin).getByText('garmin-a.fit'));
-    fireEvent.click(await within(garmin).findByRole('button', { name: /2026-11-20/ }));
-    expect(await within(garmin).findByText('9,000')).toBeInTheDocument();
+    fireEvent.click((await within(garmin).findAllByRole('button', { name: /2026-11-20/ }))[0]);
+    expect((await within(garmin).findAllByText('9,000'))[0]).toBeInTheDocument();
 
     fireEvent.click(within(garmin).getByRole('button', { name: 'Delete upload garmin-a.fit' }));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('/v1/patient-records/wearable-uploads/1/'));
