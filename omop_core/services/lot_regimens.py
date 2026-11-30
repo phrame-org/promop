@@ -298,6 +298,7 @@ REGIMEN_LOOKUP: dict[frozenset, str] = {
     frozenset({'docetaxel', 'cyclophosphamide'}):                                'TC',
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}):                     'THP',
     frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}):                      'THP (Docetaxel)',  # not TCH+P, which adds carboplatin
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel', 'carboplatin'}):       'TCHP (Docetaxel)',
     frozenset({'palbociclib', 'letrozole'}):                                     'Palbociclib+AI',
     frozenset({'ribociclib', 'letrozole'}):                                      'Ribociclib+AI',
     frozenset({'abemaciclib', 'letrozole'}):                                     'Abemaciclib+AI',
@@ -334,6 +335,7 @@ REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     frozenset({'docetaxel', 'cyclophosphamide'}): 35804232,
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}): 1525210,
     frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}): 35804217,  # THP (Docetaxel) (35804254 is MC; #2764)
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel', 'carboplatin'}): 35804300,  # TCHP (Docetaxel)
     frozenset({'tamoxifen'}): 35804221,
     frozenset({'trastuzumab deruxtecan'}): 42542261,
     frozenset({'sacituzumab govitecan'}): 912024,

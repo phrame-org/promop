@@ -18,6 +18,7 @@ AC = 35804199   # Cyclophosphamide and Doxorubicin (AC)
 PD = 42542407   # Pomalidomide and Dexamethasone (Pd)
 FCR = 35803621
 THP_DOCETAXEL = 35804217
+TCHP_DOCETAXEL = 35804300
 NOT_A_LIVE_REGIMEN = {35101486, 35806066}   # a drug brand, and a retired regimen
 
 
@@ -55,3 +56,9 @@ def test_the_breast_cancer_generator_emits_thp_for_its_docetaxel_triplet():
               if set(p['drugs']) == {'docetaxel', 'pertuzumab', 'trastuzumab'}}
     assert plan == ('THP (Docetaxel)', THP_DOCETAXEL)
     assert not NOT_A_LIVE_REGIMEN & {p['hemonc_id'] for p in plans}
+
+
+def test_with_carboplatin_the_four_drugs_resolve_to_tchp_not_the_triplet():
+    drugs = {'docetaxel', 'pertuzumab', 'trastuzumab', 'carboplatin'}
+    assert get_regimen_concept_id(drugs) == TCHP_DOCETAXEL
+    assert get_regimen_name(drugs) == 'TCHP (Docetaxel)'
