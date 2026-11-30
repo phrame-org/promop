@@ -175,9 +175,16 @@ _UNIT_FACTORS = {
     'cycling_speed': {'m/s': 3.6, 'km/hr': 1.0, 'km/h': 1.0, 'mph': 1.609344, 'mi/hr': 1.609344},
     'heart_rate': {'bpm': 1.0, 'count/min': 1.0},
     'heart_rate_recovery_one_minute': {'bpm': 1.0, 'count/min': 1.0},
+    'body_mass_index': {'count': 1.0, 'kg/m2': 1.0, 'kg/m\u00b2': 1.0},
+    'body_fat_percentage': {'%': 1.0, 'percent': 1.0},
+    'height': {'cm': 1.0, 'm': 100.0, 'in': 2.54, 'ft': 30.48},
+    'waist_circumference': {'cm': 1.0, 'm': 100.0, 'in': 2.54, 'ft': 30.48},
+    'blood_pressure_systolic': {'mmHg': 1.0, 'mm[Hg]': 1.0},
+    'blood_pressure_diastolic': {'mmHg': 1.0, 'mm[Hg]': 1.0},
 }
 # The SDK sends "%" on a 0-100 scale; a 0-1 fraction is HealthKit's own.
-_PERCENT_METRICS = frozenset({'spo2', 'walking_double_support_pct', 'walking_asymmetry_percentage'})
+_PERCENT_METRICS = frozenset({'spo2', 'walking_double_support_pct', 'walking_asymmetry_percentage',
+                              'body_fat_percentage'})
 
 _OFFSET_RE = re.compile(r'([+-])(\d{2}):?(\d{2})')
 _MAX_NAMES = 20

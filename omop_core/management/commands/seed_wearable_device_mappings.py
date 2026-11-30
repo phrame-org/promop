@@ -15,6 +15,7 @@ import logging
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from omop_core.management.commands.seed_openwearables_mappings import (
@@ -77,6 +78,13 @@ APPLE_PHONE_MEASURE_CLASSES = by_code({
     for measure_class in {row['measure_class'] for row in WEARABLE_PHONE_METRICS.values()}
 })
 APPLE_PHONE_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_PHONE_METRICS}
+# The ones whose destination is a standard LOINC code a curator would not argue with
+# (BMI, body fat, height, waist, blood pressure) are seeded approved; see ``approved``
+# in ``WEARABLE_PHONE_METRICS``.
+APPLE_PHONE_APPROVED_METRICS = [
+    metric for metric in APPLE_PHONE_METRICS if WEARABLE_PHONE_METRICS[metric[6]].get('approved')]
+APPLE_PHONE_PROPOSED_METRICS = [
+    metric for metric in APPLE_PHONE_METRICS if not WEARABLE_PHONE_METRICS[metric[6]].get('approved')]
 
 GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
@@ -272,8 +280,12 @@ class Command(BaseCommand):
         device_sets = [
             ('Apple', APPLE_METRICS, 'phrame-wearables-apple',
              APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
-            ('Apple', APPLE_PHONE_METRICS, 'phrame-wearables-apple-watch',
+            ('Apple', APPLE_PHONE_PROPOSED_METRICS, 'phrame-wearables-apple-watch',
              APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
+            # Approved from the start. A row the HL7 PHR seed queued first for the same
+            # code is approved too, when nobody has touched it (the phone's approved set).
+            ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
+             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
             ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
              GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
             # Not yet reviewed by a curator: proposed, so an Oura reading is
@@ -343,6 +355,17 @@ class Command(BaseCommand):
                         created += 1
                     else:
                         existed += 1
+                        if metrics is APPLE_PHONE_APPROVED_METRICS:
+                            # Seeded as a proposal by the HL7 PHR seed and never reviewed:
+                            # no proposer, no reviewer, and the destination is this one.
+                            SourceCodeConceptMapping.objects.filter(
+                                organization=None, source_vocabulary_id=source_vocab,
+                                source_code=src_code, status='proposed',
+                                proposed_by__isnull=True, reviewer__isnull=True,
+                            ).filter(Q(target_concept__isnull=True) | Q(target_concept=target)).update(
+                                status='approved', target_concept=target,
+                                destination_vocabulary_id=d_vocab, omop_table=omop_table,
+                                domain_id=domain, updated_at=timezone.now())
                         if row_status == 'proposed':
                             # A code an upload queued before this seed ran has no
                             # destination and never would: fill it, still proposed,

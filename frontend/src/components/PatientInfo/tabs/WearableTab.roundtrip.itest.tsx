@@ -47,14 +47,14 @@ describe('WearableTab against the live descriptor', () => {
     ).toHaveLength(KNOWN_MISCLASSIFIED.size);
   });
 
-  it('renders every value read-only, with the upload control that does change them', async () => {
+  it('renders every value read-only, with the Oura export upload, the one control left that changes them', async () => {
     await fetchWritableFields();
     const record = (await api.get(`/patient-info/${PERSON}/`)).data.patient_info;
     // The person's own record: the upload control is offered nowhere else (#2819).
     render(<WearableTab formData={record} onChange={vi.fn()} ownRecord />);
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /upload/i })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: 'Choose Oura export' })).toBeInTheDocument(),
     );
     const inputs = [...screen.queryAllByRole('textbox'),
                     ...screen.queryAllByRole('spinbutton')];

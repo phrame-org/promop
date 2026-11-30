@@ -492,6 +492,32 @@ WEARABLE_PHONE_METRICS = {
         name='Light (core) sleep duration', unit='h', seed_unit='h', vocab='LOINC',
         code='93830-8', bounds=(0.0, 24.0), category='Sleep',
         measure_class='Algorithmic estimate', observation=True),
+    # Body measures and blood pressure: a standard LOINC code each, so the mapping is
+    # seeded approved (``approved``). Keys are the HL7 PHR seed's, one per metric.
+    'body_mass_index': dict(
+        name='Body mass index', unit='kg/m2', seed_unit='kg/m2', vocab='LOINC', code='39156-5',
+        bounds=(10.0, 80.0), category='Body Composition', measure_class='Algorithmic estimate',
+        approved=True),
+    'body_fat_percentage': dict(
+        name='Body fat percentage', unit='%', seed_unit='%', vocab='LOINC', code='41982-0',
+        bounds=(1.0, 80.0), category='Body Composition', measure_class='Algorithmic estimate',
+        approved=True),
+    'height': dict(
+        name='Body height', unit='cm', seed_unit='cm', vocab='LOINC', code='8302-2',
+        bounds=(50.0, 250.0), category='Body Composition', measure_class='Direct measurement',
+        approved=True),
+    'waist_circumference': dict(
+        name='Waist circumference', unit='cm', seed_unit='cm', vocab='LOINC', code='8280-0',
+        bounds=(30.0, 250.0), category='Body Composition', measure_class='Direct measurement',
+        approved=True),
+    'blood_pressure_systolic': dict(
+        name='Systolic blood pressure', unit='mm[Hg]', seed_unit='mmHg', vocab='LOINC',
+        code='8480-6', bounds=(50.0, 300.0), category='Blood & Respiratory',
+        measure_class='Direct measurement', approved=True),
+    'blood_pressure_diastolic': dict(
+        name='Diastolic blood pressure', unit='mm[Hg]', seed_unit='mmHg', vocab='LOINC',
+        code='8462-4', bounds=(20.0, 200.0), category='Blood & Respiratory',
+        measure_class='Direct measurement', approved=True),
 }
 WEARABLE_PHONE_UNITS = {key: row['unit'] for key, row in WEARABLE_PHONE_METRICS.items()}
 WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_PHONE_METRICS.items()})

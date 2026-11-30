@@ -2009,7 +2009,13 @@ redirect that would add one.
   ground contact time, cycling power / cadence / speed, mindful session
   minutes, and workouts and sleep stages as below. They have **no 30-day
   `PatientRecord` field**: the OMOP tab and the Source Codes tab show them,
-  and a field is a decision per metric. Not read: blood pressure, glucose and
+  and a field is a decision per metric. **Body measures and blood pressure** (BMI,
+  body fat, height, waist, systolic and diastolic pressure) are read too, each a day's
+  mean under its HealthKit identifier and mapped to its standard LOINC code
+  (39156-5, 41982-0, 8302-2, 8280-0, 8480-6, 8462-4), seeded **approved**
+  (`approved` in `WEARABLE_PHONE_METRICS`): the seed approves a proposal the HL7 PHR
+  seed queued first, when nobody has proposed, reviewed or re-pointed it. Their keys
+  are the HL7 seed's, so one key covers every source. Not read: blood glucose and
   the rest; their types come back in `unrecognized`, and every sync adds their
   record counts to the connection's `unrecognized_types` (type, records, first
   and last seen; never a value; 100 types at most), which staff and org
