@@ -607,8 +607,9 @@ deletable like a file.
   started after 15 seconds (`SYNC_BUDGET_SECONDS`), half of gunicorn's 30, because the write and
   the record's re-derivation come after; each call has 3 seconds to connect and 6 per read. It
   is a budget checked between calls, not a hard stop. `end_date` defaults to yesterday, since
-  today's summary is still filling in; the tab sends the browser's own yesterday, which the
-  server's clock cannot know.
+  today's summary may still be filling in; the tab sends the browser's own today, which the
+  server's clock cannot know, so a manual sync includes today's partial day and a later sync
+  replaces it with the final total.
 - **What ends a sync, and what does not.** Nothing is written when the sync ends early. A key
   Garmin refuses is a 400 with fixed wording and a rate limit a 429. Garmin unreachable, erring
   or slow is a 424, not a 5xx: it is the patient's to retry, and this deployment reports its own

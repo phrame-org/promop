@@ -183,7 +183,7 @@ function Chart({ series }: { series: MetricSeries }) {
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLOR.provisional }} />
-          Provisional (no accepted reading that day)
+          Provisional (no approved metric to OMOP mapping)
         </span>
         {uncounted > 0 && (
           <span className="inline-flex items-center gap-1">
