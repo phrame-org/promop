@@ -2780,6 +2780,34 @@ class WearableConceptMappingTest(TestCase):
             self.assertEqual(seeded['domain_id'], 'Observation')
             self.assertEqual(seeded['source'], 'HealthKey')
 
+    def test_generator_source_concepts_match_seed_definitions(self):
+        """Migration 0385 duplicates its HK-Observation mints into the fixture.
+
+        Same trade as 0180: the migration hard-codes definitions so it stays
+        frozen against the code as written, and this test is what stops the two
+        copies diverging.
+        """
+        from importlib import import_module
+
+        mig = import_module(
+            'omop_core.migrations.0385_retire_invented_generator_codes')
+        seed_by_key = {
+            (r['vocabulary_id'], r['concept_code']): r for r in self._seed_rows()
+        }
+
+        for concept_id, concept_code, concept_name in mig._CONCEPTS:
+            key = ('HK-Observation', concept_code)
+            self.assertIn(
+                key, seed_by_key,
+                f'migration 0385 seeds {key}, which the fixture does not')
+            seeded = seed_by_key[key]
+            self.assertEqual(seeded['concept_id'], concept_id,
+                             f'{concept_code} concept_id differs')
+            self.assertEqual(seeded['concept_name'], concept_name,
+                             f'{concept_code} concept_name differs')
+            self.assertEqual(seeded['domain_id'], 'Observation')
+            self.assertEqual(seeded['source'], 'HealthKey')
+
     def test_language_capability_concepts_match_seed_definitions(self):
         """Migration 0187 duplicates its rows into the fixture; no drift (#827).
 
@@ -3985,10 +4013,15 @@ class RemapShadowConceptsCommandTest(_AllowsDuplicateConceptCodes):
         cc, _ = ConceptClass.objects.get_or_create(
             concept_class_id='Procedure',
             defaults={'concept_class_name': 'Procedure', 'concept_class_concept_id': 0})
-        return Concept.objects.create(
-            concept_id=concept_id, concept_name=name, domain=dom, vocabulary=vocab,
-            concept_class=cc, standard_concept=standard, concept_code=code,
-            valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
+        # get_or_create: a migrated database already carries the real concepts
+        # the fixtures seed (4213045 lumpectomy among them).
+        concept, _ = Concept.objects.update_or_create(
+            concept_id=concept_id, defaults=dict(
+                concept_name=name, domain=dom, vocabulary=vocab,
+                concept_class=cc, standard_concept=standard, concept_code=code,
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31)))
+        return concept
 
     def _procedure(self, concept, pid=890001):
         from omop_core.models import Concept, ProcedureOccurrence
@@ -4128,10 +4161,15 @@ class RemapShadowConceptsEdgeCaseTest(_AllowsDuplicateConceptCodes):
         cc, _ = ConceptClass.objects.get_or_create(
             concept_class_id='Procedure',
             defaults={'concept_class_name': 'Procedure', 'concept_class_concept_id': 0})
-        return Concept.objects.create(
-            concept_id=concept_id, concept_name=name, domain=dom, vocabulary=vocab,
-            concept_class=cc, standard_concept=standard, concept_code=code,
-            valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
+        # update_or_create: the fixtures seed the real lumpectomy concept
+        # (4213045), so a database that carries them already has it.
+        concept, _ = Concept.objects.update_or_create(
+            concept_id=concept_id, defaults=dict(
+                concept_name=name, domain=dom, vocabulary=vocab,
+                concept_class=cc, standard_concept=standard, concept_code=code,
+                valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31)))
+        return concept
 
     def test_mint_held_only_in_a_type_column_blocks_deletion_and_is_reported(self):
         """views.py writes procedure_type_concept=<ehr> or <procedure concept>,
