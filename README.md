@@ -236,8 +236,8 @@ To deploy your own instance on Google Cloud, see the [Terraform example](docs/te
   conventions. The `dev` branch is the integration target; `main` is the production branch.
 - **Report a bug or request a feature** — open an issue at
   [github.com/phrame-org/promop/issues](https://github.com/phrame-org/promop/issues).
-  Security vulnerabilities go to **support@healthkey.ai** instead of a public issue.
-- **Get help** — email **support@healthkey.ai**.
+  Security vulnerabilities go to **support@phrame.org** instead of a public issue.
+- **Get help** — email **support@phrame.org**.
 
 This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
 
