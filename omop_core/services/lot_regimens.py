@@ -327,13 +327,13 @@ REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     frozenset({'rituximab', 'gemcitabine', 'dexamethasone', 'cisplatin'}): 35805062,
     frozenset({'rituximab', 'gemcitabine', 'oxaliplatin'}): 35805082,
     # CLL
-    frozenset({'fludarabine', 'cyclophosphamide', 'rituximab'}): 35803441,
+    frozenset({'fludarabine', 'cyclophosphamide', 'rituximab'}): 35803621,  # FCR (35803441 is HAM; #2764)
     # Breast Cancer
     frozenset({'doxorubicin', 'cyclophosphamide'}): 35804199,  # AC (35101486 is the brand 'Biomox'; #2764)
     frozenset({'paclitaxel', 'doxorubicin', 'cyclophosphamide'}): 35101507,
     frozenset({'docetaxel', 'cyclophosphamide'}): 35804232,
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}): 1525210,
-    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}): 35804254,
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}): 35804217,  # THP (Docetaxel) (35804254 is MC; #2764)
     frozenset({'tamoxifen'}): 35804221,
     frozenset({'trastuzumab deruxtecan'}): 42542261,
     frozenset({'sacituzumab govitecan'}): 912024,
