@@ -640,8 +640,10 @@ export default function PatientDetail({
         // server holds (the disease group, a calculated field): read the record
         // again so the page and the confirmation banner follow it (#2761). The
         // save waits for the read, so a confirmation that follows it cannot be
-        // overwritten by a read that began before it.
+        // overwritten by a read that began before it. Saving the ECOG score
+        // also sets its assessment date on the server (#2988).
         if (Object.keys(patchFields).some((f) => f in proposed)
+            || 'ecog_performance_status' in patchFields
             || addedMarks(Object.keys(addedSent)).some((mark) => mark in proposed)) await reloadRef.current();
       }
       // Derived/read-only fields may change in the editor as a side effect of

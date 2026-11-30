@@ -451,6 +451,11 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info.person = person
         clinical_fields = direct_fields - profile_projected
 
+        # ECOG Assessment Date is the date of the score's fact (#2988), which
+        # project_single_value dates as_of or today.
+        ecog_as_of = (as_of or {}).get('ecog_performance_status')
+        ecog_fact_date = ecog_as_of[0] if ecog_as_of else timezone.localdate()
+
         if clinical_fields:
             edited = set(patient_info.user_edited_fields or []) | clinical_fields
             patient_info.user_edited_fields = sorted(edited)
@@ -494,6 +499,15 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info.user_edited_fields = sorted(
                 set(patient_info.user_edited_fields or []) - projected
             )
+            if 'ecog_performance_status' in projected:
+                # The score's fact is written: give the record its date, not read back.
+                from omop_core.services.patient_record_service import pair_ecog_assessment_date
+                previous_assessment_date = patient_info.ecog_assessment_date
+                if pair_ecog_assessment_date(patient_info, ecog_fact_date):
+                    patient_info.save(update_fields=['ecog_assessment_date', 'user_edited_fields'])
+                    _write_record_revisions(patient_info,
+                                            {'ecog_assessment_date': previous_assessment_date},
+                                            actor, revision_source)
             recompute_patient_record_fields(patient_info, changed_fields=clinical_fields)
             patient_info.refresh_from_db()
         elif profile_projected or touched_languages or custom_edits:

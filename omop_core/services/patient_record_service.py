@@ -4569,6 +4569,28 @@ def _get_performance_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     return data
 
 
+def pair_ecog_assessment_date(patient_info: PatientRecord, fact_date) -> bool:
+    """Make ECOG Assessment Date the date of the score's projected fact (#2988).
+
+    Derivation reads ``ecog_assessment_date`` from the fact behind the score
+    (``_get_performance_data``). A direct save does not derive back, so once the
+    score's fact is written its caller sets the date here: ``fact_date`` is the
+    day that fact was written with, and a cleared score clears it. The date is
+    then backed by the score's fact, so it is no longer a pending edit of its
+    own. A date typed by hand, earlier or in the same edit, does not date the
+    fact; it is replaced, and the caller keeps it in the revision history.
+
+    Returns whether the record changed. The caller saves it.
+    """
+    assessed = None if patient_info.ecog_performance_status is None else fact_date
+    pending = set(patient_info.user_edited_fields or ())
+    if patient_info.ecog_assessment_date == assessed and 'ecog_assessment_date' not in pending:
+        return False
+    patient_info.ecog_assessment_date = assessed
+    patient_info.user_edited_fields = sorted(pending - {'ecog_assessment_date'})
+    return True
+
+
 def _get_genetic_mutations(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
