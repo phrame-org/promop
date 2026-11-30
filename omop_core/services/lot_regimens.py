@@ -297,7 +297,7 @@ REGIMEN_LOOKUP: dict[frozenset, str] = {
     frozenset({'paclitaxel', 'doxorubicin', 'cyclophosphamide'}):               'AC-T',
     frozenset({'docetaxel', 'cyclophosphamide'}):                                'TC',
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}):                     'THP',
-    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}):                      'TCH+P',
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}):                      'THP (Docetaxel)',  # not TCH+P, which adds carboplatin
     frozenset({'palbociclib', 'letrozole'}):                                     'Palbociclib+AI',
     frozenset({'ribociclib', 'letrozole'}):                                      'Ribociclib+AI',
     frozenset({'abemaciclib', 'letrozole'}):                                     'Abemaciclib+AI',

@@ -223,7 +223,7 @@ _BC_REGIMEN_PLANS = {
     'advanced': [
         {'name': 'AC-T', 'drugs': ['doxorubicin', 'cyclophosphamide', 'paclitaxel'],
          'hemonc_id': 35101507, 'duration_days': 168},
-        {'name': 'TCH+P', 'drugs': ['trastuzumab', 'pertuzumab', 'docetaxel'],
+        {'name': 'THP (Docetaxel)', 'drugs': ['trastuzumab', 'pertuzumab', 'docetaxel'],
          'hemonc_id': 35804217, 'duration_days': 252},  # THP (Docetaxel); 35804254 is MC (#2764)
         {'name': 'T-DXd', 'drugs': ['trastuzumab deruxtecan'],
          'hemonc_id': 42542261, 'duration_days': 210},
