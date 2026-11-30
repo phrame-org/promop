@@ -4631,6 +4631,12 @@ class PatientRecord(models.Model):
             models.Index(fields=["-updated_at"], name="ix_pr_updated_at"),
             models.Index(fields=["organization", "-updated_at"], name="ix_pr_org_updated_at"),
             models.Index(Upper("email"), name="ix_pr_email_upper"),
+            # #2973: "which records have a pending edit of this field" is a
+            # containment test (user_edited_fields @> '["<field>"]') made once
+            # per approved field mapping saved, by the medication-context
+            # backfill and by created-field removal. Default jsonb_ops, so it
+            # serves @> and would serve ? as well.
+            GinIndex(fields=["user_edited_fields"], name="ix_pr_user_edited_fields"),
         ]
         constraints = [
             models.CheckConstraint(
