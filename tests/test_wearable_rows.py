@@ -27,7 +27,7 @@ from omop_core.services.mappings import (
     WEARABLE_METRIC_FIELDS,
     WEARABLE_OBSERVATION_METRICS, WEARABLE_TYPE_CONCEPT_ID,
 )
-from omop_core.services.patient_record_service import _get_wearable_data
+from omop_core.services.patient_record_service import _get_wearable_data, refresh_patient_record
 from omop_core.services.source_vocabularies import WEARABLE_DEVICE_VOCABULARIES, WEARABLE_SOURCE_VOCABULARIES
 from omop_core.signals import suppress_patient_record_refresh
 from tests.factories import (
@@ -457,3 +457,37 @@ def test_a_sleep_stage_from_any_device_feeds_its_30_day_field(metric):
                                value_as_number=1.5, observation_source_value=metric)
     (field, _label), = WEARABLE_METRIC_FIELDS[metric]
     assert float(_get_wearable_data(person)[field]) == 1.5
+
+
+@pytest.mark.parametrize('metric', ['sleep_awake', 'hr_24h_mean', 'sedentary_time', 'bp_systolic', 'body_fat_pct'])
+def test_a_new_metric_from_a_proposed_mapping_shows_as_provisional(provisional_on, metric):
+    """Readings kept provisional by a proposed mapping reach the 30-day field marked
+    with a confidence, and stay out of the approved record."""
+    person = PatientRecordFactory().person
+    concept = concept_for(metric)
+    low, high = WEARABLE_ARTIFACT_BOUNDS[metric]
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(8):
+            day = today - timedelta(days=back)
+            value = round(low + (high - low) / 4, 2)
+            if metric in WEARABLE_OBSERVATION_METRICS:
+                ObservationFactory(person=person, observation_concept=concept, observation_date=day,
+                                   value_as_number=value, observation_source_value=metric, confidence=70)
+            else:
+                MeasurementFactory(person=person, measurement_concept=concept, measurement_date=day,
+                                   value_as_number=value, measurement_source_value=metric, confidence=70,
+                                   # What the wearable writer stores; a vital sign needs its unit to be read.
+                                   unit_source_value='mm[Hg]' if metric.startswith('bp_') else None)
+    refresh_patient_record(person)
+
+    (field, _label), = WEARABLE_METRIC_FIELDS[metric]
+    assert getattr(PatientRecord.objects.get(person=person), field) is None
+    assert getattr(person.patient_record_provisional, field) is not None
+    assert getattr(person.patient_record_confidence, field) == 70
+
+
+def test_the_phone_heart_rate_range_is_seeded_at_standard_loinc():
+    from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+    assert (WEARABLE_PHONE_METRICS['heart_rate_min']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_min']['code']) == ('LOINC', '8883-1')
+    assert (WEARABLE_PHONE_METRICS['heart_rate_max']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_max']['code']) == ('LOINC', '8873-2')

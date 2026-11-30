@@ -228,6 +228,16 @@ GARMIN_METRIC_KEYS = {metric[0]: metric[6] for metric in GARMIN_METRICS}
 OURA_METRIC_KEYS = {metric[0]: metric[6] for metric in OURA_METRICS}
 
 
+# Rows seeded *proposed* although their vocabulary is seeded approved, because
+# what the device reports is not quite what the standard concept means, so a
+# curator should look before readings count as accepted. Readings under them
+# are provisional until then. (Every Oura row is proposed already.)
+PROPOSED_ROWS = frozenset({
+    # Garmin's awake time counts time awake in bed, beyond "nighttime awakening".
+    ('Garmin', 'sleep_awake'),
+})
+
+
 class Command(BaseCommand):
     help = 'Seed SourceCodeConceptMapping rows for Apple HealthKit, Garmin FIT and Oura Ring metrics.'
 
@@ -309,6 +319,7 @@ class Command(BaseCommand):
                         )
                         continue
 
+                    row_status = 'proposed' if (source_vocab, src_code) in PROPOSED_ROWS else seed_status
                     _, was_created = SourceCodeConceptMapping.objects.get_or_create(
                         organization=None,
                         source_vocabulary_id=source_vocab,
@@ -321,7 +332,7 @@ class Command(BaseCommand):
                             'omop_table': omop_table,
                             'source_unit_evidence': unit_evidence(unit),
                             **described,
-                            'status': seed_status,
+                            'status': row_status,
                             'origin': 'import',
                             'origin_system': origin_system,
                             'source': 'HealthKey',
@@ -332,7 +343,7 @@ class Command(BaseCommand):
                         created += 1
                     else:
                         existed += 1
-                        if seed_status == 'proposed':
+                        if row_status == 'proposed':
                             # A code an upload queued before this seed ran has no
                             # destination and never would: fill it, still proposed,
                             # and only where nobody has chosen one.

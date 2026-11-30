@@ -8082,7 +8082,8 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         device = dict(origin_system__in=('hk-wearables-apple', 'hk-wearables-garmin'))
         before = self._snapshot(**device)
         self.assertEqual(len(before), 41)
-        self.assertEqual({row['status'] for row in before}, {'approved'})
+        # Approved, but for the one Garmin row that is a judgement call.
+        self.assertEqual({row['status'] for row in before if row['source_code'] != 'sleep_awake'}, {'approved'})
         # A blank this command could fill, were the row its own.
         SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Apple',
@@ -8140,6 +8141,13 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         oura.filter(source_code='oura_steps').update(status='approved')
         self.assertEqual(set(resolve_wearable_mappings('oura')), {'steps'})
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})
+
+    def test_garmin_awake_time_is_seeded_proposed_and_the_rest_of_garmin_approved(self):
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        garmin = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Garmin', organization=None)
+        self.assertEqual(garmin.get(source_code='sleep_awake').status, 'proposed')
+        self.assertEqual(garmin.get(source_code='body_bmi').status, 'approved')
+        self.assertEqual(garmin.exclude(source_code='sleep_awake').exclude(status='approved').count(), 0)
 
     def test_an_oura_code_queued_before_the_seed_gets_its_destination_still_proposed(self):
         queued = SourceCodeConceptMapping.objects.create(

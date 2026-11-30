@@ -247,7 +247,10 @@ def test_the_registry_and_the_minting_migration_and_fixtures_name_the_same_conce
     migration = import_module('omop_core.migrations.0383_mint_phone_sync_local_concepts')
     minted = {row['concept_code']: row for row in migration._HK_WEARABLE_CONCEPTS}
     wanted = {row['code'] for row in WEARABLE_PHONE_METRICS.values() if row['vocab'] == 'HK-Wearable'}
-    assert set(minted) == wanted
+    # Heart rate min and max were minted here before standard LOINC codes were chosen for
+    # them (#2970); the concepts stay (migrations are not rewritten) but no metric uses them.
+    assert set(minted) - wanted == {'HK-WEAR-HR-MIN', 'HK-WEAR-HR-MAX'}
+    assert wanted <= set(minted)
     fixtures = {c['concept_code']: c for c in _CONCEPTS if c['vocabulary_id'] == 'HK-Wearable'}
     for code, row in minted.items():
         assert code in fixtures, code

@@ -922,6 +922,18 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
     expect(screen.getByTestId('accepted-resting_heart_rate_avg_30d')).toBeInTheDocument();
   });
 
+  it('marks the sleep-stage, heart-rate and body fields Provisional or Accepted like the rest', async () => {
+    await renderMarked(
+      { deep_sleep_hours_avg_30d: 1.4, heart_rate_max_avg_30d: 150, systolic_bp_avg_30d: 118, body_fat_pct_avg_30d: 18 },
+      { deep_sleep_hours_avg_30d: 70, systolic_bp_avg_30d: 70 },
+    );
+
+    expect(screen.getByTestId('provisional-deep_sleep_hours_avg_30d').textContent).toBe('Provisional 70%');
+    expect(screen.getByTestId('provisional-systolic_bp_avg_30d').textContent).toBe('Provisional 70%');
+    expect(screen.getByTestId('accepted-heart_rate_max_avg_30d')).toBeInTheDocument();
+    expect(screen.getByTestId('accepted-body_fat_pct_avg_30d')).toBeInTheDocument();
+  });
+
   it('marks a metric with no value neither', async () => {
     await renderMarked({
       median_daily_steps_30d: null, vo2_max_avg_30d: '', activity_trend_30d: '', resting_heart_rate_avg_30d: 61,

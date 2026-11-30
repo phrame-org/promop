@@ -419,11 +419,11 @@ WEARABLE_PHONE_METRICS = {
         measure_class='Direct measurement'),
     'heart_rate_min': dict(
         name='Heart rate, lowest of the day', unit='/min', seed_unit='bpm',
-        vocab='HK-Wearable', code='HK-WEAR-HR-MIN', bounds=(20.0, 250.0),
+        vocab='LOINC', code='8883-1', bounds=(20.0, 250.0),
         category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
     'heart_rate_max': dict(
         name='Heart rate, highest of the day', unit='/min', seed_unit='bpm',
-        vocab='HK-Wearable', code='HK-WEAR-HR-MAX', bounds=(20.0, 250.0),
+        vocab='LOINC', code='8873-2', bounds=(20.0, 250.0),
         category='Heart & Cardiovascular', measure_class='Aggregate over interval'),
     'heart_rate_recovery_one_minute': dict(
         name='Heart rate recovery, 1 minute after exercise', unit='/min', seed_unit='bpm',
