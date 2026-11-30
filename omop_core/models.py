@@ -5110,6 +5110,14 @@ class FieldConceptMapping(models.Model):
             'OMOP rows.'
         ),
     )
+    read_only = models.BooleanField(
+        default=False, db_default=False,
+        help_text=(
+            'A mapped field is editable by default. Set, the field is shown but '
+            'cannot be typed into: the writable descriptor reports it read-only '
+            'and a PATCH of it is refused. Ingest and derivation still fill it.'
+        ),
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='proposed')
     reviewer = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
