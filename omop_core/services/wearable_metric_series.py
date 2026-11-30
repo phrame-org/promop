@@ -34,7 +34,7 @@ from django.utils import timezone
 
 from omop_core.services import omop_row_pages
 from omop_core.services.mappings import (
-    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_CODE, WEARABLE_METRIC_FIELDS,
+    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS,
 )
 
 # The newest days returned. A wearable adds a row per metric per day, so a
@@ -47,6 +47,7 @@ WINDOW_DAYS = 30
 _SUMMED = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'distance', 'flights_climbed',
     'active_energy', 'basal_energy',
+    'sleep_awake', 'sedentary_time',
 })
 
 # What each field's number is, in words, for the chart's caption.
@@ -82,7 +83,7 @@ def _build_fields() -> dict:
 # field name -> (metric key, the label the tab gives it)
 FIELD_METRICS = _build_fields()
 
-_ALL_CODES = frozenset(WEARABLE_CONCEPT_CODE.values())
+_ALL_CODES = frozenset(WEARABLE_FIELD_CODES.values())
 
 # Per table: the concept's code column and the source value a row is matched by.
 _TABLES = {
@@ -95,7 +96,7 @@ def _rows(person, table: str, metric: str):
     """The patient's rows of one metric in one table: the derivation's own match."""
     spec = omop_row_pages.SPECS[table]
     code_col, source_col = _TABLES[table]
-    code = WEARABLE_CONCEPT_CODE[metric]
+    code = WEARABLE_FIELD_CODES[metric]
     lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric]
     # A row keys on its concept's code when that is a wearable code, else on its
     # source value, so a present-but-unrelated concept does not shadow the

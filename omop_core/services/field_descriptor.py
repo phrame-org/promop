@@ -377,6 +377,7 @@ _TAB_BEHAVIOR = frozenset({
     'walking_double_support_pct_avg_30d', 'walking_hr_avg_30d',
     'flights_climbed_per_day_30d', 'active_energy_per_day_30d',
     'basal_energy_per_day_30d', 'body_mass_avg_30d',
+    'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d', 'rem_sleep_hours_avg_30d', 'awake_hours_avg_30d', 'heart_rate_mean_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d', 'sedentary_hours_per_day_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d', 'systolic_bp_avg_30d', 'diastolic_bp_avg_30d',
 })
 
 

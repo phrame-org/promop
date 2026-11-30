@@ -24,9 +24,11 @@ from tests.test_open_wearables import read, record, values
 HK = 'HKQuantityTypeIdentifier'
 
 
-def test_every_new_metric_has_a_code_unit_and_bounds_and_none_is_a_30_day_field():
+def test_every_new_metric_has_a_code_unit_and_bounds_and_only_the_sleep_stages_have_a_30_day_field():
     assert not set(WEARABLE_PHONE_METRICS) & set(WEARABLE_CONCEPT_CODE)
-    assert not set(WEARABLE_PHONE_METRICS) & set(WEARABLE_METRIC_FIELDS)
+    # The sleep stages are also read from Oura and Garmin, and share one 30-day field each.
+    assert set(WEARABLE_PHONE_METRICS) & set(WEARABLE_METRIC_FIELDS) == {
+        'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration'}
     for key, row in WEARABLE_PHONE_METRICS.items():
         assert WEARABLE_ARTIFACT_BOUNDS[key] == row['bounds'], key
         assert WEARABLE_PHONE_UNITS[key] == row['unit'], key

@@ -419,10 +419,14 @@ def test_a_daily_summary_becomes_the_days_six_metrics():
         'restingHeartRateInBeatsPerMinute': 52,
         'moderateIntensityDurationInSeconds': 1200, 'vigorousIntensityDurationInSeconds': 630,
         'averageStressLevel': 30, 'floorsClimbed': 4,
+        'minHeartRateInBeatsPerMinute': 47, 'maxHeartRateInBeatsPerMinute': 151,
+        'averageHeartRateInBeatsPerMinute': 66,
     }]})
     assert values(push) == {
         ('steps', DAY): 8123.0, ('distance', DAY): 6.4, ('active_energy', DAY): 450.0,
         ('basal_energy', DAY): 1700.0, ('resting_hr', DAY): 52.0, ('active_minutes', DAY): 30.5,
+        ('flights_climbed', DAY): 4.0, ('hr_24h_min', DAY): 47.0, ('hr_24h_max', DAY): 151.0,
+        ('hr_24h_mean', DAY): 66.0,
     }
     assert all(isinstance(sample, WearableSample) for sample in push.samples[USER])
     assert push.deregistered == set() and push.permissions == {} and push.readings == {}
@@ -436,9 +440,29 @@ def test_sleep_is_the_sleep_stages_and_falls_back_to_the_duration():
         {'userId': 'other-user', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000},
         {'userId': 'no-sleep', 'calendarDate': '2026-11-20', 'durationInSeconds': 0},
     ]})
-    assert values(push) == {('sleep_duration', DAY): 7.0}
+    # The night's stages are each a metric of their own, in hours.
+    assert values(push) == {
+        ('sleep_duration', DAY): 7.0, ('sleep_deep_duration', DAY): 1.5,
+        ('sleep_light_duration', DAY): 4.0, ('sleep_rem_duration', DAY): 1.5,
+        ('sleep_awake', DAY): 0.5,
+    }
     assert values(push, 'other-user') == {('sleep_duration', DAY): 7.5}
     assert 'no-sleep' not in push.samples
+
+
+def test_body_composition_and_blood_pressure_are_read_from_their_measurement_time():
+    # 2026-11-20 12:00 UTC; a measurement has no calendarDate or start time.
+    at = 1_795_176_000
+    push = read({
+        'bodyComps': [{'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+                       'weightInGrams': 71500, 'bodyMassIndex': 23.4, 'bodyFatInPercent': 18.2}],
+        'bloodPressures': [{'userId': USER, 'measurementTimeInSeconds': at, 'systolic': 118,
+                            'diastolic': 76, 'pulse': 60}],
+    })
+    assert values(push) == {
+        ('body_mass', DAY): 71.5, ('body_bmi', DAY): 23.4, ('body_fat_pct', DAY): 18.2,
+        ('bp_systolic', DAY): 118.0, ('bp_diastolic', DAY): 76.0,
+    }
 
 
 def test_hrv_and_vo2_max_are_read_from_their_own_types():

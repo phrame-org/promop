@@ -70,6 +70,18 @@ const METRIC_LABELS: Record<string, string> = {
   active_energy: 'Active Energy',
   basal_energy: 'Basal Energy',
   body_mass: 'Body Mass',
+  sleep_deep_duration: 'Deep Sleep',
+  sleep_light_duration: 'Light Sleep',
+  sleep_rem_duration: 'REM Sleep',
+  sleep_awake: 'Time Awake',
+  hr_24h_mean: 'Daily Mean Heart Rate',
+  hr_24h_max: 'Daily Max Heart Rate',
+  hr_24h_min: 'Daily Min Heart Rate',
+  sedentary_time: 'Sedentary Time',
+  body_bmi: 'BMI',
+  body_fat_pct: 'Body Fat',
+  bp_systolic: 'Systolic Blood Pressure',
+  bp_diastolic: 'Diastolic Blood Pressure',
 };
 
 /** What the upload history calls the device an upload came from. */
@@ -121,6 +133,18 @@ function formatMetricValue(metric: string, value: number): string {
   if (metric === 'active_energy') return `${value.toFixed(0)} kcal`;
   if (metric === 'basal_energy') return `${value.toFixed(0)} kcal`;
   if (metric === 'body_mass') return `${value.toFixed(1)} kg`;
+  if (metric === 'sleep_deep_duration') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sleep_light_duration') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sleep_rem_duration') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sleep_awake') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sedentary_time') return `${value.toFixed(1)} hrs`;
+  if (metric === 'hr_24h_mean') return `${value.toFixed(1)} bpm`;
+  if (metric === 'hr_24h_max') return `${value.toFixed(1)} bpm`;
+  if (metric === 'hr_24h_min') return `${value.toFixed(1)} bpm`;
+  if (metric === 'body_bmi') return `${value.toFixed(1)} kg/m\u00b2`;
+  if (metric === 'body_fat_pct') return `${value.toFixed(1)}%`;
+  if (metric === 'bp_systolic') return `${value.toFixed(1)} mmHg`;
+  if (metric === 'bp_diastolic') return `${value.toFixed(1)} mmHg`;
   return String(value);
 }
 
@@ -761,6 +785,131 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.flights_climbed_per_day_30d}
+            onChange={() => {}}
+          />
+        </div>
+      </Section>
+
+      <Section title="Sleep Stages, Heart Rate & Body (30-Day)">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+          <MetricField
+            label="Avg Deep Sleep (hours)"
+            name="deep_sleep_hours_avg_30d"
+            descriptor={descriptors.deep_sleep_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.deep_sleep_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Light Sleep (hours)"
+            name="light_sleep_hours_avg_30d"
+            descriptor={descriptors.light_sleep_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.light_sleep_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg REM Sleep (hours)"
+            name="rem_sleep_hours_avg_30d"
+            descriptor={descriptors.rem_sleep_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.rem_sleep_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Time Awake at Night (hours)"
+            name="awake_hours_avg_30d"
+            descriptor={descriptors.awake_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.awake_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Heart Rate (bpm)"
+            name="heart_rate_mean_avg_30d"
+            descriptor={descriptors.heart_rate_mean_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_mean_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Max Heart Rate (bpm)"
+            name="heart_rate_max_avg_30d"
+            descriptor={descriptors.heart_rate_max_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_max_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Min Heart Rate (bpm)"
+            name="heart_rate_min_avg_30d"
+            descriptor={descriptors.heart_rate_min_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_min_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Sedentary Time (hours/day)"
+            name="sedentary_hours_per_day_30d"
+            descriptor={descriptors.sedentary_hours_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sedentary_hours_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Mass Index (kg/m&#178;)"
+            name="body_bmi_avg_30d"
+            descriptor={descriptors.body_bmi_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_bmi_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Fat (%)"
+            name="body_fat_pct_avg_30d"
+            descriptor={descriptors.body_fat_pct_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_fat_pct_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Systolic Blood Pressure (mmHg)"
+            name="systolic_bp_avg_30d"
+            descriptor={descriptors.systolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.systolic_bp_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Diastolic Blood Pressure (mmHg)"
+            name="diastolic_bp_avg_30d"
+            descriptor={descriptors.diastolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.diastolic_bp_avg_30d}
             onChange={() => {}}
           />
         </div>

@@ -200,7 +200,7 @@ def test_codes_for_one_metric_share_its_key_category_and_measure_class():
         ('Apple', 'HKQuantityTypeIdentifierRestingHeartRate'), ('Garmin', 'resting_hr'),
         ('HL7-PHR', 'restingHeartRate'), ('HealthConnect', 'RestingHeartRateRecord')}
     assert sources('body_mass') == {
-        ('OpenWearables', 'weight'), ('Apple', 'HKQuantityTypeIdentifierBodyMass'),
+        ('OpenWearables', 'weight'), ('Apple', 'HKQuantityTypeIdentifierBodyMass'), ('Garmin', 'body_mass'),
         ('HL7-PHR', 'bodyMass'), ('HealthConnect', 'WeightRecord')}
     assert sources('sleep_duration') == {
         ('Apple', 'HKCategoryTypeIdentifierSleepAnalysis'), ('Garmin', 'sleep_duration'),

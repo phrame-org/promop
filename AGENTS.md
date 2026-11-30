@@ -1464,6 +1464,37 @@ Tests: `tests/test_oura_parser.py`,
 `omop_core.tests.SeedHl7PhrSourceCodesTest`, `OuraUpload` cases in
 `WearableTab.test.tsx`.
 
+## Wearables — LOINC Metrics from Oura and Garmin
+
+Oura and Garmin feed every metric that has a **standard LOINC** code, and none that is
+proprietary (body battery, readiness, stress and the like stay out). Each has a 30-day
+`PatientRecord` field (migration 0384): `WEARABLE_METRIC_FIELDS` (`mappings.py`),
+`_EXTRA_WEARABLE_FIELDS` (`patient_record_service.py`, the derivation), `wearableMetricKeys.json`
+and the Wearables tab's "Sleep Stages, Heart Rate & Body" section. `WEARABLE_FIELD_CODES` is every
+metric with a field and its code; the three sleep stages are in `WEARABLE_PHONE_METRICS` as well,
+since the phone sync stores them under the same concepts.
+
+| Metric key | LOINC | Oura | Garmin |
+|---|---|---|---|
+| `sleep_deep_duration`, `sleep_light_duration`, `sleep_rem_duration`, `sleep_awake` | 93831-6, 93830-8, 93829-0, 93828-2 | sleep sessions | `sleeps` push |
+| `hr_24h_mean`, `hr_24h_max`, `hr_24h_min` | 41924-2, 8873-2, 8883-1 | `heartrate` series, last 10 days, complete days only (>= 100 samples) | `dailies` push |
+| `sedentary_time` | 87705-0 | `daily_activity` | no |
+| `flights_climbed`, `body_mass`, `body_bmi`, `body_fat_pct` | 100304-5, 29463-7, 39156-5, 41982-0 | no | `dailies`, `bodyComps` push |
+| `bp_systolic`, `bp_diastolic` | 8480-6, 8462-4 | no | `bloodPressures` push |
+
+- **Seeds.** The Garmin rows are seeded approved and the Oura rows proposed, by
+  `seed_wearable_device_mappings`. **An existing instance needs
+  `manage.py seed_wearable_device_mappings` run once** (it is not a migration), or the new codes
+  are stored unresolved until a curator maps them.
+- **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
+  before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
+  tab says so. A refused series never holds the sync window back (it is not in `unavailable`).
+- **Not verified against live data:** Garmin's `bodyComps`, `bloodPressures` and the new
+  `dailies`/`sleeps` field names are Garmin's published Health API names; the Personal API
+  reader's `minValue`/`maxValue` and sleep-stage fields are guesses that read as absent when wrong.
+  No LOINC exists for sleep latency, efficiency or time in bed, so they are not read. Garmin
+  body water arrives as a percent while LOINC 101683-1 is a mass, so it is not read.
+
 ## Wearables — Oura Account by OAuth
 
 A patient links their Oura account once and this server **pulls** their days from

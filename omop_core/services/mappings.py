@@ -299,6 +299,15 @@ WEARABLE_CONCEPT_CODE = {
     'active_energy':      '93819-1',   # Calories burned in unspecified time --during activity
     'basal_energy':       'HK-WEAR-BASAL-ENERGY',        # no LOINC equivalent
     'body_mass':          '29463-7',   # Body weight
+    'sleep_awake': '93828-2',
+    'hr_24h_mean': '41924-2',
+    'hr_24h_max': '8873-2',
+    'hr_24h_min': '8883-1',
+    'sedentary_time': '87705-0',
+    'body_bmi': '39156-5',
+    'body_fat_pct': '41982-0',
+    'bp_systolic': '8480-6',
+    'bp_diastolic': '8462-4',
 }
 
 # Vocabulary each code above belongs to. Concept resolution must be scoped by
@@ -315,6 +324,7 @@ WEARABLE_CONCEPT_VOCAB = {
 # reads concept.domain_id directly so it stays correct if a code changes.
 WEARABLE_OBSERVATION_METRICS = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'flights_climbed',
+    'sleep_awake', 'sedentary_time',
 })
 
 # Artifact-filter bounds: readings outside [lo, hi] are discarded before aggregation
@@ -337,6 +347,15 @@ WEARABLE_ARTIFACT_BOUNDS = {
     'active_energy':    (0.0,  10000.0),   # kcal/day
     'basal_energy':     (500.0, 5000.0),   # kcal/day
     'body_mass':        (20.0, 300.0),     # kg
+    'sleep_awake': (0.0, 24.0),
+    'hr_24h_mean': (20.0, 250.0),
+    'hr_24h_max': (30.0, 260.0),
+    'hr_24h_min': (15.0, 200.0),
+    'sedentary_time': (0.0, 24.0),
+    'body_bmi': (10.0, 80.0),
+    'body_fat_pct': (1.0, 80.0),
+    'bp_systolic': (50.0, 300.0),
+    'bp_diastolic': (20.0, 200.0),
 }
 
 # The 30-day PatientRecord fields each metric feeds, with the label the Wearables
@@ -366,6 +385,18 @@ WEARABLE_METRIC_FIELDS = {
     'active_energy': (('active_energy_per_day_30d', 'Active Energy (kcal/day)'),),
     'basal_energy': (('basal_energy_per_day_30d', 'Basal Energy (kcal/day)'),),
     'body_mass': (('body_mass_avg_30d', 'Body Mass (kg)'),),
+    'sleep_deep_duration': (('deep_sleep_hours_avg_30d', 'Avg Deep Sleep (hours)'),),
+    'sleep_light_duration': (('light_sleep_hours_avg_30d', 'Avg Light Sleep (hours)'),),
+    'sleep_rem_duration': (('rem_sleep_hours_avg_30d', 'Avg REM Sleep (hours)'),),
+    'sleep_awake': (('awake_hours_avg_30d', 'Avg Time Awake at Night (hours)'),),
+    'hr_24h_mean': (('heart_rate_mean_avg_30d', 'Avg Daily Heart Rate (bpm)'),),
+    'hr_24h_max': (('heart_rate_max_avg_30d', 'Avg Daily Max Heart Rate (bpm)'),),
+    'hr_24h_min': (('heart_rate_min_avg_30d', 'Avg Daily Min Heart Rate (bpm)'),),
+    'sedentary_time': (('sedentary_hours_per_day_30d', 'Sedentary Time (hours/day)'),),
+    'body_bmi': (('body_bmi_avg_30d', 'Body Mass Index (kg/m²)'),),
+    'body_fat_pct': (('body_fat_pct_avg_30d', 'Body Fat (%)'),),
+    'bp_systolic': (('systolic_bp_avg_30d', 'Avg Systolic Blood Pressure (mmHg)'),),
+    'bp_diastolic': (('diastolic_bp_avg_30d', 'Avg Diastolic Blood Pressure (mmHg)'),),
 }
 
 # Metrics only the phone sync stores (#2963): what an Apple Watch writes beyond
@@ -466,6 +497,15 @@ WEARABLE_PHONE_UNITS = {key: row['unit'] for key, row in WEARABLE_PHONE_METRICS.
 WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_PHONE_METRICS.items()})
 WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
     key for key, row in WEARABLE_PHONE_METRICS.items() if row.get('observation'))
+
+# Every metric with a 30-day field, and the LOINC code its rows carry. The sleep
+# stages are in WEARABLE_PHONE_METRICS (the phone sync stores them) and are read
+# from Oura and Garmin as well, so they have a field and sit beside the rest.
+WEARABLE_FIELD_CODES = {
+    **WEARABLE_CONCEPT_CODE,
+    **{key: WEARABLE_PHONE_METRICS[key]['code']
+       for key in ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration')},
+}
 
 # Provenance type concept for wearable rows: 32865 'Patient self-report'.
 #

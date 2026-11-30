@@ -172,7 +172,6 @@ describe('WearableTab — upload history', () => {
     ['apple', 'Apple'],
     // What a phone app syncs from Health Connect is filed as android.
     ['android', 'Android'],
-    ['oura', 'Oura'],
     // A device type the tab has no name for is shown as the server sent it.
     ['fitbit', 'fitbit'],
     ['toString', 'toString'],
@@ -215,6 +214,10 @@ describe('WearableTab — upload history', () => {
 
     // Click to expand
     fireEvent.click(screen.getByText('test.FIT'));
+
+    // Each day is closed until it is opened.
+    expect(screen.queryByText('Steps')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /2026-08-07/ }));
 
     await waitFor(() => {
       expect(screen.getByText('Steps')).toBeInTheDocument();
@@ -1156,6 +1159,31 @@ describe('WearableTab — uploads sit in the section of their device (#2861)', (
     expect(screen.queryByTestId('uploads-phone')).not.toBeInTheDocument();
   });
 
+  it('lists an upload\'s days newest first, each closed until clicked', async () => {
+    const history = [{
+        id: 7, device_type: 'oura', filename: 'Oura Ring sync 2026-11', samples_created: 3,
+        duplicates_skipped: 0, uploaded_at: '2026-11-30T10:00:00Z',
+        sample_summary: [
+          { metric: 'steps', date: '2026-11-28', value: 5000 },
+          { metric: 'steps', date: '2026-11-30', value: 9000 },
+          { metric: 'resting_hr', date: '2026-11-30', value: 51 },
+        ],
+      }];
+    mockGet.mockImplementation((url: string) => Promise.resolve({
+      data: url.includes('writable-fields') ? DESCRIPTORS : url.includes('wearable-uploads') ? history : {},
+    }));
+    renderTab({ ownRecord: true });
+    const oura = await screen.findByTestId('uploads-oura');
+    fireEvent.click(within(oura).getByRole('button', { name: 'Uploads (1)' }));
+    fireEvent.click(within(oura).getByText('Oura Ring sync 2026-11'));
+    const days = (await within(oura).findAllByRole('button', { name: /^2026-11-\d\d/ })).map(b => b.textContent);
+    expect(days[0]).toContain('2026-11-30');
+    expect(days[1]).toContain('2026-11-28');
+    expect(within(oura).queryByText('51 bpm')).not.toBeInTheDocument();
+    fireEvent.click(within(oura).getByRole('button', { name: /2026-11-30/ }));
+    expect(within(oura).getByText('51 bpm')).toBeInTheDocument();
+  });
+
   it('opens an upload to its samples and deletes it from inside its section', async () => {
     load(true);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -1165,6 +1193,7 @@ describe('WearableTab — uploads sit in the section of their device (#2861)', (
     const garmin = await screen.findByTestId('uploads-garmin');
     fireEvent.click(within(garmin).getByRole('button', { name: 'Uploads (2)' }));
     fireEvent.click(within(garmin).getByText('garmin-a.fit'));
+    fireEvent.click(await within(garmin).findByRole('button', { name: /2026-11-20/ }));
     expect(await within(garmin).findByText('9,000')).toBeInTheDocument();
 
     fireEvent.click(within(garmin).getByRole('button', { name: 'Delete upload garmin-a.fit' }));
@@ -1265,7 +1294,8 @@ describe('WearableTab — Oura Ring export (#2889)', () => {
 
     fireEvent.click(toggle);
     expect(within(list).getByText('oura-export.zip')).toBeInTheDocument();
-    expect(within(list).getByText('Oura')).toBeInTheDocument();
+    // The section already names the device: no badge repeats it.
+    expect(within(list).queryByText('Oura')).not.toBeInTheDocument();
   });
 
   it('deletes an upload from inside its section', async () => {

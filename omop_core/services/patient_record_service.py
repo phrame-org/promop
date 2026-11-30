@@ -32,7 +32,7 @@ from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept
 from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
     CONCEPT_DRUG_EXPOSURE_FIELD,
-    WEARABLE_CONCEPT_CODE, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
+    WEARABLE_CONCEPT_CODE, WEARABLE_FIELD_CODES, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
     WEARABLE_TREND_IMPROVING_PCT, WEARABLE_TREND_DECLINING_PCT,
 )
 from omop_core.services.clinical_units import (
@@ -5340,7 +5340,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # ago don't anchor the 30-day window. Fall back to all data if nothing
     # exists within the recency window.
     recency_cutoff = (timezone.now() - timedelta(days=90)).date()
-    _wearable_codes = set(WEARABLE_CONCEPT_CODE.values())
+    _wearable_codes = set(WEARABLE_FIELD_CODES.values())
 
     def _wearable_measurements(date_filter=None):
         result = []
@@ -5392,7 +5392,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # unrelated concept_code (e.g. an unmapped source concept) yet a wearable
     # measurement_source_value — prefer whichever is a known wearable code so
     # the source_value fallback isn't shadowed by a present-but-unrelated concept.
-    _wearable_codes = set(WEARABLE_CONCEPT_CODE.values())
+    _wearable_codes = set(WEARABLE_FIELD_CODES.values())
     rows_by_code: dict[str, list[tuple[date, float]]] = {}
     # Measurement and Observation rows are merged into one index keyed by code,
     # so a metric is read the same way regardless of which table its concept's
@@ -5404,7 +5404,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         rows_by_code.setdefault(code, []).append((mdate, float(val)))
 
     def _metric_daily(metric_key):
-        loinc_code = WEARABLE_CONCEPT_CODE[metric_key]
+        loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
         daily: dict[date, list[float]] = {}
         for mdate, val in rows_by_code.get(loinc_code, []):
@@ -5431,6 +5431,10 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     active_energy_daily = _metric_daily('active_energy')
     basal_energy_daily = _metric_daily('basal_energy')
     body_mass_daily = _metric_daily('body_mass')
+    # The LOINC-coded metrics a device can add beyond the ones above (sleep
+    # stages, daily heart-rate range, sedentary time, scale and cuff readings),
+    # each one 30-day field: a day's sum or mean, then the mean over the days.
+    extra_daily = {metric: _metric_daily(metric) for metric in _EXTRA_WEARABLE_FIELDS}
 
     # Sleep needs no special-casing now that observation rows are merged above.
     sleep_daily = _metric_daily('sleep_duration')
@@ -5445,6 +5449,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         | walk_hr_daily.keys() | flights_daily.keys()
         | active_energy_daily.keys() | basal_energy_daily.keys()
         | body_mass_daily.keys()
+        | set().union(*(d.keys() for d in extra_daily.values()))
     )
     if not all_valid_days:
         return data
@@ -5492,6 +5497,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     active_energy_daily = _within_window(active_energy_daily)
     basal_energy_daily = _within_window(basal_energy_daily)
     body_mass_daily = _within_window(body_mass_daily)
+    extra_daily = {metric: _within_window(daily) for metric, daily in extra_daily.items()}
 
     steps_totals = {d: sum(vs) for d, vs in steps_daily.items()}
     active_totals = {d: sum(vs) for d, vs in active_daily.items()}
@@ -5508,6 +5514,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         | walk_hr_daily.keys() | flights_daily.keys()
         | active_energy_daily.keys() | basal_energy_daily.keys()
         | body_mass_daily.keys()
+        | set().union(*(d.keys() for d in extra_daily.values()))
     )
     coverage = round(len(all_valid_days) / 30.0, 2)
     data['wearable_coverage_ratio_30d'] = coverage
@@ -5631,12 +5638,43 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     if bm_means:
         data['body_mass_avg_30d'] = round(statistics.mean(bm_means.values()), 1)
 
+    # ---- The other LOINC-coded metrics ----------------------------------
+    for metric, (field, summed, places) in _EXTRA_WEARABLE_FIELDS.items():
+        per_day = [sum(vs) if summed else statistics.mean(vs) for vs in extra_daily[metric].values()]
+        if per_day:
+            data[field] = round(statistics.mean(per_day), places)
+
     return data
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+# metric key -> (30-day PatientRecord field, summed within a day (else the mean
+# of the day's readings), decimal places). The metrics here read the same way:
+# one concept each, a value per day, the mean over the window's days.
+_PHONE_SLEEP_STAGES = ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration')
+
+
+# metric key -> (30-day PatientRecord field, summed within a day (else the mean
+# of the day's readings), decimal places). The metrics here read the same way:
+# one concept each, a value per day, the mean over the window's days.
+_EXTRA_WEARABLE_FIELDS = {
+    'sleep_deep_duration': ('deep_sleep_hours_avg_30d', True, 1),
+    'sleep_light_duration': ('light_sleep_hours_avg_30d', True, 1),
+    'sleep_rem_duration': ('rem_sleep_hours_avg_30d', True, 1),
+    'sleep_awake': ('awake_hours_avg_30d', True, 1),
+    'hr_24h_mean': ('heart_rate_mean_avg_30d', False, 1),
+    'hr_24h_max': ('heart_rate_max_avg_30d', False, 1),
+    'hr_24h_min': ('heart_rate_min_avg_30d', False, 1),
+    'sedentary_time': ('sedentary_hours_per_day_30d', True, 1),
+    'body_bmi': ('body_bmi_avg_30d', False, 1),
+    'body_fat_pct': ('body_fat_pct_avg_30d', False, 1),
+    'bp_systolic': ('systolic_bp_avg_30d', False, 1),
+    'bp_diastolic': ('diastolic_bp_avg_30d', False, 1),
+}
+
 
 def _compute_lymphocyte_doubling_time(alc_points):
     """Estimate lymphocyte doubling time (months) from serial ALC measurements."""

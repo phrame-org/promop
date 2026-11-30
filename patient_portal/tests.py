@@ -38230,6 +38230,15 @@ class OuraOAuthEndpointTest(TestCase):
         self.assertEqual(response.data['skipped'], 'recent')
         fetch.assert_not_called()
 
+    def test_a_full_sync_rereads_ninety_days_even_right_after_another(self):
+        self._connect()
+        self._sync()
+        response, fetch = self._sync(body={'full': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn('skipped', response.data)
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 90)
+
     def test_a_sync_that_ran_out_of_time_does_not_move_the_days_it_has_read_to(self):
         from omop_core.models import OuraConnection
         self._connect()

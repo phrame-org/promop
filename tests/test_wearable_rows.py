@@ -23,7 +23,8 @@ from omop_core.models import (
 )
 from omop_core.services import garmin_connect, garmin_oauth, open_wearables, wearable_parsers, wearable_rows
 from omop_core.services.mappings import (
-    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_CODE, WEARABLE_CONCEPT_VOCAB, WEARABLE_METRIC_FIELDS,
+    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_CODE, WEARABLE_CONCEPT_VOCAB, WEARABLE_FIELD_CODES,
+    WEARABLE_METRIC_FIELDS,
     WEARABLE_OBSERVATION_METRICS, WEARABLE_TYPE_CONCEPT_ID,
 )
 from omop_core.services.patient_record_service import _get_wearable_data
@@ -57,7 +58,7 @@ def mapping(vocabulary, code, metric, status='approved', **more):
 
 
 def test_every_metric_has_30_day_fields_the_record_holds_and_can_mark():
-    assert set(WEARABLE_METRIC_FIELDS) == set(WEARABLE_CONCEPT_CODE)
+    assert set(WEARABLE_METRIC_FIELDS) == set(WEARABLE_FIELD_CODES)
     record = {f.name for f in PatientRecord._meta.concrete_fields}
     markable = {f.name for f in PatientRecordConfidence._meta.concrete_fields}
     for metric, fields in WEARABLE_METRIC_FIELDS.items():
@@ -439,3 +440,20 @@ def test_oura_files_its_codes_under_its_own_spelling_not_garmins():
     assert {c.source_code for c in garmin.values()} == {'steps', 'hrv_rmssd'}
     assert {c.source_code for c in oura.values()} == {'oura_steps', 'oura_hrv_rmssd'}
     assert {c.vocabulary for c in oura.values()} == {'Oura'}
+
+
+@pytest.mark.parametrize('metric', ['sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration'])
+def test_a_sleep_stage_from_any_device_feeds_its_30_day_field(metric):
+    """The phone sync, Oura and Garmin store a stage under one LOINC concept."""
+    person = PatientRecordFactory().person
+    concept = ConceptFactory(
+        vocabulary=VocabularyFactory(vocabulary_id='LOINC'), concept_code=WEARABLE_FIELD_CODES[metric],
+        domain=DomainFactory(domain_id='Observation'), standard_concept='S')
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(8):
+            ObservationFactory(person=person, observation_concept=concept,
+                               observation_date=today - timedelta(days=back),
+                               value_as_number=1.5, observation_source_value=metric)
+    (field, _label), = WEARABLE_METRIC_FIELDS[metric]
+    assert float(_get_wearable_data(person)[field]) == 1.5

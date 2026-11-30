@@ -8081,7 +8081,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         device = dict(origin_system__in=('hk-wearables-apple', 'hk-wearables-garmin'))
         before = self._snapshot(**device)
-        self.assertEqual(len(before), 28)
+        self.assertEqual(len(before), 41)
         self.assertEqual({row['status'] for row in before}, {'approved'})
         # A blank this command could fill, were the row its own.
         SourceCodeConceptMapping.objects.filter(
@@ -8129,7 +8129,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
-        self.assertEqual(oura.count(), 9)
+        self.assertEqual(oura.count(), 17)
         self.assertEqual(set(oura.values_list('status', flat=True)), {'proposed'})
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')
