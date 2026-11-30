@@ -121,6 +121,39 @@ HL7_PHR_METRIC_KEYS = {
 }
 
 
+# The symptom codes of the HL7 PHR table, which maps each to a SNOMED CT finding
+# (a Condition-domain concept for most, which a wearable reading is not). They are
+# seeded with no destination: Suggest proposes the Observation or Measurement
+# concept, so a symptom report is never filed as a diagnosis. Two of the table's
+# codes name one SNOMED concept (80313002), as the table does.
+HL7_PHR_SYMPTOMS = (
+    'abdominalCramps', 'acne', 'appetiteChanges', 'bladderIncontinence', 'bloating',
+    'breastPain', 'chestTightnessOrPain', 'chills', 'constipation', 'coughing', 'diarrhea',
+    'dizziness', 'drySkin', 'fainting', 'fatigue', 'fever', 'generalizedBodyAche', 'hairLoss',
+    'headache', 'heartburn', 'hotFlashes', 'lossOfSmell', 'lossOfTaste', 'lowerBackPain',
+    'memoryLapse', 'moodChanges', 'nausea', 'nightSweats', 'pelvicPain',
+    'rapidPoundingOrFlutteringHeartbeat', 'runnyNose', 'shortnessOfBreath', 'sinusCongestion',
+    'skippedHeartbeat', 'sleepChanges', 'soreThroat', 'vaginalDryness', 'vomiting', 'wheezing',
+)
+
+
+def _snake(code: str) -> str:
+    """``lowerBackPain`` -> ``lower_back_pain``."""
+    return ''.join(f'_{c.lower()}' if c.isupper() else c for c in code)
+
+
+def _words(code: str) -> str:
+    """``lowerBackPain`` -> ``Lower back pain``."""
+    text = ''.join(f' {c.lower()}' if c.isupper() else c for c in code)
+    return text[:1].upper() + text[1:]
+
+
+HL7_PHR_METRICS += [(code, _words(code), '', 'Observation', None, None) for code in HL7_PHR_SYMPTOMS]
+HL7_PHR_CATEGORIES.update({code: 'Symptoms' for code in HL7_PHR_SYMPTOMS})
+HL7_PHR_MEASURE_CLASSES.update({code: 'User-entered or device log' for code in HL7_PHR_SYMPTOMS})
+HL7_PHR_METRIC_KEYS.update({code: _snake(code) for code in HL7_PHR_SYMPTOMS})
+
+
 # The wearable metrics of the mapping proposal that the HL7 PHR table gives a
 # code in at least one of the three vocabularies, in the proposal's order.
 # (metric_key, display_name, unit, domain, target_vocab, target_code,
