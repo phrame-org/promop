@@ -80,7 +80,7 @@ DEFAULT_TABLES = ('mappings', 'synonyms')
 _MAPPING_FIELDS = (
     'provenance',
     'vocabulary_id', 'concept_code', 'unit', 'omop_table', 'source_value',
-    'value_kind', 'type_concept_id', 'value_vocabulary', 'multiple',
+    'value_kind', 'type_concept_id', 'value_vocabulary', 'multiple', 'read_only',
     'status', 'reviewed_at', 'notes',
     'tab',
 )

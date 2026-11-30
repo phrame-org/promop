@@ -226,8 +226,9 @@ class TestCost:
         # codes), plus the approved-mapping table and one read per *distinct*
         # answer vocabulary those mappings name — four fields sharing a set cost
         # one query, not four. Constant in the number of fields either way; the
-        # bound guards the shape, not the exact number.
-        assert len(ctx) <= 6, [q['sql'][:80] for q in ctx]
+        # bound guards the shape, not the exact number. One more reads the fields
+        # a curator set read-only.
+        assert len(ctx) <= 7, [q['sql'][:80] for q in ctx]
 
 
 class TestEndpoint:

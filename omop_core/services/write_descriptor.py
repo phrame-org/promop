@@ -981,4 +981,24 @@ def build_writable_field_descriptor():
         row = clinical_mappings.get(field)
         if field in NEW_INPUT_FIELDS or (row is not None and row.concept_id == 0):
             descriptor[field] = entry
+    return _apply_read_only(descriptor)
+
+
+def _apply_read_only(descriptor):
+    """Report a field a curator set read-only as not writable.
+
+    Editable is what a mapping gives a field; ``FieldConceptMapping.read_only`` takes
+    it back for one field. Only a field that was writable is changed, and the entry
+    keeps its kind and projection, so everything that reads how the field is stored
+    still works.
+    """
+    from omop_core.models import FieldConceptMapping
+    names = set(FieldConceptMapping.objects.filter(read_only=True).values_list('field_name', flat=True))
+    for field in names & set(descriptor):
+        entry = descriptor[field]
+        if entry.get('writable'):
+            descriptor[field] = {
+                **entry, 'writable': False, 'read_only': True,
+                'reason': 'Set read-only in Field Mappings; values arrive from the record\'s source data.',
+            }
     return descriptor

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Search, Sparkles, Target, X } from "lucide-react";
+import { Eye, Pencil, Search, Sparkles, Target, X } from "lucide-react";
 import api from "@/api/axios";
 import ConceptInputDetails from "@/components/UI/ConceptInputDetails";
 import { HelpTip, Field, ReadOnlyField, INPUT_CLASS } from "@/components/UI/MappingFormPrimitives";
@@ -52,6 +52,8 @@ interface Props {
   initialConceptName?: string;
   initialStatus?: "proposed" | "approved" | "rejected";
   initialNotes?: string;
+  /** The field is shown but cannot be edited. Editable (false) is the default. */
+  initialReadOnly?: boolean;
   commonUnits?: string[];
   choices?: FieldChoiceInfo[];
   onEditChoices?: () => void;
@@ -182,7 +184,7 @@ const TABLE_DOMAIN: Record<string, string> = {
 export function ConceptAssignDialog({
   fieldName, fieldType, suggestQuery, onShowSourceCodes, onClose, onSaved,
   initialConceptCode, initialVocabularyId, initialUnit, initialOmopTable,
-  existingMappingId, initialConceptId, initialConceptName, initialStatus, initialNotes, commonUnits,
+  existingMappingId, initialConceptId, initialConceptName, initialStatus, initialNotes, initialReadOnly, commonUnits,
   choices, onEditChoices, canApprove = true,
   storedUnit, storedOmopTable, fieldScope, create,
 }: Props) {
@@ -216,6 +218,7 @@ export function ConceptAssignDialog({
     initialStatus || "proposed"
   );
   const [notes, setNotes] = useState(initialNotes || "");
+  const [readOnly, setReadOnly] = useState(!!initialReadOnly);
   const [scope, setScope] = useState<FieldScope>(initialScope);
   const [diseases, setDiseases] = useState<string[]>(initialDiseases);
   const [scopeError, setScopeError] = useState("");
@@ -319,6 +322,7 @@ export function ConceptAssignDialog({
     || effectiveUnit !== (storedUnit ?? initialUnit ?? "")
     || omopTable !== (storedOmopTable ?? initialOmopTable ?? "Measurement")
     || notes !== (initialNotes || "")
+    || readOnly !== !!initialReadOnly
     || mappingStatus !== (initialStatus || "proposed");
   // A field with no mapping row and no concept chosen: only its scope can be saved.
   const scopeOnly = !selected && !isEditing;
@@ -368,6 +372,7 @@ export function ConceptAssignDialog({
           omop_table: omopTable,
           unit: dropdown ? "" : effectiveUnit,
           notes,
+          read_only: readOnly,
           diseases: scopedDiseases,
           answers: dropdown ? answersPayload(answers) : undefined,
         });
@@ -393,6 +398,7 @@ export function ConceptAssignDialog({
         unit: effectiveUnit,
         omop_table: omopTable,
         notes,
+        read_only: readOnly,
         status: effectiveStatus,
       };
       // Leaving `diseases` out changes nothing, so an edit that did not touch
@@ -833,6 +839,34 @@ export function ConceptAssignDialog({
               )}
             </Field>
           </div>}
+
+          {/* Editable (pencil, the default) or read-only (eye) */}
+          <div className="mb-4 flex items-center gap-3">
+            <span className="text-sm font-medium text-slate-700" id="field-access-label">Access</span>
+            <div role="group" aria-labelledby="field-access-label" className="inline-flex overflow-hidden rounded-md border border-slate-300">
+              <button
+                type="button"
+                aria-pressed={!readOnly}
+                aria-label="Editable"
+                title="Editable: users can change this field's value"
+                onClick={() => setReadOnly(false)}
+                className={`px-2.5 py-1.5 ${!readOnly ? "bg-blue-600 text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}
+              >
+                <Pencil size={14} />
+              </button>
+              <button
+                type="button"
+                aria-pressed={readOnly}
+                aria-label="Read-only"
+                title="Read-only: the value is shown but cannot be edited"
+                onClick={() => setReadOnly(true)}
+                className={`border-l border-slate-300 px-2.5 py-1.5 ${readOnly ? "bg-blue-600 text-white" : "bg-white text-slate-500 hover:bg-slate-50"}`}
+              >
+                <Eye size={14} />
+              </button>
+            </div>
+            <span className="text-xs text-slate-500">{readOnly ? "Read-only" : "Editable"}</span>
+          </div>
 
           {/* Notes */}
           <div className="mb-4">

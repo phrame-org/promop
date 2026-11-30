@@ -304,6 +304,12 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     if not getattr(actor, 'is_staff', False):
         for f in PatientRecordViewSet._STAFF_ONLY_FIELDS:
             patch_data.pop(f, None)
+    # A field a curator set read-only (FieldConceptMapping.read_only) takes no edit.
+    # Dropped, not refused, like the staff-only fields: auto-save echoes every field.
+    from omop_core.models import FieldConceptMapping
+    for f in FieldConceptMapping.objects.filter(read_only=True, field_name__in=list(patch_data)
+                                                ).values_list('field_name', flat=True):
+        patch_data.pop(f, None)
     # language_skills are PersonLanguageSkill rows, not PatientRecord columns.
     # Pop them before the serializer sees an unknown key.
     language_skills = patch_data.pop('language_skills', None) if 'language_skills' in patch_data else None

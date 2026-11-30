@@ -685,6 +685,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
                 'tab': mapping.tab,
             }
 
@@ -764,6 +765,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
                 'tab': mapping.tab,
             },
             'suggestion': None,
@@ -798,6 +800,7 @@ def get_all_field_descriptors() -> list[dict]:
                 'reviewer': mapping.reviewer.username if mapping.reviewer else None,
                 'reviewed_at': mapping.reviewed_at.isoformat() if mapping.reviewed_at else None,
                 'notes': mapping.notes,
+                'read_only': mapping.read_only,
             } if mapping else None,
             'suggestion': None, 'suggest_query': _suggest_query(name),
             'unit_options': STANDARD_UNIT_CHOICES,

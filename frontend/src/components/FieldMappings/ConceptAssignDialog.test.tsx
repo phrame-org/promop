@@ -486,6 +486,7 @@ describe("create mode", () => {
       omop_table: "Measurement",
       unit: "",
       notes: "",
+      read_only: false,
       diseases: [],
     });
     expect(mockPatch).not.toHaveBeenCalled();
@@ -767,5 +768,19 @@ describe("search result markers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
     await waitFor(() => expect(screen.getAllByLabelText("Standard concept")).toHaveLength(2));
     expect(screen.getAllByLabelText("Target of a code mapping")).toHaveLength(1);
+  });
+});
+
+describe("Access toggle", () => {
+  it("is editable by default and sends read_only when switched to the eye", async () => {
+    mockPatch.mockResolvedValue({ data: {} });
+    render(<ConceptAssignDialog {...editProps} existingMappingId={5} />);
+    expect(screen.getByRole("button", { name: "Editable" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Read-only" }));
+    expect(screen.getByRole("button", { name: "Read-only" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /^(Save|Update)/ }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith(
+      "/v1/field-mappings/5/", expect.objectContaining({ read_only: true }),
+    ));
   });
 });
