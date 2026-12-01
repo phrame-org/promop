@@ -1108,6 +1108,60 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
+      "title": "Sleep Stages, Heart Rate & Body (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Avg Deep Sleep (hours)",
+          "deep_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg Light Sleep (hours)",
+          "light_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg REM Sleep (hours)",
+          "rem_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg Time Awake at Night (hours)",
+          "awake_hours_avg_30d"
+        ],
+        [
+          "Avg Daily Heart Rate (bpm)",
+          "heart_rate_mean_avg_30d"
+        ],
+        [
+          "Avg Daily Max Heart Rate (bpm)",
+          "heart_rate_max_avg_30d"
+        ],
+        [
+          "Avg Daily Min Heart Rate (bpm)",
+          "heart_rate_min_avg_30d"
+        ],
+        [
+          "Sedentary Time (hours/day)",
+          "sedentary_hours_per_day_30d"
+        ],
+        [
+          "Body Mass Index (kg/m²)",
+          "body_bmi_avg_30d"
+        ],
+        [
+          "Body Fat (%)",
+          "body_fat_pct_avg_30d"
+        ],
+        [
+          "Avg Systolic Blood Pressure (mmHg)",
+          "systolic_bp_avg_30d"
+        ],
+        [
+          "Avg Diastolic Blood Pressure (mmHg)",
+          "diastolic_bp_avg_30d"
+        ]
+      ]
+    },
+    {
       "title": "Gait & Mobility (30-Day)",
       "component": "WearableTab",
       "fields": [

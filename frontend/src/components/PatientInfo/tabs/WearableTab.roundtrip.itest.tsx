@@ -7,7 +7,7 @@
  * descriptor would catch, because the mock is written from the same assumption
  * as the component.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { signInForItest } from '@/test/itestSession';
 import WearableTab from './WearableTab';
@@ -47,14 +47,16 @@ describe('WearableTab against the live descriptor', () => {
     ).toHaveLength(KNOWN_MISCLASSIFIED.size);
   });
 
-  it('renders every value read-only, with the upload control that does change them', async () => {
+  it('renders every value read-only, with the Oura export upload, the one control left that changes them', async () => {
     await fetchWritableFields();
     const record = (await api.get(`/patient-info/${PERSON}/`)).data.patient_info;
     // The person's own record: the upload control is offered nowhere else (#2819).
     render(<WearableTab formData={record} onChange={vi.fn()} ownRecord />);
 
+    // The setup panels open behind the gear.
+    fireEvent.click(await screen.findByRole('button', { name: 'Wearable settings' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /upload/i })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: 'Choose Oura export' })).toBeInTheDocument(),
     );
     const inputs = [...screen.queryAllByRole('textbox'),
                     ...screen.queryAllByRole('spinbutton')];

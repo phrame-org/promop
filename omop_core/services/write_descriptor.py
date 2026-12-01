@@ -245,6 +245,18 @@ _WEARABLE_METRIC = {
     'active_energy_per_day_30d': 'active_energy',
     'basal_energy_per_day_30d': 'basal_energy',
     'body_mass_avg_30d': 'body_mass',
+    'deep_sleep_hours_avg_30d': 'sleep_deep_duration',
+    'light_sleep_hours_avg_30d': 'sleep_light_duration',
+    'rem_sleep_hours_avg_30d': 'sleep_rem_duration',
+    'awake_hours_avg_30d': 'sleep_awake',
+    'heart_rate_mean_avg_30d': 'hr_24h_mean',
+    'heart_rate_max_avg_30d': 'hr_24h_max',
+    'heart_rate_min_avg_30d': 'hr_24h_min',
+    'sedentary_hours_per_day_30d': 'sedentary_time',
+    'body_bmi_avg_30d': 'body_bmi',
+    'body_fat_pct_avg_30d': 'body_fat_pct',
+    'systolic_bp_avg_30d': 'bp_systolic',
+    'diastolic_bp_avg_30d': 'bp_diastolic',
 }
 
 
@@ -981,4 +993,24 @@ def build_writable_field_descriptor():
         row = clinical_mappings.get(field)
         if field in NEW_INPUT_FIELDS or (row is not None and row.concept_id == 0):
             descriptor[field] = entry
+    return _apply_read_only(descriptor)
+
+
+def _apply_read_only(descriptor):
+    """Report a field a curator set read-only as not writable.
+
+    Editable is what a mapping gives a field; ``FieldConceptMapping.read_only`` takes
+    it back for one field. Only a field that was writable is changed, and the entry
+    keeps its kind and projection, so everything that reads how the field is stored
+    still works.
+    """
+    from omop_core.models import FieldConceptMapping
+    names = set(FieldConceptMapping.objects.filter(read_only=True, status='approved').values_list('field_name', flat=True))
+    for field in names & set(descriptor):
+        entry = descriptor[field]
+        if entry.get('writable'):
+            descriptor[field] = {
+                **entry, 'writable': False, 'read_only': True,
+                'reason': 'Set read-only in Field Mappings; values arrive from the record\'s source data.',
+            }
     return descriptor

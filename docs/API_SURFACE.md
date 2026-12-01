@@ -824,7 +824,7 @@ Query params:
 
 **Default scope (changed in #1465).** Only concepts usable as a mapping destination are
 returned: active (`invalid_reason` empty), and either standard (`standard_concept = 'S'`) or
-authored on this instance (`source = 'HealthKey'`, the `HK-*` vocabularies). Previously every
+authored on this instance (`source = 'HealthKey'`, the `phrame-*` vocabularies). Previously every
 concept in the vocabulary was returned — for SNOMED that is two-thirds retired. A client that
 needs the old behaviour passes `include_retired=true&include_non_standard=true`. The listing
 endpoint `GET /api/v1/concepts/` is unscoped, as before.

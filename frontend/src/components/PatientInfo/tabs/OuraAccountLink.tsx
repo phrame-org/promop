@@ -23,6 +23,7 @@ interface SyncResult extends PendingSamples {
   unavailable?: string[];
   /** The read ran out of time: part of the range was not read. */
   incomplete?: boolean;
+  heartrate_refused?: boolean;
   /** How many documents Oura sent, by kind (counts only). */
   documents_returned?: Record<string, number>;
   /** How many daily values this site could read from them. */
@@ -110,6 +111,9 @@ function describe(result: SyncResult): string {
     + (missing.length > 0
       ? ` Oura did not share ${missing.join(', ')}. Disconnect and connect again, leaving every box ticked, to include it.`
       : '')
+    + (result.heartrate_refused
+      ? ' Heart rate for each day needs one more permission from Oura: disconnect and connect again, leaving every box ticked.'
+      : '')
     + (result.incomplete ? ' Oura was slow, so only part of the range was read. Sync again for the rest.' : '');
 }
 
@@ -166,7 +170,7 @@ export default function OuraAccountLink({
     return () => window.removeEventListener('pageshow', restored);
   }, []);
 
-  const sync = async () => {
+  const sync = async (full = false) => {
     setSyncing(true);
     onBusyChange?.(true);
     setError(null);
@@ -175,7 +179,8 @@ export default function OuraAccountLink({
     setNotice(null);
     try {
       const res = await clinicalClient().post<SyncResult>(
-        clinicalUrl('/v1/oura/sync/'), personId != null ? { person_id: personId } : {});
+        clinicalUrl('/v1/oura/sync/'),
+        { ...(personId != null ? { person_id: personId } : {}), ...(full ? { full: true } : {}) });
       // The rows are written whether or not this is still on screen: the tab is
       // told so it re-reads them.
       onSynced?.((res.data.samples_created ?? 0) > 0 || (res.data.replaced ?? 0) > 0
@@ -287,6 +292,10 @@ export default function OuraAccountLink({
           <div className="mt-3 flex flex-wrap gap-3">
             <button type="button" onClick={() => void sync()} aria-disabled={idle} disabled={idle} className={primary}>
               {syncing ? 'Syncing...' : 'Sync now'}
+            </button>
+            <button type="button" onClick={() => void sync(true)} aria-disabled={idle} disabled={idle}
+              title="Read the last 90 days again from Oura, to fill any gaps" className={secondary}>
+              Re-read last 90 days
             </button>
             <button type="button" onClick={() => void disconnect()} aria-disabled={idle} className={secondary}>
               {busy ? 'Disconnecting...' : 'Disconnect Oura'}

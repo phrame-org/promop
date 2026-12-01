@@ -134,6 +134,9 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             # is no reading: stored as 0 it would pull every average down.
             if not any(value for value in (steps, minutes, calories)):
                 continue
+            sedentary = _number(row.get('sedentary_time'))
+            if sedentary:
+                daily['sedentary_time'][day] = [sedentary / 3600.0]
             # One row per day: a repeated day is the later row, not a second total.
             for metric, value in (('steps', steps), ('active_minutes', minutes), ('active_energy', calories)):
                 if value is not None:
@@ -146,6 +149,10 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
                 'hrv': _number(row.get('average_hrv')),
                 'heart_rate': _number(row.get('lowest_heart_rate')),
                 'breath': _number(row.get('average_breath')),
+                'deep': _number(row.get('deep_sleep_duration')),
+                'light': _number(row.get('light_sleep_duration')),
+                'rem': _number(row.get('rem_sleep_duration')),
+                'awake': _number(row.get('awake_time')),
             })
         elif kind == 'spo2':
             value = _spo2(row.get('spo2_percentage') or row.get('spo2_percentage.average'))
@@ -155,6 +162,27 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             value = _number(row.get('vo2_max'))
             if value is not None:
                 daily['vo2_max'][day] = [value]
+
+
+# A day's heart-rate series must have at least this many 5-minute samples to
+# stand for the day (a full day is about 288): a part of a day has no honest
+# mean, lowest or highest.
+MIN_HEARTRATE_SAMPLES = 100
+
+
+def _collect_heartrate(items, today, daily) -> None:
+    """Daily mean, lowest and highest heart rate from API samples
+    (``{"bpm", "timestamp"}``). Only days before ``today`` with enough samples."""
+    by_day: dict[date, list[float]] = defaultdict(list)
+    for item in items:
+        bpm, day = _number(item.get('bpm')), _day(item.get('timestamp'))
+        if bpm and bpm > 0 and day is not None and (today is None or day < today):
+            by_day[day].append(bpm)
+    for day, values in by_day.items():
+        if len(values) >= MIN_HEARTRATE_SAMPLES:
+            daily['hr_24h_mean'][day] = [sum(values) / len(values)]
+            daily['hr_24h_min'][day] = [min(values)]
+            daily['hr_24h_max'][day] = [max(values)]
 
 
 def _members(file_bytes: bytes, filename: str) -> list[tuple[str, bytes]]:
@@ -194,6 +222,12 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
         if not timed:
             continue
         daily['sleep_duration'][day].append(sum(s['seconds'] for s in timed) / 3600.0)
+        # Time in each stage, added over the day's sessions like the duration.
+        for metric, key in (('sleep_deep_duration', 'deep'), ('sleep_light_duration', 'light'),
+                            ('sleep_rem_duration', 'rem'), ('sleep_awake', 'awake')):
+            seconds = sum(s[key] for s in timed if s.get(key))
+            if seconds > 0:
+                daily[metric][day].append(seconds / 3600.0)
         main = max(timed, key=lambda s: s['seconds'])
         # Oura writes 0 where it has no figure.
         for metric, key in (('hrv_rmssd', 'hrv'), ('resting_hr', 'heart_rate'),
@@ -208,7 +242,7 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
     ]
 
 
-def samples_from_documents(documents: dict[str, list]) -> list[WearableSample]:
+def samples_from_documents(documents: dict[str, list], today: date | None = None) -> list[WearableSample]:
     """Daily samples from what Oura's API returned, by document kind
     (``activity``, ``sleep``, ``spo2``, ``vo2``): the JSON objects of
     ``daily_activity``, ``sleep``, ``daily_spo2`` and ``vO2_max``. They are
@@ -219,6 +253,7 @@ def samples_from_documents(documents: dict[str, list]) -> list[WearableSample]:
     for kind, items in documents.items():
         if kind in ('activity', 'sleep', 'spo2', 'vo2'):
             _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions)
+    _collect_heartrate([i for i in documents.get('heartrate') or () if isinstance(i, dict)], today, daily)
     return _samples(daily, sleep_sessions)
 
 

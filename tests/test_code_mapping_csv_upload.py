@@ -334,7 +334,7 @@ def test_upload_rejects_duplicate_codes_and_hk_source_vocabulary(staff_client):
 
     hk_source = client.post(URL, {
         'file': csv_file('source code,source description\nA01,One\n'),
-        'source_vocabulary_id': 'HK-Labs', 'provenance': 'feed',
+        'source_vocabulary_id': 'phrame-labs', 'provenance': 'feed',
     }, format='multipart')
     assert hk_source.status_code == 400
     assert 'destinations' in hk_source.data['detail']

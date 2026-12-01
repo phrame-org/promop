@@ -57,14 +57,14 @@ const VOCABULARY_DATA = {
     },
     {
       concept_id: 2000000101,
-      vocabulary_id: "HK-Wearable",
-      concept_code: "HK-WEAR-STRIDE",
+      vocabulary_id: "phrame-wearable",
+      concept_code: "phrame-wear-stride",
       concept_name: "HealthKey wearable stride",
       domain_id: "Measurement",
       standard_concept: "S",
       source: "HealthKey",
       group: "healthkey",
-      group_label: "HealthKey: HK-Wearable",
+      group_label: "HealthKey: phrame-wearable",
       group_order: 1,
       patient_count: 1,
       instance_count: 1,
@@ -260,7 +260,7 @@ describe("OrgDetail — Vocabulary", () => {
     });
     expect(mockGet).toHaveBeenCalledWith("/orgs/acme/vocabulary/");
     expect(screen.getByText("SNOMED")).toBeInTheDocument();
-    expect(screen.getByText("HK-Wearable")).toBeInTheDocument();
+    expect(screen.getByText("phrame-wearable")).toBeInTheDocument();
     expect(screen.getByText(/condition_occurrence/)).toBeInTheDocument();
     expect(screen.getByText(/measurement/)).toBeInTheDocument();
   });

@@ -14,7 +14,7 @@
 | Product version | `dev` @ `9ad972d` (2026-07-27) |
 | Attestation type | **Self-Attestation** |
 | Attestation date | **2026-07-27** |
-| Authorized representative | **Adam Blum** — adam@healthkey.ai |
+| Authorized representative | **Adam Blum** — adam@phrame.org |
 
 ## 2. Standard & basis
 - **Standard:** HL7 Personal Health Record System Functional Model, **Release 2 (PHR-S FM R2)**.

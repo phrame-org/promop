@@ -900,7 +900,7 @@ All notable changes to PRomop are documented here.
 - **Copying between instances** — models are classified as system, reference or
   patient data (`omop_core/services/instance_data.py`). `copy_curation` is
   renamed `copy_reference_data` and now also copies lookups, therapy reference data,
-  mapping destination candidates and HealthKey concepts.
+  mapping destination candidates and PHRAME concepts.
   New `copy_patient` copies patients, by id or `--filter-org-id`, with every
   link remapped.
 

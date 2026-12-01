@@ -14,9 +14,9 @@ Resolution order — ``resolve_source_code``:
    its Athena concept. These vocabularies retain their useful natural-key
    fallback, but never bypass SCCM.
 3. With no approved mapping or direct concept, resolve as before (direct lookup on the source
-   vocabulary), and if that fails **mint** a concept under an ``HK-*``
+   vocabulary), and if that fails **mint** a concept under an ``phrame-*``
    quarantine vocabulary and record a **proposed** mapping beside it. Never for
-   a lab (``HK-Labs``): that code is queued with no destination, for a curator
+   a lab (``phrame-labs``): that code is queued with no destination, for a curator
    to map or mint (#2922).
 4. A **proposed** mapping never overrides anything.  It is a review item, and
    an admin/curator/SME approves, edits, or rejects it in the Code Mapping UI.
@@ -101,15 +101,15 @@ _CREATE_FIELDS = {
     'procedure':     ('procedure_occurrence_id', 'procedure_concept',    'procedure_source_value',    'procedure_date',            'procedure_type_concept'),
 }
 
-# Which HK-* vocabulary a minted destination lands in, per OMOP table, and the
+# Which phrame-* vocabulary a minted destination lands in, per OMOP table, and the
 # domain/class it carries there.
-HK_LABS_VOCABULARY = 'HK-Labs'
+HK_LABS_VOCABULARY = 'phrame-labs'
 _QUARANTINE_TARGETS = {
-    'measurement': ('HK-Labs', 'Measurement', 'Lab Test', 'hkl'),
-    'observation': ('HK-Observation', 'Observation', 'Clinical Observation', 'hko'),
-    'condition': ('HK-Condition', 'Condition', 'Clinical Finding', 'hkc'),
-    'drug_exposure': ('HK-Drug', 'Drug', 'Drug', 'hkd'),
-    'procedure': ('HK-Procedure', 'Procedure', 'Procedure', 'hkp'),
+    'measurement': ('phrame-labs', 'Measurement', 'Lab Test', 'hkl'),
+    'observation': ('phrame-observation', 'Observation', 'Clinical Observation', 'hko'),
+    'condition': ('phrame-condition', 'Condition', 'Clinical Finding', 'hkc'),
+    'drug_exposure': ('phrame-drug', 'Drug', 'Drug', 'hkd'),
+    'procedure': ('phrame-procedure', 'Procedure', 'Procedure', 'hkp'),
 }
 _QUARANTINE_VOCABULARIES: frozenset[str] = frozenset(
     vocabulary_id for vocabulary_id, *_ in _QUARANTINE_TARGETS.values()
@@ -854,7 +854,7 @@ def _resolve_source_code(*, source_code, omop_table, source_vocabulary_id,
         return None, mapping
 
     # Rule 5 — mint only after direct resolution and suggestion both fail.
-    # Never for a lab: a local HK-Labs concept is minted by a curator through
+    # Never for a lab: a local phrame-labs concept is minted by a curator through
     # code-mappings/mint-destination/ (#2922). The code is queued with no
     # destination, and its rows wait at concept 0 until one is chosen.
     if not mint or _QUARANTINE_TARGETS.get(table, ('',))[0] == HK_LABS_VOCABULARY:
@@ -1000,7 +1000,7 @@ def repoint_clinical_rows(*, mapping, old_concept_id, new_concept_id,
     Approving a mapping that a curator re-pointed has to rewrite the rows
     already in the database. Without this the decision only reaches data that
     happens to be imported again, and a patient whose bundle is never re-sent
-    keeps the minted HK-* concept forever.
+    keeps the minted phrame-* concept forever.
 
     Rows are matched on the mapping's source value **and** the old destination,
     never on the source value alone: a row whose concept somebody already
@@ -1314,7 +1314,7 @@ def provisional_proposal(source_code, omop_table, vocabularies=None):
     unscoped (the per-patient inventory cannot say which hospital a code came
     from), carries a ranker's confidence at or above
     ``PROVISIONAL_CONFIDENCE_FLOOR``, and points at a standard, valid concept
-    in the table's own domain, which leaves out an import's ``HK-*``
+    in the table's own domain, which leaves out an import's ``phrame-*``
     placeholder. When proposals for the same code (under different source
     systems) disagree on the destination nothing qualifies, because the row
     cannot say which system its code came from. Agreeing proposals take the
@@ -1672,7 +1672,7 @@ def _resolve_groups(person, source_values, omop_tables, person_ids_touched):
     reverted = 0
     code_details: list[dict] = []
 
-    # Concept IDs in quarantine vocabularies (HK-*).
+    # Concept IDs in quarantine vocabularies (phrame-*).
     quarantine_concept_ids = frozenset(
         Concept.objects.filter(vocabulary_id__in=_QUARANTINE_VOCABULARIES)
         .values_list('concept_id', flat=True)

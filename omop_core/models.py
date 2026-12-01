@@ -614,9 +614,9 @@ class Concept(models.Model):
     invalid_reason = models.CharField(max_length=1, null=True, blank=True)
     # Provenance of the row. NULL = loaded from an external vocabulary release
     # (Athena: HemOnc, RxNorm, LOINC, SNOMED, ...). 'HealthKey' = authored or
-    # minted locally (HK-* vocabularies, FHIR-upload quarantine rows, and
+    # minted locally (phrame-* vocabularies, FHIR-upload quarantine rows, and
     # future HealthKey-curated CSV loads). Consumers mirroring the vocabulary
-    # tables can filter on this single column regardless of which HK-*
+    # tables can filter on this single column regardless of which phrame-*
     # vocabulary a local row lives in.
     source = models.CharField(
         max_length=50, null=True, blank=True, db_index=True,
@@ -982,11 +982,11 @@ class Person(models.Model):
         return primary.language_concept.concept_name if primary else None
 
 
-_LANGUAGE_CAPABILITY_VOCABULARY = 'HK-Language'
+_LANGUAGE_CAPABILITY_VOCABULARY = 'phrame-language'
 
 
 def _language_capability_concept_id(skill_level):
-    """concept_id of the HK-Language code for a capability, or None.
+    """concept_id of the phrame-language code for a capability, or None.
 
     Resolved by (vocabulary_id, concept_code) -- never by concept_name, which is
     the rule in docs/vocabularies.md and the defect in #812. Returns None when
@@ -1047,14 +1047,14 @@ class PersonLanguageSkill(models.Model):
     # The coded form of skill_level, mirroring OMOP's value_as_concept /
     # value_source_value pairing: skill_level stays the raw value the row was
     # written with, skill_concept is what it resolves to. Nullable because a row
-    # can be written before the HK-Language concepts are seeded -- a fresh
+    # can be written before the phrame-language concepts are seeded -- a fresh
     # database runs migrations in order, and nothing should fail because the
     # mint has not landed yet. save() fills it in when it can.
     skill_concept = models.ForeignKey(
         Concept, on_delete=models.PROTECT, null=True, blank=True,
         related_name='person_language_skill_levels',
         db_column='skill_concept_id',
-        help_text="HK-Language concept coding skill_level")
+        help_text="phrame-language concept coding skill_level")
     is_primary = models.BooleanField(
         default=False, db_default=False,
         help_text="Is this the person's primary language?")
@@ -2094,7 +2094,7 @@ class SourceCodeConceptMapping(models.Model):
     The direction never reverses: a code encountered in a FHIR bundle, a paper
     lab report, or a clinician's note on the left; the OMOP concept it means on
     the right.  The destination is either an existing Athena concept or one
-    minted locally under an ``HK-*`` vocabulary when Athena has nothing for it.
+    minted locally under an ``phrame-*`` vocabulary when Athena has nothing for it.
 
     Ingest reads this table (``services/code_mapping.resolve_source_code``), so
     a row here is not a note — it decides what a later import resolves to, and
@@ -2128,7 +2128,7 @@ class SourceCodeConceptMapping(models.Model):
         help_text=(
             'External code system the code arrived in (ICD10CM, LOINC, SNOMED, '
             'NDC, ...). Blank means uncoded — a paper lab test name or free '
-            'text from a note, which is legitimate and common. Never an HK-* '
+            'text from a note, which is legitimate and common. Never an phrame-* '
             'vocabulary: those are minting destinations, not source systems.'
         ),
     )
@@ -2330,7 +2330,7 @@ class SourceCodeConceptMapping(models.Model):
     destination_vocabulary_id = models.CharField(
         max_length=20, blank=True, default='', db_index=True,
         help_text=(
-            "Vocabulary of the destination concept. An HK-* value means the "
+            "Vocabulary of the destination concept. An phrame-* value means the "
             "concept was minted locally; a standard vocabulary (SNOMED, LOINC, "
             "...) means a curator re-pointed it at real Athena content."
         ),
@@ -2343,7 +2343,7 @@ class SourceCodeConceptMapping(models.Model):
         Concept, on_delete=models.DO_NOTHING, null=True, blank=True,
         related_name='sccm_destination_units', db_constraint=False,
         help_text=(
-            'UCUM or HK-Units concept for the destination unit. '
+            'UCUM or phrame-units concept for the destination unit. '
             'Per-mapping, not per-destination-concept.'
         ),
     )
@@ -2400,7 +2400,7 @@ class SourceCodeConceptMapping(models.Model):
     )
     origin_system = models.CharField(
         max_length=50, blank=True, default='',
-        help_text="Ingest channel that raised it, e.g. 'fhir-upload', 'hk-labs'.",
+        help_text="Ingest channel that raised it, e.g. 'fhir-upload', 'phrame-labs'.",
     )
     suggest_strategy = models.CharField(
         max_length=10, blank=True, default='',
@@ -2555,14 +2555,14 @@ class SourceCodeConceptMapping(models.Model):
         ]
 
     def clean(self):
-        # An HK-* vocabulary is where we mint destinations. Accepting one as a
+        # An phrame-* vocabulary is where we mint destinations. Accepting one as a
         # source system is what produced the self-mappings this model shipped
-        # with (HK-Wearable:CODE -> the very concept carrying that code), which
+        # with (phrame-wearable:CODE -> the very concept carrying that code), which
         # map nothing. Reject it at the model so no path can reintroduce them.
-        if (self.source_vocabulary_id or '').startswith('HK-'):
+        if (self.source_vocabulary_id or '').startswith('phrame-'):
             raise ValidationError({
                 'source_vocabulary_id': (
-                    'HK-* vocabularies are minting destinations, not source '
+                    'phrame-* vocabularies are minting destinations, not source '
                     'code systems. Leave this blank for an uncoded source.'
                 ),
             })
@@ -2793,7 +2793,7 @@ class RegimenMappingGap(models.Model):
     validated HemOnc (or other licensed-vocabulary) concept at ingest time.
 
     One row per (source_system, normalized_name).  Unmatched names are
-    quarantined under a local HK-* vocabulary (never HemOnc); this table is the
+    quarantined under a local phrame-* vocabulary (never HemOnc); this table is the
     operational queue for curation — either a future vocabulary release adds the
     regimen upstream, or a HealthKey-authored concept is published for it.
     """
@@ -2828,7 +2828,7 @@ class RegimenMappingGap(models.Model):
         Concept, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='mapping_gaps_quarantined',
         db_column='quarantine_concept_id',
-        help_text="HK-* quarantine concept minted for this name, if any",
+        help_text="phrame-* quarantine concept minted for this name, if any",
     )
     status = models.CharField(
         max_length=20, choices=STATUS_CHOICES, default=STATUS_UNMATCHED, db_index=True,
@@ -4331,6 +4331,18 @@ class PatientRecord(models.Model):
     active_energy_per_day_30d = models.DecimalField(max_digits=7, decimal_places=1, blank=True, null=True, help_text="Mean daily active energy burned over last 30 days (kcal)")
     basal_energy_per_day_30d = models.DecimalField(max_digits=7, decimal_places=1, blank=True, null=True, help_text="Mean daily basal energy burned over last 30 days (kcal)")
     body_mass_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean body mass over last 30 days (kg)")
+    deep_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly deep sleep over last 30 days (hours)")
+    light_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly light sleep over last 30 days (hours)")
+    rem_sleep_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly REM sleep over last 30 days (hours)")
+    awake_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly time awake over last 30 days (hours)")
+    heart_rate_mean_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily mean heart rate over last 30 days (bpm)")
+    heart_rate_max_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily maximum heart rate over last 30 days (bpm)")
+    heart_rate_min_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean of the daily minimum heart rate over last 30 days (bpm)")
+    sedentary_hours_per_day_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean daily sedentary time over last 30 days (hours)")
+    body_bmi_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean BMI reported by a scale over last 30 days (kg/m2)")
+    body_fat_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body fat percentage over last 30 days (%)")
+    systolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean systolic blood pressure from a cuff over last 30 days (mmHg)")
+    diastolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean diastolic blood pressure from a cuff over last 30 days (mmHg)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)
@@ -5098,6 +5110,14 @@ class FieldConceptMapping(models.Model):
             'OMOP rows.'
         ),
     )
+    read_only = models.BooleanField(
+        default=False, db_default=False,
+        help_text=(
+            'A mapped field is editable by default. Set, the field is shown but '
+            'cannot be typed into: the writable descriptor reports it read-only '
+            'and a PATCH of it is refused. Ingest and derivation still fill it.'
+        ),
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='proposed')
     reviewer = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
@@ -5120,6 +5140,51 @@ class FieldConceptMapping(models.Model):
 
     def __str__(self):
         return f"{self.field_name} → {self.vocabulary_id}:{self.concept_code} ({self.status})"
+
+
+class FieldConceptMappingConcept(models.Model):
+    """A further concept that feeds a field beside its mapping's own (#3008).
+
+    A ``FieldConceptMapping`` names one *primary* concept: the one an edit is
+    written under. Sources code the same fact under several, so a curator can
+    attach more. An **approved** one is read by derivation exactly as the
+    primary is (same table, same value column), and the latest fact across the
+    primary and these wins. Writes still go to the primary only. The row shares
+    its mapping's ``omop_table`` and ``value_kind``.
+    """
+    mapping = models.ForeignKey(
+        FieldConceptMapping, on_delete=models.CASCADE, related_name='additional_concepts',
+    )
+    concept = models.ForeignKey(
+        Concept, on_delete=models.PROTECT, related_name='+',
+    )
+    source_value = models.CharField(
+        max_length=100, blank=True, default='', db_default='',
+        help_text='The *_source_value the fact is keyed by; the concept code when blank.',
+    )
+    status = models.CharField(
+        max_length=20, choices=FieldConceptMapping.STATUS_CHOICES, default='proposed',
+    )
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'field_concept_mapping_concept'
+        ordering = ['mapping_id', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['mapping', 'concept', 'source_value'],
+                name='uq_field_mapping_concept_key',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.mapping.field_name} + concept {self.concept_id} ({self.status})"
 
 
 class ConceptMappingPriority(models.Model):

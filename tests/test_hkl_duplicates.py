@@ -1,4 +1,4 @@
-"""Removing the auto-created HK-Labs (hkl:) concepts (#2922).
+"""Removing the auto-created phrame-labs (hkl:) concepts (#2922).
 
 Covers the migration (0380) and the read-only audit command, which share one
 planner, and the guards that stop one being created again: the code-mapping
@@ -36,7 +36,7 @@ migration = importlib.import_module('omop_core.migrations.0380_retire_hkl_duplic
 @pytest.fixture()
 def vocab():
     VocabularyFactory(vocabulary_id='LOINC', vocabulary_name='LOINC')
-    VocabularyFactory(vocabulary_id='HK-Labs', vocabulary_name='HealthKey Labs')
+    VocabularyFactory(vocabulary_id='phrame-labs', vocabulary_name='HealthKey Labs')
     domain = DomainFactory(domain_id='Measurement', domain_name='Measurement')
     lab = ConceptClassFactory(concept_class_id='Lab Test')
     return domain, lab
@@ -56,7 +56,7 @@ def hk(vocab, code='hkl:psa', name='PSA'):
     domain, lab = vocab
     return ConceptFactory(
         concept_id=next(_local_ids), concept_name=name, concept_code=code,
-        vocabulary_id='HK-Labs', domain=domain, concept_class=lab, standard_concept=None,
+        vocabulary_id='phrame-labs', domain=domain, concept_class=lab, standard_concept=None,
         source='HealthKey')
 
 
@@ -121,7 +121,7 @@ def test_a_concept_with_no_references_is_deleted(vocab):
     loinc(vocab)
     hk(vocab)
     run_migration()
-    assert not Concept.objects.filter(vocabulary_id='HK-Labs', concept_code='hkl:psa').exists()
+    assert not Concept.objects.filter(vocabulary_id='phrame-labs', concept_code='hkl:psa').exists()
     assert Concept.objects.filter(vocabulary_id='LOINC', concept_code='2857-1').exists()
 
 
@@ -133,11 +133,11 @@ def test_references_move_to_the_standard_concept_and_the_concept_is_deleted(voca
     m = measurement(person, old, measurement_source_value='PSA', unit_source_value='ng/mL')
     mapping = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id='Lab', source_code='PSA-1', source_code_description='PSA',
-        target_concept=old, suggested_target_concept=old, destination_vocabulary_id='HK-Labs',
+        target_concept=old, suggested_target_concept=old, destination_vocabulary_id='phrame-labs',
         status='proposed', omop_table='measurement',
         pending_repoint_concept_ids=[old.pk, 7], deferred_repoint_concept_ids=[7])
     field = FieldConceptMapping.objects.create(
-        field_name='psa', concept=old, vocabulary_id='HK-Labs', concept_code='hkl:psa',
+        field_name='psa', concept=old, vocabulary_id='phrame-labs', concept_code='hkl:psa',
         omop_table='measurement')
 
     run_migration()
@@ -236,11 +236,11 @@ def test_a_mapping_whose_text_says_urine_is_demoted_not_repointed(vocab):
     old = hk(vocab)
     urine = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id='Lab', source_code='PSA-U', source_code_description='PSA, 24 hour urine',
-        target_concept=old, destination_vocabulary_id='HK-Labs', status='approved',
+        target_concept=old, destination_vocabulary_id='phrame-labs', status='approved',
         omop_table='measurement')
     serum = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id='Lab', source_code='PSA-S', source_code_description='PSA serum',
-        target_concept=old, destination_vocabulary_id='HK-Labs', status='approved',
+        target_concept=old, destination_vocabulary_id='phrame-labs', status='approved',
         omop_table='measurement')
     run_migration()
     urine.refresh_from_db(), serum.refresh_from_db()
@@ -270,7 +270,7 @@ def test_a_field_answer_coded_with_the_hkl_code_blocks_the_concept(vocab):
     loinc(vocab)
     old = hk(vocab)
     choice = FieldChoice.objects.create(field_name='psa_flag', code='x', display='X')
-    FieldChoiceCode.objects.create(choice=choice, code='hkl:psa', vocabulary_id='HK-Labs')
+    FieldChoiceCode.objects.create(choice=choice, code='hkl:psa', vocabulary_id='phrame-labs')
     run_migration()
     assert Concept.objects.filter(pk=old.pk).exists()
     assert hkl.build_plan(apps)[0].outcome == 'skip_unhandled'
@@ -370,7 +370,7 @@ def test_audit_json_and_the_audit_agrees_with_the_migration(vocab, zero):
     present = {c['hkl_code'] for c in data['concepts']}
     run_migration()
     gone = {c for c in present
-            if not Concept.objects.filter(vocabulary_id='HK-Labs', concept_code=c).exists()}
+            if not Concept.objects.filter(vocabulary_id='phrame-labs', concept_code=c).exists()}
     assert present == {'hkl:psa', 'hkl:cortisol', 'hkl:prolactin'}
     assert removable == {'hkl:psa', 'hkl:cortisol'} and gone == removable
 
@@ -390,9 +390,9 @@ def test_the_standard_duplicate_is_found_by_name_or_code(vocab):
 def test_the_quarantine_minter_never_creates_a_lab_concept(vocab):
     with pytest.raises(ValueError, match='mint endpoint'):
         _get_or_create_quarantine_concept(
-            vocabulary_id='HK-Labs', domain_id='Measurement', concept_class_id='Lab Test',
+            vocabulary_id='phrame-labs', domain_id='Measurement', concept_class_id='Lab Test',
             concept_code='hkl:indican', concept_name='Indican')
-    assert not Concept.objects.filter(vocabulary_id='HK-Labs').exists()
+    assert not Concept.objects.filter(vocabulary_id='phrame-labs').exists()
 
 
 def test_the_resolver_queues_an_unmapped_lab_instead_of_minting(vocab):
@@ -404,7 +404,7 @@ def test_the_resolver_queues_an_unmapped_lab_instead_of_minting(vocab):
             source_vocabulary_id='Lab', source_text='Obscure regional panel')
     assert concept is None
     assert mapping.target_concept_id is None and mapping.status == 'proposed'
-    assert not Concept.objects.filter(vocabulary_id='HK-Labs').exists()
+    assert not Concept.objects.filter(vocabulary_id='phrame-labs').exists()
 
 
 def test_other_quarantine_vocabularies_still_mint(vocab):
@@ -414,10 +414,10 @@ def test_other_quarantine_vocabularies_still_mint(vocab):
         concept, mapping = resolve_source_code(
             source_code='thing', omop_table='observation', source_vocabulary_id='Obs',
             source_text='Some observation')
-    assert mapping.target_concept.vocabulary_id == 'HK-Observation'
+    assert mapping.target_concept.vocabulary_id == 'phrame-observation'
 
 
-def mint_request(client, vocab_id='HK-Labs', **changes):
+def mint_request(client, vocab_id='phrame-labs', **changes):
     body = {'vocabulary_id': vocab_id, 'concept_name': 'PSA', 'concept_code': 'hkl:psa',
             'domain_id': 'Measurement', 'source_code': 'PSA', 'source_vocabulary_id': 'Lab'}
     body.update(changes)
@@ -443,7 +443,7 @@ def test_mint_dialog_refuses_a_duplicate_and_names_the_standard_concept(vocab, c
     assert response.status_code == 409
     assert response.data['code'] == 'standard_concept_exists'
     assert '2857-1' in response.data['detail']
-    assert not Concept.objects.filter(vocabulary_id='HK-Labs').exists()
+    assert not Concept.objects.filter(vocabulary_id='phrame-labs').exists()
 
 
 def test_mint_dialog_still_mints_a_new_local_lab(vocab, curator, monkeypatch):
@@ -452,7 +452,7 @@ def test_mint_dialog_still_mints_a_new_local_lab(vocab, curator, monkeypatch):
     loinc(vocab)
     response = mint_request(curator, concept_name='Indican', concept_code='hkl:indican')
     assert response.status_code == 201
-    assert Concept.objects.filter(vocabulary_id='HK-Labs', concept_code='hkl:indican').exists()
+    assert Concept.objects.filter(vocabulary_id='phrame-labs', concept_code='hkl:indican').exists()
 
 
 def test_lab_sync_queues_an_unmapped_name_and_mints_nothing(vocab):
@@ -460,7 +460,7 @@ def test_lab_sync_queues_an_unmapped_name_and_mints_nothing(vocab):
     cache = SyncView()._preload_hk_concepts(
         [{'test_name': 'PSA'}, {'test_name': 'Indican'}], loinc_cache={})
     assert cache == {}
-    assert not Concept.objects.filter(vocabulary_id='HK-Labs').exists()
+    assert not Concept.objects.filter(vocabulary_id='phrame-labs').exists()
     queued = SourceCodeConceptMapping.objects.filter(omop_table='measurement')
     assert set(queued.values_list('source_code', flat=True)) == {'PSA', 'Indican'}
     assert not queued.exclude(target_concept=None).exists()
@@ -479,10 +479,10 @@ def test_lab_sync_uses_an_approved_mapping_for_a_name(vocab):
 
 def test_a_removed_duplicate_resolves_to_the_standard_concept_and_a_kept_one_to_itself(vocab):
     target = loinc(vocab)
-    ids = local_concept_ids([('HK-Labs', 'hkl:psa'), ('HK-Labs', 'hkl:indican')])
-    assert ids == {('HK-Labs', 'hkl:psa'): target.pk}
+    ids = local_concept_ids([('phrame-labs', 'hkl:psa'), ('phrame-labs', 'hkl:indican')])
+    assert ids == {('phrame-labs', 'hkl:psa'): target.pk}
     old = hk(vocab)
-    assert local_concept_ids([('HK-Labs', 'hkl:psa')]) == {('HK-Labs', 'hkl:psa'): old.pk}
+    assert local_concept_ids([('phrame-labs', 'hkl:psa')]) == {('phrame-labs', 'hkl:psa'): old.pk}
 
 
 def test_copy_reference_data_does_not_recreate_any_hkl_concept(vocab):
@@ -497,11 +497,11 @@ def test_copy_reference_data_does_not_recreate_any_hkl_concept(vocab):
     Concept.objects.filter(pk=sample.pk).delete()
     rows = [{**row, 'concept_id': 1, 'concept_code': 'hkl:psa'},
             {**row, 'concept_id': 2, 'concept_code': 'hkl:indican', 'concept_name': 'Indican'},
-            {**row, 'concept_id': 3, 'vocabulary_id': 'HK-Labs', 'concept_code': 'hkl:fallback-9202',
+            {**row, 'concept_id': 3, 'vocabulary_id': 'phrame-labs', 'concept_code': 'hkl:fallback-9202',
              'concept_name': 'Outpatient Visit'}]
     stats = TransferStats()
     _apply_local_concepts({'vocabularies': [], 'domains': [], 'classes': [], 'concepts': rows}, stats)
-    codes = set(Concept.objects.filter(vocabulary_id='HK-Labs').values_list('concept_code', flat=True))
+    codes = set(Concept.objects.filter(vocabulary_id='phrame-labs').values_list('concept_code', flat=True))
     assert codes == {'hkl:fallback-9202'}
     assert any('not copied' in w for w in stats.warnings)
 
@@ -511,9 +511,9 @@ def test_a_copied_mapping_to_a_removed_duplicate_lands_on_loinc_with_matching_te
     from omop_core.services.reference_transfer import _resolve_row
     target = loinc(vocab)
     fks = {f.name: f for f in FieldConceptMapping._meta.concrete_fields if f.is_relation}
-    row = {'values': {'vocabulary_id': 'HK-Labs', 'concept_code': 'hkl:psa'}, 'links': {},
-           'concepts': {'concept': ('HK-Labs', 'hkl:psa')}, 'm2m': {}}
-    ids = local_concept_ids([('HK-Labs', 'hkl:psa')])
+    row = {'values': {'vocabulary_id': 'phrame-labs', 'concept_code': 'hkl:psa'}, 'links': {},
+           'concepts': {'concept': ('phrame-labs', 'hkl:psa')}, 'm2m': {}}
+    ids = local_concept_ids([('phrame-labs', 'hkl:psa')])
     values = _resolve_row(row, fks, {}, ids, 'FieldConceptMapping', TransferStats())
     assert values['concept_id'] == target.pk
     assert (values['vocabulary_id'], values['concept_code']) == ('LOINC', '2857-1')
@@ -535,7 +535,7 @@ def test_a_concept_with_no_standard_equivalent_has_its_references_cleared(vocab,
     assert (m.measurement_source_value, m.unit_source_value) == ('Indican', 'ug/mg')
     assert PatientRecord.objects.get(person=person).derivation_version == 0
     assert 'removed hkl:indican with no standard equivalent' in caplog.text
-    assert Vocabulary.objects.filter(vocabulary_id='HK-Labs').exists()      # the mint flow needs it
+    assert Vocabulary.objects.filter(vocabulary_id='phrame-labs').exists()      # the mint flow needs it
 
 
 def test_an_approved_mapping_that_loses_its_target_is_demoted_with_a_note(vocab, zero, caplog):
@@ -544,13 +544,13 @@ def test_an_approved_mapping_that_loses_its_target_is_demoted_with_a_note(vocab,
     mapping = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id='CancerBot', source_code='cytogenicmarker:1q21Amplification',
         source_code_description='1q21 amplification', target_concept=old, suggested_target_concept=old,
-        destination_vocabulary_id='HK-Labs', status='approved', omop_table='observation',
+        destination_vocabulary_id='phrame-labs', status='approved', omop_table='observation',
         notes='curator note', origin_system='curator')
     SourceCodeConceptMapping.objects.filter(pk=mapping.pk).update(
         updated_at=timezone.now() - timezone.timedelta(days=30))
     before = SourceCodeConceptMapping.objects.get(pk=mapping.pk).updated_at
     field = FieldConceptMapping.objects.create(
-        field_name='genomics_gain1q', concept=old, vocabulary_id='HK-Labs',
+        field_name='genomics_gain1q', concept=old, vocabulary_id='phrame-labs',
         concept_code='hkl:gain-1q21-or-amp1q21', omop_table='observation', status='proposed')
     audit_code, audit_text = audit()
     assert audit_code == 0 and 'APPROVED MAPPING DEMOTED' in audit_text
@@ -581,7 +581,7 @@ def test_a_repointed_mapping_is_stamped_for_the_delta(vocab):
     target = loinc(vocab)
     mapping = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id='Lab', source_code='PSA', target_concept=old,
-        destination_vocabulary_id='HK-Labs', status='proposed', omop_table='measurement')
+        destination_vocabulary_id='phrame-labs', status='proposed', omop_table='measurement')
     SourceCodeConceptMapping.objects.filter(pk=mapping.pk).update(
         updated_at=timezone.now() - timezone.timedelta(days=30))
     before = SourceCodeConceptMapping.objects.get(pk=mapping.pk).updated_at
@@ -612,11 +612,11 @@ def test_a_loinc_code_with_no_loaded_concept_is_cleared_not_kept(vocab):
 def test_the_fallback_concepts_and_other_vocabularies_are_left_alone(vocab):
     fallback = ConceptFactory(
         concept_id=9202, concept_name='Outpatient Visit', concept_code='hkl:fallback-9202',
-        vocabulary_id='HK-Labs', domain=vocab[0], concept_class=vocab[1], standard_concept=None)
-    VocabularyFactory(vocabulary_id='HK-Language', vocabulary_name='HK Language')
+        vocabulary_id='phrame-labs', domain=vocab[0], concept_class=vocab[1], standard_concept=None)
+    VocabularyFactory(vocabulary_id='phrame-language', vocabulary_name='HK Language')
     other = ConceptFactory(
         concept_id=2_100_007_853, concept_name='Speaks language', concept_code='hkl:speak',
-        vocabulary_id='HK-Language', domain=vocab[0], concept_class=vocab[1], standard_concept=None)
+        vocabulary_id='phrame-language', domain=vocab[0], concept_class=vocab[1], standard_concept=None)
     low = hk(vocab, 'hkl:psa', 'PSA')
     Concept.objects.filter(pk=low.pk).update(concept_id=1_999_999_999)    # outside the local range
     assert hkl.build_plan(apps) == []
@@ -641,7 +641,7 @@ def test_a_candidate_destination_goes_with_the_concept(vocab):
     mapping = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id='Lab', source_code='IND', status='proposed', omop_table='measurement')
     MappingDestinationCandidate.objects.create(
-        mapping=mapping, target_vocabulary_id='HK-Labs', target_concept_code='hkl:indican',
+        mapping=mapping, target_vocabulary_id='phrame-labs', target_concept_code='hkl:indican',
         target_concept=old)
     run_migration()
     assert not MappingDestinationCandidate.objects.filter(mapping=mapping).exists()
@@ -669,7 +669,9 @@ def test_the_migration_runs_against_its_own_historical_state_and_finds_every_ref
     with override_settings(MIGRATION_MODULES={}):
         loader = MigrationLoader(connection)
         historical = loader.project_state([('omop_core', '0380_retire_hkl_duplicates')]).apps
-    live = {(m._meta.label, f.name) for m, f in hkl.concept_fk_columns(apps)}
+    # Tables created after 0380 are not in its historical state; the live scan still handles them.
+    created_later = {('omop_core.FieldConceptMappingConcept', 'concept')}
+    live = {(m._meta.label, f.name) for m, f in hkl.concept_fk_columns(apps)} - created_later
     hist = {(m._meta.label, f.name) for m, f in hkl.concept_fk_columns(historical)}
     # The oncology tables (Episode, Histology, StemTable, ...) are in the state too.
     assert any(label.startswith('omop_oncology.') for label, _ in hist)

@@ -19,7 +19,7 @@ CPT = 'CPT4'
 
 def minted(code, *, description='', name=None, status='proposed'):
     concept = ConceptFactory(concept_name=name or code, concept_code=f'hkp:{code.lower()}',
-                             vocabulary=VocabularyFactory(vocabulary_id='HK-Procedure', vocabulary_name='HK'),
+                             vocabulary=VocabularyFactory(vocabulary_id='phrame-procedure', vocabulary_name='HK'),
                              standard_concept=None)
     mapping = SourceCodeConceptMapping.objects.create(
         source_vocabulary_id=CPT, source_code=code, omop_table='procedure', status=status,

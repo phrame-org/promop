@@ -3,7 +3,7 @@
 Thank you for your interest in contributing. PRomop is an open-source project and we welcome
 bug reports, feature requests, documentation improvements, and code contributions.
 
-For questions or support, email **support@healthkey.ai**.
+For questions or support, email **support@phrame.org**.
 
 ---
 
@@ -16,7 +16,7 @@ Open a [GitHub issue](https://github.com/phrame-org/promop/issues) and include:
 - What you expected to happen vs. what actually happened
 - Your OS, Python version, and whether you are using Docker or a local install
 
-For security vulnerabilities, please email **support@healthkey.ai** rather than opening a
+For security vulnerabilities, please email **support@phrame.org** rather than opening a
 public issue.
 
 ---
@@ -134,4 +134,4 @@ Linux users: see [docs/linux-setup.md](docs/linux-setup.md).
 ## Code of conduct
 
 This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
-By participating you agree to abide by its terms. Report violations to **support@healthkey.ai**.
+By participating you agree to abide by its terms. Report violations to **support@phrame.org**.

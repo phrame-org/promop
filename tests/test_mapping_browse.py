@@ -319,9 +319,9 @@ def test_search_rebuilds_the_options_from_the_rows_the_filter_will_act_on(browse
     a different set of rows than the filter applies to."""
     row('HIT-A', source_vocabulary_id='ICD10CM', origin_system='curator')
     row('HIT-B', source_vocabulary_id='RxNorm', origin_system='fhir-sync')
-    row('MISS', source_vocabulary_id='ICD10CM', origin_system='hk-labs')
+    row('MISS', source_vocabulary_id='ICD10CM', origin_system='phrame-labs')
     assert browse(source='ICD10CM').data['provenances'] == [
-        {'origin_system': 'curator', 'count': 1}, {'origin_system': 'hk-labs', 'count': 1},
+        {'origin_system': 'curator', 'count': 1}, {'origin_system': 'phrame-labs', 'count': 1},
     ]
     # Searching widens to every tab, so the off-tab provenance must be offered.
     assert browse(source='ICD10CM', search='HIT-').data['provenances'] == [
@@ -345,13 +345,13 @@ def test_provenance_options_cost_no_extra_query(browse):
         row(f'Q{i:03}', origin_system='curator' if i % 2 else '', occurrence_count=i)
     baseline, first = query_count()
     for i in range(30, 90):
-        row(f'Q{i:03}', origin_system='hk-labs', occurrence_count=i)
+        row(f'Q{i:03}', origin_system='phrame-labs', occurrence_count=i)
     grown, second = query_count()
     assert grown == baseline, f'query count grew {baseline} -> {grown}'
     # The options really are being produced, so the count above is not flat
     # because the feature quietly did nothing.
     assert {o['origin_system'] for o in first['provenances']} == {'curator', ''}
-    assert {o['origin_system'] for o in second['provenances']} == {'curator', '', 'hk-labs'}
+    assert {o['origin_system'] for o in second['provenances']} == {'curator', '', 'phrame-labs'}
 
 
 def test_provenance_filter_composes_with_search_and_leaves_duplicates_alone(browse):

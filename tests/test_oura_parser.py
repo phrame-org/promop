@@ -132,3 +132,40 @@ def test_a_plain_sleep_file_is_not_added_to_sleepmodel():
     assert values[('sleep_duration', date(2024, 7, 1))] == 8.0
     alone = by_metric(parse_oura_export(zip_of({'sleep.csv': SLEEP}), 'oura.zip'))
     assert alone[('sleep_duration', date(2024, 7, 1))] == 8.0
+
+
+def test_sleep_stages_and_sedentary_time_are_hours_per_day():
+    values = by_metric(oura_parser.samples_from_documents({
+        'activity': [{'day': '2026-11-20', 'steps': 5000, 'sedentary_time': 36000}],
+        'sleep': [
+            {'day': '2026-11-20', 'type': 'long_sleep', 'total_sleep_duration': 27000,
+             'deep_sleep_duration': 5400, 'light_sleep_duration': 14400,
+             'rem_sleep_duration': 5400, 'awake_time': 1800},
+            {'day': '2026-11-20', 'type': 'late_nap', 'total_sleep_duration': 1800,
+             'light_sleep_duration': 1800, 'awake_time': 0},
+        ],
+    }))
+    day = date(2026, 11, 20)
+    assert values[('sedentary_time', day)] == 10.0
+    assert values[('sleep_deep_duration', day)] == 1.5
+    assert values[('sleep_light_duration', day)] == 4.5      # the nap's 30 min added
+    assert values[('sleep_rem_duration', day)] == 1.5
+    assert values[('sleep_awake', day)] == 0.5
+
+
+def _beats(day, count, low=50, high=130):
+    return [{'bpm': low + (high - low) * i // (count - 1), 'source': 'awake',
+             'timestamp': f'{day}T{i * 24 // count:02d}:00:00+00:00'} for i in range(count)]
+
+
+def test_a_complete_days_heart_rate_gives_its_mean_lowest_and_highest():
+    values = by_metric(oura_parser.samples_from_documents(
+        {'heartrate': _beats('2026-11-20', 200)}, today=date(2026, 11, 21)))
+    day = date(2026, 11, 20)
+    assert values[('hr_24h_min', day)] == 50.0 and values[('hr_24h_max', day)] == 130.0
+    assert 85 < values[('hr_24h_mean', day)] < 95
+
+
+def test_a_part_of_a_day_or_today_has_no_heart_rate_range():
+    docs = {'heartrate': _beats('2026-11-20', 20) + _beats('2026-11-21', 200)}
+    assert by_metric(oura_parser.samples_from_documents(docs, today=date(2026, 11, 21))) == {}

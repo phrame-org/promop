@@ -133,4 +133,4 @@ original 78-criterion assessment). This is a documentation/verification step, no
 - TI.2.2.1 is tamper-**evidence** (per-row HMAC + hash chain) + delete-restriction, not physical
   WORM immutability; tail-truncation of the newest rows still needs an external `chain_hash` anchor.
 - "Essential Now" priority has not been reconciled against the normative Function List;
-  the Essential/Optional split above is HealthKey's profiling decision for oncology PHR use.
+  the Essential/Optional split above is PHRAME's profiling decision for oncology PHR use.

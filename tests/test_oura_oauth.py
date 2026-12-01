@@ -306,11 +306,11 @@ def test_a_sync_right_after_another_would_only_repeat_it():
 # ── Reading the API ─────────────────────────────────────────────────────────
 
 def test_each_kind_is_read_from_its_endpoint_with_the_bearer_token_and_the_range():
-    session = FakeSession(page([{'day': '2026-11-02', 'steps': 5}]), page(), page(), page())
+    session = FakeSession(page([{'day': '2026-11-02', 'steps': 5}]), page(), page(), page(), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     urls = [call.url for call in session.calls]
     assert urls == [f'https://api.ouraring.com/v2/usercollection/{path}'
-                    for path in ('daily_activity', 'sleep', 'daily_spo2', 'vO2_max')]
+                    for path in ('daily_activity', 'sleep', 'daily_spo2', 'vO2_max', 'heartrate')]
     first = session.calls[0]
     assert first.method == 'GET' and first.headers['Authorization'] == f'Bearer {ACCESS}'
     assert first.headers['User-Agent'] and first.allow_redirects is False
@@ -321,7 +321,7 @@ def test_each_kind_is_read_from_its_endpoint_with_the_bearer_token_and_the_range
 
 
 def test_pages_are_followed_by_next_token():
-    session = FakeSession(page([{'n': 1}], 'tok-2'), page([{'n': 2}], None), page(), page(), page())
+    session = FakeSession(page([{'n': 1}], 'tok-2'), page([{'n': 2}], None), page(), page(), page(), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     assert [d['n'] for d in fetched.documents['activity']] == [1, 2]
     assert 'next_token' not in session.calls[0].params
@@ -330,7 +330,7 @@ def test_pages_are_followed_by_next_token():
 
 
 def test_a_kind_oura_refuses_is_reported_and_the_rest_are_kept():
-    session = FakeSession(page([{'day': '2026-11-02'}]), FakeResponse(403), page(), FakeResponse(403))
+    session = FakeSession(page([{'day': '2026-11-02'}]), FakeResponse(403), page(), FakeResponse(403), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     assert fetched.unavailable == ['sleep', 'vo2']
     assert fetched.documents['activity'] and fetched.documents['sleep'] == []
@@ -392,13 +392,31 @@ def test_pages_that_never_end_are_cut_off_and_said_so():
 
 
 def test_a_session_it_made_is_closed_and_one_it_was_given_is_not(monkeypatch):
-    made = FakeSession(page(), page(), page(), page())
+    made = FakeSession(page(), page(), page(), page(), page())
     monkeypatch.setattr(oo, '_session', lambda: made)
     oo.fetch_days(ACCESS, START, END)
     assert made.closed
-    given = FakeSession(page(), page(), page(), page())
+    given = FakeSession(page(), page(), page(), page(), page())
     oo.fetch_days(ACCESS, START, END, session=given)
     assert not given.closed
+
+
+def test_the_heart_rate_series_is_read_last_by_datetime_and_kept_as_documents():
+    samples = [{'bpm': 60, 'timestamp': '2026-11-02T08:00:00+00:00'}]
+    session = FakeSession(page(), page(), page(), page(), page(samples))
+    fetched = oo.fetch_days(ACCESS, START, END, session=session)
+    last = session.calls[-1]
+    assert last.url.endswith('/heartrate')
+    assert set(last.params) == {'start_datetime', 'end_datetime'}
+    assert fetched.documents['heartrate'] == samples
+
+
+def test_a_refused_heart_rate_series_is_not_a_refused_kind():
+    # An account connected before the scope was asked for must not hold the window back.
+    session = FakeSession(page(), page(), page(), page(), FakeResponse(401))
+    fetched = oo.fetch_days(ACCESS, START, END, session=session)
+    assert fetched.heartrate_refused and fetched.unavailable == []
+    assert fetched.documents['heartrate'] == []
 
 
 # ── From documents to days ──────────────────────────────────────────────────
