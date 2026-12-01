@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AxiosInstance } from "axios";
 import type { PatientInfoData } from "./patientInfoTypes";
-import { marksOf, withoutMarks } from "@/components/PatientInfo/provisional";
+import { marksOf, withoutMarks, withPatientFields } from "@/components/PatientInfo/provisional";
 
 const KEYS = {
   me: ["patient-info", "me"] as const,
@@ -57,7 +57,8 @@ export function usePatchPatientInfo(apiClient?: AxiosInstance, apiBasePath = "")
         const written = Object.keys(variables).filter((f) => f !== 'rejected_proposals' && f !== 'patient_name');
         return {
           ...old,
-          patient_info: withoutMarks(merged, written),
+          // The patient's own save: what they wrote is theirs, marked "P" (#3009).
+          patient_info: withPatientFields(withoutMarks(merged, written), written),
           ...(typeof result.patient_name === 'string'
             ? { patient_name: result.patient_name }
             : {}),

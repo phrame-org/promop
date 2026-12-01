@@ -39,12 +39,15 @@ from omop_core.services.clinical_units import (
     BLOOD_COUNT_FIELDS,
     canonical_wbc_unit, flc_to_canonical, wbc_to_canonical, blood_count_projection,
     count_in_cells_per_ul, measurement_count_unit, measurement_creatinine_mg_dl,
+    unit_presence,
 )
 from omop_core.services.lot_regimens import (
+    HEMONC_COMPONENT_RELATIONSHIP_IDS,
     get_regimen_concept_id,
     get_regimen_name,
     get_regimen_concept_id_by_name,
     normalize_drug_name,
+    regimen_components,
 )
 
 
@@ -72,7 +75,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 28
+DERIVATION_VERSION = 30
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -1333,8 +1336,8 @@ def _clear_overflowing_decimal_fields(patient_info: PatientRecord) -> None:
 
     PostgreSQL reports only a generic numeric overflow at save time. Checking
     the integer portion against each model column's declared precision lets the
-    remaining derived fields persist and identifies the bad projection value in
-    logs. Values are checked after rounding to the column's stored scale, since
+    remaining derived fields persist and names the field in logs, not its value
+    (#2954). Values are checked after rounding to the column's stored scale, since
     a near-limit fraction can otherwise round up into an overflow.
     """
     for field in PatientRecord._meta.concrete_fields:
@@ -1354,9 +1357,9 @@ def _clear_overflowing_decimal_fields(patient_info: PatientRecord) -> None:
         integer_digits = field.max_digits - field.decimal_places
         if not stored_value.is_finite() or stored_value.adjusted() + 1 > integer_digits:
             logger.warning(
-                'Skipping overflowing derived value for person_id=%s field=%s value=%r '
+                'Skipping overflowing derived value for person_id=%s field=%s '
                 '(max_digits=%s decimal_places=%s)',
-                patient_info.person_id, field.name, value,
+                patient_info.person_id, field.name,
                 field.max_digits, field.decimal_places,
             )
             setattr(patient_info, field.attname, None)
@@ -2107,10 +2110,7 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
 # HemOnc regimen→component relationship ids. Direction: concept_id_1 is the
 # HemOnc Regimen concept, concept_id_2 is a component drug concept.
-_COMPONENT_RELATIONSHIP_IDS = (
-    'Has cytotoxic chemo', 'Has targeted therapy', 'Has immunotherapy',
-    'Has steroid tx', 'Has hormonal tx',
-)
+_COMPONENT_RELATIONSHIP_IDS = HEMONC_COMPONENT_RELATIONSHIP_IDS
 
 # Relationships used to level any drug concept to its standard/ingredient
 # forms so consumers (EXACT/SoC) can match by plain concept_id overlap (#189):
@@ -2128,6 +2128,7 @@ def _expand_component_ids(regimen_concept_ids, drug_concept_ids):
 
     The returned set is the union of:
       1. HemOnc components of the regimen(s) via _COMPONENT_RELATIONSHIP_IDS,
+         under the rules in lot_regimens.regimen_components,
       2. the exposure drug concept_ids themselves,
       3. 'Maps to' / 'Has ingredient' targets of (1) and (2) — ingredient leveling,
       4. 'Has ingredient' targets of the 'Maps to' targets from (3), covering
@@ -2138,12 +2139,13 @@ def _expand_component_ids(regimen_concept_ids, drug_concept_ids):
     base = set()
     regimen_ids = {int(r) for r in (regimen_concept_ids or ()) if r}
     if regimen_ids:
-        base.update(
-            ConceptRelationship.objects.filter(
-                concept_1_id__in=regimen_ids,
-                relationship_id__in=_COMPONENT_RELATIONSHIP_IDS,
-            ).values_list('concept_2_id', flat=True)
-        )
+        edges = ConceptRelationship.objects.filter(
+            concept_1_id__in=regimen_ids,
+            relationship_id__in=_COMPONENT_RELATIONSHIP_IDS,
+        ).values_list('concept_1_id', 'relationship_id',
+                      'concept_2__concept_class_id', 'concept_2_id')
+        for components in regimen_components(edges).values():
+            base.update(components)
     base.update(int(d) for d in (drug_concept_ids or ()) if d)
     if not base:
         return set()
@@ -4352,8 +4354,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             flc_blocked.add(field)
             logger.warning(
                 'FLC projected without unit conversion for person_id=%s: '
-                'unit_source_value=%r is not convertible to mg/L',
-                person.person_id, m.unit_source_value,
+                'unit_source_value (%s) is not convertible to mg/L',
+                person.person_id, unit_presence(m.unit_source_value),
             )
             data[field] = Decimal(str(m.value_as_number))
             continue
@@ -4390,8 +4392,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if value is None:
             creatinine_blocked = True
             logger.warning(
-                'serum_creatinine_mg_dl skipped for person_id=%s: unit_source_value=%r '
-                'is not convertible to mg/dL', person.person_id, m.unit_source_value,
+                'serum_creatinine_mg_dl skipped for person_id=%s: unit_source_value (%s) '
+                'is not convertible to mg/dL', person.person_id, unit_presence(m.unit_source_value),
             )
         return value
 
@@ -4424,7 +4426,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 wbc_projection_blocked = True
                 logger.warning(
                     'WBC projections skipped for person_id=%s: unsupported or absent '
-                    'unit=%r', person.person_id, unit,
+                    'unit (%s)', person.person_id, unit_presence(unit),
                 )
                 continue
         if field not in data:

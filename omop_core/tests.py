@@ -7684,9 +7684,9 @@ class SeedHl7PhrMappingsTest(TestCase):
     def test_seeds_one_proposed_row_per_metric_with_hl7_phr_provenance(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(self._rows().count(), len(self.metrics))
-        self.assertEqual(len(self.first_metrics), 17)
-        self.assertEqual(len(self.metrics), 122)
-        self.assertEqual(self.metrics[:17], self.first_metrics)
+        self.assertEqual(len(self.first_metrics), 56)
+        self.assertEqual(len(self.metrics), 161)
+        self.assertEqual(self.metrics[:56], self.first_metrics)
         for row in self._rows():
             with self.subTest(row.source_code):
                 self.assertEqual(row.status, 'proposed')
@@ -7724,7 +7724,7 @@ class SeedHl7PhrMappingsTest(TestCase):
         out = io.StringIO()
         call_command('seed_hl7_phr_mappings', stdout=out)
         self.assertEqual(list(self._rows().order_by('pk').values_list('pk', 'updated_at')), before)
-        self.assertIn('HL7-PHR: 0 created, 122 already existed', out.getvalue())
+        self.assertIn('HL7-PHR: 0 created, 161 already existed', out.getvalue())
 
     def test_dry_run_creates_nothing(self):
         call_command('seed_hl7_phr_mappings', '--dry-run', verbosity=0)
@@ -7859,7 +7859,7 @@ class SeedHl7PhrMappingsTest(TestCase):
         from omop_core.services.mapping_browse import tab_queryset
         call_command('seed_hl7_phr_mappings', verbosity=0)
         on_tab = tab_queryset(SourceCodeConceptMapping.objects.all(), 'OpenWearables')
-        self.assertEqual(on_tab.filter(source_vocabulary_id='HL7-PHR').count(), 122)
+        self.assertEqual(on_tab.filter(source_vocabulary_id='HL7-PHR').count(), 161)
         # min_occurrences=1, as the Wearables tab asks: a seeded row has no sightings.
         waiting = suggestable_queryset(
             None, source_vocabulary_id='OpenWearables', min_occurrences=1)
@@ -7936,7 +7936,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(
             {v: self._rows(v).count() for v in self.VOCABULARIES},
-            {'HL7-PHR': 122, 'Apple': 60, 'HealthConnect': 35})
+            {'HL7-PHR': 161, 'Apple': 60, 'HealthConnect': 35})
         for vocabulary in self.VOCABULARIES:
             self.assertEqual(
                 set(self._rows(vocabulary).values_list('source_code', flat=True)),
@@ -8073,7 +8073,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                     self._rows(vocabulary).filter(category__in=self.OUT_OF_SCOPE).exists())
         codes = set(self._rows().values_list('source_code', flat=True))
         for code in (
-                'HKCategoryTypeIdentifierHeadache', 'headache',              # Symptoms
+                'HKCategoryTypeIdentifierHeadache',   # Symptoms: the HL7 codes are seeded (below), HealthKit's are not
                 'HKQuantityTypeIdentifierDietaryCalcium', 'dietaryBiotin',   # Nutrition
                 'HKCategoryTypeIdentifierMenstrualFlow', 'MenstruationFlowRecord',
                 'menstrualFlow', 'CervicalMucusRecord',                      # Reproductive Health
@@ -8084,6 +8084,21 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                 'HKCorrelationTypeIdentifierFood', 'food', 'medicationAdherence'):
             self.assertNotIn(code, codes)
 
+    def test_the_symptom_codes_are_hl7_phr_rows_with_no_destination_for_suggest(self):
+        from omop_core.management.commands.seed_hl7_phr_mappings import HL7_PHR_SYMPTOMS
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        rows = self._rows().filter(category='Symptoms')
+        self.assertEqual(
+            set(rows.values_list('source_vocabulary_id', 'source_code')),
+            {('HL7-PHR', code) for code in HL7_PHR_SYMPTOMS})
+        for row in rows:
+            with self.subTest(row.source_code):
+                # Suggest proposes the concept: the table's SNOMED findings are
+                # mostly Conditions, which a symptom report is not filed under.
+                self.assertEqual(row.status, 'proposed')
+                self.assertIsNone(row.target_concept_id)
+                self.assertEqual(row.omop_table, 'observation')
+
     def test_the_only_nutrition_rows_are_the_six_the_first_list_seeds(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(
@@ -8093,7 +8108,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                 'dietaryCalcium', 'dietaryCarbohydrates', 'dietaryEnergyConsumed',
                 'dietaryFatTotal', 'dietaryProtein', 'dietarySodium')})
         self.assertFalse(self._rows().filter(
-            category__in=[c for c in self.OUT_OF_SCOPE if c != 'Nutrition']).exists())
+            category__in=[c for c in self.OUT_OF_SCOPE if c not in ('Nutrition', 'Symptoms')]).exists())
 
     # ── The device seed's Apple rows ────────────────────────────────────
 
@@ -8125,7 +8140,12 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(self._snapshot(**device), before)
         # 17 approved device rows and 60 proposed ones beside them.
         apple = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Apple')
-        self.assertEqual(apple.filter(status='approved').count(), 17)
+        from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+        from omop_core.services.wearable_parsers import apple_metric_codes
+        approved_phone = [c for k, c in apple_metric_codes().items()
+                          if WEARABLE_PHONE_METRICS.get(k, {}).get('approved')]
+        self.assertEqual(apple.filter(status='approved').exclude(
+            source_code__in=approved_phone).count(), 17)
         # ...beside them, plus the phone sync's own where their concepts exist.
         self.assertGreaterEqual(apple.filter(status='proposed').count(), 60)
         self.assertEqual(apple.values('source_code').distinct().count(), apple.count())
@@ -8142,11 +8162,20 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         after = self._snapshot(origin_system='HL7 PHR')
         keep = lambda rows: [r for r in rows if r['source_code'] not in phone]
         self.assertEqual(keep(after), keep(before))
+        approved_phone = [c for k, c in apple_metric_codes().items()
+                          if WEARABLE_PHONE_METRICS.get(k, {}).get('approved')
+                          and Concept.objects.filter(
+                              vocabulary_id='LOINC', concept_code=WEARABLE_PHONE_METRICS[k]['code']).exists()]
         for row in after:
             if row['source_code'] in phone:
-                self.assertEqual(row['status'], 'proposed')
+                # Body measures and blood pressure are approved (standard LOINC codes),
+                # a proposal the HL7 seed queued first included, once their concept is
+                # loaded; the rest stay proposed.
+                self.assertEqual(
+                    row['status'], 'approved' if row['source_code'] in approved_phone else 'proposed')
         self.assertEqual(SourceCodeConceptMapping.objects.filter(
-            source_vocabulary_id='Apple', status='approved').count(), 17)
+            source_vocabulary_id='Apple', status='approved').exclude(
+            source_code__in=approved_phone).count(), 17)
 
     def test_proposed_apple_rows_do_not_reach_the_apple_adapter(self):
         from omop_core.services.mappings import resolve_wearable_mappings
@@ -8202,11 +8231,11 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_hl7_phr_mappings', '--dry-run', stdout=out)
         self.assertFalse(self._rows().exists())
         text = out.getvalue()
-        self.assertIn('DRY RUN [HL7-PHR]: would have 122 created, 0 already existed', text)
+        self.assertIn('DRY RUN [HL7-PHR]: would have 161 created, 0 already existed', text)
         self.assertIn('DRY RUN [Apple]: would have 60 created, 0 already existed', text)
         self.assertIn('DRY RUN [HealthConnect]: would have 35 created, 0 already existed', text)
-        self.assertIn('DRY RUN total: would have 217 created, 0 already existed', text)
-        self.assertIn('(of 217 total).', text)
+        self.assertIn('DRY RUN total: would have 256 created, 0 already existed', text)
+        self.assertIn('(of 256 total).', text)
         self.assertIn('[CREATE MAPPED] HeartRateRecord -> LOINC:8867-4', text)
         self.assertIn('[CREATE UNMAPPED] PowerRecord -> -:-', text)
 
@@ -8220,15 +8249,15 @@ class SeedHl7PhrSourceCodesTest(TestCase):
     def test_rerun_is_idempotent(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         before = self._snapshot()
-        self.assertEqual(len(before), 217)
+        self.assertEqual(len(before), 256)
         out = io.StringIO()
         call_command('seed_hl7_phr_mappings', stdout=out)
         self.assertEqual(self._snapshot(), before)
         text = out.getvalue()
-        self.assertIn('HL7-PHR: 0 created, 122 already existed', text)
+        self.assertIn('HL7-PHR: 0 created, 161 already existed', text)
         self.assertIn('Apple: 0 created, 60 already existed', text)
         self.assertIn('HealthConnect: 0 created, 35 already existed', text)
-        self.assertIn('Done: 0 created, 217 already existed', text)
+        self.assertIn('Done: 0 created, 256 already existed', text)
         # --update-seeded has nothing to change on rows it just seeded.
         call_command('seed_hl7_phr_mappings', '--update-seeded', verbosity=0)
         self.assertEqual(self._snapshot(), before)
@@ -8424,7 +8453,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(
             len(stored) - len(seeded_phone),
             len(OPENWEARABLES_METRIC_KEYS) + len(APPLE_METRIC_KEYS) + len(GARMIN_METRIC_KEYS)
-            + 217)
+            + 256)
 
         # Every code the proposal lists for a metric is a row with that key.
         self.assertEqual(len({row[0] for row in PHR_SOURCE_METRICS}), len(PHR_SOURCE_METRICS))
@@ -8497,7 +8526,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(on_tab.filter(source_vocabulary_id='HealthConnect').count(), 35)
         self.assertEqual(on_tab.filter(source_vocabulary_id='Apple').count(), 60)
         for tab in ('OpenWearables', 'HealthConnect'):
-            self.assertEqual(everything.filter(source_tab_filter(tab)).count(), 217)
+            self.assertEqual(everything.filter(source_tab_filter(tab)).count(), 256)
         # Suggest answers the rows waiting for a destination, and only those.
         waiting = suggestable_queryset(
             None, source_vocabulary_id='OpenWearables', min_occurrences=1)

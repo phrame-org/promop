@@ -469,8 +469,8 @@ can take up to ten days): a zip of CSV files that follows the Oura API V2 data
 models, durations in seconds (#2889). It is a file upload, so it sits with the
 Garmin and Apple Health uploads, in its own **Oura Ring** section of the
 Wearables tab directly below Garmin (`OuraUpload.tsx`), with its own collapsed
-uploads list. The section has its own button because a `.zip` on the top
-Upload button and drop zone is read as Apple Health.
+uploads list. The tab's general Upload button and drop zone (`.fit` and Apple Health `.zip`) were removed;
+this section's button is the one file upload the tab offers.
 
 `POST /api/v1/patient-records/upload-wearable/` takes `device_type=oura` and a
 `.zip` or a single `.csv`; `parse_oura_export` (`oura_parser.py`) returns the
@@ -575,7 +575,7 @@ deletable like a file.
   clinician on a patient's page get none), and sends the `person_id` the page is
   showing: the server answers 403 when that is not the caller's own, so a sync started from
   someone else's page is refused and not filed quietly under the caller.
-  The file upload follows the same rule (#2819): the Upload button, the drop zone, the upload
+  The file upload follows the same rule (#2819): the Oura file upload, the upload
   history and its deletes are offered only on the person's own record (`ownRecord`; the
   embedded patient page passes it, where the host does not set `federated`, which hides the
   tab), the history is not read anywhere else, and
@@ -1388,3 +1388,17 @@ A vote share's public page offers the same two downloads
 (`POST /api/v1/public/mapping-votes/export/`, the link's token in the body),
 with the provenance and source-unit columns left empty: the public page shows
 neither.
+
+
+### Body measures and blood pressure (phone sync)
+
+BMI, body fat percentage, height, waist circumference and systolic and diastolic blood
+pressure arrive from an iPhone as day means under their HealthKit identifiers
+(`HKQuantityTypeIdentifierBodyMassIndex`, `...BodyFatPercentage`, `...Height`,
+`...WaistCircumference`, `...BloodPressureSystolic`, `...BloodPressureDiastolic`). Each has a
+standard LOINC code, so `seed_wearable_device_mappings` seeds the `Apple` mapping
+**approved** (39156-5, 41982-0, 8302-2, 8280-0, 8480-6, 8462-4), and approves the one the HL7
+PHR seed had queued as a proposal when it has no proposer or reviewer and its destination
+is that concept or none. Units: height and waist in cm (m, in, ft converted), body fat in
+percent (a 0-1 fraction is scaled), pressure in mmHg. They have no 30-day `PatientRecord`
+field.

@@ -147,8 +147,7 @@ def upsert_therapy_line_episode(
     tx_regimen_concept = _concept(CONCEPT_TREATMENT_REGIMEN)
     if tx_regimen_concept is None:
         logger.warning(
-            '{"event": "episode_upsert_skipped", "reason": "missing_treatment_regimen_concept", "line": %d}',
-            line_number,
+            '{"event": "episode_upsert_skipped", "reason": "missing_treatment_regimen_concept"}',
         )
         return TherapyLineEpisodeResult(None, False, [])
     # The type of every row the line writes: EHR, unless the caller says who

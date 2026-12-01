@@ -96,6 +96,18 @@ document for interactive edits, and the rules below assume it.
   field's concept reads back as the answer its text or concept stands for; one that matches no
   answer is not read, so a proposal can fill a dropdown only with one of its answers
   ([created dropdowns](docs/field_concept_mapping_architecture.md#created-dropdown-fields)).
+- **A value the patient contributed is marked "P".** The record read
+  (`/api/v1/patient-records/<id>/`, `/api/patient-info/<id>/`, `patient-info/me/`) carries
+  `patient_contributed_fields` (#3009, `omop_core/services/patient_contributed.py`): the
+  fields whose latest non-system `RecordRevision` was written by the patient's own linked
+  account (`PatientUser`), as a plain edit (not `confirmed_from_proposal`), and whose current
+  value still equals it, so a later source-derived or clinician value clears the mark. Names
+  only, two queries, nothing stored; `Field` draws a small "P" to the right of the value
+  (`PatientContributedBadge`), and `useWritableFields.LIFECYCLE` keeps the list out of saves.
+- **A field may be fed by more than one concept** (#3008): a mapping's primary concept is
+  where edits are written, and approved `FieldConceptMappingConcept` rows are read beside it
+  (latest fact wins). See
+  [field_concept_mapping_architecture.md](docs/field_concept_mapping_architecture.md#more-than-one-concept-per-field-fieldconceptmappingconcept-3008).
 - **Ingest goes the other way.** The ETL, FHIR sync and bulk OMOP endpoints
   write OMOP facts and derive the record from them. See
   [FHIR Upload Architecture](#fhir-upload-architecture) below.
@@ -1308,6 +1320,18 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   importer's metrics to it. The Wearables tab marks each value Accepted or
   Provisional. The fields are not writable, so a provisional one never
   blocks "Confirm my record".
+- **Two devices, one metric.** A metric two or more devices feed (Garmin's
+  `steps` and Oura's `oura_steps` both at one concept) is split by the device
+  whose inventory code each row is filed under (`wearable_metric_series.sources`):
+  only an importer's row (wearable type concept 32865) can be a device's, so a
+  hospital row spelled like a device code, or one no device holds, is "Other
+  sources". `wearable-metric/` returns a `sources` series per device (empty with
+  fewer than two), each with its own 30-day value computed as the stored field
+  is. The Wearables tab draws every 30-day value's chart in place, the number over
+  it, one line per device where several feed it (`inlineCharts` in `MetricContext`;
+  the chart dialog does the same). The charts read through `clinicalClient()` (a
+  federation host replaces it) and read again when the record's last sync changes
+  (`refreshKey`). The stored value is still the combined one (#2823).
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
   icon, and a link to its rows where the OMOP tab is offered.
   `GET patient-records/<id>/wearable-metric/?field=<30-day field>`
@@ -1424,9 +1448,9 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
 [wearable-omop-mapping.md](docs/wearable-omop-mapping.md#oura-ring-export).
 
 - **A zip of CSV files, or one of them** (`.zip` or `.csv`, several files at
-  once). The section has its own button because the top Upload button and the
-  drop zone read a `.zip` as Apple Health; a dropped Oura zip is filed as
-  Apple and fails to parse. The section is offered wherever an upload is
+  once). The Wearables tab has no general Upload button or drop zone any more
+  (removed: Garmin has its API and the phone has its sync); the Oura section's
+  button is the one file upload the tab offers. The section is offered wherever an upload is
   (`ownRecord`), and its uploads list collapsed in it (`UploadsList` named
   `oura`), never in the leftovers.
 - **Ordinary source codes.** The code is the metric key under the new `Oura`
@@ -1701,12 +1725,18 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
   that is also staff or a professional never gets patient mode. The tab's
   one "Garmin" section holds both ways in (#2832): the linked account below
   first ("Automatic updates", new days from the day it is connected), then
-  this sync ("Sync past days"). The linked account follows the same
+  this sync ("Sync past days", closed until its heading is opened; the phone
+  health app panel sits above the Garmin section). All three device setup
+  panels (phone, Garmin, Oura), and the Data Coverage section (last sync, coverage
+  ratio), stay hidden until the gear icon at the top of the
+  Wearables tab is pressed, so the page opens on the patient's data; they open
+  by themselves on a return from a Garmin or Oura consent page (`?garmin=` /
+  `?oura=`). Wearables is the last patient tab. The linked account follows the same
   own-record rule, and the home route takes such an
   account from `/?garmin=<outcome>` on to its own record.
 - **The file upload is the caller's own too (#2819).** `upload-wearable`,
   `wearable-uploads` and its delete act on the caller's own record wherever
-  they are called from, so the tab offers the Upload button, the drop zone,
+  they are called from, so the tab offers the Oura file upload,
   the history and its deletes only with `ownRecord` (the same own-record
   test; the embedded patient page, which reads `patient-info/me/`, passes
   it where it shows the tab at all: a host that sets `federated` gets no
@@ -1992,7 +2022,13 @@ redirect that would add one.
   ground contact time, cycling power / cadence / speed, mindful session
   minutes, and workouts and sleep stages as below. They have **no 30-day
   `PatientRecord` field**: the OMOP tab and the Source Codes tab show them,
-  and a field is a decision per metric. Not read: blood pressure, glucose and
+  and a field is a decision per metric. **Body measures and blood pressure** (BMI,
+  body fat, height, waist, systolic and diastolic pressure) are read too, each a day's
+  mean under its HealthKit identifier and mapped to its standard LOINC code
+  (39156-5, 41982-0, 8302-2, 8280-0, 8480-6, 8462-4), seeded **approved**
+  (`approved` in `WEARABLE_PHONE_METRICS`): the seed approves a proposal the HL7 PHR
+  seed queued first, when nobody has proposed, reviewed or re-pointed it. Their keys
+  are the HL7 seed's, so one key covers every source. Not read: blood glucose and
   the rest; their types come back in `unrecognized`, and every sync adds their
   record counts to the connection's `unrecognized_types` (type, records, first
   and last seen; never a value; 100 types at most), which staff and org

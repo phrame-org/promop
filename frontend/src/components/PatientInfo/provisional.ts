@@ -79,6 +79,20 @@ export function createdFieldShown(
   );
 }
 
+/** The fields whose value is the patient's own entry (#3009), from the record read. */
+export function patientFieldsOf(info: Record<string, unknown> | null | undefined): string[] {
+  const raw = info?.patient_contributed_fields;
+  return Array.isArray(raw) ? raw.filter((f): f is string => typeof f === 'string') : [];
+}
+
+/** The same record with the named fields marked as the patient's own entry. Only for an
+ *  edit the patient makes themselves: the server confirms it on the next read. */
+export function withPatientFields<T extends Record<string, unknown>>(info: T, fields: string[]): T {
+  const have = new Set(patientFieldsOf(info));
+  const added = fields.filter((f) => !have.has(f));
+  return added.length ? { ...info, patient_contributed_fields: [...have, ...added] } : info;
+}
+
 /** The record's proposal marks (field to confidence), or none. */
 export function marksOf(info: Record<string, unknown> | null | undefined): Record<string, number> {
   const raw = info?.provisional_fields;

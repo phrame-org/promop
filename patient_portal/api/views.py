@@ -49,7 +49,7 @@ from omop_core.models import (
     ToxicityGrade, Language, LanguageSkillLevel, BinetStage, ProteinExpression,
     RichterTransformation, TumorBurden, MorphologicVariant, DiseaseActivity,
     PreExistingConditionCategory,
-    ChronicConditionOverride, Disease, DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping,
+    ChronicConditionIndicator, ChronicConditionOverride, Disease, DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping,
     CancerStage, KarnofskyScore, EcogStatus, PeripheralNeuropathyGrade,
     InfectionStatus, DiseaseProgression, MeasurableDisease, GelfCriteria,
     FlipIScore, FollicularLymphomaGrade, PostTransformationOutcome,
@@ -1216,6 +1216,12 @@ def _changed_fields(patient_record, previous_values, prev_val):
     }
 
 
+def _patient_contributed(patient_info):
+    """``patient_contributed_fields`` for a record read (#3009): field names only, no values."""
+    from omop_core.services.patient_contributed import patient_contributed_fields
+    return patient_contributed_fields(patient_info)
+
+
 def _write_record_revisions(patient_record, previous_values, user, source=''):
     """Persist field-level revision-history rows for a PatientRecord update.
 
@@ -1621,6 +1627,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         return Response({
             # legacy wire format — preserved for frontend/federation host compatibility
             'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields,
+                             'patient_contributed_fields': _patient_contributed(patient_info),
                              **self._provisional_confirm_block(request, patient_info, shown, provisional_fields)},
             'user': user_data
         })
@@ -2088,7 +2095,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             full_name = f"{person.given_name or ''} {person.family_name or ''}".strip()
             return Response({
                 # legacy wire format — preserved for frontend/federation host compatibility
-                'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields},
+                'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields,
+                                 'patient_contributed_fields': _patient_contributed(patient_info)},
                 'user': user_serializer.data,
                 'patient_name': full_name,
             })
@@ -12182,6 +12190,10 @@ def mapping_stats(request):
         'chronic_overrides': {
             'total': chronic_overrides_total,
         },
+        'chronic_conditions': {
+            'indicators': ChronicConditionIndicator.objects.count(),
+            'overrides': chronic_overrides_total,
+        },
     })
 
 
@@ -12655,6 +12667,77 @@ def chronic_condition_override_detail(request, pk):
         return Response({'detail': f'An override for {obj.code} already exists'},
                         status=status.HTTP_409_CONFLICT)
     return Response(_override_json(obj))
+
+
+def _page_params(request, default=50, cap=200):
+    try:
+        page = max(int(request.query_params.get('page', 1)), 1)
+        size = min(max(int(request.query_params.get('page_size', default)), 1), cap)
+    except (TypeError, ValueError):
+        return None, None
+    return page, size
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def chronic_condition_list(request):
+    """AHRQ's Chronic Condition Indicator with HealthTree's overrides laid over it.
+
+    GET /api/v1/chronic-conditions/?search=E03&indicator=1|0|9&page=1&page_size=50
+    Reference data, no patient: the mapping pages' audience.
+    """
+    from omop_core.models import ChronicConditionIndicator
+    from omop_core.services.chronic_conditions import verdict
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Mapping access required.'}, status=status.HTTP_403_FORBIDDEN)
+    page, size = _page_params(request)
+    if page is None:
+        return Response({'detail': 'page and page_size must be whole numbers'}, status=status.HTTP_400_BAD_REQUEST)
+    qs = ChronicConditionIndicator.objects.all().order_by('code')
+    indicator = request.query_params.get('indicator', '').strip()
+    if indicator:
+        if indicator not in ('0', '1', '9'):
+            return Response({'detail': 'indicator must be 0, 1 or 9'}, status=status.HTTP_400_BAD_REQUEST)
+        qs = qs.filter(indicator=int(indicator))
+    search = request.query_params.get('search', '').strip()
+    if search:
+        qs = qs.filter(Q(code__icontains=search) | Q(description__icontains=search))
+    total = qs.count()
+    overrides = dict(ChronicConditionOverride.objects.values_list('code', 'is_chronic'))
+    results = []
+    for row in qs[(page - 1) * size: page * size]:
+        chronic, source = verdict(row.code, row.indicator, overrides)
+        results.append({'code': row.code, 'description': row.description, 'indicator': row.indicator,
+                        'chronic': chronic, 'decided_by': source})
+    release = ChronicConditionIndicator.objects.values_list('release', flat=True).first() or ''
+    return Response({'count': total, 'page': page, 'page_size': size, 'release': release, 'results': results})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def chronic_condition_frequency(request):
+    """How many patients carry each ICD-10-CM code, and whether it counts as chronic.
+
+    GET /api/v1/chronic-conditions/frequency/?search=&chronic=true|false&page=1&page_size=50
+    Counts only, never a patient: the mapping pages' audience.
+    """
+    from omop_core.services.chronic_conditions import condition_frequency
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Mapping access required.'}, status=status.HTTP_403_FORBIDDEN)
+    page, size = _page_params(request)
+    if page is None:
+        return Response({'detail': 'page and page_size must be whole numbers'}, status=status.HTTP_400_BAD_REQUEST)
+    rows, uncoded = condition_frequency()
+    chronic = request.query_params.get('chronic', '').strip().lower()
+    if chronic in ('true', 'false'):
+        rows = [r for r in rows if r['chronic'] == (chronic == 'true')]
+    elif chronic:
+        return Response({'detail': 'chronic must be true or false'}, status=status.HTTP_400_BAD_REQUEST)
+    search = request.query_params.get('search', '').strip().lower()
+    if search:
+        rows = [r for r in rows if search in r['code'].lower() or search in r['description'].lower()]
+    return Response({'count': len(rows), 'page': page, 'page_size': size, 'uncoded_patients': uncoded,
+                     'results': rows[(page - 1) * size: page * size]})
 
 
 # =============================================================================
@@ -17985,6 +18068,70 @@ def field_mapping_detail(request, pk):
     serializer.is_valid(raise_exception=True)
     serializer.save()
     return Response(serializer.data)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def field_mapping_additional_concepts(request, pk):
+    """GET: the further concepts that feed a field. POST: attach one (#3008).
+
+    Anyone who writes mappings proposes one; approving (``status: approved``) is
+    an approval, so staff and org admins only, as it is for the mapping itself.
+    """
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services import field_additional_concepts as extras
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
+    mapping = FieldConceptMapping.objects.filter(pk=pk).first()
+    if mapping is None:
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(extras.listing(mapping))
+    if not _can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
+    approve = request.data.get('status') == 'approved'
+    if approve and not _can_approve_mappings(request.user):
+        return Response({'detail': 'Only org admins and staff can approve mappings.'},
+                        status=status.HTTP_403_FORBIDDEN)
+    try:
+        extra = extras.add(
+            mapping,
+            concept_id=request.data.get('concept_id'),
+            vocabulary_id=str(request.data.get('vocabulary_id') or ''),
+            concept_code=str(request.data.get('concept_code') or ''),
+            source_value=str(request.data.get('source_value') or ''),
+            approve=approve, user=request.user,
+        )
+    except extras.AdditionalConceptError as error:
+        return Response({'detail': error.message, 'code': error.code}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(extras.serialize(extra), status=status.HTTP_201_CREATED)
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def field_mapping_additional_concept_detail(request, pk, extra_id):
+    """PATCH ``{status}`` or DELETE one additional concept of a field mapping (#3008)."""
+    from omop_core.models import FieldConceptMappingConcept
+    from omop_core.services import field_additional_concepts as extras
+    if not _can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
+    extra = FieldConceptMappingConcept.objects.select_related('concept', 'mapping').filter(
+        pk=extra_id, mapping_id=pk).first()
+    if extra is None:
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+    # Changing what an approved concept does is an approval, as for the mapping.
+    if (extra.status == 'approved' or request.data.get('status') == 'approved') \
+            and not _can_approve_mappings(request.user):
+        return Response({'detail': 'Only org admins and staff can change approved mappings.'},
+                        status=status.HTTP_403_FORBIDDEN)
+    if request.method == 'DELETE':
+        extra.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    try:
+        extras.set_status(extra, str(request.data.get('status') or ''), request.user)
+    except extras.AdditionalConceptError as error:
+        return Response({'detail': error.message, 'code': error.code}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(extras.serialize(extra))
 
 
 @api_view(['POST'])

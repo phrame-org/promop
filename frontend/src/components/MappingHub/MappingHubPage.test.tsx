@@ -11,6 +11,7 @@ vi.mock("@/api/mappingHub", () => ({
     relevance_signals: { proposed: 3, accepted: 2, rejected: 1 },
     disease_category: { total: 7 },
     chronic_overrides: { total: 4 },
+    chronic_conditions: { indicators: 75915, overrides: 4 },
   }),
 }));
 
@@ -50,7 +51,7 @@ describe("MappingHubPage Disease Mapping card", () => {
     expect(await screen.findByText("3 to review")).toBeInTheDocument();
     expect(screen.getByText("7 mappings")).toBeInTheDocument();
     expect(screen.getByText("4 overrides")).toBeInTheDocument();
-    for (const name of ["Disease Relevance", "Disease Category", "Chronic Condition Overrides"]) {
+    for (const name of ["Disease Relevance", "Disease Category", "Chronic Conditions"]) {
       expect(screen.getAllByRole("heading", { name })).toHaveLength(1);
     }
     expect(screen.queryByRole("heading", { name: "Disease Mapping", level: 2 })).toBeInTheDocument();
@@ -59,7 +60,7 @@ describe("MappingHubPage Disease Mapping card", () => {
   it("opens each function's page", async () => {
     renderHub();
     await screen.findByText("4 overrides");
-    fireEvent.click(screen.getByText("Chronic Condition Overrides"));
+    fireEvent.click(screen.getByText("Chronic Conditions"));
     expect(await screen.findByText("went to elsewhere")).toBeInTheDocument();
   });
 });

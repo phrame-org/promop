@@ -93,6 +93,8 @@ export const LIFECYCLE: ReadonlySet<string> = new Set([
   'provisional_fields',
   // Which items of a list field are proposals (#2534): read, never written.
   'provisional_items',
+  // Which fields hold the patient's own entry (#3009): read, never written.
+  'patient_contributed_fields',
   // What a professional may confirm on the record (#2870): read, never written.
   'provisional_confirm',
 ]);
