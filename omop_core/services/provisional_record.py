@@ -1093,6 +1093,19 @@ def _is_rejection(field, value) -> bool:
     return value is None if field in RECORDED_EMPTY_FIELDS else _is_blank(value)
 
 
+def is_rejectable(field: str) -> bool:
+    """Whether a person can reject the proposal shown on *field*, by name alone.
+
+    The rule of ``proposal_clears`` and ``created_proposal_clears`` before the record
+    is read: a calculated field, a list field and a unit never are; a created field
+    (``custom_fields.<name>``) and any other column can be. A reader uses it to offer
+    the control only where the PATCH would act (#137).
+    """
+    if field.startswith(custom_field_values.PENDING_PREFIX):
+        return True
+    return field not in COMPUTED_INPUTS and field not in PROVISIONAL_JSON_FIELDS and not field.endswith('_units')
+
+
 def proposal_clears(record, patch_data, declared) -> list[str]:
     """The fields of a PATCH that explicitly reject a proposal the record read shows (#2671).
 
