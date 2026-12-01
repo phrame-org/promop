@@ -669,7 +669,9 @@ def test_the_migration_runs_against_its_own_historical_state_and_finds_every_ref
     with override_settings(MIGRATION_MODULES={}):
         loader = MigrationLoader(connection)
         historical = loader.project_state([('omop_core', '0380_retire_hkl_duplicates')]).apps
-    live = {(m._meta.label, f.name) for m, f in hkl.concept_fk_columns(apps)}
+    # Tables created after 0380 are not in its historical state; the live scan still handles them.
+    created_later = {('omop_core.FieldConceptMappingConcept', 'concept')}
+    live = {(m._meta.label, f.name) for m, f in hkl.concept_fk_columns(apps)} - created_later
     hist = {(m._meta.label, f.name) for m, f in hkl.concept_fk_columns(historical)}
     # The oncology tables (Episode, Histology, StemTable, ...) are in the state too.
     assert any(label.startswith('omop_oncology.') for label, _ in hist)
