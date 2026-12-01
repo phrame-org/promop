@@ -5425,15 +5425,24 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         code = concept_code if concept_code in _wearable_codes else source_value
         if code not in _wearable_codes:
             continue
-        rows_by_code.setdefault(code, []).append((mdate, float(val)))
+        rows_by_code.setdefault(code, []).append((mdate, float(val), source_value))
 
     def _metric_daily(metric_key):
         loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
         daily: dict[date, list[float]] = {}
-        for mdate, val in rows_by_code.get(loinc_code, []):
+        by_device: dict[date, dict[str, list[float]]] = {}
+        for mdate, val, source_value in rows_by_code.get(loinc_code, []):
             if lo <= val <= hi:
                 daily.setdefault(mdate, []).append(val)
+                by_device.setdefault(mdate, {}).setdefault(
+                    _wearable_device(source_value), []).append(val)
+        if metric_key in _SUMMED_WEARABLE_METRICS:
+            # Two devices measuring one day are one day, not two: a sum across
+            # them would count the same steps twice. One device's day stands.
+            for mdate, devices in by_device.items():
+                if len(devices) > 1:
+                    daily[mdate] = max(devices.values(), key=sum)
         return daily
 
     steps_daily = _metric_daily('steps')
@@ -5698,6 +5707,28 @@ _EXTRA_WEARABLE_FIELDS = {
     'bp_systolic': ('systolic_bp_avg_30d', False, 1),
     'bp_diastolic': ('diastolic_bp_avg_30d', False, 1),
 }
+
+
+# The metrics a day adds up (as opposed to averaging). When several devices
+# report one of them for the same day only one device's total counts.
+_SUMMED_WEARABLE_METRICS = frozenset({
+    'steps', 'active_minutes', 'sleep_duration', 'distance', 'flights_climbed',
+    'active_energy', 'basal_energy',
+}) | frozenset(m for m, (_f, summed, _p) in _EXTRA_WEARABLE_FIELDS.items() if summed)
+
+
+def _wearable_device(source_value) -> str:
+    """Which device wrote a wearable row, from the source value it is filed under:
+    Oura's carry ``oura_``, HealthKit's ``HK``, Health Connect's end in ``Record``,
+    and Garmin's are the bare metric keys, so a source value is its own device."""
+    value = source_value or ''
+    if value.startswith('oura_'):
+        return 'oura'
+    if value.startswith('HK'):
+        return 'apple'
+    if value.endswith('Record'):
+        return 'android'
+    return value
 
 
 def _compute_lymphocyte_doubling_time(alc_points):

@@ -1331,7 +1331,7 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   it, one line per device where several feed it (`inlineCharts` in `MetricContext`;
   the chart dialog does the same). The charts read through `clinicalClient()` (a
   federation host replaces it) and read again when the record's last sync changes
-  (`refreshKey`). The stored value is still the combined one (#2823).
+  (`refreshKey`). The stored value is the larger device's day (#3023).
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
   icon, and a link to its rows where the OMOP tab is offered.
   `GET patient-records/<id>/wearable-metric/?field=<30-day field>`
@@ -2079,10 +2079,14 @@ redirect that would add one.
   it. Disconnecting and erasing take the patient's lock first, as a sync
   does. `copy_patient --replace` refuses a person who has one. All three
   models are system data.
-- **Summed across sources (#2823).** A day's steps are every source's
-  samples added up, as in the export parser, so a person with an iPhone and
-  a Watch can be counted twice. Fixing it means changing both paths
-  together.
+- **Never summed across devices (#3023, replacing #2823).** A day's steps (and
+  every metric a day adds up: active minutes, sleep, distance, flights,
+  energy, sleep stages, sedentary time) are one device's total: where two
+  devices report the same day, the larger total stands, in the derivation
+  (`_metric_daily`, device from the source value: `oura_` Oura, `HK` Apple,
+  `...Record` Health Connect, else the value itself) and in the chart's
+  combined series (`_merge_days(summed=True)`). Rows of one device still add.
+  Means (heart rate, SpO2, HRV) still average across devices.
 - **Not verified against a live phone.** The shapes are read from the SDK's
   and the server's source, not from a captured request. Check a first real
   sync's `rejected` and `unrecognized` before relying on it.
