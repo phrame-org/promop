@@ -8188,7 +8188,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
-        self.assertEqual(oura.count(), 18)
+        self.assertEqual(oura.count(), 19)
         self.assertEqual(set(oura.values_list('status', flat=True)), {'proposed'})
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')

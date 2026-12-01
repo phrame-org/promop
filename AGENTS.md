@@ -1478,8 +1478,9 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
   `average_hrv` as **RMSSD**, `lowest_heart_rate` as resting heart rate,
   `average_breath`; `deleted` and `rest` sessions are not sleep, and a 0 is no
   figure), `dailyspo2`, `vo2max`. Not read: scores, temperature, stress, the
-  heart-rate series, and `equivalent_walking_distance`, an estimate that is
-  not a distance walked.
+  heart-rate series. `equivalent_walking_distance`, an estimate from activity
+  rather than a distance walked, is stored in km as `oura_distance`, an
+  algorithmic estimate (#3020).
 - **Not verified against a real export.** The file names and columns are
   Oura's documented API V2 ones and the export's separator (`;` or `,`) is
   sniffed; check a first real export's `samples_created` before relying on it.

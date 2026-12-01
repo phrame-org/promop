@@ -10,7 +10,8 @@ What is read:
 
 * ``dailyactivity``: steps, active minutes (high and medium activity time) and
   active energy (``active_calories``) and basal energy (``total_calories``
-  less ``active_calories``);
+  less ``active_calories``) and distance (``equivalent_walking_distance``, an
+  estimate);
 * ``sleepmodel``: sleep duration (the day's sessions added) and, from the
   day's longest session, average HRV (RMSSD, stored as such and never as
   SDNN), lowest heart rate (the resting heart rate Oura reports) and average
@@ -19,7 +20,8 @@ What is read:
 
 Not read: Oura's scores (sleep, readiness), temperature, stress and the
 heart-rate series. Its "equivalent walking distance" is an estimate from
-activity, not a distance walked, so it is not stored as ``distance``.
+activity, not a distance walked: it is stored as ``distance`` (km) under
+Oura's own code, whose mapping is classed an algorithmic estimate.
 """
 import csv
 import io
@@ -140,6 +142,9 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             total = _number(row.get('total_calories'))
             if total and calories is not None and total > calories:
                 daily['basal_energy'][day] = [total - calories]
+            meters = _number(row.get('equivalent_walking_distance'))
+            if meters:
+                daily['distance'][day] = [meters / 1000.0]
             sedentary = _number(row.get('sedentary_time'))
             if sedentary:
                 daily['sedentary_time'][day] = [sedentary / 3600.0]
