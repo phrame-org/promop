@@ -1,4 +1,5 @@
 """Computed-only fields are refused, not silently dropped (#2135)."""
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -205,3 +206,23 @@ def test_a_null_echo_of_an_empty_verdict_is_allowed_on_both_routes(client):
         assert response.status_code in (200, 400), (submitted, response.data)
         if response.status_code == 400:
             assert 'computed from' not in str(response.data)
+
+
+def test_the_shared_form_refuses_the_ecog_day_and_keeps_a_real_edit(client):
+    """#3013: the day is computed and read-only for editors. A shared-form PATCH
+    refuses it with the descriptor's reason (it used to write it); the native PATCH
+    still accepts it until a questionnaire answer dates the score itself (#2998)."""
+    response = client.patch(
+        FORM, {'disease': 'CLL', 'ecog_assessment_date': '2026-10-15'},
+        format='json', HTTP_X_PATIENT_FORM='1')
+
+    assert response.status_code == 200, response.data
+    assert 'ecog_assessment_date' in response.data['write']['rejected']
+    record = _record()
+    assert record.ecog_assessment_date is None
+    assert record.disease == 'CLL'
+
+    native = client.patch(
+        NATIVE, {'ecog_assessment_date': '2026-10-15'}, format='json')
+    assert native.status_code == 200, native.data
+    assert _record().ecog_assessment_date == date(2026, 10, 15)
