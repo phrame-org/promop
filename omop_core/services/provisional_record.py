@@ -826,6 +826,10 @@ REJECTION_FOLLOWERS = {
     'diagnosis_date': ('diagnosis_date_precision',),
     'sct_date': ('sct_date_precision',),
     'dlbcl_transformation_date': ('dlbcl_transformation_date_precision',),
+    # The ECOG day belongs to the score's fact (#2996) and is read-only since
+    # #3013: rejecting the score must take the day with it, or the day stays
+    # proposed with no way to clear it and no longer blocks the attestation.
+    'ecog_performance_status': ('ecog_assessment_date',),
 }
 
 _PRECISION = '_precision'

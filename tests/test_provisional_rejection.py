@@ -808,3 +808,15 @@ def test_a_rejection_is_not_removed_by_approval_or_typing_and_is_then_ignored(sn
     assert ProposalRejection.objects.filter(person=record.person, field_name='hemoglobin_g_dl').exists()
     after = shown(staff, record.person)
     assert float(after['hemoglobin_g_dl']) == 13 and 'hemoglobin_g_dl' not in after['provisional_fields']
+
+
+# --- the ECOG day belongs to the score's fact -----------------------------------------
+
+def test_a_rejected_ecog_score_takes_its_assessment_day_with_it():
+    """#3013: the day is read-only and the score's fact owns it, so a rejection of
+    the score must clear the day too — otherwise it stays proposed with no control
+    to reject it and no longer blocks the attestation."""
+    held = provisional_record.rejection_group
+    assert held(['ecog_performance_status']) == {
+        'ecog_performance_status', 'ecog_assessment_date'}
+    assert held(['ecog_assessment_date']) == {'ecog_assessment_date'}
