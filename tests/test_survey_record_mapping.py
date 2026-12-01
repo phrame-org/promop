@@ -4,15 +4,19 @@ import json
 from pathlib import Path
 
 import pytest
+from django.db.models import Q
 from django.utils import timezone
 
-from omop_core.models import PatientRecord, RecordRevision
+from omop_core.models import Measurement, PatientRecord, RecordRevision
 from omop_oncology.models import Episode, TherapyLineAssertion
 from patient_portal import survey_record_mapping as srm
+from patient_portal.api.views import apply_patient_record_patch
 from patient_portal.models import Identity, PatientUser
 from prolog_surveys.definitions.loader import load_definition
 from prolog_surveys.models import ResponseStatus, SurveyResponse
-from tests.factories import ConceptFactory, PatientRecordFactory, VocabularyFactory
+from tests.factories import (
+    ConceptFactory, DomainFactory, PatientRecordFactory, VocabularyFactory,
+)
 from omop_core.services.episode_service import CONCEPT_TREATMENT_REGIMEN
 from tests.test_episode_service import _seed_episode_writer_concepts
 
@@ -109,6 +113,38 @@ def submit(version, record, answers, django_capture_on_commit_callbacks):
         response.submitted_at = timezone.now()
         response.save(update_fields=['status', 'submitted_at', 'updated_at'])
     return response
+
+
+def response_at(version, record, answers, submitted_at):
+    """A submitted response nothing has applied yet: what a backfill reads.
+
+    It is written with ``update()``, so the submit hook does not run (the test
+    calls ``apply_response`` itself, as `apply_record_mappings` does).
+    """
+    response = SurveyResponse.objects.create(survey_version=version, participant_id=record.person_id, language='en')
+    for key, value in answers.items():
+        response.answers.create(question_key=key, value=value, option_keys=[value['option']] if 'option' in value else [])
+    SurveyResponse.objects.filter(pk=response.pk).update(
+        status=ResponseStatus.SUBMITTED, submitted_at=submitted_at, updated_at=submitted_at)
+    response.refresh_from_db()
+    return response
+
+
+@pytest.fixture
+def ecog_concept():
+    """LOINC 89247-1, so the score has a projection to write."""
+    return ConceptFactory(
+        concept_code='89247-1', concept_name='ECOG Performance Status score',
+        vocabulary=VocabularyFactory(vocabulary_id='LOINC', vocabulary_name='LOINC'),
+        domain=DomainFactory(domain_id='Measurement', domain_name='Measurement'),
+    )
+
+
+def _ecog_facts(record):
+    return Measurement.objects.filter(person=record.person).filter(
+        Q(measurement_source_value='89247-1')
+        | Q(measurement_concept__concept_code='89247-1')).order_by(
+            '-measurement_date', '-measurement_id')
 
 
 ANSWERS = {
@@ -689,3 +725,64 @@ def test_applying_an_older_response_again_clears_nothing_written_since(
     record = PatientRecord.objects.get(pk=record.pk)
     assert record.diagnosis_date == dt.date(2019, 3, 1)
     assert record.first_line_progression_date == dt.date(2021, 1, 1)
+
+
+def test_a_backfilled_older_response_dates_its_own_assessment_day(
+        mapped, patient, ecog_concept):
+    """#2998: the ECOG answer is the assessment on the day it was given.
+
+    An unapplied older response (a backfill) writes its fact on the submission
+    day, and the record's day follows it, not the day it was applied.
+    """
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=3)
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 1
+    assert record.ecog_assessment_date == answered.date()
+    fact = _ecog_facts(record).first()
+    assert fact is not None
+    assert fact.measurement_date == answered.date()
+    assert fact.measurement_datetime == answered
+    assert fact.value_as_number == 1
+
+
+def test_a_replayed_older_response_keeps_a_newer_ecog_score(
+        mapped, patient, ecog_concept):
+    """#2998: an older answer applied after a newer score never overrides it."""
+    record, identity = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    older = response_at(mapped, record, {**ANSWERS, 'activity': {'option': 'level_0'}}, answered)
+    srm.apply_response(older)
+    assert PatientRecord.objects.get(pk=record.pk).ecog_performance_status == 0
+
+    apply_patient_record_patch(
+        record.person, PatientRecord.objects.get(pk=record.pk),
+        {'ecog_performance_status': 3}, actor=identity)
+
+    srm.apply_response(SurveyResponse.objects.get(pk=older.pk))  # a retry or a backfill
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 3
+    assert _ecog_facts(record).first().value_as_number == 3
+
+
+def test_a_retried_morning_response_keeps_a_later_correction(
+        mapped, patient, ecog_concept):
+    """#2998: a retry does not rewrite the correction written after it."""
+    record, identity = patient
+    answered = timezone.now() - dt.timedelta(hours=2)
+    morning = response_at(mapped, record, {**ANSWERS, 'activity': {'option': 'level_0'}}, answered)
+    srm.apply_response(morning)
+
+    apply_patient_record_patch(
+        record.person, PatientRecord.objects.get(pk=record.pk),
+        {'ecog_performance_status': 2}, actor=identity)
+
+    srm.apply_response(SurveyResponse.objects.get(pk=morning.pk))  # the retry
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 2
+    assert _ecog_facts(record).first().value_as_number == 2
