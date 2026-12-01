@@ -1684,6 +1684,8 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
         data['diseases'] = sorted(FieldDiseaseMembership.objects.filter(
             field_name=instance.field_name).values_list('disease', flat=True))
         data['scope'] = disease_profiles.scope_of(data['diseases'])
+        from omop_core.services import field_additional_concepts
+        data['additional_concepts'] = field_additional_concepts.listing(instance)
         return data
 
     def _set_diseases(self, field_name, diseases):
