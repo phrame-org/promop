@@ -812,7 +812,7 @@ def test_a_rejection_is_not_removed_by_approval_or_typing_and_is_then_ignored(sn
 
 # --- the ECOG day belongs to the score's fact -----------------------------------------
 
-def test_a_rejected_ecog_score_takes_its_assessment_day_with_it():
+def test_a_rejected_ecog_score_takes_its_assessment_day_with_it(record, staff):
     """#3013: the day is read-only and the score's fact owns it, so a rejection of
     the score must clear the day too — otherwise it stays proposed with no control
     to reject it and no longer blocks the attestation."""
@@ -820,3 +820,17 @@ def test_a_rejected_ecog_score_takes_its_assessment_day_with_it():
     assert held(['ecog_performance_status']) == {
         'ecog_performance_status', 'ecog_assessment_date'}
     assert held(['ecog_assessment_date']) == {'ecog_assessment_date'}
+
+    propose_fields(record.person, ecog_performance_status=(1, 66),
+                   ecog_assessment_date=(date(2026, 10, 15), 66))
+    assert {'ecog_performance_status', 'ecog_assessment_date'} <= set(
+        shown(staff, record.person)['provisional_fields'])
+
+    response = staff.patch(url(record.person), {'ecog_performance_status': None}, format='json')
+
+    assert response.status_code == 200, response.content
+    after = shown(staff, record.person)['provisional_fields']
+    assert 'ecog_performance_status' not in after and 'ecog_assessment_date' not in after
+    refresh_patient_record(record.person)                         # and the pass agrees
+    again = shown(staff, record.person)['provisional_fields']
+    assert 'ecog_performance_status' not in again and 'ecog_assessment_date' not in again
