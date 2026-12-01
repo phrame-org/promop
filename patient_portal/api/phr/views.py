@@ -116,9 +116,12 @@ def _proposed_fields(record, names) -> list[str]:
     """Of *names*, the fields the reader sees a proposal on that a patient can reject,
     in order: what ``PATCH /api/patient-info/me/`` takes in ``rejected_proposals`` to
     take the marked value away (#137). Empty for approved data."""
-    from omop_core.services.provisional_record import is_rejectable
     marks = getattr(record, 'provisional_fields', None) or {}
-    return [n for n in dict.fromkeys(names) if n in marks and is_rejectable(n)]
+    marked = [n for n in dict.fromkeys(names) if n in marks]
+    if not marked:
+        return []
+    from omop_core.services.provisional_record import rejectable
+    return rejectable(marked)
 
 
 def _confidence(record, names) -> int | None:
