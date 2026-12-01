@@ -374,12 +374,17 @@ def _person_labels(using: str) -> frozenset[str] | None:
 def _source_identity_rows(using: str) -> list[tuple[str, str, str, str]] | None:
     """Identities on a source instance whose models this host does not install."""
     from django.db import connections
+    from psycopg import sql
 
     connection = connections[using]
     if _IDENTITY_TABLE not in connection.introspection.table_names():
         return None
     with connection.cursor() as cursor:
-        cursor.execute(f'SELECT email, name, issuer, sub FROM {_IDENTITY_TABLE}')
+        # Composed rather than interpolated: the table name is a constant, and
+        # psycopg quotes the identifier instead of building the query as text.
+        cursor.execute(
+            sql.SQL('SELECT email, name, issuer, sub FROM {}').format(
+                sql.Identifier(_IDENTITY_TABLE)))
         return cursor.fetchall()
 
 
