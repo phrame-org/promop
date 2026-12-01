@@ -42,6 +42,21 @@ dump, so fix and verify on staging; schema changes reach production only through
 
 ---
 
+## Naming: identifiers this project mints begin `phrame-`
+
+Every vocabulary id, concept code and `origin_system` stamp the project invents
+begins `phrame-` in lower case: vocabularies `phrame-labs`, `phrame-wearable`,
+`phrame-regimen`, `phrame-observation`, `phrame-drug`, `phrame-language`,
+`phrame-procedure`, `phrame-condition`, `phrame-units`; codes such as
+`phrame-wear-running-power`; stamps such as `phrame-wearables-apple`. A local
+mint is recognised by the `phrame-` prefix (`concept_fixtures`, the quarantine
+and minting code). Migration 0388 renamed the former `HK-` / `hk-` spellings
+(#2978); older migrations still use the old ones, as they ran. The service
+credential ids `hk-labs` and `hk-labs-sync` belong to the external hk-labs
+deployment and keep their names.
+
+---
+
 ## Write Architecture: PatientRecord First
 
 **Read [`docs/patient-record-first-writes.md`](docs/patient-record-first-writes.md)
@@ -1116,7 +1131,7 @@ Every model is one of three kinds, listed in `omop_core/services/instance_data.p
 | Kind | What | Moved by |
 |---|---|---|
 | system | accounts, tokens, sessions, tenancy, audit, caches | never copied |
-| reference | what is needed to import patients: mappings, lookups, therapy reference, HealthKey concepts | `copy_reference_data` |
+| reference | what is needed to import patients: mappings, lookups, therapy reference, PHRAME concepts | `copy_reference_data` |
 | patient | what is known about one person | `copy_patient` |
 
 Both commands **write to `DATABASE_URL`**. Always name the target explicitly —
@@ -1137,12 +1152,12 @@ Copy reference data before patients: concepts and therapy regimens resolve by co
 Rows match on a natural key (`code`, `slug`, `(source_vocabulary_id, source_code)`),
 never on the source pk, and are overwritten from the source. Links travel as
 the related row's natural key. Concepts travel as `(vocabulary_id, concept_code)`:
-Athena ids agree across instances, HealthKey-minted ids do not. A concept not
+Athena ids agree across instances, PHRAME-minted ids do not. A concept not
 loaded here is cleared and reported.
 
 Reference data with a release loader is not copied: Athena vocabularies
 (`load_athena_vocabularies`), UMLS, LOINC classes and survey definitions. Only
-HealthKey-minted concepts are copied, under this instance's own ids.
+PHRAME-minted concepts are copied, under this instance's own ids.
 
 `--prune` deletes field and code mappings the source lacks. It never deletes
 lookups or therapy reference rows, because patient data can point at them.
@@ -1250,7 +1265,7 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   3. A device's proposal qualifies for provisional rows **unscored, at the
      floor** (`proposal_percent`): the wearable mappings are a curated
      proposal nobody put to a ranker. Its destination may be a local
-     `HK-Wearable` concept, which is not standard. A ranker's score below
+     `phrame-wearable` concept, which is not standard. A ranker's score below
      the floor still disqualifies it. **Never 0 and never null**: null is an
      accepted row in the clinical tables, `patient_record_confidence` and the
      PHR API's `confidence`, and a reader that tests the number for truth
@@ -1293,6 +1308,18 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   importer's metrics to it. The Wearables tab marks each value Accepted or
   Provisional. The fields are not writable, so a provisional one never
   blocks "Confirm my record".
+- **Two devices, one metric.** A metric two or more devices feed (Garmin's
+  `steps` and Oura's `oura_steps` both at one concept) is split by the device
+  whose inventory code each row is filed under (`wearable_metric_series.sources`):
+  only an importer's row (wearable type concept 32865) can be a device's, so a
+  hospital row spelled like a device code, or one no device holds, is "Other
+  sources". `wearable-metric/` returns a `sources` series per device (empty with
+  fewer than two), each with its own 30-day value computed as the stored field
+  is. The Wearables tab draws every 30-day value's chart in place, the number over
+  it, one line per device where several feed it (`inlineCharts` in `MetricContext`;
+  the chart dialog does the same). The charts read through `clinicalClient()` (a
+  federation host replaces it) and read again when the record's last sync changes
+  (`refreshKey`). The stored value is still the combined one (#2823).
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
   icon, and a link to its rows where the OMOP tab is offered.
   `GET patient-records/<id>/wearable-metric/?field=<30-day field>`
@@ -1409,9 +1436,9 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
 [wearable-omop-mapping.md](docs/wearable-omop-mapping.md#oura-ring-export).
 
 - **A zip of CSV files, or one of them** (`.zip` or `.csv`, several files at
-  once). The section has its own button because the top Upload button and the
-  drop zone read a `.zip` as Apple Health; a dropped Oura zip is filed as
-  Apple and fails to parse. The section is offered wherever an upload is
+  once). The Wearables tab has no general Upload button or drop zone any more
+  (removed: Garmin has its API and the phone has its sync); the Oura section's
+  button is the one file upload the tab offers. The section is offered wherever an upload is
   (`ownRecord`), and its uploads list collapsed in it (`UploadsList` named
   `oura`), never in the leftovers.
 - **Ordinary source codes.** The code is the metric key under the new `Oura`
@@ -1425,7 +1452,7 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
   [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
   covers it.
 - **Seeded proposed, not approved.** `seed_wearable_device_mappings` seeds nine
-  `Oura` rows (`origin_system` `hk-wearables-oura`) at the concepts Garmin's
+  `Oura` rows (`origin_system` `phrame-wearables-oura`) at the concepts Garmin's
   use, `proposed`: nobody has reviewed them, so an Oura reading is provisional
   (unscored proposals qualify at the floor) or unresolved until a curator
   approves the mapping (not the one who proposed it, if
@@ -1463,6 +1490,37 @@ Tests: `tests/test_oura_parser.py`,
 `patient_portal.tests.WearableUploadEndpointTest` (the `oura` cases),
 `omop_core.tests.SeedHl7PhrSourceCodesTest`, `OuraUpload` cases in
 `WearableTab.test.tsx`.
+
+## Wearables — LOINC Metrics from Oura and Garmin
+
+Oura and Garmin feed every metric that has a **standard LOINC** code, and none that is
+proprietary (body battery, readiness, stress and the like stay out). Each has a 30-day
+`PatientRecord` field (migration 0390): `WEARABLE_METRIC_FIELDS` (`mappings.py`),
+`_EXTRA_WEARABLE_FIELDS` (`patient_record_service.py`, the derivation), `wearableMetricKeys.json`
+and the Wearables tab's "Sleep Stages, Heart Rate & Body" section. `WEARABLE_FIELD_CODES` is every
+metric with a field and its code; the three sleep stages are in `WEARABLE_PHONE_METRICS` as well,
+since the phone sync stores them under the same concepts.
+
+| Metric key | LOINC | Oura | Garmin |
+|---|---|---|---|
+| `sleep_deep_duration`, `sleep_light_duration`, `sleep_rem_duration`, `sleep_awake` | 93831-6, 93830-8, 93829-0, 93828-2 | sleep sessions | `sleeps` push |
+| `hr_24h_mean`, `hr_24h_max`, `hr_24h_min` | 41924-2, 8873-2, 8883-1 | `heartrate` series, last 10 days, complete days only (>= 100 samples) | `dailies` push |
+| `sedentary_time` | 87705-0 | `daily_activity` | no |
+| `flights_climbed`, `body_mass`, `body_bmi`, `body_fat_pct` | 100304-5, 29463-7, 39156-5, 41982-0 | no | `dailies`, `bodyComps` push |
+| `bp_systolic`, `bp_diastolic` | 8480-6, 8462-4 | no | `bloodPressures` push |
+
+- **Seeds.** The Garmin rows are seeded approved and the Oura rows proposed, by
+  `seed_wearable_device_mappings`. **An existing instance needs
+  `manage.py seed_wearable_device_mappings` run once** (it is not a migration), or the new codes
+  are stored unresolved until a curator maps them.
+- **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
+  before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
+  tab says so. A refused series never holds the sync window back (it is not in `unavailable`).
+- **Not verified against live data:** Garmin's `bodyComps`, `bloodPressures` and the new
+  `dailies`/`sleeps` field names are Garmin's published Health API names; the Personal API
+  reader's `minValue`/`maxValue` and sleep-stage fields are guesses that read as absent when wrong.
+  No LOINC exists for sleep latency, efficiency or time in bed, so they are not read. Garmin
+  body water arrives as a percent while LOINC 101683-1 is a mass, so it is not read.
 
 ## Wearables — Oura Account by OAuth
 
@@ -1655,12 +1713,18 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
   that is also staff or a professional never gets patient mode. The tab's
   one "Garmin" section holds both ways in (#2832): the linked account below
   first ("Automatic updates", new days from the day it is connected), then
-  this sync ("Sync past days"). The linked account follows the same
+  this sync ("Sync past days", closed until its heading is opened; the phone
+  health app panel sits above the Garmin section). All three device setup
+  panels (phone, Garmin, Oura), and the Data Coverage section (last sync, coverage
+  ratio), stay hidden until the gear icon at the top of the
+  Wearables tab is pressed, so the page opens on the patient's data; they open
+  by themselves on a return from a Garmin or Oura consent page (`?garmin=` /
+  `?oura=`). Wearables is the last patient tab. The linked account follows the same
   own-record rule, and the home route takes such an
   account from `/?garmin=<outcome>` on to its own record.
 - **The file upload is the caller's own too (#2819).** `upload-wearable`,
   `wearable-uploads` and its delete act on the caller's own record wherever
-  they are called from, so the tab offers the Upload button, the drop zone,
+  they are called from, so the tab offers the Oura file upload,
   the history and its deletes only with `ownRecord` (the same own-record
   test; the embedded patient page, which reads `patient-info/me/`, passes
   it where it shows the tab at all: a host that sets `federated` gets no
@@ -1938,10 +2002,52 @@ redirect that would add one.
   `export.zip`. From Android, `_ANDROID_TYPE_MAP`: steps, resting heart
   rate, HRV, SpO2, respiratory rate, VO2 max, flights, active energy and
   weight. Not `DISTANCE`, which is walking, running and cycling together.
-  Sleep stages from both. Not read: the general heart rate series (so
-  resting heart rate is never estimated from it, as the export parser does
-  when the watch reports none), workouts, blood pressure, glucose and the
-  rest; their types come back in `unrecognized`. A unit this module does not
+  Sleep stages from both. Beyond that, an iPhone's **Apple Watch types**
+  (#2963, `_APPLE_PHONE_TYPE_MAP` and `WEARABLE_PHONE_METRICS`, kept out of
+  `_APPLE_TYPE_MAP` because the export parser ignores units): cycling distance,
+  heart rate, heart rate recovery, walking asymmetry, six minute walk distance,
+  body and sleeping wrist temperature, running power / vertical oscillation /
+  ground contact time, cycling power / cadence / speed, mindful session
+  minutes, and workouts and sleep stages as below. They have **no 30-day
+  `PatientRecord` field**: the OMOP tab and the Source Codes tab show them,
+  and a field is a decision per metric. **Body measures and blood pressure** (BMI,
+  body fat, height, waist, systolic and diastolic pressure) are read too, each a day's
+  mean under its HealthKit identifier and mapped to its standard LOINC code
+  (39156-5, 41982-0, 8302-2, 8280-0, 8480-6, 8462-4), seeded **approved**
+  (`approved` in `WEARABLE_PHONE_METRICS`): the seed approves a proposal the HL7 PHR
+  seed queued first, when nobody has proposed, reviewed or re-pointed it. Their keys
+  are the HL7 seed's, so one key covers every source. Not read: blood glucose and
+  the rest; their types come back in `unrecognized`, and every sync adds their
+  record counts to the connection's `unrecognized_types` (type, records, first
+  and last seen; never a value; 100 types at most), which staff and org
+  admins read at `GET /api/v1/open-wearables/unrecognized-types/`
+  (`?person_id=` narrows it).
+  - **Heart rate is day aggregates, not samples.** A watch writes thousands of
+    samples a day (one a second in a workout); a row each would swamp the
+    clinical tables for a value nobody reads singly. A day is its mean
+    (`heart_rate`, record keys as every mean) and its lowest and highest
+    (`heart_rate_min`, `heart_rate_max`: `OpenWearablesDay.total` holds the
+    extreme, no keys, so a repeat changes nothing and a full day still moves
+    them). A single record outside 20-250 bpm is rejected, since one artifact
+    would otherwise become the day's highest.
+  - **A workout is the day's minutes and sessions** (`workout_minutes`,
+    `workout_count`), not a row per workout: its steps and energy are in the
+    day's records already, and its type, route and laps are not stored. A
+    workout record is a session of a day, so the day is the day it started.
+  - **Sleep keeps the total and adds REM, deep and light (core) hours**
+    (`sleep_*_duration`, LOINC 93829-0, 93831-6, 93830-8). Awake and in-bed
+    spans are not stored.
+  - **Codes.** Each is filed under its HealthKit identifier in the `Apple`
+    vocabulary; a derived one adds a suffix (`...HeartRate#min`,
+    `HKWorkoutType#minutes`, `...SleepAnalysis#rem`;
+    `wearable_parsers.apple_metric_codes`). Seeded *proposed* by
+    `seed_wearable_device_mappings` (`APPLE_PHONE_METRICS`); a standard concept
+    where Athena has one, else a local phrame-wearable concept minted by
+    migration 0383 and `concept_fixtures.py`. Until a curator approves a
+    mapping the rows are unresolved or provisional.
+  - **Not available through the SDK** (so nothing to map): exercise and
+    stand minutes, walking heart rate average, environmental and headphone
+    audio levels, AFib burden, ECG. A unit this module does not
   know for a metric that has several is rejected, never guessed. Units are
   converted here (m to km, m/s to km/hr, m to cm), which the export parser
   does not do, so for distance, walking speed and step length the two paths
@@ -1984,7 +2090,7 @@ decide what it touches and how long it takes.
 The candidate set is `suggestable_mappings()`: every `proposed` row on the tab
 with **no destination yet**, whatever its provenance. A row with nothing in the
 destination column has nothing that could be overwritten — an
-`open-wearables-seed` or `hk-labs` row waiting for a concept is exactly what
+`open-wearables-seed` or `phrame-labs` row waiting for a concept is exactly what
 Suggest is for, and staging has 69 of them (67 + 2).
 
 Provenance decides only what **Replace** may re-answer. A row that already has a
@@ -3043,7 +3149,7 @@ resolved and the record rederived.
   inventory-only codes without `--include-inventory`) are born like
   `enqueue_unmapped_source_codes`'s (proposed, no destination, Seen 1), one per code
   system the inventory holds the code under, with the inventory's source metadata and a name from Athena or UMLS,
-  so the ranker sees what a curator sees. An HK-* source system, and a row the
+  so the ranker sees what a curator sees. An phrame-* source system, and a row the
   unique constraint (organization, system and code, case sensitive, any table)
   would refuse, are skipped and counted.
 - `--dry-run` counts and writes nothing and calls no model; `--skip-propose`,
@@ -3124,7 +3230,7 @@ a field, and "Patient field concepts" narrows to the ones that do
 names no scope lists them all). A disease, the search and "ranked only" narrow
 it as under any domain. A wearable code with no
 destination has no concept to appear under, and the local, non-standard
-`HK-Wearable` concepts are not listed, as on every other domain. The domain a
+`phrame-wearable` concepts are not listed, as on every other domain. The domain a
 curator chooses, Wearables or any other, is saved per account in the browser
 (`promop-concept-to-code:<user id>`, as the patient list's filters are) and
 restored when the tab next opens. The page mounts the tab only once
@@ -4549,9 +4655,9 @@ Code: `patient_portal/api/therapy_line_import.py`, which calls
 - **Regimen labels are never guessed.** A label resolves through the curated
   `TherapyRegimen` code/title, then an exact HemOnc regimen name (not a synonym:
   "R" is lenalidomide in myeloma and rituximab in lymphoma), else it is
-  quarantined under HK-Regimen with a `RegimenMappingGap` (`therapy-lines-api`).
+  quarantined under phrame-regimen with a `RegimenMappingGap` (`therapy-lines-api`).
   The label is always the line's name. `regimen_concept_id` overrides the label,
-  and must be a live HemOnc or HK-Regimen regimen (400 otherwise).
+  and must be a live HemOnc or phrame-regimen regimen (400 otherwise).
 - **Outcomes** match the disease's catalog case-insensitively and are stored in
   its spelling. An unknown outcome is a 400.
 - **One transaction, one derivation.** A refused line fails the batch (400,
@@ -4580,10 +4686,9 @@ Run generator:
 
 ### Environment conventions
 
-- **The GitHub repository is `phrame-org/promop`** (it was `healthkey-ai/promop`; the
-  organization changed). Use `phrame-org/promop` for `--repo`, `gh api repos/...` and
+- **The GitHub repository is `phrame-org/promop`** (the organization was previously `healthkey-ai`). Use `phrame-org/promop` for `--repo`, `gh api repos/...` and
   the `origin` remote (`git@github.com:phrame-org/promop.git`). Old
-  `healthkey-ai/promop` links in the docs are stale; GitHub no longer resolves the old
+  `healthkey-ai/promop` links are stale; GitHub no longer resolves the old
   name for this account, so a "repository not found" from `git` or `gh` means a stale
   remote, not lost access.
 

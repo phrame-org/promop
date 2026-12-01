@@ -344,6 +344,18 @@ export interface PatientInfo {
   walking_double_support_pct_avg_30d?: string | number;
   walking_hr_avg_30d?: number;
   flights_climbed_per_day_30d?: string | number;
+  deep_sleep_hours_avg_30d?: string | number;
+  light_sleep_hours_avg_30d?: string | number;
+  rem_sleep_hours_avg_30d?: string | number;
+  awake_hours_avg_30d?: string | number;
+  heart_rate_mean_avg_30d?: string | number;
+  heart_rate_max_avg_30d?: string | number;
+  heart_rate_min_avg_30d?: string | number;
+  sedentary_hours_per_day_30d?: string | number;
+  body_bmi_avg_30d?: string | number;
+  body_fat_pct_avg_30d?: string | number;
+  systolic_bp_avg_30d?: string | number;
+  diastolic_bp_avg_30d?: string | number;
   active_energy_per_day_30d?: string | number;
   basal_energy_per_day_30d?: string | number;
   body_mass_avg_30d?: string | number;

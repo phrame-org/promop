@@ -69,13 +69,14 @@ interface Props {
 }
 
 /**
- * The reader's own yesterday, as YYYY-MM-DD. Today's summary is still filling
- * in, and the server's clock may be a day ahead of or behind the reader's, so
- * the last whole day is named here and not left to the server.
+ * The reader's own today, as YYYY-MM-DD. Today's summary may still be filling
+ * in; a later sync replaces the day's total. The server's clock may be a day
+ * ahead of or behind the reader's, so the day is named here and not left to
+ * the server (which would stop at its own yesterday).
  */
-function localYesterday(): string {
+function localToday(): string {
   const now = new Date();
-  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
 }
@@ -121,6 +122,9 @@ export default function GarminConnectSync({
   const keyId = useId();
   const rangeId = useId();
   const helpId = useId();
+  const panelId = useId();
+  // Closed until asked for: the linked account above is the usual way in.
+  const [open, setOpen] = useState(false);
   const rememberId = useId();
   const [apiKey, setApiKey] = useState('');
   const [days, setDays] = useState(30);
@@ -177,7 +181,7 @@ export default function GarminConnectSync({
       const res = await clinicalClient().post<SyncResult>(clinicalUrl('/v1/patient-records/sync-garmin/'), {
         ...(typed ? { api_key: apiKey.trim(), remember: keep } : {}),
         days,
-        end_date: localYesterday(),
+        end_date: localToday(),
         ...(personId != null ? { person_id: personId } : {}),
       });
       setResult(res.data);
@@ -228,7 +232,19 @@ export default function GarminConnectSync({
 
   return (
     <div className="py-3 last:pb-1">
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Sync past days</h4>
+      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen(o => !o)}
+          className="inline-flex items-center gap-1 uppercase hover:text-gray-700"
+        >
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+          Sync past days
+        </button>
+      </h4>
+      <div id={panelId} hidden={!open}>
       <p id={helpId} className="mt-1 text-xs text-gray-500">
         Bring in up to 90 past days from Garmin Connect when you ask. Create a Personal API key in
         Garmin Connect on the web (Settings, Account, Personal API Token) and paste it here.{' '}
@@ -350,6 +366,7 @@ export default function GarminConnectSync({
       {error && (
         <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>
       )}
+      </div>
     </div>
   );
 }

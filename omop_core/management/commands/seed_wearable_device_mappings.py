@@ -15,6 +15,7 @@ import logging
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from omop_core.management.commands.seed_openwearables_mappings import (
@@ -22,6 +23,8 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     unit_evidence,
 )
 from omop_core.models import Concept, SourceCodeConceptMapping
+from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+from omop_core.services.wearable_parsers import apple_metric_codes
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
 
 logger = logging.getLogger(__name__)
@@ -43,28 +46,71 @@ APPLE_METRICS = [
     ('HKQuantityTypeIdentifierVO2Max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9', 'vo2_max'),
     ('HKQuantityTypeIdentifierDistanceWalkingRunning', 'Walking + running distance', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
     ('HKQuantityTypeIdentifierWalkingSpeed', 'Walking speed', 'km/hr', 'Measurement', 'LOINC', '41957-2', 'walking_speed'),
-    ('HKQuantityTypeIdentifierWalkingStepLength', 'Walking step length', 'cm', 'Measurement', 'HK-Wearable', 'HK-WEAR-STEP-LENGTH', 'walking_step_length'),
-    ('HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', 'Walking double support percentage', '%', 'Measurement', 'HK-Wearable', 'HK-WEAR-DBL-SUPPORT', 'walking_double_support_pct'),
-    ('HKQuantityTypeIdentifierWalkingHeartRateAverage', 'Walking heart rate average', 'bpm', 'Measurement', 'HK-Wearable', 'HK-WEAR-WALK-HR', 'walking_hr_avg'),
+    ('HKQuantityTypeIdentifierWalkingStepLength', 'Walking step length', 'cm', 'Measurement', 'phrame-wearable', 'phrame-wear-step-length', 'walking_step_length'),
+    ('HKQuantityTypeIdentifierWalkingDoubleSupportPercentage', 'Walking double support percentage', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-dbl-support', 'walking_double_support_pct'),
+    ('HKQuantityTypeIdentifierWalkingHeartRateAverage', 'Walking heart rate average', 'bpm', 'Measurement', 'phrame-wearable', 'phrame-wear-walk-hr', 'walking_hr_avg'),
     ('HKQuantityTypeIdentifierFlightsClimbed', 'Flights of stairs climbed', 'count', 'Observation', 'LOINC', '100304-5', 'flights_climbed'),
     ('HKQuantityTypeIdentifierActiveEnergyBurned', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1', 'active_energy'),
-    ('HKQuantityTypeIdentifierBasalEnergyBurned', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY', 'basal_energy'),
+    ('HKQuantityTypeIdentifierBasalEnergyBurned', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
     ('HKQuantityTypeIdentifierBodyMass', 'Body weight', 'kg', 'Measurement', 'LOINC', '29463-7', 'body_mass'),
     ('HKCategoryTypeIdentifierSleepAnalysis', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4', 'sleep_duration'),
 ]
+
+# What the phone sync reads from an Apple Watch beyond the list above (#2963),
+# from ``WEARABLE_PHONE_METRICS``. Seeded *proposed*: nobody has reviewed them,
+# so a reading is provisional (an unscored proposal qualifies at the floor) or
+# unresolved until a curator approves the mapping. A row the HL7 PHR seed already
+# queued for the same code is kept, and only gets a destination it has none of.
+_APPLE_CODES = apple_metric_codes()
+APPLE_PHONE_METRICS = [
+    (_APPLE_CODES[key], row['name'], row['seed_unit'],
+     'Observation' if row.get('observation') else 'Measurement', row['vocab'], row['code'], key)
+    for key, row in WEARABLE_PHONE_METRICS.items()
+]
+APPLE_PHONE_CATEGORIES = by_code({
+    category: tuple(_APPLE_CODES[key] for key, row in WEARABLE_PHONE_METRICS.items()
+                    if row['category'] == category)
+    for category in {row['category'] for row in WEARABLE_PHONE_METRICS.values()}
+})
+APPLE_PHONE_MEASURE_CLASSES = by_code({
+    measure_class: tuple(_APPLE_CODES[key] for key, row in WEARABLE_PHONE_METRICS.items()
+                         if row['measure_class'] == measure_class)
+    for measure_class in {row['measure_class'] for row in WEARABLE_PHONE_METRICS.values()}
+})
+APPLE_PHONE_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_PHONE_METRICS}
+# The ones whose destination is a standard LOINC code a curator would not argue with
+# (BMI, body fat, height, waist, blood pressure) are seeded approved; see ``approved``
+# in ``WEARABLE_PHONE_METRICS``.
+APPLE_PHONE_APPROVED_METRICS = [
+    metric for metric in APPLE_PHONE_METRICS if WEARABLE_PHONE_METRICS[metric[6]].get('approved')]
+APPLE_PHONE_PROPOSED_METRICS = [
+    metric for metric in APPLE_PHONE_METRICS if not WEARABLE_PHONE_METRICS[metric[6]].get('approved')]
 
 GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
     ('active_minutes', 'Active minutes', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
     ('resting_hr', 'Resting heart rate', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
-    ('hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'HK-Wearable', 'HK-WEAR-HRV-RMSSD', 'hrv_rmssd'),
+    ('hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
     ('respiratory_rate', 'Respiratory rate', 'breaths/min', 'Measurement', 'LOINC', '9279-1', 'respiratory_rate'),
     ('sleep_duration', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4', 'sleep_duration'),
     ('vo2_max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9', 'vo2_max'),
     ('distance', 'Walking + running distance', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
     ('active_energy', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1', 'active_energy'),
-    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'HK-Wearable', 'HK-WEAR-BASAL-ENERGY', 'basal_energy'),
+    ('basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
+    ('sleep_deep_duration', 'Deep sleep duration', 'h', 'Observation', 'LOINC', '93831-6', 'sleep_deep_duration'),
+    ('sleep_light_duration', 'Light sleep duration', 'h', 'Observation', 'LOINC', '93830-8', 'sleep_light_duration'),
+    ('sleep_rem_duration', 'REM sleep duration', 'h', 'Observation', 'LOINC', '93829-0', 'sleep_rem_duration'),
+    ('sleep_awake', 'Time awake during the night', 'h', 'Observation', 'LOINC', '93828-2', 'sleep_awake'),
+    ('hr_24h_mean', 'Heart rate, mean of the day', 'bpm', 'Measurement', 'LOINC', '41924-2', 'hr_24h_mean'),
+    ('hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
+    ('hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
+    ('flights_climbed', 'Floors climbed', 'count', 'Observation', 'LOINC', '100304-5', 'flights_climbed'),
+    ('body_mass', 'Body weight', 'kg', 'Measurement', 'LOINC', '29463-7', 'body_mass'),
+    ('body_bmi', 'Body mass index', 'kg/m2', 'Measurement', 'LOINC', '39156-5', 'body_bmi'),
+    ('body_fat_pct', 'Body fat percentage', '%', 'Measurement', 'LOINC', '41982-0', 'body_fat_pct'),
+    ('bp_systolic', 'Systolic blood pressure', 'mmHg', 'Measurement', 'LOINC', '8480-6', 'bp_systolic'),
+    ('bp_diastolic', 'Diastolic blood pressure', 'mmHg', 'Measurement', 'LOINC', '8462-4', 'bp_diastolic'),
 ]
 
 # The metrics an Oura Ring export carries (``oura_parser``), mapped to the
@@ -74,12 +120,20 @@ OURA_METRICS = [
     ('oura_steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
     ('oura_active_minutes', 'Active minutes (high and medium activity)', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
     ('oura_resting_hr', 'Resting heart rate (lowest heart rate of the night)', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
-    ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'HK-Wearable', 'HK-WEAR-HRV-RMSSD', 'hrv_rmssd'),
+    ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('oura_spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
     ('oura_respiratory_rate', 'Respiratory rate (average breathing rate in sleep)', 'breaths/min', 'Measurement', 'LOINC', '9279-1', 'respiratory_rate'),
     ('oura_sleep_duration', 'Sleep duration', 'h', 'Observation', 'LOINC', '93832-4', 'sleep_duration'),
     ('oura_vo2_max', 'VO2 max', 'mL/kg/min', 'Measurement', 'LOINC', '94122-9', 'vo2_max'),
     ('oura_active_energy', 'Active energy burned', 'kcal', 'Measurement', 'LOINC', '93819-1', 'active_energy'),
+    ('oura_sleep_deep_duration', 'Deep sleep duration', 'h', 'Observation', 'LOINC', '93831-6', 'sleep_deep_duration'),
+    ('oura_sleep_light_duration', 'Light sleep duration', 'h', 'Observation', 'LOINC', '93830-8', 'sleep_light_duration'),
+    ('oura_sleep_rem_duration', 'REM sleep duration', 'h', 'Observation', 'LOINC', '93829-0', 'sleep_rem_duration'),
+    ('oura_sleep_awake', 'Time awake during the night', 'h', 'Observation', 'LOINC', '93828-2', 'sleep_awake'),
+    ('oura_hr_24h_mean', 'Heart rate, mean of the day', 'bpm', 'Measurement', 'LOINC', '41924-2', 'hr_24h_mean'),
+    ('oura_hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
+    ('oura_hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
+    ('oura_sedentary_time', 'Sedentary time', 'h', 'Observation', 'LOINC', '87705-0', 'sedentary_time'),
 ]
 
 # Each metric's category in the wearable mapping proposal, as
@@ -109,19 +163,25 @@ APPLE_CATEGORIES = by_code({
 })
 
 GARMIN_CATEGORIES = by_code({
-    'Activity': ('steps', 'active_minutes', 'distance', 'active_energy', 'basal_energy'),
-    'Heart & Cardiovascular': ('resting_hr', 'hrv_rmssd'),
+    'Activity': ('steps', 'active_minutes', 'distance', 'active_energy', 'basal_energy',
+                 'flights_climbed'),
+    'Heart & Cardiovascular': ('resting_hr', 'hrv_rmssd', 'hr_24h_mean', 'hr_24h_max',
+                               'hr_24h_min', 'bp_systolic', 'bp_diastolic'),
     'Blood & Respiratory': ('spo2', 'respiratory_rate'),
+    'Body Composition': ('body_mass', 'body_bmi', 'body_fat_pct'),
     'Fitness': ('vo2_max',),
-    'Sleep': ('sleep_duration',),
+    'Sleep': ('sleep_duration', 'sleep_deep_duration', 'sleep_light_duration',
+              'sleep_rem_duration', 'sleep_awake'),
 })
 
 OURA_CATEGORIES = by_code({
-    'Activity': ('oura_steps', 'oura_active_minutes', 'oura_active_energy'),
-    'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd'),
+    'Activity': ('oura_steps', 'oura_active_minutes', 'oura_active_energy', 'oura_sedentary_time'),
+    'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd', 'oura_hr_24h_mean',
+                               'oura_hr_24h_max', 'oura_hr_24h_min'),
     'Blood & Respiratory': ('oura_spo2', 'oura_respiratory_rate'),
     'Fitness': ('oura_vo2_max',),
-    'Sleep': ('oura_sleep_duration',),
+    'Sleep': ('oura_sleep_duration', 'oura_sleep_deep_duration', 'oura_sleep_light_duration',
+              'oura_sleep_rem_duration', 'oura_sleep_awake'),
 })
 
 # How each adapter produces the metric's value, as
@@ -149,25 +209,41 @@ APPLE_MEASURE_CLASSES = by_code({
 })
 
 GARMIN_MEASURE_CLASSES = by_code({
-    'Direct measurement': ('spo2', 'respiratory_rate'),
+    'Direct measurement': ('spo2', 'respiratory_rate', 'body_mass', 'body_bmi', 'body_fat_pct',
+                           'bp_systolic', 'bp_diastolic'),
     'Aggregate over interval': (
         'steps', 'active_minutes', 'resting_hr', 'distance', 'sleep_duration', 'hrv_rmssd',
+        'flights_climbed', 'hr_24h_mean', 'hr_24h_max', 'hr_24h_min',
     ),
-    'Algorithmic estimate': ('vo2_max', 'active_energy', 'basal_energy'),
+    'Algorithmic estimate': ('vo2_max', 'active_energy', 'basal_energy', 'sleep_deep_duration',
+                             'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake'),
 })
 
 OURA_MEASURE_CLASSES = by_code({
     'Direct measurement': ('oura_spo2', 'oura_respiratory_rate'),
     'Aggregate over interval': (
         'oura_steps', 'oura_active_minutes', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
+        'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time',
     ),
-    'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy'),
+    'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_sleep_deep_duration',
+                             'oura_sleep_light_duration', 'oura_sleep_rem_duration',
+                             'oura_sleep_awake'),
 })
 
 # {source_code: metric_key}, from the last element of each metric's tuple.
 APPLE_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_METRICS}
 GARMIN_METRIC_KEYS = {metric[0]: metric[6] for metric in GARMIN_METRICS}
 OURA_METRIC_KEYS = {metric[0]: metric[6] for metric in OURA_METRICS}
+
+
+# Rows seeded *proposed* although their vocabulary is seeded approved, because
+# what the device reports is not quite what the standard concept means, so a
+# curator should look before readings count as accepted. Readings under them
+# are provisional until then. (Every Oura row is proposed already.)
+PROPOSED_ROWS = frozenset({
+    # Garmin's awake time counts time awake in bed, beyond "nighttime awakening".
+    ('Garmin', 'sleep_awake'),
+})
 
 
 class Command(BaseCommand):
@@ -184,7 +260,7 @@ class Command(BaseCommand):
 
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
-        for metrics in (APPLE_METRICS, GARMIN_METRICS, OURA_METRICS):
+        for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, GARMIN_METRICS, OURA_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
                 lookup_keys.add((d_vocab, d_code))
 
@@ -202,13 +278,19 @@ class Command(BaseCommand):
                 concepts[(vocab, c.concept_code)] = c
 
         device_sets = [
-            ('Apple', APPLE_METRICS, 'hk-wearables-apple',
+            ('Apple', APPLE_METRICS, 'phrame-wearables-apple',
              APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
-            ('Garmin', GARMIN_METRICS, 'hk-wearables-garmin',
+            ('Apple', APPLE_PHONE_PROPOSED_METRICS, 'phrame-wearables-apple-watch',
+             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
+            # Approved from the start. A row the HL7 PHR seed queued first for the same
+            # code is approved too, when nobody has touched it (the phone's approved set).
+            ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
+             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
+            ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
              GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
             # Not yet reviewed by a curator: proposed, so an Oura reading is
             # provisional until someone approves the mapping.
-            ('Oura', OURA_METRICS, 'hk-wearables-oura',
+            ('Oura', OURA_METRICS, 'phrame-wearables-oura',
              OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
         ]
 
@@ -249,6 +331,7 @@ class Command(BaseCommand):
                         )
                         continue
 
+                    row_status = 'proposed' if (source_vocab, src_code) in PROPOSED_ROWS else seed_status
                     _, was_created = SourceCodeConceptMapping.objects.get_or_create(
                         organization=None,
                         source_vocabulary_id=source_vocab,
@@ -261,7 +344,7 @@ class Command(BaseCommand):
                             'omop_table': omop_table,
                             'source_unit_evidence': unit_evidence(unit),
                             **described,
-                            'status': seed_status,
+                            'status': row_status,
                             'origin': 'import',
                             'origin_system': origin_system,
                             'source': 'HealthKey',
@@ -272,7 +355,18 @@ class Command(BaseCommand):
                         created += 1
                     else:
                         existed += 1
-                        if seed_status == 'proposed':
+                        if metrics is APPLE_PHONE_APPROVED_METRICS:
+                            # Seeded as a proposal by the HL7 PHR seed and never reviewed:
+                            # no proposer, no reviewer, and the destination is this one.
+                            SourceCodeConceptMapping.objects.filter(
+                                organization=None, source_vocabulary_id=source_vocab,
+                                source_code=src_code, status='proposed',
+                                proposed_by__isnull=True, reviewer__isnull=True,
+                            ).filter(Q(target_concept__isnull=True) | Q(target_concept=target)).update(
+                                status='approved', target_concept=target,
+                                destination_vocabulary_id=d_vocab, omop_table=omop_table,
+                                domain_id=domain, updated_at=timezone.now())
+                        if row_status == 'proposed':
                             # A code an upload queued before this seed ran has no
                             # destination and never would: fill it, still proposed,
                             # and only where nobody has chosen one.
@@ -317,7 +411,7 @@ class Command(BaseCommand):
                         f'{unresolved} without target concept (of {count} total).'
                     ))
 
-        total = len(APPLE_METRICS) + len(GARMIN_METRICS) + len(OURA_METRICS)
+        total = len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(GARMIN_METRICS) + len(OURA_METRICS)
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '

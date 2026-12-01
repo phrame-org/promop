@@ -34,8 +34,8 @@ class Installation:
 
     @property
     def sign_off(self) -> str:
-        """Who an email from it is from: the installation, or HealthKey for PROMOP."""
-        return self.name if self.slug else "The HealthKey team"
+        """Who an email from it is from: the installation, or the PROMOP team."""
+        return self.name if self.slug else "The PROMOP team"
 
 
 # Roles that run an organisation rather than belong to it as its patient or

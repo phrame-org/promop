@@ -15,7 +15,7 @@ Future schema, mapping review, repairs and delivery gates belong to the
 | [Mapping plan](field_concept_mapping_plan.md) | Unresolved meanings, proposed capabilities, dependencies and acceptance |
 
 The generated inventory is the field-by-field evidence source
-([PR #1284](https://github.com/healthkey-ai/promop/pull/1284), merged). Its
+([PR #1284](https://github.com/phrame-org/promop/pull/1284), merged). Its
 [manifest](field-mapping-inventory/manifest.json) includes source revisions,
 field and option identities, existing recipes, candidate evidence and validation
 flags; its [coverage report](field-mapping-inventory/coverage.md) states the
@@ -857,7 +857,7 @@ non-dry-run load, `--concepts-only` included, by running
 [field concept resolution service](../omop_core/services/field_concept_resolution.py):
 every mapping with no concept is pointed at the Concept its pair names, in
 batches, and the load log reports how many rows resolved and which are still
-unresolved (a code outside the load scope, or a HealthKey concept this
+unresolved (a code outside the load scope, or a PHRAME concept this
 instance has not minted). The pair is the row's own text, or, for a row
 whose text is blank, the pair the fixture resolved that field to (the three
 SCT rows are keyed by `source_value` and carry no code). Each row is saved
@@ -1006,7 +1006,7 @@ records what remains unresolved. These references do not certify a deployment's
 vocabulary or migration state.
 
 The former September 11 manual audit, duplicated issue tables and staging receipt
-remain in [repository history](https://github.com/healthkey-ai/promop/blob/4302c975dfd0098209c2b0a53e7b06548041cd5b/field_to_concept_mapping.md).
+remain in [repository history](https://github.com/phrame-org/promop/blob/4302c975dfd0098209c2b0a53e7b06548041cd5b/field_to_concept_mapping.md).
 The [initial approval artifact](patient_field_mapping_initial_approvals.json)
 retains its original audit notes and filename references as historical evidence;
 it is not rewritten by documentation renames or used as current approval status.

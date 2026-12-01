@@ -1724,7 +1724,7 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
             # source_value derivation cannot find the row the editor writes, so
             # the mapping stays advisory however complete it otherwise looks.
             'source_value', 'value_kind', 'type_concept_id',
-            'value_vocabulary', 'multiple', 'makes_field_writable',
+            'value_vocabulary', 'multiple', 'read_only', 'makes_field_writable',
             # Which patient tab the field renders on, last and on its own row
             # (#2328). Blank keeps the code's placement; "omop" is unplaced.
             'tab',
@@ -1958,6 +1958,8 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
     omop_table = serializers.CharField(max_length=30)
     unit = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
     notes = serializers.CharField(required=False, allow_blank=True, default='')
+    # Shown but not typeable. Editable is the default.
+    read_only = serializers.BooleanField(required=False, default=False)
     formula = serializers.CharField(required=False, allow_blank=False)
     # Disease Category codes; empty or omitted makes the field part of the
     # base record, a field of every patient (#2331).
@@ -2112,6 +2114,7 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
 
         request = self.context['request']
         concept = validated_data.pop('concept')
+        read_only = validated_data.pop('read_only', False)
         validated_data.pop('confirm_patient_record')
         formula = validated_data.pop('formula', None)
         diseases = validated_data.pop('diseases', [])
@@ -2130,6 +2133,7 @@ class CustomPatientFieldCreateSerializer(serializers.Serializer):
                 unit=validated_data.pop('unit'),
                 notes=validated_data.pop('notes'),
                 source_value=f"custom:{validated_data['field_name']}",
+                read_only=read_only,
                 tab=validated_data['tab'],
                 value_kind=(
                     'number' if validated_data['field_type'] == 'number'

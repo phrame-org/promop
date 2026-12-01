@@ -455,7 +455,7 @@ score and should be introduced after the core accounting is trustworthy:
 - concept-0 row count created by the batch;
 - codes whose mapping changed after the batch and rows awaiting or completing
   repoint/refresh;
-- mappings to local `HK-*` quarantine concepts versus standard concepts;
+- mappings to local `phrame-*` quarantine concepts versus standard concepts;
 - retired destination concepts and source/domain conflicts.
 
 ### Operational health

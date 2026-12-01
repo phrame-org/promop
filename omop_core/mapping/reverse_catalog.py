@@ -28,7 +28,7 @@ def current_concepts():
     return Concept.objects.filter(
         Q(invalid_reason__isnull=True) | Q(invalid_reason=''),
         valid_start_date__lte=today, valid_end_date__gte=today,
-    ).exclude(vocabulary__vocabulary_id__startswith='HK-').exclude(source='HealthKey')
+    ).exclude(vocabulary__vocabulary_id__startswith='phrame-').exclude(source='HealthKey')
 
 
 def _candidate(kind, row, domain_id):
@@ -111,7 +111,7 @@ def _catalog_queries(concept, *, strategies, terms, merged=False):
             pk=concept.pk,
         ), concept, 'vocabulary_id', 'concept_code')
         publisher = _compatible_catalog(SourceVocabularyTerm.objects.filter(retired=False).exclude(
-            vocabulary__vocabulary_id__startswith='HK-',
+            vocabulary__vocabulary_id__startswith='phrame-',
         ), concept, 'vocabulary_id', 'code')
         terms = [term for term in terms if len(term.strip()) >= 3]
         if merged:
@@ -244,7 +244,7 @@ def refresh_catalog_candidate(candidate, concept):
     if row is None:
         return None
     fresh = _candidate(kind, row, concept.domain_id)
-    if (fresh is None or fresh['source_vocabulary_id'].startswith('HK-')
+    if (fresh is None or fresh['source_vocabulary_id'].startswith('phrame-')
             or fresh['source_revision'] != candidate.get('source_revision')):
         return None
     known = Concept.objects.filter(vocabulary_id=fresh['source_vocabulary_id'], concept_code=fresh['source_code'])

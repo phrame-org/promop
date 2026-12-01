@@ -426,7 +426,7 @@ class ValuesView(APIView):
 
         concept = Concept.objects.filter(
             concept_code=concept_code,
-            vocabulary_id__in=['LOINC', 'HK-Labs'],
+            vocabulary_id__in=['LOINC', 'phrame-labs'],
         ).first()
         if not concept:
             return Response(
@@ -437,7 +437,7 @@ class ValuesView(APIView):
         category_cache = _build_category_cache()
         if concept.vocabulary_id == 'LOINC':
             category = category_cache.get(concept.concept_code, 'Other')
-        elif concept.vocabulary_id == 'HK-Labs':
+        elif concept.vocabulary_id == 'phrame-labs':
             category = 'Other'
         else:
             category = 'Other'

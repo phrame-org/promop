@@ -25,7 +25,7 @@ vi.mock("@/api/axios", () => ({
 
 /**
  * Fixtures put an *external* code system (or none) on the source side and a
- * different concept on the destination. The previous suite mapped HK-Wearable
+ * different concept on the destination. The previous suite mapped phrame-wearable
  * codes to the concepts carrying them, which encoded the direction bug of #834.
  */
 const proposedRow = {
@@ -38,7 +38,7 @@ const proposedRow = {
   destination_concept_id: 2039000101,
   destination_concept_name: "M-PROTEIN, SERUM",
   destination_concept_code: "hkl:m-protein-serum",
-  destination_vocabulary_id: "HK-Labs",
+  destination_vocabulary_id: "phrame-labs",
   destination_concept_class_id: "Lab Test",
   destination_omop_table: "measurement",
   destination_domain_id: "Measurement",
@@ -46,7 +46,7 @@ const proposedRow = {
   status: "proposed" as const,
   notes: "",
   origin: "import",
-  origin_system: "hk-labs",
+  origin_system: "phrame-labs",
   created_by: "",
   reviewer: "",              // never approved: the queue row this dialog exists for
   reviewed_at: null,
@@ -63,7 +63,7 @@ const approvedRow = {
   destination_concept_id: 3046299,
   destination_concept_name: "Protein.monoclonal [Mass/volume] in Serum",
   destination_concept_code: "33358-3",
-  destination_vocabulary_id: "HK-Labs",
+  destination_vocabulary_id: "phrame-labs",
   destination_concept_class_id: "Lab Test",
   status: "approved" as const,
   origin: "curator",
@@ -117,7 +117,7 @@ const reference = {
   destination_vocabularies: [
     { vocabulary_id: "SNOMED", vocabulary_name: "SNOMED", is_local: false },
     { vocabulary_id: "LOINC", vocabulary_name: "LOINC", is_local: false },
-    { vocabulary_id: "HK-Labs", vocabulary_name: "HealthKey Labs", is_local: true },
+    { vocabulary_id: "phrame-labs", vocabulary_name: "HealthKey Labs", is_local: true },
   ],
   omop_tables: {
     Condition: "condition",
@@ -994,7 +994,7 @@ describe("CodeMappingPage", () => {
   });
 
   it("lands on the tab that has review work, not the first tab", async () => {
-    // SNOMED sorts first; the proposals are in HK-Labs. Defaulting to SNOMED
+    // SNOMED sorts first; the proposals are in phrame-labs. Defaulting to SNOMED
     // would make the queue look empty when it is not.
     renderPage();
     expect(await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).toBeInTheDocument();
@@ -1787,7 +1787,7 @@ describe("CodeMappingPage", () => {
       const values = Array.from(select.options).map((o) => o.value);
       expect(values[0]).toBe("");             // uncoded is a real answer, and first
       expect(values).toContain("LOINC");
-      expect(values.some((v) => v.startsWith("HK-"))).toBe(false);
+      expect(values.some((v) => v.startsWith("phrame-"))).toBe(false);
     });
 
     it("re-scopes the source code systems and the destination table when Domain changes", async () => {
@@ -1988,7 +1988,7 @@ describe("CodeMappingPage", () => {
 
     it("shows Standard Concept as S for an Athena concept and blank for a mint", async () => {
       await openDialog();
-      // The row's destination is an HK-Labs mint: not standard.
+      // The row's destination is an phrame-labs mint: not standard.
       expect(screen.getByTestId("standard-concept")).toHaveValue("");
 
       fireEvent.change(screen.getByLabelText("Search destination concepts"), {
@@ -2051,7 +2051,7 @@ describe("CodeMappingPage", () => {
       mockPost.mockResolvedValue({ data: { candidates: [loincHit], review_token: "checked" } });
       fireEvent.click(screen.getByRole("button", { name: "Mint new concept" }));
       const mint = within(screen.getByRole("dialog", { name: "Mint new concept" }));
-      fireEvent.change(mint.getByLabelText("Custom vocabulary group"), { target: { value: "HK-Labs" } });
+      fireEvent.change(mint.getByLabelText("Custom vocabulary group"), { target: { value: "phrame-labs" } });
       fireEvent.change(mint.getByLabelText("Concept code"), { target: { value: "custom-protein" } });
       fireEvent.click(mint.getByText("Check existing destinations"));
       fireEvent.click(await mint.findByRole("button", { name: /Protein.monoclonal/ }));
@@ -2070,7 +2070,7 @@ describe("CodeMappingPage", () => {
       });
       await waitFor(() => {
         const call = mockGet.mock.calls.find((c) => c[0] === "/v1/concepts/search/");
-        expect(call?.[1]?.params?.vocabulary_id).toBe("HK-Labs");
+        expect(call?.[1]?.params?.vocabulary_id).toBe("phrame-labs");
       });
     });
 
@@ -2161,7 +2161,7 @@ describe("CodeMappingPage", () => {
 
     it("shows import provenance so an SME knows what they are reviewing", async () => {
       await openDialog();
-      expect(screen.getByText(/Proposed by import/)).toHaveTextContent("hk-labs");
+      expect(screen.getByText(/Proposed by import/)).toHaveTextContent("phrame-labs");
       // The occurrence count moved out of the provenance line and onto its own
       // badge in #1080, alongside the new Seen column. The text is split across
       // elements, so match the badge that contains it.
@@ -2333,7 +2333,7 @@ describe("CodeMappingPage", () => {
     });
 
     it("shows a source system the domain's catalogue does not list", async () => {
-      // An ICD-10-CM-coded row minted into HK-Labs has domain Measurement,
+      // An ICD-10-CM-coded row minted into phrame-labs has domain Measurement,
       // whose catalogue has no ICD10CM. Falling back to the first option
       // rendered it as "uncoded" — the defect this page exists to remove.
       renderPage([{ ...proposedRow, source_vocabulary_id: "ICD10CM", domain_id: "Measurement" }]);
@@ -2388,7 +2388,7 @@ describe("CodeMappingPage", () => {
       await screen.findByText("Edit Mapping");
 
       const provenance = screen.getByTestId("mapping-provenance");
-      expect(provenance).toHaveTextContent("Provenance hk-labs");
+      expect(provenance).toHaveTextContent("Provenance phrame-labs");
       // Provenance, then Status, then the actions: left, middle, right.
       const footer = provenance.parentElement!;
       expect(footer.children[0]).toBe(provenance);

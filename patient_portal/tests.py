@@ -507,8 +507,9 @@ class FhirUploadStringLabValueTest(FhirUploadBase):
                     'category': [{'coding': [{
                         'system': 'http://terminology.hl7.org/CodeSystem/observation-category',
                         'code': 'laboratory'}]}],
-                    'code': {'coding': [{'system': 'http://loinc.org', 'code': '21908-9-riss',
-                                         'display': 'R-ISS stage'}], 'text': 'R-ISS stage'},
+                    'code': {'coding': [{'system': 'https://healthkey.ai/fhir/CodeSystem/hk-observation',
+                                         'code': 'hko:r-iss-stage', 'display': 'R-ISS stage'}],
+                             'text': 'R-ISS stage'},
                     'valueString': 'R-ISS III',
                 }},
             ],
@@ -578,7 +579,7 @@ class FhirUploadStringLabValueTest(FhirUploadBase):
                     ],
                 }},
                 _obs('21908-9', 'ISS stage', 'ISS II'),
-                _obs('21908-9-riss', 'R-ISS stage', 'R-ISS III'),
+                _obs('hko:r-iss-stage', 'R-ISS stage', 'R-ISS III'),
             ],
         }
         bundle_bytes = json.dumps(bundle).encode('utf-8')
@@ -685,7 +686,7 @@ def _make_fl_bundle():
                 'id': 'cond-fl-001',
                 'subject': {'reference': f'Patient/{patient_id}'},
                 'code': {'text': 'Follicular Lymphoma', 'coding': [
-                    {'system': 'http://snomed.info/sct', 'code': '413448000',
+                    {'system': 'http://snomed.info/sct', 'code': '308121000',
                      'display': 'Follicular non-Hodgkin lymphoma'},
                 ]},
                 'onsetDateTime': '2020-06-01',
@@ -1182,7 +1183,7 @@ class FhirUploadComponentIdsTest(FhirUploadBase):
 # ---------------------------------------------------------------------------
 
 class FhirUploadRegimenHygieneTest(FhirUploadBase):
-    """Unmatched regimen names are quarantined under HK-Regimen (never minted
+    """Unmatched regimen names are quarantined under phrame-regimen (never minted
     under HemOnc), real HemOnc name matches win, and invalid inbound HemOnc
     concept_ids are rejected rather than persisted."""
 
@@ -1257,7 +1258,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
             'FHIR upload minted a fake HemOnc concept',
         )
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Regimen', concept_code='hkr:ac-t',
+            vocabulary_id='phrame-regimen', concept_code='hkr:ac-t',
         )
         self.assertIsNone(quarantine.standard_concept)
         self.assertEqual(quarantine.source, 'HealthKey')
@@ -1278,7 +1279,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         de = DrugExposure.objects.get(drug_source_value='AC-T')
         self.assertEqual(de.drug_concept_id, matched.concept_id)
         self.assertFalse(Concept.objects.filter(
-            vocabulary_id='HK-Regimen', concept_code='hkr:ac-t',
+            vocabulary_id='phrame-regimen', concept_code='hkr:ac-t',
         ).exists())
         self.assertFalse(RegimenMappingGap.objects.filter(
             normalized_name='ac-t',
@@ -1344,7 +1345,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
     def test_supplemental_rxnav_miss_quarantined_not_crash(self):
         """RxNav returning nothing for a supplemental MedicationRequest must
         not crash the upload (drug_concept is NOT NULL) — the name is
-        quarantined under HK-Drug instead."""
+        quarantined under phrame-drug instead."""
         def mutate(bundle):
             self._add_medication_request(bundle, {
                 'coding': [{
@@ -1358,7 +1359,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         self.assertIn(resp.status_code, [200, 201], msg=getattr(resp, 'data', ''))
 
         de = DrugExposure.objects.get(drug_source_value='99999999')
-        self.assertEqual(de.drug_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(de.drug_concept.vocabulary_id, 'phrame-drug')
         self.assertIsNone(de.drug_concept.standard_concept)
         self.assertFalse(
             Concept.objects.filter(
@@ -1446,7 +1447,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         self.assertIn(resp.status_code, [200, 201], msg=getattr(resp, 'data', ''))
 
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Observation', concept_code='hko:loinc-99999-9',
+            vocabulary_id='phrame-observation', concept_code='hko:loinc-99999-9',
         )
         self.assertIsNone(quarantine.standard_concept)
         self.assertEqual(quarantine.source, 'HealthKey')
@@ -1462,7 +1463,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
 
     def test_procedure_unknown_snomed_quarantined_under_hk_procedure(self):
         """The default bundle's breast-biopsy procedure (SNOMED 387713003, not
-        loaded locally) must quarantine under HK-Procedure — never mint under
+        loaded locally) must quarantine under phrame-procedure — never mint under
         SNOMED, never fall back to an arbitrary Procedure concept."""
         from omop_core.models import ProcedureOccurrence, RegimenMappingGap
         resp = self._upload()
@@ -1475,7 +1476,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
             'FHIR upload minted a concept under SNOMED',
         )
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Procedure', concept_code='hkp:snomed-387713003',
+            vocabulary_id='phrame-procedure', concept_code='hkp:snomed-387713003',
         )
         self.assertIsNone(quarantine.standard_concept)
         self.assertEqual(quarantine.source, 'HealthKey')
@@ -1508,7 +1509,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
 
     def test_mixed_case_regimen_acronym_quarantined_as_regimen(self):
         """Short mixed-case acronyms (VRd, KRd) are regimen names, not generic
-        drugs — they quarantine under HK-Regimen, not HK-Drug."""
+        drugs — they quarantine under phrame-regimen, not phrame-drug."""
         def mutate(bundle):
             for entry in bundle['entry']:
                 resource = entry['resource']
@@ -1518,7 +1519,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         resp = self._upload(mutate)
         self.assertIn(resp.status_code, [200, 201], msg=getattr(resp, 'data', ''))
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Regimen', concept_code='hkr:vrd',
+            vocabulary_id='phrame-regimen', concept_code='hkr:vrd',
         )
         de = DrugExposure.objects.get(drug_source_value='VRd')
         self.assertEqual(de.drug_concept_id, quarantine.concept_id)
@@ -7298,6 +7299,7 @@ class ConceptSearchTest(_ConceptFixtureBase):
             'concept_class_id': 'Clinical Finding',
             'standard_concept': 'S',
             'invalid_reason': None,
+            'is_code_mapping_target': False,
         })
 
     def test_search_result_carries_vocabulary_version(self):
@@ -7430,8 +7432,8 @@ class ConceptSearchTest(_ConceptFixtureBase):
                 870005,  # exact code
                 870004,  # exact name
                 870003,  # prefix, standard
+                870001,  # contains, standard: every standard concept before a non-standard one
                 870002,  # prefix, non-standard
-                870001,  # contains
             ],
         )
 
@@ -9153,8 +9155,8 @@ class OrgVocabularyUsageAPITest(TestCase):
             9800001, 'Breast cancer', '254837009', 'SNOMED', 'Condition',
         )
         self.hk = self._concept(
-            2000000101, 'HealthKey wearable stride', 'HK-WEAR-STRIDE',
-            'HK-Wearable', 'Measurement', source='HealthKey',
+            2000000101, 'HealthKey wearable stride', 'phrame-wear-stride',
+            'phrame-wearable', 'Measurement', source='HealthKey',
         )
         self.fhir = self._concept(
             9800003, 'FHIR-coded legacy row', 'FHIR-LEGACY', 'FHIR', 'Observation',
@@ -16729,7 +16731,7 @@ class UserlessOAuthTokenDetailTest(TestCase):
     """An OAuth2 client_credentials token has no resource owner
     (AccessToken.user is None), so request.user is None on the patient-record
     detail/write handlers. They must fail *closed* (per-patient denial -> 404),
-    never 500. Regression for healthkey-ai/promop#330.
+    never 500. Regression for phrame-org/promop#330.
     """
 
     @classmethod
@@ -18513,7 +18515,7 @@ class WearableHrvStatisticTest(TestCase):
         # SDNN keeps the genuine LOINC; RMSSD has none and is locally minted.
         self.assertEqual(WEARABLE_CONCEPT_CODE['hrv_sdnn'], '80404-7')
         self.assertEqual(WEARABLE_CONCEPT_VOCAB['hrv_sdnn'], 'LOINC')
-        self.assertEqual(WEARABLE_CONCEPT_VOCAB['hrv_rmssd'], 'HK-Wearable')
+        self.assertEqual(WEARABLE_CONCEPT_VOCAB['hrv_rmssd'], 'phrame-wearable')
 
     def test_rmssd_is_not_mapped_to_a_loinc_code(self):
         """Guards the specific regression: aliasing RMSSD onto an SDNN code."""
@@ -18524,7 +18526,7 @@ class WearableHrvStatisticTest(TestCase):
             WEARABLE_CONCEPT_VOCAB['hrv_rmssd'], 'LOINC',
             'RMSSD has no LOINC concept — verified against a full Athena load. '
             'Mapping it to any LOINC code misstates the statistic.')
-        self.assertTrue(WEARABLE_CONCEPT_CODE['hrv_rmssd'].startswith('HK-'))
+        self.assertTrue(WEARABLE_CONCEPT_CODE['hrv_rmssd'].startswith('phrame-'))
 
     def _parse_fit_with_messages(self, messages):
         """Run parse_garmin_fit against synthetic FIT messages.
@@ -18718,7 +18720,7 @@ class WearableUploadEndpointTest(TestCase):
 
         # Create concepts for wearable metrics in the vocabulary and domain each
         # metric actually uses — most are LOINC, four are locally-minted
-        # HK-Wearable, and four are Observation-domain. upload_wearable resolves
+        # phrame-wearable, and four are Observation-domain. upload_wearable resolves
         # by (vocabulary_id, concept_code) and routes on concept.domain_id, so a
         # fixture that flattens either would not exercise the real behaviour.
         from omop_core.services.mappings import (
@@ -18782,7 +18784,7 @@ class WearableUploadEndpointTest(TestCase):
         # fixture cannot vouch for a mapping Athena would reject.
         # The vocabulary must be the genuine 'Type Concept', not a TEST stub:
         # upload_wearable rejects a 32865 row from any other vocabulary, because
-        # lab_results.sync can mint a shadow row at that id under HK-Labs.
+        # lab_results.sync can mint a shadow row at that id under phrame-labs.
         type_domain = Domain.objects.get(domain_id='Type Concept')
         type_vocab, _ = Vocabulary.objects.get_or_create(
             vocabulary_id='Type Concept',
@@ -18884,10 +18886,10 @@ class WearableUploadEndpointTest(TestCase):
                 person=self.person, observation_concept=rhr_concept).exists())
 
     def test_locally_minted_metric_resolves_in_hk_vocabulary(self):
-        """HK-Wearable metrics resolve by (vocabulary_id, concept_code).
+        """phrame-wearable metrics resolve by (vocabulary_id, concept_code).
 
         walking_step_length has no LOINC equivalent, so it is minted under
-        HK-Wearable. A LOINC-scoped lookup would miss it and drop the sample.
+        phrame-wearable. A LOINC-scoped lookup would miss it and drop the sample.
         """
         from omop_core.models import Measurement
 
@@ -18997,7 +18999,7 @@ class WearableUploadEndpointTest(TestCase):
     def test_shadow_type_concept_is_rejected(self):
         """A locally-minted row at 32865 must not be used as provenance.
 
-        lab_results.sync._ensure_concept mints concept_id 32865 into HK-Labs
+        lab_results.sync._ensure_concept mints concept_id 32865 into phrame-labs
         when Athena is absent. Accepting it would type every wearable row with
         a HealthKey concept squatting a genuine Athena id (#415).
         """
@@ -19007,11 +19009,11 @@ class WearableUploadEndpointTest(TestCase):
 
         before = Measurement.objects.filter(person=self.person).count()
         Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
-            defaults={'vocabulary_name': 'HK-Labs', 'vocabulary_concept_id': 0},
+            vocabulary_id='phrame-labs',
+            defaults={'vocabulary_name': 'phrame-labs', 'vocabulary_concept_id': 0},
         )
         Concept.objects.filter(concept_id=WEARABLE_TYPE_CONCEPT_ID).update(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             concept_code='hkl:fallback-32865',
             source='HealthKey',
         )
@@ -19538,6 +19540,11 @@ class GarminSyncEndpointTest(TestCase):
 
     def test_a_metric_with_no_garmin_mapping_is_kept_unresolved_and_queued(self):
         from omop_core.models import Measurement, SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966, so this is an instance where
+        # seed_wearable_device_mappings has not run since the code was added:
+        # no row for it at all.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         resp, _ = self._sync([self._sample('body_mass', 70.0), self._sample('steps', 9200.0)])
         self.assertEqual(resp.data['samples_created'], 2)
         self.assertEqual(resp.data['unmapped_samples'], 0)
@@ -21519,7 +21526,7 @@ class PartialPatchValueColumnTest(TestCase):
 
     def test_row_level_patch_still_coerces_a_boolean_assertion(self):
         """The stored source value supplies the context a partial write omits."""
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             f'/api/v1/measurements/{m.measurement_id}/',
             {'value_as_string': 'yes'}, format='json')
@@ -21529,7 +21536,7 @@ class PartialPatchValueColumnTest(TestCase):
         self.assertEqual(m.value_as_number, 1)
 
     def test_row_level_patch_still_rejects_a_bad_assertion_value(self):
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             f'/api/v1/measurements/{m.measurement_id}/',
             {'value_as_string': 'sort of'}, format='json')
@@ -21539,7 +21546,7 @@ class PartialPatchValueColumnTest(TestCase):
 
     def test_bulk_update_coerces_a_boolean_assertion_the_same_way(self):
         """Parity with the row level path, which reads it off the instance."""
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id, 'value_as_string': 'yes'}],
@@ -21550,7 +21557,7 @@ class PartialPatchValueColumnTest(TestCase):
         self.assertEqual(m.value_as_number, 1)
 
     def test_bulk_update_rejects_a_bad_assertion_value(self):
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id, 'value_as_string': 'sort of'}],
@@ -21566,7 +21573,7 @@ class PartialPatchValueColumnTest(TestCase):
             'measurement_concept': self.m_concept.concept_id,
             'measurement_date': '2024-02-02',
             'measurement_type_concept': self.type_concept.concept_id,
-            'measurement_source_value': '8659-8',
+            'measurement_source_value': '13197004',
             'value_as_string': 'yes',
         }, format='json')
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
@@ -21577,7 +21584,7 @@ class PartialPatchValueColumnTest(TestCase):
     def test_an_explicit_number_wins_over_the_stored_string(self):
         """Patching an assertion from 1 to 0 must not stay true."""
         m = self._measurement(
-            measurement_source_value='8659-8', value_as_number=1,
+            measurement_source_value='13197004', value_as_number=1,
             value_as_string='True')
         resp = self.client.patch(
             f'/api/v1/measurements/{m.measurement_id}/',
@@ -21589,7 +21596,7 @@ class PartialPatchValueColumnTest(TestCase):
 
     def test_bulk_update_explicit_number_wins_too(self):
         m = self._measurement(
-            measurement_source_value='8659-8', value_as_number=1,
+            measurement_source_value='13197004', value_as_number=1,
             value_as_string='True')
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
@@ -21607,7 +21614,7 @@ class PartialPatchValueColumnTest(TestCase):
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id,
-              'measurement_source_value': '8659-8'}],
+              'measurement_source_value': '13197004'}],
             format='json')
         self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
         m.refresh_from_db()
@@ -21620,7 +21627,7 @@ class PartialPatchValueColumnTest(TestCase):
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id,
-              'measurement_source_value': '8659-8'}],
+              'measurement_source_value': '13197004'}],
             format='json')
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, resp.data)
         m.refresh_from_db()
@@ -23525,9 +23532,9 @@ class CodeMappingApiTest(TestCase):
     """Tests for the /api/v1/code-mappings/ endpoints.
 
     Fixtures deliberately put an *external* code system on the source side and
-    a different concept on the destination. The suite used to map HK-Wearable
+    a different concept on the destination. The suite used to map phrame-wearable
     codes to the very concepts carrying them, which encoded the direction bug
-    of #834 -- an HK-* vocabulary is where destinations are minted, never a
+    of #834 -- an phrame-* vocabulary is where destinations are minted, never a
     system codes arrive in.
     """
 
@@ -23554,7 +23561,7 @@ class CodeMappingApiTest(TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         cls.labs_vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={
                 'vocabulary_name': 'HealthKey Labs',
                 'vocabulary_reference': 'HealthKey local vocabulary',
@@ -23612,19 +23619,19 @@ class CodeMappingApiTest(TestCase):
             source_code='M-PROTEIN, SERUM',
             source_code_description='M-protein, serum',
             target_concept=cls.minted,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
-            origin_system='hk-labs',
+            origin_system='phrame-labs',
             occurrence_count=14,
         )
 
     def setUp(self):
-        # Migration 0201 seeds production HK-Labs mappings. These endpoint
+        # Migration 0201 seeds production phrame-labs mappings. These endpoint
         # tests use a deliberately tiny mapping fixture and assert its counts,
         # so keep the production seed rows out of this isolated fixture.
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
         self.client = APIClient()
 
     def test_hospital_system_context_is_display_only_in_list_and_detail(self):
@@ -23687,18 +23694,18 @@ class CodeMappingApiTest(TestCase):
         """A mapping with no source code system must not borrow its destination's.
 
         The old serializer fell back to the destination concept's vocabulary,
-        which is how HK-Wearable came to be displayed as a source code system.
+        which is how phrame-wearable came to be displayed as a source code system.
         """
         self.client.force_authenticate(user=self.staff)
         resp = self.client.get('/api/v1/code-mappings/')
         row = next(r for r in resp.data if r['source_code'] == 'M-PROTEIN, SERUM')
         self.assertEqual(row['source_vocabulary_id'], '')
-        self.assertEqual(row['destination_vocabulary_id'], 'HK-Labs')
+        self.assertEqual(row['destination_vocabulary_id'], 'phrame-labs')
 
     def test_hk_vocabulary_rejected_as_source_code_system(self):
         self.client.force_authenticate(user=self.staff)
         resp = self.client.post('/api/v1/code-mappings/', {
-            'source_vocabulary_id': 'HK-Labs',
+            'source_vocabulary_id': 'phrame-labs',
             'source_code': 'SOMETHING',
             'destination_concept_id': self.standard.concept_id,
             'omop_table': 'measurement',
@@ -23708,8 +23715,8 @@ class CodeMappingApiTest(TestCase):
 
     def test_model_rejects_hk_source_vocabulary(self):
         mapping = SourceCodeConceptMapping(
-            source_vocabulary_id='HK-Wearable',
-            source_code='HK-WEAR-STEP-LENGTH',
+            source_vocabulary_id='phrame-wearable',
+            source_code='phrame-wear-step-length',
             target_concept=self.minted,
         )
         with self.assertRaises(DjangoValidationError):
@@ -24160,7 +24167,7 @@ class CodeMappingApiTest(TestCase):
             omop_table='measurement',
         )
         # Scoped to the two codes at issue -- setUp's 'M-PROTEIN, SERUM' and the
-        # one above. The HK-Labs seed migration (#972) puts ~147 blank-vocabulary
+        # one above. The phrame-labs seed migration (#972) puts ~147 blank-vocabulary
         # rows in every test database, and this test is about whether two uncoded
         # codes collide, not about the size of the table.
         self.assertEqual(
@@ -24332,7 +24339,7 @@ class CodeMappingApiTest(TestCase):
         self.assertEqual(response.data, {'found': False})
 
     def _mint_payload(self):
-        return {'vocabulary_id': 'HK-Labs', 'concept_name': 'Protein test custom',
+        return {'vocabulary_id': 'phrame-labs', 'concept_name': 'Protein test custom',
                 'concept_code': 'mint-test', 'domain_id': 'Measurement'}
 
     def test_mint_requires_review_and_confirmation(self):
@@ -24352,7 +24359,7 @@ class CodeMappingApiTest(TestCase):
         self.assertGreaterEqual(concept.pk, 2_000_000_000)
         self.assertEqual(concept.source, 'HealthKey')
         self.assertIsNone(concept.standard_concept)
-        self.assertEqual(concept.vocabulary_id, 'HK-Labs')
+        self.assertEqual(concept.vocabulary_id, 'phrame-labs')
         self.assertFalse(SourceCodeConceptMapping.objects.filter(target_concept=concept).exists())
         self.assertEqual(self.client.post(url, {**mint, 'none_match': True}, format='json').status_code, 409)
 
@@ -24510,10 +24517,10 @@ class CodeMappingApiTest(TestCase):
             # lab has no code system and that is normal, not an omission.
             self.assertEqual(systems[0]['vocabulary_id'], '', domain_id)
             self.assertTrue(systems[0]['label'], domain_id)
-            # HK-* is where destinations are minted, never a system codes
+            # phrame-* is where destinations are minted, never a system codes
             # arrive in -- the whole of #834.
             self.assertFalse(
-                any(v['vocabulary_id'].startswith('HK-') for v in systems), domain_id,
+                any(v['vocabulary_id'].startswith('phrame-') for v in systems), domain_id,
             )
         # Scoped, not one flat list: an NDC is a drug code, not a lab code.
         self.assertIn('NDC', {v['vocabulary_id'] for v in by_domain['Drug']})
@@ -24528,8 +24535,8 @@ class CodeMappingApiTest(TestCase):
         dest_ids = {v['vocabulary_id'] for v in dest}
         # A curator re-points into standard vocabularies, so those need tabs.
         self.assertIn('LOINC', dest_ids)
-        self.assertIn('HK-Labs', dest_ids)
-        self.assertTrue(next(v for v in dest if v['vocabulary_id'] == 'HK-Labs')['is_local'])
+        self.assertIn('phrame-labs', dest_ids)
+        self.assertTrue(next(v for v in dest if v['vocabulary_id'] == 'phrame-labs')['is_local'])
         self.assertFalse(next(v for v in dest if v['vocabulary_id'] == 'LOINC')['is_local'])
 
     def test_reference_does_not_offer_icd10cm_as_a_destination_scope(self):
@@ -24696,13 +24703,13 @@ class CodeMappingServiceTokenReadTest(TestCase):
             source_vocabulary_id='urn:oid:2.340.1', source_code='MPROT',
             source_code_description='M protein, serum', target_concept=cls.concept,
             destination_vocabulary_id='LOINC', omop_table='measurement',
-            status='approved', origin='import', origin_system='hk-labs',
+            status='approved', origin='import', origin_system='phrame-labs',
         )
         cls.proposed = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='urn:oid:2.340.1', source_code='MPROT2',
             source_code_description='M protein, serum (old)', target_concept=cls.concept,
             destination_vocabulary_id='LOINC', omop_table='measurement',
-            status='proposed', origin='import', origin_system='hk-labs',
+            status='proposed', origin='import', origin_system='phrame-labs',
         )
         # One patient's result behind the approved code: what a curator sees as
         # a sample, and what a machine reader must not.
@@ -24718,7 +24725,7 @@ class CodeMappingServiceTokenReadTest(TestCase):
         )
 
     def setUp(self):
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
 
     @staticmethod
     def _bearer(secret):
@@ -24892,7 +24899,7 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
     """Approving a re-pointed mapping must rewrite the rows already stored.
 
     Without this, approval only changes what the *next* import produces, so a
-    patient whose bundle is never re-sent keeps the minted HK-* concept forever
+    patient whose bundle is never re-sent keeps the minted phrame-* concept forever
     and the curator's decision never reaches the data.
     """
 
@@ -24910,7 +24917,7 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         cls.labs_vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={'vocabulary_name': 'HealthKey Labs', 'vocabulary_reference': 'local',
                       'vocabulary_version': 'local', 'vocabulary_concept_id': 0},
         )
@@ -24956,11 +24963,11 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
             source_vocabulary_id='',
             source_code='M-PROTEIN, SERUM',
             target_concept=self.minted,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
-            origin_system='hk-labs',
+            origin_system='phrame-labs',
             occurrence_count=14,
         )
         self.row = self._measurement(
@@ -25012,8 +25019,8 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
         """A code ingest wrote as observations, mapped under Observation."""
         mapping = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='', source_code='FOLATE', target_concept=self.minted,
-            destination_vocabulary_id='HK-Labs', domain_id='Observation', omop_table='observation',
-            status='approved', origin='import', origin_system='hk-labs',
+            destination_vocabulary_id='phrame-labs', domain_id='Observation', omop_table='observation',
+            status='approved', origin='import', origin_system='phrame-labs',
         )
         row = self._observation(7781001, self.person, self.minted.concept_id, date(2026, 8, 12), Decimal('12.5'))
         provenance = ProvenanceRecord.objects.create(
@@ -25128,7 +25135,7 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
         )
         mapping = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='', source_code='History of Alcohol Use', target_concept=self.minted,
-            domain_id='Condition', omop_table='condition', status='proposed', origin='import', origin_system='hk-labs',
+            domain_id='Condition', omop_table='condition', status='proposed', origin='import', origin_system='phrame-labs',
         )
         row = self._measurement(8892102, 0, date(2026, 8, 12), None, source_value='History of Alcohol Use')
         resp = self.client.patch(f'/api/v1/code-mappings/{mapping.id}/', {
@@ -25444,8 +25451,8 @@ class CodeMappingResolutionTest(TestCase):
 
     def setUp(self):
         # These rule tests assert exact mapping counts for their own inputs;
-        # omit the unrelated deploy-time HK-Labs seed rows from migration 0201.
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        # omit the unrelated deploy-time phrame-labs seed rows from migration 0201.
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
 
     def test_loinc_source_direct_fallback_is_materialized_in_sccm(self):
         """A direct hit populates the effective SCCM cache for later callers."""
@@ -25479,7 +25486,7 @@ class CodeMappingResolutionTest(TestCase):
         self.assertEqual(mapping.status, 'approved')
 
     def test_unresolvable_lab_code_is_queued_with_no_destination_and_nothing_is_minted(self):
-        """No HK-Labs concept is created (#2922): the code waits in the queue for a
+        """No phrame-labs concept is created (#2922): the code waits in the queue for a
         curator to pick a standard concept or mint one through the mint endpoint."""
         from unittest.mock import patch
 
@@ -25489,15 +25496,15 @@ class CodeMappingResolutionTest(TestCase):
         ):
             concept, mapping = resolve_source_code(
                 source_code='MPS', source_vocabulary_id='', source_text='M-PROTEIN, SERUM',
-                omop_table='measurement', source_system='hk-labs',
+                omop_table='measurement', source_system='phrame-labs',
             )
         self.assertIsNone(concept)
         self.assertIsNone(mapping.target_concept_id)
-        self.assertFalse(Concept.objects.filter(vocabulary_id='HK-Labs').exists())
+        self.assertFalse(Concept.objects.filter(vocabulary_id='phrame-labs').exists())
 
         self.assertEqual(mapping.status, 'proposed')
         self.assertEqual(mapping.origin, 'import')
-        self.assertEqual(mapping.origin_system, 'hk-labs')
+        self.assertEqual(mapping.origin_system, 'phrame-labs')
         self.assertEqual(mapping.occurrence_count, 1)
 
     def test_repeat_sighting_mints_nothing_and_counts(self):
@@ -25510,13 +25517,13 @@ class CodeMappingResolutionTest(TestCase):
             for _ in range(3):
                 resolve_source_code(
                     source_code='MPS', source_text='M-PROTEIN, SERUM',
-                    omop_table='measurement', source_system='hk-labs',
+                    omop_table='measurement', source_system='phrame-labs',
                 )
         self.assertEqual(SourceCodeConceptMapping.objects.filter(source_code='MPS').count(), 1)
         self.assertEqual(
             SourceCodeConceptMapping.objects.get(source_code='MPS').occurrence_count, 3,
         )
-        self.assertFalse(Concept.objects.filter(vocabulary_id='HK-Labs').exists())
+        self.assertFalse(Concept.objects.filter(vocabulary_id='phrame-labs').exists())
 
     def test_approved_mapping_overrides_a_direct_concept_hit(self):
         """Rule 2: overriding a wrong automatic resolution is what an approved
@@ -25600,7 +25607,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
             )
 
     def setUp(self):
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
 
     def _concept(self, concept_id, code, vocabulary, domain, class_id, standard):
         return Concept.objects.create(
@@ -25653,7 +25660,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
     def test_minted_placeholder_yields_to_a_standard_concept_loaded_later(self):
         concept, queued = self._resolve_before_load('1807630', 'RxNorm', 'drug_exposure')
         self.assertIsNone(concept)
-        self.assertEqual(queued.target_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(queued.target_concept.vocabulary_id, 'phrame-drug')
         loaded = self._concept(
             40_000_101, '1807630', self.rxnorm, self.drug_domain, 'Quant Clinical Drug', 'S',
         )
@@ -25680,7 +25687,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
         self.assertIsNone(concept)
         self.assertEqual(mapping.pk, queued.pk)
         self.assertEqual(mapping.status, 'proposed')
-        self.assertEqual(mapping.target_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(mapping.target_concept.vocabulary_id, 'phrame-drug')
 
     def _hcpcs_j_code(self, code='J9041', concept_id=40_000_201):
         hcpcs, _ = Vocabulary.objects.get_or_create(
@@ -25799,7 +25806,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
 
         self.assertIsNone(concept)
         self.assertEqual(mapping.status, 'rejected')
-        self.assertEqual(mapping.target_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(mapping.target_concept.vocabulary_id, 'phrame-drug')
 
     def test_curator_edit_during_promotion_is_kept(self):
         from unittest.mock import patch
@@ -27558,7 +27565,7 @@ class CodeMappingRepointSafetyTest(RunsRepointJobsMixin, TestCase):
         )
         self.mapping = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='', source_code='GLUCOSE',
-            target_concept=self.minted, destination_vocabulary_id='HK-Labs',
+            target_concept=self.minted, destination_vocabulary_id='phrame-labs',
             omop_table='measurement', status='proposed', origin='import',
         )
 
@@ -27719,7 +27726,7 @@ class CodeMappingRepointSafetyTest(RunsRepointJobsMixin, TestCase):
             source_vocabulary_id='',
             source_code='SFLC-K',                              # what the mapping is keyed on
             source_code_description='SERUM FREE LIGHT CHAIN KAPPA',
-            target_concept=self.minted, destination_vocabulary_id='HK-Labs',
+            target_concept=self.minted, destination_vocabulary_id='phrame-labs',
             omop_table='measurement', status='proposed', origin='import',
         )
         resp = self.client.patch(f'/api/v1/code-mappings/{mapping.id}/', {
@@ -27779,7 +27786,7 @@ class CodeMappingRepointSafetyTest(RunsRepointJobsMixin, TestCase):
             organization=org_a,
             source_vocabulary_id='http://open.epic.com/FHIR/StructureDefinition/observation-flowsheet-id',
             source_code='10627', target_concept=self.minted,
-            destination_vocabulary_id='HK-Labs', omop_table='measurement',
+            destination_vocabulary_id='phrame-labs', omop_table='measurement',
             status='proposed', origin='import',
         )
 
@@ -28615,7 +28622,7 @@ class MappingApprovalRoleTest(TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         cls.vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={
                 'vocabulary_name': 'HealthKey Labs',
                 'vocabulary_reference': 'HealthKey local vocabulary',
@@ -28655,7 +28662,7 @@ class MappingApprovalRoleTest(TestCase):
         self.client.force_authenticate(user=self.doctor)
         self.assertEqual(self.client.get('/api/v1/code-mappings/').status_code, status.HTTP_200_OK)
         resp = self.client.post('/api/v1/code-mappings/', {
-            'source_vocabulary_id': 'HK-Labs', 'source_code': 'doc-1',
+            'source_vocabulary_id': 'phrame-labs', 'source_code': 'doc-1',
             'source_code_description': 'Doctor tries', 'target_concept': self.concept.concept_id,
         }, format='json')
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
@@ -28793,7 +28800,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-CODE',
             source_code_description='Test code for approval',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
@@ -28816,7 +28823,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-UNAPPROVE',
             source_code_description='Test un-approve',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='approved',
             origin='import',
@@ -28839,7 +28846,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-DEL',
             source_code_description='Test delete approved',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='approved',
             origin='import',
@@ -28884,7 +28891,7 @@ class MappingApprovalRoleTest(TestCase):
         def row(code, row_status):
             return SourceCodeConceptMapping.objects.create(
                 source_vocabulary_id='', source_code=code, source_code_description='x',
-                target_concept=self.concept, destination_vocabulary_id='HK-Labs',
+                target_concept=self.concept, destination_vocabulary_id='phrame-labs',
                 omop_table='measurement', status=row_status, origin='import',
             )
         proposed = row('ANALYST-APPROVE', 'proposed')
@@ -28926,7 +28933,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-ADMIN',
             source_code_description='Test admin approve',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
@@ -32449,7 +32456,7 @@ class CodeMappingLockTest(TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         labs_vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={
                 'vocabulary_name': 'HealthKey Labs',
                 'vocabulary_reference': 'HealthKey local vocabulary',
@@ -34280,7 +34287,7 @@ class BulkOmopProvenanceOrganizationTest(TestCase):
             organization=org,
             source_vocabulary_id='http://open.epic.com/FHIR/StructureDefinition/observation-flowsheet-id',
             source_code='10627', target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs', omop_table='measurement',
+            destination_vocabulary_id='phrame-labs', omop_table='measurement',
             status='proposed', origin='import',
         )
 
@@ -35169,7 +35176,7 @@ class AnalystRoleScopeTest(TestCase):
                       [r['person_id'] for r in self._rows(self.client.get('/api/patient-info/'))])
         # Reading is the whole of it: no mapping, synonym, choice, Suggest or lock.
         self.assertEqual(self.client.post('/api/v1/code-mappings/', {
-            'source_vocabulary_id': 'HK-Labs', 'source_code': 'doc-2', 'source_code_description': 'x',
+            'source_vocabulary_id': 'phrame-labs', 'source_code': 'doc-2', 'source_code_description': 'x',
         }, format='json').status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(self.client.post('/api/v1/code-mappings/suggest/', {}, format='json').status_code,
                          status.HTTP_403_FORBIDDEN)
@@ -36678,7 +36685,7 @@ class OpenWearablesEndpointTest(TestCase):
         response, _ = self._sync(tokens, [
             *self._steps_records(1000),
             self._record('HKQuantityTypeIdentifierDistanceWalkingRunning', 2, at, 'furlong', record_id='bad-unit'),
-            self._record('HKQuantityTypeIdentifierHeartRate', 71, at, 'bpm', record_id='general-hr'),
+            self._record('HKQuantityTypeIdentifierBloodGlucose', 99, at, 'mg/dL', record_id='glucose'),
             self._record('HKQuantityTypeIdentifierStepCount', 'many', at, record_id='bad-value'),
             self._record('HKQuantityTypeIdentifierStepCount', 5, 'yesterday', record_id='bad-time'),
             'not a record',
@@ -36687,7 +36694,7 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(data['stored'], 1)
         self.assertEqual(data['rejected'], 4)
-        self.assertEqual(data['unrecognized'], ['HKQuantityTypeIdentifierHeartRate'])
+        self.assertEqual(data['unrecognized'], ['HKQuantityTypeIdentifierBloodGlucose'])
         self.assertEqual(self._values('steps'), [1000.0])
         self.assertEqual(self._values('distance'), [])
 
@@ -37109,6 +37116,91 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertIn('Closed 1 day total(s).', out.getvalue())
         self.assertEqual(OpenWearablesDay.objects.get().seen, {})
 
+    # -- Apple Watch types (#2963) --
+
+    def _sync_body(self, tokens, records=(), workouts=(), sleep=()):
+        from omop_core.services.derivation_jobs import FakeDispatcher, use_dispatcher
+        body = {'provider': 'apple', 'sdkVersion': '1.0.0', 'syncTimestamp': '2026-11-23T10:00:00Z',
+                'data': {'records': list(records), 'sleep': list(sleep), 'workouts': list(workouts)}}
+        with use_dispatcher(FakeDispatcher()):
+            return self._post(f'/api/v1/sdk/users/{tokens["user_id"]}/sync', body,
+                              token=tokens['access_token'])
+
+    def test_watch_types_are_stored_under_their_apple_codes_and_wait_for_a_mapping(self):
+        from omop_core.models import Measurement, SourceCodeConceptMapping
+        tokens = self._connect()
+        day = self.day.isoformat()
+        hr = lambda value, hour, rid: self._record(
+            'HKQuantityTypeIdentifierHeartRate', value, f'{day}T{hour}:00:00Z', 'bpm', record_id=rid)
+        response = self._sync_body(
+            tokens,
+            records=[hr(60, 17, 'h1'), hr(120, 18, 'h2'), hr(90, 19, 'h3'),
+                     self._record('HKCategoryTypeIdentifierMindfulSession', 0, f'{day}T18:00:00Z',
+                                  None, end=f'{day}T18:10:00Z', record_id='m1')],
+            workouts=[{'id': 'w1', 'type': 'running', 'startDate': f'{day}T17:00:00Z',
+                       'endDate': f'{day}T17:30:00Z', 'values': []}],
+            sleep=[{'id': 'r1', 'stage': 'rem', 'startDate': f'{day}T07:00:00Z', 'endDate': f'{day}T08:30:00Z'}])
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()['unrecognized'], [])
+        stored = {m.measurement_source_value: m.value_as_number
+                  for m in Measurement.objects.filter(person=self.person, measurement_date=self.day)}
+        base = 'HKQuantityTypeIdentifierHeartRate'
+        self.assertEqual(stored[base], 90.0)
+        self.assertEqual(stored[base + '#min'], 60.0)
+        self.assertEqual(stored[base + '#max'], 120.0)
+        self.assertEqual(stored['HKCategoryTypeIdentifierMindfulSession'], 10.0)
+        self.assertEqual(stored['HKWorkoutType#minutes'], 30.0)
+        self.assertEqual(stored['HKWorkoutType#count'], 1.0)
+        # Each is a code in the Apple queue, proposed, for a curator.
+        queued = SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Apple', source_code__startswith='HKWorkoutType')
+        self.assertEqual({row.status for row in queued}, {'proposed'})
+        # Unresolved rows, since nothing approved them.
+        self.assertTrue(all(m.measurement_concept_id == 0 for m in Measurement.objects.filter(
+            person=self.person, measurement_source_value__in=[base, base + '#min', base + '#max'])))
+
+    def test_a_second_batch_moves_the_stored_highest_heart_rate(self):
+        from omop_core.models import Measurement
+        tokens = self._connect()
+        day = self.day.isoformat()
+        for value, rid in ((100, 'a'), (140, 'b'), (130, 'c')):
+            self._sync_body(tokens, records=[self._record(
+                'HKQuantityTypeIdentifierHeartRate', value, f'{day}T18:00:00Z', 'bpm', record_id=rid)])
+        rows = Measurement.objects.filter(
+            person=self.person, measurement_source_value='HKQuantityTypeIdentifierHeartRate#max')
+        self.assertEqual([m.value_as_number for m in rows], [140.0])
+
+    def test_unrecognized_types_are_counted_per_connection_and_an_administrator_reads_them(self):
+        tokens = self._connect()
+        at = f'{self.day.isoformat()}T18:00:00Z'
+        for rid in ('a', 'b'):
+            self._sync_body(tokens, records=[
+                self._record('HKQuantityTypeIdentifierBloodGlucose', 99, at, 'mg/dL', record_id=rid)])
+        url = '/api/v1/open-wearables/unrecognized-types/'
+        admin = Identity.objects.create_user(email='ow-staff@test.com', password='pw')
+        admin.is_staff = True
+        admin.save()
+        data = self._as(admin).get(url).json()
+        self.assertEqual(data['connections'], 1)
+        self.assertEqual(len(data['types']), 1)
+        row = data['types'][0]
+        self.assertEqual((row['type'], row['records'], row['phones']),
+                         ('HKQuantityTypeIdentifierBloodGlucose', 2, 1))
+        # Counts and dates only, never a reading. Checked by the keys returned:
+        # searching the text for the value (99) also matches a timestamp's
+        # microseconds, which failed about one run in ten.
+        self.assertEqual(set(data), {'types', 'connections'})
+        self.assertEqual(set(row), {'type', 'records', 'phones', 'first_seen', 'last_seen'})
+        narrowed = self._as(admin).get(url, {'person_id': self.other_person.person_id}).json()
+        self.assertEqual(narrowed, {'types': [], 'connections': 0})
+        self.assertEqual(self._as(admin).get(url, {'person_id': 'x'}).status_code, 400)
+
+    def test_only_an_administrator_reads_what_phones_send_unread(self):
+        url = '/api/v1/open-wearables/unrecognized-types/'
+        self.assertIn(APIClient().get(url).status_code, (401, 403))
+        self.assertEqual(self._as(self.identity).get(url).status_code, 403)
+        self.assertEqual(self._as(self.provider).get(url).status_code, 403)
+
 
 @override_settings(PROVISIONAL_DATA_ENABLED=True, PROVISIONAL_CONFIDENCE_FLOOR=70)
 class WearableSourceCodesTest(RunsRepointJobsMixin, TestCase):
@@ -37129,7 +37221,7 @@ class WearableSourceCodesTest(RunsRepointJobsMixin, TestCase):
         cls.admin = Identity.objects.create_user(
             email='wearable-codes-admin@test.com', password='pw', is_staff=True)
         # As Athena ships them: the LOINC concepts are standard, the local
-        # wearable ones (HK-Wearable) are not. A proposal's destination has to
+        # wearable ones (phrame-wearable) are not. A proposal's destination has to
         # be one or the other for a row to be written from it.
         Concept.objects.filter(
             concept_id__in=[c.concept_id for c in cls.wearable_concepts.values()],
@@ -37220,7 +37312,7 @@ class WearableSourceCodesTest(RunsRepointJobsMixin, TestCase):
 
     def test_a_proposal_to_a_local_wearable_concept_qualifies(self):
         """RMSSD has no LOINC: its concept is local and not standard, and still a destination."""
-        self.assertEqual(self.wearable_concepts['hrv_rmssd'].vocabulary_id, 'HK-Wearable')
+        self.assertEqual(self.wearable_concepts['hrv_rmssd'].vocabulary_id, 'phrame-wearable')
         self._propose('hrv_rmssd')
         self._sync([self._sample('hrv_rmssd', 48.0)])
 
@@ -37726,6 +37818,10 @@ class WearableCodesBesideOtherCodesTest(RunsRepointJobsMixin, TestCase):
 
     def test_a_queued_device_code_is_not_an_import_row_whose_description_is_a_row_key(self):
         from omop_core.models import SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966; without its row the sync has
+        # to queue the code itself, which is the row this test is about.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         self._sync([self._sample('body_mass', 70.0)])
         queued = SourceCodeConceptMapping.objects.get(source_vocabulary_id='Garmin', source_code='body_mass')
         self.assertNotEqual(queued.origin, 'import')
@@ -38147,6 +38243,15 @@ class OuraOAuthEndpointTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['skipped'], 'recent')
         fetch.assert_not_called()
+
+    def test_a_full_sync_rereads_ninety_days_even_right_after_another(self):
+        self._connect()
+        self._sync()
+        response, fetch = self._sync(body={'full': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn('skipped', response.data)
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 90)
 
     def test_a_sync_that_ran_out_of_time_does_not_move_the_days_it_has_read_to(self):
         from omop_core.models import OuraConnection

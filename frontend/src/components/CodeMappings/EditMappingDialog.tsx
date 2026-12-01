@@ -2035,7 +2035,7 @@ export default function EditMappingDialog({
       )}
       {mintUnitOpen && (
         <MintConceptDialog
-          vocabularies={[{ vocabulary_id: "HK-Units", vocabulary_name: "HealthKey Units" }]}
+          vocabularies={[{ vocabulary_id: "phrame-units", vocabulary_name: "PHRAME Units" }]}
           domains={[{ domain_id: "Unit", label: "Unit" }]}
           initialDomain="Unit"
           initialName={form.source_unit}

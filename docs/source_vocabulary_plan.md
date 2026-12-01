@@ -1,6 +1,6 @@
 # Source vocabulary expansion plan
 
-Issue: [#1470](https://github.com/healthkey-ai/promop/issues/1470).
+Issue: [#1470](https://github.com/phrame-org/promop/issues/1470).
 
 The current delivery packages full NCIt and MeSH publisher content in immutable
 data migrations and exposes their metadata for source mapping. See the

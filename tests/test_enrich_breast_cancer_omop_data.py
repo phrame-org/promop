@@ -44,7 +44,7 @@ def _seed_loinc_concepts_the_command_assumes_exist():
     CommandError on the first miss, so a literal list silently rots the moment a
     metric is added or a code corrected — which is exactly what happened when
     active_minutes moved off the IPAQ code in #413. Deriving it also gets the
-    vocabulary and domain right for the HK-Wearable and Observation-domain
+    vocabulary and domain right for the phrame-wearable and Observation-domain
     metrics, which a LOINC/Measurement-only helper cannot express."""
     for code, name in {
         '21905-5': 'Primary tumor.clinical [Class] Cancer',
@@ -256,11 +256,11 @@ class TestRefreshesPatientRecord:
         assert record.first_line_therapy is None
 
         # Issue #450: when the genuine HemOnc concept is not loaded, the
-        # regimen must be quarantine-minted under HK-Regimen — never under
+        # regimen must be quarantine-minted under phrame-regimen — never under
         # HemOnc with a fabricated concept_code.
         concept = Concept.objects.get(concept_id=exposure.drug_concept_id)
-        assert concept.vocabulary_id == 'HK-Regimen', (
-            f'Expected HK-Regimen quarantine vocabulary, got {concept.vocabulary_id}'
+        assert concept.vocabulary_id == 'phrame-regimen', (
+            f'Expected phrame-regimen quarantine vocabulary, got {concept.vocabulary_id}'
         )
         assert concept.source == 'HealthKey'
         assert concept.concept_code.startswith('hkr:'), (

@@ -1,6 +1,6 @@
 # Person source identity — plan
 
-Issue: #1913. Consumer: the HealthTree ETL (etl#42 thread, `healthkey-ai/etl`).
+Issue: #1913. Consumer: the HealthTree ETL (etl#42 thread, `phrame-org/etl`).
 
 ## The gap
 

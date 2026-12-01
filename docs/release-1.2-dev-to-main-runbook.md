@@ -32,7 +32,7 @@ not a routine fast-forward.
 
 ### Important migration invariant
 
-`0201_seed_hklabs_sccm` creates approved HK-Labs-to-LOINC mappings.  Its target
+`0201_seed_hklabs_sccm` creates approved phrame-labs-to-loinc mappings.  Its target
 LOINC concepts must already exist.  For production-like validation and the
 production deployment, the required order is:
 
@@ -270,7 +270,7 @@ has no unexpected null, missing, non-LOINC, or duplicate target rows.
 - [ ] Watch production deploy, error monitoring, Celery worker health, and key
   request/error rates through the agreed observation window.
 - [ ] Confirm applied migrations reach `0201`, the Athena load succeeded, and
-  the expected HK-Labs mapping counts and target integrity match staging.
+  the expected phrame-labs mapping counts and target integrity match staging.
 - [ ] Run the production smoke tests using non-destructive test data and verify
   backups/snapshots are current.
 - [ ] Publish Release 1.2 notes: tag/SHA, highlights, migration/Athena release,

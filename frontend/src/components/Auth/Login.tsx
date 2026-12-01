@@ -83,7 +83,7 @@ export function Login() {
     setLoading(true);
 
     try {
-      const response = await api.post("/auth/login/", { username, password });
+      const response = await api.post("/auth/login/", { username, password, own_app: true });
       if (response.data.user) {
         window.location.href = "/";
       }
@@ -127,6 +127,7 @@ export function Login() {
         password: signupPassword,
         given_name: givenName,
         family_name: familyName,
+        own_app: true,
       });
       // Account created — email verification required before login.
       setVerificationRequired(true);
@@ -186,7 +187,7 @@ export function Login() {
             {mode === "signin" ? "Sign in" : "Create your account"}
           </PageTitle>
           <p className="mt-2 text-center text-sm text-muted-foreground">
-            {branding.tagline || "An Open Source Personal Health Record from HealthKey.ai"}
+            {branding.tagline || "An Open Source Personal Health Record"}
           </p>
         </div>
 

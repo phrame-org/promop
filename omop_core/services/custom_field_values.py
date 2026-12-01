@@ -101,7 +101,8 @@ def is_empty(value) -> bool:
 
 
 def is_editable(field) -> bool:
-    return field.mode == 'editable' and field.mapping.status == 'approved'
+    return (field.mode == 'editable' and field.mapping.status == 'approved'
+            and not field.mapping.read_only)
 
 
 def definitions(names=None) -> dict:
@@ -615,9 +616,12 @@ def descriptor_entries() -> dict:
             }
             continue
         entry = {
-            'kind': 'direct', 'writable': True, 'target': 'patient_record',
+            'kind': 'direct', 'writable': not field.mapping.read_only, 'target': 'patient_record',
             'container': CONTAINER, 'custom': True, 'value_kind': value_kind,
         }
+        if field.mapping.read_only:
+            entry['read_only'] = True
+            entry['reason'] = 'Set read-only when the field was defined.'
         if field.mapping.unit:
             entry['unit'] = field.mapping.unit
         if field.field_type == 'choice':
