@@ -30,8 +30,8 @@ def seed_cdm_source(apps, schema_editor):
                 'PRomop longitudinal patient record on the OMOP CDM 5.4 clinical '
                 'tables with OHDSI oncology extensions and a derived PatientRecord projection.'
             ),
-            'source_documentation_reference': 'https://github.com/healthkey-ai',
-            'cdm_etl_reference': 'https://github.com/healthkey-ai',
+            'source_documentation_reference': 'https://github.com/phrame-org',
+            'cdm_etl_reference': 'https://github.com/phrame-org',
             'cdm_release_date': date(2026, 1, 1),
             'cdm_version': '5.4',
             'cdm_version_concept_id': version_concept_id,

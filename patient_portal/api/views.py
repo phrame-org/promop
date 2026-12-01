@@ -49,7 +49,7 @@ from omop_core.models import (
     ToxicityGrade, Language, LanguageSkillLevel, BinetStage, ProteinExpression,
     RichterTransformation, TumorBurden, MorphologicVariant, DiseaseActivity,
     PreExistingConditionCategory,
-    ChronicConditionOverride, Disease, DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping,
+    ChronicConditionIndicator, ChronicConditionOverride, Disease, DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping,
     CancerStage, KarnofskyScore, EcogStatus, PeripheralNeuropathyGrade,
     InfectionStatus, DiseaseProgression, MeasurableDisease, GelfCriteria,
     FlipIScore, FollicularLymphomaGrade, PostTransformationOutcome,
@@ -12168,6 +12168,10 @@ def mapping_stats(request):
         'chronic_overrides': {
             'total': chronic_overrides_total,
         },
+        'chronic_conditions': {
+            'indicators': ChronicConditionIndicator.objects.count(),
+            'overrides': chronic_overrides_total,
+        },
     })
 
 
@@ -12641,6 +12645,77 @@ def chronic_condition_override_detail(request, pk):
         return Response({'detail': f'An override for {obj.code} already exists'},
                         status=status.HTTP_409_CONFLICT)
     return Response(_override_json(obj))
+
+
+def _page_params(request, default=50, cap=200):
+    try:
+        page = max(int(request.query_params.get('page', 1)), 1)
+        size = min(max(int(request.query_params.get('page_size', default)), 1), cap)
+    except (TypeError, ValueError):
+        return None, None
+    return page, size
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def chronic_condition_list(request):
+    """AHRQ's Chronic Condition Indicator with HealthTree's overrides laid over it.
+
+    GET /api/v1/chronic-conditions/?search=E03&indicator=1|0|9&page=1&page_size=50
+    Reference data, no patient: the mapping pages' audience.
+    """
+    from omop_core.models import ChronicConditionIndicator
+    from omop_core.services.chronic_conditions import verdict
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Mapping access required.'}, status=status.HTTP_403_FORBIDDEN)
+    page, size = _page_params(request)
+    if page is None:
+        return Response({'detail': 'page and page_size must be whole numbers'}, status=status.HTTP_400_BAD_REQUEST)
+    qs = ChronicConditionIndicator.objects.all().order_by('code')
+    indicator = request.query_params.get('indicator', '').strip()
+    if indicator:
+        if indicator not in ('0', '1', '9'):
+            return Response({'detail': 'indicator must be 0, 1 or 9'}, status=status.HTTP_400_BAD_REQUEST)
+        qs = qs.filter(indicator=int(indicator))
+    search = request.query_params.get('search', '').strip()
+    if search:
+        qs = qs.filter(Q(code__icontains=search) | Q(description__icontains=search))
+    total = qs.count()
+    overrides = dict(ChronicConditionOverride.objects.values_list('code', 'is_chronic'))
+    results = []
+    for row in qs[(page - 1) * size: page * size]:
+        chronic, source = verdict(row.code, row.indicator, overrides)
+        results.append({'code': row.code, 'description': row.description, 'indicator': row.indicator,
+                        'chronic': chronic, 'decided_by': source})
+    release = ChronicConditionIndicator.objects.values_list('release', flat=True).first() or ''
+    return Response({'count': total, 'page': page, 'page_size': size, 'release': release, 'results': results})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def chronic_condition_frequency(request):
+    """How many patients carry each ICD-10-CM code, and whether it counts as chronic.
+
+    GET /api/v1/chronic-conditions/frequency/?search=&chronic=true|false&page=1&page_size=50
+    Counts only, never a patient: the mapping pages' audience.
+    """
+    from omop_core.services.chronic_conditions import condition_frequency
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Mapping access required.'}, status=status.HTTP_403_FORBIDDEN)
+    page, size = _page_params(request)
+    if page is None:
+        return Response({'detail': 'page and page_size must be whole numbers'}, status=status.HTTP_400_BAD_REQUEST)
+    rows, uncoded = condition_frequency()
+    chronic = request.query_params.get('chronic', '').strip().lower()
+    if chronic in ('true', 'false'):
+        rows = [r for r in rows if r['chronic'] == (chronic == 'true')]
+    elif chronic:
+        return Response({'detail': 'chronic must be true or false'}, status=status.HTTP_400_BAD_REQUEST)
+    search = request.query_params.get('search', '').strip().lower()
+    if search:
+        rows = [r for r in rows if search in r['code'].lower() or search in r['description'].lower()]
+    return Response({'count': len(rows), 'page': page, 'page_size': size, 'uncoded_patients': uncoded,
+                     'results': rows[(page - 1) * size: page * size]})
 
 
 # =============================================================================
