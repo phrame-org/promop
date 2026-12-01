@@ -255,7 +255,9 @@ def sync(request):
     JSON body: ``person_id``, the record the page is showing, which is refused
     unless it is the caller's own.
     """
-    from .views import PatientRecordViewSet, lock_patient_rows
+    from patient_portal.locks import lock_patient_rows
+
+    from .views import PatientRecordViewSet
 
     person, refusal = _own_person(request)
     if refusal is not None:

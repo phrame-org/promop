@@ -387,7 +387,7 @@ def apply_field_writes(person, changes, today=None, descriptor=None, dates=None,
         # Person first here would deadlock a concurrent federated profile PATCH.
         record, _ = PatientRecord.objects.get_or_create(person=person)
         PatientRecord.objects.select_for_update().get(pk=record.pk)
-        list(Person.objects.select_for_update().filter(pk=person.pk))
+        list(Person.objects.select_for_update(no_key=True).filter(pk=person.pk))
 
     for field, value in changes.items():
         if field in clinical:

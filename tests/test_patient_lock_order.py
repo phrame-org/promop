@@ -91,6 +91,10 @@ def test_the_patch_takes_the_record_before_the_person(patient):
     locks = _lock_statements(queries)
     assert 'person' in locks, locks
     assert locks.index('record') < locks.index('person'), locks
+    # NO KEY UPDATE: a bulk write inserts first (key-share on the person) and
+    # derives after, so a stronger lock here would deadlock it (#3027).
+    assert any('FOR NO KEY UPDATE' in entry['sql'].upper()
+               and '"person"' in entry['sql'] for entry in queries.captured_queries)
 
 
 def _wait_then(original, ready, barrier):
@@ -160,6 +164,20 @@ def test_erasing_a_record_takes_the_record_before_the_person(patient):
 
     with CaptureQueriesContext(connections['default']) as queries:
         erase_record(record.person)
+
+    locks = _lock_statements(queries)
+    assert 'person' in locks, locks
+    assert locks.index('record') < locks.index('person'), locks
+
+
+def test_closing_an_account_takes_the_record_before_the_person(patient):
+    """The other erasure path: the person goes with a cascade, so the record lock comes first."""
+    from patient_portal.erasure import close_account
+
+    record, _ = patient
+
+    with CaptureQueriesContext(connections['default']) as queries:
+        close_account(record.person)
 
     locks = _lock_statements(queries)
     assert 'person' in locks, locks

@@ -379,15 +379,19 @@ def _device(request, user_id):
 def _ingest(device, provider, device_type, batch):
     """Count one batch into the patient's days and write the days that changed.
 
-    Returns ``(person to re-derive or None, what happened)``. The patient is
-    locked first and the connection second, with NO KEY UPDATE on the patient,
-    as the writer asks: a clinical insert for the person is not held up.
+    Returns ``(person to re-derive or None, what happened)``. The record is
+    locked first and the patient second, the order every writer that takes both
+    takes (#3027), with NO KEY UPDATE on the patient so a clinical insert for
+    the person is not held up; the connection is locked after both and must
+    still name this person and this device.
     """
     from rest_framework.response import Response as DrfResponse
 
     from omop_core.services import wearable_rows
 
-    from .views import PatientRecordViewSet, lock_patient_rows
+    from patient_portal.locks import lock_patient_rows
+
+    from .views import PatientRecordViewSet
 
     now = timezone.now()
     label = f'{open_wearables.HISTORY_LABELS[device_type]} {now:%Y-%m}'

@@ -273,23 +273,6 @@ def _patient_authorship(actor, person):
     return _patient_author(actor, person)[1]
 
 
-def lock_patient_rows(person):
-    """Lock the patient's record and person rows in the one order every writer takes.
-
-    The ``PatientRecord`` row first, then the ``Person`` row (#3027). Derivation
-    holds the record while its writes take a key-share lock on the person, and
-    the record PATCH holds the record while a projection takes the person, so a
-    writer that took the person first could wait on the record behind a writer
-    that waits on the person (AB-BA). ``NO KEY UPDATE`` on the person leaves a
-    clinical insert's key-share unblocked.
-
-    A caller that needs the person's connection row as well takes it after
-    these two, never between them in the other order.
-    """
-    PatientRecord.objects.select_for_update().filter(person=person).first()
-    Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
-
-
 def _write_genetic_mutations(person, mutations, type_concept_id):
     from omop_core.services.genomics import replace_variants
     replace_variants(person, mutations, type_concept_id=type_concept_id)
@@ -5621,8 +5604,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # replace_daily reads it as the evidence of which rows are Garmin's: a
         # sync whose rows survived without it could never be replaced.
         from patient_portal.consent import RECORD_OFF, record_permitted
+        from patient_portal.locks import lock_patient_rows
         with transaction.atomic():
-            lock_patient_rows(person)
+            if lock_patient_rows(person) is None:
+                # Erased while the file was parsed or the device was read: the
+                # rows would fail on their foreign key.
+                return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
             # Asked again here: a sync spends seconds at Garmin between the
             # caller's check and this write.
             if not record_permitted(person):
@@ -5664,10 +5651,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # resolver takes it from there: provisional under a proposal that
         # qualifies, accepted when the mapping is approved.
         codes = device_rows.device_codes(device_type, [s.metric_key for s in samples])
-        # The record's row is locked before any clinical row is touched: an
-        # approval's re-point marks records stale and then moves rows, and
-        # this write resolves rows and then marks the record stale. Taken in
-        # the re-point's order, the two cannot wait on each other.
+        # Every caller takes the record and the person through
+        # `lock_patient_rows` first, so this re-lock is a no-op for them; it
+        # keeps the writer safe for a direct caller. An approval's re-point
+        # marks records stale and then moves rows, and this write resolves rows
+        # and then marks the record stale: taken in the re-point's order, the
+        # two cannot wait on each other.
         PatientRecord.objects.select_for_update().filter(person=person).first()
         # Concept 0 is what an unresolved row points at. An instance without
         # it (no migration 0077) cannot hold one, and drops the reading as it

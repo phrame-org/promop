@@ -453,3 +453,32 @@ def test_the_query_count_does_not_grow_with_the_readings(connection, django_asse
     more = [reading(key=f'm{i}', day=date(2026, 11, 1) + timedelta(days=i % 20), value=1) for i in range(400)]
     with django_assert_max_num_queries(3):
         ow.apply_readings(connection, ow.APPLE, more)
+
+
+def test_a_connection_re_pointed_during_the_read_writes_to_nobody(db, monkeypatch):
+    """#3027: the person is read unlocked, so the connection is re-checked under its lock.
+
+    The lock is taken after an unlocked person lookup; a re-point in between
+    would otherwise write one patient's readings onto another patient's record.
+    """
+    from omop_core.models import OpenWearablesDevice
+    from patient_portal.api import open_wearables as api_ow
+    from patient_portal import locks
+
+    owner = PersonFactory()
+    other = PersonFactory()
+    connection = OpenWearablesConnection.objects.create(person=owner, user_id=uuid.uuid4())
+    device = OpenWearablesDevice.objects.create(
+        connection=connection, refresh_hash='x' * 64,
+        expires_at=timezone.now() + timedelta(days=1))
+    batch = read(records=[record(value=100)], device=ow.APPLE)
+    real_lock = locks.lock_patient_rows
+
+    def re_point_then_lock(person):
+        OpenWearablesConnection.objects.filter(pk=connection.pk).update(person=other)
+        return real_lock(person)
+
+    monkeypatch.setattr(locks, 'lock_patient_rows', re_point_then_lock)
+
+    assert api_ow._ingest(device, 'apple', ow.APPLE, batch) == (None, None)
+    assert not OpenWearablesDay.objects.exists()

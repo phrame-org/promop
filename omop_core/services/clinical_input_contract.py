@@ -172,7 +172,7 @@ def write_clinical_inputs(person, changes, *, today=None):
     with transaction.atomic():
         record, _ = PatientRecord.objects.get_or_create(person=person)
         record = PatientRecord.objects.select_for_update().get(pk=record.pk)
-        Person.objects.select_for_update().get(pk=person.pk)
+        Person.objects.select_for_update(no_key=True).get(pk=person.pk)
         available = capabilities(lock=True)
         errors = {field: available[field]['reason'] for field in values if not available[field]['writable']}
         if errors:

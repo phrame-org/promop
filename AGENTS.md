@@ -1325,10 +1325,13 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   mapping whose code begins with it only for the device vocabularies (one
   HealthKit identifier is 54 long): two hospital codes that differ after the
   fiftieth character stay two codes.
-- **Lock order.** The importer locks the patient, then the `PatientRecord`
-  row, before touching a clinical row: a re-point marks records stale and
-  then moves rows, and the importer resolves rows and then marks the record
-  stale.
+- **Lock order.** The importer locks the `PatientRecord` row first, then the
+  patient (`FOR NO KEY UPDATE`, so a clinical insert's key-share is not held
+  up), and a connection row after both, before touching a clinical row. That is
+  the order the record PATCH and derivation take, so a PATCH and an import for
+  one patient cannot deadlock (#3027): derivation holds the record while its
+  writes take a key-share lock on the patient, and a re-point marks records
+  stale and then moves rows.
 - **Rows from before #2835** carried their destination concept's code as the
   source value. Migration `0371` re-files the ones an upload's history names
   (`row_id`, since #2794) and writes their inventory; older ones are left,
