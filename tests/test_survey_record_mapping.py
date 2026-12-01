@@ -853,3 +853,44 @@ def test_an_imported_score_newer_than_the_response_is_kept(
     assert record.ecog_performance_status == 2
     assert record.ecog_assessment_date == imported.date()
     assert not _ecog_facts(record).filter(measurement_date=answered.date()).exists()
+
+
+def test_a_score_with_no_projection_says_responses_cannot_be_ordered(
+        mapped, patient, monkeypatch):
+    """#3019: with nothing to write, only an ordered run keeps the newest answer,
+    and the log says so instead of failing silently."""
+    warnings = []
+    monkeypatch.setattr(
+        srm.logger, 'warning',
+        lambda message, *args: warnings.append(message % args))
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 1
+    assert 'ecog_performance_status' in (record.user_edited_fields or [])
+    assert any('no OMOP projection' in message for message in warnings)
+
+
+def test_a_same_day_imported_score_is_not_retired_by_an_answer(
+        mapped, patient, ecog_concept):
+    """#3019: an answer that cannot be ordered against a momentless same-day fact
+    sits beside it instead of marking another source's result entered in error."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    imported = Measurement.objects.create(
+        measurement_id=9101, person=record.person, measurement_concept=ecog_concept,
+        measurement_date=answered.date(), measurement_type_concept_id=32865,
+        value_as_number=2, measurement_source_value='89247-1')
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+    facts = list(_ecog_facts(record))
+    assert len(facts) == 2
+    answered_row = next(fact for fact in facts if fact.pk != imported.pk)
+    assert answered_row.value_as_number == 1
+    assert answered_row.measurement_datetime == answered

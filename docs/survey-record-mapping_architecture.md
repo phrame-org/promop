@@ -126,8 +126,18 @@ A questionnaire's own revisions do not count as that change — they are stamped
 when the response is applied, not when it was answered — so response-versus-
 response ordering is the fact's. A same-day fact with no moment cannot be
 compared and does not hold a response back; a fact on a later day always does.
-The score and its day move together (#2996). The same rule for every other
-mapped field is #3012.
+A response that cannot write a fact at all (no ECOG projection on the
+deployment) leaves the score pending and logs it: nothing can order responses
+then, so only an ordered run (`apply_record_mappings`, submission order) keeps
+the newest answer.
+
+An answer that cannot be ordered against a same-day fact it does not own (a
+PHR-uploaded result, with no moment) sits beside it instead of marking it
+entered in error, which is what the dated-correction rule does to other
+sources' results (#2431). The witnesses and the write read the record under its
+row lock, so a correction committed just before the answer is not invisible to
+them. The score and its day move together (#2996). The same rule for every
+other mapped field is #3012.
 
 ## Checking a mapping
 

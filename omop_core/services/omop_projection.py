@@ -521,15 +521,30 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 # still corrected in place, so repeated edits and typo fixes do
                 # not pile up. Today's edit keeps dev's same-day behaviour
                 # (test_patient_record_edit_history).
-                model.objects.filter(pk=instance.pk).update(is_erroneous=True)
-                correction = model(**{
-                    pk_field: next_pk(model, pk_field), 'person': person,
-                    concept_field: concept_id, src_field: source_value,
-                    date_field: today, type_field: fact_type, **scope,
-                })
-                for field in answer_fields:
-                    setattr(correction, field, getattr(instance, field))
-                instance = correction
+                if as_of_datetime is not None and patient_user_id:
+                    # A patient's own answer of that day sits beside a same-day
+                    # fact it does not own (a PHR upload, say) instead of
+                    # retiring it: the answer could not be ordered against a row
+                    # with no moment, and another source's result is not this
+                    # answer's to mark entered in error (#3019).
+                    answered = instance
+                    instance = model(**{
+                        pk_field: next_pk(model, pk_field), 'person': person,
+                        concept_field: concept_id, src_field: source_value,
+                        date_field: today, type_field: fact_type, **scope,
+                    })
+                    for field in answer_fields:
+                        setattr(instance, field, getattr(answered, field))
+                else:
+                    model.objects.filter(pk=instance.pk).update(is_erroneous=True)
+                    correction = model(**{
+                        pk_field: next_pk(model, pk_field), 'person': person,
+                        concept_field: concept_id, src_field: source_value,
+                        date_field: today, type_field: fact_type, **scope,
+                    })
+                    for field in answer_fields:
+                        setattr(correction, field, getattr(instance, field))
+                    instance = correction
                 existing = False
             if scope and any(value is not None for value in scope.values()):
                 setattr(instance, f'{target}_datetime', timezone.now())
