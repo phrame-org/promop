@@ -135,6 +135,7 @@ OURA_METRICS = [
     ('oura_hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
     ('oura_sedentary_time', 'Sedentary time', 'h', 'Observation', 'LOINC', '87705-0', 'sedentary_time'),
     ('oura_basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
+    ('oura_distance', 'Walking + running distance (estimated from activity)', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
 ]
 
 # Each metric's category in the wearable mapping proposal, as
@@ -177,7 +178,7 @@ GARMIN_CATEGORIES = by_code({
 
 OURA_CATEGORIES = by_code({
     'Activity': ('oura_steps', 'oura_active_minutes', 'oura_active_energy', 'oura_sedentary_time',
-                 'oura_basal_energy'),
+                 'oura_basal_energy', 'oura_distance'),
     'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd', 'oura_hr_24h_mean',
                                'oura_hr_24h_max', 'oura_hr_24h_min'),
     'Blood & Respiratory': ('oura_spo2', 'oura_respiratory_rate'),
@@ -227,7 +228,7 @@ OURA_MEASURE_CLASSES = by_code({
         'oura_steps', 'oura_active_minutes', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
         'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time',
     ),
-    'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy',
+    'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy', 'oura_distance',
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
                              'oura_sleep_awake'),
