@@ -150,3 +150,17 @@ def test_the_two_writers_do_not_deadlock(patient):
 
     assert not first.is_alive() and not second.is_alive(), 'a writer never finished'
     assert not failures, failures
+
+
+def test_erasing_a_record_takes_the_record_before_the_person(patient):
+    """The same order where a person lock is taken for the wearable sign-out."""
+    from patient_portal.erasure import erase_record
+
+    record, _ = patient
+
+    with CaptureQueriesContext(connections['default']) as queries:
+        erase_record(record.person)
+
+    locks = _lock_statements(queries)
+    assert 'person' in locks, locks
+    assert locks.index('record') < locks.index('person'), locks

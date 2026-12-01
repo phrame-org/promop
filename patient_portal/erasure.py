@@ -121,6 +121,12 @@ def erase_record(person: Person, *, actor: Identity | None = None, purpose: str 
     ``purpose`` is the permission whose withdrawal asked for it.
     """
     with transaction.atomic():
+        # The record before the person, the order every writer that takes both
+        # takes (#3027): `_forget_open_wearables` locks the person, and the
+        # derivation at the end locks the record, so taking the person first
+        # could wait on a record a PATCH already holds while that PATCH waits
+        # on the person.
+        PatientRecord.objects.select_for_update().filter(person=person).first()
         files = _document_files(person)
         _forget_garmin(person)
         _forget_oura(person)
