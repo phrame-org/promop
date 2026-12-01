@@ -469,8 +469,8 @@ can take up to ten days): a zip of CSV files that follows the Oura API V2 data
 models, durations in seconds (#2889). It is a file upload, so it sits with the
 Garmin and Apple Health uploads, in its own **Oura Ring** section of the
 Wearables tab directly below Garmin (`OuraUpload.tsx`), with its own collapsed
-uploads list. The section has its own button because a `.zip` on the top
-Upload button and drop zone is read as Apple Health.
+uploads list. The tab's general Upload button and drop zone (`.fit` and Apple Health `.zip`) were removed;
+this section's button is the one file upload the tab offers.
 
 `POST /api/v1/patient-records/upload-wearable/` takes `device_type=oura` and a
 `.zip` or a single `.csv`; `parse_oura_export` (`oura_parser.py`) returns the
@@ -575,7 +575,7 @@ deletable like a file.
   clinician on a patient's page get none), and sends the `person_id` the page is
   showing: the server answers 403 when that is not the caller's own, so a sync started from
   someone else's page is refused and not filed quietly under the caller.
-  The file upload follows the same rule (#2819): the Upload button, the drop zone, the upload
+  The file upload follows the same rule (#2819): the Oura file upload, the upload
   history and its deletes are offered only on the person's own record (`ownRecord`; the
   embedded patient page passes it, where the host does not set `federated`, which hides the
   tab), the history is not read anywhere else, and
