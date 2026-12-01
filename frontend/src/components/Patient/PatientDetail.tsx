@@ -1050,10 +1050,11 @@ export default function PatientDetail({
   ));
   const coreTabs = ["General", ...(showDiseaseTab ? [getDiseaseTabLabel()] : []), "Treatment", "Labs", "Genomics"];
   const afterLabsTabs = patientMode ? ["Allergies"] : [];
-  const trailingTabs = ["Behavior", "Wearables", "History"];
+  const trailingTabs = ["Behavior", "History"];
   const surveyTabs = patientMode ? ["Surveys"] : [];
   const adminTabs = canViewOmop ? ["Source Codes", "OMOP"] : [];
-  const tabLabels = [...coreTabs, ...afterLabsTabs, ...trailingTabs, ...surveyTabs, ...adminTabs];
+  // Wearables is last: it is a device setup page more than a record tab.
+  const tabLabels = [...coreTabs, ...afterLabsTabs, ...trailingTabs, ...surveyTabs, ...adminTabs, "Wearables"];
 
   // Compute dynamic indices — disease tab shifts everything when absent.
   const diseaseIdx = showDiseaseTab ? 1 : -1;
@@ -1062,11 +1063,11 @@ export default function PatientDetail({
   const genomicsIdx = labsIdx + 1;
   const allergiesIdx = patientMode ? coreTabs.length : -1;
   const behaviorIdx = coreTabs.length + afterLabsTabs.length;
-  const wearablesIdx = behaviorIdx + 1;
-  const summaryIdx = wearablesIdx + 1;
+  const summaryIdx = behaviorIdx + 1;
   const surveysIdx = patientMode ? summaryIdx + 1 : -1;
-  const sourceCodesIdx = canViewOmop ? tabLabels.length - 2 : -1;
-  const omopIdx = canViewOmop ? tabLabels.length - 1 : -1;
+  const wearablesIdx = tabLabels.length - 1;
+  const sourceCodesIdx = canViewOmop ? tabLabels.length - 3 : -1;
+  const omopIdx = canViewOmop ? tabLabels.length - 2 : -1;
 
   // The field tab each patient tab shows (#2328): where an added field is
   // placed, and what Add field passes to Field Concept Mapping. History,
