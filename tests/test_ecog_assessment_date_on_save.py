@@ -95,6 +95,32 @@ def test_an_unchanged_echo_of_the_old_date_does_not_keep_it(scored_record, staff
     assert _saved(scored_record) == (1, timezone.localdate())
 
 
+def test_an_echoed_unchanged_score_writes_no_fact_and_keeps_its_date(scored_record, staff):
+    """The editor auto-saves the whole record, so the score rides back as shown.
+
+    Only a field whose value moved is projected, so an echo writes no fact: the
+    date stays the one paired with the score's existing fact instead of jumping
+    to today on any save that happens to carry the score.
+    """
+    from patient_portal.api.serializers import PatientRecordSerializer
+
+    shown = PatientRecordSerializer(scored_record).data
+    assert (shown['ecog_performance_status'], shown['ecog_assessment_date']) == (
+        3, '2026-01-01')
+    facts = list(Measurement.objects.filter(person=scored_record.person).values_list(
+        'measurement_date', 'value_as_number').order_by('measurement_date'))
+
+    _patch(scored_record, staff, {
+        'ecog_performance_status': shown['ecog_performance_status'],
+        'ecog_assessment_date': shown['ecog_assessment_date'],
+    })
+
+    assert list(Measurement.objects.filter(person=scored_record.person).values_list(
+        'measurement_date', 'value_as_number').order_by('measurement_date')) == facts
+    assert _saved(scored_record) == (3, date(2026, 1, 1))
+    assert _pair(refresh_patient_record(scored_record.person)) == (3, date(2026, 1, 1))
+
+
 def test_a_dated_confirmation_takes_its_own_date(ecog_concept, staff):
     record = PatientRecordFactory()
 
