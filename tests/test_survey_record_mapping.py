@@ -863,10 +863,10 @@ def test_a_score_with_no_projection_says_responses_cannot_be_ordered(
         mapped, patient, monkeypatch):
     """#3019: with nothing to write, only an ordered run keeps the newest answer,
     and the log says so instead of failing silently."""
-    warnings = []
+    messages = []
     monkeypatch.setattr(
-        srm.logger, 'warning',
-        lambda message, *args: warnings.append(message % args))
+        srm.logger, 'info',
+        lambda message, *args: messages.append(message % args))
     record, _ = patient
     answered = timezone.now() - dt.timedelta(days=2)
 
@@ -875,7 +875,7 @@ def test_a_score_with_no_projection_says_responses_cannot_be_ordered(
     record = PatientRecord.objects.get(pk=record.pk)
     assert record.ecog_performance_status == 1
     assert 'ecog_performance_status' in (record.user_edited_fields or [])
-    assert any('no OMOP projection' in message for message in warnings)
+    assert any('no OMOP projection' in message for message in messages)
 
 
 def test_a_same_day_imported_score_is_not_retired_by_an_answer(
@@ -1132,3 +1132,124 @@ def test_an_older_update_does_not_retract_a_line_a_newer_response_wrote(mapped, 
     assertion = TherapyLineAssertion.objects.get(
         episode=Episode.objects.get(person=record.person, episode_number=1))
     assert assertion.state == TherapyLineAssertion.ASSERTED
+
+
+def test_a_scoped_answer_is_still_dated_by_its_submission(
+        mapped, patient, stage_concept):
+    """#3012: a cancer-detail field projects under a scope; the answer's moment wins.
+
+    ``projection_scope`` is non-empty for the fields in ``cancer_details.CODES``
+    on a record with a matching condition, and the projector used to stamp those
+    facts with the write clock. The answer's own moment must win, or a retry of
+    it is refused as older than itself.
+    """
+    from omop_core.models import ConditionOccurrence
+    from omop_core.services.cancer_details import CONDITION_FIELD
+
+    record, _ = patient
+    ConceptFactory(
+        concept_id=32900, concept_code=CONDITION_FIELD, concept_name=CONDITION_FIELD,
+        vocabulary=VocabularyFactory(vocabulary_id='CDM', vocabulary_name='CDM'),
+        domain=DomainFactory(domain_id='Metadata', domain_name='Metadata'))
+    ConceptFactory(concept_id=32817, concept_name='EHR', concept_code='32817')
+    cancer = ConceptFactory(
+        concept_name='Follicular Lymphoma', concept_code='CANCER-1',
+        domain=DomainFactory(domain_id='Condition', domain_name='Condition'))
+    ConditionOccurrence.objects.create(
+        condition_occurrence_id=7701, person=record.person, condition_concept=cancer,
+        condition_type_concept_id=32817,
+        condition_start_date=dt.date(2019, 1, 1), condition_source_value='follicular')
+    answered = timezone.now() - dt.timedelta(days=2)
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    fact = _stage_facts(record).get()
+    assert fact.value_as_string == 'III'
+    assert fact.observation_datetime == answered
+
+
+def test_the_assessment_day_stays_pending_while_the_score_has_no_projection(
+        mapped, patient):
+    """#3012: with nothing written, the day stays with the score it belongs to."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+
+    srm.apply_response(response_at(mapped, record, NO_TREATMENT, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 1
+    assert 'ecog_performance_status' in (record.user_edited_fields or [])
+    assert 'ecog_assessment_date' in (record.user_edited_fields or [])
+
+
+def test_an_imported_score_with_no_concept_but_the_source_value_is_kept(
+        mapped, patient, ecog_concept):
+    """#3012 review: the witness is as broad as the extractor's own reader.
+
+    A row whose vocabulary did not resolve keeps only its source value, which
+    `_performance_rows` reads; the witness must see it too.
+    """
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    imported = timezone.now() - dt.timedelta(days=1)
+    ConceptFactory(concept_id=32817, concept_name='EHR', concept_code='32817')
+    Measurement.objects.create(
+        measurement_id=9201, person=record.person, measurement_concept_id=0,
+        measurement_date=imported.date(), measurement_datetime=imported,
+        measurement_type_concept_id=32817, value_as_number=2,
+        measurement_source_value='89247-1')
+    refresh_patient_record(record.person)
+    assert PatientRecord.objects.get(pk=record.pk).ecog_performance_status == 2
+
+    srm.apply_response(response_at(
+        mapped, record, {**ANSWERS, 'activity': {'option': 'level_0'}}, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 2
+    assert not _ecog_facts(record).filter(measurement_date=answered.date()).exists()
+
+
+def test_a_text_only_row_of_the_score_concept_does_not_hold_the_answer_back(
+        mapped, patient, ecog_concept):
+    """#3012 review: the extractor answers from a number, so a text row is no fact."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    ConceptFactory(concept_id=32817, concept_name='EHR', concept_code='32817')
+    Observation.objects.create(
+        observation_id=9301, person=record.person, observation_concept=ecog_concept,
+        observation_date=timezone.localdate(), observation_type_concept_id=32817,
+        value_as_string='1', observation_source_value='89247-1')
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 1
+    assert _ecog_facts(record).filter(measurement_date=answered.date()).exists()
+
+
+def test_an_assessment_day_without_its_score_is_not_written(mapped, patient):
+    """#3012 review: an unmapped score option must not leave its day behind."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+
+    srm.apply_response(response_at(
+        mapped, record, {**ANSWERS, 'activity': {'option': 'level_9'}}, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status is None
+    assert record.ecog_assessment_date is None
+
+
+def test_the_fact_witness_reads_the_codes_the_reader_reads():
+    """#3012 review: one source of truth for the codes, or the two drift apart."""
+    from omop_core.services.patient_record_service import _ECOG_LOINC, _KARNOFSKY_LOINC
+
+    assert srm._fact_codes('ecog_performance_status') == (_ECOG_LOINC,)
+    assert srm._fact_codes('karnofsky_performance_score') == (_KARNOFSKY_LOINC,)
+
+
+def test_the_witness_normalises_a_seeded_mapping_table(stage_concept):
+    """#3012 review: the seed writes ``Observation``; the witness reads lowercase."""
+    FieldConceptMapping.objects.filter(field_name='stage').update(omop_table='Observation')
+
+    assert [row['omop_table'] for row in srm._approved_sources(['stage'])['stage']] == ['observation']

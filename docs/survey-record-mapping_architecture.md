@@ -140,18 +140,31 @@ backfill) is held back per field by two witnesses:
 
 A same-day fact with no moment cannot be ordered and does not hold the answer
 back (#3019); a fact on a later day always does. An occurrence table is not a
-witness: its date is the event's, not when it was recorded. A field and the
-fields that are the same answer travel together — a score with its assessment
-day, a date with the precision the rule names — so half an answer is never
+witness: its date is the event's, not when it was recorded, so a field whose
+projection is a current-state occurrence is not ordered here — an older answer
+can still re-assert or retract it, and a backfill must run in submission order
+for those fields (#3030). A field and the fields that are the same answer
+travel together — a score with its assessment day — so half an answer is never
 written. The record witness and the write read the record under its row lock,
 so a correction committed just before the answer is not invisible to them; the
 fact witness reads the clinical tables, which a bulk import writes without that
 lock, so a fact landing in the same instant is seen by derivation as usual.
 
-An answer that cannot be ordered against a same-day fact it does not own (a
-PHR-uploaded result, with no moment) sits beside it instead of marking it
-entered in error, which is what the dated-correction rule does to other
-sources' results (#2431).
+The submission's moment also wins over the write clock a scoped projection
+stamps (a field in `cancer_details.CODES` on a record with its diagnosis
+condition). Without that, the fact's moment would be when the response was
+applied, and a same-day retry would be refused as older than itself.
+
+For a Measurement, an answer that cannot be ordered against a same-day fact it
+does not own (a PHR-uploaded result, with no moment) sits beside it instead of
+marking it entered in error, which is what the dated-correction rule does to
+other sources' results (#2431). An Observation answer updates a same-day row of
+the same concept and source in place, as any observation write does.
+
+The witness reads the field's own mapping and built-in recipe. Derivation's lab
+readers also follow approved `SourceCodeConceptMapping` LOINC aliases, so an
+import filed only under an alias is not a witness; and a field whose projection
+is a current-state occurrence has none (above). Both are recorded in #3030.
 
 A response that cannot write a fact at all (no projection on the deployment)
 leaves its fields pending and logs them: nothing can order responses then, so
@@ -165,6 +178,12 @@ drops it from `user_edited_fields` as soon as the score's projection succeeds.
 Left pinned, it could never be acknowledged and would show the answered day
 beside a later typed score on every refresh. While the score stays pending (no
 projection, or a failed one) the day stays with it: they are one answer.
+
+A **precision** a rule names is not the same thing. `diagnosis_date_precision`
+is the patient's own answer about the date they gave, and the fact carries a
+full day, so releasing its pending marker would let a refresh turn "March 2019"
+into 1 March 2019. It stays pending until a refresh derives the same precision,
+as any pending value the record cannot yet represent.
 
 **Lines are ordered too.** A line's dates and regimen are values, so `as_of`
 does not apply, but an older response applied later does not overwrite a line a

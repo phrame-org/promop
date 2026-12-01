@@ -128,7 +128,6 @@ _TARGETS = ('next', 'latest')
 # and its day are one fact (#2996), so both are written and held back together.
 _ECOG_FIELD = 'ecog_performance_status'
 _ECOG_DATE_FIELD = 'ecog_assessment_date'
-_ECOG_LOINC = '89247-1'
 
 # A field that is the *day* of another field's fact: written with its principal
 # so the record shows the day at once, and never kept as its own pending edit,
@@ -138,9 +137,25 @@ _FACT_DAY_COMPANIONS = {_ECOG_FIELD: _ECOG_DATE_FIELD}
 
 # Fields whose extractor reads more than the field's own mapping: the fact
 # witness must be at least as broad as the reader, or an answer overrides an
-# import the reader sees (#2998's ECOG reader matches a concept named "ecog").
-_FACT_CODES = {_ECOG_FIELD: (_ECOG_LOINC,)}
-_FACT_NAME_FRAGMENTS = {_ECOG_FIELD: 'ecog'}
+# import the reader sees (the performance-score reader matches a code, a source
+# value, or a concept named "ecog"/"karnofsky"). The codes come from the reader's
+# own constants, pinned by ``test_the_fact_witness_reads_the_codes_the_reader_reads``.
+_KARNOFSKY_FIELD = 'karnofsky_performance_score'
+_FACT_NAME_FRAGMENTS = {_ECOG_FIELD: 'ecog', _KARNOFSKY_FIELD: 'karnofsky'}
+# Fields whose extractor reads only a number, so a text-only row of the same
+# concept is not a fact it answers (``_performance_rows``).
+_FACT_NUMERIC = frozenset({_ECOG_FIELD, _KARNOFSKY_FIELD})
+
+
+def _fact_codes(field: str) -> tuple[str, ...]:
+    """The codes a field's own extractor reads beyond the field's mapping."""
+    if field == _ECOG_FIELD:
+        from omop_core.services.patient_record_service import _ECOG_LOINC
+        return (_ECOG_LOINC,)
+    if field == _KARNOFSKY_FIELD:
+        from omop_core.services.patient_record_service import _KARNOFSKY_LOINC
+        return (_KARNOFSKY_LOINC,)
+    return ()
 
 # The tables a fact's date is the date it was observed in. An occurrence's date
 # is the event's, not when it was recorded, so it cannot order two answers.
@@ -570,8 +585,17 @@ def apply_response(response) -> Applied | None:
     answers = {a.question_key: a.value for a in response.answers.all()}
     submitted_on = response.submitted_at.date()
     patch = record_patch(mapping, answers, submitted_on)
+    orphan_days = {day for principal, day in _FACT_DAY_COMPANIONS.items()
+                   if day in patch and principal not in patch}
+    if orphan_days:
+        # A day that is the date of another field's fact is not an answer on its
+        # own: written alone it would stay pending for good and later show
+        # beside a typed score (#3012 review).
+        patch = {field: value for field, value in patch.items() if field not in orphan_days}
+        logger.info('survey_record_mapping: response %s: an assessment day without '
+                    'its answer is not written: %s', response.pk, sorted(orphan_days))
     lines = therapy_lines(mapping, answers, submitted_on)
-    projections = _projections(patch)
+    descriptors, projections = _projected_fields(patch)
     groups = _answer_groups(mapping)
     with transaction.atomic():
         # The witnesses and the write see the same row: a correction committed
@@ -590,7 +614,7 @@ def apply_response(response) -> Applied | None:
             patch = {field: value for field, value in patch.items() if field not in newer}
             logger.info(
                 'survey_record_mapping: response %s: a newer value stands for %s; '
-                'the answer is not written', response.pk, sorted(newer))
+                'the answer is not written', response.pk, sorted(newer & set(patch)))
         applied = Applied(str(response.pk), sorted(patch))
         # Every answer is the assessment on the day it was given: its projected
         # fact is dated that day (and its moment), and a value equal to the
@@ -601,20 +625,27 @@ def apply_response(response) -> Applied | None:
         if patch:
             record, _ = apply_patient_record_patch(
                 person, record, patch, actor=account.identity,
-                as_of=as_of, revision_source=RecordRevision.SOURCE_QUESTIONNAIRE)
+                as_of=as_of, revision_source=RecordRevision.SOURCE_QUESTIONNAIRE,
+                descriptors=descriptors)
             _release_companion_pins(record, patch)
             pending = [field for field in patch if field in (record.user_edited_fields or [])]
-            if pending:
-                # No projection to write (or its write failed): the answer stays
-                # pending on the record, and the fact witness has nothing to order
-                # two responses by, so only an ordered run
+            unprojected = [field for field in pending if field not in projections]
+            if unprojected:
+                # A mapping property, not an event: a field the deployment does
+                # not project stays pending, and the fact witness has nothing to
+                # order two responses by, so only an ordered run
                 # (`apply_record_mappings`, submission order) keeps the newest
                 # answer (#3019).
-                logger.warning(
+                logger.info(
                     'survey_record_mapping: response %s: fields %s have no OMOP '
-                    'projection (or it failed) and stay pending; responses can only '
-                    'be ordered by an ordered backfill until they do',
-                    response.pk, pending)
+                    'projection and stay pending; responses can only be ordered by '
+                    'an ordered backfill until they do', response.pk, unprojected)
+            failed = [field for field in pending if field in projections]
+            if failed:
+                logger.warning(
+                    'survey_record_mapping: response %s: fields %s did not project '
+                    '(the write failed) and stay pending; their edit is kept until a '
+                    'retry or the next derivation', response.pk, failed)
         if lines:
             record.refresh_from_db()
             # The outcome a mapping names (a code, value or label) as the record's
@@ -720,33 +751,37 @@ def _answer_groups(mapping: dict[str, Any]) -> dict[str, frozenset[str]]:
             for members in groups.values() for name in members}
 
 
-def _projections(fields) -> dict[str, dict[str, Any]]:
-    """The OMOP fact each of *fields* writes, as the editor's own descriptor says.
+def _projected_fields(fields) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    """The descriptor, and the OMOP fact each of *fields* writes.
 
-    A field with no projection writes no fact: the response still writes its
-    value to the record, but there is no fact to date or to order an answer
-    against. The descriptor is the writer's own rule — built-in recipe or
-    approved mapping — so this follows a new mapping without a list here (#3012).
+    Returns ``(descriptors, projections)``; ``(None, {})`` when the descriptor
+    cannot be resolved. A field with no projection writes no fact: the response
+    still writes its value to the record, but there is no fact to date or to
+    order an answer against. The descriptor is the writer's own rule — built-in
+    recipe or approved mapping — so this follows a new mapping without a list
+    here (#3012). The caller hands the same descriptor to the save, which would
+    otherwise build it a second time for the same response.
     """
     from omop_core.services.omop_projection import projection_for_descriptor
     from omop_core.services.write_descriptor import build_writable_field_descriptor
 
     if not fields:
-        return {}
+        return {}, {}
     try:
         with transaction.atomic():
             descriptors = build_writable_field_descriptor()
     except Exception:
-        logger.warning(
-            'survey_record_mapping: could not resolve the OMOP projections; '
-            'no fact is dated or ordered for this response')
-        return {}
+        logger.exception(
+            'survey_record_mapping: could not resolve the OMOP projections; facts '
+            'are still dated by the submission but the newer-value fact witness is '
+            'skipped for this response')
+        return None, {}
     projected = {}
     for field in fields:
         projection = projection_for_descriptor(descriptors.get(field))
         if projection:
             projected[field] = projection
-    return projected
+    return descriptors, projected
 
 
 def _fact_models():
@@ -762,13 +797,22 @@ def _fact_models():
 
 
 def _approved_sources(fields) -> dict[str, list[dict[str, Any]]]:
-    """The approved FieldConceptMapping rows of *fields*, in one query."""
+    """The approved FieldConceptMapping rows of *fields*, in one query.
+
+    ``omop_table`` is stored in whatever casing the seed had (the fixture this
+    instance is built from writes ``Observation`` and ``Measurement``), so it is
+    normalised the way every other reader normalises it.
+    """
     from omop_core.models import FieldConceptMapping
+    from omop_core.services.write_descriptor import mapping_target_for
 
     found: dict[str, list[dict[str, Any]]] = {}
     for row in (FieldConceptMapping.objects.filter(field_name__in=list(fields), status='approved')
                 .values('field_name', 'omop_table', 'concept_id', 'source_value', 'concept_code')):
-        found.setdefault(row.pop('field_name'), []).append(row)
+        table = mapping_target_for(row.pop('omop_table'))
+        if table not in _FACT_TABLES:
+            continue
+        found.setdefault(row.pop('field_name'), []).append({**row, 'omop_table': table})
     return found
 
 
@@ -779,37 +823,48 @@ def _fact_matches(field: str, projection: dict[str, Any],
     The sources are the descriptor's projection and the field's approved
     mappings — what derivation's curated pass reads
     (``curated_values_from_snapshot``) — plus the codes a field's own extractor
-    reads beyond its mapping (``_FACT_CODES``).
+    reads beyond its mapping (``_fact_codes``).
     """
     from django.db.models import Q
 
-    sources = set()
+    sources = []
     if projection:
-        sources.add((projection.get('omop_table'), projection.get('concept_id'),
-                     projection.get('source_value'),
-                     projection.get('concept_code') or projection.get('code')))
-    sources.update((row['omop_table'], row['concept_id'], row['source_value'], row['concept_code'])
-                   for row in approved)
-    for code in _FACT_CODES.get(field, ()):
-        for table in _FACT_TABLES:
-            sources.add((table, None, None, code))
+        sources.append((
+            projection.get('omop_table'), projection.get('concept_id'),
+            projection.get('source_value') or projection.get('concept_code') or projection.get('code')))
+    sources.extend(
+        (row['omop_table'], row['concept_id'], row['source_value'] or row['concept_code'])
+        for row in approved)
     name = _FACT_NAME_FRAGMENTS.get(field)
     models = _fact_models()
     matches: dict[str, Q] = {}
-    for table, concept_id, source, code in sources:
-        if table not in _FACT_TABLES or not (concept_id or source or code):
+    for table, concept_id, source in sources:
+        if table not in _FACT_TABLES or not (concept_id or source):
             continue
         _, concept_field, source_field, _, _ = models[table]
         match = matches.get(table) or Q(pk__in=[])
-        if concept_id:
+        if concept_id and source:
+            # The pairing the writer and derivation both use: a fact under this
+            # concept but another source is another field's answer.
+            match |= Q(**{f'{concept_field}_id': concept_id, source_field: source})
+        elif concept_id:
             match |= Q(**{f'{concept_field}_id': concept_id})
-        if source:
+        else:
             match |= Q(**{source_field: source})
-        if code:
-            match |= Q(**{f'{concept_field}__concept_code': code})
-        if name:
-            match |= Q(**{f'{concept_field}__concept_name__icontains': name})
         matches[table] = match
+    for code in _fact_codes(field):
+        # A field whose own extractor reads the code and the source value a row
+        # keeps when the vocabulary that resolves it is not loaded.
+        for table in _FACT_TABLES:
+            _, concept_field, source_field, _, _ = models[table]
+            match = matches.get(table) or Q(pk__in=[])
+            match |= Q(**{f'{concept_field}__concept_code': code})
+            match |= Q(**{source_field: code})
+            matches[table] = match
+    if name:
+        for table, match in matches.items():
+            _, concept_field, _, _, _ = models[table]
+            matches[table] = match | Q(**{f'{concept_field}__concept_name__icontains': name})
     return matches
 
 
@@ -826,9 +881,14 @@ def _latest_field_fact(person, field: str, projection: dict[str, Any],
     models = _fact_models()
     for table, match in _fact_matches(field, projection, approved).items():
         model, _, _, day, moment = models[table]
-        row = (model.objects
-               .filter(person=person, is_erroneous=False, confidence__isnull=True)
-               .filter(match)
+        rows = (model.objects
+                .filter(person=person, is_erroneous=False, confidence__isnull=True)
+                .filter(match))
+        if field in _FACT_NUMERIC:
+            # The extractor answers from a number only; a text-only row of the
+            # same concept must not hold every answer back.
+            rows = rows.filter(value_as_number__isnull=False)
+        row = (rows
                .order_by(F(day).desc(), F(moment).desc(nulls_last=True),
                          f'-{model._meta.pk.name}')
                .values(day, moment).first())
