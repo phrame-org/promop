@@ -3,11 +3,15 @@ import logging
 from datetime import date
 
 from django.core.exceptions import ValidationError
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import transaction
+from django.db.models import CharField, OuterRef, Value
+from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 
 from omop_core.models import (
-    ConditionOccurrence, DrugExposure, FieldConceptMapping, Measurement, Observation,
+    ConditionOccurrence, DrugExposure, FieldConceptMapping, FieldConceptMappingConcept,
+    Measurement, Observation,
     PatientRecord, Person, ProcedureOccurrence,
 )
 from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
@@ -67,6 +71,12 @@ def projection_for_descriptor(entry):
         'value_kind': entry.get('value_kind'),
         'unit': entry.get('unit') or entry['projection'].get('unit'),
     }
+
+
+def _fact_order(row):
+    """Newest-first ordering key of a measurement or observation row."""
+    return (getattr(row, 'measurement_date', None) or getattr(row, 'observation_date', None) or date.min,
+            row.pk)
 
 
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
@@ -133,9 +143,21 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
     # not need and that would exceed the full-refresh query budget.
     mappings = FieldConceptMapping.objects.filter(
         status='approved', field_name__in=readable_fields,
-    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').values(
+    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').annotate(
+        # The field's approved additional concepts (#3008) as "concept|source value"
+        # strings, read in this same query so a refresh costs no more of them.
+        extra_keys=ArraySubquery(
+            FieldConceptMappingConcept.objects.filter(
+                mapping=OuterRef('pk'), status='approved',
+            ).annotate(key=Concat(
+                Cast('concept_id', CharField()), Value('|'),
+                Coalesce(NullIf('source_value', Value('')), 'concept__concept_code'),
+                output_field=CharField(),
+            )).values('key')
+        ),
+    ).values(
         'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
-        'value_kind',
+        'value_kind', 'extra_keys',
     )
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
@@ -153,6 +175,13 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
         if target not in indexed:
             continue
         row = indexed[target].get((mapping['concept_id'], source_value))
+        for key in mapping['extra_keys'] or ():
+            # An approved additional concept feeds the field too (#3008): the
+            # latest fact across the primary and these is the field's value.
+            extra_id, _, extra_source = key.partition('|')
+            extra = indexed[target].get((int(extra_id), extra_source))
+            if extra is not None and (row is None or _fact_order(extra) > _fact_order(row)):
+                row = extra
         if row is None:
             continue
         selected = assertion_rows.get(name)

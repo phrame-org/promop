@@ -95,6 +95,8 @@ DEPENDENT_COLUMNS: frozenset[tuple[str, str]] = frozenset({
     ('omop_core.ConceptMappingPriority', 'concept'),
     ('omop_core.ConceptMappingDone', 'concept'),
     ('omop_core.ConceptMappingLock', 'concept'),
+    # A further concept of a field mapping (#3008): with the concept gone it feeds nothing.
+    ('omop_core.FieldConceptMappingConcept', 'concept'),
     ('omop_core.ReverseSuggestDecline', 'concept'),
     # A candidate destination for a mapping: with the concept gone it is no candidate.
     ('omop_core.MappingDestinationCandidate', 'target_concept'),

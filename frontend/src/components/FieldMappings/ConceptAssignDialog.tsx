@@ -6,6 +6,7 @@ import { HelpTip, Field, ReadOnlyField, INPUT_CLASS } from "@/components/UI/Mapp
 import type { DiseaseCategoryOption, FieldScope } from "@/types/fieldScope";
 import { FieldScopeControl } from "./FieldScopeControl";
 import { NewFieldAnswers } from "./NewFieldAnswers";
+import AdditionalConcepts from "./AdditionalConcepts";
 import { answersPayload, blankAnswer, type AnswerDraft, type AnswerErrors } from "./answerDrafts";
 
 interface ConceptResult {
@@ -867,6 +868,13 @@ export function ConceptAssignDialog({
             </div>
             <span className="text-xs text-slate-500">{readOnly ? "Read-only" : "Editable"}</span>
           </div>
+
+          {/* Further concepts that feed the field (#3008): only for a mapping that exists */}
+          {isEditing && existingMappingId && !creating && (
+            <div className="mb-4">
+              <AdditionalConcepts mappingId={existingMappingId} canApprove={canApprove} />
+            </div>
+          )}
 
           {/* Notes */}
           <div className="mb-4">

@@ -10,8 +10,8 @@ import {
   ACTIONABLE_SKIPS, confirmableFields, confirmProvisional, humanize, shownValues, skipText, type ConfirmResult,
 } from "@/components/PatientInfo/provisionalConfirm";
 import {
-  addedMark, addedMarks, attestationBlockers, diseaseTypeOf, diseaseTypeOfCategory, marksOf, rejectedProposals,
-  withoutMarks,
+  addedMark, addedMarks, attestationBlockers, diseaseTypeOf, diseaseTypeOfCategory, marksOf, patientFieldsOf,
+  rejectedProposals, withoutMarks, withPatientFields,
 } from "@/components/PatientInfo/provisional";
 // Profile fields now write through PatientRecord PATCH alongside clinical fields.
 import type { User } from "@/hooks/useAuth";
@@ -835,7 +835,9 @@ export default function PatientDetail({
     // `alsoApproved` names marks the edit settles beyond the field itself: an added
     // field's value is a key of custom_fields, marked `custom_fields.<name>`.
     const proposed = field in marksOf(patientInfoRef.current);
-    const updated = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    const edited = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    // The patient's own entry is marked "P" at once; the server confirms it on the next read (#3009).
+    const updated = patientMode ? withPatientFields(edited, [field === ADDED_FIELDS ? '' : field, ...alsoApproved].filter(Boolean)) : edited;
     if (value === patientInfoRef.current?.[field] && !proposed) dirtyFieldsRef.current.delete(field);
     else dirtyFieldsRef.current.add(field);
 
@@ -850,7 +852,7 @@ export default function PatientDetail({
 
     setEditedInfo(updated);
     scheduleAutoSave(updated, editedNameRef.current);
-  }, [scheduleAutoSave]);
+  }, [scheduleAutoSave, patientMode]);
 
 
   // An added field has no column: its value is a key of custom_fields. The
@@ -981,6 +983,7 @@ export default function PatientDetail({
     () => ({
       marks: marksOf(editedInfo),
       patientMode,
+      patientFields: new Set(patientFieldsOf(editedInfo)),
       ...(confirmable.length > 0 ? {
         confirm: {
           confirmable: new Set(confirmable),

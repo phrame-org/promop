@@ -5142,6 +5142,51 @@ class FieldConceptMapping(models.Model):
         return f"{self.field_name} → {self.vocabulary_id}:{self.concept_code} ({self.status})"
 
 
+class FieldConceptMappingConcept(models.Model):
+    """A further concept that feeds a field beside its mapping's own (#3008).
+
+    A ``FieldConceptMapping`` names one *primary* concept: the one an edit is
+    written under. Sources code the same fact under several, so a curator can
+    attach more. An **approved** one is read by derivation exactly as the
+    primary is (same table, same value column), and the latest fact across the
+    primary and these wins. Writes still go to the primary only. The row shares
+    its mapping's ``omop_table`` and ``value_kind``.
+    """
+    mapping = models.ForeignKey(
+        FieldConceptMapping, on_delete=models.CASCADE, related_name='additional_concepts',
+    )
+    concept = models.ForeignKey(
+        Concept, on_delete=models.PROTECT, related_name='+',
+    )
+    source_value = models.CharField(
+        max_length=100, blank=True, default='', db_default='',
+        help_text='The *_source_value the fact is keyed by; the concept code when blank.',
+    )
+    status = models.CharField(
+        max_length=20, choices=FieldConceptMapping.STATUS_CHOICES, default='proposed',
+    )
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='+',
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'field_concept_mapping_concept'
+        ordering = ['mapping_id', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['mapping', 'concept', 'source_value'],
+                name='uq_field_mapping_concept_key',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.mapping.field_name} + concept {self.concept_id} ({self.status})"
+
+
 class ConceptMappingPriority(models.Model):
     """A curator's ranking of a standard concept for code-mapping work (#1914).
 
