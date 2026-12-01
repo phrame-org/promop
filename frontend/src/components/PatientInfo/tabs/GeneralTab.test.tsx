@@ -66,6 +66,12 @@ const DESCRIPTORS: Record<string, unknown> = {
   height: measurement('8302-2'),
   systolic_blood_pressure: measurement('8480-6'),
   ecog_performance_status: measurement('89247-1'),
+  // The day belongs to the score's fact (#2996/#2997): read-only, with the
+  // control that does set it named in the reason.
+  ecog_assessment_date: {
+    kind: 'computed', writable: false, inputs: ['ecog_performance_status'],
+    reason: 'Date of the ECOG result. Set it with the Result date when you save the score.',
+  },
   bmi: {
     kind: 'computed', writable: false, inputs: ['height', 'weight'],
     reason: 'Computed from height, weight.',
@@ -284,6 +290,20 @@ describe('GeneralTab', () => {
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getByTestId('reason-bmi')).toHaveTextContent(/computed from/i);
+  });
+
+  it('shows the ECOG assessment date read-only and names the control that sets it', async () => {
+    // #2997: the day follows the score's fact, so the input invited an edit the
+    // next save replaced. The value stays visible; the way to date a score is
+    // the Result date on the score itself.
+    await renderTab({ ecog_performance_status: '1', ecog_assessment_date: '2026-10-15' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    const input = screen.getByText('ECOG Assessment Date').parentElement?.parentElement
+      ?.querySelector('input') as HTMLInputElement;
+    expect(input).toBeDisabled();
+    expect(input).toHaveValue('2026-10-15');
+    expect(screen.getByTestId('reason-ecog_assessment_date')).toHaveTextContent(/Result date/i);
   });
 
   it('keeps disease attributes on the Disease tab rather than duplicating editors', async () => {

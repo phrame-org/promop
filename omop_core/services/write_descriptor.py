@@ -1065,6 +1065,21 @@ def build_writable_field_descriptor():
                 'reason': 'Legacy cytogenetic summary is read-only. Record individual findings in Genomics.',
             }
             continue
+        if field == 'ecog_assessment_date':
+            # The day belongs to the score's fact (#2996), so no input can set
+            # it independently: a typed date never dated the fact and the next
+            # save replaced it (#2997). Explicit, before the curated rows, so an
+            # approved mapping cannot restore the box.
+            descriptor[field] = {
+                'kind': KIND_COMPUTED,
+                'writable': False,
+                'inputs': ['ecog_performance_status'],
+                'reason': (
+                    'Date of the ECOG result. Set it with the Result date when '
+                    'you save the score.'
+                ),
+            }
+            continue
         if field == 'genetic_mutations':
             # The entry advertises the Genomics CRUD endpoint, so ask that
             # writer what it needs: concept 0, a CDM measurement event concept

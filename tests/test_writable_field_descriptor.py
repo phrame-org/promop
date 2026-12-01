@@ -136,6 +136,34 @@ class TestMappedFields:
         assert entry['unit'] is None
         assert entry['projection']['unit'] is None
 
+    def test_the_ecog_assessment_day_is_read_only_and_says_how_to_set_it(self):
+        """#2997: the day follows the score's fact, so a box would invite an edit
+        that the next save replaces. It is computed, and the reason names the
+        control that does set it."""
+        _load_loinc('89247-1')
+        entry = build_writable_field_descriptor()['ecog_assessment_date']
+
+        assert entry['kind'] == 'computed'
+        assert entry['writable'] is False
+        assert entry['inputs'] == ['ecog_performance_status']
+        assert 'Result date' in entry['reason']
+
+    def test_an_approved_mapping_cannot_reopen_the_ecog_assessment_day(self):
+        """A curated row used to make the date editable; the pairing rule owns it
+        now, whatever a mapping says (#2997)."""
+        from omop_core.models import FieldConceptMapping
+
+        concept = _load_loinc('89247-1')
+        FieldConceptMapping.objects.create(
+            field_name='ecog_assessment_date', omop_table='observation',
+            concept=concept, vocabulary_id='LOINC',
+            concept_code='89247-1', value_kind='date', status='approved',
+        )
+
+        entry = build_writable_field_descriptor()['ecog_assessment_date']
+
+        assert entry['writable'] is False
+
 
 class TestUnmappedFields:
     def test_a_field_with_no_concept_set_is_reported_not_omitted(self):
