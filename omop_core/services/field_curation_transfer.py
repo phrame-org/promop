@@ -157,6 +157,10 @@ class TransferStats:
     skipped: dict[str, int] = dataclass_field(default_factory=dict)
     warnings: list[str] = dataclass_field(default_factory=list)
     suppressed_warnings: int = 0
+    # Concept links cleared because the destination has no such concept. Counted
+    # apart from warnings: a host without a vocabulary load needs the number,
+    # and warnings are capped.
+    cleared_concepts: int = 0
     # Prune needs the source keys, but streaming does not keep the rows.
     code_mapping_keys: set[tuple[str, str, str]] = dataclass_field(default_factory=set)
     # Target rows already written from a source row, so a later chunk leaves them alone.
@@ -331,23 +335,66 @@ def _portable_membership_provenance(value: str) -> str:
     return value if value in ('', SEED_PROVENANCE) else CURATOR_PROVENANCE
 
 
-def _person_labels(using: str) -> frozenset[str]:
+# patient_portal's Identity names its table ``identity`` (patient_portal/models.py).
+# A host without that app still reads it on the source to recognise a curator.
+_IDENTITY_TABLE = 'identity'
+
+
+def _person_labels(using: str) -> frozenset[str] | None:
     """Every way an approval on ``using`` can have named a person in origin_system.
 
     Code Mapping approval stamps ``_user_display(user)[:50]`` (#1708): the
     email, else ``str(identity)``, which is ``issuer|sub``. origin_system is
     otherwise free text from many importers, so people are recognised by
-    matching this instance's identities rather than by an allowlist.
+    matching the source instance's identities rather than by an allowlist.
+
+    The identities belong to the instance the rows are read from, not to this
+    one: a host that does not install patient_portal (CB ADR 0001) still copies
+    rows whose approver is a person there. It reads the source table directly.
+    When even the source has no identity table, ``None`` means "nobody can be
+    recognised" and every non-empty origin_system is stamped — a person's name
+    must not travel as free text.
     """
-    from patient_portal.models import Identity
+    from django.apps import apps
+
     width = SourceCodeConceptMapping._meta.get_field('origin_system').max_length
+    if apps.is_installed('patient_portal'):
+        from patient_portal.models import Identity
+        rows = Identity.objects.using(using).values_list('email', 'name', 'issuer', 'sub')
+    else:
+        rows = _source_identity_rows(using)
+        if rows is None:
+            return None
     labels = set()
-    for email, name, issuer, sub in Identity.objects.using(using).values_list('email', 'name', 'issuer', 'sub'):
+    for email, name, issuer, sub in rows:
         labels.update(value[:width] for value in (email, name, f'{issuer}|{sub}') if value)
     return frozenset(labels)
 
 
-def _code_mapping_row(m: SourceCodeConceptMapping, people: frozenset[str] = frozenset()) -> dict[str, object]:
+def _source_identity_rows(using: str) -> list[tuple[str, str, str, str]] | None:
+    """Identities on a source instance whose models this host does not install."""
+    from django.db import connections
+
+    connection = connections[using]
+    if _IDENTITY_TABLE not in connection.introspection.table_names():
+        return None
+    with connection.cursor() as cursor:
+        cursor.execute(f'SELECT email, name, issuer, sub FROM {_IDENTITY_TABLE}')
+        return cursor.fetchall()
+
+
+def _is_person(origin: str, people: frozenset[str] | None) -> bool:
+    """Whether origin_system names a person rather than an importer's free text."""
+    if not origin:
+        return False
+    if '@' in origin:
+        return True
+    return people is None or origin in people
+
+
+def _code_mapping_row(
+    m: SourceCodeConceptMapping, people: frozenset[str] | None = frozenset(),
+) -> dict[str, object]:
     """One source-code mapping as a JSON-safe dict."""
     origin = m.origin_system or ''
     return {
@@ -367,7 +414,7 @@ def _code_mapping_row(m: SourceCodeConceptMapping, people: frozenset[str] = froz
         **{name: getattr(m, name) for name in _CODE_MAPPING_OPTIONAL_FIELDS},
         # Approval stamps the approver as origin_system (#1708). Like the
         # cleared reviewer it names a person on this instance only (#1719).
-        'origin_system': CURATOR_PROVENANCE if '@' in origin or origin in people else m.origin_system,
+        'origin_system': CURATOR_PROVENANCE if _is_person(origin, people) else m.origin_system,
     }
 
 
@@ -485,6 +532,7 @@ def _resolve_concept_ref(
             return concept
 
     if concept_id is not None or (vocab and code):
+        stats.cleared_concepts += 1
         stats.warn(
             f"{label}: concept {vocab}:{code or concept_id} is not "
             f"loaded on this instance — mapping copied with no concept."

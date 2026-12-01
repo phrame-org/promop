@@ -8,11 +8,19 @@ Usage::
 
     SOURCE_DATABASE_URL="postgresql://..." manage.py copy_reference_data --dry-run
     SOURCE_DATABASE_URL="postgresql://..." manage.py copy_reference_data
+    SOURCE_DATABASE_URL="postgresql://..." manage.py copy_reference_data --only therapy
 
 The destination is DATABASE_URL. The source is opened read-only. Rows are
 matched on natural keys and overwritten from the source, in one transaction.
 Vocabularies, UMLS, LOINC classes and survey definitions come from their own
 release loaders and are not copied.
+
+A host can carry only part of the reference set. ``--only`` names a curated
+group (its foreign-key closure travels with it, so links stay resolvable), and
+``--table`` names one copied table. A filtered run leaves the field and
+code-mapping curation behind, so ``--prune`` is refused there. Tables whose app
+this host does not install (``patient_portal.LabMarker``) are skipped and
+reported rather than failing the copy.
 """
 import os
 from typing import Any
@@ -23,7 +31,14 @@ from django.db import connections
 from omop_core.models import VocabularyRelease
 from omop_core.services.instance_copy import SOURCE_ALIAS, register_source_connection
 from omop_core.services.instance_data import REFERENCE_FROM_RELEASE
-from omop_core.services.reference_transfer import apply_reference, read_reference
+from omop_core.services.reference_transfer import (
+    GROUPS,
+    apply_reference,
+    copied_tables,
+    read_reference,
+    selected_tables,
+    unavailable_tables,
+)
 
 
 class Command(BaseCommand):
@@ -33,21 +48,33 @@ class Command(BaseCommand):
         parser.add_argument('--source-url', help='Source database URL. Defaults to $SOURCE_DATABASE_URL.')
         parser.add_argument(
             '--prune', action='store_true',
-            help=('Also delete field and code mappings the source does not have. A field\'s disease '
-                  'scope is replaced from the source either way.'),
+            help=("Also delete field and code mappings the source does not have. A field's disease "
+                  "scope is replaced from the source either way. Unfiltered runs only."),
         )
         parser.add_argument('--dry-run', action='store_true', help='Report what would change and roll back.')
+        parser.add_argument(
+            '--only', action='append', choices=sorted(GROUPS), metavar='GROUP',
+            help='Copy one group of reference tables and its foreign-key closure. Repeatable.',
+        )
+        parser.add_argument(
+            '--table', action='append', metavar='TABLE',
+            help='Copy one table by object name (TherapyRegimen) or model label '
+                 '(omop_core.TherapyRegimen). Repeatable; its foreign-key closure travels too.',
+        )
 
     def handle(self, **options: Any) -> None:
+        labels = self._selection(options)
         url = options.get('source_url') or os.environ.get('SOURCE_DATABASE_URL')
         if not url:
             raise CommandError('Set SOURCE_DATABASE_URL (or pass --source-url) to the source database.')
 
+        self._report_selection(labels)
         register_source_connection(url)
         try:
             self._warn_on_release_mismatch()
-            payload = read_reference(SOURCE_ALIAS, stream=True)
-            stats = apply_reference(payload, prune=options['prune'], dry_run=options['dry_run'])
+            payload = read_reference(SOURCE_ALIAS, stream=True, tables=labels)
+            stats = apply_reference(
+                payload, prune=options['prune'], dry_run=options['dry_run'], tables=labels)
         except CommandError:
             raise
         except Exception as exc:
@@ -60,6 +87,9 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f'  ! {warning}'))
         if stats.suppressed_warnings:
             self.stdout.write(self.style.WARNING(f'  ! ...and {stats.suppressed_warnings} more warnings.'))
+        if stats.cleared_concepts:
+            self.stdout.write(self.style.WARNING(
+                f'  ! {stats.cleared_concepts} concept link(s) cleared: not loaded on this host.'))
 
         tables = sorted({*stats.created, *stats.updated, *stats.deleted, *stats.skipped})
         for table in tables:
@@ -79,6 +109,40 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f'Dry run, rolled back. Would have been: {summary}.'))
         else:
             self.stdout.write(self.style.SUCCESS(f'Copied reference data: {summary}.'))
+
+    def _selection(self, options: dict[str, Any]) -> list[str] | None:
+        """The tables this run copies: None when it copies everything."""
+        requested = [*(options.get('table') or []), *(
+            label for group in options.get('only') or [] for label in GROUPS[group])]
+        if not requested:
+            return None
+        if options['prune']:
+            raise CommandError(
+                '--prune rewrites the field and code mappings, which a filtered run '
+                'does not copy. Run the unfiltered copy or drop --prune.')
+        blocked = [name for name in requested
+                   if name.strip().lower() in {t.lower() for t in unavailable_tables()}]
+        if blocked:
+            raise CommandError(
+                f'{", ".join(blocked)} is not installed on this host; it is skipped '
+                'by design, not because the name is wrong.')
+        try:
+            chosen = selected_tables(requested)
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
+        return [table.label for table in chosen]
+
+    def _report_selection(self, labels: list[str] | None) -> None:
+        total = len(copied_tables())
+        chosen = len(labels) if labels is not None else total
+        self.stdout.write(f'  Copying {chosen} of {total} reference tables.')
+        skipped = unavailable_tables()
+        if skipped:
+            self.stdout.write(
+                f'  Not installed here, skipped: {", ".join(skipped)}.')
+        if labels is not None:
+            self.stdout.write(f'  Selected: {", ".join(labels)}.')
+        self.stdout.write('  HealthKey-minted concepts travel with every run.')
 
     def _warn_on_release_mismatch(self) -> None:
         """Concepts resolve by code, so a different vocabulary release leaves gaps."""
