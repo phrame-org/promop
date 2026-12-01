@@ -1,5 +1,7 @@
 import { useContext, useEffect, type ReactNode } from 'react';
-import { ProvisionalContext, useConfirmControl, useProvisionalMark } from './ProvisionalContext';
+import {
+  ProvisionalContext, useConfirmControl, usePatientContributed, useProvisionalMark,
+} from './ProvisionalContext';
 
 /** "Provisional 82%" after a field's label when its value is a proposal. `via` names
  *  what the reader edits instead when the value is not typed in directly (the FLIPI
@@ -110,5 +112,23 @@ export function MarkedControl(
       {mark && <div className="mb-1 flex items-center gap-1.5"><ProvisionalBadge name={name} via={via} label={label} /></div>}
       {children}
     </>
+  );
+}
+
+/**
+ * A small "P" beside a value the patient contributed (#3009): they entered it, or changed it
+ * away from what came from the source codes. The record read says which (`patient_contributed_fields`).
+ */
+export function PatientContributedBadge({ name }: { name: string }) {
+  if (!usePatientContributed(name)) return null;
+  return (
+    <span
+      className="shrink-0 rounded border border-sky-300 bg-sky-50 px-1 text-xs font-semibold leading-5 text-sky-800"
+      title="Entered or changed by the patient"
+      aria-label="Entered or changed by the patient"
+      data-testid={`patient-contributed-${name}`}
+    >
+      P
+    </span>
   );
 }

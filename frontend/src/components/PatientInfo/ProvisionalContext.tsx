@@ -11,6 +11,8 @@ export interface ProvisionalValue {
   marks: Record<string, number>;
   /** The patient's own page: wording must not read as a diagnosis. */
   patientMode: boolean;
+  /** The fields whose value is the patient's own entry (#3009), marked "P". */
+  patientFields?: ReadonlySet<string>;
   /** Present only for a professional who may confirm the record's proposals (#2870).
    *  The server decides which fields (`provisional_confirm` on the record read); the page
    *  only offers a control where it said yes. */
@@ -36,6 +38,12 @@ export function useProvisionalMark(name: string): { confidence: number; patientM
   const { marks, patientMode } = useContext(ProvisionalContext);
   const confidence = marks[name];
   return typeof confidence === 'number' ? { confidence, patientMode } : null;
+}
+
+/** Whether `name`'s value is the patient's own entry (#3009). */
+export function usePatientContributed(name: string): boolean {
+  const { patientFields } = useContext(ProvisionalContext);
+  return !!patientFields && patientFields.has(name);
 }
 
 /** The control state for confirming `name`'s proposal, or null where none is offered:

@@ -379,6 +379,36 @@ The descriptor includes structured Genomics cases as well as ordinary direct
 fields. Do not infer that every writable field uses the generic scalar writer,
 or that the presence of an enum supplies a coded-answer projection.
 
+### More than one concept per field: `FieldConceptMappingConcept` (#3008)
+
+A `FieldConceptMapping` names one **primary** concept, the one an edit is written under
+(`field_name` stays unique, so every reader of "the field's mapping" is unchanged). Sources
+code the same fact under several concepts, so a curator may attach **additional concepts** to
+a mapping: rows of `FieldConceptMappingConcept` (mapping, concept, optional `source_value`,
+status `proposed` / `approved` / `rejected`, reviewer). They share the mapping's `omop_table`
+and `value_kind`.
+
+- **Read, never written.** `curated_values_from_snapshot` reads the primary and every
+  *approved* additional concept, and the latest fact across them (date, then id) is the field's
+  value. A proposed or rejected one is not read. An edit is still projected under the primary
+  only, so a patient's edit is a fact beside the sources', as before.
+- **No extra query.** The approved keys ride in the curated reader's one mapping query as an
+  `ArraySubquery` (`concept|source value`), so a refresh costs what it did.
+- **One fact, one field.** Approving one whose `(omop_table, source value)` already feeds an
+  approved primary or additional concept of another field is a 400 `key_in_use`.
+- **API** (`/api/v1/` only): `GET|POST field-mappings/<id>/additional-concepts/`,
+  `PATCH|DELETE .../<extra id>/`. Readers of mappings read; `_can_manage_mappings` proposes
+  (and removes a proposal); approving, or changing an approved one, is `_can_approve_mappings`.
+  The mapping's own read carries `additional_concepts`. The Edit Field Mapping dialog has an
+  "Additional concepts" section for an existing mapping.
+- **Transfer.** Carried in the `mappings` payload as `additional_concepts` (concept by
+  `(vocabulary_id, concept_code)`, status; reviewers never travel), only where a mapping has
+  some, so the committed fixture is unchanged; a payload without the key leaves them alone.
+  Reference data for `copy_reference_data`.
+- **Not covered.** Lab routing (`resolve_lab_code_fields`) and the dedicated readers (clinical
+  inputs, genomics, blood counts) keep their own routing; alias LOINC codes for labs are still
+  `SourceCodeConceptMapping` rows.
+
 ### Where a field renders: `FieldConceptMapping.tab`
 
 A field's placement is one value, the patient tab it renders on

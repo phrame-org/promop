@@ -57,6 +57,7 @@ from omop_core.models import (
     FieldChoiceCode,
     FieldConceptMapping,
     FieldDiseaseMembership,
+    FieldConceptMappingConcept,
     FieldFormula,
     FieldSynonym,
     Organization,
@@ -212,6 +213,18 @@ def read_payload(
             .select_related('concept')
             .order_by('field_name')
         ]
+        # Further concepts of a mapping (#3008). Carried only where there are
+        # some, so a payload without any (the committed fixture) is unchanged.
+        extras: dict[str, list[dict]] = {}
+        for e in (FieldConceptMappingConcept.objects.using(using)
+                  .select_related('concept', 'mapping').order_by('mapping__field_name', 'id')):
+            extras.setdefault(e.mapping.field_name, []).append({
+                'vocabulary_id': e.concept.vocabulary_id, 'concept_code': e.concept.concept_code,
+                'source_value': e.source_value, 'status': e.status,
+            })
+        for row in payload['mappings']:
+            if row['field_name'] in extras:
+                row['additional_concepts'] = extras[row['field_name']]
 
     if 'custom_fields' in tables:
         payload['custom_fields'] = [
@@ -518,7 +531,8 @@ def _apply_mappings(rows: list[dict], stats: TransferStats) -> None:
 
         mapping = existing.get(row['field_name'])
         if mapping is None:
-            FieldConceptMapping.objects.create(field_name=row['field_name'], **values)
+            mapping = FieldConceptMapping.objects.create(field_name=row['field_name'], **values)
+            _apply_additional_concepts(mapping, row, stats)
             stats._bump(stats.created, 'mappings')
             continue
         for name in _NOT_CARRIED_WHEN_ABSENT - set(row):
@@ -526,7 +540,31 @@ def _apply_mappings(rows: list[dict], stats: TransferStats) -> None:
         for name, value in values.items():
             setattr(mapping, name, value)
         mapping.save(update_fields=[*values, 'updated_at'])
+        _apply_additional_concepts(mapping, row, stats)
         stats._bump(stats.updated, 'mappings')
+
+
+def _apply_additional_concepts(mapping, row: dict, stats: TransferStats) -> None:
+    """Make the mapping's further concepts what the source's are (#3008).
+
+    A payload without the key (an older one) leaves them alone. A concept this
+    instance has not loaded is skipped with a warning; reviewers do not travel.
+    """
+    if 'additional_concepts' not in row:
+        return
+    keep = set()
+    for item in row['additional_concepts']:
+        concept = Concept.objects.filter(
+            vocabulary_id=item['vocabulary_id'], concept_code=item['concept_code']).first()
+        if concept is None:
+            stats.warn(f"{mapping.field_name}: additional concept {item['vocabulary_id']}:"
+                       f"{item['concept_code']} is not loaded here — skipped.")
+            continue
+        extra, _ = FieldConceptMappingConcept.objects.update_or_create(
+            mapping=mapping, concept=concept, source_value=item.get('source_value', ''),
+            defaults={'status': item['status'], 'reviewer': None})
+        keep.add(extra.pk)
+    mapping.additional_concepts.exclude(pk__in=keep).delete()
 
 
 def _apply_custom_fields(rows: list[dict], stats: TransferStats) -> None:
