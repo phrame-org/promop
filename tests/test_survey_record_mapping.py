@@ -786,3 +786,70 @@ def test_a_retried_morning_response_keeps_a_later_correction(
     record = PatientRecord.objects.get(pk=record.pk)
     assert record.ecog_performance_status == 2
     assert _ecog_facts(record).first().value_as_number == 2
+
+
+def test_a_backfill_keeps_a_later_responses_score(mapped, patient, ecog_concept):
+    """#2998: applying unapplied responses oldest first leaves the newest score.
+
+    A questionnaire's own revision is stamped when it is *applied*, so it must
+    not count as "newer than" a later response's submission — the ordering is
+    the facts', whose moments are the answers'.
+    """
+    record, _ = patient
+    first_day = timezone.now() - dt.timedelta(days=4)
+    later_day = timezone.now() - dt.timedelta(days=3)
+    older = response_at(mapped, record, {**ANSWERS, 'activity': {'option': 'level_0'}}, first_day)
+    newer = response_at(mapped, record, {**ANSWERS, 'activity': {'option': 'level_1'}}, later_day)
+
+    srm.apply_response(older)   # `apply_record_mappings` applies in submission order
+    srm.apply_response(newer)
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 1
+    assert record.ecog_assessment_date == later_day.date()
+    assert _ecog_facts(record).first().value_as_number == 1
+
+    srm.apply_response(SurveyResponse.objects.get(pk=older.pk))  # a second run
+    srm.apply_response(SurveyResponse.objects.get(pk=newer.pk))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 1
+
+
+def test_the_same_score_on_another_day_is_its_own_assessment(
+        mapped, patient, ecog_concept):
+    """#2998: a repeated score on a later day writes that day's fact."""
+    record, _ = patient
+    first_day = timezone.now() - dt.timedelta(days=2)
+    later_day = first_day + dt.timedelta(days=1)
+    srm.apply_response(response_at(mapped, record, ANSWERS, first_day))
+    srm.apply_response(response_at(mapped, record, ANSWERS, later_day))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    facts = list(_ecog_facts(record))
+    assert [fact.measurement_date for fact in facts] == [later_day.date(), first_day.date()]
+    assert {fact.value_as_number for fact in facts} == {1}
+    assert record.ecog_assessment_date == later_day.date()
+
+
+def test_an_imported_score_newer_than_the_response_is_kept(
+        mapped, patient, ecog_concept):
+    """#2998: the fact witness holds an older answer back with no revision."""
+    from omop_core.models import Measurement
+
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    imported = timezone.now() - dt.timedelta(days=1)
+    ConceptFactory(concept_id=32817, concept_name='EHR', concept_code='32817')
+    Measurement.objects.create(
+        measurement_id=9001, person=record.person, measurement_concept=ecog_concept,
+        measurement_date=imported.date(), measurement_datetime=imported,
+        measurement_type_concept_id=32817, value_as_number=2,
+        measurement_source_value='89247-1')
+
+    srm.apply_response(response_at(mapped, record, {**ANSWERS, 'activity': {'option': 'level_0'}}, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 2
+    assert record.ecog_assessment_date == imported.date()
+    assert not _ecog_facts(record).filter(measurement_date=answered.date()).exists()

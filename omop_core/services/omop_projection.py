@@ -500,7 +500,13 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                             instance.value_as_string = str(value)
                 instance.unit_source_value = unit_source or None
                 instance.unit_concept_id = unit_concept_id or None
-            if existing and not note_changed and all(getattr(instance, f) == v for f, v in previous.items()):
+            datetime_field = date_field.replace('_date', '_datetime')
+            moment_agrees = (as_of_datetime is None
+                             or not hasattr(instance, datetime_field)
+                             or getattr(instance, datetime_field) == as_of_datetime)
+            if (existing and not note_changed
+                    and all(getattr(instance, f) == v for f, v in previous.items())
+                    and moment_agrees):
                 if acknowledge_existing and patient_user_id:
                     _record_patient_provenance(instance, patient_user_id)
                 return acknowledge_existing
@@ -528,8 +534,10 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
             if scope and any(value is not None for value in scope.values()):
                 setattr(instance, f'{target}_datetime', timezone.now())
             elif as_of_datetime is not None:
-                datetime_field = date_field.replace('_date', '_datetime')
-                if hasattr(model, datetime_field) and getattr(instance, datetime_field, None) is None:
+                # The moment is the reading's, not the write's: a later answer
+                # on the same day moves it, or a replay of the earlier one
+                # could not be told from the correction that replaced it (#2998).
+                if hasattr(model, datetime_field):
                     setattr(instance, datetime_field, as_of_datetime)
             instance._skip_patient_record_refresh = True
             instance.save()

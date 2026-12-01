@@ -518,7 +518,7 @@ def apply_response(response) -> Applied | None:
     answered through an invitation link, or when nobody holds the participant's
     account (no patient to write as)."""
     from omop_core.api.serializers import outcome_aliases
-    from omop_core.models import PatientRecord, Person
+    from omop_core.models import PatientRecord, Person, RecordRevision
     from omop_core.services.disease_episodes import primary_disease_slug
     from omop_core.services.episode_service import author_therapy_line
     from omop_core.services.omop_projection import patient_self_report_type
@@ -560,6 +560,9 @@ def apply_response(response) -> Applied | None:
         # fields leave together.
         for field_name in _ECOG_FIELDS:
             patch.pop(field_name, None)
+        logger.info(
+            'survey_record_mapping: response %s: a newer ECOG score stands; '
+            'the answer is not written', response.pk)
     lines = therapy_lines(mapping, answers, submitted_on)
     applied = Applied(str(response.pk), sorted(patch))
     # The answer is the assessment on the day it was given: the projected fact
@@ -571,8 +574,9 @@ def apply_response(response) -> Applied | None:
     with transaction.atomic():
         record, _ = PatientRecord.objects.get_or_create(person=person)
         if patch:
-            apply_patient_record_patch(person, record, patch, actor=account.identity,
-                                       as_of=as_of)
+            apply_patient_record_patch(
+                person, record, patch, actor=account.identity,
+                as_of=as_of, revision_source=RecordRevision.SOURCE_QUESTIONNAIRE)
         if lines:
             record.refresh_from_db()
             # The outcome a mapping names (a code, value or label) as the record's
@@ -642,7 +646,7 @@ def _latest_ecog_fact(person):
     concept named "ecog", or the approved mapping's own concept and source. A
     proposal's row is not a fact and is left out.
     """
-    from django.db.models import Q
+    from django.db.models import F, Q
     from omop_core.models import FieldConceptMapping, Measurement, Observation
 
     sources = {_ECOG_LOINC}
@@ -653,7 +657,8 @@ def _latest_ecog_fact(person):
     if mapping:
         if mapping['concept_id']:
             concept_ids.add(mapping['concept_id'])
-        sources.add(mapping['source_value'] or mapping['concept_code'])
+        if mapping['source_value'] or mapping['concept_code']:
+            sources.add(mapping['source_value'] or mapping['concept_code'])
 
     newest = None
     for model, concept, source, day, moment in (
@@ -670,7 +675,8 @@ def _latest_ecog_fact(person):
         row = (model.objects
                .filter(person=person, is_erroneous=False, confidence__isnull=True)
                .filter(match)
-               .order_by(f'-{day}', f'-{moment}', f'-{model._meta.pk.name}')
+               .order_by(F(day).desc(), F(moment).desc(nulls_last=True),
+                         f'-{model._meta.pk.name}')
                .values(day, moment).first())
         if row is None:
             continue
@@ -684,16 +690,22 @@ def _ecog_newer_than_response(person, record, submitted_on, submitted_at) -> boo
     """Whether an ECOG score newer than this response already stands (#2998).
 
     Two witnesses, both needed: the record's own last change to the field (a
-    typed edit or another response, whether or not derivation has read its fact
-    back) and the newest stored fact (an import no revision names). A same-day
-    comparison uses the fact's moment, so a morning response applied after an
-    afternoon correction loses on both.
+    typed edit or a confirmation, whether or not derivation has read its fact
+    back) and the newest stored fact (an import no revision names). Revisions a
+    questionnaire wrote are left out: their ``changed_at`` is when the response
+    was *applied*, which is later than every other response's submission in a
+    backfill and would make the oldest answer win. Response-versus-response
+    ordering is the fact's: its moment is the answer's submission.
+
+    A same-day fact with no moment cannot be compared, so it does not hold a
+    response back; a fact on a later day always does.
     """
     from omop_core.models import RecordRevision
 
     if record is not None:
         last = (RecordRevision.objects
                 .filter(patient_record=record, field=_ECOG_FIELD)
+                .exclude(source=RecordRevision.SOURCE_QUESTIONNAIRE)
                 .order_by('-changed_at', '-pk').first())
         if last is not None and last.changed_at > submitted_at:
             return True
