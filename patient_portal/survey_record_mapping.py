@@ -551,32 +551,46 @@ def apply_response(response) -> Applied | None:
     answers = {a.question_key: a.value for a in response.answers.all()}
     submitted_on = response.submitted_at.date()
     patch = record_patch(mapping, answers, submitted_on)
-    record = PatientRecord.objects.filter(person=person).first()
-    patch = _own_clears_only(mapping, patch, record, account.identity, response.submitted_at)
-    if len(patch.keys() & set(_ECOG_FIELDS)) and _ecog_newer_than_response(
-            person, record, submitted_on, response.submitted_at):
-        # A newer score stands: an older response neither replaces, clears nor
-        # re-dates it. The day belongs to the score's own fact (#2996), so both
-        # fields leave together.
-        for field_name in _ECOG_FIELDS:
-            patch.pop(field_name, None)
-        logger.info(
-            'survey_record_mapping: response %s: a newer ECOG score stands; '
-            'the answer is not written', response.pk)
     lines = therapy_lines(mapping, answers, submitted_on)
-    applied = Applied(str(response.pk), sorted(patch))
-    # The answer is the assessment on the day it was given: the projected fact
-    # is dated that day (and its moment), and a value equal to the record's is
-    # still a projection, because a repeat on a later day is its own
-    # assessment (#2998).
-    as_of = ({_ECOG_FIELD: (submitted_on, response.submitted_at)}
-             if _ECOG_FIELD in patch else None)
     with transaction.atomic():
+        # The witnesses and the write see the same row: a correction committed
+        # between them used to be invisible to the guard and was overwritten by
+        # the answer (#3019). `apply_patient_record_patch` takes the same lock
+        # again in this transaction, so the order is unchanged.
+        record = (PatientRecord.objects.select_for_update()
+                  .filter(person=person).first())
+        patch = _own_clears_only(mapping, patch, record, account.identity, response.submitted_at)
+        if len(patch.keys() & set(_ECOG_FIELDS)) and _ecog_newer_than_response(
+                person, record, submitted_on, response.submitted_at):
+            # A newer score stands: an older response neither replaces, clears nor
+            # re-dates it. The day belongs to the score's own fact (#2996), so both
+            # fields leave together.
+            for field_name in _ECOG_FIELDS:
+                patch.pop(field_name, None)
+            logger.info(
+                'survey_record_mapping: response %s: a newer ECOG score stands; '
+                'the answer is not written', response.pk)
+        applied = Applied(str(response.pk), sorted(patch))
+        # The answer is the assessment on the day it was given: the projected fact
+        # is dated that day (and its moment), and a value equal to the record's is
+        # still a projection, because a repeat on a later day is its own
+        # assessment (#2998).
+        as_of = ({_ECOG_FIELD: (submitted_on, response.submitted_at)}
+                 if _ECOG_FIELD in patch else None)
         record, _ = PatientRecord.objects.get_or_create(person=person)
         if patch:
-            apply_patient_record_patch(
+            record, _ = apply_patient_record_patch(
                 person, record, patch, actor=account.identity,
                 as_of=as_of, revision_source=RecordRevision.SOURCE_QUESTIONNAIRE)
+            if _ECOG_FIELD in patch and _ECOG_FIELD in (record.user_edited_fields or []):
+                # No projection to write: the answer stays pending on the record,
+                # and the fact witness has nothing to order two responses by, so
+                # only an ordered run (`apply_record_mappings`, submission order)
+                # keeps the newest answer (#3019).
+                logger.warning(
+                    'survey_record_mapping: response %s: the ECOG score has no OMOP '
+                    'projection and stays pending; responses can only be ordered by '
+                    'an ordered backfill until it does', response.pk)
         if lines:
             record.refresh_from_db()
             # The outcome a mapping names (a code, value or label) as the record's
