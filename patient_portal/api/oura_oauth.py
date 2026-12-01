@@ -255,7 +255,7 @@ def sync(request):
     JSON body: ``person_id``, the record the page is showing, which is refused
     unless it is the caller's own.
     """
-    from .views import PatientRecordViewSet
+    from .views import PatientRecordViewSet, lock_patient_rows
 
     person, refusal = _own_person(request)
     if refusal is not None:
@@ -298,10 +298,10 @@ def sync(request):
     label = f'Oura Ring sync {today:%Y-%m}'
     result = {'samples_created': 0, 'duplicates_skipped': 0, 'replaced': 0}
     with transaction.atomic():
-        # One wearable write per patient at a time (NO KEY UPDATE, so a
-        # clinical insert for this person is not held up), and the record
-        # asked again: seconds have passed at Oura.
-        Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+        # One wearable write per patient at a time, the record first and then
+        # the person, the order every writer that takes both takes (#3027), and
+        # the record asked again: seconds have passed at Oura.
+        lock_patient_rows(person)
         if not record_permitted(person):
             return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
         # The connection this read was made for, still: the patient may have

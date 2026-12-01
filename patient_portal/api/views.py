@@ -273,6 +273,23 @@ def _patient_authorship(actor, person):
     return _patient_author(actor, person)[1]
 
 
+def lock_patient_rows(person):
+    """Lock the patient's record and person rows in the one order every writer takes.
+
+    The ``PatientRecord`` row first, then the ``Person`` row (#3027). Derivation
+    holds the record while its writes take a key-share lock on the person, and
+    the record PATCH holds the record while a projection takes the person, so a
+    writer that took the person first could wait on the record behind a writer
+    that waits on the person (AB-BA). ``NO KEY UPDATE`` on the person leaves a
+    clinical insert's key-share unblocked.
+
+    A caller that needs the person's connection row as well takes it after
+    these two, never between them in the other order.
+    """
+    PatientRecord.objects.select_for_update().filter(person=person).first()
+    Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+
+
 def _write_genetic_mutations(person, mutations, type_concept_id):
     from omop_core.services.genomics import replace_variants
     replace_variants(person, mutations, type_concept_id=type_concept_id)
@@ -5598,14 +5615,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # One wearable write per patient at a time, and what is already stored
         # is read under the same lock as the write that depends on it: two
         # overlapping syncs would otherwise each plan against the old rows and
-        # both insert the day. NO KEY UPDATE, so a clinical insert for this
-        # person (which takes a key-share lock on the row) is not held up.
+        # both insert the day. The record first, then the person, the order
+        # every writer that takes both takes (#3027).
         # The upload's history row is written in the same transaction, because
         # replace_daily reads it as the evidence of which rows are Garmin's: a
         # sync whose rows survived without it could never be replaced.
         from patient_portal.consent import RECORD_OFF, record_permitted
         with transaction.atomic():
-            Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+            lock_patient_rows(person)
             # Asked again here: a sync spends seconds at Garmin between the
             # caller's check and this write.
             if not record_permitted(person):

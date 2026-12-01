@@ -387,7 +387,7 @@ def _ingest(device, provider, device_type, batch):
 
     from omop_core.services import wearable_rows
 
-    from .views import PatientRecordViewSet
+    from .views import PatientRecordViewSet, lock_patient_rows
 
     now = timezone.now()
     label = f'{open_wearables.HISTORY_LABELS[device_type]} {now:%Y-%m}'
@@ -406,11 +406,18 @@ def _ingest(device, provider, device_type, batch):
     outcome['unmapped'] = len(batch.readings) - len(readings)
 
     with transaction.atomic():
-        person = (Person.objects.select_for_update(no_key=True, of=('self',))
+        person = (Person.objects
                   .filter(open_wearables_connection=device.connection_id).first())
+        if person is None:
+            return None, None       # disconnected while this request was read
+        # The record first, then the person: the order every writer that takes
+        # both takes (#3027). The connection below is re-read under its own lock
+        # and re-checks that it is still this person's and this device's.
+        lock_patient_rows(person)
         row = (OpenWearablesConnection.objects.select_for_update()
                .filter(pk=device.connection_id).first())
-        if person is None or row is None or not row.devices.filter(pk=device.pk).exists():
+        if (row is None or row.person_id != person.pk
+                or not row.devices.filter(pk=device.pk).exists()):
             return None, None       # disconnected while this request was read
         if not record_permitted(person):
             return None, outcome    # the record is off: nothing is kept

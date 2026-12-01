@@ -328,15 +328,19 @@ def _ingest(garmin_user_id, samples, readings):
     """
     from rest_framework.response import Response as DrfResponse
 
-    from .views import PatientRecordViewSet
+    from .views import PatientRecordViewSet, lock_patient_rows
 
     today = timezone.now().date()
     label = f'Garmin Connect push {today:%Y-%m}'
     with transaction.atomic():
-        person = (Person.objects.select_for_update(no_key=True, of=('self',))
+        person = (Person.objects
                   .filter(garmin_connection__garmin_user_id=garmin_user_id).first())
         if person is None:
             return None
+        # The record first, then the person: the order every writer that takes
+        # both takes (#3027). The connection below is re-read under its own
+        # lock and re-checks that this user is still this person's.
+        lock_patient_rows(person)
         row = (GarminConnection.objects.select_for_update()
                .filter(person=person, garmin_user_id=garmin_user_id).first())
         if row is None or not record_permitted(person):
