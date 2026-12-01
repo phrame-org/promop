@@ -327,8 +327,10 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     any other caller) the key is ignored and a blank is stored exactly as it always was.
 
     ``as_of`` maps a field to ``(date, datetime or None)``, when the reading behind its
-    value was taken. Only a professional's confirmation of a proposal passes it (#2870):
-    the projected fact is then dated that day instead of today (``project_single_value``).
+    value was taken: the projected fact is then dated that day instead of today
+    (``project_single_value``). A professional's confirmation of a proposal passes it
+    (#2870), and so does each questionnaire answer, by its submission (#3012), which is
+    also why a field named there is projected even when its value is unchanged.
     ``revision_source`` is stored on each revision row it writes (a confirmation passes
     ``confirmed_from_proposal``, so the history tells it from a typed edit).
     ``fact_ids_out``, when given, receives the id of each fact the save projected

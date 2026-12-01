@@ -7,7 +7,10 @@ import pytest
 from django.db.models import Q
 from django.utils import timezone
 
-from omop_core.models import Measurement, PatientRecord, RecordRevision
+from omop_core.models import (
+    FieldConceptMapping, Measurement, Observation, PatientRecord, RecordRevision,
+)
+from omop_core.services.patient_record_service import refresh_patient_record
 from omop_oncology.models import Episode, TherapyLineAssertion
 from patient_portal import survey_record_mapping as srm
 from patient_portal.api.views import apply_patient_record_patch
@@ -115,13 +118,14 @@ def submit(version, record, answers, django_capture_on_commit_callbacks):
     return response
 
 
-def response_at(version, record, answers, submitted_at):
+def response_at(version, record, answers, submitted_at, revises=None):
     """A submitted response nothing has applied yet: what a backfill reads.
 
     It is written with ``update()``, so the submit hook does not run (the test
     calls ``apply_response`` itself, as `apply_record_mappings` does).
     """
-    response = SurveyResponse.objects.create(survey_version=version, participant_id=record.person_id, language='en')
+    response = SurveyResponse.objects.create(
+        survey_version=version, participant_id=record.person_id, language='en', revises=revises)
     for key, value in answers.items():
         response.answers.create(question_key=key, value=value, option_keys=[value['option']] if 'option' in value else [])
     SurveyResponse.objects.filter(pk=response.pk).update(
@@ -897,3 +901,234 @@ def test_a_same_day_imported_score_is_not_retired_by_an_answer(
     # The response writes therapy lines too, so derivation ran and had to pick
     # the answer over the imported row of that day.
     assert PatientRecord.objects.get(pk=record.pk).ecog_performance_status == 1
+
+
+# --- #3012: the general rule, on a value answer -------------------------------
+
+
+@pytest.fixture
+def stage_concept():
+    """An approved mapping, so the stage answer has a fact to write and date."""
+    concept = ConceptFactory(
+        concept_code='STAGE-CODE', concept_name='Stage finding',
+        vocabulary=VocabularyFactory(vocabulary_id='SNOMED', vocabulary_name='SNOMED'),
+        domain=DomainFactory(domain_id='Observation', domain_name='Observation'),
+    )
+    FieldConceptMapping.objects.create(
+        field_name='stage', concept=concept, omop_table='observation',
+        value_kind='string', status='approved', source_value='Q-STAGE')
+    return concept
+
+
+@pytest.fixture
+def diagnosis_concept():
+    """The date answer's fact, so it can be read back and dated."""
+    concept = ConceptFactory(
+        concept_code='DIAG-DATE-CODE', concept_name='Diagnosis date',
+        vocabulary=VocabularyFactory(vocabulary_id='LOINC', vocabulary_name='LOINC'),
+        domain=DomainFactory(domain_id='Observation', domain_name='Observation'),
+    )
+    FieldConceptMapping.objects.create(
+        field_name='diagnosis_date', concept=concept, omop_table='observation',
+        value_kind='date', status='approved', source_value='Q-DIAGNOSED')
+    return concept
+
+
+def _stage_facts(record):
+    return Observation.objects.filter(
+        person=record.person, observation_source_value='Q-STAGE').order_by(
+            '-observation_date', '-observation_id')
+
+
+NO_TREATMENT = {key: value for key, value in ANSWERS.items() if key != 'treatment'}
+
+
+def test_a_value_answer_dates_its_fact_by_the_submission(
+        mapped, patient, stage_concept):
+    """#3012: not only ECOG — every answer is the assessment of its own day."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=3)
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.stage == 'III'
+    fact = _stage_facts(record).get()
+    assert fact.value_as_string == 'III'
+    assert fact.observation_date == answered.date()
+    assert fact.observation_datetime == answered
+
+
+def test_a_repeated_answer_on_a_later_day_is_that_days_assessment(
+        mapped, patient, stage_concept):
+    """The same value answered again on another day is a new fact, not an echo."""
+    record, _ = patient
+    first_day = timezone.now() - dt.timedelta(days=3)
+    later_day = first_day + dt.timedelta(days=1)
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, first_day))
+    srm.apply_response(response_at(mapped, record, ANSWERS, later_day))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    facts = list(_stage_facts(record))
+    assert [fact.observation_date for fact in facts] == [later_day.date(), first_day.date()]
+    assert {fact.value_as_string for fact in facts} == {'III'}
+
+
+def test_an_older_response_does_not_override_a_newer_typed_edit(
+        mapped, patient, stage_concept):
+    """#3012: the record witness — a typed correction after the answer stands."""
+    record, identity = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    older = response_at(mapped, record, ANSWERS, answered)
+    srm.apply_response(older)
+    assert PatientRecord.objects.get(pk=record.pk).stage == 'III'
+
+    apply_patient_record_patch(
+        record.person, PatientRecord.objects.get(pk=record.pk),
+        {'stage': 'IV'}, actor=identity)
+
+    srm.apply_response(SurveyResponse.objects.get(pk=older.pk))  # a retry or a backfill
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.stage == 'IV'
+
+
+def test_an_older_response_does_not_override_a_newer_imported_fact(
+        mapped, patient, stage_concept):
+    """#3012: the fact witness — an import no revision names holds the answer back."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    imported_at = timezone.now() - dt.timedelta(days=1)
+    ConceptFactory(concept_id=32817, concept_name='EHR', concept_code='32817')
+    Observation.objects.create(
+        observation_id=9010, person=record.person, observation_concept=stage_concept,
+        observation_date=imported_at.date(), observation_datetime=imported_at,
+        observation_type_concept_id=32817, value_as_string='IV',
+        observation_source_value='Q-STAGE')
+    refresh_patient_record(record.person)
+    assert PatientRecord.objects.get(pk=record.pk).stage == 'IV'
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.stage == 'IV'
+    assert not _stage_facts(record).filter(observation_date=answered.date()).exists()
+
+
+def test_a_retried_same_day_response_keeps_a_later_correction(
+        mapped, patient, stage_concept):
+    """#3012: a same-day retry does not rewrite the correction written after it."""
+    record, identity = patient
+    answered = timezone.now() - dt.timedelta(hours=2)
+    morning = response_at(mapped, record, ANSWERS, answered)
+    srm.apply_response(morning)
+
+    apply_patient_record_patch(
+        record.person, PatientRecord.objects.get(pk=record.pk),
+        {'stage': 'IV'}, actor=identity)
+
+    srm.apply_response(SurveyResponse.objects.get(pk=morning.pk))  # the retry
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.stage == 'IV'
+
+
+def test_a_same_day_imported_fact_with_no_moment_does_not_hold_the_answer_back(
+        mapped, patient, stage_concept):
+    """#3012: an unorderable same-day result sits beside the answer, not over it."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    Observation.objects.create(
+        observation_id=9101, person=record.person, observation_concept=stage_concept,
+        observation_date=answered.date(), observation_type_concept_id=32817,
+        value_as_string='IV', observation_source_value='Q-STAGE')
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    facts = list(_stage_facts(record))
+    assert len(facts) == 2
+    answered_row = next(fact for fact in facts if fact.pk != 9101)
+    assert answered_row.value_as_string == 'III'
+    assert answered_row.observation_datetime == answered
+    assert record.stage == 'III'
+
+
+def test_a_date_answer_keeps_its_date_as_the_value(
+        mapped, patient, diagnosis_concept):
+    """#3012: a date answer is a value; the fact that carries it is the report."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+
+    srm.apply_response(response_at(mapped, record, ANSWERS, answered))
+
+    fact = Observation.objects.get(
+        person=record.person, observation_source_value='Q-DIAGNOSED')
+    assert fact.value_as_string == '2019-03-01'
+    assert fact.observation_date == answered.date()
+    assert fact.observation_datetime == answered
+
+
+def test_the_assessment_day_is_not_left_pending_when_the_score_projects(
+        mapped, patient, ecog_concept):
+    """#3012: the day belongs to the score's fact, so it is not pinned.
+
+    A response with no therapy line runs no refresh, so a pinned day would stay
+    pinned: the later typed correction below would then keep showing the
+    answered day on every refresh (the edge the #3012 comment names).
+    """
+    record, identity = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+
+    srm.apply_response(response_at(mapped, record, NO_TREATMENT, answered))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 1
+    assert record.ecog_assessment_date == answered.date()
+    assert 'ecog_assessment_date' not in (record.user_edited_fields or [])
+
+    apply_patient_record_patch(
+        record.person, PatientRecord.objects.get(pk=record.pk),
+        {'ecog_performance_status': 2}, actor=identity)
+    refresh_patient_record(record.person)
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.ecog_performance_status == 2
+    assert record.ecog_assessment_date == timezone.localdate()
+
+
+def test_an_older_response_does_not_overwrite_a_newer_line(mapped, patient):
+    """#3012: a line is a value too — an older answer applied later leaves it."""
+    record, _ = patient
+    older_day = timezone.now() - dt.timedelta(days=3)
+    newer_day = older_day + dt.timedelta(days=1)
+    older = response_at(mapped, record, {**ANSWERS, 'treatment': {'option': 'chemo'}}, older_day)
+    newer = response_at(mapped, record, {**ANSWERS, 'treatment': {'option': 'not_sure'}}, newer_day)
+
+    srm.apply_response(newer)
+    assert (Episode.objects.get(person=record.person, episode_number=1).episode_source_value
+            == 'Not sure (R-CHOP)')
+
+    srm.apply_response(SurveyResponse.objects.get(pk=older.pk))  # a retry or a backfill
+
+    line = Episode.objects.get(person=record.person, episode_number=1)
+    assert line.episode_source_value == 'Not sure (R-CHOP)'
+
+
+def test_an_older_update_does_not_retract_a_line_a_newer_response_wrote(mapped, patient):
+    """#3012: retraction follows the same order as the write."""
+    record, _ = patient
+    source_day = timezone.now() - dt.timedelta(days=4)
+    update_day = timezone.now() - dt.timedelta(days=3)
+    newer_day = timezone.now() - dt.timedelta(days=1)
+    source = response_at(mapped, record, ANSWERS, source_day)
+    srm.apply_response(source)
+    srm.apply_response(response_at(mapped, record, ANSWERS, newer_day))
+    update = response_at(mapped, record, NO_TREATMENT, update_day, revises=source)
+
+    srm.apply_response(update)
+
+    assertion = TherapyLineAssertion.objects.get(
+        episode=Episode.objects.get(person=record.person, episode_number=1))
+    assert assertion.state == TherapyLineAssertion.ASSERTED

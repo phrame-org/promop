@@ -24,10 +24,15 @@ clears it (``clears``, below). Applying a response again writes the same
 values, so a retry or a backfill is safe; a later response overwrites what an
 earlier one wrote.
 
-An ECOG answer is the assessment on the day the patient answered: its fact is
-dated that day, a repeated score on another day is its own assessment, and an
-older response never overrides a newer score, nor a same-day correction written
-after it was submitted (#2998).
+An answer is the assessment on the day the patient gave it. Every value the
+response writes is dated by its submission (``as_of``), a repeated answer on
+another day is its own assessment, and an older response never overrides a
+newer value, nor a same-day correction written after it was submitted (#2998,
+#3012). A value that is itself a date (a diagnosis date, a line's dates) keeps
+that date as its value; it is never used as the date of the fact carrying it.
+The ordering is decided per field: the record's last change to it and the
+newest stored fact of it. A field that is the day of another field's fact (an
+ECOG score and its assessment day) travels with it.
 
 A mapping file (JSON, ``mapping_version`` 1)::
 
@@ -119,13 +124,27 @@ _LINE_CLEARABLE = ('progression_date',)
 _LINE_DATES = ('start_date', 'end_date', 'progression_date')
 _TARGETS = ('next', 'latest')
 
-# An ECOG answer is the assessment on the day the patient answered (#2998).
-# The score and its day are one fact (#2996), so both are held back together
-# when something newer already stands.
+# An answer is the assessment on the day the patient gave it (#3012). The score
+# and its day are one fact (#2996), so both are written and held back together.
 _ECOG_FIELD = 'ecog_performance_status'
 _ECOG_DATE_FIELD = 'ecog_assessment_date'
-_ECOG_FIELDS = (_ECOG_FIELD, _ECOG_DATE_FIELD)
 _ECOG_LOINC = '89247-1'
+
+# A field that is the *day* of another field's fact: written with its principal
+# so the record shows the day at once, and never kept as its own pending edit,
+# because derivation owns that day from the fact and nothing can acknowledge a
+# pin on it (#3012).
+_FACT_DAY_COMPANIONS = {_ECOG_FIELD: _ECOG_DATE_FIELD}
+
+# Fields whose extractor reads more than the field's own mapping: the fact
+# witness must be at least as broad as the reader, or an answer overrides an
+# import the reader sees (#2998's ECOG reader matches a concept named "ecog").
+_FACT_CODES = {_ECOG_FIELD: (_ECOG_LOINC,)}
+_FACT_NAME_FRAGMENTS = {_ECOG_FIELD: 'ecog'}
+
+# The tables a fact's date is the date it was observed in. An occurrence's date
+# is the event's, not when it was recorded, so it cannot order two answers.
+_FACT_TABLES = ('measurement', 'observation')
 
 
 class MappingError(ValueError):
@@ -552,6 +571,8 @@ def apply_response(response) -> Applied | None:
     submitted_on = response.submitted_at.date()
     patch = record_patch(mapping, answers, submitted_on)
     lines = therapy_lines(mapping, answers, submitted_on)
+    projections = _projections(patch)
+    groups = _answer_groups(mapping)
     with transaction.atomic():
         # The witnesses and the write see the same row: a correction committed
         # between them used to be invisible to the guard and was overwritten by
@@ -560,37 +581,40 @@ def apply_response(response) -> Applied | None:
         record = (PatientRecord.objects.select_for_update()
                   .filter(person=person).first())
         patch = _own_clears_only(mapping, patch, record, account.identity, response.submitted_at)
-        if len(patch.keys() & set(_ECOG_FIELDS)) and _ecog_newer_than_response(
-                person, record, submitted_on, response.submitted_at):
-            # A newer score stands: an older response neither replaces, clears nor
-            # re-dates it. The day belongs to the score's own fact (#2996), so both
-            # fields leave together.
-            for field_name in _ECOG_FIELDS:
-                patch.pop(field_name, None)
+        newer = _newer_fields(
+            patch, projections, groups, person, record, submitted_on, response.submitted_at)
+        if newer:
+            # A newer value stands: an older response neither replaces, clears nor
+            # re-dates it. A field that is half of one answer leaves with its
+            # companion (#2996, #3012).
+            patch = {field: value for field, value in patch.items() if field not in newer}
             logger.info(
-                'survey_record_mapping: response %s: a newer ECOG score stands; '
-                'the answer is not written', response.pk)
+                'survey_record_mapping: response %s: a newer value stands for %s; '
+                'the answer is not written', response.pk, sorted(newer))
         applied = Applied(str(response.pk), sorted(patch))
-        # The answer is the assessment on the day it was given: the projected fact
-        # is dated that day (and its moment), and a value equal to the record's is
-        # still a projection, because a repeat on a later day is its own
-        # assessment (#2998).
-        as_of = ({_ECOG_FIELD: (submitted_on, response.submitted_at)}
-                 if _ECOG_FIELD in patch else None)
+        # Every answer is the assessment on the day it was given: its projected
+        # fact is dated that day (and its moment), and a value equal to the
+        # record's is still a projection, because a repeat on a later day is its
+        # own assessment (#2998, #3012).
+        as_of = {field: (submitted_on, response.submitted_at) for field in patch} or None
         record, _ = PatientRecord.objects.get_or_create(person=person)
         if patch:
             record, _ = apply_patient_record_patch(
                 person, record, patch, actor=account.identity,
                 as_of=as_of, revision_source=RecordRevision.SOURCE_QUESTIONNAIRE)
-            if _ECOG_FIELD in patch and _ECOG_FIELD in (record.user_edited_fields or []):
-                # No projection to write: the answer stays pending on the record,
-                # and the fact witness has nothing to order two responses by, so
-                # only an ordered run (`apply_record_mappings`, submission order)
-                # keeps the newest answer (#3019).
+            _release_companion_pins(record, patch)
+            pending = [field for field in patch if field in (record.user_edited_fields or [])]
+            if pending:
+                # No projection to write (or its write failed): the answer stays
+                # pending on the record, and the fact witness has nothing to order
+                # two responses by, so only an ordered run
+                # (`apply_record_mappings`, submission order) keeps the newest
+                # answer (#3019).
                 logger.warning(
-                    'survey_record_mapping: response %s: the ECOG score has no OMOP '
-                    'projection and stays pending; responses can only be ordered by '
-                    'an ordered backfill until it does', response.pk)
+                    'survey_record_mapping: response %s: fields %s have no OMOP '
+                    'projection (or it failed) and stay pending; responses can only '
+                    'be ordered by an ordered backfill until they do',
+                    response.pk, pending)
         if lines:
             record.refresh_from_db()
             # The outcome a mapping names (a code, value or label) as the record's
@@ -609,9 +633,19 @@ def apply_response(response) -> Applied | None:
                         outcome = aliases.get(kwargs.pop('outcome'))
                         if outcome is not None:
                             kwargs['outcome'] = outcome
-                    if not _writable_line(person, {'line_number': write['line_number'], 'disease': kwargs.get('disease')}):
+                    target = {'line_number': write['line_number'], 'disease': kwargs.get('disease')}
+                    existing = _existing_line(person, target)
+                    if not _line_is_writable(existing):
                         logger.warning('survey_record_mapping: response %s line %s is not the patient\'s; left as it is',
                                        response.pk, write['line_number'])
+                        continue
+                    if existing is not None and _newer_response_wrote(
+                            getattr(existing, 'detail', None), response):
+                        # A later answer is the line: this one is a retry or a
+                        # backfill applied out of order, and leaves it alone (#3012).
+                        logger.info(
+                            'survey_record_mapping: response %s line %s was written by a '
+                            'newer response; left as it is', response.pk, write['line_number'])
                         continue
                     try:
                         with transaction.atomic():
@@ -653,39 +687,145 @@ def _fact_order(fact):
     return (day, moment or dt.datetime.min.replace(tzinfo=dt.timezone.utc))
 
 
-def _latest_ecog_fact(person):
-    """The newest stored ECOG score fact, as ``(date, datetime)``, or None.
+def _answer_groups(mapping: dict[str, Any]) -> dict[str, frozenset[str]]:
+    """Each record field with the fields that are the same answer.
 
-    Reads the two shapes derivation reads, in either table: LOINC 89247-1, a
-    concept named "ecog", or the approved mapping's own concept and source. A
-    proposal's row is not a fact and is left out.
+    A date and the precision its rule names are one answer, and so are a score
+    and the day of its fact (#2996). Dropping one and writing the other would
+    leave the record describing half an answer, so a newer value drops the
+    whole group (#3012).
     """
-    from django.db.models import F, Q
-    from omop_core.models import FieldConceptMapping, Measurement, Observation
+    parent: dict[str, str] = {}
 
-    sources = {_ECOG_LOINC}
-    concept_ids = set()
-    mapping = (FieldConceptMapping.objects
-               .filter(field_name=_ECOG_FIELD, status='approved')
-               .values('concept_id', 'source_value', 'concept_code').first())
-    if mapping:
-        if mapping['concept_id']:
-            concept_ids.add(mapping['concept_id'])
-        if mapping['source_value'] or mapping['concept_code']:
-            sources.add(mapping['source_value'] or mapping['concept_code'])
+    def find(name: str) -> str:
+        parent.setdefault(name, name)
+        while parent[name] != name:
+            parent[name] = parent[parent[name]]
+            name = parent[name]
+        return name
+
+    def join(left: str, right: str) -> None:
+        parent[find(right)] = find(left)
+
+    for rule in mapping.get('record', []):
+        if rule.get('precision_field'):
+            join(rule['field'], rule['precision_field'])
+    for principal, day in _FACT_DAY_COMPANIONS.items():
+        join(principal, day)
+
+    groups: dict[str, set[str]] = {}
+    for name in parent:
+        groups.setdefault(find(name), set()).add(name)
+    return {name: frozenset(members)
+            for members in groups.values() for name in members}
+
+
+def _projections(fields) -> dict[str, dict[str, Any]]:
+    """The OMOP fact each of *fields* writes, as the editor's own descriptor says.
+
+    A field with no projection writes no fact: the response still writes its
+    value to the record, but there is no fact to date or to order an answer
+    against. The descriptor is the writer's own rule — built-in recipe or
+    approved mapping — so this follows a new mapping without a list here (#3012).
+    """
+    from omop_core.services.omop_projection import projection_for_descriptor
+    from omop_core.services.write_descriptor import build_writable_field_descriptor
+
+    if not fields:
+        return {}
+    try:
+        with transaction.atomic():
+            descriptors = build_writable_field_descriptor()
+    except Exception:
+        logger.warning(
+            'survey_record_mapping: could not resolve the OMOP projections; '
+            'no fact is dated or ordered for this response')
+        return {}
+    projected = {}
+    for field in fields:
+        projection = projection_for_descriptor(descriptors.get(field))
+        if projection:
+            projected[field] = projection
+    return projected
+
+
+def _fact_models():
+    """Each fact table with its concept, source, date and datetime columns."""
+    from omop_core.models import Measurement, Observation
+
+    return {
+        'measurement': (Measurement, 'measurement_concept', 'measurement_source_value',
+                        'measurement_date', 'measurement_datetime'),
+        'observation': (Observation, 'observation_concept', 'observation_source_value',
+                        'observation_date', 'observation_datetime'),
+    }
+
+
+def _approved_sources(fields) -> dict[str, list[dict[str, Any]]]:
+    """The approved FieldConceptMapping rows of *fields*, in one query."""
+    from omop_core.models import FieldConceptMapping
+
+    found: dict[str, list[dict[str, Any]]] = {}
+    for row in (FieldConceptMapping.objects.filter(field_name__in=list(fields), status='approved')
+                .values('field_name', 'omop_table', 'concept_id', 'source_value', 'concept_code')):
+        found.setdefault(row.pop('field_name'), []).append(row)
+    return found
+
+
+def _fact_matches(field: str, projection: dict[str, Any],
+                  approved: list[dict[str, Any]]) -> dict[str, Q]:
+    """A ``Q`` per fact table selecting every row that can answer *field*.
+
+    The sources are the descriptor's projection and the field's approved
+    mappings — what derivation's curated pass reads
+    (``curated_values_from_snapshot``) — plus the codes a field's own extractor
+    reads beyond its mapping (``_FACT_CODES``).
+    """
+    from django.db.models import Q
+
+    sources = set()
+    if projection:
+        sources.add((projection.get('omop_table'), projection.get('concept_id'),
+                     projection.get('source_value'),
+                     projection.get('concept_code') or projection.get('code')))
+    sources.update((row['omop_table'], row['concept_id'], row['source_value'], row['concept_code'])
+                   for row in approved)
+    for code in _FACT_CODES.get(field, ()):
+        for table in _FACT_TABLES:
+            sources.add((table, None, None, code))
+    name = _FACT_NAME_FRAGMENTS.get(field)
+    models = _fact_models()
+    matches: dict[str, Q] = {}
+    for table, concept_id, source, code in sources:
+        if table not in _FACT_TABLES or not (concept_id or source or code):
+            continue
+        _, concept_field, source_field, _, _ = models[table]
+        match = matches.get(table) or Q(pk__in=[])
+        if concept_id:
+            match |= Q(**{f'{concept_field}_id': concept_id})
+        if source:
+            match |= Q(**{source_field: source})
+        if code:
+            match |= Q(**{f'{concept_field}__concept_code': code})
+        if name:
+            match |= Q(**{f'{concept_field}__concept_name__icontains': name})
+        matches[table] = match
+    return matches
+
+
+def _latest_field_fact(person, field: str, projection: dict[str, Any],
+                       approved: list[dict[str, Any]] = ()):
+    """The newest stored fact of *field*, as ``(date, datetime)``, or None.
+
+    One query per fact table, whatever the number of sources. A proposal's row
+    (confidence set) is not a fact and is left out.
+    """
+    from django.db.models import F
 
     newest = None
-    for model, concept, source, day, moment in (
-        (Measurement, 'measurement_concept', 'measurement_source_value',
-         'measurement_date', 'measurement_datetime'),
-        (Observation, 'observation_concept', 'observation_source_value',
-         'observation_date', 'observation_datetime'),
-    ):
-        match = (Q(**{f'{source}__in': sources})
-                 | Q(**{f'{concept}__concept_code': _ECOG_LOINC})
-                 | Q(**{f'{concept}__concept_name__icontains': 'ecog'}))
-        if concept_ids:
-            match |= Q(**{f'{concept}_id__in': concept_ids})
+    models = _fact_models()
+    for table, match in _fact_matches(field, projection, approved).items():
+        model, _, _, day, moment = models[table]
         row = (model.objects
                .filter(person=person, is_erroneous=False, confidence__isnull=True)
                .filter(match)
@@ -700,8 +840,22 @@ def _latest_ecog_fact(person):
     return newest
 
 
-def _ecog_newer_than_response(person, record, submitted_on, submitted_at) -> bool:
-    """Whether an ECOG score newer than this response already stands (#2998).
+def _fact_is_after(fact, submitted_on, submitted_at) -> bool:
+    """Whether a ``(date, datetime)`` fact stands after the response was submitted.
+
+    A same-day fact with no moment cannot be ordered, so it does not hold the
+    answer back; a fact on a later day always does (#3019).
+    """
+    day, moment = fact
+    if day > submitted_on:
+        return True
+    return day == submitted_on and moment is not None and moment > submitted_at
+
+
+def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
+                  groups: dict[str, frozenset[str]], person, record,
+                  submitted_on, submitted_at) -> set[str]:
+    """The fields of *patch* a newer value already stands for (#3012).
 
     Two witnesses, both needed: the record's own last change to the field (a
     typed edit or a confirmation, whether or not derivation has read its fact
@@ -711,25 +865,45 @@ def _ecog_newer_than_response(person, record, submitted_on, submitted_at) -> boo
     backfill and would make the oldest answer win. Response-versus-response
     ordering is the fact's: its moment is the answer's submission.
 
-    A same-day fact with no moment cannot be compared, so it does not hold a
-    response back; a fact on a later day always does.
+    The fields that travel with a dropped one go with it (``_answer_groups``).
     """
     from omop_core.models import RecordRevision
 
+    newer: set[str] = set()
     if record is not None:
-        last = (RecordRevision.objects
-                .filter(patient_record=record, field=_ECOG_FIELD)
-                .exclude(source=RecordRevision.SOURCE_QUESTIONNAIRE)
-                .order_by('-changed_at', '-pk').first())
-        if last is not None and last.changed_at > submitted_at:
-            return True
-    fact = _latest_ecog_fact(person)
-    if fact is None:
-        return False
-    day, moment = fact
-    if day > submitted_on:
-        return True
-    return day == submitted_on and moment is not None and moment > submitted_at
+        newer.update(RecordRevision.objects
+                     .filter(patient_record=record, field__in=list(patch))
+                     .exclude(source=RecordRevision.SOURCE_QUESTIONNAIRE)
+                     .filter(changed_at__gt=submitted_at)
+                     .values_list('field', flat=True))
+    approved = _approved_sources(projections)
+    for field, projection in projections.items():
+        if field in newer or patch.get(field) is None:
+            continue
+        fact = _latest_field_fact(person, field, projection, approved.get(field, ()))
+        if fact is not None and _fact_is_after(fact, submitted_on, submitted_at):
+            newer.add(field)
+    dropped: set[str] = set()
+    for field in newer:
+        dropped |= groups.get(field, frozenset({field}))
+    return dropped
+
+
+def _release_companion_pins(record, patch) -> None:
+    """Let derivation own a day whose fact this response has just written.
+
+    ``ecog_assessment_date`` has no projection of its own, so a pending marker
+    on it can never be acknowledged; left behind, it shows the answered day
+    beside a later typed score on every refresh (#3012). While its principal
+    stays pending (no projection, or a failed one) the day stays with it: they
+    are one answer.
+    """
+    pending = set(record.user_edited_fields or ())
+    released = {day for principal, day in _FACT_DAY_COMPANIONS.items()
+                if principal in patch and day in pending and principal not in pending}
+    if released:
+        record.user_edited_fields = sorted(pending - released)
+        record.save(update_fields=['user_edited_fields'])
 
 
 def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at) -> dict[str, Any]:
@@ -764,17 +938,8 @@ def _clear_own_progression(person, line_number: int, episode, response) -> None:
     has written the line (this one is being applied again)."""
     from omop_core.services.episode_service import _line_observations
     from omop_core.services.omop_projection import PATIENT_SELF_REPORT_TYPE
-    from prolog_surveys.models import SurveyResponse
 
-    detail = getattr(episode, 'detail', None)
-    writers = set()
-    for ref in getattr(detail, 'source_references', None) or []:
-        try:
-            writers.add(uuid.UUID(ref.split(':', 1)[0]))
-        except ValueError:
-            continue  # not a response's reference
-    writers.discard(response.pk)
-    if writers and SurveyResponse.objects.filter(pk__in=writers, submitted_at__gt=response.submitted_at).exists():
+    if _newer_response_wrote(getattr(episode, 'detail', None), response):
         return
     _line_observations(person, f'LOT-{line_number}-progression', episode, False).filter(
         observation_type_concept_id=PATIENT_SELF_REPORT_TYPE).delete()
@@ -825,6 +990,10 @@ def _retract_removed_lines(person, mapping: dict[str, Any], given: list[dict[str
             sources = getattr(getattr(episode, 'detail', None), 'source_references', None) or []
             if not any(reference.split(':', 1)[0] in mine for reference in sources):
                 continue
+            if _newer_response_wrote(getattr(episode, 'detail', None), response):
+                # A later answer wrote the line; this older update is a retry or
+                # a backfill applied out of order and does not take it out (#3012).
+                continue
             retract_therapy_line(person, episode)
             retracted.append(number)
     return retracted
@@ -843,23 +1012,60 @@ def _write_detail(episode, detail: dict[str, Any], reference: str) -> None:
     row.save()
 
 
-def _writable_line(person, line: dict[str, Any]) -> bool:
-    """Whether a mapping may write this line: a new one, or one the patient
-    reported (typed patient self-report, or asserted by a questionnaire). A line
-    from the EHR or a clinician is never overwritten by an answer."""
+def _existing_line(person, line: dict[str, Any]):
+    """The line the mapping would write, or None (a cancer the record lacks too)."""
     from omop_core.services.episode_service import _find_line, _line_parent
-    from omop_core.services.omop_projection import PATIENT_SELF_REPORT_TYPE
     from omop_core.services.therapy_errors import TherapyLineValidationError
 
     try:
         parent, primary = _line_parent(person, line.get('disease'), None)
     except TherapyLineValidationError:
-        return True  # the writer refuses it, and says why
-    existing = _find_line(person, line['line_number'], parent, primary)
+        return None
+    return _find_line(person, line['line_number'], parent, primary)
+
+
+def _line_is_writable(existing) -> bool:
+    """Whether a mapping may write this line: a new one, or one the patient
+    reported (typed patient self-report, or asserted by a questionnaire). A line
+    from the EHR or a clinician is never overwritten by an answer."""
+    from omop_core.services.omop_projection import PATIENT_SELF_REPORT_TYPE
+
     if existing is None:
         return True
     asserted = getattr(getattr(existing, 'assertion', None), 'source', None)
     return existing.episode_type_concept_id == PATIENT_SELF_REPORT_TYPE or asserted == QUESTIONNAIRE
+
+
+def _writable_line(person, line: dict[str, Any]) -> bool:
+    """Whether a mapping may write this line (see ``_line_is_writable``)."""
+    return _line_is_writable(_existing_line(person, line))
+
+
+def _response_writers(detail) -> set[uuid.UUID]:
+    """The responses whose answers wrote a line: its ``<response>:line-N`` references."""
+    writers = set()
+    for reference in getattr(detail, 'source_references', None) or []:
+        try:
+            writers.add(uuid.UUID(str(reference).split(':', 1)[0]))
+        except (ValueError, AttributeError):
+            continue  # not a response's reference
+    return writers
+
+
+def _newer_response_wrote(detail, response) -> bool:
+    """Whether a response submitted after *response* wrote this line.
+
+    A retry or a backfill applied out of submission order writes the same line
+    again; the later answer is the line, so this one leaves it alone (#3012).
+    """
+    from prolog_surveys.models import SurveyResponse
+
+    writers = _response_writers(detail)
+    writers.discard(response.pk)
+    if not writers:
+        return False
+    return SurveyResponse.objects.filter(
+        pk__in=writers, submitted_at__gt=response.submitted_at).exists()
 
 
 def run_response(response_id) -> None:
