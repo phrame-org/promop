@@ -21,7 +21,7 @@ the upload history are the ``export.zip`` upload's.
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -598,6 +598,78 @@ def sync_status(request, user_id):
         'historicalSyncCompleted': None,
         'syncedUntil': (device.connection.synced_until or {}).get(provider),
         'dataTypes': [],
+    })
+
+
+#: The newest days of each series the phone is sent (the web tab reads up to a
+#: year; a phone's chart shows the recent past).
+SUMMARY_DAYS = 90
+
+
+def _number(value):
+    """A stored aggregate as JSON: Decimal and int become numbers, text stays."""
+    from decimal import Decimal
+    return float(value) if isinstance(value, Decimal) else value
+
+
+def _slim_days(days, end):
+    """The newest ``SUMMARY_DAYS`` days up to *end*, with only what a chart draws."""
+    if end is not None:
+        floor = (end - timedelta(days=SUMMARY_DAYS - 1)).isoformat()
+        days = [d for d in days if d['date'] >= floor]
+    return [{'date': d['date'], 'value': d['value'], 'in_window': d['in_window'],
+             'counted': d['counted'], 'status': d['status']} for d in days]
+
+
+@require_http_methods(['GET'])
+def wearable_summary(request, user_id):
+    """Every 30-day aggregate on the Wearables tab, with the daily series behind it.
+
+    What the patient sees on the web tab, for the phone: the stored value of
+    each aggregate (all devices that feed the record: Apple, Garmin, Oura) and
+    the day-by-day values it was taken over, per device where two or more feed
+    a metric. A phone is known by its token, and a token names one record, so
+    this reads that patient's own record and no other.
+    """
+    from omop_core.models import PatientRecord
+    from omop_core.services import wearable_metric_series as metric_series
+    from omop_core.services.provisional_record import overlay
+
+    if not open_wearables.enabled():
+        return _off()
+    device, refused = _device(request, user_id)
+    if refused is not None:
+        return refused
+    person = Person.objects.filter(open_wearables_connection=device.connection_id).first()
+    if person is None:
+        return _json({'detail': NOT_SIGNED_IN}, 401)
+    if not record_permitted(person):
+        return _json({'detail': 'This record is switched off.'}, 403)
+    record = PatientRecord.objects.filter(person=person).first()
+    shown = overlay(record, lists=False, custom=False)[0] if record is not None else None
+    synced = getattr(shown, 'wearable_last_sync_at', None)
+    anchor = timezone.localtime(synced).date() if synced else None
+    metrics = []
+    for field in metric_series.FIELD_METRICS:
+        one = metric_series.series(person, field, anchor, include_groups=False)
+        end = anchor or (date.fromisoformat(one['days'][-1]['date']) if one['days'] else None)
+        metrics.append({
+            'field': field,
+            'label': one['label'],
+            'metric': one['metric'],
+            'statistic': one['statistic'],
+            'aggregate': one['aggregate'],
+            'value': _number(getattr(shown, field, None)),
+            'window': one['window'],
+            'days': _slim_days(one['days'], end),
+            'sources': [{'source': src['source'], 'label': src['label'], 'value': _number(src['value']),
+                         'days': _slim_days(src['days'], end)} for src in (one.get('sources') or [])],
+        })
+    coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
+    return _json({
+        'last_sync_at': synced.isoformat() if synced else None,
+        'coverage_ratio': _number(coverage),
+        'metrics': metrics,
     })
 
 
