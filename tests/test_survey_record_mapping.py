@@ -894,3 +894,6 @@ def test_a_same_day_imported_score_is_not_retired_by_an_answer(
     answered_row = next(fact for fact in facts if fact.pk != imported.pk)
     assert answered_row.value_as_number == 1
     assert answered_row.measurement_datetime == answered
+    # The response writes therapy lines too, so derivation ran and had to pick
+    # the answer over the imported row of that day.
+    assert PatientRecord.objects.get(pk=record.pk).ecog_performance_status == 1

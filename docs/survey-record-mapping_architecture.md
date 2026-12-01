@@ -134,9 +134,11 @@ the newest answer.
 An answer that cannot be ordered against a same-day fact it does not own (a
 PHR-uploaded result, with no moment) sits beside it instead of marking it
 entered in error, which is what the dated-correction rule does to other
-sources' results (#2431). The witnesses and the write read the record under its
-row lock, so a correction committed just before the answer is not invisible to
-them. The score and its day move together (#2996). The same rule for every
+sources' results (#2431). The record witness and the write read the record under its row lock, so a
+correction committed just before the answer is not invisible to them; the
+fact witness reads the clinical tables, which a bulk import writes without
+that lock, so a fact landing in the same instant is seen by derivation as
+usual. The score and its day move together (#2996). The same rule for every
 other mapped field is #3012.
 
 ## Checking a mapping

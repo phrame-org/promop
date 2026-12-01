@@ -526,7 +526,10 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                     # fact it does not own (a PHR upload, say) instead of
                     # retiring it: the answer could not be ordered against a row
                     # with no moment, and another source's result is not this
-                    # answer's to mark entered in error (#3019).
+                    # answer's to mark entered in error (#3019). Today the survey
+                    # record mapping is the only caller that passes both
+                    # `as_of_datetime` and a patient author; a new one must
+                    # choose this behaviour deliberately.
                     answered = instance
                     instance = model(**{
                         pk_field: next_pk(model, pk_field), 'person': person,
