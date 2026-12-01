@@ -1162,6 +1162,24 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
+      "title": "Energy & Body (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Active Energy (kcal/day)",
+          "active_energy_per_day_30d"
+        ],
+        [
+          "Basal Energy (kcal/day)",
+          "basal_energy_per_day_30d"
+        ],
+        [
+          "Body Mass (kg)",
+          "body_mass_avg_30d"
+        ]
+      ]
+    },
+    {
       "title": "Gait & Mobility (30-Day)",
       "component": "WearableTab",
       "fields": [
@@ -1180,24 +1198,6 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Walking Heart Rate (bpm)",
           "walking_hr_avg_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Energy & Body (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Active Energy (kcal/day)",
-          "active_energy_per_day_30d"
-        ],
-        [
-          "Basal Energy (kcal/day)",
-          "basal_energy_per_day_30d"
-        ],
-        [
-          "Body Mass (kg)",
-          "body_mass_avg_30d"
         ]
       ]
     }

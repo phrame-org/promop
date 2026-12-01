@@ -9,7 +9,8 @@ never guessed at.
 What is read:
 
 * ``dailyactivity``: steps, active minutes (high and medium activity time) and
-  active energy (``active_calories``);
+  active energy (``active_calories``) and basal energy (``total_calories``
+  less ``active_calories``);
 * ``sleepmodel``: sleep duration (the day's sessions added) and, from the
   day's longest session, average HRV (RMSSD, stored as such and never as
   SDNN), lowest heart rate (the resting heart rate Oura reports) and average
@@ -134,6 +135,11 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             # is no reading: stored as 0 it would pull every average down.
             if not any(value for value in (steps, minutes, calories)):
                 continue
+            # Oura's total_calories is the day's whole expenditure, active
+            # energy included, so what is left is the basal part.
+            total = _number(row.get('total_calories'))
+            if total and calories is not None and total > calories:
+                daily['basal_energy'][day] = [total - calories]
             sedentary = _number(row.get('sedentary_time'))
             if sedentary:
                 daily['sedentary_time'][day] = [sedentary / 3600.0]

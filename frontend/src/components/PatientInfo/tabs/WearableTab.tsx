@@ -775,7 +775,45 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </div>
       </Section>
 
+      <Section title="Energy & Body (30-Day)">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+          <MetricField
+            label="Active Energy (kcal/day)"
+            name="active_energy_per_day_30d"
+            descriptor={descriptors.active_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.active_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Basal Energy (kcal/day)"
+            name="basal_energy_per_day_30d"
+            descriptor={descriptors.basal_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.basal_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Mass (kg)"
+            name="body_mass_avg_30d"
+            descriptor={descriptors.body_mass_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_mass_avg_30d}
+            onChange={() => {}}
+          />
+        </div>
+      </Section>
+
       <Section title="Gait & Mobility (30-Day)">
+        <p className="mb-3 text-xs text-portal-text-secondary">
+          Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
+        </p>
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
             label="Walking Speed (km/hr)"
@@ -815,41 +853,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.walking_hr_avg_30d}
-            onChange={() => {}}
-          />
-        </div>
-      </Section>
-
-      <Section title="Energy & Body (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <MetricField
-            label="Active Energy (kcal/day)"
-            name="active_energy_per_day_30d"
-            descriptor={descriptors.active_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.active_energy_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Basal Energy (kcal/day)"
-            name="basal_energy_per_day_30d"
-            descriptor={descriptors.basal_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.basal_energy_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Body Mass (kg)"
-            name="body_mass_avg_30d"
-            descriptor={descriptors.body_mass_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.body_mass_avg_30d}
             onChange={() => {}}
           />
         </div>
