@@ -24,16 +24,18 @@ from tests.test_open_wearables import read, record, values
 HK = 'HKQuantityTypeIdentifier'
 
 
-def test_every_new_metric_has_a_code_unit_and_bounds_and_none_is_a_30_day_field():
+def test_every_new_metric_has_a_code_unit_and_bounds_and_only_the_sleep_stages_have_a_30_day_field():
     assert not set(WEARABLE_PHONE_METRICS) & set(WEARABLE_CONCEPT_CODE)
-    assert not set(WEARABLE_PHONE_METRICS) & set(WEARABLE_METRIC_FIELDS)
+    # The sleep stages are also read from Oura and Garmin, and share one 30-day field each.
+    assert set(WEARABLE_PHONE_METRICS) & set(WEARABLE_METRIC_FIELDS) == {
+        'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration'}
     for key, row in WEARABLE_PHONE_METRICS.items():
         assert WEARABLE_ARTIFACT_BOUNDS[key] == row['bounds'], key
         assert WEARABLE_PHONE_UNITS[key] == row['unit'], key
         assert row['category'] in WEARABLE_METRIC_CATEGORIES, key
         assert row['measure_class'] in WEARABLE_MEASURE_CLASSES, key
-        assert row['vocab'] in ('LOINC', 'HK-Wearable'), key
-        assert (row['vocab'] == 'HK-Wearable') == row['code'].startswith('HK-WEAR-'), key
+        assert row['vocab'] in ('LOINC', 'phrame-wearable'), key
+        assert (row['vocab'] == 'phrame-wearable') == row['code'].startswith('phrame-wear-'), key
 
 
 def test_every_new_metric_is_filed_under_a_distinct_apple_code():
@@ -194,7 +196,7 @@ def _concepts_for_registry():
         made[key] = ConceptFactory(
             vocabulary=VocabularyFactory(vocabulary_id=row['vocab']), concept_code=row['code'],
             domain=DomainFactory(domain_id=domain),
-            standard_concept=None if row['vocab'] == 'HK-Wearable' else 'S')
+            standard_concept=None if row['vocab'] == 'phrame-wearable' else 'S')
     return made
 
 
@@ -209,7 +211,7 @@ def test_the_seed_proposes_every_watch_metric_with_its_category_class_and_key():
     for key, row in WEARABLE_PHONE_METRICS.items():
         sccm = SourceCodeConceptMapping.objects.get(
             source_vocabulary_id='Apple', source_code=codes[key], organization__isnull=True)
-        assert sccm.status == 'proposed', key
+        assert sccm.status == ('approved' if row.get('approved') else 'proposed'), key
         assert sccm.target_concept_id == concepts[key].pk, key
         assert (sccm.metric_key, sccm.category, sccm.measure_class) == (
             key, row['category'], row['measure_class']), key
@@ -243,10 +245,14 @@ def test_the_registry_and_the_minting_migration_and_fixtures_name_the_same_conce
     from omop_core.concept_fixtures import _CONCEPTS
 
     migration = import_module('omop_core.migrations.0383_mint_phone_sync_local_concepts')
-    minted = {row['concept_code']: row for row in migration._HK_WEARABLE_CONCEPTS}
-    wanted = {row['code'] for row in WEARABLE_PHONE_METRICS.values() if row['vocab'] == 'HK-Wearable'}
-    assert set(minted) == wanted
-    fixtures = {c['concept_code']: c for c in _CONCEPTS if c['vocabulary_id'] == 'HK-Wearable'}
+    # Migration 0383 mints them under the old names; 0388 renames them.
+    minted = {'phrame-' + row['concept_code'][3:].lower(): row for row in migration._HK_WEARABLE_CONCEPTS}
+    wanted = {row['code'] for row in WEARABLE_PHONE_METRICS.values() if row['vocab'] == 'phrame-wearable'}
+    # Heart rate min and max were minted here before standard LOINC codes were chosen for
+    # them (#2970); the concepts stay (migrations are not rewritten) but no metric uses them.
+    assert set(minted) - wanted == {'phrame-wear-hr-min', 'phrame-wear-hr-max'}
+    assert wanted <= set(minted)
+    fixtures = {c['concept_code']: c for c in _CONCEPTS if c['vocabulary_id'] == 'phrame-wearable'}
     for code, row in minted.items():
         assert code in fixtures, code
         assert fixtures[code]['concept_id'] == row['concept_id']

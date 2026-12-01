@@ -331,6 +331,8 @@ def _read_summaries(payload, keep):
         keep('active_energy', day, _section(record, 'calories', 'burnedActive'))
         keep('basal_energy', day, _section(record, 'calories', 'burnedResting'))
         keep('resting_hr', day, _positive(_section(record, 'heartRate', 'restingValue')))
+        keep('hr_24h_min', day, _positive(_section(record, 'heartRate', 'minValue')))
+        keep('hr_24h_max', day, _positive(_section(record, 'heartRate', 'maxValue')))
         keep('respiratory_rate', day, _positive(_section(record, 'respiration', 'avgValue')))
         keep('spo2', day, _positive(_section(record, 'pulseOx', 'avgValue')))
 
@@ -351,6 +353,12 @@ def _read_sleep(payload, keep):
         seconds = _positive(record.get('sleepTimeSeconds'))
         keep('sleep_duration', record.get('calendarDate'),
              None if seconds is None else seconds / 3600.0)
+        for metric, key in (('sleep_deep_duration', 'deepSleepSeconds'),
+                            ('sleep_light_duration', 'lightSleepSeconds'),
+                            ('sleep_rem_duration', 'remSleepSeconds'),
+                            ('sleep_awake', 'awakeSleepSeconds')):
+            stage = _positive(record.get(key))
+            keep(metric, record.get('calendarDate'), None if stage is None else stage / 3600.0)
 
 
 def _read_vo2_max(payload, keep):

@@ -55,7 +55,12 @@ CALLBACK_PATH = '/api/v1/oura/oauth/callback/'
 # Oura lets the patient switch scopes off on its page, so each document type is
 # read on its own and one that is refused is reported, not fatal. No personal
 # scope: nothing here needs the patient's age, weight or e-mail.
-SCOPES = 'daily spo2 heart_health'
+SCOPES = 'daily spo2 heart_health heartrate'
+# The heart-rate series (5-minute samples) is read for the last few days only: a
+# day of it is hundreds of documents, and a request has a budget. Each complete
+# day gives a daily mean, lowest and highest heart rate.
+HEARTRATE_PATH = 'heartrate'
+HEARTRATE_DAYS = 10
 # Oura's endpoint for each kind of document the parser reads.
 ENDPOINTS = (('activity', 'daily_activity'), ('sleep', 'sleep'),
              ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'))
@@ -124,6 +129,9 @@ class Fetched:
     """What one read of the API returned."""
     documents: dict = field(default_factory=dict)   # kind -> [document]
     unavailable: list = field(default_factory=list)  # kinds Oura refused (scope off)
+    # The heart-rate series is optional: an account connected before it was
+    # asked for lacks its scope, and that must not hold the sync window back.
+    heartrate_refused: bool = False
     incomplete: bool = False                         # the budget ran out first
 
 
@@ -437,7 +445,52 @@ def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, 
             session.close()
     if len(result.unavailable) == len(ENDPOINTS):
         raise OuraOAuthError(NO_ACCESS, 409, 403)
+    if not result.incomplete:
+        _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
     return result
+
+
+def _fetch_heartrate(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):
+    """Read the heart-rate series for the last :data:`HEARTRATE_DAYS` of the window.
+
+    Optional, after the rest: a refusal (the scope is off, or the account was
+    connected before it was asked for), an Oura error or the budget running
+    out leaves the other kinds as they are, and costs only these days.
+    """
+    result.documents['heartrate'] = []
+    first = max(start, end - timedelta(days=HEARTRATE_DAYS))
+    own = session is None
+    session = session or _session()
+    next_token = None
+    try:
+        for _page in range(MAX_PAGES_PER_ENDPOINT):
+            if (deadline is not None and clock() > deadline) or sum(map(len, result.documents.values())) >= MAX_DOCUMENTS:
+                result.documents['heartrate'] = []     # a part of a day is not its mean
+                return
+            params = {'start_datetime': f'{first.isoformat()}T00:00:00+00:00',
+                      'end_datetime': f'{(end + timedelta(days=1)).isoformat()}T00:00:00+00:00'}
+            if next_token:
+                params['next_token'] = next_token
+            try:
+                payload = _call('GET', f'{API_BASE}/{HEARTRATE_PATH}', session=session, params=params,
+                                headers={'Authorization': f'Bearer {access_token}'})
+            except OuraOAuthError as exc:
+                result.documents['heartrate'] = []
+                result.heartrate_refused = exc.upstream in (400, 401, 403, 422)
+                logger.info('oura_heartrate_skipped upstream=%s', exc.upstream)
+                return
+            data = payload.get('data') if isinstance(payload, dict) else None
+            if not isinstance(data, list):
+                result.documents['heartrate'] = []
+                return
+            result.documents['heartrate'].extend(item for item in data if isinstance(item, dict))
+            next_token = payload.get('next_token')
+            if not isinstance(next_token, str) or not _NEXT.fullmatch(next_token):
+                return
+        result.documents['heartrate'] = []              # pages kept coming: a part
+    finally:
+        if own:
+            session.close()
 
 
 def forget(person):

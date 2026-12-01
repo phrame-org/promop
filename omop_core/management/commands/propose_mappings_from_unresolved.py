@@ -8,7 +8,7 @@ has to already know which code to type before they can map it.
 
 This walks the five clinical tables for concept 0, groups by
 ``(source_value, table)``, and runs each through ``resolve_source_code`` -- so
-each distinct unresolved code gets a minted HK-* destination and a *proposed*
+each distinct unresolved code gets a minted phrame-* destination and a *proposed*
 mapping carrying its real occurrence count.  Ordering the queue by that count is
 what lets an SME spend their time on the code seen four hundred times rather
 than the one seen once.

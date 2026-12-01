@@ -621,8 +621,8 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 | PatientRecord field | OMOP table | LOINC |
 |---------------------|------------|-------|
 | `plasma_cell_leukemia` | `measurement` / `observation` | SNOMED 95210003 |
-| `bone_lesions` | `measurement` / `observation` | HK-Observation `hko:bone-lesions` |
-| `meets_crab` | `measurement` / `observation` | HK-Observation `hko:meets-crab-criteria` |
+| `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:bone-lesions` |
+| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria` |
 | `meets_slim` | — | derived from `kappa_flc`, `lambda_flc`, `clonal_plasma_cells` |
 
 ### CLL-specific — `_get_cll_data`

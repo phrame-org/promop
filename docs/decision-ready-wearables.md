@@ -54,7 +54,7 @@ flowchart TB
     AP --> WS["<b>WearableSample</b><br/>(metric_key, date, value)"]
     GP --> WS
     FP -.-> WS
-    WS --> C["Concept resolution<br/><i>(vocabulary_id, concept_code)</i><br/>13 LOINC + 5 HK-Wearable"]
+    WS --> C["Concept resolution<br/><i>(vocabulary_id, concept_code)</i><br/>13 LOINC + 5 phrame-wearable"]
     C --> M["OMOP <b>measurement</b><br/>14 metrics"]
     C --> O["OMOP <b>observation</b><br/>4 metrics"]
     M --> PR["<b>PatientRecord</b><br/>21 flat 30-day columns"]
@@ -131,15 +131,15 @@ walking, basal energy expenditure in kcal/day, or — as the HRV section below c
 The wrong answer is to find the nearest-looking code and use it. The right answer is to mint
 locally — under strict quarantine, so a local concept can never be mistaken for a standard one:
 
-- a dedicated `HK-Wearable` vocabulary, never `LOINC`
+- a dedicated `phrame-wearable` vocabulary, never `LOINC`
 - `source='HealthKey'` on every row, so consumers mirroring the vocabulary tables can filter local
   content with a single predicate
-- `HK-*`-shaped concept codes
+- `phrame-*`-shaped concept codes
 - `concept_id >= 2,000,000,000` — the range OHDSI reserves for locally-authored concepts, where
   Athena never allocates
 
 The five mints are allocated contiguously from 2,029,606,350, continuing the project's existing
-`HK-Labs` block. They are visibly, structurally local. Nothing about them can pass for a
+`phrame-labs` block. They are visibly, structurally local. Nothing about them can pass for a
 vocabulary release row.
 
 ### Why "we mapped it to LOINC" is not the same as "we mapped it correctly"
@@ -167,7 +167,7 @@ speed as BMI and basal energy as body fat percentage, and reports a plausible nu
 The fix was not just corrected codes. It was a rule: **every code is verified against Athena's
 `concept_name` before it enters the map, and a metric with no faithful code is minted locally
 rather than approximated.** Six of the seventeen entries changed as a result — four to correct
-codes, three to `HK-Wearable` mints, one (`flights_climbed`) to a code that actually exists.
+codes, three to `phrame-wearable` mints, one (`flights_climbed`) to a code that actually exists.
 
 A companion cleanup command, `purge_broken_wearable_rows`, removes rows written under the old
 mapping. It deletes rather than migrates, on the reasoning that wearable rows are uniquely
@@ -304,7 +304,7 @@ wrong, which is the point: nothing about a mis-concepted row looks wrong.
 The fix ([#438](https://github.com/phrame-org/promop/issues/438)) was a second canonical metric.
 LOINC turned out to have no RMSSD concept at all — verified across 1,979,416 loaded concepts, with
 the full `R-R interval` family carrying mean, min, max, standard deviation and coefficient of
-variation, but not RMSSD — so `hrv_rmssd` is a quarantined `HK-Wearable` mint, and
+variation, but not RMSSD — so `hrv_rmssd` is a quarantined `phrame-wearable` mint, and
 `hrv_rmssd_avg_30d` is its own `PatientRecord` column. The two are never averaged together; a
 merged value would be neither statistic.
 
@@ -331,7 +331,7 @@ Concretely, adding Fitbit touches:
   ternary that would render any third device as "Apple"
 - **new canonical metrics**, only if the vendor measures something the eighteen don't cover
   (readiness scores, skin temperature) — each needing a verified concept or a quarantined
-  `HK-Wearable` mint
+  `phrame-wearable` mint
 
 And it changes none of: the concept map for existing metrics, the domain routing, the artifact
 bounds, the dedup rule, the aggregation logic, the twenty-one `PatientRecord` columns, the trial

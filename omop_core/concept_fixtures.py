@@ -12,7 +12,7 @@ Tests still need concepts without a 4.6 GB Athena bundle, so the data stays, as 
 fixture that only test code imports. Deployments load the real vocabulary; see
 CHANGELOG 1.2.
 
-Locally-minted ``HK-Wearable`` concepts — the one thing Athena cannot supply —
+Locally-minted ``phrame-wearable`` concepts — the one thing Athena cannot supply —
 are installed by migrations 0143 and 0343, which run on every deploy. They are duplicated
 here so a test database has them too.
 """
@@ -46,15 +46,15 @@ _VOCABULARIES = [
          vocabulary_concept_id=0),
     # Locally-authored wearable concepts with no LOINC equivalent. Rows in this
     # vocabulary always carry source='HealthKey' and concept_id >= 2e9.
-    dict(vocabulary_id='HK-Wearable',
+    dict(vocabulary_id='phrame-wearable',
          vocabulary_name='HealthKey Wearable Metrics',
          vocabulary_reference='HealthKey local mint',
          vocabulary_version='v1',
          vocabulary_concept_id=0),
     # Locally-authored clinical assertions with no Athena code (#785, migration
-    # 0180). Same quarantine rules as HK-Wearable: source='HealthKey',
+    # 0180). Same quarantine rules as phrame-wearable: source='HealthKey',
     # standard_concept=None, concept_id in the OHDSI custom range.
-    dict(vocabulary_id='HK-Observation',
+    dict(vocabulary_id='phrame-observation',
          vocabulary_name='HealthKey local observation source concepts',
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
@@ -63,8 +63,8 @@ _VOCABULARIES = [
     # has no value set for them: its nearest concepts are speech-pathology
     # findings ('Able to speak', 'Unable to speak') asserting something
     # clinically different, and nothing codes "understand" as a language skill.
-    # Same quarantine rules as the other HK-* vocabularies.
-    dict(vocabulary_id='HK-Language',
+    # Same quarantine rules as the other phrame-* vocabularies.
+    dict(vocabulary_id='phrame-language',
          vocabulary_name='HealthKey language capability concepts',
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
@@ -143,7 +143,7 @@ def _c(concept_id, concept_name, domain_id, vocabulary_id, concept_class_id,
 
     ``source`` follows Concept.source semantics: None means the row mirrors an
     externally-loaded vocabulary release (Athena), 'HealthKey' means it is
-    authored locally. Locally-authored rows MUST use an HK-* vocabulary and a
+    authored locally. Locally-authored rows MUST use an phrame-* vocabulary and a
     concept_id in the OHDSI custom range (>= 2e9) — see _assert_local_mint.
     """
     return dict(
@@ -162,16 +162,16 @@ def _c(concept_id, concept_name, domain_id, vocabulary_id, concept_class_id,
 
 
 # OHDSI reserves concept_id >= 2e9 for locally-authored concepts; Athena never
-# allocates there. HK-Labs occupies 2029606279-2029606349 on staging, so the
+# allocates there. phrame-labs occupies 2029606279-2029606349 on staging, so the
 # wearable block continues immediately above it.
 LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 _HK_WEARABLE_ID_BASE = 2_029_606_350
 
 
 def _hk(offset, concept_name, domain_id, concept_class_id, concept_code):
-    """Build a locally-minted HK-Wearable concept, correctly quarantined."""
+    """Build a locally-minted phrame-wearable concept, correctly quarantined."""
     return _c(
-        _HK_WEARABLE_ID_BASE + offset, concept_name, domain_id, 'HK-Wearable',
+        _HK_WEARABLE_ID_BASE + offset, concept_name, domain_id, 'phrame-wearable',
         concept_class_id, None, concept_code, source='HealthKey',
     )
 
@@ -184,7 +184,7 @@ _CONCEPTS = [
     # exposures, 290 conditions and 14 measurements.
     #
     # It must NOT carry a real vocabulary or domain. Storing it as
-    # (HK-Labs, Measurement, Lab Test) — as one database had — makes every
+    # (phrame-labs, Measurement, Lab Test) — as one database had — makes every
     # unmapped row of every domain look like a HealthKey lab test to any query
     # that groups by vocabulary or domain. See #427.
     # ------------------------------------------------------------------
@@ -447,6 +447,15 @@ _CONCEPTS = [
     _c(3032289,  'Walking speed 24 hour mean Calculated',                      'Measurement', 'LOINC', 'Clinical Observation', 'S', '41957-2',  date(2005, 7, 27)),
     _c(1761351,  'Flights climbed [#] Reporting Period',                       'Observation', 'LOINC', 'Clinical Observation', 'S', '100304-5', date(2022, 8, 8)),
     _c(1001786,  'Calories burned in unspecified time --during activity',      'Measurement', 'LOINC', 'Clinical Observation', 'S', '93819-1',  date(2019, 12, 13)),
+    _c(1001932,  'Deep sleep duration',                                        'Observation', 'LOINC', 'Clinical Observation', 'S', '93831-6',  date(2019, 12, 13)),
+    _c(1001771,  'Light sleep duration',                                       'Observation', 'LOINC', 'Clinical Observation', 'S', '93830-8',  date(2019, 12, 13)),
+    _c(1001480,  'REM sleep duration',                                         'Observation', 'LOINC', 'Clinical Observation', 'S', '93829-0',  date(2019, 12, 13)),
+    _c(1001952,  'Nighttime awakening duration',                               'Observation', 'LOINC', 'Clinical Observation', 'S', '93828-2',  date(2019, 12, 13)),
+    _c(3031069,  'Heart rate 24 hour mean',                                    'Measurement', 'LOINC', 'Clinical Observation', 'S', '41924-2'),
+    _c(3027998,  'Heart rate 24 hour maximum',                                 'Measurement', 'LOINC', 'Clinical Observation', 'S', '8873-2'),
+    _c(3021545,  'Heart rate 24 hour minimum',                                 'Measurement', 'LOINC', 'Clinical Observation', 'S', '8883-1'),
+    _c(36305596, 'Sedentary activity 24 hour',                                 'Observation', 'LOINC', 'Clinical Observation', 'S', '87705-0',  date(2018, 6, 15)),
+    _c(3032843,  'Percentage of body fat Measured',                            'Measurement', 'LOINC', 'Clinical Observation', 'S', '41982-0'),
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
@@ -472,14 +481,14 @@ _CONCEPTS = [
     _c(4056954, 'Doctor stopped drugs - inconvenient',     'Observation', 'SNOMED', 'Context-dependent',   'S',  '182843004'),
 
     # Wearable metrics with NO LOINC equivalent — locally minted, quarantined
-    # under HK-Wearable with source='HealthKey' and ids in the OHDSI custom
+    # under phrame-wearable with source='HealthKey' and ids in the OHDSI custom
     # range. LOINC has no concept for step length, double-support percentage,
     # walking heart rate, or basal energy expenditure in kcal/day (50042-1 is
     # "Basal metabolic rate index", a normalized index, not an energy rate).
-    _hk(0, 'Walking step length',                    'Measurement', 'Clinical Observation', 'HK-WEAR-STEP-LENGTH'),
-    _hk(1, 'Walking double support time percentage', 'Measurement', 'Clinical Observation', 'HK-WEAR-DBL-SUPPORT'),
-    _hk(2, 'Heart rate during walking',              'Measurement', 'Clinical Observation', 'HK-WEAR-WALK-HR'),
-    _hk(3, 'Basal energy expenditure',               'Measurement', 'Clinical Observation', 'HK-WEAR-BASAL-ENERGY'),
+    _hk(0, 'Walking step length',                    'Measurement', 'Clinical Observation', 'phrame-wear-step-length'),
+    _hk(1, 'Walking double support time percentage', 'Measurement', 'Clinical Observation', 'phrame-wear-dbl-support'),
+    _hk(2, 'Heart rate during walking',              'Measurement', 'Clinical Observation', 'phrame-wear-walk-hr'),
+    _hk(3, 'Basal energy expenditure',               'Measurement', 'Clinical Observation', 'phrame-wear-basal-energy'),
     # RMSSD has no LOINC concept. Verified against a full Athena load
     # (1,979,416 concepts): searching LOINC for 'RMSSD' and for
     # 'successive difference' returns nothing, and the complete 'R-R interval'
@@ -489,28 +498,28 @@ _CONCEPTS = [
     # It must not be aliased onto 80404-7: that code is specifically the
     # standard-deviation form, and filing RMSSD under it is the same defect
     # class as the pre-#413 walking_speed → BMI mapping. See #438.
-    _hk(4, 'R-R interval RMSSD (heart rate variability)', 'Measurement', 'Clinical Observation', 'HK-WEAR-HRV-RMSSD'),
+    _hk(4, 'R-R interval RMSSD (heart rate variability)', 'Measurement', 'Clinical Observation', 'phrame-wear-hrv-rmssd'),
     # Vendor scores OpenWearables reports, with no LOINC or SNOMED equivalent
     # and not comparable across vendors (#2595). Only the OpenWearables seed
     # names them; no runtime metric does. Duplicated in migration 0343, which
     # is what installs them on a deployment.
-    _hk(5, 'Workout effort score (vendor-specific)',        'Observation', 'Clinical Observation', 'HK-WEAR-OW-WORKOUT-EFFORT'),
-    _hk(6, 'Cardiovascular age estimate (vendor-specific)', 'Measurement', 'Clinical Observation', 'HK-WEAR-OW-CARDIO-AGE'),
+    _hk(5, 'Workout effort score (vendor-specific)',        'Observation', 'Clinical Observation', 'phrame-wear-ow-workout-effort'),
+    _hk(6, 'Cardiovascular age estimate (vendor-specific)', 'Measurement', 'Clinical Observation', 'phrame-wear-ow-cardio-age'),
     # The phone sync's Apple Watch metrics (#2963), minted by migration 0383.
-    _hk(7, 'Heart rate, lowest of the day', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-MIN'),
-    _hk(8, 'Heart rate, highest of the day', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-MAX'),
-    _hk(9, 'Heart rate recovery, 1 minute after exercise (drop in beats per minute)', 'Measurement', 'Clinical Observation', 'HK-WEAR-HR-RECOVERY-1MIN'),
-    _hk(10, 'Walking asymmetry percentage', 'Measurement', 'Clinical Observation', 'HK-WEAR-WALK-ASYMMETRY'),
-    _hk(11, 'Sleeping wrist temperature', 'Measurement', 'Clinical Observation', 'HK-WEAR-WRIST-TEMP'),
-    _hk(12, 'Running power', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUNNING-POWER'),
-    _hk(13, 'Running vertical oscillation', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUN-VERT-OSC'),
-    _hk(14, 'Running ground contact time', 'Measurement', 'Clinical Observation', 'HK-WEAR-RUN-GCT'),
-    _hk(15, 'Cycling power', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-POWER'),
-    _hk(16, 'Cycling cadence', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-CADENCE'),
-    _hk(17, 'Cycling speed', 'Measurement', 'Clinical Observation', 'HK-WEAR-CYCLING-SPEED'),
-    _hk(18, 'Mindful session time', 'Measurement', 'Clinical Observation', 'HK-WEAR-MINDFUL-MIN'),
-    _hk(19, 'Workout time', 'Measurement', 'Clinical Observation', 'HK-WEAR-WORKOUT-MIN'),
-    _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'HK-WEAR-WORKOUT-COUNT'),
+    _hk(7, 'Heart rate, lowest of the day', 'Measurement', 'Clinical Observation', 'phrame-wear-hr-min'),
+    _hk(8, 'Heart rate, highest of the day', 'Measurement', 'Clinical Observation', 'phrame-wear-hr-max'),
+    _hk(9, 'Heart rate recovery, 1 minute after exercise (drop in beats per minute)', 'Measurement', 'Clinical Observation', 'phrame-wear-hr-recovery-1min'),
+    _hk(10, 'Walking asymmetry percentage', 'Measurement', 'Clinical Observation', 'phrame-wear-walk-asymmetry'),
+    _hk(11, 'Sleeping wrist temperature', 'Measurement', 'Clinical Observation', 'phrame-wear-wrist-temp'),
+    _hk(12, 'Running power', 'Measurement', 'Clinical Observation', 'phrame-wear-running-power'),
+    _hk(13, 'Running vertical oscillation', 'Measurement', 'Clinical Observation', 'phrame-wear-run-vert-osc'),
+    _hk(14, 'Running ground contact time', 'Measurement', 'Clinical Observation', 'phrame-wear-run-gct'),
+    _hk(15, 'Cycling power', 'Measurement', 'Clinical Observation', 'phrame-wear-cycling-power'),
+    _hk(16, 'Cycling cadence', 'Measurement', 'Clinical Observation', 'phrame-wear-cycling-cadence'),
+    _hk(17, 'Cycling speed', 'Measurement', 'Clinical Observation', 'phrame-wear-cycling-speed'),
+    _hk(18, 'Mindful session time', 'Measurement', 'Clinical Observation', 'phrame-wear-mindful-min'),
+    _hk(19, 'Workout time', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-min'),
+    _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-count'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do
@@ -518,13 +527,13 @@ _CONCEPTS = [
     # assertions; ecog-assessment-date is minted but deliberately unmapped —
     # it is the event date of the ECOG score row, not a fact of its own.
     _c(2_100_007_850, 'ECOG performance status assessment date', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:ecog-assessment-date',
+       'phrame-observation', 'Clinical Observation', None, 'hko:ecog-assessment-date',
        source='HealthKey'),
     _c(2_100_007_851, 'BCL-2 inhibitor refractory disease status', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:bcl2-inhibitor-refractory',
+       'phrame-observation', 'Clinical Observation', None, 'hko:bcl2-inhibitor-refractory',
        source='HealthKey'),
     _c(2_100_007_852, 'BTK inhibitor refractory disease status', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:btk-inhibitor-refractory',
+       'phrame-observation', 'Clinical Observation', None, 'hko:btk-inhibitor-refractory',
        source='HealthKey'),
     # Migration 0385 mints these for the demo generators and derivation: no
     # vocabulary has an observable for a CRAB boolean, an R-ISS stage, the
@@ -532,21 +541,21 @@ _CONCEPTS = [
     # generator's transformation flag. Same trade as 0180: the migration is frozen and
     # omop_core/tests.py asserts the two copies agree.
     _c(2_100_007_870, 'Lytic bone lesions present (myeloma CRAB criterion)', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:bone-lesions', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:bone-lesions', source='HealthKey'),
     _c(2_100_007_871, 'Meets CRAB criteria (myeloma-defining event)', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:meets-crab-criteria', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:meets-crab-criteria', source='HealthKey'),
     _c(2_100_007_872, 'Measurable disease by IMWG criteria', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:measurable-disease-imwg', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:measurable-disease-imwg', source='HealthKey'),
     _c(2_100_007_873, 'Drug classes the disease is refractory to', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:refractory-drug-classes', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:refractory-drug-classes', source='HealthKey'),
     _c(2_100_007_874, 'Revised International Staging System (R-ISS) stage', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:r-iss-stage', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:r-iss-stage', source='HealthKey'),
     _c(2_100_007_875, 'Number of prior lines of therapy', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:prior-lines-of-therapy', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:prior-lines-of-therapy', source='HealthKey'),
     _c(2_100_007_876, 'Capacity to consent to treatment', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:consent-capability', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:consent-capability', source='HealthKey'),
     _c(2_100_007_877, 'Histologic transformation to DLBCL', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:fl-transformed-dlbcl', source='HealthKey'),
+       'phrame-observation', 'Clinical Observation', None, 'hko:fl-transformed-dlbcl', source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
     # answers, not attributes: they are what a person's skill in a language IS,
@@ -558,13 +567,13 @@ _CONCEPTS = [
     # Duplicated from migration 0187 so a test database has them; the drift test
     # in omop_core/tests.py asserts the two definitions stay identical.
     _c(2_100_007_853, 'Speaks language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:speak', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:speak', source='HealthKey'),
     _c(2_100_007_854, 'Reads language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:read', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:read', source='HealthKey'),
     _c(2_100_007_855, 'Writes language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:write', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:write', source='HealthKey'),
     _c(2_100_007_856, 'Understands language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:understand', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:understand', source='HealthKey'),
 
     # ------------------------------------------------------------------
     # HemOnc therapy regimen concepts — required for first_line_therapy_id
@@ -605,14 +614,14 @@ def _assert_local_mint_convention():
     """Fail fast if any seeded row breaks the local-mint quarantine rules.
 
     Guards the three invariants that, when violated, produced #413 and #415:
-      - a locally-authored row must live in an HK-* vocabulary,
+      - a locally-authored row must live in an phrame-* vocabulary,
       - it must carry source='HealthKey',
       - and its concept_id must be in the OHDSI custom range (>= 2e9), which
         Athena never allocates, so it cannot collide on the primary key.
     """
     problems = []
     for row in _CONCEPTS:
-        is_hk_vocab = row['vocabulary_id'].startswith('HK-')
+        is_hk_vocab = row['vocabulary_id'].startswith('phrame-')
         is_tagged = row.get('source') == 'HealthKey'
         in_local_range = row['concept_id'] >= LOCAL_CONCEPT_ID_MIN
 
@@ -620,10 +629,10 @@ def _assert_local_mint_convention():
             if not is_hk_vocab:
                 problems.append(
                     f"{row['concept_id']} {row['concept_code']}: source='HealthKey' "
-                    f"but vocabulary is {row['vocabulary_id']!r}, not HK-*")
+                    f"but vocabulary is {row['vocabulary_id']!r}, not phrame-*")
             if not is_tagged:
                 problems.append(
-                    f"{row['concept_id']} {row['concept_code']}: HK-* vocabulary "
+                    f"{row['concept_id']} {row['concept_code']}: phrame-* vocabulary "
                     f"but source is {row.get('source')!r}, not 'HealthKey'")
             if not in_local_range:
                 problems.append(

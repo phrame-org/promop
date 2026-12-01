@@ -2092,7 +2092,7 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
     tab whose provenance is empty or begins with ``suggest``.  Nothing is
     created: ingest created these rows, and Suggest fills in the destination
     they are missing.  Where no candidate is convincing the row keeps no
-    destination, because minting an HK-* concept named after the source code
+    destination, because minting an phrame-* concept named after the source code
     would create a fake destination with no clinical meaning.
 
     *omop_table* may be one clinical table, several, or None for all of them.
