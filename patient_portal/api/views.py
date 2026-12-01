@@ -504,6 +504,10 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             if field in PATIENT_RECORD_OMOP_MAPPED_FIELDS
             and (serializer.validated_data[field] != previous_values.get(field)
                  or field in fact_dates  # a date-only correction still names its day
+                 # An edit dated `as_of` is a fact of that day even when the
+                 # value repeats: a questionnaire's second "ECOG 1" on another
+                 # day is a new assessment, not a note on the first (#2998).
+                 or field in (as_of or {})
                  or (field in {'relapse_count', 'treatment_refractory_status'}
                      and field not in (patient_info.therapy_overrides or {})
                      and serializer.validated_data[field] is not None))

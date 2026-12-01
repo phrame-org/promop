@@ -115,6 +115,20 @@ Applying a response again writes the same values: a retry, or a backfill with
 `apply_record_mappings --survey <slug>`, is safe. A later response to the same
 survey overwrites what an earlier one wrote, field by field and line by line.
 
+**An ECOG answer is an assessment.** The score's fact is dated the day the
+patient answered (`as_of`), with its moment, so a backfilled response writes
+that day and the record's ECOG Assessment Date follows it (#2998). A repeated
+score on another day is its own assessment, not a note on the first. An older
+response never overrides a newer score: it is held back when the record's last
+change to the field, or the newest stored ECOG fact, is later than its
+`submitted_at`, so a retry after a same-day correction leaves the correction.
+A questionnaire's own revisions do not count as that change — they are stamped
+when the response is applied, not when it was answered — so response-versus-
+response ordering is the fact's. A same-day fact with no moment cannot be
+compared and does not hold a response back; a fact on a later day always does.
+The score and its day move together (#2996). The same rule for every other
+mapped field is #3012.
+
 ## Checking a mapping
 
 `apply_record_mappings --check` loads every mapping and checks it against the

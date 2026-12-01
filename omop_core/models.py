@@ -5903,12 +5903,19 @@ class RecordRevision(models.Model):
     old_value = models.TextField(null=True, blank=True)
     new_value = models.TextField(null=True, blank=True)
     SOURCE_CONFIRMED_FROM_PROPOSAL = 'confirmed_from_proposal'
+    # 'questionnaire' is a record mapping applying a response's answers
+    # (patient_portal.survey_record_mapping, #2998). Its write time is when the
+    # response was applied, not when the patient answered, so a rule that asks
+    # "was this field written after that answer?" cannot use it.
+    SOURCE_QUESTIONNAIRE = 'questionnaire'
     source = models.CharField(
         max_length=30, blank=True, default='', db_default='',
         help_text=(
             "How the value came to be written when that is not a plain edit: "
             "'confirmed_from_proposal' is a professional confirming a provisional value "
-            "the record showed (#2870), as against the patient entering it. Blank for a typed edit."
+            "the record showed (#2870), as against the patient entering it. "
+            "'questionnaire' is a record mapping applying the patient's answers (#2998). "
+            "Blank for a typed edit."
         ),
     )
 

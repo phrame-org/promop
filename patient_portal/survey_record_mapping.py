@@ -24,6 +24,11 @@ clears it (``clears``, below). Applying a response again writes the same
 values, so a retry or a backfill is safe; a later response overwrites what an
 earlier one wrote.
 
+An ECOG answer is the assessment on the day the patient answered: its fact is
+dated that day, a repeated score on another day is its own assessment, and an
+older response never overrides a newer score, nor a same-day correction written
+after it was submitted (#2998).
+
 A mapping file (JSON, ``mapping_version`` 1)::
 
     {
@@ -113,6 +118,14 @@ _RECORD_SOURCES = ('answer', 'value', 'submitted_on', 'sum')
 _LINE_CLEARABLE = ('progression_date',)
 _LINE_DATES = ('start_date', 'end_date', 'progression_date')
 _TARGETS = ('next', 'latest')
+
+# An ECOG answer is the assessment on the day the patient answered (#2998).
+# The score and its day are one fact (#2996), so both are held back together
+# when something newer already stands.
+_ECOG_FIELD = 'ecog_performance_status'
+_ECOG_DATE_FIELD = 'ecog_assessment_date'
+_ECOG_FIELDS = (_ECOG_FIELD, _ECOG_DATE_FIELD)
+_ECOG_LOINC = '89247-1'
 
 
 class MappingError(ValueError):
@@ -505,7 +518,7 @@ def apply_response(response) -> Applied | None:
     answered through an invitation link, or when nobody holds the participant's
     account (no patient to write as)."""
     from omop_core.api.serializers import outcome_aliases
-    from omop_core.models import PatientRecord, Person
+    from omop_core.models import PatientRecord, Person, RecordRevision
     from omop_core.services.disease_episodes import primary_disease_slug
     from omop_core.services.episode_service import author_therapy_line
     from omop_core.services.omop_projection import patient_self_report_type
@@ -540,12 +553,30 @@ def apply_response(response) -> Applied | None:
     patch = record_patch(mapping, answers, submitted_on)
     record = PatientRecord.objects.filter(person=person).first()
     patch = _own_clears_only(mapping, patch, record, account.identity, response.submitted_at)
+    if len(patch.keys() & set(_ECOG_FIELDS)) and _ecog_newer_than_response(
+            person, record, submitted_on, response.submitted_at):
+        # A newer score stands: an older response neither replaces, clears nor
+        # re-dates it. The day belongs to the score's own fact (#2996), so both
+        # fields leave together.
+        for field_name in _ECOG_FIELDS:
+            patch.pop(field_name, None)
+        logger.info(
+            'survey_record_mapping: response %s: a newer ECOG score stands; '
+            'the answer is not written', response.pk)
     lines = therapy_lines(mapping, answers, submitted_on)
     applied = Applied(str(response.pk), sorted(patch))
+    # The answer is the assessment on the day it was given: the projected fact
+    # is dated that day (and its moment), and a value equal to the record's is
+    # still a projection, because a repeat on a later day is its own
+    # assessment (#2998).
+    as_of = ({_ECOG_FIELD: (submitted_on, response.submitted_at)}
+             if _ECOG_FIELD in patch else None)
     with transaction.atomic():
         record, _ = PatientRecord.objects.get_or_create(person=person)
         if patch:
-            apply_patient_record_patch(person, record, patch, actor=account.identity)
+            apply_patient_record_patch(
+                person, record, patch, actor=account.identity,
+                as_of=as_of, revision_source=RecordRevision.SOURCE_QUESTIONNAIRE)
         if lines:
             record.refresh_from_db()
             # The outcome a mapping names (a code, value or label) as the record's
@@ -600,6 +631,91 @@ def apply_response(response) -> Applied | None:
         applied.response_id, applied.fields, applied.lines, applied.retracted,
     )
     return applied
+
+
+def _fact_order(fact):
+    """Sort key for a ``(date, datetime)`` fact: an undated moment sorts first."""
+    day, moment = fact
+    return (day, moment or dt.datetime.min.replace(tzinfo=dt.timezone.utc))
+
+
+def _latest_ecog_fact(person):
+    """The newest stored ECOG score fact, as ``(date, datetime)``, or None.
+
+    Reads the two shapes derivation reads, in either table: LOINC 89247-1, a
+    concept named "ecog", or the approved mapping's own concept and source. A
+    proposal's row is not a fact and is left out.
+    """
+    from django.db.models import F, Q
+    from omop_core.models import FieldConceptMapping, Measurement, Observation
+
+    sources = {_ECOG_LOINC}
+    concept_ids = set()
+    mapping = (FieldConceptMapping.objects
+               .filter(field_name=_ECOG_FIELD, status='approved')
+               .values('concept_id', 'source_value', 'concept_code').first())
+    if mapping:
+        if mapping['concept_id']:
+            concept_ids.add(mapping['concept_id'])
+        if mapping['source_value'] or mapping['concept_code']:
+            sources.add(mapping['source_value'] or mapping['concept_code'])
+
+    newest = None
+    for model, concept, source, day, moment in (
+        (Measurement, 'measurement_concept', 'measurement_source_value',
+         'measurement_date', 'measurement_datetime'),
+        (Observation, 'observation_concept', 'observation_source_value',
+         'observation_date', 'observation_datetime'),
+    ):
+        match = (Q(**{f'{source}__in': sources})
+                 | Q(**{f'{concept}__concept_code': _ECOG_LOINC})
+                 | Q(**{f'{concept}__concept_name__icontains': 'ecog'}))
+        if concept_ids:
+            match |= Q(**{f'{concept}_id__in': concept_ids})
+        row = (model.objects
+               .filter(person=person, is_erroneous=False, confidence__isnull=True)
+               .filter(match)
+               .order_by(F(day).desc(), F(moment).desc(nulls_last=True),
+                         f'-{model._meta.pk.name}')
+               .values(day, moment).first())
+        if row is None:
+            continue
+        candidate = (row[day], row[moment])
+        if newest is None or _fact_order(candidate) > _fact_order(newest):
+            newest = candidate
+    return newest
+
+
+def _ecog_newer_than_response(person, record, submitted_on, submitted_at) -> bool:
+    """Whether an ECOG score newer than this response already stands (#2998).
+
+    Two witnesses, both needed: the record's own last change to the field (a
+    typed edit or a confirmation, whether or not derivation has read its fact
+    back) and the newest stored fact (an import no revision names). Revisions a
+    questionnaire wrote are left out: their ``changed_at`` is when the response
+    was *applied*, which is later than every other response's submission in a
+    backfill and would make the oldest answer win. Response-versus-response
+    ordering is the fact's: its moment is the answer's submission.
+
+    A same-day fact with no moment cannot be compared, so it does not hold a
+    response back; a fact on a later day always does.
+    """
+    from omop_core.models import RecordRevision
+
+    if record is not None:
+        last = (RecordRevision.objects
+                .filter(patient_record=record, field=_ECOG_FIELD)
+                .exclude(source=RecordRevision.SOURCE_QUESTIONNAIRE)
+                .order_by('-changed_at', '-pk').first())
+        if last is not None and last.changed_at > submitted_at:
+            return True
+    fact = _latest_ecog_fact(person)
+    if fact is None:
+        return False
+    day, moment = fact
+    if day > submitted_on:
+        return True
+    return day == submitted_on and moment is not None and moment > submitted_at
 
 
 def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at) -> dict[str, Any]:
