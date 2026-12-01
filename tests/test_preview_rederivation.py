@@ -177,7 +177,7 @@ def test_no_value_is_printed_in_any_format(monkeypatch, capsys, caplog):
            custom_fields={'note': marker, 'mrn': 4815162342, marker: 3})
 
     def derived(person, snapshot=None):
-        # The refresh's own diagnostics quote what they diagnose.
+        # A log line from inside the refresh, carrying the marker.
         logging.getLogger('omop_core.services.patient_record_service').warning(
             'unit_source_value=%r', marker)
         return {'blood_type': None, 'tobacco_use_details': marker, 'planned_therapies': marker}

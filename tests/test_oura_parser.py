@@ -169,3 +169,13 @@ def test_a_complete_days_heart_rate_gives_its_mean_lowest_and_highest():
 def test_a_part_of_a_day_or_today_has_no_heart_rate_range():
     docs = {'heartrate': _beats('2026-11-20', 20) + _beats('2026-11-21', 200)}
     assert by_metric(oura_parser.samples_from_documents(docs, today=date(2026, 11, 21))) == {}
+
+
+def test_basal_energy_is_total_less_active_calories():
+    rows = ('day;steps;high_activity_time;medium_activity_time;active_calories;total_calories\n'
+            '2024-07-01;8200;600;1800;410;2310\n'
+            '2024-07-02;5000;0;600;300;0\n')
+    values = by_metric(parse_oura_export(rows.encode(), 'dailyactivity.csv'))
+    assert values[('basal_energy', date(2024, 7, 1))] == 1900
+    # No total (0 is Oura's "no figure"), no basal reading.
+    assert ('basal_energy', date(2024, 7, 2)) not in values

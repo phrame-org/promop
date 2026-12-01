@@ -10,8 +10,8 @@ import {
   ACTIONABLE_SKIPS, confirmableFields, confirmProvisional, humanize, shownValues, skipText, type ConfirmResult,
 } from "@/components/PatientInfo/provisionalConfirm";
 import {
-  addedMark, addedMarks, attestationBlockers, diseaseTypeOf, diseaseTypeOfCategory, marksOf, rejectedProposals,
-  withoutMarks,
+  addedMark, addedMarks, attestationBlockers, diseaseTypeOf, diseaseTypeOfCategory, marksOf, patientFieldsOf,
+  rejectedProposals, withoutMarks, withPatientFields,
 } from "@/components/PatientInfo/provisional";
 // Profile fields now write through PatientRecord PATCH alongside clinical fields.
 import type { User } from "@/hooks/useAuth";
@@ -640,8 +640,10 @@ export default function PatientDetail({
         // server holds (the disease group, a calculated field): read the record
         // again so the page and the confirmation banner follow it (#2761). The
         // save waits for the read, so a confirmation that follows it cannot be
-        // overwritten by a read that began before it.
+        // overwritten by a read that began before it. Saving the ECOG score
+        // also sets its assessment date on the server (#2988).
         if (Object.keys(patchFields).some((f) => f in proposed)
+            || 'ecog_performance_status' in patchFields
             || addedMarks(Object.keys(addedSent)).some((mark) => mark in proposed)) await reloadRef.current();
       }
       // Derived/read-only fields may change in the editor as a side effect of
@@ -835,7 +837,9 @@ export default function PatientDetail({
     // `alsoApproved` names marks the edit settles beyond the field itself: an added
     // field's value is a key of custom_fields, marked `custom_fields.<name>`.
     const proposed = field in marksOf(patientInfoRef.current);
-    const updated = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    const edited = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    // The patient's own entry is marked "P" at once; the server confirms it on the next read (#3009).
+    const updated = patientMode ? withPatientFields(edited, [field === ADDED_FIELDS ? '' : field, ...alsoApproved].filter(Boolean)) : edited;
     if (value === patientInfoRef.current?.[field] && !proposed) dirtyFieldsRef.current.delete(field);
     else dirtyFieldsRef.current.add(field);
 
@@ -850,7 +854,7 @@ export default function PatientDetail({
 
     setEditedInfo(updated);
     scheduleAutoSave(updated, editedNameRef.current);
-  }, [scheduleAutoSave]);
+  }, [scheduleAutoSave, patientMode]);
 
 
   // An added field has no column: its value is a key of custom_fields. The
@@ -981,6 +985,7 @@ export default function PatientDetail({
     () => ({
       marks: marksOf(editedInfo),
       patientMode,
+      patientFields: new Set(patientFieldsOf(editedInfo)),
       ...(confirmable.length > 0 ? {
         confirm: {
           confirmable: new Set(confirmable),
@@ -1050,10 +1055,11 @@ export default function PatientDetail({
   ));
   const coreTabs = ["General", ...(showDiseaseTab ? [getDiseaseTabLabel()] : []), "Treatment", "Labs", "Genomics"];
   const afterLabsTabs = patientMode ? ["Allergies"] : [];
-  const trailingTabs = ["Behavior", "Wearables", "History"];
+  const trailingTabs = ["Behavior", "History"];
   const surveyTabs = patientMode ? ["Surveys"] : [];
   const adminTabs = canViewOmop ? ["Source Codes", "OMOP"] : [];
-  const tabLabels = [...coreTabs, ...afterLabsTabs, ...trailingTabs, ...surveyTabs, ...adminTabs];
+  // Wearables is last: it is a device setup page more than a record tab.
+  const tabLabels = [...coreTabs, ...afterLabsTabs, ...trailingTabs, ...surveyTabs, ...adminTabs, "Wearables"];
 
   // Compute dynamic indices — disease tab shifts everything when absent.
   const diseaseIdx = showDiseaseTab ? 1 : -1;
@@ -1062,11 +1068,11 @@ export default function PatientDetail({
   const genomicsIdx = labsIdx + 1;
   const allergiesIdx = patientMode ? coreTabs.length : -1;
   const behaviorIdx = coreTabs.length + afterLabsTabs.length;
-  const wearablesIdx = behaviorIdx + 1;
-  const summaryIdx = wearablesIdx + 1;
+  const summaryIdx = behaviorIdx + 1;
   const surveysIdx = patientMode ? summaryIdx + 1 : -1;
-  const sourceCodesIdx = canViewOmop ? tabLabels.length - 2 : -1;
-  const omopIdx = canViewOmop ? tabLabels.length - 1 : -1;
+  const wearablesIdx = tabLabels.length - 1;
+  const sourceCodesIdx = canViewOmop ? tabLabels.length - 3 : -1;
+  const omopIdx = canViewOmop ? tabLabels.length - 2 : -1;
 
   // The field tab each patient tab shows (#2328): where an added field is
   // placed, and what Add field passes to Field Concept Mapping. History,

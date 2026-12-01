@@ -451,6 +451,11 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info.person = person
         clinical_fields = direct_fields - profile_projected
 
+        # ECOG Assessment Date is the date of the score's fact (#2988), which
+        # project_single_value dates as_of or today.
+        ecog_as_of = (as_of or {}).get('ecog_performance_status')
+        ecog_fact_date = ecog_as_of[0] if ecog_as_of else timezone.localdate()
+
         if clinical_fields:
             edited = set(patient_info.user_edited_fields or []) | clinical_fields
             patient_info.user_edited_fields = sorted(edited)
@@ -494,6 +499,15 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info.user_edited_fields = sorted(
                 set(patient_info.user_edited_fields or []) - projected
             )
+            if 'ecog_performance_status' in projected:
+                # The score's fact is written: give the record its date, not read back.
+                from omop_core.services.patient_record_service import pair_ecog_assessment_date
+                previous_assessment_date = patient_info.ecog_assessment_date
+                if pair_ecog_assessment_date(patient_info, ecog_fact_date):
+                    patient_info.save(update_fields=['ecog_assessment_date', 'user_edited_fields'])
+                    _write_record_revisions(patient_info,
+                                            {'ecog_assessment_date': previous_assessment_date},
+                                            actor, revision_source)
             recompute_patient_record_fields(patient_info, changed_fields=clinical_fields)
             patient_info.refresh_from_db()
         elif profile_projected or touched_languages or custom_edits:
@@ -1202,6 +1216,12 @@ def _changed_fields(patient_record, previous_values, prev_val):
     }
 
 
+def _patient_contributed(patient_info):
+    """``patient_contributed_fields`` for a record read (#3009): field names only, no values."""
+    from omop_core.services.patient_contributed import patient_contributed_fields
+    return patient_contributed_fields(patient_info)
+
+
 def _write_record_revisions(patient_record, previous_values, user, source=''):
     """Persist field-level revision-history rows for a PatientRecord update.
 
@@ -1607,6 +1627,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         return Response({
             # legacy wire format — preserved for frontend/federation host compatibility
             'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields,
+                             'patient_contributed_fields': _patient_contributed(patient_info),
                              **self._provisional_confirm_block(request, patient_info, shown, provisional_fields)},
             'user': user_data
         })
@@ -2074,7 +2095,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             full_name = f"{person.given_name or ''} {person.family_name or ''}".strip()
             return Response({
                 # legacy wire format — preserved for frontend/federation host compatibility
-                'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields},
+                'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields,
+                                 'patient_contributed_fields': _patient_contributed(patient_info)},
                 'user': user_serializer.data,
                 'patient_name': full_name,
             })
@@ -18046,6 +18068,70 @@ def field_mapping_detail(request, pk):
     serializer.is_valid(raise_exception=True)
     serializer.save()
     return Response(serializer.data)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def field_mapping_additional_concepts(request, pk):
+    """GET: the further concepts that feed a field. POST: attach one (#3008).
+
+    Anyone who writes mappings proposes one; approving (``status: approved``) is
+    an approval, so staff and org admins only, as it is for the mapping itself.
+    """
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services import field_additional_concepts as extras
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
+    mapping = FieldConceptMapping.objects.filter(pk=pk).first()
+    if mapping is None:
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(extras.listing(mapping))
+    if not _can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
+    approve = request.data.get('status') == 'approved'
+    if approve and not _can_approve_mappings(request.user):
+        return Response({'detail': 'Only org admins and staff can approve mappings.'},
+                        status=status.HTTP_403_FORBIDDEN)
+    try:
+        extra = extras.add(
+            mapping,
+            concept_id=request.data.get('concept_id'),
+            vocabulary_id=str(request.data.get('vocabulary_id') or ''),
+            concept_code=str(request.data.get('concept_code') or ''),
+            source_value=str(request.data.get('source_value') or ''),
+            approve=approve, user=request.user,
+        )
+    except extras.AdditionalConceptError as error:
+        return Response({'detail': error.message, 'code': error.code}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(extras.serialize(extra), status=status.HTTP_201_CREATED)
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def field_mapping_additional_concept_detail(request, pk, extra_id):
+    """PATCH ``{status}`` or DELETE one additional concept of a field mapping (#3008)."""
+    from omop_core.models import FieldConceptMappingConcept
+    from omop_core.services import field_additional_concepts as extras
+    if not _can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
+    extra = FieldConceptMappingConcept.objects.select_related('concept', 'mapping').filter(
+        pk=extra_id, mapping_id=pk).first()
+    if extra is None:
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+    # Changing what an approved concept does is an approval, as for the mapping.
+    if (extra.status == 'approved' or request.data.get('status') == 'approved') \
+            and not _can_approve_mappings(request.user):
+        return Response({'detail': 'Only org admins and staff can change approved mappings.'},
+                        status=status.HTTP_403_FORBIDDEN)
+    if request.method == 'DELETE':
+        extra.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    try:
+        extras.set_status(extra, str(request.data.get('status') or ''), request.user)
+    except extras.AdditionalConceptError as error:
+        return Response({'detail': error.message, 'code': error.code}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(extras.serialize(extra))
 
 
 @api_view(['POST'])

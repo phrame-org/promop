@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import { VocabSource } from '@/hooks/useVocabulary';
 import { VocabularyTooltip } from '../UI/VocabularyTooltip';
 import FieldMappingLink from './FieldMappingLink';
-import ProvisionalBadge, { AcceptedBadge } from './ProvisionalBadge';
+import ProvisionalBadge, { AcceptedBadge, PatientContributedBadge } from './ProvisionalBadge';
+import { usePatientContributed } from './ProvisionalContext';
 import SelectControl from './controls/SelectControl';
 import BooleanControl from './controls/BooleanControl';
 import MultiSelectControl from './controls/MultiSelectControl';
@@ -149,6 +150,7 @@ export default function Field({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, value, optionObjects, isDisabled, name, selectedValues, msDisplay, precision]);
 
+  const patientEntered = usePatientContributed(markName ?? name);
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-1.5">
@@ -161,7 +163,12 @@ export default function Field({
         <FieldMappingLink name={name} label={label} />
         {vocabSource && <VocabularyTooltip name={vocabSource.name} url={vocabSource.url} />}
       </div>
-      {control}
+      {patientEntered ? (
+        <div className="flex items-center gap-1.5">
+          <div className="min-w-0 flex-1">{control}</div>
+          <PatientContributedBadge name={markName ?? name} />
+        </div>
+      ) : control}
     </div>
   );
 }
