@@ -11,7 +11,7 @@ whose payload is also a fixture format. Everything here wraps it.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cache
 from typing import Any, TypedDict
@@ -110,13 +110,17 @@ def copied_tables() -> list[ReferenceTable]:
     lookups = sorted(models, key=lambda m: (
         any(f.related_model in models for f in m._meta.concrete_fields), m._meta.label,
     ))
-    return [
+    tables = [
         *(ReferenceTable(m, ('code',)) for m in lookups),
         ReferenceTable(TherapyRegimenComponent, ('regimen', 'component')),
         ReferenceTable(TherapyComponentClassLink, ('component', 'therapy_class')),
         ReferenceTable(DiseaseTherapyRegimen, ('disease', 'round', 'regimen')),
         ReferenceTable(TherapyOutcome, ('code',)),
-        ReferenceTable(_lab_marker(), ('loinc_code',)),
+    ]
+    marker = _lab_marker()
+    if marker is not None:
+        tables.append(ReferenceTable(marker, ('loinc_code',)))
+    tables += [
         # Curator priority (#1914), matched on the concept's natural key. A
         # concept not loaded here is skipped with a warning.
         ReferenceTable(ConceptMappingPriority, ('concept',)),
@@ -126,13 +130,87 @@ def copied_tables() -> list[ReferenceTable]:
         ReferenceTable(DiseaseCategoryMapping, ('disease_name',)),
         ReferenceTable(ChronicConditionOverride, ('code',)),
     ]
+    return tables
 
 
-def _lab_marker() -> type[Model]:
+def _lab_marker() -> type[Model] | None:
     # Imported here: patient_portal's models import omop_core's at load time.
+    # A host that does not install patient_portal (CB ADR 0001) has no such
+    # table; its reference data is the rest of the set, not a failed copy.
+    from django.apps import apps
+
+    if not apps.is_installed('patient_portal'):
+        return None
     from patient_portal.models import LabMarker
 
     return LabMarker
+
+
+def unavailable_tables() -> list[str]:
+    """Reference tables this host cannot carry because their app is not installed.
+
+    Reported by the command so a skipped table reads as a decision, never as a
+    copy that quietly covered less than the source.
+    """
+    return [] if _lab_marker() is not None else ['LabMarker']
+
+
+# Named subsets for a host that needs one part of the reference set, not all of
+# it. ``selected_tables`` closes each over the copied tables its foreign keys
+# name, so a link cannot be cleared because the table it points at stayed behind.
+GROUPS: dict[str, tuple[str, ...]] = {
+    'therapy': (
+        'Disease', 'TherapyRound', 'TherapyRegimen', 'TherapyComponent',
+        'TherapyClass', 'TherapyRegimenComponent', 'TherapyComponentClassLink',
+        'DiseaseTherapyRegimen', 'TherapyOutcome',
+    ),
+}
+
+
+def selected_tables(labels: Sequence[str] | None = None) -> list[ReferenceTable]:
+    """The copied tables named by labels, plus those their foreign keys need.
+
+    None means the whole set. A label is a model's object name
+    (``TherapyRegimen``) or its model label (``omop_core.TherapyRegimen``),
+    case-insensitively.
+    """
+    tables = copied_tables()
+    if labels is None:
+        return tables
+    by_label = {t.label.lower(): t for t in tables}
+    by_model = {t.model._meta.label_lower: t for t in tables}
+    chosen: set[type[Model]] = set()
+    unknown: list[str] = []
+    for label in labels:
+        name = str(label).strip()
+        table = by_label.get(name.lower()) or by_model.get(name.lower())
+        if table is None:
+            unknown.append(name)
+        else:
+            chosen.add(table.model)
+    if unknown:
+        known = ', '.join(sorted(t.label for t in tables))
+        raise ValueError(
+            f'Unknown reference table(s): {", ".join(sorted(unknown))}. Known: {known}.')
+    # Close over the copied tables a chosen row points at. Links to tables that
+    # are not copied are cleared on arrival by design, so they are not added.
+    # Many-to-many links count too: _apply_m2m replaces the whole set, so a
+    # target table left behind would clear the links it should have kept.
+    copied_models = {t.model for t in tables}
+    pending = True
+    while pending:
+        pending = False
+        for model in tuple(chosen):
+            related_models = [
+                field.related_model
+                for field in (*model._meta.concrete_fields, *model._meta.many_to_many)
+                if field.is_relation
+            ]
+            for related in related_models:
+                if related in copied_models and related not in chosen:
+                    chosen.add(related)
+                    pending = True
+    return [t for t in tables if t.model in chosen]
 
 
 # After the code mappings, because each candidate belongs to one.
@@ -156,40 +234,67 @@ def _related_keys() -> dict[type[Model], tuple[str, ...]]:
     return keys
 
 
-def read_reference(using: str, stream: bool = False) -> ReferencePayload:
+def read_reference(
+    using: str, stream: bool = False, tables: Sequence[str] | None = None,
+) -> ReferencePayload:
     """Read every copied reference table from using. Nothing is written there.
 
     With stream the large tables are generators, so the source connection must
-    stay open until apply_reference has consumed them.
+    stay open until apply_reference has consumed them. ``tables`` narrows the
+    set to the named tables and their foreign-key closure (see
+    ``selected_tables``); field/code-mapping curation and their candidates
+    travel only with the unfiltered call.
     """
+    chosen = selected_tables(tables)
+
     def rows(table: ReferenceTable) -> Iterable[ReferenceRow]:
         read = _read_table(table, using)
         return read if stream else list(read)
 
     return {
         'local_concepts': _read_local_concepts(using),
-        'tables': {t.label: rows(t) for t in copied_tables()},
-        'curation': read_payload(using, tables=CURATION_TABLES, stream=stream),
-        'candidates': rows(CANDIDATES),
-        'axis_variants': rows(AXIS_VARIANTS),
+        'tables': {t.label: rows(t) for t in chosen},
+        'curation': read_payload(using, tables=CURATION_TABLES, stream=stream) if tables is None else {},
+        'candidates': [] if tables is not None else rows(CANDIDATES),
+        'axis_variants': [] if tables is not None else rows(AXIS_VARIANTS),
     }
 
 
-def apply_reference(payload: ReferencePayload, prune: bool = False, dry_run: bool = False) -> TransferStats:
+def apply_reference(
+    payload: ReferencePayload, prune: bool = False, dry_run: bool = False,
+    tables: Sequence[str] | None = None,
+) -> TransferStats:
     """Write a read_reference payload into this database in one transaction.
 
     prune deletes curation rows the source lacks. It never deletes lookups or
-    therapy reference rows, because patient data may point at them.
+    therapy reference rows, because patient data may point at them. ``tables``
+    must name the same selection the payload was read with.
     """
+    chosen = selected_tables(tables)
+    missing = [t.label for t in chosen if t.label not in payload['tables']]
+    if missing:
+        if tables is None:
+            raise ValueError(
+                'The payload carries only part of the reference set, but the apply '
+                f'is unfiltered (missing: {", ".join(missing)}). Apply it with the '
+                'same tables it was read with.')
+        raise ValueError(
+            'The payload does not carry the selected table(s): '
+            f'{", ".join(missing)}. Read it with the same tables.')
+    if tables is not None and payload.get('curation'):
+        raise ValueError(
+            'The payload was read unfiltered; applying part of it would drop its '
+            'field and code mappings. Read it with the same tables.')
     stats = TransferStats()
     try:
         with transaction.atomic():
             _apply_local_concepts(payload['local_concepts'], stats)
-            for table in copied_tables():
+            for table in chosen:
                 _apply_table(table, payload['tables'][table.label], stats)
-            _merge(stats, apply_payload(payload['curation'], tables=CURATION_TABLES, prune=prune))
-            _apply_table(CANDIDATES, payload['candidates'], stats)
-            _apply_table(AXIS_VARIANTS, payload.get('axis_variants', []), stats)
+            if tables is None:
+                _merge(stats, apply_payload(payload['curation'], tables=CURATION_TABLES, prune=prune))
+                _apply_table(CANDIDATES, payload['candidates'], stats)
+                _apply_table(AXIS_VARIANTS, payload.get('axis_variants') or [], stats)
             if dry_run:
                 raise _Rollback
     except _Rollback:
@@ -333,7 +438,10 @@ def _resolve_row(
         if ref is not None and concept_id is None:
             stats.warn(f'{label}: concept {ref[0]}:{ref[1]} is not loaded on this instance.')
             if not fks[name].null:
+                # The row is dropped, not written without its concept; the skip
+                # counter already reports it.
                 return None
+            stats.cleared_concepts += 1
         values[fks[name].attname] = concept_id
         # A removed HK-Labs duplicate resolved to the standard concept: its text
         # twins say so too (hkl_duplicates.TWIN_COLUMNS), not 'HK-Labs' / 'hkl:psa'.
@@ -403,8 +511,10 @@ def _apply_local_concepts(data: LocalConcepts, stats: TransferStats) -> None:
     refs = [(r['vocabulary_id'], r['concept_code']) for r in rows]
     existing = local_concept_ids(refs)
     missing = [r for r, ref in zip(rows, refs) if ref not in existing]
-    for row, concept_id in zip(missing, next_pk_batch(Concept, 'concept_id', len(missing))):
-        Concept.objects.create(**{**row, 'concept_id': concept_id})
+    Concept.objects.bulk_create([
+        Concept(**{**row, 'concept_id': concept_id})
+        for row, concept_id in zip(missing, next_pk_batch(Concept, 'concept_id', len(missing)))
+    ])
     for row, ref in zip(rows, refs):
         if ref in existing:
             Concept.objects.filter(concept_id=existing[ref]).update(
@@ -422,3 +532,4 @@ def _merge(into: TransferStats, other: TransferStats) -> None:
     for message in other.warnings:
         into.warn(message)
     into.suppressed_warnings += other.suppressed_warnings
+    into.cleared_concepts += other.cleared_concepts

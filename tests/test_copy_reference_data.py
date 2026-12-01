@@ -12,7 +12,9 @@ from django.core.management.base import CommandError
 from omop_core.management.commands import copy_reference_data
 from omop_core.models import (
     Concept,
+    ConceptMappingPriority,
     Disease,
+    DiseaseTherapyRegimen,
     Ethnicity,
     MappingDestinationCandidate,
     MutationCode,
@@ -23,6 +25,7 @@ from omop_core.models import (
     TherapyOutcome,
     TherapyRegimen,
     TherapyRegimenComponent,
+    TherapyRound,
     Vocabulary,
 )
 from omop_core.services.reference_transfer import apply_reference, read_reference
@@ -140,6 +143,7 @@ def test_missing_concept_is_cleared_and_reported():
     stats = _roundtrip(wipe)
 
     assert TherapyRegimen.objects.get(code='br').concept_id is None
+    assert stats.cleared_concepts == 1
     assert any('HemOnc:BR' in w for w in stats.warnings)
 
 
@@ -277,3 +281,319 @@ def test_lab_markers_copy_by_loinc_code():
     assert LabMarker.objects.get(loinc_code='48378-4').disease_slugs == ['myeloma']
     assert stats.updated['LabMarker'] == 1
     assert LabMarker.objects.count() == 2
+
+
+def _therapy_fixture() -> tuple[TherapyRegimen, TherapyComponent, Disease]:
+    concept = ConceptFactory(concept_id=35_100_010, concept_code='VRd', vocabulary=_hemonc())
+    regimen = TherapyRegimen.objects.create(code='vrd', title='VRd', concept=concept)
+    component = TherapyComponent.objects.create(code='bortezomib', title='Bortezomib')
+    TherapyRegimenComponent.objects.create(regimen=regimen, component=component)
+    disease = Disease.objects.create(code='C3242', title='Multiple Myeloma')
+    round_obj = TherapyRound.objects.create(code='first_line_therapy', title='First Line Therapy')
+    DiseaseTherapyRegimen.objects.create(disease=disease, round=round_obj, regimen=regimen)
+    return regimen, component, disease
+
+
+def test_only_therapy_copies_its_lookups_and_leaves_other_reference_data_alone():
+    from omop_core.services.reference_transfer import GROUPS
+
+    _therapy_fixture()
+    Ethnicity.objects.create(code='hispanic', title='Hispanic or Latino')
+    payload = read_reference('default', tables=GROUPS['therapy'])
+
+    # Wipe both the therapy rows and an unrelated lookup: only therapy must come back.
+    TherapyRegimenComponent.objects.all().delete()
+    DiseaseTherapyRegimen.objects.all().delete()
+    TherapyRegimen.objects.all().delete()
+    TherapyComponent.objects.all().delete()
+    Disease.objects.all().delete()
+    TherapyRound.objects.all().delete()
+    Ethnicity.objects.all().delete()
+
+    stats = apply_reference(payload, tables=GROUPS['therapy'])
+
+    link = TherapyRegimenComponent.objects.get()
+    assert (link.regimen.code, link.component.code) == ('vrd', 'bortezomib')
+    # The round and disease the link points at travel with it, or the link clears.
+    assert DiseaseTherapyRegimen.objects.get().round.code == 'first_line_therapy'
+    assert not Ethnicity.objects.exists()
+    assert stats.created['TherapyRegimen'] == 1
+    assert 'Ethnicity' not in stats.created
+
+
+def test_a_filtered_selection_is_closed_over_its_foreign_keys():
+    from omop_core.services.reference_transfer import copied_tables, selected_tables
+
+    chosen = selected_tables(['DiseaseTherapyRegimen'])
+    labels = {table.label for table in chosen}
+    assert {'DiseaseTherapyRegimen', 'Disease', 'TherapyRound', 'TherapyRegimen'} <= labels
+    copied_models = {table.model for table in copied_tables()}
+    chosen_models = {t.model for t in chosen}
+    for table in chosen:
+        for field in (*table.model._meta.concrete_fields, *table.model._meta.many_to_many):
+            if not field.is_relation:
+                continue
+            if field.related_model in copied_models:
+                assert field.related_model in chosen_models, (
+                    f'{table.label}.{field.name} points at a table the selection left behind')
+
+
+def test_an_unknown_table_is_refused_with_the_known_names():
+    from omop_core.services.reference_transfer import selected_tables
+
+    with pytest.raises(ValueError, match='TherapyRegimen'):
+        selected_tables(['NoSuchTable'])
+
+
+def test_a_filtered_payload_is_not_silently_applied_unfiltered():
+    from omop_core.services.reference_transfer import GROUPS
+
+    payload = read_reference('default', tables=['Ethnicity'])
+    with pytest.raises(ValueError, match='does not carry'):
+        apply_reference(payload, tables=GROUPS['therapy'])
+    with pytest.raises(ValueError, match='unfiltered'):
+        apply_reference(payload)
+
+
+def test_an_unknown_group_is_refused_by_the_command():
+    with pytest.raises(CommandError):
+        call_command(
+            'copy_reference_data', '--source-url', 'postgresql://u:p@example.invalid/db',
+            '--only', 'no-such-group')
+
+
+def test_the_command_narrows_a_run_to_the_named_group(monkeypatch: pytest.MonkeyPatch):
+    seen: dict[str, object] = {}
+
+    def fake_read(using, stream=False, tables=None):
+        seen['read'] = tables
+        return {
+            'local_concepts': {'vocabularies': [], 'domains': [], 'classes': [], 'concepts': []},
+            'tables': {}, 'curation': {}, 'candidates': [], 'axis_variants': [],
+        }
+
+    def fake_apply(payload, prune=False, dry_run=False, tables=None):
+        seen['apply'] = tables
+        return TransferStats()
+
+    monkeypatch.setattr(copy_reference_data, 'read_reference', fake_read)
+    monkeypatch.setattr(copy_reference_data, 'apply_reference', fake_apply)
+    monkeypatch.setattr(copy_reference_data.Command, '_warn_on_release_mismatch', lambda self: None)
+
+    call_command(
+        'copy_reference_data', '--source-url', 'postgresql://u:p@example.invalid/db',
+        '--only', 'therapy')
+
+    assert seen['read'] == seen['apply']
+    assert 'TherapyRegimen' in seen['read']
+    assert 'Disease' in seen['read']
+
+
+def test_prune_is_refused_on_a_filtered_run():
+    with pytest.raises(CommandError, match='--prune'):
+        call_command(
+            'copy_reference_data', '--source-url', 'postgresql://u:p@example.invalid/db',
+            '--only', 'therapy', '--prune')
+
+
+def test_second_therapy_run_creates_nothing():
+    from omop_core.services.reference_transfer import GROUPS
+
+    _therapy_fixture()
+    payload = read_reference('default', tables=GROUPS['therapy'])
+    apply_reference(payload, tables=GROUPS['therapy'])
+
+    stats = apply_reference(payload, tables=GROUPS['therapy'])
+
+    assert not {k: v for k, v in stats.created.items() if v}
+    assert not {k: v for k, v in stats.skipped.items() if v}
+    assert TherapyRegimenComponent.objects.count() == 1
+    assert DiseaseTherapyRegimen.objects.count() == 1
+
+
+def test_a_host_without_patient_portal_skips_the_lab_marker_table(monkeypatch: pytest.MonkeyPatch):
+    from django.apps import apps as django_apps
+
+    from omop_core.services import reference_transfer
+
+    real = django_apps.is_installed
+    monkeypatch.setattr(
+        django_apps, 'is_installed',
+        lambda app_label: False if app_label == 'patient_portal' else real(app_label))
+    reference_transfer.copied_tables.cache_clear()
+    reference_transfer._related_keys.cache_clear()
+    try:
+        assert 'LabMarker' not in {t.label for t in reference_transfer.copied_tables()}
+        assert reference_transfer.unavailable_tables() == ['LabMarker']
+
+        # The full copy still runs: a host with no patient data table is not a failure.
+        Ethnicity.objects.create(code='hispanic', title='Hispanic or Latino')
+        payload = read_reference('default')
+        Ethnicity.objects.all().delete()
+        apply_reference(payload)
+        assert Ethnicity.objects.filter(code='hispanic').exists()
+    finally:
+        reference_transfer.copied_tables.cache_clear()
+        reference_transfer._related_keys.cache_clear()
+
+
+def test_an_outcome_targets_disease_through_its_m2m_link():
+    from omop_core.services.reference_transfer import selected_tables
+
+    chosen = selected_tables(['TherapyOutcome'])
+
+    assert 'Disease' in {table.label for table in chosen}
+
+
+def test_an_outcome_keeps_its_diseases_when_only_outcomes_are_selected():
+    disease = Disease.objects.create(code='fl', title='Follicular lymphoma')
+    TherapyOutcome.objects.create(code='cr', title='Complete response', value='CR').diseases.add(disease)
+    payload = read_reference('default', tables=['TherapyOutcome'])
+    assert 'Disease' in payload['tables']
+
+    Disease.objects.all().delete()
+    TherapyOutcome.objects.all().delete()
+    apply_reference(payload, tables=['TherapyOutcome'])
+
+    assert list(
+        TherapyOutcome.objects.get(code='cr').diseases.values_list('code', flat=True)
+    ) == ['fl']
+
+
+def test_a_filtered_run_leaves_field_and_code_mappings_alone():
+    from omop_core.services.reference_transfer import GROUPS
+
+    _therapy_fixture()
+    mapping = SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='ICD10CM', source_code='Z00.0')
+    payload = read_reference('default', tables=GROUPS['therapy'])
+    assert payload['curation'] == {}
+
+    SourceCodeConceptMapping.objects.filter(pk=mapping.pk).update(source_code='Z99.9')
+    apply_reference(payload, tables=GROUPS['therapy'])
+
+    assert SourceCodeConceptMapping.objects.get(pk=mapping.pk).source_code == 'Z99.9'
+
+
+def test_a_skipped_row_is_not_counted_as_a_cleared_link():
+    concept = ConceptFactory(concept_id=35_100_020, concept_code='PRI', vocabulary=_hemonc())
+    ConceptMappingPriority.objects.create(concept=concept, position=1)
+    payload = read_reference('default')
+
+    ConceptMappingPriority.objects.all().delete()
+    Concept.objects.filter(pk=concept.pk).delete()
+    stats = apply_reference(payload)
+
+    assert stats.skipped['ConceptMappingPriority'] == 1
+    assert stats.cleared_concepts == 0
+
+
+def test_a_code_mapping_concept_cleared_is_counted():
+    concept = ConceptFactory(concept_id=35_100_030, concept_code='NOPE', vocabulary=_hemonc())
+    SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='ICD10CM', source_code='Z00.0', source_concept=concept)
+    payload = read_reference('default')
+
+    Concept.objects.filter(pk=concept.pk).delete()
+    stats = apply_reference(payload)
+
+    assert stats.cleared_concepts >= 1
+    assert SourceCodeConceptMapping.objects.get(source_code='Z00.0').source_concept_id is None
+
+
+def test_person_labels_come_from_the_source_when_this_host_has_no_patient_portal(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from django.apps import apps as django_apps
+    from patient_portal.models import Identity
+
+    from omop_core.services import reference_transfer
+    from omop_core.services.field_mapping_provenance import CURATOR_PROVENANCE
+
+    Identity.objects.create(issuer='urn:test', sub='abc', uid='urn:test:abc', name='Lars Burgess')
+    for code, origin in (('A1', 'Lars Burgess'), ('A2', 'urn:test|abc'), ('A3', 'Epic import')):
+        SourceCodeConceptMapping.objects.create(
+            source_vocabulary_id='ICD10CM', source_code=code, origin_system=origin)
+
+    real = django_apps.is_installed
+    monkeypatch.setattr(
+        django_apps, 'is_installed',
+        lambda label: False if label == 'patient_portal' else real(label))
+    reference_transfer.copied_tables.cache_clear()
+    reference_transfer._related_keys.cache_clear()
+    try:
+        apply_reference(read_reference('default'))
+    finally:
+        reference_transfer.copied_tables.cache_clear()
+        reference_transfer._related_keys.cache_clear()
+
+    assert {
+        m.source_code: m.origin_system
+        for m in SourceCodeConceptMapping.objects.filter(source_code__in=['A1', 'A2', 'A3'])
+    } == {'A1': CURATOR_PROVENANCE, 'A2': CURATOR_PROVENANCE, 'A3': 'Epic import'}
+
+
+def test_selected_tables_accepts_a_model_label_in_any_case():
+    from omop_core.services.reference_transfer import selected_tables
+
+    labels = {table.label for table in selected_tables(['omop_core.therapyregimen'])}
+
+    assert 'TherapyRegimen' in labels
+
+
+def test_the_command_accepts_a_table_label(monkeypatch: pytest.MonkeyPatch):
+    seen: dict[str, object] = {}
+
+    def fake_read(using, stream=False, tables=None):
+        seen['read'] = tables
+        return {
+            'local_concepts': {'vocabularies': [], 'domains': [], 'classes': [], 'concepts': []},
+            'tables': {}, 'curation': {}, 'candidates': [], 'axis_variants': [],
+        }
+
+    def fake_apply(payload, prune=False, dry_run=False, tables=None):
+        seen['apply'] = tables
+        return TransferStats()
+
+    monkeypatch.setattr(copy_reference_data, 'read_reference', fake_read)
+    monkeypatch.setattr(copy_reference_data, 'apply_reference', fake_apply)
+    monkeypatch.setattr(copy_reference_data.Command, '_warn_on_release_mismatch', lambda self: None)
+
+    call_command(
+        'copy_reference_data', '--source-url', 'postgresql://u:p@example.invalid/db',
+        '--table', 'omop_core.DiseaseTherapyRegimen')
+
+    assert seen['read'] == seen['apply']
+    assert {'DiseaseTherapyRegimen', 'Disease', 'TherapyRound', 'TherapyRegimen'} <= set(seen['read'])
+
+
+def test_a_table_this_host_cannot_carry_is_not_reported_as_a_typo(monkeypatch: pytest.MonkeyPatch):
+    from django.apps import apps as django_apps
+
+    from omop_core.services import reference_transfer
+
+    real = django_apps.is_installed
+    monkeypatch.setattr(
+        django_apps, 'is_installed',
+        lambda label: False if label == 'patient_portal' else real(label))
+    reference_transfer.copied_tables.cache_clear()
+    try:
+        with pytest.raises(CommandError, match='skipped by design'):
+            call_command(
+                'copy_reference_data', '--source-url', 'postgresql://u:p@example.invalid/db',
+                '--table', 'LabMarker')
+    finally:
+        reference_transfer.copied_tables.cache_clear()
+
+
+def test_second_therapy_run_applies_a_source_change():
+    from omop_core.services.reference_transfer import GROUPS
+
+    _therapy_fixture()
+    apply_reference(read_reference('default', tables=GROUPS['therapy']), tables=GROUPS['therapy'])
+
+    TherapyRegimen.objects.filter(code='vrd').update(title='VRd updated')
+    stats = apply_reference(read_reference('default', tables=GROUPS['therapy']), tables=GROUPS['therapy'])
+
+    assert stats.updated['TherapyRegimen'] == 1
+    assert TherapyRegimen.objects.get(code='vrd').title == 'VRd updated'

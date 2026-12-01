@@ -20,6 +20,13 @@ All notable changes to PRomop are documented here.
 
 ### Added
 
+- **`copy_reference_data` runs on a host without `patient_portal`, and can
+  copy one part of the set** — `--only GROUP` / `--table LABEL` narrow a run to
+  a foreign-key/m2m-closed selection (for example the therapy catalog), a
+  filtered run leaves the field and code mappings out, `--prune` is refused
+  there, tables whose app this host does not install are skipped and reported,
+  and the run counts the concept links it cleared so a missing vocabulary load
+  cannot read as a clean copy (#2716).
 - **Interactive date validation follows the browser's calendar day** —
   PatientRecord and therapy-line writes include the browser's IANA timezone,
   including serializer validation, so a valid local "today" is not rejected

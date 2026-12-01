@@ -1176,11 +1176,24 @@ Rows match on a natural key (`code`, `slug`, `(source_vocabulary_id, source_code
 never on the source pk, and are overwritten from the source. Links travel as
 the related row's natural key. Concepts travel as `(vocabulary_id, concept_code)`:
 Athena ids agree across instances, HealthKey-minted ids do not. A concept not
-loaded here is cleared and reported.
+loaded here is cleared and reported, and the run prints how many links it
+cleared: a host with no vocabulary load must not read a run as clean.
 
 Reference data with a release loader is not copied: Athena vocabularies
 (`load_athena_vocabularies`), UMLS, LOINC classes and survey definitions. Only
 HealthKey-minted concepts are copied, under this instance's own ids.
+
+A host that does not install `patient_portal` (CB ADR 0001) copies the rest:
+`patient_portal.LabMarker` is skipped and the run reports it, and code-mapping
+attributions are still recognised by reading the source's `identity` table.
+When even the source has no such table, every non-empty `origin_system` is
+stamped, so a person's name never travels as free text.
+
+`--only GROUP` copies one curated subset and its foreign-key/m2m closure;
+`--table LABEL` names one table (`TherapyRegimen` or
+`omop_core.TherapyRegimen`, case-insensitive). A filtered run leaves the field
+and code mappings out, so `--prune` is refused there: it rewrites mappings the
+filter does not copy. `--only therapy` is what a therapy-editor host needs.
 
 `--prune` deletes field and code mappings the source lacks. It never deletes
 lookups or therapy reference rows, because patient data can point at them.
