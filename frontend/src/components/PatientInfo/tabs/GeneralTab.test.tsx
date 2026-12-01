@@ -299,8 +299,7 @@ describe('GeneralTab', () => {
     await renderTab({ ecog_performance_status: '1', ecog_assessment_date: '2026-10-15' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
-    const input = screen.getByText('ECOG Assessment Date').parentElement?.parentElement
-      ?.querySelector('input') as HTMLInputElement;
+    const input = screen.getByLabelText('ECOG Assessment Date') as HTMLInputElement;
     expect(input).toBeDisabled();
     expect(input).toHaveValue('2026-10-15');
     expect(screen.getByTestId('reason-ecog_assessment_date')).toHaveTextContent(/Result date/i);

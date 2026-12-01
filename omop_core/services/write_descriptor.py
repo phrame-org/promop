@@ -1070,6 +1070,12 @@ def build_writable_field_descriptor():
             # it independently: a typed date never dated the fact and the next
             # save replaced it (#2997). Explicit, before the curated rows, so an
             # approved mapping cannot restore the box.
+            #
+            # Deliberately not in `_COMPUTED_INPUTS`: that set also makes the
+            # serializer drop the field, and the questionnaire's record mapping
+            # still writes it until #2998 dates the answer's own fact. The
+            # native PATCH therefore keeps accepting it; only the editors stop
+            # offering it.
             descriptor[field] = {
                 'kind': KIND_COMPUTED,
                 'writable': False,
