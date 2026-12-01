@@ -105,7 +105,7 @@ def _update(**fields):
     (_update(concept_name='   '), 'has no usable name'),
     (_update(concept_name='No matching concept'), 'has no usable name'),
     (lambda: ConceptRelationship.objects.filter(concept_1_id=BR).delete(),
-     'has no component edge the derivation reads'),
+     'has no component the derivation takes from its edges'),
 ])
 def test_each_defect_is_reported_against_its_id_and_sources(installed, break_it, reason):
     break_it()
@@ -138,7 +138,7 @@ def test_components_are_judged_by_the_derivations_own_expansion(installed, monke
 
     [problem] = regimen_target_problems()
     assert problem.concept_id == BR
-    assert problem.reason.startswith('has no component edge the derivation reads')
+    assert problem.reason.startswith('has no component the derivation takes from its edges')
 
 
 def test_a_retired_id_lists_only_successors_that_would_pass(installed, monkeypatch):

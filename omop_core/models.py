@@ -3972,8 +3972,8 @@ class PatientRecord(models.Model):
     # Component drug concept_ids per therapy line (issues #189/#231).
     # Each line's set is the union of:
     #   1. HemOnc regimen→component expansion via concept_relationship
-    #      ('Has cytotoxic chemo'/'Has targeted therapy'/'Has immunotherapy'/
-    #       'Has steroid tx'/'Has hormonal tx'), and
+    #      (lot_regimens.HEMONC_COMPONENT_RELATIONSHIP_IDS under the rules in
+    #      lot_regimens.regimen_components), and
     #   2. the line's DrugExposure drug concept_ids,
     # leveled to ingredients by also including 'Maps to' and 'Has ingredient'
     # targets, so consumers (EXACT/SoC) can match by plain concept_id overlap.
