@@ -12,7 +12,6 @@ DRUG_SUBTYPE_MAP: Maps lowercased drug name → subtype (myeloma / cart / steroi
 
 PROCEDURE_SNOMED_MAP: Maps SNOMED concept code string → event subtype (transplant / cart).
 """
-import json
 import logging
 import re
 
@@ -457,9 +456,10 @@ def _best_subset_match(key: frozenset, table: dict):
         elif size == best_size and value != best:
             tied = True
     if tied:
+        # How many drugs, not which: the set is the patient's treatment (#2954).
         logger.info(
-            '{"event": "regimen_match_ambiguous", "drugs": %s, "size": %d}',
-            json.dumps(sorted(key)), best_size,
+            '{"event": "regimen_match_ambiguous", "drug_count": %d, "size": %d}',
+            len(key), best_size,
         )
         return None
     return best

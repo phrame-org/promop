@@ -72,12 +72,16 @@ def _refresh_for_instance(instance):
         from omop_core.services.patient_record_service import refresh_patient_record
         refresh_patient_record(person)
     except Exception as exc:
-        # Signals must not raise — log and continue
+        # Signals must not raise — log and continue. By type, place and
+        # SQLSTATE, never the message: a constraint violation's message quotes
+        # the patient's whole row (#2954).
+        from omop_core.services.rederivation_preview import describe_failure, failure_detail
+        person_id = getattr(instance, 'person_id', '?')
         logger.warning(
             "PatientRecord refresh failed for person_id=%s after %s save: %s",
-            getattr(instance, 'person_id', '?'),
+            person_id,
             type(instance).__name__,
-            exc,
+            failure_detail(describe_failure(person_id, exc)),
         )
 
 
