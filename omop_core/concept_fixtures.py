@@ -585,7 +585,7 @@ _CONCEPTS = [
     _c(905602,   'Dara-KRd',     'Episode', 'HemOnc', 'Regimen', 'S', 'Dara-KRd'),      # DKRd
     _c(35806284, 'KRd',          'Episode', 'HemOnc', 'Regimen', 'S', 'KRd'),           # KRD
     _c(35806053, 'Rd',           'Episode', 'HemOnc', 'Regimen', 'S', 'Rd'),            # Rd
-    _c(35806066, 'PomDex',       'Episode', 'HemOnc', 'Regimen', 'S', 'PomDex'),        # Pd
+    _c(42542407, 'PomDex',       'Episode', 'HemOnc', 'Regimen', 'S', '50298'),         # Pd (35806066 is retired; #2764)
     _c(35806324, 'KPd',          'Episode', 'HemOnc', 'Regimen', 'S', 'KPd'),           # KPd
     _c(35806326, 'DaraPd',       'Episode', 'HemOnc', 'Regimen', 'S', 'DaraPd'),        # DPd
     _c(911941,   'Isa-Pd',       'Episode', 'HemOnc', 'Regimen', 'S', 'Isa-Pd'),        # IsaPd

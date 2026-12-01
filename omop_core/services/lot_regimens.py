@@ -212,7 +212,7 @@ MYELOMA_REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     frozenset({'carfilzomib', 'pomalidomide', 'dexamethasone'}):                 35806324,   # KPd
     frozenset({'daratumumab', 'carfilzomib', 'dexamethasone'}):                  None,       # Dara-Kd — not in HemOnc
     # ── Pomalidomide ─────────────────────────────────────────────────────
-    frozenset({'pomalidomide', 'dexamethasone'}):                                35806066,   # Pd
+    frozenset({'pomalidomide', 'dexamethasone'}):                                42542407,   # Pd (35806066 is retired; #2764)
     frozenset({'elotuzumab', 'pomalidomide', 'dexamethasone'}):                  35806313,   # Elo-Pd
     frozenset({'isatuximab', 'pomalidomide', 'dexamethasone'}):                  911941,     # Isa-Pd (verified in staging DB)
     frozenset({'daratumumab', 'pomalidomide', 'dexamethasone'}):                 35806326,   # Dara-Pd (verified in staging DB)
@@ -297,7 +297,8 @@ REGIMEN_LOOKUP: dict[frozenset, str] = {
     frozenset({'paclitaxel', 'doxorubicin', 'cyclophosphamide'}):               'AC-T',
     frozenset({'docetaxel', 'cyclophosphamide'}):                                'TC',
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}):                     'THP',
-    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}):                      'TCH+P',
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}):                      'THP (Docetaxel)',  # not TCH+P, which adds carboplatin
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel', 'carboplatin'}):       'TCHP (Docetaxel)',
     frozenset({'palbociclib', 'letrozole'}):                                     'Palbociclib+AI',
     frozenset({'ribociclib', 'letrozole'}):                                      'Ribociclib+AI',
     frozenset({'abemaciclib', 'letrozole'}):                                     'Abemaciclib+AI',
@@ -327,13 +328,14 @@ REGIMEN_CONCEPT_IDS: dict[frozenset, int | None] = {
     frozenset({'rituximab', 'gemcitabine', 'dexamethasone', 'cisplatin'}): 35805062,
     frozenset({'rituximab', 'gemcitabine', 'oxaliplatin'}): 35805082,
     # CLL
-    frozenset({'fludarabine', 'cyclophosphamide', 'rituximab'}): 35803441,
+    frozenset({'fludarabine', 'cyclophosphamide', 'rituximab'}): 35803621,  # FCR (35803441 is HAM; #2764)
     # Breast Cancer
-    frozenset({'doxorubicin', 'cyclophosphamide'}): 35101486,
+    frozenset({'doxorubicin', 'cyclophosphamide'}): 35804199,  # AC (35101486 is the brand 'Biomox'; #2764)
     frozenset({'paclitaxel', 'doxorubicin', 'cyclophosphamide'}): 35101507,
     frozenset({'docetaxel', 'cyclophosphamide'}): 35804232,
     frozenset({'paclitaxel', 'trastuzumab', 'pertuzumab'}): 1525210,
-    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}): 35804254,
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel'}): 35804217,  # THP (Docetaxel) (35804254 is MC; #2764)
+    frozenset({'trastuzumab', 'pertuzumab', 'docetaxel', 'carboplatin'}): 35804300,  # TCHP (Docetaxel)
     frozenset({'tamoxifen'}): 35804221,
     frozenset({'trastuzumab deruxtecan'}): 42542261,
     frozenset({'sacituzumab govitecan'}): 912024,
@@ -459,7 +461,7 @@ _GENERATOR_ALIASES: dict[str, int] = {
     'isapd':  911941,    # Isatuximab + Pd    (canonical: 'IsaPd')
     'isavrd': 37557069,  # Isatuximab + VRd   (canonical: 'Isa-VRD')
     'vcd':    35806061,  # Bortezomib + Cy + D (canonical: 'VCD')
-    'pd':     35806066,  # Pomalidomide + D   (canonical: 'PomDex')
+    'pd':     42542407,  # Pomalidomide + D   (canonical: 'PomDex')
     'ixard':  35806283,  # Ixazomib + Rd      (canonical: 'IRD')
     'td':     35806268,  # Thalidomide + D    (canonical: 'ThalDex')
 }
