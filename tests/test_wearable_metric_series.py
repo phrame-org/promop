@@ -305,8 +305,21 @@ def test_two_devices_at_one_concept_are_two_series_with_their_own_values(world):
     assert [d['value'] for d in by['Oura']['days']] == [7600, 7000]
     # the stored field's own aggregate (a median) over each device's counted days
     assert by['Garmin']['value'] == 8500 and by['Oura']['value'] == 7300
-    # the combined series is unchanged: both devices' rows on a day are one day
-    assert [d['value'] for d in body['days']] == [16600, 15000]
+    # the combined series is one device's day, never both added (#3023): the larger stands
+    assert [d['value'] for d in body['days']] == [9000, 8000]
+
+
+def test_the_stored_steps_do_not_add_two_devices(world):
+    """The derivation counts a day once however many devices reported it (#3023)."""
+    from omop_core.services.patient_record_service import refresh_patient_record
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=7000, source='oura_steps')
+    refresh_patient_record(w['person'])
+    record = PatientRecord.objects.get(person=w['person'])
+    assert record.median_daily_steps_30d == 8000
 
 
 def test_one_device_is_not_a_set_of_sources(world):

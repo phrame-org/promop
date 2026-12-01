@@ -111,8 +111,12 @@ def _rows(person, table: str, metric: str):
         value_as_number__isnull=False, value_as_number__gte=lo, value_as_number__lte=hi)
 
 
-def _merge_days(by_source: dict) -> dict:
+def _merge_days(by_source: dict, summed: bool = False) -> dict:
     """``{day: {'accepted': {...}, 'provisional': {...}}}``: every device's days as one.
+
+    For a metric a day adds up (``summed``), devices are not added together:
+    the device with the larger total for a side stands for the day, as the
+    stored aggregate counts it.
 
     Each side is ``{'total', 'n', 'low'}``; the two are kept apart because the
     stored aggregate is computed from the accepted rows alone.
@@ -124,6 +128,10 @@ def _merge_days(by_source: dict) -> dict:
                 side: {'total': 0.0, 'n': 0, 'low': None} for side in ('accepted', 'provisional')})
             for side in ('accepted', 'provisional'):
                 part, add = into[side], entry[side]
+                if summed:
+                    if add['total'] > part['total']:
+                        part.update(add)
+                    continue
                 part['total'] += add['total']
                 part['n'] += add['n']
                 if add['low'] is not None:
@@ -333,7 +341,7 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     metric, label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
     by_source = _daily_by_source(person, metric)
-    daily = _merge_days(by_source)
+    daily = _merge_days(by_source, summed=metric in _SUMMED)
     ordered = sorted(day for day, entry in daily.items()
                      if entry['accepted']['n'] or entry['provisional']['n'])
     truncated = len(ordered) > MAX_DAYS
