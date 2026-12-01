@@ -1518,6 +1518,7 @@ since the phone sync stores them under the same concepts.
 | `sleep_deep_duration`, `sleep_light_duration`, `sleep_rem_duration`, `sleep_awake` | 93831-6, 93830-8, 93829-0, 93828-2 | sleep sessions | `sleeps` push |
 | `hr_24h_mean`, `hr_24h_max`, `hr_24h_min` | 41924-2, 8873-2, 8883-1 | `heartrate` series, last 10 days, complete days only (>= 100 samples) | `dailies` push |
 | `sedentary_time` | 87705-0 | `daily_activity` | no |
+| `basal_energy` | phrame-wear-basal-energy | `daily_activity` `total_calories` less `active_calories` | `dailies` push |
 | `flights_climbed`, `body_mass`, `body_bmi`, `body_fat_pct` | 100304-5, 29463-7, 39156-5, 41982-0 | no | `dailies`, `bodyComps` push |
 | `bp_systolic`, `bp_diastolic` | 8480-6, 8462-4 | no | `bloodPressures` push |
 
