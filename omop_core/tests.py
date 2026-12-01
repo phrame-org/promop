@@ -23,7 +23,7 @@ from django.test import TestCase, override_settings
 from omop_core.models import (
     Concept, ConceptClass, ConceptMappingLock, Domain, Vocabulary,
     Organization, Person, PatientRecord, ConditionOccurrence, DrugExposure, Measurement, Observation,
-    PersonLanguageSkill, SourceCodeConceptMapping,
+    PersonLanguageSkill, SourceCodeConceptMapping, FieldConceptMapping,
 )
 from omop_core.services.patient_record_service import refresh_patient_record
 
@@ -3510,6 +3510,213 @@ class PerformanceStatusFromEitherTableTest(_OmopBase):
         pi = refresh_patient_record(self.person)
 
         self.assertEqual(pi.ecog_performance_status, 1)
+
+    def _mapped_ecog_fact(self, concept_id, mapping_date, mapping_value):
+        """An approved `ecog_performance_status` mapping on its own local fact."""
+        mapped = _concept(concept_id, 'Local performance score', self.dom_meas,
+                          self.vocab, self.cc, code='LOCAL-ECOG')
+        Measurement.objects.create(
+            measurement_id=concept_id + 1,
+            person=self.person,
+            measurement_concept=mapped,
+            measurement_date=mapping_date,
+            measurement_type_concept=self.type_concept,
+            value_as_number=mapping_value,
+            measurement_source_value='LOCAL-ECOG',
+        )
+        FieldConceptMapping.objects.create(
+            field_name='ecog_performance_status',
+            omop_table='measurement',
+            concept=mapped,
+            vocabulary_id=mapped.vocabulary_id,
+            concept_code=mapped.concept_code,
+            status='approved',
+        )
+
+    def _mapped_ecog_date(self, concept_id, mapped_date):
+        """An approved `ecog_assessment_date` mapping on its own local fact."""
+        mapped = _concept(concept_id, 'Local assessment day', self.dom_obs,
+                          self.vocab, self.cc, code='LOCAL-ECOG-DATE')
+        Observation.objects.create(
+            observation_id=concept_id + 1,
+            person=self.person,
+            observation_concept=mapped,
+            observation_date=date(2020, 1, 1),
+            observation_type_concept=self.type_concept,
+            observation_source_value='LOCAL-ECOG-DATE',
+            value_as_string=mapped_date,
+        )
+        FieldConceptMapping.objects.create(
+            field_name='ecog_assessment_date',
+            omop_table='observation',
+            concept=mapped,
+            vocabulary_id=mapped.vocabulary_id,
+            concept_code=mapped.concept_code,
+            value_kind='date',
+            status='approved',
+        )
+
+    def test_an_older_mapping_cannot_split_the_pair(self):
+        """#2996: the score and its assessment date are one fact. A newer fact
+        of the other shape wins the pair; the older mapped score must not stay
+        beside the newer fact's date."""
+        self._mapped_ecog_fact(90651, date(2026, 1, 1), 3)
+        Observation.objects.create(
+            observation_id=90653,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_newer_mapping_dates_the_pair_by_its_own_fact(self):
+        """The mapped fact is the winner, so its own day is the assessment date."""
+        self._mapped_ecog_fact(90655, date(2026, 8, 1), 2)
+        Observation.objects.create(
+            observation_id=90657,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 1, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_mapped_date_never_dates_another_facts_score(self):
+        """A date mapping keeps a record that has no score, but it cannot date
+        the extractor's score (#2996)."""
+        self._mapped_ecog_date(90659, '2026-03-04')
+        Observation.objects.create(
+            observation_id=90661,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_mapped_date_stands_alone_when_no_score_exists(self):
+        """A record with no ECOG result still reads its mapped assessment day:
+        nothing is paired, so nothing can split (#2996)."""
+        self._mapped_ecog_date(90663, '2026-03-04')
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertIsNone(pi.ecog_performance_status)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 3, 4))
+
+    def test_a_pending_score_does_not_keep_another_facts_date(self):
+        """A saved score that OMOP does not carry yet has no fact, so the day
+        of another fact must not stand beside it (#2996)."""
+        PatientRecord.objects.create(
+            person=self.person,
+            ecog_performance_status=2,
+            user_edited_fields=['ecog_performance_status'],
+        )
+        Observation.objects.create(
+            observation_id=90665,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertIsNone(pi.ecog_assessment_date)
+
+    def test_a_pending_patient_date_stays_with_their_pending_score(self):
+        """The day the patient typed is their own pair while it is still pending.
+        Only a day derivation supplied belongs to another fact (#2996)."""
+        Observation.objects.create(
+            observation_id=90671,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=3,
+        )
+        # The observation's own save derives the record; this is what the
+        # patient's edit leaves on it before the next refresh.
+        PatientRecord.objects.filter(person=self.person).update(
+            ecog_performance_status=2,
+            ecog_assessment_date=date(2026, 8, 1),
+            user_edited_fields=['ecog_performance_status', 'ecog_assessment_date'],
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_mapped_date_never_dates_a_winning_mapped_score(self):
+        """Both fields mapped: the winner's day is the score row's, not the one
+        the date mapping read (#2996)."""
+        self._mapped_ecog_fact(90673, date(2026, 9, 1), 2)
+        self._mapped_ecog_date(90675, '2026-03-04')
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 2)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 9, 1))
+
+    def test_a_mapped_date_never_dates_a_suppressed_mapped_score(self):
+        """The extractor's newer pair stands as a whole when the score mapping is
+        older, whatever day the date mapping read (#2996)."""
+        self._mapped_ecog_fact(90677, date(2026, 1, 1), 3)
+        self._mapped_ecog_date(90679, '2026-03-04')
+        Observation.objects.create(
+            observation_id=90681,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        pi = refresh_patient_record(self.person)
+
+        self.assertEqual(pi.ecog_performance_status, 1)
+        self.assertEqual(pi.ecog_assessment_date, date(2026, 8, 1))
+
+    def test_a_proposed_score_is_not_suppressed_without_an_extractor_read(self):
+        """The provisional pass reads the same function with no reference fact:
+        a mapped score it proposes must not be dropped by a newer fact the
+        provisional pass never reads (#2996)."""
+        from omop_core.services.omop_projection import curated_values_from_snapshot
+        from omop_core.services.patient_record_service import _build_snapshot
+
+        self._mapped_ecog_fact(90667, date(2026, 1, 1), 3)
+        Observation.objects.create(
+            observation_id=90669,
+            person=self.person,
+            observation_concept=self._ecog_concept(),
+            observation_date=date(2026, 8, 1),
+            observation_type_concept=self.type_concept,
+            value_as_number=1,
+        )
+
+        values = curated_values_from_snapshot(_build_snapshot(self.person))
+
+        self.assertEqual(values.get('ecog_performance_status'), 3)
+        self.assertNotIn('ecog_assessment_date', values)
 
     def test_matched_by_loinc_when_the_concept_name_does_not_say_karnofsky(self):
         """Vocabulary-poor environments keep the LOINC in the source value only."""

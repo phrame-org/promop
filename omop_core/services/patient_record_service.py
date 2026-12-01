@@ -210,7 +210,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 37
+DERIVATION_VERSION = 38
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1230,12 +1230,19 @@ def provisional_section_readers():
 
 
 def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs,
-                    seen=None) -> dict:
+                    seen=None, ecog_reference=None, pair_ecog=False) -> dict:
     """Values from approved field mappings, as the refresh applies them.
 
     The lab extractor has already selected the latest code across canonical and
     approved-alias results (including unit handling), so an older exact mapping
     row must not overwrite a field it decided. Shared with the provisional pass.
+
+    ``pair_ecog`` is set by the full refresh, with ``ecog_reference`` the
+    extractor's newest ECOG fact (a ``(date, value)`` row or None): a mapped
+    score older than that fact is suppressed, and the winning score is dated
+    from its own row (#2996). The provisional pass leaves it off, since it has
+    no extractor read to pair a proposed score against and must not suppress one.
+
     ``seen``, when given, collects every field a mapping produced, including
     those not applied, as the refresh's ``derived_fields`` record.
     """
@@ -1243,6 +1250,7 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
     values = {}
     for field, value in curated_values_from_snapshot(
         snapshot, confirmed_clinical_fields=confirmed_inputs,
+        ecog_reference=ecog_reference, pair_ecog=pair_ecog,
     ).items():
         if seen is not None:
             seen.add(field)
@@ -1316,6 +1324,7 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         # Populate all sections
         lab_derived_fields = set()
         lab_dates = {}
+        performance_facts = {}
         for section_fn in _section_readers():
             if section_fn is _get_laboratory_data:
                 # The extractor's own selection names the day of the winning
@@ -1324,6 +1333,11 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 section_values = _get_laboratory_data(
                     person, snapshot, dates_out=lab_dates)
                 lab_derived_fields = set(section_values)
+            elif section_fn is _get_performance_data:
+                # Its ECOG fact is handed to the curated pass below, so a mapped
+                # score is paired with (or suppressed by) the same row (#2996).
+                section_values = _get_performance_data(
+                    person, snapshot, facts_out=performance_facts)
             else:
                 section_values = section_fn(person, snapshot)
             for field, value in section_values.items():
@@ -1352,6 +1366,8 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         for field, value in _curated_values(
             patient_info, snapshot, lab_derived_fields, confirmed_inputs,
             seen=derived_fields,
+            ecog_reference=performance_facts.get('ecog'),
+            pair_ecog=True,
         ).items():
             setattr(patient_info, field, value)
 
@@ -1494,6 +1510,13 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         course_values = supportive_course_summary(person)
         for field, value in course_values.items():
             setattr(patient_info, field, value)
+        # An ECOG score and its assessment date are one fact (#2996). A pending
+        # score has no fact in OMOP yet, so a day another fact supplied must not
+        # stay beside it; a day the patient typed and that is still pending is
+        # their own pair and stays.
+        if ('ecog_performance_status' in still_orphaned
+                and 'ecog_assessment_date' not in preserved):
+            patient_info.ecog_assessment_date = None
         patient_info.user_edited_fields = sorted(
             (set(still_orphaned) - course_values.keys()) | pending_custom_keys)
 
@@ -5905,20 +5928,34 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
     return rows
 
 
-def _get_performance_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
+def _latest_performance_row(snapshot: OmopSnapshot, name_fragment: str, loinc_code: str):
+    """The newest performance score row, or None.
+
+    The score and its assessment date are read from this one row: they are one
+    fact (#2996), so no reader may pair one row's value with another's date.
+    """
+    rows = _performance_rows(snapshot, name_fragment, loinc_code)
+    return rows[0] if rows else None
+
+
+def _get_performance_data(person: Person, snapshot: OmopSnapshot = None,
+                          facts_out: dict = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
 
-    ecog = _performance_rows(snapshot, 'ecog', _ECOG_LOINC)
+    ecog = _latest_performance_row(snapshot, 'ecog', _ECOG_LOINC)
+    if facts_out is not None:
+        # The curated pass pairs its score with this fact's own day (#2996).
+        facts_out['ecog'] = ecog
     if ecog:
-        ecog_date, ecog_value = ecog[0]
+        ecog_date, ecog_value = ecog
         data['ecog_performance_status'] = int(ecog_value)
         if ecog_date:
             data['ecog_assessment_date'] = ecog_date
 
-    karnofsky = _performance_rows(snapshot, 'karnofsky', _KARNOFSKY_LOINC)
+    karnofsky = _latest_performance_row(snapshot, 'karnofsky', _KARNOFSKY_LOINC)
     if karnofsky:
-        data['karnofsky_performance_score'] = int(karnofsky[0][1])
+        data['karnofsky_performance_score'] = int(karnofsky[1])
 
     return data
 
