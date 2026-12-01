@@ -113,33 +113,84 @@ line, and its "latest" stays the line that was latest before its own "next".
 
 Applying a response again writes the same values: a retry, or a backfill with
 `apply_record_mappings --survey <slug>`, is safe. A later response to the same
-survey overwrites what an earlier one wrote, field by field and line by line.
+survey overwrites what an earlier one wrote, field by field and line by line;
+an older one applied later leaves it alone (below), so the order a backfill
+runs in does not decide the record.
 
-**An ECOG answer is an assessment.** The score's fact is dated the day the
-patient answered (`as_of`), with its moment, so a backfilled response writes
-that day and the record's ECOG Assessment Date follows it (#2998). A repeated
-score on another day is its own assessment, not a note on the first. An older
-response never overrides a newer score: it is held back when the record's last
-change to the field, or the newest stored ECOG fact, is later than its
-`submitted_at`, so a retry after a same-day correction leaves the correction.
-A questionnaire's own revisions do not count as that change — they are stamped
-when the response is applied, not when it was answered — so response-versus-
-response ordering is the fact's. A same-day fact with no moment cannot be
-compared and does not hold a response back; a fact on a later day always does.
-A response that cannot write a fact at all (no ECOG projection on the
-deployment) leaves the score pending and logs it: nothing can order responses
-then, so only an ordered run (`apply_record_mappings`, submission order) keeps
-the newest answer.
+**Every answer is the assessment of the day it was given (#3012).** Each record
+field a response writes is dated by its submission (`as_of`, with its moment),
+whether or not the value changed: a repeated answer on another day is that
+day's fact, not a note on the first. A date answer is a *value* — the diagnosis
+date, a line's dates — and is never used as the date of the fact that carries
+it; the fact says the patient reported it that day, and the date says when the
+thing happened. Which fields have a fact at all is the write descriptor's
+answer (built-in recipe or approved `FieldConceptMapping`), so a new mapping
+follows the rule without a list here.
 
-An answer that cannot be ordered against a same-day fact it does not own (a
-PHR-uploaded result, with no moment) sits beside it instead of marking it
-entered in error, which is what the dated-correction rule does to other
-sources' results (#2431). The record witness and the write read the record under its row lock, so a
-correction committed just before the answer is not invisible to them; the
-fact witness reads the clinical tables, which a bulk import writes without
-that lock, so a fact landing in the same instant is seen by derivation as
-usual. The score and its day move together (#2996). The same rule for every
-other mapped field is #3012.
+**Never override a newer value.** An older response applied later (a retry, a
+backfill) is held back per field by two witnesses:
+
+- the record's last `RecordRevision` for the field, or revision rows a
+  questionnaire wrote excluded — those are stamped when the response is
+  *applied*, not answered, and would make the oldest answer win a backfill;
+- the newest stored Measurement or Observation fact of the field, read from the
+  same sources derivation reads (the descriptor's projection and the approved
+  mappings), with the extractor's own broader read for a field that has one
+  (the ECOG score matches a concept named "ecog", as its reader does).
+
+A same-day fact with no moment cannot be ordered and does not hold the answer
+back (#3019); a fact on a later day always does. An occurrence table is not a
+witness: its date is the event's, not when it was recorded, so a field whose
+projection is a current-state occurrence is not ordered here — an older answer
+can still re-assert or retract it, and a backfill must run in submission order
+for those fields (#3030). A field and the fields that are the same answer
+travel together — a score with its assessment day — so half an answer is never
+written. The record witness and the write read the record under its row lock,
+so a correction committed just before the answer is not invisible to them; the
+fact witness reads the clinical tables, which a bulk import writes without that
+lock, so a fact landing in the same instant is seen by derivation as usual.
+
+The submission's moment also wins over the write clock a scoped projection
+stamps (a field in `cancer_details.CODES` on a record with its diagnosis
+condition). Without that, the fact's moment would be when the response was
+applied, and a same-day retry would be refused as older than itself.
+
+For a Measurement, an answer that cannot be ordered against a same-day fact it
+does not own (a PHR-uploaded result, with no moment) sits beside it instead of
+marking it entered in error, which is what the dated-correction rule does to
+other sources' results (#2431). An Observation answer updates a same-day row of
+the same concept and source in place, as any observation write does.
+
+The witness reads the field's own mapping and built-in recipe. Derivation's lab
+readers also follow approved `SourceCodeConceptMapping` LOINC aliases, so an
+import filed only under an alias is not a witness; and a field whose projection
+is a current-state occurrence has none (above). Both are recorded in #3030.
+
+A response that cannot write a fact at all (no projection on the deployment)
+leaves its fields pending and logs them: nothing can order responses then, so
+only an ordered run (`apply_record_mappings`, submission order) keeps the
+newest answer.
+
+**The day belongs to the fact, not to a pending marker.** `ecog_assessment_date`
+has no projection of its own — derivation reads the day from the score's fact
+(#2996) — so the response writes it for the record to show it at once, and
+drops it from `user_edited_fields` as soon as the score's projection succeeds.
+Left pinned, it could never be acknowledged and would show the answered day
+beside a later typed score on every refresh. While the score stays pending (no
+projection, or a failed one) the day stays with it: they are one answer.
+
+A **precision** a rule names is not the same thing. `diagnosis_date_precision`
+is the patient's own answer about the date they gave, and the fact carries a
+full day, so releasing its pending marker would let a refresh turn "March 2019"
+into 1 March 2019. It stays pending until a refresh derives the same precision,
+as any pending value the record cannot yet represent.
+
+**Lines are ordered too.** A line's dates and regimen are values, so `as_of`
+does not apply, but an older response applied later does not overwrite a line a
+newer response wrote, and an older update does not retract one. The line
+already names the responses that wrote it (`TherapyLineDetail.source_references`),
+so the check is a comparison of their `submitted_at`, the same one
+`_clear_own_progression` makes for its own clear.
 
 ## Checking a mapping
 

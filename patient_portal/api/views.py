@@ -309,7 +309,7 @@ def _drop_proposed_list_items(patient_info, patch_data):
 
 
 def apply_patient_record_patch(person, patient_info, data, *, actor, allow_reject=False, as_of=None,
-                               revision_source='', fact_ids_out=None):
+                               revision_source='', fact_ids_out=None, descriptors=None):
     """Apply a partial update to a person's PatientRecord, as ``actor`` writes it.
 
     The save path of ``PATCH /api/v1/patient-records/<id>/`` and ``/me/``,
@@ -327,12 +327,17 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     any other caller) the key is ignored and a blank is stored exactly as it always was.
 
     ``as_of`` maps a field to ``(date, datetime or None)``, when the reading behind its
-    value was taken. Only a professional's confirmation of a proposal passes it (#2870):
-    the projected fact is then dated that day instead of today (``project_single_value``).
+    value was taken: the projected fact is then dated that day instead of today
+    (``project_single_value``). A professional's confirmation of a proposal passes it
+    (#2870), and so does each questionnaire answer, by its submission (#3012), which is
+    also why a field named there is projected even when its value is unchanged.
     ``revision_source`` is stored on each revision row it writes (a confirmation passes
     ``confirmed_from_proposal``, so the history tells it from a typed edit).
     ``fact_ids_out``, when given, receives the id of each fact the save projected
     (the client corrects a result's date with it later).
+    ``descriptors``, when given, is a descriptor the caller already built (the survey
+    mapping reads it to decide which fields project), so the save does not build it
+    again for the same response.
     """
     # patient_name targets Person, not PatientRecord, so it is handled by hand
     # here exactly as /patient-info/me/ handles it — through the same pair of
@@ -660,7 +665,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             projected, projected_fact_ids = PatientRecordViewSet._project_mapped_fields(
                 person, clinical_fields, projection_data, actor=actor, as_of=as_of,
                 fact_dates=fact_dates, date_only_fields=date_only_fields,
-                known_fact_ids=requested_fact_ids,
+                known_fact_ids=requested_fact_ids, descriptors=descriptors,
             )
             if _direct_units.PAIR_FIELD in projected:
                 # A successful projection confirms the pair as a whole; an
@@ -2053,7 +2058,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
     @staticmethod
     def _project_mapped_fields(person, direct_fields, patch_data, actor=None, as_of=None,
-                               fact_dates=None, date_only_fields=(), known_fact_ids=None):
+                               fact_dates=None, date_only_fields=(), known_fact_ids=None,
+                               descriptors=None):
         """Project validated edits using the editor's curated or built-in recipe.
 
         Each projection uses a savepoint so failure preserves the PatientRecord
@@ -2076,12 +2082,13 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     **_patient_authorship(actor, person))
             # Structured edits retain protection until a later full derivation
             # confirms them. Never read OMOP back during this interactive save.
-        try:
-            with transaction.atomic():
-                descriptors = build_writable_field_descriptor()
-        except Exception:
-            logger.warning('Could not resolve OMOP projections')
-            return set(), {}
+        if descriptors is None:
+            try:
+                with transaction.atomic():
+                    descriptors = build_writable_field_descriptor()
+            except Exception:
+                logger.warning('Could not resolve OMOP projections')
+                return set(), {}
         fact_dates = fact_dates or {}
         date_only_fields = set(date_only_fields)
         known_fact_ids = known_fact_ids or {}

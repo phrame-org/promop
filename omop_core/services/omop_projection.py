@@ -373,10 +373,10 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     aggregate import that superseded earlier individual rows on the same day.
 
     *as_of* dates the fact when it was observed instead of today, and *as_of_datetime*
-    its time when the table has one. Only a professional confirming a proposed reading
-    passes them (#2870): the approved fact keeps the date the reading was taken, so
-    "latest wins" and every trend see it when it was measured. A typed edit passes
-    neither and is today's fact, as before.
+    its time when the table has one: a professional confirming a proposed reading
+    (#2870), and every questionnaire answer, by its submission (#3012). The moment
+    wins over a scoped fact's write clock, so a retry of an answer is ordered by the
+    answer, not by when it ran. A typed edit passes neither and is today's fact.
     """
     from omop_core.services.clinical_input_contract import uses_dedicated_writer
     if uses_dedicated_writer(field_name):
@@ -549,14 +549,17 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                         setattr(correction, field, getattr(instance, field))
                     instance = correction
                 existing = False
-            if scope and any(value is not None for value in scope.values()):
-                setattr(instance, f'{target}_datetime', timezone.now())
-            elif as_of_datetime is not None:
+            if as_of_datetime is not None:
                 # The moment is the reading's, not the write's: a later answer
                 # on the same day moves it, or a replay of the earlier one
                 # could not be told from the correction that replaced it (#2998).
+                # It wins over a scoped fact's write clock too, so a scoped
+                # answer (a cancer-detail field, #3012) is ordered by when the
+                # patient gave it and a retry of the same answer is not refused.
                 if hasattr(model, datetime_field):
                     setattr(instance, datetime_field, as_of_datetime)
+            elif scope and any(value is not None for value in scope.values()):
+                setattr(instance, f'{target}_datetime', timezone.now())
             instance._skip_patient_record_refresh = True
             instance.save()
             if patient_user_id:
