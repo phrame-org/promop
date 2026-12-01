@@ -179,3 +179,12 @@ def test_basal_energy_is_total_less_active_calories():
     assert values[('basal_energy', date(2024, 7, 1))] == 1900
     # No total (0 is Oura's "no figure"), no basal reading.
     assert ('basal_energy', date(2024, 7, 2)) not in values
+
+
+def test_equivalent_walking_distance_is_stored_in_km():
+    rows = ('day;steps;high_activity_time;medium_activity_time;active_calories;equivalent_walking_distance\n'
+            '2024-07-01;8200;600;1800;410;6500\n'
+            '2024-07-02;5000;0;600;300;0\n')
+    values = by_metric(parse_oura_export(rows.encode(), 'dailyactivity.csv'))
+    assert values[('distance', date(2024, 7, 1))] == 6.5
+    assert ('distance', date(2024, 7, 2)) not in values
