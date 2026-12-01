@@ -24,6 +24,9 @@ export interface PatientInfo {
   /** Fields shown from a proposed (unapproved) mapping, with the confidence percentage.
    *  Absent or empty when everything shown is approved. */
   provisional_fields?: Record<string, number>;
+  /** Fields whose value is the patient's own entry (#3009): marked with a small "P".
+   *  Names only; `custom_fields.<name>` for an added field. From the record read. */
+  patient_contributed_fields?: string[];
   /** The values of the fields added through Add Field, by field name. A dropdown holds the stored
    *  value of its answer; they are saved under `custom_fields` and tracked as `custom_fields.<name>`. */
   custom_fields?: Record<string, unknown>;

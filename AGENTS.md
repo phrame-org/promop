@@ -96,6 +96,18 @@ document for interactive edits, and the rules below assume it.
   field's concept reads back as the answer its text or concept stands for; one that matches no
   answer is not read, so a proposal can fill a dropdown only with one of its answers
   ([created dropdowns](docs/field_concept_mapping_architecture.md#created-dropdown-fields)).
+- **A value the patient contributed is marked "P".** The record read
+  (`/api/v1/patient-records/<id>/`, `/api/patient-info/<id>/`, `patient-info/me/`) carries
+  `patient_contributed_fields` (#3009, `omop_core/services/patient_contributed.py`): the
+  fields whose latest non-system `RecordRevision` was written by the patient's own linked
+  account (`PatientUser`), as a plain edit (not `confirmed_from_proposal`), and whose current
+  value still equals it, so a later source-derived or clinician value clears the mark. Names
+  only, two queries, nothing stored; `Field` draws a small "P" to the right of the value
+  (`PatientContributedBadge`), and `useWritableFields.LIFECYCLE` keeps the list out of saves.
+- **A field may be fed by more than one concept** (#3008): a mapping's primary concept is
+  where edits are written, and approved `FieldConceptMappingConcept` rows are read beside it
+  (latest fact wins). See
+  [field_concept_mapping_architecture.md](docs/field_concept_mapping_architecture.md#more-than-one-concept-per-field-fieldconceptmappingconcept-3008).
 - **Ingest goes the other way.** The ETL, FHIR sync and bulk OMOP endpoints
   write OMOP facts and derive the record from them. See
   [FHIR Upload Architecture](#fhir-upload-architecture) below.
