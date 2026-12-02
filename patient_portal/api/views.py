@@ -256,7 +256,9 @@ def _authored_pair_dates(serializer, fact_dates, as_of=None):
     dates = {}
     for source in sources:
         canonical = SOURCE_PAIR_CANONICALS[source]
-        when = (as_of or {}).get(source) or (as_of or {}).get(canonical)
+        # apply_patient_record_patch propagated as_of to the canonical, so the
+        # source's own entry is always the one that carries the reading's day.
+        when = (as_of or {}).get(source)
         dates[source] = (
             fact_dates.get(source)
             or fact_dates.get(canonical)

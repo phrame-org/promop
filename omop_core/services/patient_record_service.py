@@ -3861,6 +3861,9 @@ _MRD_VOCABULARIES = frozenset({'OMOP Genomic', 'NCIt', 'SNOMED'})
 
 
 _LOINC_CODE_RE = __import__('re').compile(r'^\d+-\d+$')
+#: The same shape, for a caller that has to express it in SQL (the survey
+#: witness mirrors ``_measurement_code``'s precedence, #3030).
+LOINC_CODE_PATTERN = _LOINC_CODE_RE.pattern
 
 
 def _measurement_code(measurement):

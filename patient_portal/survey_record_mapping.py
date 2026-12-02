@@ -146,10 +146,6 @@ _FACT_NAME_FRAGMENTS = {_ECOG_FIELD: 'ecog', _KARNOFSKY_FIELD: 'karnofsky'}
 # concept is not a fact it answers (``_performance_rows``).
 _FACT_NUMERIC = frozenset({_ECOG_FIELD, _KARNOFSKY_FIELD})
 
-# The shape ``_measurement_code`` treats as a LOINC code; a row's effective
-# code is its concept code when that looks like one, else its source value.
-_LOINC_CODE_RE = r'^\d+-\d+$'
-
 
 def _fact_codes(field: str) -> tuple[str, ...]:
     """The codes a field's own extractor reads beyond the field's mapping."""
@@ -562,7 +558,7 @@ def _with_pair_canonicals(patch: dict[str, Any]) -> dict[str, Any]:
 
     fields = dict(patch)
     for source, canonical in SOURCE_PAIR_CANONICALS.items():
-        if source in patch and canonical != source:
+        if source in patch:
             fields.setdefault(canonical, patch[source])
     return fields
 
@@ -651,7 +647,18 @@ def apply_response(response) -> Applied | None:
                 descriptors=descriptors)
             _release_companion_pins(record, patch)
             pending = [field for field in patch if field in (record.user_edited_fields or [])]
-            unprojected = [field for field in pending if field not in projections]
+            from omop_core.services.source_pair_dates import (
+                SOURCE_PAIR_CANONICALS, SOURCE_PAIR_FIELDS)
+            # A pair whose canonical projects is projected: the mapping names the
+            # source, the fact is written on the canonical, and the pair stays
+            # pending on purpose (it is what derivation compares against).
+            projected_pairs = {
+                source for source, canonical in SOURCE_PAIR_CANONICALS.items()
+                if source in patch and canonical in projections}
+            covered_pairs = {
+                field for source in projected_pairs for field in SOURCE_PAIR_FIELDS[source]}
+            unprojected = [field for field in pending
+                           if field not in projections and field not in covered_pairs]
             if unprojected:
                 # A mapping property, not an event: a field the deployment does
                 # not project stays pending, and the fact witness has nothing to
@@ -857,7 +864,27 @@ def _alias_witness_fields() -> frozenset[str]:
         BLOOD_COUNT_FIELDS, LAB_FIELDS, _FLC_FIELDS,
     )
 
-    return frozenset(LAB_FIELDS) - set(BLOOD_COUNT_FIELDS) - set(_FLC_FIELDS)
+    # QTcF is excluded on purpose: ``_get_cll_data`` re-reads concept 8632-1 by
+    # concept code after the lab pass and never sees an alias-coded row, so a
+    # witness that did would withhold an answer the record still shows. The
+    # count reader and the FLC pair select by their own rules (see above); WBC
+    # is read by the same dated, effective-code pass as the other scalars.
+    return (frozenset(LAB_FIELDS) - set(BLOOD_COUNT_FIELDS)
+            - set(_FLC_FIELDS) - {'qtcf_value'})
+
+
+@lru_cache(maxsize=1)
+def _numeric_fact_fields() -> frozenset[str]:
+    """Lab fields whose reader answers only from a numeric value.
+
+    The scalar reader and QTcF both require ``value_as_number``; the count
+    selection can answer an explicit unknown from a row without one, so it is
+    left out. Kept apart from ``_alias_witness_fields``: QTcF takes no alias
+    codes but still requires a number.
+    """
+    from omop_core.services.patient_record_service import BLOOD_COUNT_FIELDS, LAB_FIELDS
+
+    return frozenset(LAB_FIELDS) - set(BLOOD_COUNT_FIELDS)
 
 
 def _lab_alias_codes(fields) -> dict[str, tuple[str, ...]]:
@@ -931,11 +958,13 @@ def _fact_matches(field: str, projection: dict[str, Any],
         # when that is LOINC-shaped, else its source value (``_measurement_code``).
         # Measurement only; a row at another LOINC concept under this source
         # value feeds that other field, not this one.
+        from omop_core.services.patient_record_service import LOINC_CODE_PATTERN
+
         _, concept_field, source_field, _, _ = models['measurement']
         code_field = f'{concept_field}__concept_code'
         not_loinc = (Q(**{f'{code_field}__isnull': True})
                      | Q(**{code_field: ''})
-                     | ~Q(**{f'{code_field}__regex': _LOINC_CODE_RE}))
+                     | ~Q(**{f'{code_field}__regex': LOINC_CODE_PATTERN}))
         match = matches.get('measurement') or Q(pk__in=[])
         match |= (Q(**{f'{code_field}__in': alias_codes})
                   | (not_loinc & Q(**{f'{source_field}__in': alias_codes})))
@@ -964,7 +993,7 @@ def _latest_field_fact(person, field: str, projection: dict[str, Any],
         rows = (model.objects
                 .filter(person=person, is_erroneous=False, confidence__isnull=True)
                 .filter(match))
-        if field in _FACT_NUMERIC or field in _alias_witness_fields():
+        if field in _FACT_NUMERIC or field in _numeric_fact_fields():
             # The extractor answers from a number only; a text-only row of the
             # same concept must not hold every answer back.
             rows = rows.filter(value_as_number__isnull=False)
