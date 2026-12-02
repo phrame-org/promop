@@ -279,6 +279,8 @@ urlpatterns = [
             name='v1-open-wearables-sync'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/sync/status/?$', open_wearables.sync_status,
             name='v1-open-wearables-sync-status'),
+    re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/wearable-summary/?$', open_wearables.wearable_summary,
+            name='v1-open-wearables-summary'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/logs/?$', open_wearables.logs,
             name='v1-open-wearables-logs'),
     re_path(r'^users/(?P<user_id>[0-9a-fA-F-]{36})/connections/(?P<provider>[A-Za-z_]{1,32})/?$',

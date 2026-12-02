@@ -36465,6 +36465,34 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertIsNone(after['code_expires_at'])
         self.assertIsNotNone(after['last_connected_at'])
 
+    def test_summary_gives_a_phone_its_own_aggregates_and_daily_series(self):
+        tokens = self._connect()
+        self._sync(tokens, self._steps_records(4000, 6000))
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        PatientRecord.objects.filter(person=self.person).update(median_daily_steps_30d=7000)
+        answer = APIClient().get(url, **auth)
+        self.assertEqual(answer.status_code, 200, answer.content)
+        body = answer.json()
+        self.assertEqual(set(body), {'last_sync_at', 'coverage_ratio', 'metrics'})
+        by_field = {m['field']: m for m in body['metrics']}
+        steps = by_field['median_daily_steps_30d']
+        self.assertEqual(steps['value'], 7000)
+        self.assertEqual(set(steps), {'field', 'label', 'metric', 'statistic', 'aggregate', 'value',
+                                      'window', 'days', 'sources'})
+        self.assertTrue(any(d['value'] == 10000 for d in steps['days']))
+        self.assertIsNone(by_field['vo2_max_avg_30d']['value'])
+        self.assertEqual(answer['Cache-Control'], 'no-store')
+
+    def test_summary_needs_the_phones_own_token(self):
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
+        self.assertEqual(APIClient().get(url).status_code, 401)
+        import uuid
+        other = f'/api/v1/sdk/users/{uuid.uuid4()}/wearable-summary/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        self.assertEqual(APIClient().get(other, **auth).status_code, 403)
+
     def test_a_code_is_eight_characters_shown_once_and_stored_as_a_digest(self):
         from omop_core.models import OpenWearablesConnection
         made = self._as(self.identity).post(self.CODE, {'time_zone': 'Europe/Warsaw'}, format='json')
