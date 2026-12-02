@@ -586,6 +586,41 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             if canonical in serializer.validated_data:
                 direct_fields.add(canonical)
                 fact_dates.setdefault(canonical, pending_pair_dates[source])
+        # A dated result envelope makes an unchanged value an edit on cb-v2
+        # (`or field in fact_dates` above), while the editor autosaves the
+        # whole GET representation. An unchanged ECOG score carrying the day
+        # the record already shows is that echo: projecting it would write a
+        # new fact and redate the assessment (#2995 back-merge). A different
+        # day is a date-only correction and stays; `as_of` is an authored
+        # reading (a questionnaire answer or a confirmation) and stays too.
+        score_pending = 'ecog_performance_status' in set(
+            patient_info.user_edited_fields or ())
+        ecog_echo = (
+            'ecog_performance_status' in serializer.validated_data
+            and serializer.validated_data['ecog_performance_status']
+            == previous_values.get('ecog_performance_status')
+            and 'ecog_performance_status' not in (as_of or {})
+            and 'ecog_performance_status' not in requested_fact_ids
+            and not score_pending
+            and patient_info.ecog_assessment_date
+            == fact_dates.get('ecog_performance_status')
+        )
+        if ecog_echo:
+            direct_fields.discard('ecog_performance_status')
+            date_only_fields.discard('ecog_performance_status')
+            fact_dates.pop('ecog_performance_status', None)
+        # ECOG Assessment Date is the date of the score's fact (#2988), which
+        # project_single_value dates as_of, a dated edit, or today. Resolve the
+        # day once and pass it to the projection too, so a save crossing local
+        # midnight cannot date the record and the fact on different days.
+        ecog_as_of = (as_of or {}).get('ecog_performance_status')
+        ecog_fact_date = (
+            fact_dates.get('ecog_performance_status')
+            or (ecog_as_of[0] if ecog_as_of else timezone.localdate())
+        )
+        if ('ecog_performance_status' in direct_fields
+                and 'ecog_performance_status' not in (as_of or {})):
+            fact_dates.setdefault('ecog_performance_status', ecog_fact_date)
         _apply_patient_name(person, patient_name)
         if priority_edits:
             from omop_core.services.genomics import replace_priority_fields
@@ -657,7 +692,20 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 patient_info, _authored_pair_dates(serializer, fact_dates, as_of))
             patient_info.save(update_fields=[
                 'user_edited_fields', 'pending_source_pair_dates'])
-        _write_record_revisions(patient_info, previous_values, actor, revision_source)
+        # A typed ECOG date sent with the score is replaced by the fact's own
+        # day in this same save (#2988). Defer its revision row so the history
+        # records the value that was stored, not an intermediate one.
+        ecog_revision_deferred = (
+            'ecog_performance_status' in direct_fields
+            and 'ecog_assessment_date' in previous_values
+        )
+        revision_previous = previous_values
+        if ecog_revision_deferred:
+            revision_previous = {
+                field: value for field, value in previous_values.items()
+                if field != 'ecog_assessment_date'
+            }
+        _write_record_revisions(patient_info, revision_previous, actor, revision_source)
 
         # Handle language skills (PersonLanguageSkill rows).
         touched_languages = False
@@ -705,6 +753,29 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info.user_edited_fields = sorted(
                 set(patient_info.user_edited_fields or []) - projected
             )
+            if 'ecog_performance_status' in projected:
+                # The score's fact is written: give the record its date, not
+                # read back. A typed date gives way to the fact's own day.
+                from omop_core.services.patient_record_service import pair_ecog_assessment_date
+                previous_assessment_date = previous_values.get(
+                    'ecog_assessment_date', patient_info.ecog_assessment_date)
+                if pair_ecog_assessment_date(patient_info, ecog_fact_date):
+                    patient_info.save(update_fields=[
+                        'ecog_assessment_date', 'user_edited_fields'])
+                    _write_record_revisions(
+                        patient_info,
+                        {'ecog_assessment_date': previous_assessment_date},
+                        actor, revision_source)
+            elif ecog_revision_deferred:
+                # The score did not project, so the typed date was stored as
+                # sent: record that one change. Save the acknowledgements
+                # first: the revision writer refreshes the record, and an
+                # unsaved marker set would otherwise be restored.
+                patient_info.save(update_fields=['user_edited_fields'])
+                _write_record_revisions(
+                    patient_info,
+                    {'ecog_assessment_date': previous_values['ecog_assessment_date']},
+                    actor, revision_source)
             # The trigger is what this save wrote; the overlay is what is
             # still pending after projection. A SLiM-input save reads the
             # scan narrowly here, under the record lock and after

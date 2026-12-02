@@ -663,6 +663,39 @@ export default function PatientDetail({
         );
         const returned = (response.data as { fact_ids?: Record<string, number> } | undefined)?.fact_ids;
         if (returned) Object.assign(confirmedFactIdsRef.current, returned);
+        // The score's fact dates the assessment on the server (#2988). The
+        // date was not part of the PATCH, so take the value the response
+        // carries instead of waiting for a reload that can fail.
+        const returnedEcog = (response.data as
+          { ecog_assessment_date?: string | null } | undefined)?.ecog_assessment_date;
+        // A null approved value beside a proposal is not a rejection: the
+        // overlay has to be re-read, so keep the proposed value until it is.
+        const ecogDateMarked = 'ecog_assessment_date' in marksOf(editedInfoRef.current);
+        const adoptedEcog = returnedEcog === null && ecogDateMarked ? undefined : returnedEcog;
+        if ('ecog_performance_status' in patchFields && adoptedEcog !== undefined) {
+          confirmedWritesRef.current.ecog_assessment_date = adoptedEcog;
+          // An approved date is not a proposal any more, whatever the page
+          // showed before the save.
+          const unmarked = (value: Record<string, unknown>) => (
+            adoptedEcog === null ? value : withoutMarks(value, ['ecog_assessment_date'])
+          );
+          if (patientInfoRef.current) {
+            patientInfoRef.current = unmarked({
+              ...patientInfoRef.current, ecog_assessment_date: adoptedEcog,
+            });
+          }
+          if (pendingDataRef.current?.info) {
+            pendingDataRef.current.info = unmarked({
+              ...pendingDataRef.current.info, ecog_assessment_date: adoptedEcog,
+            });
+          }
+          editedInfoRef.current = unmarked({
+            ...editedInfoRef.current, ecog_assessment_date: adoptedEcog,
+          });
+          setEditedInfo((previous) => unmarked({
+            ...previous, ecog_assessment_date: adoptedEcog,
+          }));
+        }
         saveRevisionRef.current += 1;
         if (patientInfoRef.current) {
           patientInfoRef.current = withoutMarks(
@@ -698,6 +731,8 @@ export default function PatientDetail({
         // save waits for the read, so a confirmation that follows it cannot be
         // overwritten by a read that began before it.
         if (Object.keys(patchFields).some((f) => f in proposed)
+            || ('ecog_performance_status' in patchFields
+                && 'ecog_assessment_date' in proposed)
             || addedMarks(Object.keys(addedSent)).some((mark) => mark in proposed)) await reloadRef.current();
       }
       // Derived/read-only fields may change in the editor as a side effect of
