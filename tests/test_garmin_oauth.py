@@ -584,3 +584,48 @@ def test_a_body_that_holds_nothing_storable_is_read_as_nothing(payload):
     push = read(payload)
     assert push.samples == {} and push.readings == {}
     assert push.deregistered == set() and push.permissions == {}
+
+
+# ── A scale's extras, activities and health snapshots (#3048) ────────────────
+
+def test_a_scale_gives_body_water_muscle_and_bone_mass_in_percent_and_kilograms():
+    push = read({'bodyComps': [{
+        'userId': USER, 'measurementTimeInSeconds': 1_795_176_000, 'measurementTimeOffsetInSeconds': 0,
+        'weightInGrams': 71500, 'bodyWaterInPercent': 55.2, 'muscleMassInGrams': 31200,
+        'boneMassInGrams': 3100}]})
+    assert values(push) == {
+        ('body_mass', DAY): 71.5, ('body_water_pct', DAY): 55.2,
+        ('body_muscle_mass', DAY): 31.2, ('body_bone_mass', DAY): 3.1,
+    }
+
+
+def test_a_days_activities_are_added_across_pushes_and_one_sent_again_counts_once():
+    first = read({'activities': [
+        {'userId': USER, 'summaryId': 'a1', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 1800, 'activityType': 'RUNNING'},
+        # Longer than any workout: a session nobody ended.
+        {'userId': USER, 'summaryId': 'a0', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 86400}]})
+    assert values(first) == {}        # held as readings, not as the day's value
+    stored, samples = go.merge_readings({}, first.readings[USER], today=TODAY)
+    assert samples == [WearableSample(metric_key='workout_minutes', date=DAY, value=30.0)]
+    second = read({'activities': [
+        {'userId': USER, 'summaryId': 'a2', 'startTimeInSeconds': 1_795_190_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 2700},
+        {'userId': USER, 'summaryId': 'a1', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 1800}]})
+    stored, samples = go.merge_readings(stored, second.readings[USER], today=TODAY)
+    assert samples == [WearableSample(metric_key='workout_minutes', date=DAY, value=75.0)]
+
+
+def test_a_health_snapshots_sdrr_is_sdnn_and_a_days_snapshots_are_averaged():
+    def snapshot(summary_id, sdrr):
+        return {'userId': USER, 'summaryId': summary_id, 'calendarDate': '2026-11-20',
+                'summaries': [{'summaryType': 'heart_rate', 'avgValue': 60},
+                              {'summaryType': 'rmssd_hrv', 'avgValue': 30},
+                              {'summaryType': 'sdrr_hrv', 'avgValue': sdrr}]}
+    push = read({'healthSnapshot': [snapshot('s1', 40), snapshot('s2', 50), 'junk',
+                                    {'userId': USER, 'calendarDate': '2026-11-20', 'summaries': 'x'}]})
+    assert values(push) == {}
+    _stored, samples = go.merge_readings({}, push.readings[USER], today=TODAY)
+    assert samples == [WearableSample(metric_key='hrv_sdnn', date=DAY, value=45.0)]

@@ -5706,6 +5706,13 @@ _EXTRA_WEARABLE_FIELDS = {
     'body_fat_pct': ('body_fat_pct_avg_30d', False, 1),
     'bp_systolic': ('systolic_bp_avg_30d', False, 1),
     'bp_diastolic': ('diastolic_bp_avg_30d', False, 1),
+    'sleep_latency': ('sleep_latency_min_avg_30d', False, 1),
+    'sleep_time_in_bed': ('time_in_bed_hours_avg_30d', True, 1),
+    'body_water_pct': ('body_water_pct_avg_30d', False, 1),
+    'body_muscle_mass': ('muscle_mass_kg_avg_30d', False, 1),
+    'body_bone_mass': ('bone_mass_kg_avg_30d', False, 1),
+    'height': ('body_height_cm_avg_30d', False, 1),
+    'workout_minutes': ('workout_minutes_per_day_30d', True, 1),
 }
 
 

@@ -121,6 +121,12 @@ GARMIN_METRICS = [
     ('body_fat_pct', 'Body fat percentage', '%', 'Measurement', 'LOINC', '41982-0', 'body_fat_pct'),
     ('bp_systolic', 'Systolic blood pressure', 'mmHg', 'Measurement', 'LOINC', '8480-6', 'bp_systolic'),
     ('bp_diastolic', 'Diastolic blood pressure', 'mmHg', 'Measurement', 'LOINC', '8462-4', 'bp_diastolic'),
+    # A body-composition scale, activities and health snapshots (#3048).
+    ('body_water_pct', 'Body water percentage', '%', 'Measurement', 'LOINC', '101684-9', 'body_water_pct'),
+    ('body_muscle_mass', 'Muscle mass', 'kg', 'Measurement', 'LOINC', '73964-9', 'body_muscle_mass'),
+    ('body_bone_mass', 'Bone mass', 'kg', 'Measurement', 'LOINC', '101685-6', 'body_bone_mass'),
+    ('workout_minutes', 'Workout time (recorded activities)', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
+    ('hrv_sdnn', 'Heart rate variability (SDNN, health snapshot)', 'ms', 'Measurement', 'LOINC', '80404-7', 'hrv_sdnn'),
 ]
 
 # The metrics an Oura Ring export carries (``oura_parser``), mapped to the
@@ -144,6 +150,11 @@ OURA_METRICS = [
     ('oura_hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
     ('oura_hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
     ('oura_sedentary_time', 'Sedentary time', 'h', 'Observation', 'LOINC', '87705-0', 'sedentary_time'),
+    # Sleep timings, workouts and the profile's height (#3048): seeded approved, see APPROVED_ROWS.
+    ('oura_sleep_latency', 'Time to fall asleep', 'min', 'Observation', 'LOINC', '103212-7', 'sleep_latency'),
+    ('oura_sleep_time_in_bed', 'Time in bed', 'h', 'Measurement', 'LOINC', '103213-5', 'sleep_time_in_bed'),
+    ('oura_workout_minutes', 'Workout time', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
+    ('oura_height', 'Body height', 'cm', 'Measurement', 'LOINC', '8302-2', 'height'),
     ('oura_basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
     ('oura_distance', 'Walking + running distance (estimated from activity)', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
 ]
@@ -176,11 +187,12 @@ APPLE_CATEGORIES = by_code({
 
 GARMIN_CATEGORIES = by_code({
     'Activity': ('steps', 'active_minutes', 'distance', 'active_energy', 'basal_energy',
-                 'flights_climbed'),
+                 'flights_climbed', 'workout_minutes'),
     'Heart & Cardiovascular': ('resting_hr', 'hrv_rmssd', 'hr_24h_mean', 'hr_24h_max',
-                               'hr_24h_min', 'bp_systolic', 'bp_diastolic'),
+                               'hr_24h_min', 'bp_systolic', 'bp_diastolic', 'hrv_sdnn'),
     'Blood & Respiratory': ('spo2', 'respiratory_rate'),
-    'Body Composition': ('body_mass', 'body_bmi', 'body_fat_pct'),
+    'Body Composition': ('body_mass', 'body_bmi', 'body_fat_pct', 'body_water_pct',
+                         'body_muscle_mass', 'body_bone_mass'),
     'Fitness': ('vo2_max',),
     'Sleep': ('sleep_duration', 'sleep_deep_duration', 'sleep_light_duration',
               'sleep_rem_duration', 'sleep_awake'),
@@ -188,13 +200,14 @@ GARMIN_CATEGORIES = by_code({
 
 OURA_CATEGORIES = by_code({
     'Activity': ('oura_steps', 'oura_active_minutes', 'oura_active_energy', 'oura_sedentary_time',
-                 'oura_basal_energy', 'oura_distance'),
+                 'oura_basal_energy', 'oura_distance', 'oura_workout_minutes'),
     'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd', 'oura_hr_24h_mean',
                                'oura_hr_24h_max', 'oura_hr_24h_min'),
     'Blood & Respiratory': ('oura_spo2', 'oura_respiratory_rate'),
+    'Body Composition': ('oura_height',),
     'Fitness': ('oura_vo2_max',),
     'Sleep': ('oura_sleep_duration', 'oura_sleep_deep_duration', 'oura_sleep_light_duration',
-              'oura_sleep_rem_duration', 'oura_sleep_awake'),
+              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
 })
 
 # How each adapter produces the metric's value, as
@@ -223,25 +236,25 @@ APPLE_MEASURE_CLASSES = by_code({
 
 GARMIN_MEASURE_CLASSES = by_code({
     'Direct measurement': ('spo2', 'respiratory_rate', 'body_mass', 'body_bmi', 'body_fat_pct',
-                           'bp_systolic', 'bp_diastolic'),
+                           'bp_systolic', 'bp_diastolic', 'body_water_pct', 'body_muscle_mass', 'body_bone_mass'),
     'Aggregate over interval': (
         'steps', 'active_minutes', 'resting_hr', 'distance', 'sleep_duration', 'hrv_rmssd',
-        'flights_climbed', 'hr_24h_mean', 'hr_24h_max', 'hr_24h_min',
-    ),
+        'flights_climbed', 'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'hrv_sdnn'),
     'Algorithmic estimate': ('vo2_max', 'active_energy', 'basal_energy', 'sleep_deep_duration',
                              'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake'),
+    'User-entered or device log': ('workout_minutes',),
 })
 
 OURA_MEASURE_CLASSES = by_code({
-    'Direct measurement': ('oura_spo2', 'oura_respiratory_rate'),
+    'Direct measurement': ('oura_spo2', 'oura_respiratory_rate', 'oura_height'),
     'Aggregate over interval': (
         'oura_steps', 'oura_active_minutes', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
-        'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time',
-    ),
+        'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time'),
     'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy', 'oura_distance',
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
-                             'oura_sleep_awake'),
+                             'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
+    'User-entered or device log': ('oura_workout_minutes',),
 })
 
 # {source_code: metric_key}, from the last element of each metric's tuple.
@@ -258,6 +271,20 @@ PROPOSED_ROWS = frozenset({
     # Garmin's awake time counts time awake in bed, beyond "nighttime awakening".
     ('Garmin', 'sleep_awake'),
 })
+
+# Oura rows seeded approved, where the rest of Oura's are proposed: standard
+# LOINC codes for exactly what the ring reports (#3048).
+APPROVED_ROWS = frozenset({
+    ('Oura', 'oura_sleep_latency'), ('Oura', 'oura_sleep_time_in_bed'),
+    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'),
+})
+
+# A seeded row whose destination this seed has since changed: (vocabulary, code)
+# -> the (vocabulary, code) it was seeded at. Moved to the new destination, and
+# approved, only while nobody has proposed, reviewed or re-pointed it.
+SUPERSEDED_DESTINATIONS = {
+    ('Apple', 'HKWorkoutType#minutes'): ('phrame-wearable', 'phrame-wear-workout-min'),
+}
 
 
 class Command(BaseCommand):
@@ -349,6 +376,8 @@ class Command(BaseCommand):
                         continue
 
                     row_status = 'proposed' if (source_vocab, src_code) in PROPOSED_ROWS else seed_status
+                    if (source_vocab, src_code) in APPROVED_ROWS:
+                        row_status = 'approved'
                     _, was_created = SourceCodeConceptMapping.objects.get_or_create(
                         organization=None,
                         source_vocabulary_id=source_vocab,
@@ -380,6 +409,28 @@ class Command(BaseCommand):
                                 source_code=src_code, status='proposed',
                                 proposed_by__isnull=True, reviewer__isnull=True,
                             ).filter(Q(target_concept__isnull=True) | Q(target_concept=target)).update(
+                                status='approved', target_concept=target,
+                                destination_vocabulary_id=d_vocab, omop_table=omop_table,
+                                domain_id=domain, updated_at=timezone.now())
+                        old = SUPERSEDED_DESTINATIONS.get((source_vocab, src_code))
+                        if old and row_status == 'approved':
+                            SourceCodeConceptMapping.objects.filter(
+                                organization=None, source_vocabulary_id=source_vocab,
+                                source_code=src_code, status='proposed',
+                                proposed_by__isnull=True, reviewer__isnull=True,
+                                target_concept__vocabulary_id=old[0], target_concept__concept_code=old[1],
+                            ).update(
+                                status='approved', target_concept=target,
+                                destination_vocabulary_id=d_vocab, omop_table=omop_table,
+                                domain_id=domain, updated_at=timezone.now())
+                        if (source_vocab, src_code) in APPROVED_ROWS:
+                            # A code a sync queued before this seed ran: approved here
+                            # only while it has no destination and nobody has touched it.
+                            SourceCodeConceptMapping.objects.filter(
+                                organization=None, source_vocabulary_id=source_vocab,
+                                source_code=src_code, status='proposed', target_concept__isnull=True,
+                                proposed_by__isnull=True, reviewer__isnull=True,
+                            ).update(
                                 status='approved', target_concept=target,
                                 destination_vocabulary_id=d_vocab, omop_table=omop_table,
                                 domain_id=domain, updated_at=timezone.now())

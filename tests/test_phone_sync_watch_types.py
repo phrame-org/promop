@@ -24,11 +24,12 @@ from tests.test_open_wearables import read, record, values
 HK = 'HKQuantityTypeIdentifier'
 
 
-def test_every_new_metric_has_a_code_unit_and_bounds_and_only_the_sleep_stages_have_a_30_day_field():
+def test_every_new_metric_has_a_code_unit_and_bounds_and_few_have_a_30_day_field():
     assert not set(WEARABLE_PHONE_METRICS) & set(WEARABLE_CONCEPT_CODE)
-    # The sleep stages are also read from Oura and Garmin, and share one 30-day field each.
+    # The sleep stages, height and workout time are also read from Oura or Garmin,
+    # and share one 30-day field each.
     assert set(WEARABLE_PHONE_METRICS) & set(WEARABLE_METRIC_FIELDS) == {
-        'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration'}
+        'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration', 'height', 'workout_minutes'}
     for key, row in WEARABLE_PHONE_METRICS.items():
         assert WEARABLE_ARTIFACT_BOUNDS[key] == row['bounds'], key
         assert WEARABLE_PHONE_UNITS[key] == row['unit'], key
@@ -249,8 +250,9 @@ def test_the_registry_and_the_minting_migration_and_fixtures_name_the_same_conce
     minted = {'phrame-' + row['concept_code'][3:].lower(): row for row in migration._HK_WEARABLE_CONCEPTS}
     wanted = {row['code'] for row in WEARABLE_PHONE_METRICS.values() if row['vocab'] == 'phrame-wearable'}
     # Heart rate min and max were minted here before standard LOINC codes were chosen for
-    # them (#2970); the concepts stay (migrations are not rewritten) but no metric uses them.
-    assert set(minted) - wanted == {'phrame-wear-hr-min', 'phrame-wear-hr-max'}
+    # them (#2970), and workout time before LOINC 101691-4 was (#3048); the concepts stay
+    # (migrations are not rewritten) but no metric uses them.
+    assert set(minted) - wanted == {'phrame-wear-hr-min', 'phrame-wear-hr-max', 'phrame-wear-workout-min'}
     assert wanted <= set(minted)
     fixtures = {c['concept_code']: c for c in _CONCEPTS if c['vocabulary_id'] == 'phrame-wearable'}
     for code, row in minted.items():

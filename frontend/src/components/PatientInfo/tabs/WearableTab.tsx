@@ -83,6 +83,13 @@ const METRIC_LABELS: Record<string, string> = {
   body_fat_pct: 'Body Fat',
   bp_systolic: 'Systolic Blood Pressure',
   bp_diastolic: 'Diastolic Blood Pressure',
+  sleep_latency: 'Time to Fall Asleep',
+  sleep_time_in_bed: 'Time in Bed',
+  body_water_pct: 'Body Water',
+  body_muscle_mass: 'Muscle Mass',
+  body_bone_mass: 'Bone Mass',
+  height: 'Height',
+  workout_minutes: 'Workout Minutes',
 };
 
 /** What the upload history calls the device an upload came from. */
@@ -665,6 +672,26 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.awake_hours_avg_30d}
             onChange={() => {}}
           />
+          <MetricField
+            label="Avg Time to Fall Asleep (min)"
+            name="sleep_latency_min_avg_30d"
+            descriptor={descriptors.sleep_latency_min_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sleep_latency_min_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Time in Bed (hours)"
+            name="time_in_bed_hours_avg_30d"
+            descriptor={descriptors.time_in_bed_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.time_in_bed_hours_avg_30d}
+            onChange={() => {}}
+          />
         </div>
       </Section>
 
@@ -703,28 +730,8 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </div>
       </Section>
 
-      <Section title="Energy & Body (30-Day)">
+      <Section title="Body (30-Day)">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <MetricField
-            label="Active Energy (kcal/day)"
-            name="active_energy_per_day_30d"
-            descriptor={descriptors.active_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.active_energy_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Basal Energy (kcal/day)"
-            name="basal_energy_per_day_30d"
-            descriptor={descriptors.basal_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.basal_energy_per_day_30d}
-            onChange={() => {}}
-          />
           <MetricField
             label="Body Mass (kg)"
             name="body_mass_avg_30d"
@@ -733,6 +740,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.body_mass_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Height (cm)"
+            name="body_height_cm_avg_30d"
+            descriptor={descriptors.body_height_cm_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_height_cm_avg_30d}
             onChange={() => {}}
           />
           <MetricField
@@ -753,6 +770,61 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.body_fat_pct_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Water (%)"
+            name="body_water_pct_avg_30d"
+            descriptor={descriptors.body_water_pct_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_water_pct_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Muscle Mass (kg)"
+            name="muscle_mass_kg_avg_30d"
+            descriptor={descriptors.muscle_mass_kg_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.muscle_mass_kg_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Bone Mass (kg)"
+            name="bone_mass_kg_avg_30d"
+            descriptor={descriptors.bone_mass_kg_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.bone_mass_kg_avg_30d}
+            onChange={() => {}}
+          />
+        </div>
+      </Section>
+
+      <Section title="Energy (30-Day)">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+          <MetricField
+            label="Active Energy (kcal/day)"
+            name="active_energy_per_day_30d"
+            descriptor={descriptors.active_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.active_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Basal Energy (kcal/day)"
+            name="basal_energy_per_day_30d"
+            descriptor={descriptors.basal_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.basal_energy_per_day_30d}
             onChange={() => {}}
           />
           <MetricField
@@ -788,6 +860,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.active_minutes_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Workout Minutes (per workout day)"
+            name="workout_minutes_per_day_30d"
+            descriptor={descriptors.workout_minutes_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.workout_minutes_per_day_30d}
             onChange={() => {}}
           />
           <MetricField

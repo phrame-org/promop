@@ -359,6 +359,13 @@ export interface PatientInfo {
   body_fat_pct_avg_30d?: string | number;
   systolic_bp_avg_30d?: string | number;
   diastolic_bp_avg_30d?: string | number;
+  sleep_latency_min_avg_30d?: string | number;
+  time_in_bed_hours_avg_30d?: string | number;
+  body_water_pct_avg_30d?: string | number;
+  muscle_mass_kg_avg_30d?: string | number;
+  bone_mass_kg_avg_30d?: string | number;
+  body_height_cm_avg_30d?: string | number;
+  workout_minutes_per_day_30d?: string | number;
   active_energy_per_day_30d?: string | number;
   basal_energy_per_day_30d?: string | number;
   body_mass_avg_30d?: string | number;
