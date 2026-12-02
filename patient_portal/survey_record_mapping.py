@@ -896,6 +896,14 @@ def _fact_matches(field: str, projection: dict[str, Any],
     # witnesses above may read a text column a curated reader converts, so the
     # number requirement belongs to this branch only (#3030 review).
     numeric = Q(value_as_number__isnull=False)
+    from omop_core.services.patient_record_service import _LAB_WITNESS_FIELDS
+    if field in _LAB_WITNESS_FIELDS and 'measurement' in matches:
+        # A lab field's numeric Measurement is the lab readers' to answer, and
+        # the witness of `selected_lab_measurements` applies their selection and
+        # the unit proof. A raw row they reject (an unprovable unit) must not
+        # hold the answer back through the mapping match; a curated reader may
+        # still convert the row's text (#3030 review).
+        matches['measurement'] &= Q(value_as_string__isnull=False) & ~Q(value_as_string='')
     for code in _fact_codes(field):
         # A field whose own extractor reads the code and the source value a row
         # keeps when the vocabulary that resolves it is not loaded.

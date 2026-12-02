@@ -22,7 +22,7 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError, models, transaction
 from django.db.models import DateTimeField, Q
-from django.db.models.functions import Cast, Coalesce, Lower
+from django.db.models.functions import Cast, Coalesce, Lower, Trim
 from django.utils import timezone
 from omop_core.models import (
     Person, PatientRecord, ConditionOccurrence, Concept, ConceptAncestor,
@@ -675,6 +675,20 @@ _SIBLING_CANONICAL = {
     for sibling in siblings
 }
 
+#: A pair's value and unit columns, and the count columns with no alias entry,
+#: mapped back to the canonical field they are read with, so a patch naming one
+#: of them alone still finds the reader's row (#3030).
+_COLUMN_CANONICAL: dict[str, str] = dict(_SIBLING_CANONICAL)
+for _canonical, _spec in _CHEMISTRY_PAIRS.items():
+    _COLUMN_CANONICAL[_spec['value']] = _canonical
+    _COLUMN_CANONICAL[_spec['unit']] = _canonical
+_COLUMN_CANONICAL[HEMOGLOBIN_UNIT] = HEMOGLOBIN_CANONICAL
+_COLUMN_CANONICAL[CREATININE_UNIT] = CREATININE_CANONICAL
+_COLUMN_CANONICAL[_DIRECT_UNIT_FIELD] = _DIRECT_PAIR_FIELD
+for _canonical, _siblings in _COUNT_SIBLING_FIELDS.items():
+    for _sibling in _siblings:
+        _COLUMN_CANONICAL.setdefault(_sibling, _canonical)
+
 #: QTcF is read twice: the lab pass writes it from its routed code or alias, and
 #: ``_get_cll_data`` then overwrites it from a numeric row at this concept code,
 #: whatever the alias row's date (#3030).
@@ -722,7 +736,7 @@ def _lab_witness_family(field: str) -> frozenset[str]:
     A legacy WBC column has no alias entry of its own; it follows the field its
     code routes to, so a patch naming it looks up the same rows (#3030).
     """
-    canonical = _SIBLING_CANONICAL.get(field, field)
+    canonical = _COLUMN_CANONICAL.get(field, field)
     return _lab_field_family(canonical) | {field}
 
 
@@ -820,11 +834,20 @@ def _lab_fields_for_measurement(
     if (numeric and getattr(concept, 'concept_code', None)
             in _CONCEPT_CODE_LAB_FIELDS):
         fields.add(_CONCEPT_CODE_LAB_FIELDS[getattr(concept, 'concept_code')])
-    if 'wbc_count_thousand_per_ul' in fields and (
-            code == '6690-2' or display == 'wbc_count_thousand_per_ul'):
-        # Only the coded WBC path and a winning display-name result write the
-        # legacy whole-blood-count columns.
-        fields.update(_LEGACY_RESULT_SIBLINGS['wbc_count_thousand_per_ul'])
+    if 'wbc_count_thousand_per_ul' in fields and measurement.value_as_number is not None:
+        # The legacy whole-blood-count columns are written only where the WBC
+        # selection actually converts: the coded 6690-2 path, or a display-name
+        # row the coded pass did not claim. An unusable unit writes neither.
+        converted = None
+        if code == '6690-2':
+            converted = wbc_to_canonical(measurement.value_as_number,
+                                         measurement_count_unit(measurement))
+        elif display == 'wbc_count_thousand_per_ul' and routed != 'wbc_count_thousand_per_ul':
+            unit = (measurement.unit_source_value or '').strip()
+            converted = (float(measurement.value_as_number) if not unit
+                         else wbc_to_canonical(measurement.value_as_number, unit))
+        if converted is not None:
+            fields.update(_LEGACY_RESULT_SIBLINGS['wbc_count_thousand_per_ul'])
     return frozenset(fields)
 
 
@@ -859,8 +882,10 @@ def _lab_candidate_filter(code_fields: Mapping[str, tuple[str, Callable]],
         candidates |= Q(measurement_source_value__in=codes)
     if names:
         candidates |= Q(measurement_source_value__in=names)
-    for concept_name in concept_names:
-        candidates |= Q(measurement_concept__concept_name__iexact=concept_name)
+    if concept_names:
+        # The readers casefold and strip the concept name; the caller annotates
+        # the same key so a trailing space does not hide a row.
+        candidates |= Q(concept_name_key__in=concept_names)
     return candidates
 
 
@@ -899,6 +924,9 @@ def selected_lab_measurements(
     # The routing is the reader's (``_lab_routing``): the curated tables answer
     # only for a person who has a numeric LOINC-shaped result at all, so the
     # same existence question is asked here rather than always loading them.
+    # It is asked of the stored numbers; derivation asks it of the snapshot,
+    # which the unit proof and a clear may have emptied. A patient whose every
+    # numeric LOINC result is removed is the one case the two can disagree.
     loinc_row = (Measurement.objects
                  .filter(person=person, is_erroneous=False, confidence__isnull=True,
                          value_as_number__isnull=False)
@@ -908,10 +936,28 @@ def selected_lab_measurements(
                  .first())
     code_fields = resolve_lab_code_fields([loinc_row] if loinc_row else [])
     rows = list(Measurement.objects
+                .annotate(concept_name_key=Lower(Trim(
+                    'measurement_concept__concept_name')))
                 .filter(_lab_candidate_filter(code_fields, wanted),
                         person=person, is_erroneous=False, confidence__isnull=True)
                 .select_related('measurement_concept', 'unit_concept')
                 .order_by('-measurement_date', '-measurement_id'))
+    # The unit proof removes a whole test, not one row, so the rows sharing a
+    # candidate's concept or source value come with it: a newer number the proof
+    # cannot place must still block the test's older rows, as it does in
+    # derivation (#3030 review).
+    test_concepts = {row.measurement_concept_id for row in rows
+                     if row.measurement_concept_id}
+    test_sources = {row.measurement_source_value for row in rows
+                    if row.measurement_source_value}
+    if test_concepts or test_sources:
+        rows = list(Measurement.objects
+                    .filter(Q(measurement_concept_id__in=test_concepts)
+                            | Q(measurement_source_value__in=test_sources),
+                            person=person, is_erroneous=False,
+                            confidence__isnull=True)
+                    .select_related('measurement_concept', 'unit_concept')
+                    .order_by('-measurement_date', '-measurement_id'))
     _read_values_in_source_units(person, rows)
     rows = without_cleared_history(rows, 'measurement')
     selected: dict[str, Measurement] = {}

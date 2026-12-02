@@ -361,3 +361,99 @@ def test_a_newer_row_the_unit_proof_rejects_does_not_hold_the_answer_back(patien
     # coded result; the answer between the two is that older fact's successor.
     assert _dropped(record, {'hemoglobin_g_dl': 11.5}, 'hemoglobin_g_dl', answered) == set()
     assert _get_laboratory_data(record.person)['hemoglobin_g_dl'] == 12.0
+
+
+def test_a_pair_unit_answer_alone_is_withheld_with_its_field(patient):  # noqa: F811
+    """A patch naming only the pair's unit is still ordered by the canonical's row."""
+    record, _ = patient
+    _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
+    answered = timezone.now() - dt.timedelta(days=2)
+    _measurement(record, 9820, timezone.now() - dt.timedelta(days=1), 11.0,
+                 source='Hemoglobin [Mass/volume] in Blood', unit='g/dL')
+
+    dropped = srm._newer_fields(
+        {'hemoglobin_level_units': 'g/dL'}, {}, srm._answer_groups({'record': []}),
+        record.person, record, answered.date(), answered)
+
+    assert 'hemoglobin_level_units' in dropped
+
+
+def test_a_historical_name_with_trailing_space_is_still_matched(patient):  # noqa: F811
+    """The readers strip the concept name, so the candidate filter must too."""
+    record, _ = patient
+    _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
+    answered = timezone.now() - dt.timedelta(days=2)
+    _measurement(record, 9821, timezone.now() - dt.timedelta(days=1), 11.0,
+                 concept=_concept('900006', 'hemoglobin '), unit='g/dL')
+
+    assert 'hemoglobin_g_dl' in _dropped(
+        record, {'hemoglobin_g_dl': 12.0}, 'hemoglobin_g_dl', answered)
+
+
+def test_a_routed_wbc_alias_with_the_display_name_keeps_the_legacy_column_alone(patient):  # noqa: F811
+    """The coded pass claims the row, so the display pass never writes the legacy value."""
+    from omop_core.models import SourceCodeConceptMapping
+
+    record, _ = patient
+    alias = ConceptFactory(
+        concept_id=900007, concept_code='8888-8', concept_name='Leukocytes (alias)',
+        vocabulary=VocabularyFactory(vocabulary_id='LOINC', vocabulary_name='LOINC'),
+        domain=DomainFactory(domain_id='Measurement', domain_name='Measurement'))
+    mapping = _approved('wbc_count_thousand_per_ul', '6690-2', 6690, 'Leukocytes')
+    SourceCodeConceptMapping.objects.create(
+        organization=None, source_vocabulary_id='LOINC', source_code='8888-8',
+        target_concept=mapping, status='approved', omop_table='Measurement')
+    answered = timezone.now() - dt.timedelta(days=2)
+    _measurement(record, 9822, timezone.now() - dt.timedelta(days=1), 5.0,
+                 concept=alias, source='White blood cell count', unit='10*3/uL')
+
+    dropped = srm._newer_fields(
+        {'wbc_count_thousand_per_ul': 5.0, 'white_blood_cell_count': 5000}, {},
+        srm._answer_groups({'record': []}), record.person, record, answered.date(), answered)
+
+    assert 'wbc_count_thousand_per_ul' in dropped
+    assert 'white_blood_cell_count' not in dropped
+
+
+def test_a_row_the_unit_proof_rejects_is_not_a_mapping_witness(patient):  # noqa: F811
+    """The exact mapping match must not answer from a number the readers reject."""
+    record, _ = patient
+    concept = _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
+    ucum = VocabularyFactory(vocabulary_id='UCUM', vocabulary_name='UCUM')
+    unit = ConceptFactory(concept_id=8713, concept_code='g/dL', concept_name='g/dL',
+                          vocabulary=ucum, domain=DomainFactory(domain_id='Unit', domain_name='Unit'))
+    answered = timezone.now() - dt.timedelta(days=2)
+    Measurement.objects.create(
+        measurement_id=9823, person=record.person, measurement_concept=concept,
+        measurement_date=(timezone.now() - dt.timedelta(days=1)).date(),
+        measurement_datetime=timezone.now() - dt.timedelta(days=1),
+        measurement_type_concept_id=TYPE_CONCEPT, value_as_number=110,
+        measurement_source_value='718-7',
+        unit_source_value='g/L', unit_concept=unit)
+
+    assert _dropped(record, {'hemoglobin_g_dl': 12.0}, 'hemoglobin_g_dl', answered) == set()
+    assert _get_laboratory_data(record.person).get('hemoglobin_g_dl') is None
+
+
+def test_a_blocking_row_outside_the_candidates_is_still_read(patient):  # noqa: F811
+    """The unit proof removes a whole test, so the blocker comes with the candidates."""
+    record, _ = patient
+    _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
+    shared = _concept('900008', 'Local hemoglobin')
+    ucum = VocabularyFactory(vocabulary_id='UCUM', vocabulary_name='UCUM')
+    unit = ConceptFactory(concept_id=8713, concept_code='g/dL', concept_name='g/dL',
+                          vocabulary=ucum, domain=DomainFactory(domain_id='Unit', domain_name='Unit'))
+    answered = timezone.now() - dt.timedelta(days=3)
+    _measurement(record, 9824, timezone.now() - dt.timedelta(days=2), 12.0,
+                 concept=shared, source='Hemoglobin [Mass/volume] in Blood', unit='g/dL')
+    Measurement.objects.create(
+        measurement_id=9825, person=record.person, measurement_concept=shared,
+        measurement_date=(timezone.now() - dt.timedelta(days=1)).date(),
+        measurement_datetime=timezone.now() - dt.timedelta(days=1),
+        measurement_type_concept_id=TYPE_CONCEPT, value_as_number=110,
+        measurement_source_value='LOCAL-HB', unit_source_value='g/L', unit_concept=unit)
+
+    # The blocker shares the older row's test (the local concept code), so the
+    # proof removes both; the record shows nothing for hemoglobin.
+    assert _dropped(record, {'hemoglobin_g_dl': 11.5}, 'hemoglobin_g_dl', answered) == set()
+    assert _get_laboratory_data(record.person).get('hemoglobin_g_dl') is None
