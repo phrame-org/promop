@@ -1026,24 +1026,6 @@ export const TAB_LAYOUT: TabLayout = {
   ],
   "WearableTab": [
     {
-      "title": "Activity (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Median Daily Steps",
-          "median_daily_steps_30d"
-        ],
-        [
-          "Active Minutes / Day",
-          "active_minutes_per_day_30d"
-        ],
-        [
-          "Activity Trend",
-          "activity_trend_30d"
-        ]
-      ]
-    },
-    {
       "title": "Cardiovascular (30-Day)",
       "component": "WearableTab",
       "fields": [
@@ -1058,6 +1040,22 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "HRV RMSSD (ms)",
           "hrv_rmssd_avg_30d"
+        ],
+        [
+          "Avg Daily Heart Rate (bpm)",
+          "heart_rate_mean_avg_30d"
+        ],
+        [
+          "Avg Daily Max Heart Rate (bpm)",
+          "heart_rate_max_avg_30d"
+        ],
+        [
+          "Avg Systolic Blood Pressure (mmHg)",
+          "systolic_bp_avg_30d"
+        ],
+        [
+          "Avg Diastolic Blood Pressure (mmHg)",
+          "diastolic_bp_avg_30d"
         ]
       ]
     },
@@ -1108,7 +1106,7 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Sleep Stages, Heart Rate & Body (30-Day)",
+      "title": "Sleep Stages, Min Heart Rate & Sedentary Time (30-Day)",
       "component": "WearableTab",
       "fields": [
         [
@@ -1128,36 +1126,12 @@ export const TAB_LAYOUT: TabLayout = {
           "awake_hours_avg_30d"
         ],
         [
-          "Avg Daily Heart Rate (bpm)",
-          "heart_rate_mean_avg_30d"
-        ],
-        [
-          "Avg Daily Max Heart Rate (bpm)",
-          "heart_rate_max_avg_30d"
-        ],
-        [
           "Avg Daily Min Heart Rate (bpm)",
           "heart_rate_min_avg_30d"
         ],
         [
           "Sedentary Time (hours/day)",
           "sedentary_hours_per_day_30d"
-        ],
-        [
-          "Body Mass Index (kg/m²)",
-          "body_bmi_avg_30d"
-        ],
-        [
-          "Body Fat (%)",
-          "body_fat_pct_avg_30d"
-        ],
-        [
-          "Avg Systolic Blood Pressure (mmHg)",
-          "systolic_bp_avg_30d"
-        ],
-        [
-          "Avg Diastolic Blood Pressure (mmHg)",
-          "diastolic_bp_avg_30d"
         ]
       ]
     },
@@ -1176,6 +1150,32 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Body Mass (kg)",
           "body_mass_avg_30d"
+        ],
+        [
+          "Body Mass Index (kg/m²)",
+          "body_bmi_avg_30d"
+        ],
+        [
+          "Body Fat (%)",
+          "body_fat_pct_avg_30d"
+        ]
+      ]
+    },
+    {
+      "title": "Activity (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Median Daily Steps",
+          "median_daily_steps_30d"
+        ],
+        [
+          "Active Minutes / Day",
+          "active_minutes_per_day_30d"
+        ],
+        [
+          "Activity Trend",
+          "activity_trend_30d"
         ]
       ]
     },

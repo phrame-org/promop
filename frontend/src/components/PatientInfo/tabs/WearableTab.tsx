@@ -490,43 +490,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       </div>
 
-      <Section title="Activity (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <MetricField
-            label="Median Daily Steps"
-            name="median_daily_steps_30d"
-            descriptor={descriptors.median_daily_steps_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.median_daily_steps_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Active Minutes / Day"
-            name="active_minutes_per_day_30d"
-            descriptor={descriptors.active_minutes_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.active_minutes_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Activity Trend"
-            name="activity_trend_30d"
-            descriptor={descriptors.activity_trend_30d}
-            showReason={false}
-            // "Insufficient data" is the absence of a trend, not a reading to accept.
-            showAccepted={formData?.activity_trend_30d !== 'insufficient_data'}
-            type="select"
-            value={formData?.activity_trend_30d}
-            options={ACTIVITY_TREND_OPTIONS}
-            onChange={() => {}}
-          />
-        </div>
-      </Section>
-
       <Section title="Cardiovascular (30-Day)">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
@@ -560,6 +523,46 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.hrv_rmssd_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Heart Rate (bpm)"
+            name="heart_rate_mean_avg_30d"
+            descriptor={descriptors.heart_rate_mean_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_mean_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Max Heart Rate (bpm)"
+            name="heart_rate_max_avg_30d"
+            descriptor={descriptors.heart_rate_max_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_max_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Systolic Blood Pressure (mmHg)"
+            name="systolic_bp_avg_30d"
+            descriptor={descriptors.systolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.systolic_bp_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Diastolic Blood Pressure (mmHg)"
+            name="diastolic_bp_avg_30d"
+            descriptor={descriptors.diastolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.diastolic_bp_avg_30d}
             onChange={() => {}}
           />
         </div>
@@ -650,7 +653,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </div>
       </Section>
 
-      <Section title="Sleep Stages, Heart Rate & Body (30-Day)">
+      <Section title="Sleep Stages, Min Heart Rate & Sedentary Time (30-Day)">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
             label="Avg Deep Sleep (hours)"
@@ -693,26 +696,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
-            label="Avg Daily Heart Rate (bpm)"
-            name="heart_rate_mean_avg_30d"
-            descriptor={descriptors.heart_rate_mean_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_mean_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Daily Max Heart Rate (bpm)"
-            name="heart_rate_max_avg_30d"
-            descriptor={descriptors.heart_rate_max_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_max_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
             label="Avg Daily Min Heart Rate (bpm)"
             name="heart_rate_min_avg_30d"
             descriptor={descriptors.heart_rate_min_avg_30d}
@@ -730,46 +713,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.sedentary_hours_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Body Mass Index (kg/m&#178;)"
-            name="body_bmi_avg_30d"
-            descriptor={descriptors.body_bmi_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.body_bmi_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Body Fat (%)"
-            name="body_fat_pct_avg_30d"
-            descriptor={descriptors.body_fat_pct_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.body_fat_pct_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Systolic Blood Pressure (mmHg)"
-            name="systolic_bp_avg_30d"
-            descriptor={descriptors.systolic_bp_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.systolic_bp_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Diastolic Blood Pressure (mmHg)"
-            name="diastolic_bp_avg_30d"
-            descriptor={descriptors.diastolic_bp_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.diastolic_bp_avg_30d}
             onChange={() => {}}
           />
         </div>
@@ -805,6 +748,63 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.body_mass_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Mass Index (kg/m&#178;)"
+            name="body_bmi_avg_30d"
+            descriptor={descriptors.body_bmi_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_bmi_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Fat (%)"
+            name="body_fat_pct_avg_30d"
+            descriptor={descriptors.body_fat_pct_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_fat_pct_avg_30d}
+            onChange={() => {}}
+          />
+        </div>
+      </Section>
+
+      <Section title="Activity (30-Day)">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+          <MetricField
+            label="Median Daily Steps"
+            name="median_daily_steps_30d"
+            descriptor={descriptors.median_daily_steps_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.median_daily_steps_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Active Minutes / Day"
+            name="active_minutes_per_day_30d"
+            descriptor={descriptors.active_minutes_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.active_minutes_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Activity Trend"
+            name="activity_trend_30d"
+            descriptor={descriptors.activity_trend_30d}
+            showReason={false}
+            // "Insufficient data" is the absence of a trend, not a reading to accept.
+            showAccepted={formData?.activity_trend_30d !== 'insufficient_data'}
+            type="select"
+            value={formData?.activity_trend_30d}
+            options={ACTIVITY_TREND_OPTIONS}
             onChange={() => {}}
           />
         </div>
