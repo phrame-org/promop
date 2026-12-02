@@ -19204,9 +19204,10 @@ class WearableUploadEndpointTest(TestCase):
             person=self.person, observation_source_value='oura_steps', value_as_number=8200).exists())
         self.assertTrue(Measurement.objects.filter(
             person=self.person, measurement_source_value='oura_hrv_rmssd', value_as_number=52).exists())
-        # No Oura mapping is approved, so each code is queued for a curator.
-        self.assertFalse(SourceCodeConceptMapping.objects.filter(
-            source_vocabulary_id='Oura', status='approved').exists())
+        # Of these codes only activity time is seeded approved (#3048); the rest wait for a curator.
+        self.assertEqual(set(SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Oura', status='approved', source_code__in=held,
+        ).values_list('source_code', flat=True)) - {'oura_active_minutes'}, set())
         self.assertTrue(SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Oura', source_code='oura_steps').exists())
 

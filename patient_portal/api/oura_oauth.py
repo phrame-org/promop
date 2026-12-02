@@ -352,6 +352,7 @@ def sync(request):
         'unavailable': fetched.unavailable,
         'incomplete': fetched.incomplete,
         'heartrate_refused': fetched.heartrate_refused,
+        'optional_refused': fetched.optional_refused,
         # What Oura sent, by kind, and how many daily values this site could
         # read from it: counts only, so an empty sync can be told apart from
         # one whose documents were not in a shape the reader knows.

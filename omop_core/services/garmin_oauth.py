@@ -542,6 +542,11 @@ def _body_comp(entry, keep, _average):
     keep('body_mass', None if grams is None else grams / 1000.0)
     keep('body_bmi', _positive(entry.get('bodyMassIndex')))
     keep('body_fat_pct', _positive(entry.get('bodyFatInPercent')))
+    # What a body-composition scale adds (#3048), in the units their LOINC codes take.
+    keep('body_water_pct', _positive(entry.get('bodyWaterInPercent')))
+    for metric, key in (('body_muscle_mass', 'muscleMassInGrams'), ('body_bone_mass', 'boneMassInGrams')):
+        grams = _positive(entry.get(key))
+        keep(metric, None if grams is None else grams / 1000.0)
 
 
 def _blood_pressure(entry, keep, _average):
@@ -549,8 +554,27 @@ def _blood_pressure(entry, keep, _average):
     keep('bp_diastolic', _positive(entry.get('diastolic')))
 
 
+def _activity(entry, _keep, average):
+    # One activity is one summary of its day; the day's workout minutes are the
+    # sum of them across pushes (SUMMED_READINGS), so it is held as a reading.
+    seconds = _positive(entry.get('durationInSeconds'))
+    if seconds is not None and seconds <= 12 * 3600:
+        average('workout_minutes', {'0': seconds / 60.0})
+
+
+def _health_snapshot(entry, _keep, average):
+    # A two-minute reading the wearer starts. Its ``sdrr_hrv`` summary is the
+    # standard deviation of the R-R intervals, which is SDNN (#438); the
+    # ``rmssd_hrv`` beside it is left to the overnight HRV summary. A day's
+    # snapshots are averaged.
+    summaries = entry.get('summaries')
+    for summary in summaries if isinstance(summaries, list) else ():
+        if isinstance(summary, dict) and summary.get('summaryType') == 'sdrr_hrv':
+            average('hrv_sdnn', {'0': summary.get('avgValue')})
+
+
 # Push type -> how one of its entries is read. A type not listed here (stress,
-# epochs, activities...) is accepted and ignored: no approved Garmin mapping
+# epochs...) is accepted and ignored: no approved Garmin mapping
 # would store it.
 _READERS = {
     'dailies': _daily,
@@ -562,7 +586,12 @@ _READERS = {
     'userMetrics': _user_metrics,
     'bodyComps': _body_comp,
     'bloodPressures': _blood_pressure,
+    'activities': _activity,
+    'healthSnapshot': _health_snapshot,
 }
+
+# Readings whose day value is the sum of the day's summaries, not their mean.
+SUMMED_READINGS = frozenset({'workout_minutes'})
 
 
 def read_push(payload, today=None):
@@ -640,7 +669,12 @@ def merge_readings(stored, incoming, today=None):
               for day, metrics in (stored if isinstance(stored, dict) else {}).items()
               if isinstance(metrics, dict)}
     samples = []
+    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
     for (metric_key, day), summaries in incoming.items():
+        if metric_key in SUMMED_READINGS and day.isoformat() < cutoff:
+            # The day's other summaries are no longer held, so this one alone
+            # would replace the day's total with a part of it.
+            continue
         held = stored.setdefault(day.isoformat(), {}).setdefault(metric_key, {})
         for summary, (total, count) in summaries.items():
             held[summary] = [round(total, 4), count]
@@ -650,8 +684,8 @@ def merge_readings(stored, incoming, today=None):
         if readings:
             samples.append(WearableSample(
                 metric_key=metric_key, date=day,
-                value=round(sum(pair[0] for pair in totals) / readings, 2)))
-    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
+                value=round(sum(pair[0] for pair in totals)
+                            / (1 if metric_key in SUMMED_READINGS else readings), 2)))
     stored = {day: metrics for day, metrics in stored.items() if day >= cutoff}
     return stored, samples
 

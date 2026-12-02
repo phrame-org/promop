@@ -32,7 +32,9 @@ class RegistryTest(TestCase):
             self.assertIn(key, WEARABLE_ARTIFACT_BOUNDS)
 
     def test_they_are_the_approved_set(self):
-        self.assertEqual({m[6] for m in APPLE_PHONE_APPROVED_METRICS}, {k for k, _ in NEW.values()})
+        # Workout time moved to a standard LOINC code with its 30-day field (#3048).
+        self.assertEqual({m[6] for m in APPLE_PHONE_APPROVED_METRICS},
+                         {k for k, _ in NEW.values()} | {'workout_minutes'})
 
 
 class SeedTest(TestCase):

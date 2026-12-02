@@ -3808,6 +3808,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                     # Accumulate new Measurement objects for bulk_create after the loop
                     # (one INSERT instead of one per observation = eliminates ~48 round-trips).
+                    _local_concepts: dict = {}   # (vocabulary, code) -> resolved concept
+                    _local_inventory: dict = {}  # (vocabulary, code, stored value) -> unit / example
                     _pending_measurements: list = []
                     _pending_provenances: list = []  # (measurement, prov_source, prov_user_id, prov_reason)
                     _t_loop_start = _time.monotonic()
@@ -3894,6 +3896,22 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     obs_alt_vocab, obs_alt_code = 'phrame-observation', _c.get('code')
                                     break
 
+                        # Any other coded system (a hospital's own, a synthetic one)
+                        # is a source code: it keeps its code and system as the row's
+                        # identity, so it can be mapped, instead of being replaced by
+                        # the display name at the generic concept (#3044).
+                        obs_local_vocab = obs_local_code = None
+                        if obs_loinc is None and obs_alt_code is None:
+                            for _c in obs_code.get('coding', []):
+                                _lsys = (_c.get('system') or '').strip()
+                                _lcode = (_c.get('code') or '').strip()
+                                if _lsys and _lcode and _lsys != demo_system:
+                                    obs_local_code = _lcode[:255]
+                                    obs_local_vocab = (
+                                        source_vocabularies.fhir_source_vocabulary(_lsys) or _lsys
+                                    )[:255]
+                                    break
+
                         demo_code = next((c.get('code') for c in obs_code.get('coding', [])
                                           if c.get('system') == demo_system
                                           and str(c.get('code', '')).startswith(demo_prefix)
@@ -3945,7 +3963,22 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             measurement_concept = _cc_by_loinc(obs_loinc)
                         if not measurement_concept and obs_alt_code:
                             measurement_concept = _cc_by_vocab(obs_alt_vocab, obs_alt_code)
-                        if not measurement_concept and obs_name:
+                        if obs_local_code and not measurement_concept:
+                            _local_key = (obs_local_vocab, obs_local_code)
+                            if _local_key not in _local_concepts:
+                                # Applies an approved mapping, else queues the code
+                                # for mapping (and mints the placeholder concept).
+                                _local_concepts[_local_key], _ = resolve_source_code(
+                                    source_code=obs_local_code,
+                                    omop_table='measurement',
+                                    source_vocabulary_id=obs_local_vocab,
+                                    source_text=obs_name or obs_local_code,
+                                    source_system='fhir-upload',
+                                    organization=upload_org,
+                                    source_unit=unit,
+                                )
+                            measurement_concept = _local_concepts[_local_key]
+                        if not measurement_concept and obs_name and not obs_local_code:
                             measurement_concept = _cc_by_name(obs_name[:50])
                         if demo_code:
                             measurement_concept = demo_unmapped
@@ -3960,7 +3993,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                             # Use LOINC code as source_value when available — it's short,
                             # unique, and avoids collisions from truncating long display names.
-                            source_value = demo_code or obs_loinc or obs_alt_code or obs_name[:50]
+                            source_value = demo_code or obs_loinc or obs_alt_code or (obs_local_code or '')[:50] or obs_name[:50]
+                            if obs_local_code and not demo_code:
+                                _entry = _local_inventory.setdefault(
+                                    (obs_local_vocab, obs_local_code, source_value),
+                                    {'unit': '', 'example': ''})
+                                if unit and not _entry['unit']:
+                                    _entry['unit'] = unit[:50]
+                                if value_number is not None and not _entry['example']:
+                                    _entry['example'] = str(value_number)[:100]
                             # LOINC 21889-1 is officially Size Tumor.  A
                             # legacy lymph-node feed may reuse that code, but
                             # only its explicit text/context can authorize the
@@ -4038,6 +4079,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             "TIMING patient=%s phase=measurements_bulk_insert elapsed=%.3fs count=%d",
                             _timing_hash, _time.monotonic() - _t_bulk_insert, len(_pending_measurements),
                         )
+
+                    # The patient holds these local codes: the Source Codes tab lists
+                    # the inventory, so a code with no entry cannot be mapped (#3044).
+                    from omop_core.models import PatientSourceCode
+                    for (_lvocab, _lcode, _lstored), _lent in _local_inventory.items():
+                        PatientSourceCode.objects.update_or_create(
+                            person=person, source_value=_lcode,
+                            source_vocabulary_id=_lvocab, omop_table='measurement',
+                            defaults={
+                                'occurrence_count': max(1, Measurement.objects.filter(
+                                    person=person, measurement_source_value=_lstored).count()),
+                                'source_unit': _lent['unit'],
+                                'example_quantity': _lent['example'],
+                            })
 
                     # --- Write OMOP Observation rows for clinical assessments ---
                     # These are non-lab FHIR observations (ECOG, TNM staging, smoking status,
@@ -5424,6 +5479,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'body_fat_pct': '%',
             'bp_systolic': 'mm[Hg]',
             'bp_diastolic': 'mm[Hg]',
+            'activity_time': 'min',
+            'sleep_latency': 'min',
+            'sleep_time_in_bed': 'h',
+            'body_water_pct': '%',
+            'body_muscle_mass': 'kg',
+            'body_bone_mass': 'kg',
         }
 
         # A row is filed in its code's table (``DeviceCode.table``): the

@@ -24,6 +24,8 @@ interface SyncResult extends PendingSamples {
   /** The read ran out of time: part of the range was not read. */
   incomplete?: boolean;
   heartrate_refused?: boolean;
+  /** Optional kinds (workouts, the profile's height) Oura refused: a connection made before they were asked for. */
+  optional_refused?: string[];
   /** How many documents Oura sent, by kind (counts only). */
   documents_returned?: Record<string, number>;
   /** How many daily values this site could read from them. */
@@ -113,6 +115,9 @@ function describe(result: SyncResult): string {
       : '')
     + (result.heartrate_refused
       ? ' Heart rate for each day needs one more permission from Oura: disconnect and connect again, leaving every box ticked.'
+      : '')
+    + ((result.optional_refused ?? []).length > 0
+      ? ' Workouts and height need more permissions from Oura: disconnect and connect again, leaving every box ticked.'
       : '')
     + (result.incomplete ? ' Oura was slow, so only part of the range was read. Sync again for the rest.' : '');
 }
