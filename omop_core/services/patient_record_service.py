@@ -546,6 +546,15 @@ _SLIM_SOURCE_NAMES = frozenset(
     name for name, field in _SOURCE_VALUE_LAB_FIELDS.items() if field in _SLIM_FIELDS
 )
 
+#: Concept names the blood-count selection also reads (#2282), beside the routed
+#: codes and the display names. Shared with the survey witness (#3030).
+BLOOD_COUNT_CONCEPT_NAMES = {
+    'platelet count': 'platelet_count_thousand_per_ul',
+    'absolute neutrophil count': 'anc_thousand_per_ul',
+    'absolute lymphocyte count': 'alc_thousand_per_ul',
+    'absolute monocyte count': 'amc_thousand_per_ul',
+}
+
 
 def _slim_match_values(code_fields: Mapping[str, tuple[str, Callable]]) -> frozenset[str]:
     """Codes and names that bound the SLiM query, from the resolved routing.
@@ -643,6 +652,146 @@ _LEGACY_LAB_CONCEPT_FIELDS = {
     'bilirubin.total [mass/volume] in serum or plasma': 'serum_bilirubin_level_total',
     'albumin': 'albumin_level',
 }
+
+
+#: The legacy column and unit column a blood count's canonical value also fills.
+_COUNT_SIBLING_FIELDS = {
+    spec['canonical']: frozenset(
+        {source} | ({spec['unit_field']} if spec.get('unit_field') else set()))
+    for source, spec in _COUNT_SOURCE_PAIRS.items()
+}
+
+#: The column one stored result fills beside the field its code routes to, where
+#: no alias table names the relation (the WBC projection writes both, #3030).
+_LEGACY_RESULT_SIBLINGS = {
+    'wbc_count_thousand_per_ul': frozenset({
+        'white_blood_cell_count', 'white_blood_cell_count_units'}),
+}
+
+#: QTcF is read by concept code alone (``_get_cll_data``), never by an alias or a
+#: source value, so its witness is matched the same way (#3030).
+_QTcF_CONCEPT_CODE = '8632-1'
+
+
+def _lab_field_family(field: str) -> frozenset[str]:
+    """Every PatientRecord lab column one stored result of *field* answers.
+
+    A quantified result fills the value its code routes to and the legacy or
+    pair columns the reader writes from the same row (a pair's value and unit,
+    a count's cells/µL column). The survey witness asks by column, so a row has
+    to match its whole family (#3030).
+    """
+    canonical = next((name for name, aliases in _LAB_FIELD_ALIASES.items()
+                      if field == name or field in aliases), field)
+    family = {field, canonical}
+    family.update(_LAB_FIELD_ALIASES.get(canonical, ()))
+    family.update(_COUNT_SIBLING_FIELDS.get(canonical, ()))
+    family.update(_LEGACY_RESULT_SIBLINGS.get(canonical, ()))
+    pair = _CHEMISTRY_PAIRS.get(canonical)
+    if pair is not None:
+        family.update({pair['value'], pair['unit']})
+    if canonical == HEMOGLOBIN_CANONICAL:
+        family.update({HEMOGLOBIN_PAIR, HEMOGLOBIN_UNIT})
+    elif canonical == CREATININE_CANONICAL:
+        family.update({CREATININE_PAIR, CREATININE_UNIT})
+    elif canonical == _DIRECT_PAIR_FIELD:
+        family.update({_DIRECT_UNIT_FIELD, _DIRECT_ALIAS_FIELD})
+    return frozenset(family)
+
+
+def _lab_witness_fields() -> frozenset[str]:
+    """Every PatientRecord column a lab reader can answer (#3030)."""
+    fields = set(LAB_FIELDS)
+    fields.update(_SOURCE_VALUE_LAB_FIELDS.values())
+    fields.update(_LEGACY_LAB_CONCEPT_FIELDS.values())
+    fields.update(BLOOD_COUNT_CONCEPT_NAMES.values())
+    fields.add('qtcf_value')
+    family: set[str] = set()
+    for field in fields:
+        family.update(_lab_field_family(field))
+    return frozenset(family)
+
+
+_LAB_WITNESS_FIELDS = _lab_witness_fields()
+
+
+def _lab_fields_for_measurement(
+    measurement: Measurement,
+    code_fields: Mapping[str, tuple[str, Callable]] | None = None,
+) -> frozenset[str]:
+    """The PatientRecord lab columns one stored Measurement can decide.
+
+    The row's routes are the readers' own: its effective code
+    (``_measurement_code``) through the resolved routing, its display name, and
+    its concept name for the historical and count names. A stored row is one
+    representation; the readers run a pass per representation, so a row can
+    feed more than one field, and each field is expanded to its family (#3030).
+    """
+    if code_fields is None:
+        code_fields = resolve_lab_code_fields()
+    numeric = measurement.value_as_number is not None
+    fields: set[str] = set()
+
+    def add(field):
+        # Only the count selection takes a row without a number; it then owns
+        # the column as an explicit unknown. Every other reader needs a number.
+        if numeric or field in BLOOD_COUNT_FIELDS:
+            fields.update(_lab_field_family(field))
+
+    routed = code_fields.get(_measurement_code(measurement), (None,))[0]
+    if routed is not None and routed != 'qtcf_value':
+        # QTcF is matched by concept code only, below; the alias route would
+        # witness a row its reader never sees.
+        add(routed)
+    display = _SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value)
+    if display is not None:
+        add(display)
+    concept = measurement.measurement_concept if measurement.measurement_concept_id else None
+    name = (getattr(concept, 'concept_name', '') or '').casefold().strip()
+    historical = _LEGACY_LAB_CONCEPT_FIELDS.get(name) or BLOOD_COUNT_CONCEPT_NAMES.get(name)
+    if historical is not None:
+        add(historical)
+    if numeric and getattr(concept, 'concept_code', None) == _QTcF_CONCEPT_CODE:
+        fields.add('qtcf_value')
+    return frozenset(fields)
+
+
+def selected_lab_measurements(person, fields=None) -> dict[str, Measurement]:
+    """The stored Measurement that decides each lab field, as its reader selects it.
+
+    One walk, newest first (clinical date, then row id), over the person's real
+    Measurements, with the cleared-history rows left out as derivation does. The
+    first row that can answer a field decides it — the readers' own selection,
+    not a second list of codes (#3030): the field's routed code and approved
+    LOINC aliases, its display name, its historical concept name, or the count
+    reader's concept names. A row whose unit cannot be converted still decides
+    its field, because the record then shows an explicit unknown and an older
+    answer must not be written back over it. The row is read as stored: whether
+    its unit can be proved (#2249) changes the value the record shows, not which
+    row owns the field. QTcF is recorded only for a row at its concept code, as
+    ``_get_cll_data`` reads it.
+
+    *fields* narrows the walk to the columns asked about; a request naming no
+    lab column queries nothing. Returns ``{field: Measurement}`` (the row's date
+    and datetime are the witness).
+    """
+    from omop_core.services.omop_projection import without_cleared_history
+
+    wanted = set(fields) & _LAB_WITNESS_FIELDS if fields is not None else _LAB_WITNESS_FIELDS
+    if not wanted:
+        return {}
+    code_fields = resolve_lab_code_fields()
+    rows = (Measurement.objects.filter(person=person, is_erroneous=False,
+                                       confidence__isnull=True)
+            .select_related('measurement_concept')
+            .order_by('-measurement_date', '-measurement_id'))
+    selected: dict[str, Measurement] = {}
+    for row in without_cleared_history(rows, 'measurement'):
+        for field in _lab_fields_for_measurement(row, code_fields):
+            if field in wanted and field not in selected:
+                selected[field] = row
+    return selected
+
 
 _BEHAVIOR_MEASUREMENT_FIELDS = {
     '72166-2': ('smoking_status', str),
@@ -5432,10 +5581,7 @@ def _latest_blood_count_measurements(
             field = _SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value)
         if field not in BLOOD_COUNT_FIELDS:
             name = (getattr(measurement.measurement_concept, 'concept_name', '') or '').casefold().strip()
-            field = {'platelet count': 'platelet_count_thousand_per_ul',
-                     'absolute neutrophil count': 'anc_thousand_per_ul',
-                     'absolute lymphocyte count': 'alc_thousand_per_ul',
-                     'absolute monocyte count': 'amc_thousand_per_ul'}.get(name)
+            field = BLOOD_COUNT_CONCEPT_NAMES.get(name)
         if field is None or field in selected_counts:
             continue
         selected_counts[field] = measurement
