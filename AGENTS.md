@@ -1522,9 +1522,41 @@ since the phone sync stores them under the same concepts.
 | `basal_energy` | phrame-wear-basal-energy | `daily_activity` `total_calories` less `active_calories` | `dailies` push |
 | `flights_climbed`, `body_mass`, `body_bmi`, `body_fat_pct` | 100304-5, 29463-7, 39156-5, 41982-0 | no | `dailies`, `bodyComps` push |
 | `bp_systolic`, `bp_diastolic` | 8480-6, 8462-4 | no | `bloodPressures` push |
+| `sleep_latency`, `sleep_time_in_bed` (#3048) | 103212-7, 103213-5 | sleep sessions (`latency` of the longest, `time_in_bed` added) | no |
+| `body_water_pct`, `body_muscle_mass`, `body_bone_mass` (#3048) | 101684-9, 73964-9, 101685-6 | no | `bodyComps` push (an Index scale) |
+| `height` (#3048) | 8302-2 | `personal_info` (only the height is kept), as a reading of the sync's day | no (the phone sync reads it) |
+| `workout_minutes` (#3048) | 101691-4 | `workout` documents, start to end, added per day | `activities` push, added across a day's pushes (`SUMMED_READINGS`) |
+| `hrv_sdnn` (#3048) | 80404-7 | no | `healthSnapshot` push, its `sdrr_hrv` summary, a day's snapshots averaged |
+| `activity_time` (#3048) | phrame-wear-activity-time | `daily_activity` high + medium activity time, under the code `oura_active_minutes` | no |
 
 - **Seeds.** The Garmin rows are seeded approved and the Oura rows proposed, by
-  `seed_wearable_device_mappings`. **An existing instance needs
+  `seed_wearable_device_mappings`; the #3048 Oura rows (`APPROVED_ROWS`: sleep latency, time in bed,
+  workout minutes, height) are seeded approved. Workout time moved from the local
+  `phrame-wear-workout-min` to LOINC 101691-4: an Apple row nobody touched is moved and approved by
+  the seed (`SUPERSEDED_DESTINATIONS`); rows already stored at the old concept stay there until re-pointed.
+- **Workouts and height are optional Oura reads** (`_fetch_optional`, scopes `workout` and `personal`,
+  now in `SCOPES`), after the heart-rate series and on its rule: a connection made before the scopes
+  were asked for gets `optional_refused` (401 or 403 only) in the sync answer and the tab asks for a
+  reconnect; a refusal never holds the window back. Workouts are read before the heart-rate series,
+  and workouts cut short by the budget make the sync `incomplete`, so the window is read again. Of the profile only `height` leaves the fetch.
+- **Oura's activity time is not intensity minutes.** Oura's medium and high activity time is
+  movement-based (ordinary brisk walking counts); Garmin's and Apple's `active_minutes` (55411-3) are
+  heart-rate based, and the two can differ many-fold for one person. So `oura_active_minutes` maps to a
+  local concept (migration 0393) with its own field, `activity_minutes_per_day_30d`; the parser still
+  emits the metric as `active_minutes` and the source code is unchanged, so only the mapping moved.
+- **A seed that moves a row (`SUPERSEDED_DESTINATIONS`) queues the re-point** of rows stored at the old
+  concept or unresolved (`repoint_jobs.queue_repoint`), and only moves a row nobody proposed, reviewed
+  or annotated; one a curator decided is left and reported. A code a push or sync queued before the seed
+  ran is approved by it while it has no destination and nobody has touched it (any seeded-approved row).
+- **Height is a device's rows only, and a profile's never outranks a measurement.** The 30-day height
+  reads rows of the wearable type concept (`_DEVICE_ONLY_CODES`): hospitals record height at the same
+  concept in their own units. It does not count toward coverage (`_NOT_WORN_METRICS`). The General
+  tab's `height` skips `oura_height` rows (`PROFILE_HEIGHT_SOURCE`): a profile entry is written on
+  every sync day.
+- **A Garmin activity for a day older than `READINGS_KEPT_DAYS` is not written**: the day's other
+  activities are no longer held, and it alone would replace the day's total.
+- **Workout minutes is the mean over days that had a workout**, not over every day: a day without one
+  has no row. **An existing instance needs
   `manage.py seed_wearable_device_mappings` run once** (it is not a migration), or the new codes
   are stored unresolved until a curator maps them.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
@@ -1533,7 +1565,8 @@ since the phone sync stores them under the same concepts.
 - **Not verified against live data:** Garmin's `bodyComps`, `bloodPressures` and the new
   `dailies`/`sleeps` field names are Garmin's published Health API names; the Personal API
   reader's `minValue`/`maxValue` and sleep-stage fields are guesses that read as absent when wrong.
-  No LOINC exists for sleep latency, efficiency or time in bed, so they are not read. Garmin
+  Sleep latency and time in bed have LOINC codes (103212-7, 103213-5) and are read from Oura; no code
+  exists for sleep efficiency, so it is not read. Garmin
   body water arrives as a percent while LOINC 101683-1 is a mass, so it is not read.
 
 ## Wearables — Oura Account by OAuth
@@ -1570,8 +1603,8 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
   and spends it on the first return. The state has its own signing salt, so a
   Garmin state is no Oura state. PKCE (S256), the verifier derived from the
   nonce. A token Oura issued for a connection that is then refused is revoked.
-- **Scopes asked: `daily spo2 heart_health`** (`SCOPES`); not `personal`, since
-  nothing here needs age, weight or e-mail. Oura lets the patient switch a box
+- **Scopes asked: `daily spo2 heart_health heartrate workout personal`** (`SCOPES`); `personal` is for
+  the profile's height alone (#3048): age, weight, sex and e-mail are never read into a document or stored. Oura lets the patient switch a box
   off, so each document type is read on its own and one Oura answers 403 to is
   reported in `unavailable` and left out; refused for all four is a 409.
   **Which scope gates which endpoint is not documented** in the spec the code

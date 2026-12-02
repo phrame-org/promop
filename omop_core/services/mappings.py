@@ -308,6 +308,14 @@ WEARABLE_CONCEPT_CODE = {
     'body_fat_pct': '41982-0',
     'bp_systolic': '8480-6',
     'bp_diastolic': '8462-4',
+    # Oura's medium and high activity time: movement-based, so not the heart-rate
+    # intensity minutes 55411-3 holds for Garmin and Apple (#3048). No LOINC equivalent.
+    'activity_time': 'phrame-wear-activity-time',
+    'sleep_latency': '103212-7',   # Duration of falling asleep
+    'sleep_time_in_bed': '103213-5',   # Duration in bed
+    'body_water_pct': '101684-9',   # Percentage of body water
+    'body_muscle_mass': '73964-9',   # Body muscle mass Calculated
+    'body_bone_mass': '101685-6',   # Body bone mass
 }
 
 # Vocabulary each code above belongs to. Concept resolution must be scoped by
@@ -324,7 +332,7 @@ WEARABLE_CONCEPT_VOCAB = {
 # reads concept.domain_id directly so it stays correct if a code changes.
 WEARABLE_OBSERVATION_METRICS = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'flights_climbed',
-    'sleep_awake', 'sedentary_time',
+    'sleep_awake', 'sedentary_time', 'sleep_latency', 'activity_time',
 })
 
 # Artifact-filter bounds: readings outside [lo, hi] are discarded before aggregation
@@ -356,6 +364,12 @@ WEARABLE_ARTIFACT_BOUNDS = {
     'body_fat_pct': (1.0, 80.0),
     'bp_systolic': (50.0, 300.0),
     'bp_diastolic': (20.0, 200.0),
+    'activity_time': (0.0, 1440.0),
+    'sleep_latency': (0.0, 600.0),
+    'sleep_time_in_bed': (0.0, 24.0),
+    'body_water_pct': (10.0, 90.0),
+    'body_muscle_mass': (5.0, 150.0),
+    'body_bone_mass': (0.2, 15.0),
 }
 
 # The 30-day PatientRecord fields each metric feeds, with the label the Wearables
@@ -397,6 +411,14 @@ WEARABLE_METRIC_FIELDS = {
     'body_fat_pct': (('body_fat_pct_avg_30d', 'Body Fat (%)'),),
     'bp_systolic': (('systolic_bp_avg_30d', 'Avg Systolic Blood Pressure (mmHg)'),),
     'bp_diastolic': (('diastolic_bp_avg_30d', 'Avg Diastolic Blood Pressure (mmHg)'),),
+    'activity_time': (('activity_minutes_per_day_30d', 'Activity Time, Medium + High (min/day)'),),
+    'sleep_latency': (('sleep_latency_min_avg_30d', 'Avg Time to Fall Asleep (min)'),),
+    'sleep_time_in_bed': (('time_in_bed_hours_avg_30d', 'Avg Time in Bed (hours)'),),
+    'body_water_pct': (('body_water_pct_avg_30d', 'Body Water (%)'),),
+    'body_muscle_mass': (('muscle_mass_kg_avg_30d', 'Muscle Mass (kg)'),),
+    'body_bone_mass': (('bone_mass_kg_avg_30d', 'Bone Mass (kg)'),),
+    'height': (('body_height_cm_avg_30d', 'Height (cm)'),),
+    'workout_minutes': (('workout_minutes_per_day_30d', 'Workout Minutes (per workout day)'),),
 }
 
 # Metrics only the phone sync stores (#2963): what an Apple Watch writes beyond
@@ -473,9 +495,11 @@ WEARABLE_PHONE_METRICS = {
         code='phrame-wear-mindful-min', bounds=(0.0, 1440.0), category='Mental Wellbeing',
         measure_class='User-entered or device log'),
     'workout_minutes': dict(
-        name='Workout time', unit='min', seed_unit='min', vocab='phrame-wearable',
-        code='phrame-wear-workout-min', bounds=(0.0, 1440.0), category='Activity',
-        measure_class='User-entered or device log'),
+        # LOINC 'Duration of physical activity'. It replaced the local
+        # phrame-wear-workout-min concept when the metric got a 30-day field (#3048).
+        name='Workout time', unit='min', seed_unit='min', vocab='LOINC',
+        code='101691-4', bounds=(0.0, 1440.0), category='Activity',
+        measure_class='User-entered or device log', approved=True),
     'workout_count': dict(
         name='Workout sessions', unit='{sessions}', seed_unit='count', vocab='phrame-wearable',
         code='phrame-wear-workout-count', bounds=(0.0, 50.0), category='Activity',
@@ -530,7 +554,8 @@ WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
 WEARABLE_FIELD_CODES = {
     **WEARABLE_CONCEPT_CODE,
     **{key: WEARABLE_PHONE_METRICS[key]['code']
-       for key in ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration')},
+       for key in ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration',
+                   'height', 'workout_minutes')},
 }
 
 # Provenance type concept for wearable rows: 32865 'Patient self-report'.

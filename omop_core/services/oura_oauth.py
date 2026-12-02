@@ -53,9 +53,10 @@ CALLBACK_PATH = '/api/v1/oura/oauth/callback/'
 
 # What the sync reads: daily summaries (activity, sleep), SpO2 and VO2 max.
 # Oura lets the patient switch scopes off on its page, so each document type is
-# read on its own and one that is refused is reported, not fatal. No personal
-# scope: nothing here needs the patient's age, weight or e-mail.
-SCOPES = 'daily spo2 heart_health heartrate'
+# read on its own and one that is refused is reported, not fatal. ``workout``
+# is for the day's workout minutes and ``personal`` for the profile's height
+# (#3048): the profile's age, weight, sex and e-mail are never read or stored.
+SCOPES = 'daily spo2 heart_health heartrate workout personal'
 # The heart-rate series (5-minute samples) is read for the last few days only: a
 # day of it is hundreds of documents, and a request has a budget. Each complete
 # day gives a daily mean, lowest and highest heart rate.
@@ -132,6 +133,9 @@ class Fetched:
     # The heart-rate series is optional: an account connected before it was
     # asked for lacks its scope, and that must not hold the sync window back.
     heartrate_refused: bool = False
+    # The same for workouts and the profile (#3048): the optional kinds Oura
+    # refused, which a connection made before their scopes were asked for lacks.
+    optional_refused: list = field(default_factory=list)
     incomplete: bool = False                         # the budget ran out first
 
 
@@ -446,8 +450,70 @@ def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, 
     if len(result.unavailable) == len(ENDPOINTS):
         raise OuraOAuthError(NO_ACCESS, 409, 403)
     if not result.incomplete:
+        # Workouts cover the whole window, the heart-rate series only its last
+        # days, so workouts go first: what the budget cuts short is the series.
+        _fetch_optional(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
+    if not result.incomplete:
         _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
     return result
+
+
+def _fetch_optional(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):
+    """Read the workouts of the window and the profile (for its height).
+
+    Optional, after the required kinds: a refusal (401 or 403: a scope that is
+    off, or a connection made before it was asked for) is reported in
+    ``optional_refused`` and any other Oura error costs only these documents.
+    Workouts cut short by the budget make the read ``incomplete``, so the
+    window is read again. Only the profile's height is kept.
+    """
+    headers = {'Authorization': f'Bearer {access_token}'}
+    own = session is None
+    session = session or _session()
+    try:
+        for kind, path in (('workout', 'workout'), ('personal', 'personal_info')):
+            result.documents[kind] = []
+            next_token = None
+            for _page in range(MAX_PAGES_PER_ENDPOINT):
+                if (deadline is not None and clock() > deadline) \
+                        or sum(map(len, result.documents.values())) >= MAX_DOCUMENTS:
+                    result.documents[kind] = []        # a part of a day is not its total
+                    if kind == 'workout':
+                        # The window must be read again, or its older days never are.
+                        result.incomplete = True
+                    break
+                params = {}
+                if kind == 'workout':
+                    params = {'start_date': start.isoformat(), 'end_date': (end + timedelta(days=1)).isoformat()}
+                    if next_token:
+                        params['next_token'] = next_token
+                try:
+                    payload = _call('GET', f'{API_BASE}/{path}', session=session, params=params, headers=headers)
+                except OuraOAuthError as exc:
+                    result.documents[kind] = []
+                    if exc.upstream in (401, 403):
+                        result.optional_refused.append(kind)
+                    logger.info('oura_optional_skipped kind=%s upstream=%s', kind, exc.upstream)
+                    break
+                if kind == 'personal':
+                    # One object, not a page of documents. Only the height leaves here.
+                    if isinstance(payload, dict) and 'height' in payload:
+                        result.documents[kind] = [{'height': payload.get('height')}]
+                    break
+                data = payload.get('data') if isinstance(payload, dict) else None
+                if not isinstance(data, list):
+                    result.documents[kind] = []
+                    break
+                result.documents[kind].extend(item for item in data if isinstance(item, dict))
+                next_token = payload.get('next_token')
+                if not isinstance(next_token, str) or not _NEXT.fullmatch(next_token):
+                    break
+            else:
+                result.documents[kind] = []            # pages kept coming: a part
+                result.incomplete = True
+    finally:
+        if own:
+            session.close()
 
 
 def _fetch_heartrate(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):

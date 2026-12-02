@@ -456,6 +456,12 @@ _CONCEPTS = [
     _c(3021545,  'Heart rate 24 hour minimum',                                 'Measurement', 'LOINC', 'Clinical Observation', 'S', '8883-1'),
     _c(36305596, 'Sedentary activity 24 hour',                                 'Observation', 'LOINC', 'Clinical Observation', 'S', '87705-0',  date(2018, 6, 15)),
     _c(3032843,  'Percentage of body fat Measured',                            'Measurement', 'LOINC', 'Clinical Observation', 'S', '41982-0'),
+    _c(3965451,  'Duration of falling asleep',                                 'Observation', 'LOINC', 'Clinical Observation', 'S', '103212-7', date(2023, 8, 15)),
+    _c(3966466,  'Duration in bed',                                            'Measurement', 'LOINC', 'Clinical Observation', 'S', '103213-5', date(2023, 8, 15)),
+    _c(3966354,  'Percentage of body water',                                   'Measurement', 'LOINC', 'Clinical Observation', 'S', '101684-9', date(2023, 8, 15)),
+    _c(43533986, 'Body muscle mass Calculated',                                'Measurement', 'LOINC', 'Clinical Observation', 'S', '73964-9',  date(2013, 5, 21)),
+    _c(3964799,  'Body bone mass',                                             'Measurement', 'LOINC', 'Clinical Observation', 'S', '101685-6', date(2023, 8, 15)),
+    _c(3964859,  'Duration of physical activity',                              'Measurement', 'LOINC', 'Clinical Observation', 'S', '101691-4', date(2023, 8, 15)),
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
@@ -520,6 +526,8 @@ _CONCEPTS = [
     _hk(18, 'Mindful session time', 'Measurement', 'Clinical Observation', 'phrame-wear-mindful-min'),
     _hk(19, 'Workout time', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-min'),
     _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-count'),
+    # Oura's movement-based activity time (#3048), minted by migration 0393.
+    _hk(21, 'Activity time, medium and high intensity (movement-based)', 'Observation', 'Clinical Observation', 'phrame-wear-activity-time'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do

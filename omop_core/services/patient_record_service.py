@@ -33,6 +33,7 @@ from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
     CONCEPT_DRUG_EXPOSURE_FIELD,
     WEARABLE_CONCEPT_CODE, WEARABLE_FIELD_CODES, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
+    WEARABLE_TYPE_CONCEPT_ID,
     WEARABLE_TREND_IMPROVING_PCT, WEARABLE_TREND_DECLINING_PCT,
 )
 from omop_core.services.clinical_units import (
@@ -2988,6 +2989,10 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
     data['line_of_therapy'] = str(max(bounds))
 
 
+# The source value the Oura sync files the profile's height under.
+PROFILE_HEIGHT_SOURCE = 'oura_height'
+
+
 def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
@@ -3006,7 +3011,9 @@ def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     first_by_code = {}
     for code in codes:
         for m in snapshot.meas_by_code.get(code, ()):
-            if m.value_as_number is not None:
+            # The height typed into a ring's profile is not a measurement: it is
+            # written on every sync day and must not outrank a measured one (#3048).
+            if m.value_as_number is not None and m.measurement_source_value != PROFILE_HEIGHT_SOURCE:
                 first_by_code.setdefault(code, m)
                 break
         if code not in first_by_code:
@@ -5375,13 +5382,15 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                         and (date_filter is None or (m.measurement_date and m.measurement_date >= date_filter))):
                     seen.add(m.measurement_id)
                     result.append((getattr(m.measurement_concept, 'concept_code', None),
-                                   m.measurement_source_value, m.measurement_date, m.value_as_number))
+                                   m.measurement_source_value, m.measurement_date, m.value_as_number,
+                                   m.measurement_type_concept_id))
             for m in snapshot.meas_by_source.get(code, ()):
                 if (m.measurement_id not in seen and m.value_as_number is not None
                         and (date_filter is None or (m.measurement_date and m.measurement_date >= date_filter))):
                     seen.add(m.measurement_id)
                     result.append((getattr(m.measurement_concept, 'concept_code', None),
-                                   m.measurement_source_value, m.measurement_date, m.value_as_number))
+                                   m.measurement_source_value, m.measurement_date, m.value_as_number,
+                                   m.measurement_type_concept_id))
         return result
 
     def _wearable_observations(date_filter=None):
@@ -5393,13 +5402,15 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                         and (date_filter is None or (o.observation_date and o.observation_date >= date_filter))):
                     seen.add(o.observation_id)
                     result.append((getattr(o.observation_concept, 'concept_code', None),
-                                   o.observation_source_value, o.observation_date, o.value_as_number))
+                                   o.observation_source_value, o.observation_date, o.value_as_number,
+                                   o.observation_type_concept_id))
             for o in snapshot.obs_by_source.get(code, ()):
                 if (o.observation_id not in seen and o.value_as_number is not None
                         and (date_filter is None or (o.observation_date and o.observation_date >= date_filter))):
                     seen.add(o.observation_id)
                     result.append((getattr(o.observation_concept, 'concept_code', None),
-                                   o.observation_source_value, o.observation_date, o.value_as_number))
+                                   o.observation_source_value, o.observation_date, o.value_as_number,
+                                   o.observation_type_concept_id))
         return result
 
     # Try recent data first; fall back to all data if nothing within 90 days
@@ -5421,9 +5432,12 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # Measurement and Observation rows are merged into one index keyed by code,
     # so a metric is read the same way regardless of which table its concept's
     # domain routed it to.
-    for concept_code, source_value, mdate, val in measurement_rows + observation_rows:
+    for concept_code, source_value, mdate, val, type_concept_id in measurement_rows + observation_rows:
         code = concept_code if concept_code in _wearable_codes else source_value
         if code not in _wearable_codes:
+            continue
+        if code in _DEVICE_ONLY_CODES and type_concept_id != WEARABLE_TYPE_CONCEPT_ID:
+            # A hospital's row at the same concept, in whatever unit it came in.
             continue
         rows_by_code.setdefault(code, []).append((mdate, float(val), source_value))
 
@@ -5547,7 +5561,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         | walk_hr_daily.keys() | flights_daily.keys()
         | active_energy_daily.keys() | basal_energy_daily.keys()
         | body_mass_daily.keys()
-        | set().union(*(d.keys() for d in extra_daily.values()))
+        | set().union(*(d.keys() for metric, d in extra_daily.items() if metric not in _NOT_WORN_METRICS))
     )
     coverage = round(len(all_valid_days) / 30.0, 2)
     data['wearable_coverage_ratio_30d'] = coverage
@@ -5687,6 +5701,15 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 # metric key -> (30-day PatientRecord field, summed within a day (else the mean
 # of the day's readings), decimal places). The metrics here read the same way:
 # one concept each, a value per day, the mean over the window's days.
+# Codes whose wearable field reads only rows a device import wrote (#3048): a
+# hospital records height too, in its own units and years apart, and that is
+# the General tab's value, not a 30-day device reading.
+_DEVICE_ONLY_CODES = frozenset({WEARABLE_FIELD_CODES['height']})
+
+# Metrics that do not show a device was worn that day: a profile's height is
+# stored on every sync day, so it does not count toward the coverage ratio.
+_NOT_WORN_METRICS = frozenset({'height'})
+
 _PHONE_SLEEP_STAGES = ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration')
 
 
@@ -5706,6 +5729,14 @@ _EXTRA_WEARABLE_FIELDS = {
     'body_fat_pct': ('body_fat_pct_avg_30d', False, 1),
     'bp_systolic': ('systolic_bp_avg_30d', False, 1),
     'bp_diastolic': ('diastolic_bp_avg_30d', False, 1),
+    'activity_time': ('activity_minutes_per_day_30d', True, 1),
+    'sleep_latency': ('sleep_latency_min_avg_30d', False, 1),
+    'sleep_time_in_bed': ('time_in_bed_hours_avg_30d', True, 1),
+    'body_water_pct': ('body_water_pct_avg_30d', False, 1),
+    'body_muscle_mass': ('muscle_mass_kg_avg_30d', False, 1),
+    'body_bone_mass': ('bone_mass_kg_avg_30d', False, 1),
+    'height': ('body_height_cm_avg_30d', False, 1),
+    'workout_minutes': ('workout_minutes_per_day_30d', True, 1),
 }
 
 

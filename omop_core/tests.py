@@ -2752,6 +2752,12 @@ class WearableConceptMappingTest(TestCase):
             'body_fat_pct': ['body fat'],
             # The awake span, not the sleep-stage durations beside it.
             'sleep_awake': ['awakening'],
+            'activity_time': ['activity time'],
+            'sleep_latency': ['falling asleep'],
+            'sleep_time_in_bed': ['in bed'],
+            'body_water_pct': ['body water'],
+            'body_muscle_mass': ['muscle mass'],
+            'body_bone_mass': ['bone mass'],
             # Each 24-hour heart rate by the statistic that tells it from the
             # other two, not the 'heart rate 24 hour' wording all three share.
             'hr_24h_mean': ['24 hour mean'],
@@ -2971,6 +2977,9 @@ class WearableConceptMappingTest(TestCase):
         mig = import_module(
             'omop_core.migrations.0143_seed_wearable_runtime_concepts')
         installed = {_phrame(r['concept_code']) for r in mig._HK_WEARABLE_CONCEPTS}
+        # Oura's activity time was minted later, by 0393 (#3048).
+        installed.add(import_module(
+            'omop_core.migrations.0393_mint_oura_activity_time_concept').CONCEPT['concept_code'])
         local_metrics = {
             code for metric, code in WEARABLE_CONCEPT_CODE.items()
             if WEARABLE_CONCEPT_VOCAB[metric] != 'LOINC'
@@ -8125,7 +8134,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         device = dict(origin_system__in=('phrame-wearables-apple', 'phrame-wearables-garmin'))
         before = self._snapshot(**device)
-        self.assertEqual(len(before), 41)
+        self.assertEqual(len(before), 46)
         # Approved, but for the one Garmin row that is a judgement call.
         self.assertEqual({row['status'] for row in before if row['source_code'] != 'sleep_awake'}, {'approved'})
         # A blank this command could fill, were the row its own.
@@ -8188,16 +8197,21 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
-        self.assertEqual(oura.count(), 19)
-        self.assertEqual(set(oura.values_list('status', flat=True)), {'proposed'})
+        from omop_core.management.commands.seed_wearable_device_mappings import APPROVED_ROWS
+        self.assertEqual(oura.count(), 23)
+        # All proposed but the rows #3048 seeds approved.
+        approved = {code for _vocabulary, code in APPROVED_ROWS}
+        self.assertEqual(set(oura.filter(status='approved').values_list('source_code', flat=True)), approved)
+        self.assertEqual(oura.exclude(status='approved').count(), 18)
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')
         self.assertFalse(oura.filter(source_code__contains='sdnn').exists())
         # Oura's codes are not Garmin's spellings.
         self.assertFalse(oura.filter(source_code='steps').exists())
-        self.assertEqual(resolve_wearable_mappings('oura'), {})
+        self.assertEqual(set(resolve_wearable_mappings('oura')),
+                         {'sleep_latency', 'sleep_time_in_bed', 'workout_minutes', 'height', 'active_minutes'})
         oura.filter(source_code='oura_steps').update(status='approved')
-        self.assertEqual(set(resolve_wearable_mappings('oura')), {'steps'})
+        self.assertIn('steps', resolve_wearable_mappings('oura'))
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})
 
     def test_garmin_awake_time_is_seeded_proposed_and_the_rest_of_garmin_approved(self):
