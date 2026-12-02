@@ -161,10 +161,28 @@ marking it entered in error, which is what the dated-correction rule does to
 other sources' results (#2431). An Observation answer updates a same-day row of
 the same concept and source in place, as any observation write does.
 
-The witness reads the field's own mapping and built-in recipe. Derivation's lab
-readers also follow approved `SourceCodeConceptMapping` LOINC aliases, so an
-import filed only under an alias is not a witness; and a field whose projection
-is a current-state occurrence has none (above). Both are recorded in #3030.
+The witness reads the field's own mapping and built-in recipe, and for the
+scalar lab fields the codes derivation routes there: `resolve_lab_code_fields`
+(the field's approved mapping plus approved global `SourceCodeConceptMapping`
+LOINC aliases), Measurement only, matched on the row's effective code — a
+LOINC-shaped concept code, else its source value (`_measurement_code`) — with a
+numeric value. A source pair named by an answer is witnessed on its **canonical**
+field, and the pair is dropped as one group, because dropping only the canonical
+would let the serializer add it back from the source the patch still carries
+(#3030).
+
+A source pair is also dated by the answer: `as_of` propagates from the pair's
+source to its canonical, and `_authored_pair_dates` uses it, so the projected
+fact and `pending_source_pair_dates` carry the submission day — not the day the
+response was applied, on which a backfilled older answer would beat a newer
+import (#2426, #3030).
+
+Not witnesses: the blood-count and FLC readers select a row by other rules (a
+newer unusable result is an explicit unknown, a singleton can be skipped), the
+QTcF reader re-reads its concept after the lab pass, a result the reader finds by
+display name or historical concept name (not by a routed code) or cannot use in
+its unit, and a field whose projection is a current-state occurrence has none.
+Those remain in #3030.
 
 A response that cannot write a fact at all (no projection on the deployment)
 leaves its fields pending and logs them: nothing can order responses then, so
