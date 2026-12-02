@@ -219,12 +219,32 @@ def _propagate_pair_fact_dates(fact_dates, fact_ids):
             fact_ids[canonical] = fact_ids[source]
 
 
-def _authored_pair_dates(serializer, fact_dates):
+def _propagate_pair_as_of(as_of):
+    """Copy a source pair's reading day onto its canonical read-model (#3030).
+
+    A questionnaire (or a confirmation) names the pair's source field, while the
+    projection that writes the fact is on the canonical field. Without this the
+    canonical fact is dated today and so is the pair's remembered day, and a
+    backfilled answer then beats a newer import that arrived after it.
+    """
+    from omop_core.services.source_pair_dates import SOURCE_PAIR_CANONICALS
+
+    if not as_of:
+        return as_of
+    as_of = dict(as_of)
+    for source, canonical in SOURCE_PAIR_CANONICALS.items():
+        if source in as_of and canonical not in as_of:
+            as_of[canonical] = as_of[source]
+    return as_of
+
+
+def _authored_pair_dates(serializer, fact_dates, as_of=None):
     """The clinical day to remember for each source pair this PATCH authored (#2426).
 
-    A dated edit names its day; an undated one projects onto today, as it always
-    did. Only pairs the serializer actually authored are here, so an autosave
-    echo cannot re-date a pending pair.
+    A dated edit names its day, a reading taken earlier (``as_of``, a
+    questionnaire's submission) names its own, and an undated one projects onto
+    today as it always did. Only pairs the serializer actually authored are
+    here, so an autosave echo cannot re-date a pending pair.
     """
     from django.utils import timezone
     from omop_core.services.source_pair_dates import (
@@ -235,9 +255,12 @@ def _authored_pair_dates(serializer, fact_dates):
     today = timezone.localdate()
     dates = {}
     for source in sources:
+        canonical = SOURCE_PAIR_CANONICALS[source]
+        when = (as_of or {}).get(source) or (as_of or {}).get(canonical)
         dates[source] = (
             fact_dates.get(source)
-            or fact_dates.get(SOURCE_PAIR_CANONICALS[source])
+            or fact_dates.get(canonical)
+            or (when[0] if when else None)
             or today
         )
     return dates
@@ -339,6 +362,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     mapping reads it to decide which fields project), so the save does not build it
     again for the same response.
     """
+    as_of = _propagate_pair_as_of(as_of)
     # patient_name targets Person, not PatientRecord, so it is handled by hand
     # here exactly as /patient-info/me/ handles it — through the same pair of
     # helpers, so the two routes cannot drift apart again. This is the route
@@ -624,7 +648,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info.user_edited_fields = sorted(edited)
             from omop_core.services.source_pair_dates import remember_dates
             remember_dates(
-                patient_info, _authored_pair_dates(serializer, fact_dates))
+                patient_info, _authored_pair_dates(serializer, fact_dates, as_of))
             patient_info.save(update_fields=[
                 'user_edited_fields', 'pending_source_pair_dates'])
         _write_record_revisions(patient_info, previous_values, actor, revision_source)

@@ -146,6 +146,10 @@ _FACT_NAME_FRAGMENTS = {_ECOG_FIELD: 'ecog', _KARNOFSKY_FIELD: 'karnofsky'}
 # concept is not a fact it answers (``_performance_rows``).
 _FACT_NUMERIC = frozenset({_ECOG_FIELD, _KARNOFSKY_FIELD})
 
+# The shape ``_measurement_code`` treats as a LOINC code; a row's effective
+# code is its concept code when that looks like one, else its source value.
+_LOINC_CODE_RE = r'^\d+-\d+$'
+
 
 def _fact_codes(field: str) -> tuple[str, ...]:
     """The codes a field's own extractor reads beyond the field's mapping."""
@@ -546,6 +550,23 @@ class Applied:
     retracted: list[int] = field(default_factory=list)
 
 
+def _with_pair_canonicals(patch: dict[str, Any]) -> dict[str, Any]:
+    """*patch* with each source pair's canonical field added for the witness (#3030).
+
+    A mapping names the pair's source (``hemoglobin_level``); the serializer
+    adds the canonical (``hemoglobin_g_dl``) later, and the projection that
+    writes the fact is on the canonical. The witness must see the field the
+    fact lands on, while the written patch keeps only what the mapping gave.
+    """
+    from omop_core.services.source_pair_dates import SOURCE_PAIR_CANONICALS
+
+    fields = dict(patch)
+    for source, canonical in SOURCE_PAIR_CANONICALS.items():
+        if source in patch and canonical != source:
+            fields.setdefault(canonical, patch[source])
+    return fields
+
+
 def apply_response(response) -> Applied | None:
     """Write what a submitted response gives into its participant's record, as
     the participant. None when its survey version has no mapping, when it was
@@ -595,7 +616,8 @@ def apply_response(response) -> Applied | None:
         logger.info('survey_record_mapping: response %s: an assessment day without '
                     'its answer is not written: %s', response.pk, sorted(orphan_days))
     lines = therapy_lines(mapping, answers, submitted_on)
-    descriptors, projections = _projected_fields(patch)
+    witness = _with_pair_canonicals(patch)
+    descriptors, projections = _projected_fields(witness)
     groups = _answer_groups(mapping)
     with transaction.atomic():
         # The witnesses and the write see the same row: a correction committed
@@ -606,7 +628,7 @@ def apply_response(response) -> Applied | None:
                   .filter(person=person).first())
         patch = _own_clears_only(mapping, patch, record, account.identity, response.submitted_at)
         newer = _newer_fields(
-            patch, projections, groups, person, record, submitted_on, response.submitted_at)
+            witness, projections, groups, person, record, submitted_on, response.submitted_at)
         if newer:
             # A newer value stands: an older response neither replaces, clears nor
             # re-dates it. A field that is half of one answer leaves with its
@@ -743,6 +765,12 @@ def _answer_groups(mapping: dict[str, Any]) -> dict[str, frozenset[str]]:
             join(rule['field'], rule['precision_field'])
     for principal, day in _FACT_DAY_COMPANIONS.items():
         join(principal, day)
+    from omop_core.services.source_pair_dates import SOURCE_PAIR_CANONICALS
+    for source, canonical in SOURCE_PAIR_CANONICALS.items():
+        # A source pair and the read-model it projects through are one answer:
+        # dropping only the canonical would let the serializer add it back from
+        # the source the patch still carries (#3030).
+        join(source, canonical)
 
     groups: dict[str, set[str]] = {}
     for name in parent:
@@ -816,8 +844,45 @@ def _approved_sources(fields) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
+@lru_cache(maxsize=1)
+def _alias_witness_fields() -> frozenset[str]:
+    """The lab fields the scalar reader answers, whose codes can be aliases (#3030).
+
+    Blood counts and the FLC pair select their own row (a newer unusable result
+    can be an explicit unknown, a singleton can be skipped), so they are their
+    own piece of work; the scalar lab reader picks a numeric result by clinical
+    day and then measurement id, which is what the witness compares.
+    """
+    from omop_core.services.patient_record_service import (
+        BLOOD_COUNT_FIELDS, LAB_FIELDS, _FLC_FIELDS,
+    )
+
+    return frozenset(LAB_FIELDS) - set(BLOOD_COUNT_FIELDS) - set(_FLC_FIELDS)
+
+
+def _lab_alias_codes(fields) -> dict[str, tuple[str, ...]]:
+    """The approved LOINC codes that route a Measurement to each lab field.
+
+    ``resolve_lab_code_fields`` is the reader's own route: the field's approved
+    mapping plus approved global ``SourceCodeConceptMapping`` aliases whose
+    target is that mapping's concept. The witness must read the same codes, or
+    an imported result filed under an alias is invisible to it (#3030).
+    """
+    from omop_core.services.patient_record_service import resolve_lab_code_fields
+
+    wanted = {field for field in fields if field in _alias_witness_fields()}
+    if not wanted:
+        return {}
+    by_field: dict[str, set[str]] = {}
+    for code, (field, _cast) in resolve_lab_code_fields().items():
+        if field in wanted:
+            by_field.setdefault(field, set()).add(code)
+    return {field: tuple(sorted(codes)) for field, codes in by_field.items()}
+
+
 def _fact_matches(field: str, projection: dict[str, Any],
-                  approved: list[dict[str, Any]]) -> dict[str, Q]:
+                  approved: list[dict[str, Any]],
+                  alias_codes: tuple[str, ...] = ()) -> dict[str, Q]:
     """A ``Q`` per fact table selecting every row that can answer *field*.
 
     The sources are the descriptor's projection and the field's approved
@@ -861,6 +926,20 @@ def _fact_matches(field: str, projection: dict[str, Any],
             match |= Q(**{f'{concept_field}__concept_code': code})
             match |= Q(**{source_field: code})
             matches[table] = match
+    if alias_codes:
+        # A lab alias is the Measurement's *effective* code: its concept code
+        # when that is LOINC-shaped, else its source value (``_measurement_code``).
+        # Measurement only; a row at another LOINC concept under this source
+        # value feeds that other field, not this one.
+        _, concept_field, source_field, _, _ = models['measurement']
+        code_field = f'{concept_field}__concept_code'
+        not_loinc = (Q(**{f'{code_field}__isnull': True})
+                     | Q(**{code_field: ''})
+                     | ~Q(**{f'{code_field}__regex': _LOINC_CODE_RE}))
+        match = matches.get('measurement') or Q(pk__in=[])
+        match |= (Q(**{f'{code_field}__in': alias_codes})
+                  | (not_loinc & Q(**{f'{source_field}__in': alias_codes})))
+        matches['measurement'] = match
     if name:
         for table, match in matches.items():
             _, concept_field, _, _, _ = models[table]
@@ -869,7 +948,8 @@ def _fact_matches(field: str, projection: dict[str, Any],
 
 
 def _latest_field_fact(person, field: str, projection: dict[str, Any],
-                       approved: list[dict[str, Any]] = ()):
+                       approved: list[dict[str, Any]] = (),
+                       alias_codes: tuple[str, ...] = ()):
     """The newest stored fact of *field*, as ``(date, datetime)``, or None.
 
     One query per fact table, whatever the number of sources. A proposal's row
@@ -879,12 +959,12 @@ def _latest_field_fact(person, field: str, projection: dict[str, Any],
 
     newest = None
     models = _fact_models()
-    for table, match in _fact_matches(field, projection, approved).items():
+    for table, match in _fact_matches(field, projection, approved, alias_codes).items():
         model, _, _, day, moment = models[table]
         rows = (model.objects
                 .filter(person=person, is_erroneous=False, confidence__isnull=True)
                 .filter(match))
-        if field in _FACT_NUMERIC:
+        if field in _FACT_NUMERIC or field in _alias_witness_fields():
             # The extractor answers from a number only; a text-only row of the
             # same concept must not hold every answer back.
             rows = rows.filter(value_as_number__isnull=False)
@@ -937,10 +1017,12 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                      .filter(changed_at__gt=submitted_at)
                      .values_list('field', flat=True))
     approved = _approved_sources(projections)
+    aliases = _lab_alias_codes(projections)
     for field, projection in projections.items():
         if field in newer or patch.get(field) is None:
             continue
-        fact = _latest_field_fact(person, field, projection, approved.get(field, ()))
+        fact = _latest_field_fact(
+            person, field, projection, approved.get(field, ()), aliases.get(field, ()))
         if fact is not None and _fact_is_after(fact, submitted_on, submitted_at):
             newer.add(field)
     dropped: set[str] = set()
