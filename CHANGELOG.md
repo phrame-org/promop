@@ -20,6 +20,11 @@ All notable changes to PRomop are documented here.
 
 ### Added
 
+- **Race and Ethnicity offer a non-response answer** — the Race picker adds
+  "Other Race" and "Prefer not to answer", and Ethnicity adds "Prefer not to
+  answer". They are stored as source text with no OMOP concept (OMOP's
+  "Other Race" and "Unknown" are retired), and "Prefer not to answer" stays
+  distinct from a missing value (#2718).
 - **`copy_reference_data` runs on a host without `patient_portal`, and can
   copy one part of the set** — `--only GROUP` / `--table LABEL` narrow a run to
   a foreign-key/m2m-closed selection (for example the therapy catalog), a

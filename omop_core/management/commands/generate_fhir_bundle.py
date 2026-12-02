@@ -268,7 +268,7 @@ class Command(BaseCommand):
             'Black or African American',
             'Asian',
             'American Indian or Alaska Native',
-            'Native Hawaiian or Pacific Islander',
+            'Native Hawaiian or Other Pacific Islander',
             'Other Race',
         ]
         race = random.choice(races)
