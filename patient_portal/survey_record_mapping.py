@@ -1000,10 +1000,14 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                      .values_list('field', flat=True))
     approved = _approved_sources(projections)
     lab_rows = _selected_lab_rows(person, patch)
-    for field, projection in projections.items():
+    # A lab column the answer names need not carry a descriptor projection: the
+    # reader's row still orders it (a pair's unit column, a legacy alias).
+    for field in set(projections) | (set(patch) & set(lab_rows)):
         if field in newer or patch.get(field) is None:
             continue
-        fact = _latest_field_fact(person, field, projection, approved.get(field, ()))
+        projection = projections.get(field)
+        fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))
+                if projection else None)
         row = lab_rows.get(field)
         if row is not None:
             # The row the field's own reader selects, which may be unusable in

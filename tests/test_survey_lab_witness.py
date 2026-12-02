@@ -175,21 +175,21 @@ def test_a_newer_unusable_chemistry_result_holds_the_answer_back(patient):  # no
 
 
 def test_qtcf_is_witnessed_by_its_concept_code(patient):  # noqa: F811
-    """`_get_cll_data` re-reads 8632-1 by concept code, whatever the mapping says."""
+    """`_get_cll_data` re-reads concept 8632-1, which the mapped code does not name."""
     record, _ = patient
-    concept = _approved('qtcf_value', '8632-1', 8632, 'QTcF')
-    # The mapping names another source, so the projection alone would not match.
-    FieldConceptMapping.objects.filter(field_name='qtcf_value').update(source_value='QTcF')
+    # The curator's code is not 8632-1, so only the reader's own re-read finds it.
+    _approved('qtcf_value', 'HK-QTCF', 900010, 'QTcF (local)')
+    exact = _concept('8632-1', 'QTcF')
     answered = timezone.now() - dt.timedelta(days=2)
     newer = timezone.now() - dt.timedelta(days=1)
-    _measurement(record, 9807, newer, 4.2, concept=concept, source='8632-1')
+    _measurement(record, 9807, newer, 4.2, concept=exact, source='8632-1')
 
     assert 'qtcf_value' in _dropped(record, {'qtcf_value': 4.5}, 'qtcf_value', answered)
     assert _get_cll_data(record.person)['qtcf_value'] == 4.2
 
 
-def test_an_alias_coded_qtcf_row_is_not_a_witness(patient):  # noqa: F811
-    """The QTcF reader never sees an alias-coded row, so withholding would be wrong."""
+def test_an_alias_coded_qtcf_row_is_a_witness(patient):  # noqa: F811
+    """The lab pass writes QTcF through an approved alias when no 8632-1 row exists."""
     from omop_core.models import SourceCodeConceptMapping
 
     record, _ = patient
@@ -201,8 +201,30 @@ def test_an_alias_coded_qtcf_row_is_not_a_witness(patient):  # noqa: F811
     newer = timezone.now() - dt.timedelta(days=1)
     _measurement(record, 9808, newer, 4.2, source='7777-7')
 
-    assert _dropped(record, {'qtcf_value': 4.5}, 'qtcf_value', answered) == set()
+    assert 'qtcf_value' in _dropped(record, {'qtcf_value': 4.5}, 'qtcf_value', answered)
+    assert _get_laboratory_data(record.person)['qtcf_value'] == 4.2
     assert 'qtcf_value' not in _get_cll_data(record.person)
+
+
+def test_a_concept_coded_qtcf_row_wins_over_a_newer_alias_row(patient):  # noqa: F811
+    """`_get_cll_data` runs after the lab pass and overwrites it, whatever the date."""
+    from omop_core.models import SourceCodeConceptMapping
+
+    record, _ = patient
+    concept = _approved('qtcf_value', '8632-1', 8632, 'QTcF')
+    SourceCodeConceptMapping.objects.create(
+        organization=None, source_vocabulary_id='LOINC', source_code='7777-7',
+        target_concept=concept, status='approved', omop_table='Measurement')
+    answered = timezone.now() - dt.timedelta(days=2)
+    _measurement(record, 9811, timezone.now() - dt.timedelta(days=3), 4.1,
+                 concept=concept, source='8632-1')
+    _measurement(record, 9812, timezone.now() - dt.timedelta(days=1), 4.2,
+                 source='7777-7')
+
+    # The record shows the older concept-coded value, so the later alias row is
+    # not what answers the field: the answer between them stands.
+    assert _dropped(record, {'qtcf_value': 4.5}, 'qtcf_value', answered) == set()
+    assert _get_cll_data(record.person)['qtcf_value'] == 4.1
 
 
 def test_an_older_display_name_result_holds_nothing_back(patient):  # noqa: F811
@@ -214,3 +236,128 @@ def test_an_older_display_name_result_holds_nothing_back(patient):  # noqa: F811
                  source='Hemoglobin [Mass/volume] in Blood', unit='g/dL')
 
     assert _dropped(record, {'hemoglobin_g_dl': 12.0}, 'hemoglobin_g_dl', answered) == set()
+
+
+def test_a_text_only_platelet_row_by_concept_name_holds_the_answer_back(patient):  # noqa: F811
+    """The count reader's concept-name route wins over the legacy tables, number or not."""
+    record, _ = patient
+    _approved('platelet_count_thousand_per_ul', '777-3', 777, 'Platelets')
+    answered = timezone.now() - dt.timedelta(days=2)
+    newer = timezone.now() - dt.timedelta(days=1)
+    _measurement(record, 9813, newer, None,
+                 concept=_concept('900005', 'platelet count'), text='<5')
+
+    assert 'platelet_count_thousand_per_ul' in _dropped(
+        record, {'platelet_count_thousand_per_ul': 120.0}, 'platelet_count_thousand_per_ul', answered)
+    assert _get_laboratory_data(record.person)['platelet_count_thousand_per_ul'] is None
+
+
+def test_a_routed_wbc_alias_does_not_witness_the_legacy_column(patient):  # noqa: F811
+    """Only the 6690-2 and display-name paths write the legacy whole-blood count."""
+    from omop_core.models import SourceCodeConceptMapping
+
+    record, _ = patient
+    concept = _approved('wbc_count_thousand_per_ul', '6690-2', 6690, 'Leukocytes')
+    SourceCodeConceptMapping.objects.create(
+        organization=None, source_vocabulary_id='LOINC', source_code='8888-8',
+        target_concept=concept, status='approved', omop_table='Measurement')
+    answered = timezone.now() - dt.timedelta(days=2)
+    newer = timezone.now() - dt.timedelta(days=1)
+    _measurement(record, 9814, newer, 5.0, source='8888-8', unit='10*3/uL')
+
+    dropped = srm._newer_fields(
+        {'wbc_count_thousand_per_ul': 5.0, 'white_blood_cell_count': 5000}, {},
+        srm._answer_groups({'record': []}), record.person, record, answered.date(), answered)
+
+    assert 'wbc_count_thousand_per_ul' in dropped
+    assert 'white_blood_cell_count' not in dropped
+
+
+def test_an_flc_row_routed_to_one_chain_does_not_witness_the_other(patient):  # noqa: F811
+    """The FLC pass keeps the routed field; the display name is only its fallback."""
+    record, _ = patient
+    kappa = _approved('kappa_flc', '36916-5', 36916, 'Kappa light chains')
+    _approved('lambda_flc', '33944-0', 33944, 'Lambda light chains')
+    answered = timezone.now() - dt.timedelta(days=2)
+    newer = timezone.now() - dt.timedelta(days=1)
+    _measurement(record, 9815, newer, 3.0, concept=kappa,
+                 source='Lambda free light chains', unit='mg/L')
+
+    dropped = srm._newer_fields(
+        {'kappa_flc': 3.5, 'lambda_flc': 2.0}, {}, srm._answer_groups({'record': []}),
+        record.person, record, answered.date(), answered)
+
+    assert 'kappa_flc' in dropped
+    assert 'lambda_flc' not in dropped
+
+
+@pytest.mark.parametrize('extra', [{'confidence': 80}, {'is_erroneous': True}])
+def test_a_newer_provisional_or_erroneous_row_holds_nothing_back(patient, extra):  # noqa: F811
+    """Only a real row is a fact: a proposal and an entered-in-error row are not."""
+    record, _ = patient
+    _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
+    answered = timezone.now() - dt.timedelta(days=2)
+    newer = timezone.now() - dt.timedelta(days=1)
+    Measurement.objects.create(
+        measurement_id=9816, person=record.person, measurement_concept_id=718,
+        measurement_date=newer.date(), measurement_datetime=newer,
+        measurement_type_concept_id=TYPE_CONCEPT, value_as_number=11.0,
+        measurement_source_value='718-7', **extra)
+
+    assert _dropped(record, {'hemoglobin_g_dl': 12.0}, 'hemoglobin_g_dl', answered) == set()
+
+
+def test_a_beta2_microglobulin_measurement_is_witnessed_by_concept_code(patient):  # noqa: F811
+    """`_get_cll_data` also answers this field from a Measurement at 48094-6."""
+    record, _ = patient
+    exact = _concept('48094-6', 'Beta-2-Microglobulin')
+    answered = timezone.now() - dt.timedelta(days=2)
+    newer = timezone.now() - dt.timedelta(days=1)
+    _measurement(record, 9817, newer, 2.4, concept=exact, source='48094-6')
+
+    dropped = srm._newer_fields(
+        {'serum_beta2_microglobulin_level': 2.0}, {}, srm._answer_groups({'record': []}),
+        record.person, record, answered.date(), answered)
+
+    assert 'serum_beta2_microglobulin_level' in dropped
+
+
+def test_every_reader_field_is_in_the_witness():
+    """A new reader route that is not added here would reopen the hole silently."""
+    from omop_core.services import patient_record_service as prs
+
+    reader_fields = (
+        set(prs.LAB_FIELDS)
+        | set(prs._SOURCE_VALUE_LAB_FIELDS.values())
+        | set(prs._LEGACY_LAB_CONCEPT_FIELDS.values())
+        | set(prs.BLOOD_COUNT_CONCEPT_NAMES.values())
+        | set(prs._CONCEPT_CODE_LAB_FIELDS.values())
+        | set(prs._LEGACY_RESULT_SIBLINGS['wbc_count_thousand_per_ul'])
+    )
+    for field in reader_fields:
+        assert field in prs._LAB_WITNESS_FIELDS, field
+        assert prs._lab_field_family(field) <= prs._LAB_WITNESS_FIELDS, field
+
+
+def test_a_newer_row_the_unit_proof_rejects_does_not_hold_the_answer_back(patient):  # noqa: F811
+    """`_read_values_in_source_units` removes a row whose number cannot be proved (#2249)."""
+    record, _ = patient
+    concept = _approved('hemoglobin_g_dl', '718-7', 718, 'Hemoglobin')
+    ucum = VocabularyFactory(vocabulary_id='UCUM', vocabulary_name='UCUM')
+    unit = ConceptFactory(concept_id=8713, concept_code='g/dL', concept_name='g/dL',
+                          vocabulary=ucum, domain=DomainFactory(domain_id='Unit', domain_name='Unit'))
+    answered = timezone.now() - dt.timedelta(days=3)
+    _measurement(record, 9818, timezone.now() - dt.timedelta(days=5), 12.0,
+                 concept=concept, source='718-7', unit='g/dL')
+    Measurement.objects.create(
+        measurement_id=9819, person=record.person, measurement_concept_id=0,
+        measurement_date=(timezone.now() - dt.timedelta(days=1)).date(),
+        measurement_datetime=timezone.now() - dt.timedelta(days=1),
+        measurement_type_concept_id=TYPE_CONCEPT, value_as_number=110,
+        measurement_source_value='Hemoglobin [Mass/volume] in Blood',
+        unit_source_value='g/L', unit_concept=unit)
+
+    # The reader cannot place the newer number, so it falls back to the older
+    # coded result; the answer between the two is that older fact's successor.
+    assert _dropped(record, {'hemoglobin_g_dl': 11.5}, 'hemoglobin_g_dl', answered) == set()
+    assert _get_laboratory_data(record.person)['hemoglobin_g_dl'] == 12.0

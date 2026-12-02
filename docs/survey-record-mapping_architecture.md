@@ -177,23 +177,28 @@ field, by that field's family of columns:
 | blood counts (ANC/ALC/AMC/platelets and their cells/µL legacy columns) | the newest row the count selection meets (routed code, display name or one of its concept names), whether or not its unit converts |
 | FLC (kappa, lambda) | the first row the FLC pass meets (routed code or display name), whether or not its unit converts — the reader shows the lab's number |
 | chemistry, hemoglobin and creatinine pairs (value, unit, canonical) | the same chronological pass, one row per pair; an unreadable unit leaves the whole pair unknown |
-| QTcF | `_get_cll_data`'s re-read: the newest numeric Measurement whose **concept code** is `8632-1`; a row filed under an alias or a source value is not read |
+| QTcF | `_get_cll_data` wins whenever it finds a numeric row at **concept code** `8632-1`, whatever the alias row's date; with none, the row the lab pass routes to QTcF (an approved alias, or a LOINC-shaped source value) stands |
+| `serum_beta2_microglobulin_level` | `_get_cll_data` again: a numeric row at concept code `48094-6` |
 
-A row the reader cannot convert still owns its field: the record shows no value
-for it (an explicit unknown), so an older answer must not be written back — it
+The row is read as derivation reads it: `_read_values_in_source_units` first
+(#2249 — a value that cannot be shown in its source unit is not read, nor are
+the older results of its test), then `without_cleared_history`, then the
+reader's selection. A row the reader selects but cannot convert still decides
+its field: the record then shows an explicit unknown (a count or a pair) or the
+lab's own number (an FLC), and an older answer must not be written back — it
 would be pinned as the record's own value and mask the newer result. A row with
 no number answers no quantified lab field; only the count reader takes one, and
-then as that same explicit unknown. QTcF is the one reader that does not read
-the effective code, so an alias-coded QTcF row is not a witness even though the
-lab pass routes it.
+then as that same explicit unknown. The walk is bounded to the wanted fields'
+test identities, so a questionnaire submit does not read the patient's whole
+measurement history.
 
 A source pair named by an answer is witnessed on its **canonical** field, which
 the same row fills, and the pair is dropped as one group, because dropping only
 the canonical would let the serializer add it back from the source the patch
-still carries (#3030). `#2426`'s retirement reads the same selection but asks a
-different question — whether an existing pending pair may be retired — and
-leaves it pending behind an unusable newer result, where this witness holds a
-*new* answer back.
+still carries (#3030). `#2426`'s retirement reads a narrower thing —
+`_get_laboratory_data`'s recorded winning date, which exists only for a field
+the reader produced a value for — so an existing pending pair is left in place
+behind an unusable newer result, where this witness holds a *new* answer back.
 
 A source pair is also dated by the answer: `as_of` propagates from the pair's
 source to its canonical, and `_authored_pair_dates` uses it, so the projected
@@ -202,8 +207,10 @@ response was applied, on which a backfilled older answer would beat a newer
 import (#2426, #3030).
 
 Not witnesses: a field whose projection is a current-state occurrence has
-none, because the answer it holds is not a dated fact. Those remain in #3030,
-with the semantics decision.
+none, because the answer it holds is not a dated fact. The imaging measurements
+`_get_cll_data` reads by concept name or code (`spleen_size`, the largest lymph
+node) are not lab results and stay outside this witness too. Those remain in
+#3030, with the semantics decision.
 
 A response that cannot write a fact at all (no projection on the deployment)
 leaves its fields pending and logs them: nothing can order responses then, so

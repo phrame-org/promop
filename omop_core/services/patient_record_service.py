@@ -17,6 +17,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import DatabaseError, models, transaction
@@ -661,18 +662,35 @@ _COUNT_SIBLING_FIELDS = {
     for source, spec in _COUNT_SOURCE_PAIRS.items()
 }
 
-#: The column one stored result fills beside the field its code routes to, where
-#: no alias table names the relation (the WBC projection writes both, #3030).
+#: The legacy column one stored result fills beside the field its code routes
+#: to, where no alias table names the relation (the WBC projections write both,
+#: #3030). Only the paths that fill it add it, not every routed WBC row.
 _LEGACY_RESULT_SIBLINGS = {
     'wbc_count_thousand_per_ul': frozenset({
         'white_blood_cell_count', 'white_blood_cell_count_units'}),
 }
+_SIBLING_CANONICAL = {
+    sibling: canonical
+    for canonical, siblings in _LEGACY_RESULT_SIBLINGS.items()
+    for sibling in siblings
+}
 
-#: QTcF is read by concept code alone (``_get_cll_data``), never by an alias or a
-#: source value, so its witness is matched the same way (#3030).
+#: QTcF is read twice: the lab pass writes it from its routed code or alias, and
+#: ``_get_cll_data`` then overwrites it from a numeric row at this concept code,
+#: whatever the alias row's date (#3030).
 _QTcF_CONCEPT_CODE = '8632-1'
 
+#: Fields a ``_get_cll_data`` measurement read answers by concept code alone
+#: (#3030): the reader keys on ``snapshot.meas_by_code``, so an alias or a source
+#: value is not read for them. QTcF is additionally written by the lab pass and
+#: overridden by this read when a row at the code exists.
+_CONCEPT_CODE_LAB_FIELDS = {
+    _QTcF_CONCEPT_CODE: 'qtcf_value',
+    '48094-6': 'serum_beta2_microglobulin_level',
+}
 
+
+@lru_cache(maxsize=None)
 def _lab_field_family(field: str) -> frozenset[str]:
     """Every PatientRecord lab column one stored result of *field* answers.
 
@@ -686,7 +704,6 @@ def _lab_field_family(field: str) -> frozenset[str]:
     family = {field, canonical}
     family.update(_LAB_FIELD_ALIASES.get(canonical, ()))
     family.update(_COUNT_SIBLING_FIELDS.get(canonical, ()))
-    family.update(_LEGACY_RESULT_SIBLINGS.get(canonical, ()))
     pair = _CHEMISTRY_PAIRS.get(canonical)
     if pair is not None:
         family.update({pair['value'], pair['unit']})
@@ -699,77 +716,175 @@ def _lab_field_family(field: str) -> frozenset[str]:
     return frozenset(family)
 
 
+def _lab_witness_family(field: str) -> frozenset[str]:
+    """The columns asked about when a patch names *field*, canonicalised.
+
+    A legacy WBC column has no alias entry of its own; it follows the field its
+    code routes to, so a patch naming it looks up the same rows (#3030).
+    """
+    canonical = _SIBLING_CANONICAL.get(field, field)
+    return _lab_field_family(canonical) | {field}
+
+
 def _lab_witness_fields() -> frozenset[str]:
     """Every PatientRecord column a lab reader can answer (#3030)."""
     fields = set(LAB_FIELDS)
     fields.update(_SOURCE_VALUE_LAB_FIELDS.values())
     fields.update(_LEGACY_LAB_CONCEPT_FIELDS.values())
     fields.update(BLOOD_COUNT_CONCEPT_NAMES.values())
-    fields.add('qtcf_value')
+    fields.update(_LEGACY_RESULT_SIBLINGS['wbc_count_thousand_per_ul'])
+    fields.update(_CONCEPT_CODE_LAB_FIELDS.values())
     family: set[str] = set()
     for field in fields:
-        family.update(_lab_field_family(field))
+        family.update(_lab_witness_family(field))
     return frozenset(family)
 
 
 _LAB_WITNESS_FIELDS = _lab_witness_fields()
+
+#: The columns the count, FLC and pair readers own; the generic passes skip them
+#: (``_get_laboratory_data`` skips the same sets).
+_SPECIAL_LAB_FIELDS = (frozenset(BLOOD_COUNT_FIELDS) | frozenset(_FLC_FIELDS)
+                       | frozenset(_UNIT_PAIR_SELECTED_FIELDS))
+
+
+def _legacy_pair_field(legacy: str | None) -> str | None:
+    """The pair field a historical concept name feeds, as the pair pass maps it."""
+    if legacy is None:
+        return None
+    if legacy in _UNIT_PAIR_SELECTED_FIELDS:
+        return legacy
+    canonical = _CHEMISTRY_PAIR_CANONICAL.get(legacy)
+    if canonical is not None:
+        return canonical
+    if legacy == HEMOGLOBIN_CANONICAL:
+        return HEMOGLOBIN_CANONICAL
+    if legacy == CREATININE_PAIR:
+        return CREATININE_CANONICAL
+    return None
 
 
 def _lab_fields_for_measurement(
     measurement: Measurement,
     code_fields: Mapping[str, tuple[str, Callable]] | None = None,
 ) -> frozenset[str]:
-    """The PatientRecord lab columns one stored Measurement can decide.
+    """The PatientRecord lab columns one stored Measurement decides.
 
-    The row's routes are the readers' own: its effective code
-    (``_measurement_code``) through the resolved routing, its display name, and
-    its concept name for the historical and count names. A stored row is one
-    representation; the readers run a pass per representation, so a row can
-    feed more than one field, and each field is expanded to its family (#3030).
+    Each reader has its own precedence, and the witness applies it per row
+    rather than taking every identifier the row carries (#3030): the count
+    selection reads its code, else its display name, else its concept name
+    (and takes a row without a number as an explicit unknown); the FLC and
+    pair readers read the code and fall back to the display name; the generic
+    passes read the routed code, the display name and the historical concept
+    name, and skip the columns the special readers own. A stored row can still
+    feed more than one of those passes.
     """
     if code_fields is None:
         code_fields = resolve_lab_code_fields()
     numeric = measurement.value_as_number is not None
-    fields: set[str] = set()
-
-    def add(field):
-        # Only the count selection takes a row without a number; it then owns
-        # the column as an explicit unknown. Every other reader needs a number.
-        if numeric or field in BLOOD_COUNT_FIELDS:
-            fields.update(_lab_field_family(field))
-
-    routed = code_fields.get(_measurement_code(measurement), (None,))[0]
-    if routed is not None and routed != 'qtcf_value':
-        # QTcF is matched by concept code only, below; the alias route would
-        # witness a row its reader never sees.
-        add(routed)
+    code = _measurement_code(measurement)
+    routed = code_fields.get(code, (None,))[0]
     display = _SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value)
-    if display is not None:
-        add(display)
     concept = measurement.measurement_concept if measurement.measurement_concept_id else None
     name = (getattr(concept, 'concept_name', '') or '').casefold().strip()
-    historical = _LEGACY_LAB_CONCEPT_FIELDS.get(name) or BLOOD_COUNT_CONCEPT_NAMES.get(name)
-    if historical is not None:
-        add(historical)
-    if numeric and getattr(concept, 'concept_code', None) == _QTcF_CONCEPT_CODE:
-        fields.add('qtcf_value')
+    legacy = _LEGACY_LAB_CONCEPT_FIELDS.get(name)
+    fields: set[str] = set()
+
+    def take(field: str) -> None:
+        fields.update(_lab_field_family(field))
+
+    count_field = next((field for field in (routed, display,
+                                            BLOOD_COUNT_CONCEPT_NAMES.get(name))
+                        if field in BLOOD_COUNT_FIELDS), None)
+    if count_field is not None:
+        take(count_field)
+    if numeric:
+        flc_field = next((field for field in (routed, display)
+                          if field in _FLC_FIELDS), None)
+        if flc_field is not None:
+            take(flc_field)
+        pair_field = next((field for field in (routed, display)
+                           if field in _UNIT_PAIR_SELECTED_FIELDS), None)
+        if pair_field is None:
+            pair_field = _legacy_pair_field(legacy)
+        if pair_field is not None:
+            take(pair_field)
+        if routed is not None and routed not in _SPECIAL_LAB_FIELDS:
+            take(routed)
+        if display is not None and display not in _SPECIAL_LAB_FIELDS:
+            take(display)
+        if (legacy is not None and legacy not in _SPECIAL_LAB_FIELDS
+                and _legacy_pair_field(legacy) is None
+                and name not in BLOOD_COUNT_CONCEPT_NAMES):
+            take(legacy)
+    if (numeric and getattr(concept, 'concept_code', None)
+            in _CONCEPT_CODE_LAB_FIELDS):
+        fields.add(_CONCEPT_CODE_LAB_FIELDS[getattr(concept, 'concept_code')])
+    if 'wbc_count_thousand_per_ul' in fields and (
+            code == '6690-2' or display == 'wbc_count_thousand_per_ul'):
+        # Only the coded WBC path and a winning display-name result write the
+        # legacy whole-blood-count columns.
+        fields.update(_LEGACY_RESULT_SIBLINGS['wbc_count_thousand_per_ul'])
     return frozenset(fields)
 
 
-def selected_lab_measurements(person, fields=None) -> dict[str, Measurement]:
+def _lab_candidate_filter(code_fields: Mapping[str, tuple[str, Callable]],
+                          wanted: set[str]):
+    """A ``Q`` selecting the Measurements that could answer *wanted* (#3030).
+
+    The walk is bounded to the test identities of the fields asked about — the
+    routed codes, display names, historical and count names, and the concept
+    codes ``_get_cll_data`` re-reads — instead of every Measurement the patient
+    owns. A clear marker and the rows it hides share their test's identity, so
+    they stay in the set.
+    """
+    family: set[str] = set()
+    for field in wanted:
+        family.update(_lab_witness_family(field))
+    codes = {code for code, (field, _) in code_fields.items() if field in family}
+    names = {name for name, field in _SOURCE_VALUE_LAB_FIELDS.items() if field in family}
+    concept_names = {
+        name for name, field in list(_LEGACY_LAB_CONCEPT_FIELDS.items())
+        + list(BLOOD_COUNT_CONCEPT_NAMES.items())
+        if field in family
+    }
+    for concept_code, field in _CONCEPT_CODE_LAB_FIELDS.items():
+        if field in family:
+            codes.add(concept_code)
+    candidates = Q(pk__in=[])
+    if codes:
+        candidates |= Q(measurement_concept__concept_code__in=codes)
+        # A row whose concept is not resolved keeps the code as its source
+        # value, which is the effective code ``_measurement_code`` reads.
+        candidates |= Q(measurement_source_value__in=codes)
+    if names:
+        candidates |= Q(measurement_source_value__in=names)
+    for concept_name in concept_names:
+        candidates |= Q(measurement_concept__concept_name__iexact=concept_name)
+    return candidates
+
+
+def selected_lab_measurements(
+    person: Person, fields: Iterable[str] | None = None,
+) -> dict[str, Measurement]:
     """The stored Measurement that decides each lab field, as its reader selects it.
 
     One walk, newest first (clinical date, then row id), over the person's real
-    Measurements, with the cleared-history rows left out as derivation does. The
-    first row that can answer a field decides it — the readers' own selection,
-    not a second list of codes (#3030): the field's routed code and approved
-    LOINC aliases, its display name, its historical concept name, or the count
-    reader's concept names. A row whose unit cannot be converted still decides
-    its field, because the record then shows an explicit unknown and an older
-    answer must not be written back over it. The row is read as stored: whether
-    its unit can be proved (#2249) changes the value the record shows, not which
-    row owns the field. QTcF is recorded only for a row at its concept code, as
-    ``_get_cll_data`` reads it.
+    Measurements that can answer the fields asked about, with the same two
+    readings derivation gives them: the unit proof of
+    ``_read_values_in_source_units`` (#2249, a value that cannot be shown is not
+    read, nor are the older results of its test) and the cleared-history rows of
+    ``without_cleared_history``. The first row that can answer a field decides
+    it — the readers' own selection, not a second list of codes (#3030):
+    each reader's precedence (see ``_lab_fields_for_measurement``) is applied per
+    row.
+
+    A row the reader selects but cannot convert still decides its field: the
+    record then shows an explicit unknown (a count or a pair) or the lab's own
+    number (an FLC), and an older answer must not be written back over it. QTcF
+    follows ``_get_cll_data``: a numeric row at its concept code decides it
+    after the lab pass, whatever the alias row's date; with none, the lab pass's
+    routed or alias row stands.
 
     *fields* narrows the walk to the columns asked about; a request naming no
     lab column queries nothing. Returns ``{field: Measurement}`` (the row's date
@@ -777,19 +892,49 @@ def selected_lab_measurements(person, fields=None) -> dict[str, Measurement]:
     """
     from omop_core.services.omop_projection import without_cleared_history
 
-    wanted = set(fields) & _LAB_WITNESS_FIELDS if fields is not None else _LAB_WITNESS_FIELDS
+    wanted = (set(fields) & _LAB_WITNESS_FIELDS if fields is not None
+              else set(_LAB_WITNESS_FIELDS))
     if not wanted:
         return {}
-    code_fields = resolve_lab_code_fields()
-    rows = (Measurement.objects.filter(person=person, is_erroneous=False,
-                                       confidence__isnull=True)
-            .select_related('measurement_concept')
-            .order_by('-measurement_date', '-measurement_id'))
+    # The routing is the reader's (``_lab_routing``): the curated tables answer
+    # only for a person who has a numeric LOINC-shaped result at all, so the
+    # same existence question is asked here rather than always loading them.
+    loinc_row = (Measurement.objects
+                 .filter(person=person, is_erroneous=False, confidence__isnull=True,
+                         value_as_number__isnull=False)
+                 .filter(Q(measurement_concept__vocabulary_id='LOINC')
+                         | Q(measurement_source_value__regex=LOINC_CODE_PATTERN))
+                 .only('measurement_id', 'value_as_number', 'measurement_source_value')
+                 .first())
+    code_fields = resolve_lab_code_fields([loinc_row] if loinc_row else [])
+    rows = list(Measurement.objects
+                .filter(_lab_candidate_filter(code_fields, wanted),
+                        person=person, is_erroneous=False, confidence__isnull=True)
+                .select_related('measurement_concept', 'unit_concept')
+                .order_by('-measurement_date', '-measurement_id'))
+    _read_values_in_source_units(person, rows)
+    rows = without_cleared_history(rows, 'measurement')
     selected: dict[str, Measurement] = {}
-    for row in without_cleared_history(rows, 'measurement'):
-        for field in _lab_fields_for_measurement(row, code_fields):
+    routed_qtcf = None
+    concept_qtcf = None
+    for row in rows:
+        fields_for_row = _lab_fields_for_measurement(row, code_fields)
+        for field in fields_for_row:
             if field in wanted and field not in selected:
                 selected[field] = row
+        concept = row.measurement_concept if row.measurement_concept_id else None
+        if (getattr(concept, 'concept_code', None) == _QTcF_CONCEPT_CODE
+                and row.value_as_number is not None):
+            concept_qtcf = concept_qtcf or row
+        elif 'qtcf_value' in fields_for_row and routed_qtcf is None:
+            routed_qtcf = row
+    if 'qtcf_value' in wanted:
+        # `_get_cll_data` runs after the lab pass and wins whenever it finds a
+        # row at the concept code, whatever the alias row's date.
+        if concept_qtcf is not None:
+            selected['qtcf_value'] = concept_qtcf
+        elif routed_qtcf is not None:
+            selected['qtcf_value'] = routed_qtcf
     return selected
 
 
@@ -4010,8 +4155,9 @@ _MRD_VOCABULARIES = frozenset({'OMOP Genomic', 'NCIt', 'SNOMED'})
 
 
 _LOINC_CODE_RE = __import__('re').compile(r'^\d+-\d+$')
-#: The same shape, for a caller that has to express it in SQL (the survey
-#: witness mirrors ``_measurement_code``'s precedence, #3030).
+#: The same shape for the one SQL caller: the survey witness asks whether the
+#: curated routing answers at all, exactly as ``resolve_lab_code_fields`` does
+#: for a refresh (#3030).
 LOINC_CODE_PATTERN = _LOINC_CODE_RE.pattern
 
 
