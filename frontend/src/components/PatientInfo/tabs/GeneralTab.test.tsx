@@ -25,8 +25,13 @@ vi.mock('@/hooks/useDiseaseCategories', () => ({
   useAllDiseaseMappings: () => ({
     categoryForDisease: () => null,
     diseasesByCategory: {},
+    saveDiseaseMapping: vi.fn(),
     loading: false,
   }),
+}));
+
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ currentUser: null }),
 }));
 
 const measurement = (code: string) => ({
