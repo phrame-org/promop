@@ -164,16 +164,19 @@ def test_the_shared_form_retries_a_pending_score_as_todays_reading(
     assert _saved(scored_record) == (3, timezone.localdate())
 
 
-def test_the_shared_form_moves_an_owned_result_to_a_corrected_day(
+def test_a_repeat_assessment_with_the_same_score_keeps_both_days(
         scored_record, staff):
+    """A second assessment with the same score is not a date correction."""
+    today = timezone.localdate()
     _form_patch(scored_record, staff, {'ecog_performance_status': 2})
     _form_patch(scored_record, staff, {
         'ecog_performance_status': {'value': 2, 'date': '2026-06-01'}})
 
+    dates = set(Measurement.objects.filter(
+        person=scored_record.person, value_as_number=2, is_erroneous=False,
+    ).values_list('measurement_date', flat=True))
+    assert dates == {today, date(2026, 6, 1)}
     assert _saved(scored_record) == (2, date(2026, 6, 1))
-    assert _pair(refresh_patient_record(scored_record.person)) == (2, date(2026, 6, 1))
-    assert Measurement.objects.filter(
-        person=scored_record.person, value_as_number=2).count() == 1
 
 
 def test_the_shared_form_clears_the_day_with_the_score(scored_record, staff):

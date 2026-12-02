@@ -1656,13 +1656,10 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         ecog_fact_date = supplied_ecog_day or timezone.localdate()
         if 'ecog_performance_status' in direct and not ecog_echo:
             fact_dates.setdefault('ecog_performance_status', ecog_fact_date)
-        ecog_date_only = (
-            'ecog_performance_status' in direct
-            and direct['ecog_performance_status'] is not None
-            and score_unchanged
-            and supplied_ecog_day is not None
-            and supplied_ecog_day != record_ecog_day
-        )
+        # A different day is a new dated result here. The shared form sends no
+        # correction target, and an unchanged score on another day may be a
+        # repeat assessment, so it must not move the fact the record shows.
+        # A named correction stays on the native PATCH, which carries `fact_id`.
         # A submitted SLiM value equal to the stored one is an autosave echo,
         # not a reader edit. It must not become a pending pair or project a new
         # same-day fact; the next refresh would then remove the marker and
@@ -1728,50 +1725,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes)
-        ecog_moved = False
-        if ecog_date_only and 'ecog_performance_status' in side_effect_projections:
-            # A date-only correction moves the fact this writer owns, as the
-            # native PATCH does. Upserting a new day would leave the older
-            # fact newer than the correction, and the next refresh would put
-            # it back.
-            from omop_core.services.omop_projection import (
-                AmbiguousFactDateError, move_owned_fact_date, projected_fact_id,
-            )
-            # Move only the fact behind the day the record shows. Another
-            # table's newer fact, or an older owned result, must not be the
-            # one this correction silently relocates.
-            displayed_id = projected_fact_id(
-                person, 'ecog_performance_status',
-                direct['ecog_performance_status'],
-                side_effect_projections['ecog_performance_status'],
-                record_ecog_day,
-                type_concept_id=(authorship or {}).get('type_concept_id'),
-            )
-            moved = None
-            if displayed_id is not None:
-                try:
-                    moved = move_owned_fact_date(
-                        person, 'ecog_performance_status',
-                        direct['ecog_performance_status'],
-                        side_effect_projections['ecog_performance_status'],
-                        supplied_ecog_day,
-                        type_concept_id=(authorship or {}).get('type_concept_id'),
-                        fact_id=displayed_id,
-                    )
-                except AmbiguousFactDateError as exc:
-                    raise WriteRefused(str(exc)) from exc
-            if moved is False:
-                raise WriteRefused(
-                    'This result was not written here, so its date cannot be '
-                    'corrected. Edit the value to record a corrected result.')
-            if moved is not None:
-                ecog_moved = True
-                side_effect_projections.pop('ecog_performance_status', None)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))
-        if ecog_moved:
-            acknowledged.add('ecog_performance_status')
         if 'ecog_performance_status' in acknowledged:
             # The score's fact is written: give the record its day, not a
             # read-back. This is the same pairing the native PATCH does
