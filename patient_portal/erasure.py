@@ -26,6 +26,8 @@ from django.db import transaction
 from django.utils import timezone
 from django.db.models import PROTECT
 
+from patient_portal.locks import lock_patient_rows
+
 from omop_core.models import PatientDocument, PatientRecord, Person
 from omop_core.services.patient_cleanup import (
     delete_omop_clinical_rows, delete_provenance, delete_unkeyed_rows,
@@ -94,6 +96,8 @@ def close_account(person: Person, identity: Identity | None = None, *, actor: Id
     identity_id = identity.pk if identity is not None else None
     actor_id = _actor_id(actor)
     with transaction.atomic():
+        # The record before the person, as every writer that takes both (#3027).
+        lock_patient_rows(person)
         files = _document_files(person)
         _forget_admin_names(person, identity)
         # A linked Garmin account keeps sending until Garmin is told; the
@@ -121,6 +125,9 @@ def erase_record(person: Person, *, actor: Identity | None = None, purpose: str 
     ``purpose`` is the permission whose withdrawal asked for it.
     """
     with transaction.atomic():
+        # The record before the person (`lock_patient_rows`): the derivation at
+        # the end locks the record, and `_forget_open_wearables` the person.
+        lock_patient_rows(person)
         files = _document_files(person)
         _forget_garmin(person)
         _forget_oura(person)

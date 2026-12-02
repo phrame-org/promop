@@ -321,22 +321,29 @@ def _keep_tokens_alive(garmin_user_id):
 def _ingest(garmin_user_id, samples, readings):
     """Write one pushed user's data to the patient connected as that user.
 
-    Returns the person to re-derive, or None when nothing changed. The patient
-    is locked first and the connection second, as the callback takes them, and
-    the patient with NO KEY UPDATE, as the writer asks: a clinical insert for
-    the person is not held up by a push.
+    Returns the person to re-derive, or None when nothing changed. The record
+    is locked first and the patient second, the order every writer that takes
+    both takes (#3027), the patient with NO KEY UPDATE so a clinical insert for
+    the person is not held up by a push; the connection is locked after both and
+    re-checked.
     """
     from rest_framework.response import Response as DrfResponse
+
+    from patient_portal.locks import lock_patient_rows
 
     from .views import PatientRecordViewSet
 
     today = timezone.now().date()
     label = f'Garmin Connect push {today:%Y-%m}'
     with transaction.atomic():
-        person = (Person.objects.select_for_update(no_key=True, of=('self',))
+        person = (Person.objects
                   .filter(garmin_connection__garmin_user_id=garmin_user_id).first())
         if person is None:
             return None
+        # The record first, then the person: the order every writer that takes
+        # both takes (#3027). The connection below is re-read under its own
+        # lock and re-checks that this user is still this person's.
+        lock_patient_rows(person)
         row = (GarminConnection.objects.select_for_update()
                .filter(person=person, garmin_user_id=garmin_user_id).first())
         if row is None or not record_permitted(person):

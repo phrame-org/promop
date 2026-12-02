@@ -440,7 +440,11 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
         return False
     try:
         with transaction.atomic():
-            Person.objects.select_for_update().get(pk=person.pk)
+            # NO KEY UPDATE: serialises projections (all take it), and does not
+            # wait on a bulk write's key-share lock on the person (its INSERT
+            # comes first and its derivation after), which would be the AB-BA
+            # this lock order exists to avoid (#3027).
+            Person.objects.select_for_update(no_key=True).get(pk=person.pk)
             from omop_core.services.cancer_details import projection_scope
             scope = projection_scope(person, field_name, model)
             # A proposal's row (confidence set) is never the fact this writes: updating it in
@@ -602,7 +606,7 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None):
         with transaction.atomic():
             # The same lock the Yes path takes, so a No cannot evaluate its
             # rows before a concurrent Yes has committed its own.
-            Person.objects.select_for_update().get(pk=person.pk)
+            Person.objects.select_for_update(no_key=True).get(pk=person.pk)
             for row in rows:
                 row.is_erroneous = True
                 row.erroneous_reason = 'retracted by a later PatientRecord answer'

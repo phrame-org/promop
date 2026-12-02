@@ -5598,14 +5598,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # One wearable write per patient at a time, and what is already stored
         # is read under the same lock as the write that depends on it: two
         # overlapping syncs would otherwise each plan against the old rows and
-        # both insert the day. NO KEY UPDATE, so a clinical insert for this
-        # person (which takes a key-share lock on the row) is not held up.
+        # both insert the day. The record first, then the person, the order
+        # every writer that takes both takes (#3027).
         # The upload's history row is written in the same transaction, because
         # replace_daily reads it as the evidence of which rows are Garmin's: a
         # sync whose rows survived without it could never be replaced.
         from patient_portal.consent import RECORD_OFF, record_permitted
+        from patient_portal.locks import lock_patient_rows
         with transaction.atomic():
-            Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+            if lock_patient_rows(person) is None:
+                # Erased while the file was parsed or the device was read: the
+                # rows would fail on their foreign key.
+                return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
             # Asked again here: a sync spends seconds at Garmin between the
             # caller's check and this write.
             if not record_permitted(person):
@@ -5647,10 +5651,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # resolver takes it from there: provisional under a proposal that
         # qualifies, accepted when the mapping is approved.
         codes = device_rows.device_codes(device_type, [s.metric_key for s in samples])
-        # The record's row is locked before any clinical row is touched: an
-        # approval's re-point marks records stale and then moves rows, and
-        # this write resolves rows and then marks the record stale. Taken in
-        # the re-point's order, the two cannot wait on each other.
+        # Every caller takes the record and the person through
+        # `lock_patient_rows` first, so this re-lock is a no-op for them; it
+        # keeps the writer safe for a direct caller. An approval's re-point
+        # marks records stale and then moves rows, and this write resolves rows
+        # and then marks the record stale: taken in the re-point's order, the
+        # two cannot wait on each other.
         PatientRecord.objects.select_for_update().filter(person=person).first()
         # Concept 0 is what an unresolved row points at. An instance without
         # it (no migration 0077) cannot hold one, and drops the reading as it

@@ -24,7 +24,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from omop_core.models import Person
+from omop_core.models import PatientRecord, Person
 from patient_portal.models import AuditEvent, ConsentEvent, ConsentPurpose, Identity, PatientUser
 
 # What an audit row's signature covers (AuditEvent.compute_signature).
@@ -177,7 +177,11 @@ class _Mark:
 
 def _replay_one(entry: AuditEvent, kind: str, report: Report, *, dry_run: bool, include_unlinked: bool) -> bool:
     person_id = entry.detail.get('person_id')
-    person = Person.objects.select_for_update().filter(person_id=person_id).first() if isinstance(person_id, int) else None
+    person = None
+    if isinstance(person_id, int):
+        # The record before the person, the order erasure itself takes (#3027).
+        PatientRecord.objects.select_for_update().filter(person_id=person_id).first()
+        person = Person.objects.select_for_update().filter(person_id=person_id).first()
     if person is None:
         report.gone += 1
         return False

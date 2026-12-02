@@ -225,7 +225,7 @@ def project_selections(person, value, projection):
     if any(marker in choice_values and marker not in recipes for marker in selected):
         return False
     with transaction.atomic():
-        Person.objects.select_for_update().get(pk=person.pk)
+        Person.objects.select_for_update(no_key=True).get(pk=person.pk)
         from omop_core.services.cancer_details import projection_scope
         scope = projection_scope(person, FIELD, Observation)
         own = Q(**scope) | Q(observation_event_id__isnull=True, obs_event_field_concept_id__isnull=True)
