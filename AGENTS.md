@@ -4181,6 +4181,17 @@ The FHIR upload endpoint in `patient_portal/api/views.py` (`upload_fhir_bundle`)
 
 **`PatientRecord` is never written to directly during FHIR upload.** All clinical data goes into OMOP tables; `PatientRecord` is derived automatically via the `post_save` signal chain.
 
+**A local code keeps its identity (#3044).** An Observation coded only in a system
+that is not LOINC, SNOMED or `phrame-observation` (a hospital's own, a synthetic one)
+is stored with the **code** as `measurement_source_value` and the system as its source
+vocabulary (`fhir_source_vocabulary`, else the system URI), resolved through
+`resolve_source_code` (an approved mapping applies; otherwise the code is queued as a
+proposed `SourceCodeConceptMapping`), and recorded in the patient's `PatientSourceCode`
+inventory. The Source Codes tab lists that inventory, and reads nothing else for a patient
+who has any, so a bundle is enough to load test source codes for mapping. Tests:
+`tests/test_fhir_upload_local_codes.py`. Only measurements so far; a local code on
+another resource type is not recorded this way.
+
 ---
 
 ## Deferring the PatientRecord Derivation
