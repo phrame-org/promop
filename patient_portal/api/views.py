@@ -7435,6 +7435,69 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         resp_status = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         return Response(result, status=resp_status)
 
+    @action(detail=True, methods=['get', 'patch'], url_path='organization',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def organization(self, request: Request, pk: str | None = None) -> Response:
+        """GET/PATCH /api/v1/patient-records/{person_id}/organization/
+
+        The record's organization and the organizations the caller may assign
+        it to: those they can see (``get_visible_orgs``) and administer, all
+        active ones for staff. PATCH ``{"organization": "<slug>"}`` moves the
+        record, for any caller who may write that patient. A machine credential
+        and a patient on their own record are refused: choosing a tenant is a
+        professional's act.
+        """
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only a signed-in person may assign an organization.'},
+                            status=status.HTTP_403_FORBIDDEN)
+
+        user = request.user
+        from patient_portal.models import PatientUser
+        if PatientUser.objects.filter(identity=user, person=person).exists():
+            return Response({'detail': 'Only a signed-in professional may assign an organization.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        if getattr(user, 'is_staff', False):
+            options = Organization.objects.filter(is_active=True)
+        else:
+            from omop_core.authorization import can_write_patient
+            if not can_write_patient(user, person.person_id):
+                return Response({'detail': 'Access denied.'}, status=status.HTTP_403_FORBIDDEN)
+            ids = set(get_visible_orgs(user).values_list('id', flat=True))
+            ids |= set(get_admin_orgs(user).values_list('id', flat=True))
+            options = Organization.objects.filter(id__in=ids, is_active=True)
+        options = list(options.order_by('name'))
+
+        def _block():
+            current = patient_info.organization
+            return {
+                'organization': (
+                    {'id': current.pk, 'slug': current.slug, 'name': current.name}
+                    if current else None
+                ),
+                'options': [{'id': o.pk, 'slug': o.slug, 'name': o.name} for o in options],
+            }
+
+        if request.method == 'GET':
+            return Response(_block())
+
+        slug = request.data.get('organization')
+        if not isinstance(slug, str) or not slug.strip():
+            return Response({'detail': "'organization' must be an organization slug."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        target = next((o for o in options if o.slug == slug.strip()), None)
+        if target is None:
+            return Response({'detail': 'You cannot assign patients to that organization.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        with transaction.atomic():
+            record = PatientRecord.objects.select_for_update().get(pk=patient_info.pk)
+            record.organization = target
+            record.save(update_fields=['organization', 'updated_at'])
+            patient_info = record
+        return Response(_block())
+
     @action(detail=True, methods=['post'], url_path='resolve-source-codes',
             permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
     def resolve_source_codes(self, request: Request, pk: str | None = None) -> Response:
