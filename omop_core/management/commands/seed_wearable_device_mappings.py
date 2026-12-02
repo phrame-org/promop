@@ -86,6 +86,16 @@ APPLE_PHONE_APPROVED_METRICS = [
 APPLE_PHONE_PROPOSED_METRICS = [
     metric for metric in APPLE_PHONE_METRICS if not WEARABLE_PHONE_METRICS[metric[6]].get('approved')]
 
+# iOS 27's HRV RMSSD (#3032): the metric Garmin, Oura and Health Connect feed, at
+# the same local concept. Seeded *proposed*, as Oura's is: nobody has reviewed it.
+APPLE_RMSSD_METRICS = [
+    ('HKQuantityTypeIdentifierHeartRateVariabilityRMSSD', 'Heart rate variability (RMSSD)', 'ms', 'Measurement',
+     'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
+]
+APPLE_RMSSD_CATEGORIES = by_code({'Heart & Cardiovascular': ('HKQuantityTypeIdentifierHeartRateVariabilityRMSSD',)})
+APPLE_RMSSD_MEASURE_CLASSES = by_code({'Aggregate over interval': ('HKQuantityTypeIdentifierHeartRateVariabilityRMSSD',)})
+APPLE_RMSSD_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_RMSSD_METRICS}
+
 GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
     ('active_minutes', 'Active minutes', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
@@ -264,7 +274,8 @@ class Command(BaseCommand):
 
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
-        for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, GARMIN_METRICS, OURA_METRICS):
+        for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS,
+                        GARMIN_METRICS, OURA_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
                 lookup_keys.add((d_vocab, d_code))
 
@@ -290,6 +301,8 @@ class Command(BaseCommand):
             # code is approved too, when nobody has touched it (the phone's approved set).
             ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
              APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
+            ('Apple', APPLE_RMSSD_METRICS, 'phrame-wearables-apple-watch',
+             APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS, 'proposed'),
             ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
              GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
             # Not yet reviewed by a curator: proposed, so an Oura reading is
@@ -415,7 +428,8 @@ class Command(BaseCommand):
                         f'{unresolved} without target concept (of {count} total).'
                     ))
 
-        total = len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(GARMIN_METRICS) + len(OURA_METRICS)
+        total = (len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(APPLE_RMSSD_METRICS)
+                 + len(GARMIN_METRICS) + len(OURA_METRICS))
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '

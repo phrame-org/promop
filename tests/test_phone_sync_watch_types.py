@@ -257,3 +257,40 @@ def test_the_registry_and_the_minting_migration_and_fixtures_name_the_same_conce
         assert code in fixtures, code
         assert fixtures[code]['concept_id'] == row['concept_id']
         assert fixtures[code]['concept_name'] == row['concept_name']
+
+
+def test_ios_27_hrv_rmssd_is_read_as_the_metric_garmin_and_oura_feed():
+    # #3032: the same hrv_rmssd key (and its 30-day field), a day's mean.
+    batch = read([record(HK + 'HeartRateVariabilityRMSSD', 40, unit='ms', id='a'),
+                  record(HK + 'HeartRateVariabilityRMSSD', 50, unit='ms', id='b')])
+    assert values(batch) == [('hrv_rmssd', '2026-11-20', 40.0), ('hrv_rmssd', '2026-11-20', 50.0)]
+    assert batch.unrecognized == [] and batch.rejected == 0
+    assert 'hrv_rmssd' in WEARABLE_METRIC_FIELDS and 'hrv_rmssd' not in WEARABLE_PHONE_METRICS
+    assert apple_metric_codes()['hrv_rmssd'] == HK + 'HeartRateVariabilityRMSSD'
+
+
+def test_exercise_time_sent_by_a_direct_healthkit_sender_is_read_as_active_minutes():
+    # #3032: PromopSync sends it in the SDK's record shape; the SDK itself cannot.
+    batch = read([record(HK + 'AppleExerciseTime', 12, unit='min', id='a'),
+                  record(HK + 'AppleExerciseTime', 8, unit='min', id='b')])
+    assert values(batch) == [('active_minutes', '2026-11-20', 12.0), ('active_minutes', '2026-11-20', 8.0)]
+    assert batch.unrecognized == [] and batch.rejected == 0
+
+
+@pytest.mark.django_db
+def test_the_seed_proposes_apple_rmssd_at_the_concept_garmin_and_oura_use():
+    from django.core.management import call_command
+    from omop_core.models import SourceCodeConceptMapping
+    from tests.factories import ConceptFactory, DomainFactory, VocabularyFactory
+
+    concept = ConceptFactory(
+        vocabulary=VocabularyFactory(vocabulary_id='phrame-wearable'),
+        concept_code='phrame-wear-hrv-rmssd', domain=DomainFactory(domain_id='Measurement'),
+        standard_concept=None)
+    call_command('seed_wearable_device_mappings')
+    sccm = SourceCodeConceptMapping.objects.get(
+        source_vocabulary_id='Apple', source_code=HK + 'HeartRateVariabilityRMSSD',
+        organization__isnull=True)
+    assert (sccm.status, sccm.target_concept_id, sccm.metric_key, sccm.omop_table) == (
+        'proposed', concept.pk, 'hrv_rmssd', 'measurement')
+    assert sccm.category == 'Heart & Cardiovascular'

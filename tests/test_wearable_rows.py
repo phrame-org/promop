@@ -121,9 +121,10 @@ def test_each_device_names_a_metric_its_own_way():
 
     assert {k: (c.vocabulary, c.source_code, c.table) for k, c in garmin.items()} == {
         'steps': ('Garmin', 'steps', 'observation'), 'resting_hr': ('Garmin', 'resting_hr', 'measurement')}
-    # Apple has no code for a metric HealthKit does not export under.
+    # Apple has no code for a metric HealthKit does not export under. RMSSD is iOS 27's (#3032).
     assert {k: c.source_code for k, c in apple.items()} == {
-        'steps': 'HKQuantityTypeIdentifierStepCount', 'sleep_duration': 'HKCategoryTypeIdentifierSleepAnalysis'}
+        'steps': 'HKQuantityTypeIdentifierStepCount', 'sleep_duration': 'HKCategoryTypeIdentifierSleepAnalysis',
+        'hrv_rmssd': 'HKQuantityTypeIdentifierHeartRateVariabilityRMSSD'}
     # Health Connect's record types; a metric with none is filed under its own key.
     assert {k: c.source_code for k, c in android.items()} == {
         'steps': 'StepsRecord', 'hrv_rmssd': 'HeartRateVariabilityRmssdRecord',
