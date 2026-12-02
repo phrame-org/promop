@@ -366,7 +366,7 @@ WEARABLE_ARTIFACT_BOUNDS = {
 WEARABLE_METRIC_FIELDS = {
     'steps': (('median_daily_steps_30d', 'Median Daily Steps'),
               ('activity_trend_30d', 'Activity Trend')),
-    'active_minutes': (('active_minutes_per_day_30d', 'Active Minutes / Day'),),
+    'active_minutes': (('active_minutes_per_day_30d', 'Exercise (Intensity) Minutes / Day'),),
     'resting_hr': (('resting_heart_rate_avg_30d', 'Resting Heart Rate (bpm)'),),
     'hrv_sdnn': (('hrv_sdnn_avg_30d', 'HRV SDNN (ms)'),),
     'hrv_rmssd': (('hrv_rmssd_avg_30d', 'HRV RMSSD (ms)'),),

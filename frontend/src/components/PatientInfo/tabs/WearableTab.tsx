@@ -54,7 +54,7 @@ interface Props {
 
 const METRIC_LABELS: Record<string, string> = {
   steps: 'Steps',
-  active_minutes: 'Active Minutes',
+  active_minutes: 'Exercise (Intensity) Minutes',
   resting_hr: 'Resting Heart Rate',
   hrv_sdnn: 'HRV SDNN',
   hrv_rmssd: 'HRV RMSSD',
@@ -786,7 +786,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
-            label="Active Minutes / Day"
+            label="Exercise (Intensity) Minutes / Day"
             name="active_minutes_per_day_30d"
             descriptor={descriptors.active_minutes_per_day_30d}
             showReason={false}

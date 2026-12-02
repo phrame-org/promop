@@ -42,7 +42,7 @@ const WEARABLE_GROUPS: { title: string; metrics: WearableMetric[] }[] = [
     title: "Activity",
     metrics: [
       { field: "median_daily_steps_30d", label: "Steps", unit: "steps/day" },
-      { field: "active_minutes_per_day_30d", label: "Active Minutes", unit: "min/day" },
+      { field: "active_minutes_per_day_30d", label: "Exercise (Intensity) Minutes", unit: "min/day" },
       { field: "distance_km_per_day_30d", label: "Distance", unit: "km/day" },
       { field: "activity_trend_30d", label: "Trend", unit: "" },
     ],
