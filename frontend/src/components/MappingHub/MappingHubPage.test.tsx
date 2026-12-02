@@ -51,9 +51,12 @@ describe("MappingHubPage Disease Mapping card", () => {
     expect(await screen.findByText("3 to review")).toBeInTheDocument();
     expect(screen.getByText("7 mappings")).toBeInTheDocument();
     expect(screen.getByText("4 overrides")).toBeInTheDocument();
-    for (const name of ["Disease Relevance", "Disease Category", "Chronic Conditions"]) {
+    const order = ["Disease Category", "Chronic Conditions", "Disease Relevance"];
+    for (const name of order) {
       expect(screen.getAllByRole("heading", { name })).toHaveLength(1);
     }
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings.filter((t) => order.includes(t ?? ""))).toEqual(order);
     expect(screen.queryByRole("heading", { name: "Disease Mapping", level: 2 })).toBeInTheDocument();
   });
 
