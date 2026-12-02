@@ -2059,6 +2059,15 @@ redirect that would add one.
     where Athena has one, else a local phrame-wearable concept minted by
     migration 0383 and `concept_fixtures.py`. Until a curator approves a
     mapping the rows are unresolved or provisional.
+  - **iOS 27 HRV RMSSD and a direct exercise-time sender (#3032).** The SDK sends
+    `HeartRateVariabilityRMSSD` on iOS 27+; it is read as `hrv_rmssd`, the metric
+    Garmin, Oura and Health Connect feed (so it has the 30-day field, and no
+    `WEARABLE_PHONE_METRICS` entry), filed under its HealthKit identifier and seeded
+    *proposed* at `phrame-wear-hrv-rmssd` (`APPLE_RMSSD_METRICS`). Apple Exercise Time
+    is something the SDK cannot send, but the server already reads it as
+    `active_minutes`: the PromopSync app sends it directly, in the SDK's record shape,
+    to the same `sdk/users/<id>/sync` route with the SDK's own token, so nothing here
+    needed a new route.
   - **Not available through the SDK** (so nothing to map): exercise and
     stand minutes, walking heart rate average, environmental and headphone
     audio levels, AFib burden, ECG. A unit this module does not

@@ -417,6 +417,10 @@ _APPLE_PHONE_TYPE_MAP = {
     'HKQuantityTypeIdentifierWaistCircumference': 'waist_circumference',
     'HKQuantityTypeIdentifierBloodPressureSystolic': 'blood_pressure_systolic',
     'HKQuantityTypeIdentifierBloodPressureDiastolic': 'blood_pressure_diastolic',
+    # iOS 27 adds RMSSD beside SDNN. It is the same metric Garmin, Oura and Health
+    # Connect feed (``hrv_rmssd``, with its 30-day field), so it is not a phone-only
+    # metric and has no ``WEARABLE_PHONE_METRICS`` entry (#3032).
+    'HKQuantityTypeIdentifierHeartRateVariabilityRMSSD': 'hrv_rmssd',
 }
 # Category records whose value is how long they lasted, in minutes.
 _APPLE_PHONE_DURATION_TYPES = {
