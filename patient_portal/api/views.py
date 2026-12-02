@@ -491,7 +491,11 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             patient_info, data=patch_data, partial=True,
             # A dated correction names its day even when the number and unit
             # are unchanged, so its pair is still the reader's fact.
-            context={'dated_fields': set(fact_dates)},
+            # A reading dated `as_of` (a questionnaire answer, a confirmation) is
+            # an authored edit of that day even when its value repeats: without
+            # this the serializer calls a repeated pair an echo, and the retry
+            # path then re-projects it on the first answer's day (#3030).
+            context={'dated_fields': set(fact_dates) | set(as_of or {})},
         )
         serializer.is_valid(raise_exception=True)
         # Read against the locked row: only a key whose value moved is an edit.

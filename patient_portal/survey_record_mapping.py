@@ -654,7 +654,8 @@ def apply_response(response) -> Applied | None:
             # pending on purpose (it is what derivation compares against).
             projected_pairs = {
                 source for source, canonical in SOURCE_PAIR_CANONICALS.items()
-                if source in patch and canonical in projections}
+                if source in patch and canonical in projections
+                and canonical not in pending}
             covered_pairs = {
                 field for source in projected_pairs for field in SOURCE_PAIR_FIELDS[source]}
             unprojected = [field for field in pending
@@ -772,12 +773,16 @@ def _answer_groups(mapping: dict[str, Any]) -> dict[str, frozenset[str]]:
             join(rule['field'], rule['precision_field'])
     for principal, day in _FACT_DAY_COMPANIONS.items():
         join(principal, day)
-    from omop_core.services.source_pair_dates import SOURCE_PAIR_CANONICALS
+    from omop_core.services.source_pair_dates import (
+        SOURCE_PAIR_CANONICALS, SOURCE_PAIR_FIELDS,
+    )
     for source, canonical in SOURCE_PAIR_CANONICALS.items():
-        # A source pair and the read-model it projects through are one answer:
-        # dropping only the canonical would let the serializer add it back from
-        # the source the patch still carries (#3030).
-        join(source, canonical)
+        # A source pair, its unit and the read-model it projects through are one
+        # answer: dropping only the canonical would let the serializer add it
+        # back from the source, and dropping only the value would leave a
+        # unit-only patch (#3030).
+        for member in SOURCE_PAIR_FIELDS.get(source, (source,)):
+            join(member, canonical)
 
     groups: dict[str, set[str]] = {}
     for name in parent:
@@ -873,20 +878,6 @@ def _alias_witness_fields() -> frozenset[str]:
             - set(_FLC_FIELDS) - {'qtcf_value'})
 
 
-@lru_cache(maxsize=1)
-def _numeric_fact_fields() -> frozenset[str]:
-    """Lab fields whose reader answers only from a numeric value.
-
-    The scalar reader and QTcF both require ``value_as_number``; the count
-    selection can answer an explicit unknown from a row without one, so it is
-    left out. Kept apart from ``_alias_witness_fields``: QTcF takes no alias
-    codes but still requires a number.
-    """
-    from omop_core.services.patient_record_service import BLOOD_COUNT_FIELDS, LAB_FIELDS
-
-    return frozenset(LAB_FIELDS) - set(BLOOD_COUNT_FIELDS)
-
-
 def _lab_alias_codes(fields) -> dict[str, tuple[str, ...]]:
     """The approved LOINC codes that route a Measurement to each lab field.
 
@@ -944,14 +935,18 @@ def _fact_matches(field: str, projection: dict[str, Any],
         else:
             match |= Q(**{source_field: source})
         matches[table] = match
+    # A code branch answers from a result; the exact descriptor/mapping
+    # witnesses above may read a text column a curated reader converts, so the
+    # number requirement belongs to this branch only (#3030 review).
+    numeric = Q(value_as_number__isnull=False)
     for code in _fact_codes(field):
         # A field whose own extractor reads the code and the source value a row
         # keeps when the vocabulary that resolves it is not loaded.
         for table in _FACT_TABLES:
             _, concept_field, source_field, _, _ = models[table]
             match = matches.get(table) or Q(pk__in=[])
-            match |= Q(**{f'{concept_field}__concept_code': code})
-            match |= Q(**{source_field: code})
+            match |= (Q(**{f'{concept_field}__concept_code': code})
+                      | Q(**{source_field: code})) & numeric
             matches[table] = match
     if alias_codes:
         # A lab alias is the Measurement's *effective* code: its concept code
@@ -965,9 +960,17 @@ def _fact_matches(field: str, projection: dict[str, Any],
         not_loinc = (Q(**{f'{code_field}__isnull': True})
                      | Q(**{code_field: ''})
                      | ~Q(**{f'{code_field}__regex': LOINC_CODE_PATTERN}))
+        source_empty = (Q(**{f'{source_field}__isnull': True})
+                        | Q(**{f'{source_field}': ''}))
         match = matches.get('measurement') or Q(pk__in=[])
-        match |= (Q(**{f'{code_field}__in': alias_codes})
-                  | (not_loinc & Q(**{f'{source_field}__in': alias_codes})))
+        # The effective code, exactly as ``_measurement_code`` picks it: a
+        # LOINC-shaped concept code wins; else the source value; else the
+        # concept code again when there is no source value.
+        match |= (((Q(**{f'{code_field}__regex': LOINC_CODE_PATTERN})
+                    & Q(**{f'{code_field}__in': alias_codes}))
+                   | (not_loinc & Q(**{f'{source_field}__in': alias_codes}))
+                   | (not_loinc & source_empty & Q(**{f'{code_field}__in': alias_codes})))
+                  & numeric)
         matches['measurement'] = match
     if name:
         for table, match in matches.items():
@@ -993,7 +996,7 @@ def _latest_field_fact(person, field: str, projection: dict[str, Any],
         rows = (model.objects
                 .filter(person=person, is_erroneous=False, confidence__isnull=True)
                 .filter(match))
-        if field in _FACT_NUMERIC or field in _numeric_fact_fields():
+        if field in _FACT_NUMERIC:
             # The extractor answers from a number only; a text-only row of the
             # same concept must not hold every answer back.
             rows = rows.filter(value_as_number__isnull=False)

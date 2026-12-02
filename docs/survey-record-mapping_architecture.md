@@ -179,8 +179,10 @@ import (#2426, #3030).
 
 Not witnesses: the blood-count and FLC readers select a row by other rules (a
 newer unusable result is an explicit unknown, a singleton can be skipped), the
-QTcF reader re-reads its concept after the lab pass, and a field whose
-projection is a current-state occurrence has none. Those remain in #3030.
+QTcF reader re-reads its concept after the lab pass, a result the reader finds by
+display name or historical concept name (not by a routed code) or cannot use in
+its unit, and a field whose projection is a current-state occurrence has none.
+Those remain in #3030.
 
 A response that cannot write a fact at all (no projection on the deployment)
 leaves its fields pending and logs them: nothing can order responses then, so

@@ -198,13 +198,19 @@ HB_MAPPING = {
 }
 
 
-@pytest.fixture
-def hb_mapped(settings, tmp_path):
-    (tmp_path / 'hb.json').write_text(json.dumps(HB_MAPPING))
+def _activate(settings, tmp_path, slug, rules):
+    definition = {**HB_DEFINITION, 'slug': slug}
+    mapping = {**HB_MAPPING, 'survey': slug, 'record': rules}
+    (tmp_path / f'{slug}.json').write_text(json.dumps(mapping))
     settings.PROLOG_RECORD_MAPPING_DIRS = [str(tmp_path)]
     settings.CELERY_BROKER_URL = ''
     srm.reset_cache()
-    yield load_definition(json.loads(json.dumps(HB_DEFINITION)), activate=True).version
+    return load_definition(json.loads(json.dumps(definition)), activate=True).version
+
+
+@pytest.fixture
+def hb_mapped(settings, tmp_path):
+    yield _activate(settings, tmp_path, 'hb-check', [{'field': 'hemoglobin_level', 'value': 12.0}])
     srm.reset_cache()
 
 
@@ -232,3 +238,90 @@ def test_a_repeated_pair_answer_projects_its_own_day(hemoglobin, patient, hb_map
     fact = Measurement.objects.get(person=record.person, measurement_concept_id=718)
     assert fact.measurement_date == answered.date()
     assert fact.measurement_datetime == answered
+
+
+def test_two_pair_submissions_on_different_days_are_two_readings(
+        hemoglobin, patient, settings, tmp_path):  # noqa: F811
+    """A repeated answer is a reading of its own day, not a retry of the first.
+
+    Without the echoed pair being treated as authored, the retry path hands the
+    serializer the first answer's day, and the second submission re-dates (or
+    rewrites) that fact instead of writing its own (#3030 review).
+    """
+    record, _ = patient
+    version = _activate(settings, tmp_path, 'hb-repeat',
+                        [{'field': 'hemoglobin_level', 'value': 12.0}])
+    day1 = timezone.now() - dt.timedelta(days=3)
+    day2 = day1 + dt.timedelta(days=2)
+
+    srm.apply_response(response_at(version, record, {}, day1))
+    srm.apply_response(response_at(version, record, {}, day2))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.pending_source_pair_dates['hemoglobin_level'] == day2.date().isoformat()
+    facts = list(Measurement.objects.filter(
+        person=record.person, measurement_concept_id=718).order_by('measurement_date'))
+    assert [fact.measurement_date for fact in facts] == [day1.date(), day2.date()]
+    assert facts[-1].measurement_datetime == day2
+
+
+def test_a_dropped_pair_takes_its_unit_and_leaves_the_other_answers(
+        hemoglobin, patient, settings, tmp_path):  # noqa: F811
+    """A pair is value, unit and canonical; an unrelated answer still applies."""
+    record, _ = patient
+    version = _activate(settings, tmp_path, 'hb-unit', [
+        {'field': 'hemoglobin_level', 'value': 12.0},
+        {'field': 'hemoglobin_level_units', 'value': 'g/dL'},
+        {'field': 'stage', 'value': 'III'},
+    ])
+    _newer_alias_fact(record, timezone.now() - dt.timedelta(days=1))
+
+    applied = srm.apply_response(
+        response_at(version, record, {}, timezone.now() - dt.timedelta(days=2)))
+
+    assert applied.fields == ['stage']
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert record.stage == 'III'
+    # The alias Measurement's post_save derivation reads it into the record; the
+    # response wrote neither the pair nor its unit.
+    assert float(record.hemoglobin_level) == 11.0
+    assert not Measurement.objects.filter(
+        person=record.person, measurement_concept_id=718).exists()
+
+
+def test_an_exact_mapping_text_result_is_a_witness(hemoglobin, patient):  # noqa: F811
+    """The curated reader converts a text result, so the exact witness has no numeric rule."""
+    record, _ = patient
+    answered = timezone.now() - dt.timedelta(days=2)
+    newer = timezone.now() - dt.timedelta(days=1)
+    Measurement.objects.create(
+        measurement_id=9704, person=record.person, measurement_concept_id=718,
+        measurement_date=newer.date(), measurement_datetime=newer,
+        measurement_type_concept_id=32817, value_as_string='12',
+        measurement_source_value='718-7')
+
+    dropped = srm._newer_fields(
+        {'hemoglobin_g_dl': 12.0}, _projections(), srm._answer_groups({'record': []}),
+        record.person, record, answered.date(), answered)
+
+    assert 'hemoglobin_g_dl' in dropped
+
+
+def test_an_older_clear_yields_to_a_newer_alias_import(
+        hemoglobin, patient, settings, tmp_path):  # noqa: F811
+    """A clear is an answer too: it does not withdraw a newer imported value."""
+    record, _ = patient
+    set_version = _activate(settings, tmp_path, 'hb-set', [{'field': 'hemoglobin_level', 'value': 12.0}])
+    day1 = timezone.now() - dt.timedelta(days=4)
+    srm.apply_response(response_at(set_version, record, {}, day1))
+    # A deferred import (the bulk write's `?skip_refresh=true`): the record still
+    # holds the patient's own value and revision when the clear arrives.
+    from omop_core.signals import suppress_patient_record_refresh
+    with suppress_patient_record_refresh():
+        _newer_alias_fact(record, timezone.now() - dt.timedelta(days=1))
+    clear_version = _activate(settings, tmp_path, 'hb-clear', [{'field': 'hemoglobin_level', 'value': None}])
+
+    srm.apply_response(response_at(clear_version, record, {}, day1 + dt.timedelta(days=1)))
+
+    record = PatientRecord.objects.get(pk=record.pk)
+    assert float(record.hemoglobin_level) == 12.0
