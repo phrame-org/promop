@@ -1627,6 +1627,42 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 profile_changes.setdefault('longitude', None)
     if direct:
         previous_direct = {name: getattr(record, name, None) for name in direct}
+        # An unchanged ECOG score is not a new assessment. The shared form can
+        # echo it on a save of another field; projecting that echo would write
+        # a same-day fact and, with the date pairing, redate the record
+        # (#2988 back-merge). The editor's own row sends a dated pair, so the
+        # supplied day must equal the record's day: a different day is a
+        # date-only correction. A pending score is a failed projection and is
+        # retried; a pending day alone is not a reason to write the score.
+        pending_fields = set(record.user_edited_fields or ())
+        score_pending = 'ecog_performance_status' in pending_fields
+        score_unchanged = (
+            'ecog_performance_status' in direct
+            and direct['ecog_performance_status']
+            == previous_direct.get('ecog_performance_status')
+        )
+        supplied_ecog_day = fact_dates.get('ecog_performance_status')
+        record_ecog_day = record.ecog_assessment_date
+        ecog_echo = (
+            score_unchanged
+            and not score_pending
+            and (supplied_ecog_day is None or supplied_ecog_day == record_ecog_day)
+        )
+        # The score's fact and its assessment day are written on the same day.
+        # Resolve it once, so the projection and the record cannot straddle
+        # local midnight. An undated shared-form retry is a new reading today:
+        # the record's day may belong to an unrelated earlier edit, and a
+        # questionnaire retry comes through its own writer with `as_of`.
+        ecog_fact_date = supplied_ecog_day or timezone.localdate()
+        if 'ecog_performance_status' in direct and not ecog_echo:
+            fact_dates.setdefault('ecog_performance_status', ecog_fact_date)
+        ecog_date_only = (
+            'ecog_performance_status' in direct
+            and direct['ecog_performance_status'] is not None
+            and score_unchanged
+            and supplied_ecog_day is not None
+            and supplied_ecog_day != record_ecog_day
+        )
         # A submitted SLiM value equal to the stored one is an autosave echo,
         # not a reader edit. It must not become a pending pair or project a new
         # same-day fact; the next refresh would then remove the marker and
@@ -1651,6 +1687,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         for name in slim_echoes:
             # An unchanged SLiM echo is not a fact anyone authored now.
             side_effect_projections.pop(name, None)
+        if ecog_echo:
+            # An unchanged ECOG echo is not an assessment taken now.
+            side_effect_projections.pop('ecog_performance_status', None)
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
@@ -1666,8 +1705,10 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 setattr(record, f'{field}_units', unit)
                 unit_fields.add(f'{field}_units')
         # An echo is written but not protected: it is not the reader's edit.
+        ecog_echoes = {'ecog_performance_status'} if ecog_echo else set()
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
+            - ecog_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1686,10 +1727,65 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # An echo was written (it just matched what was there); report it as
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
-            clinical_direct | (echo_fields & set(direct)) | slim_echoes)
+            clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes)
+        ecog_moved = False
+        if ecog_date_only and 'ecog_performance_status' in side_effect_projections:
+            # A date-only correction moves the fact this writer owns, as the
+            # native PATCH does. Upserting a new day would leave the older
+            # fact newer than the correction, and the next refresh would put
+            # it back.
+            from omop_core.services.omop_projection import (
+                AmbiguousFactDateError, move_owned_fact_date, projected_fact_id,
+            )
+            # Move only the fact behind the day the record shows. Another
+            # table's newer fact, or an older owned result, must not be the
+            # one this correction silently relocates.
+            displayed_id = projected_fact_id(
+                person, 'ecog_performance_status',
+                direct['ecog_performance_status'],
+                side_effect_projections['ecog_performance_status'],
+                record_ecog_day,
+                type_concept_id=(authorship or {}).get('type_concept_id'),
+            )
+            moved = None
+            if displayed_id is not None:
+                try:
+                    moved = move_owned_fact_date(
+                        person, 'ecog_performance_status',
+                        direct['ecog_performance_status'],
+                        side_effect_projections['ecog_performance_status'],
+                        supplied_ecog_day,
+                        type_concept_id=(authorship or {}).get('type_concept_id'),
+                        fact_id=displayed_id,
+                    )
+                except AmbiguousFactDateError as exc:
+                    raise WriteRefused(str(exc)) from exc
+            if moved is False:
+                raise WriteRefused(
+                    'This result was not written here, so its date cannot be '
+                    'corrected. Edit the value to record a corrected result.')
+            if moved is not None:
+                ecog_moved = True
+                side_effect_projections.pop('ecog_performance_status', None)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))
+        if ecog_moved:
+            acknowledged.add('ecog_performance_status')
+        if 'ecog_performance_status' in acknowledged:
+            # The score's fact is written: give the record its day, not a
+            # read-back. This is the same pairing the native PATCH does
+            # (#2988); without it the shared form's Save result leaves the
+            # date empty or stale until a later refresh.
+            from omop_core.services.patient_record_service import pair_ecog_assessment_date
+            previous_assessment_date = record.ecog_assessment_date
+            if pair_ecog_assessment_date(record, ecog_fact_date):
+                record.save(update_fields=[
+                    'ecog_assessment_date', 'user_edited_fields'])
+                write_record_revisions(
+                    record,
+                    {'ecog_assessment_date': previous_assessment_date},
+                    changed_by=changed_by)
         if direct_bilirubin_units.PAIR_FIELD in acknowledged:
             # The pair is one fact: a successful projection confirms the
             # companion unit too, or it would re-attach to a later import.
