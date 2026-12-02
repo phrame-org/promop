@@ -8833,13 +8833,14 @@ class SeedWearableDeviceSourceUnitsTest(TestCase):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS,
             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS,
+            APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS,
             GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS,
         )
         call_command('seed_wearable_device_mappings', verbosity=0)
         for vocabulary, categories, measure_classes, metric_keys in (
-            ('Apple', {**APPLE_CATEGORIES, **APPLE_PHONE_CATEGORIES},
-             {**APPLE_MEASURE_CLASSES, **APPLE_PHONE_MEASURE_CLASSES},
-             {**APPLE_METRIC_KEYS, **APPLE_PHONE_METRIC_KEYS}),
+            ('Apple', {**APPLE_CATEGORIES, **APPLE_PHONE_CATEGORIES, **APPLE_RMSSD_CATEGORIES},
+             {**APPLE_MEASURE_CLASSES, **APPLE_PHONE_MEASURE_CLASSES, **APPLE_RMSSD_MEASURE_CLASSES},
+             {**APPLE_METRIC_KEYS, **APPLE_PHONE_METRIC_KEYS, **APPLE_RMSSD_METRIC_KEYS}),
             ('Garmin', GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS),
         ):
             rows = self._rows().filter(source_vocabulary_id=vocabulary)
