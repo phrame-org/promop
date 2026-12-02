@@ -669,7 +669,12 @@ def merge_readings(stored, incoming, today=None):
               for day, metrics in (stored if isinstance(stored, dict) else {}).items()
               if isinstance(metrics, dict)}
     samples = []
+    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
     for (metric_key, day), summaries in incoming.items():
+        if metric_key in SUMMED_READINGS and day.isoformat() < cutoff:
+            # The day's other summaries are no longer held, so this one alone
+            # would replace the day's total with a part of it.
+            continue
         held = stored.setdefault(day.isoformat(), {}).setdefault(metric_key, {})
         for summary, (total, count) in summaries.items():
             held[summary] = [round(total, 4), count]
@@ -681,7 +686,6 @@ def merge_readings(stored, incoming, today=None):
                 metric_key=metric_key, date=day,
                 value=round(sum(pair[0] for pair in totals)
                             / (1 if metric_key in SUMMED_READINGS else readings), 2)))
-    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
     stored = {day: metrics for day, metrics in stored.items() if day >= cutoff}
     return stored, samples
 

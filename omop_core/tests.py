@@ -2752,6 +2752,7 @@ class WearableConceptMappingTest(TestCase):
             'body_fat_pct': ['body fat'],
             # The awake span, not the sleep-stage durations beside it.
             'sleep_awake': ['awakening'],
+            'activity_time': ['activity time'],
             'sleep_latency': ['falling asleep'],
             'sleep_time_in_bed': ['in bed'],
             'body_water_pct': ['body water'],
@@ -2976,6 +2977,9 @@ class WearableConceptMappingTest(TestCase):
         mig = import_module(
             'omop_core.migrations.0143_seed_wearable_runtime_concepts')
         installed = {_phrame(r['concept_code']) for r in mig._HK_WEARABLE_CONCEPTS}
+        # Oura's activity time was minted later, by 0393 (#3048).
+        installed.add(import_module(
+            'omop_core.migrations.0393_mint_oura_activity_time_concept').CONCEPT['concept_code'])
         local_metrics = {
             code for metric, code in WEARABLE_CONCEPT_CODE.items()
             if WEARABLE_CONCEPT_VOCAB[metric] != 'LOINC'
@@ -8195,17 +8199,17 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
         from omop_core.management.commands.seed_wearable_device_mappings import APPROVED_ROWS
         self.assertEqual(oura.count(), 23)
-        # All proposed but the four standard-LOINC rows of #3048, seeded approved.
+        # All proposed but the rows #3048 seeds approved.
         approved = {code for _vocabulary, code in APPROVED_ROWS}
         self.assertEqual(set(oura.filter(status='approved').values_list('source_code', flat=True)), approved)
-        self.assertEqual(oura.exclude(status='approved').count(), 19)
+        self.assertEqual(oura.exclude(status='approved').count(), 18)
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')
         self.assertFalse(oura.filter(source_code__contains='sdnn').exists())
         # Oura's codes are not Garmin's spellings.
         self.assertFalse(oura.filter(source_code='steps').exists())
         self.assertEqual(set(resolve_wearable_mappings('oura')),
-                         {'sleep_latency', 'sleep_time_in_bed', 'workout_minutes', 'height'})
+                         {'sleep_latency', 'sleep_time_in_bed', 'workout_minutes', 'height', 'active_minutes'})
         oura.filter(source_code='oura_steps').update(status='approved')
         self.assertIn('steps', resolve_wearable_mappings('oura'))
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})

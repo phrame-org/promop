@@ -526,6 +526,8 @@ _CONCEPTS = [
     _hk(18, 'Mindful session time', 'Measurement', 'Clinical Observation', 'phrame-wear-mindful-min'),
     _hk(19, 'Workout time', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-min'),
     _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-count'),
+    # Oura's movement-based activity time (#3048), minted by migration 0393.
+    _hk(21, 'Activity time, medium and high intensity (movement-based)', 'Observation', 'Clinical Observation', 'phrame-wear-activity-time'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do

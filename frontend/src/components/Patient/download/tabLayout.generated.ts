@@ -1198,6 +1198,10 @@ export const TAB_LAYOUT: TabLayout = {
           "active_minutes_per_day_30d"
         ],
         [
+          "Activity Time, Medium + High (min/day)",
+          "activity_minutes_per_day_30d"
+        ],
+        [
           "Workout Minutes (per workout day)",
           "workout_minutes_per_day_30d"
         ],

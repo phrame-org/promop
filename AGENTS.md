@@ -1527,6 +1527,7 @@ since the phone sync stores them under the same concepts.
 | `height` (#3048) | 8302-2 | `personal_info` (only the height is kept), as a reading of the sync's day | no (the phone sync reads it) |
 | `workout_minutes` (#3048) | 101691-4 | `workout` documents, start to end, added per day | `activities` push, added across a day's pushes (`SUMMED_READINGS`) |
 | `hrv_sdnn` (#3048) | 80404-7 | no | `healthSnapshot` push, its `sdrr_hrv` summary, a day's snapshots averaged |
+| `activity_time` (#3048) | phrame-wear-activity-time | `daily_activity` high + medium activity time, under the code `oura_active_minutes` | no |
 
 - **Seeds.** The Garmin rows are seeded approved and the Oura rows proposed, by
   `seed_wearable_device_mappings`; the #3048 Oura rows (`APPROVED_ROWS`: sleep latency, time in bed,
@@ -1535,8 +1536,25 @@ since the phone sync stores them under the same concepts.
   the seed (`SUPERSEDED_DESTINATIONS`); rows already stored at the old concept stay there until re-pointed.
 - **Workouts and height are optional Oura reads** (`_fetch_optional`, scopes `workout` and `personal`,
   now in `SCOPES`), after the heart-rate series and on its rule: a connection made before the scopes
-  were asked for gets `optional_refused` in the sync answer and the tab asks for a reconnect; it never
-  holds the window back. Of the profile only `height` leaves the fetch.
+  were asked for gets `optional_refused` (401 or 403 only) in the sync answer and the tab asks for a
+  reconnect; a refusal never holds the window back. Workouts are read before the heart-rate series,
+  and workouts cut short by the budget make the sync `incomplete`, so the window is read again. Of the profile only `height` leaves the fetch.
+- **Oura's activity time is not intensity minutes.** Oura's medium and high activity time is
+  movement-based (ordinary brisk walking counts); Garmin's and Apple's `active_minutes` (55411-3) are
+  heart-rate based, and the two can differ many-fold for one person. So `oura_active_minutes` maps to a
+  local concept (migration 0393) with its own field, `activity_minutes_per_day_30d`; the parser still
+  emits the metric as `active_minutes` and the source code is unchanged, so only the mapping moved.
+- **A seed that moves a row (`SUPERSEDED_DESTINATIONS`) queues the re-point** of rows stored at the old
+  concept or unresolved (`repoint_jobs.queue_repoint`), and only moves a row nobody proposed, reviewed
+  or annotated; one a curator decided is left and reported. A code a push or sync queued before the seed
+  ran is approved by it while it has no destination and nobody has touched it (any seeded-approved row).
+- **Height is a device's rows only, and a profile's never outranks a measurement.** The 30-day height
+  reads rows of the wearable type concept (`_DEVICE_ONLY_CODES`): hospitals record height at the same
+  concept in their own units. It does not count toward coverage (`_NOT_WORN_METRICS`). The General
+  tab's `height` skips `oura_height` rows (`PROFILE_HEIGHT_SOURCE`): a profile entry is written on
+  every sync day.
+- **A Garmin activity for a day older than `READINGS_KEPT_DAYS` is not written**: the day's other
+  activities are no longer held, and it alone would replace the day's total.
 - **Workout minutes is the mean over days that had a workout**, not over every day: a day without one
   has no row. **An existing instance needs
   `manage.py seed_wearable_device_mappings` run once** (it is not a migration), or the new codes

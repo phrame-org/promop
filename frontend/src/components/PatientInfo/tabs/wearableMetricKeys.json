@@ -1,6 +1,7 @@
 {
   "active_energy_per_day_30d": "active_energy",
   "active_minutes_per_day_30d": "active_minutes",
+  "activity_minutes_per_day_30d": "activity_time",
   "activity_trend_30d": "steps",
   "awake_hours_avg_30d": "sleep_awake",
   "basal_energy_per_day_30d": "basal_energy",

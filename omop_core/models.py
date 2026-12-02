@@ -4343,6 +4343,7 @@ class PatientRecord(models.Model):
     body_fat_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body fat percentage over last 30 days (%)")
     systolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean systolic blood pressure from a cuff over last 30 days (mmHg)")
     diastolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean diastolic blood pressure from a cuff over last 30 days (mmHg)")
+    activity_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean daily medium and high activity time from movement (Oura) over last 30 days (minutes)")
     sleep_latency_min_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean time to fall asleep over last 30 days (minutes)")
     time_in_bed_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly time in bed over last 30 days (hours)")
     body_water_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body water percentage from a scale over last 30 days (%)")

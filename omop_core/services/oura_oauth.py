@@ -450,18 +450,22 @@ def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, 
     if len(result.unavailable) == len(ENDPOINTS):
         raise OuraOAuthError(NO_ACCESS, 409, 403)
     if not result.incomplete:
-        _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
+        # Workouts cover the whole window, the heart-rate series only its last
+        # days, so workouts go first: what the budget cuts short is the series.
         _fetch_optional(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
+    if not result.incomplete:
+        _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
     return result
 
 
 def _fetch_optional(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):
     """Read the workouts of the window and the profile (for its height).
 
-    Optional, after the rest, as the heart-rate series is: a refusal (a scope
-    that is off, or a connection made before it was asked for) is reported in
-    ``optional_refused``, and an Oura error or the budget running out costs
-    only these documents. Only the profile's height is kept.
+    Optional, after the required kinds: a refusal (401 or 403: a scope that is
+    off, or a connection made before it was asked for) is reported in
+    ``optional_refused`` and any other Oura error costs only these documents.
+    Workouts cut short by the budget make the read ``incomplete``, so the
+    window is read again. Only the profile's height is kept.
     """
     headers = {'Authorization': f'Bearer {access_token}'}
     own = session is None
@@ -474,6 +478,9 @@ def _fetch_optional(access_token, start, end, result, *, session=None, clock=tim
                 if (deadline is not None and clock() > deadline) \
                         or sum(map(len, result.documents.values())) >= MAX_DOCUMENTS:
                     result.documents[kind] = []        # a part of a day is not its total
+                    if kind == 'workout':
+                        # The window must be read again, or its older days never are.
+                        result.incomplete = True
                     break
                 params = {}
                 if kind == 'workout':
@@ -484,7 +491,7 @@ def _fetch_optional(access_token, start, end, result, *, session=None, clock=tim
                     payload = _call('GET', f'{API_BASE}/{path}', session=session, params=params, headers=headers)
                 except OuraOAuthError as exc:
                     result.documents[kind] = []
-                    if exc.upstream in (400, 401, 403, 422):
+                    if exc.upstream in (401, 403):
                         result.optional_refused.append(kind)
                     logger.info('oura_optional_skipped kind=%s upstream=%s', kind, exc.upstream)
                     break
@@ -503,6 +510,7 @@ def _fetch_optional(access_token, start, end, result, *, session=None, clock=tim
                     break
             else:
                 result.documents[kind] = []            # pages kept coming: a part
+                result.incomplete = True
     finally:
         if own:
             session.close()

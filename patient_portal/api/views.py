@@ -5479,6 +5479,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'body_fat_pct': '%',
             'bp_systolic': 'mm[Hg]',
             'bp_diastolic': 'mm[Hg]',
+            'activity_time': 'min',
             'sleep_latency': 'min',
             'sleep_time_in_bed': 'h',
             'body_water_pct': '%',

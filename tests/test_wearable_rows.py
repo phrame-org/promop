@@ -18,7 +18,7 @@ from omop_core.mapping.code_resolution import (
     choose_proposal, proposal_percent, provisional_proposal,
 )
 from omop_core.models import (
-    Measurement, Observation, PatientRecord, PatientRecordConfidence, PatientSourceCode,
+    Concept, Measurement, Observation, PatientRecord, PatientRecordConfidence, PatientSourceCode,
     SourceCodeConceptMapping, WearableUpload,
 )
 from omop_core.services import garmin_connect, garmin_oauth, open_wearables, wearable_parsers, wearable_rows
@@ -492,3 +492,65 @@ def test_the_phone_heart_rate_range_is_seeded_at_standard_loinc():
     from omop_core.services.mappings import WEARABLE_PHONE_METRICS
     assert (WEARABLE_PHONE_METRICS['heart_rate_min']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_min']['code']) == ('LOINC', '8883-1')
     assert (WEARABLE_PHONE_METRICS['heart_rate_max']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_max']['code']) == ('LOINC', '8873-2')
+
+
+# ── #3048: height, and Oura's activity time ──────────────────────────────────
+
+def _height_rows(person, value, source_value, type_concept, days=8, unit='cm'):
+    concept = (Concept.objects.filter(vocabulary_id='LOINC', concept_code='8302-2').first()
+               or ConceptFactory(vocabulary=VocabularyFactory(vocabulary_id='LOINC'), concept_code='8302-2',
+                                 domain=DomainFactory(domain_id='Measurement'), standard_concept='S'))
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(days):
+            MeasurementFactory(person=person, measurement_concept=concept,
+                               measurement_date=today - timedelta(days=back), value_as_number=value,
+                               measurement_source_value=source_value, unit_source_value=unit,
+                               measurement_type_concept=type_concept)
+
+
+def _wearable_type():
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    return (Concept.objects.filter(pk=WEARABLE_TYPE_CONCEPT_ID).first()
+            or ConceptFactory(concept_id=WEARABLE_TYPE_CONCEPT_ID))
+
+
+def test_the_wearable_height_reads_a_devices_rows_and_never_a_hospitals():
+    """A hospital records height at the same concept, in its own unit and years apart."""
+    from omop_core.services.patient_record_service import _get_vitals_data
+    person = PatientRecordFactory().person
+    _height_rows(person, 65, 'HEIGHT', ConceptFactory(), days=1, unit='in')
+    assert 'body_height_cm_avg_30d' not in _get_wearable_data(person)
+    # A patient with no device has no wearable window either.
+    assert not _get_wearable_data(person).get('wearable_last_sync_at')
+
+    _height_rows(person, 180, 'oura_height', _wearable_type())
+    data = _get_wearable_data(person)
+    assert float(data['body_height_cm_avg_30d']) == 180.0
+    # A profile's height, written on every sync day, is no sign the ring was worn.
+    assert not data.get('wearable_coverage_ratio_30d')
+    # And the General tab keeps the measured height over the profile's newer rows.
+    assert _get_vitals_data(person)['height'] == 65
+
+
+def test_a_profile_height_is_the_general_tabs_only_when_nothing_was_measured():
+    from omop_core.services.patient_record_service import _get_vitals_data
+    person = PatientRecordFactory().person
+    _height_rows(person, 180, 'oura_height', _wearable_type(), days=2)
+    assert 'height' not in _get_vitals_data(person)
+
+
+def test_ouras_activity_time_and_intensity_minutes_are_two_fields():
+    person = PatientRecordFactory().person
+    intensity, activity = concept_for('active_minutes'), concept_for('activity_time')
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(8):
+            day = today - timedelta(days=back)
+            ObservationFactory(person=person, observation_concept=intensity, observation_date=day,
+                               value_as_number=4, observation_source_value='active_minutes')
+            ObservationFactory(person=person, observation_concept=activity, observation_date=day,
+                               value_as_number=60, observation_source_value='oura_active_minutes')
+    data = _get_wearable_data(person)
+    assert float(data['active_minutes_per_day_30d']) == 4.0
+    assert float(data['activity_minutes_per_day_30d']) == 60.0

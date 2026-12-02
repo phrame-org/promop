@@ -49,7 +49,7 @@ WINDOW_DAYS = 30
 _SUMMED = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'distance', 'flights_climbed',
     'active_energy', 'basal_energy',
-    'sleep_awake', 'sedentary_time', 'sleep_time_in_bed', 'workout_minutes',
+    'sleep_awake', 'sedentary_time', 'sleep_time_in_bed', 'workout_minutes', 'activity_time',
 })
 
 # What each field's number is, in words, for the chart's caption.

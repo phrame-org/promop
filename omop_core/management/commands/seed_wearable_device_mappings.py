@@ -23,6 +23,7 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     unit_evidence,
 )
 from omop_core.models import Concept, SourceCodeConceptMapping
+from omop_core.services import repoint_jobs
 from omop_core.services.mappings import WEARABLE_PHONE_METRICS
 from omop_core.services.wearable_parsers import apple_metric_codes
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
@@ -134,7 +135,9 @@ GARMIN_METRICS = [
 # resting heart rate it reports, and its sleep duration is time asleep.
 OURA_METRICS = [
     ('oura_steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
-    ('oura_active_minutes', 'Active minutes (high and medium activity)', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
+    # Movement-based (3 METs and up), so it has a concept of its own, apart from the
+    # heart-rate intensity minutes Garmin and Apple report at 55411-3 (#3048).
+    ('oura_active_minutes', 'Activity time (high and medium activity)', 'min', 'Observation', 'phrame-wearable', 'phrame-wear-activity-time', 'activity_time'),
     ('oura_resting_hr', 'Resting heart rate (lowest heart rate of the night)', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
     ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('oura_spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
@@ -246,7 +249,7 @@ GARMIN_MEASURE_CLASSES = by_code({
 })
 
 OURA_MEASURE_CLASSES = by_code({
-    'Direct measurement': ('oura_spo2', 'oura_respiratory_rate', 'oura_height'),
+    'Direct measurement': ('oura_spo2', 'oura_respiratory_rate'),
     'Aggregate over interval': (
         'oura_steps', 'oura_active_minutes', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
         'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time'),
@@ -254,7 +257,7 @@ OURA_MEASURE_CLASSES = by_code({
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
                              'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
-    'User-entered or device log': ('oura_workout_minutes',),
+    'User-entered or device log': ('oura_workout_minutes', 'oura_height'),
 })
 
 # {source_code: metric_key}, from the last element of each metric's tuple.
@@ -276,7 +279,7 @@ PROPOSED_ROWS = frozenset({
 # LOINC codes for exactly what the ring reports (#3048).
 APPROVED_ROWS = frozenset({
     ('Oura', 'oura_sleep_latency'), ('Oura', 'oura_sleep_time_in_bed'),
-    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'),
+    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'), ('Oura', 'oura_active_minutes'),
 })
 
 # A seeded row whose destination this seed has since changed: (vocabulary, code)
@@ -284,6 +287,7 @@ APPROVED_ROWS = frozenset({
 # approved, only while nobody has proposed, reviewed or re-pointed it.
 SUPERSEDED_DESTINATIONS = {
     ('Apple', 'HKWorkoutType#minutes'): ('phrame-wearable', 'phrame-wear-workout-min'),
+    ('Oura', 'oura_active_minutes'): ('LOINC', '55411-3'),
 }
 
 
@@ -414,18 +418,40 @@ class Command(BaseCommand):
                                 domain_id=domain, updated_at=timezone.now())
                         old = SUPERSEDED_DESTINATIONS.get((source_vocab, src_code))
                         if old and row_status == 'approved':
-                            SourceCodeConceptMapping.objects.filter(
+                            moved = list(SourceCodeConceptMapping.objects.filter(
+                                organization=None, source_vocabulary_id=source_vocab,
+                                source_code=src_code, status='proposed',
+                                proposed_by__isnull=True, reviewer__isnull=True, curator_note_at__isnull=True,
+                                target_concept__vocabulary_id=old[0], target_concept__concept_code=old[1]))
+                            SourceCodeConceptMapping.objects.filter(pk__in=[m.pk for m in moved]).filter(
                                 organization=None, source_vocabulary_id=source_vocab,
                                 source_code=src_code, status='proposed',
                                 proposed_by__isnull=True, reviewer__isnull=True,
                                 target_concept__vocabulary_id=old[0], target_concept__concept_code=old[1],
                             ).update(
-                                status='approved', target_concept=target,
+                                status='approved', target_concept=target, metric_key=described['metric_key'],
+                                source_code_description=desc[:255],
                                 destination_vocabulary_id=d_vocab, omop_table=omop_table,
                                 domain_id=domain, updated_at=timezone.now())
-                        if (source_vocab, src_code) in APPROVED_ROWS:
-                            # A code a sync queued before this seed ran: approved here
-                            # only while it has no destination and nobody has touched it.
+                            # Rows already stored at the old destination, or unresolved,
+                            # follow the mapping: the approval's own re-point, after commit.
+                            left = SourceCodeConceptMapping.objects.filter(
+                                organization=None, source_vocabulary_id=source_vocab, source_code=src_code,
+                                target_concept__vocabulary_id=old[0], target_concept__concept_code=old[1],
+                            ).exclude(pk__in=[m.pk for m in moved]).count()
+                            if left:
+                                self.stdout.write(self.style.WARNING(
+                                    f'{source_vocab}:{src_code} is still mapped to {old[0]}:{old[1]} by a '
+                                    f'curator\'s decision; its 30-day field stays empty until it is '
+                                    f're-pointed to {d_vocab}:{d_code}.'))
+                            for mapping in moved:
+                                old_concept_id = mapping.target_concept_id
+                                mapping.refresh_from_db()
+                                repoint_jobs.queue_repoint(mapping, [0, old_concept_id])
+                        if row_status == 'approved':
+                            # A code a sync or push queued before this seed ran (a
+                            # webhook can arrive first): approved here only while it
+                            # has no destination and nobody has touched it.
                             SourceCodeConceptMapping.objects.filter(
                                 organization=None, source_vocabulary_id=source_vocab,
                                 source_code=src_code, status='proposed', target_concept__isnull=True,

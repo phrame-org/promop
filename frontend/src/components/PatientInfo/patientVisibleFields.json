@@ -7,6 +7,7 @@
     "active_energy_per_day_30d",
     "active_infection_status",
     "active_minutes_per_day_30d",
+    "activity_minutes_per_day_30d",
     "activity_trend_30d",
     "albumin_g_dl",
     "albumin_level",
@@ -315,6 +316,7 @@
   "fields": [
     "active_energy_per_day_30d",
     "active_minutes_per_day_30d",
+    "activity_minutes_per_day_30d",
     "activity_trend_30d",
     "albumin_g_dl",
     "alc_thousand_per_ul",
