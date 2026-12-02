@@ -241,8 +241,11 @@ class TestWriting:
 
     def test_the_shared_form_saves_an_uncoded_answer(self, staff_client, person):
         """The federated form PATCHes v1 with X-Patient-Form, not the legacy
-        path; its profile projection can keep the record value on its own."""
+        path; its profile projection can keep the record value on its own. The
+        coded answer first proves the stale concept is cleared, which is the
+        half a blank fixture would not test."""
         record = PatientRecord.objects.get(person=person)
+        _patch(staff_client, person, {'race': 'White'})
 
         resp = staff_client.patch(
             f'/api/v1/patient-records/{person.person_id}/',

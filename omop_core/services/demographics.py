@@ -35,17 +35,24 @@ GENDER_CHOICES = (
 
 # The five OMB / CDC race categories. Their concept_codes in OMOP's Race
 # vocabulary are the single digits 1-5. A `None` code is an answer the picker
-# offers that no concept stands for: it is recorded as text only, which the
-# write path already supports (see `resolve_concept_code`).
+# offers that no *standard* concept stands for: OMOP does carry "Other Race"
+# (code 9) and "Unknown" (code UNK), but both are non-standard and retired
+# (invalid_reason D), and `resolve_concept` filters on vocabulary and code, not
+# on standing — so do not add either as a code. The answer is recorded as text
+# only, which the write path already supports (see `resolve_concept_code`).
+# Deliberately no "Unknown" option: derivation treats the exact text 'unknown'
+# as not set (`race_source_value != 'unknown'`) and the legacy Person patch
+# lists 'Unknown' as a placeholder, so the answer would vanish or read as an
+# answer depending on casing.
 RACE_CHOICES = (
     ('1', 'American Indian or Alaska Native'),
     ('2', 'Asian'),
     ('3', 'Black or African American'),
     ('4', 'Native Hawaiian or Other Pacific Islander'),
     ('5', 'White'),
-    # Not a race category the record codes. "Prefer not to answer" is an answer
-    # of its own, kept distinct from a missing value; "Other Race" is the answer
-    # for a patient whose race is not one of the listed categories (#2718).
+    # "Prefer not to answer" is an answer of its own, kept distinct from a
+    # missing value; "Other Race" is the answer for a patient whose race is not
+    # one of the listed categories (#2718).
     (None, 'Other Race'),
     (None, 'Prefer not to answer'),
 )
