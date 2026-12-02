@@ -1056,6 +1056,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Avg Diastolic Blood Pressure (mmHg)",
           "diastolic_bp_avg_30d"
+        ],
+        [
+          "Avg Daily Min Heart Rate (bpm)",
+          "heart_rate_min_avg_30d"
         ]
       ]
     },
@@ -1084,6 +1088,22 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Avg Sleep Duration (hours)",
           "sleep_duration_hours_avg_30d"
+        ],
+        [
+          "Avg Deep Sleep (hours)",
+          "deep_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg Light Sleep (hours)",
+          "light_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg REM Sleep (hours)",
+          "rem_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg Time Awake at Night (hours)",
+          "awake_hours_avg_30d"
         ]
       ]
     },
@@ -1102,36 +1122,6 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Flights Climbed / Day",
           "flights_climbed_per_day_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Sleep Stages, Min Heart Rate & Sedentary Time (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Avg Deep Sleep (hours)",
-          "deep_sleep_hours_avg_30d"
-        ],
-        [
-          "Avg Light Sleep (hours)",
-          "light_sleep_hours_avg_30d"
-        ],
-        [
-          "Avg REM Sleep (hours)",
-          "rem_sleep_hours_avg_30d"
-        ],
-        [
-          "Avg Time Awake at Night (hours)",
-          "awake_hours_avg_30d"
-        ],
-        [
-          "Avg Daily Min Heart Rate (bpm)",
-          "heart_rate_min_avg_30d"
-        ],
-        [
-          "Sedentary Time (hours/day)",
-          "sedentary_hours_per_day_30d"
         ]
       ]
     },
@@ -1158,6 +1148,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Body Fat (%)",
           "body_fat_pct_avg_30d"
+        ],
+        [
+          "Sedentary Time (hours/day)",
+          "sedentary_hours_per_day_30d"
         ]
       ]
     },
