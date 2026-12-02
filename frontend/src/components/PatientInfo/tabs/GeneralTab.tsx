@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useVocabulary } from '@/hooks/useVocabulary';
 import { useCategoryObjects, useAllDiseaseMappings } from '@/hooks/useDiseaseCategories';
+import { useAuth } from '@/hooks/useAuth';
+import { isStaffOrOrgAdmin } from '@/utils/roles';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import ClinicalField from '../ClinicalField';
 import TreatingInstitutionField from '../TreatingInstitutionField';
@@ -58,7 +60,9 @@ export default function GeneralTab({
   const { source: karnofskySource }   = useVocabulary('karnofsky-score', 'code');
   const { source: ethnicitySource }   = useVocabulary('ethnicity', 'title');
   const { categories }               = useCategoryObjects();
-  const { categoryForDisease, diseasesByCategory } = useAllDiseaseMappings();
+  const { categoryForDisease, diseasesByCategory, saveDiseaseMapping } = useAllDiseaseMappings();
+  const { currentUser } = useAuth();
+  const canMapDiseases = !patientMode && isStaffOrOrgAdmin(currentUser);
 
   // Derive the selected category from the current disease value.
   const currentDisease = (formData?.disease as string) ?? '';
@@ -189,7 +193,12 @@ export default function GeneralTab({
                 if (cat && currentDisease) {
                   const newDiseases = diseasesByCategory[cat] ?? [];
                   if (!newDiseases.some((d: string) => d.toLowerCase() === currentDisease.toLowerCase())) {
-                    onChange('disease', null);
+                    if (canMapDiseases && !derivedCategory) {
+                      // A disease with no category yet: picking one maps it (#3034).
+                      saveDiseaseMapping(currentDisease, cat).catch(() => onChange('disease', null));
+                    } else {
+                      onChange('disease', null);
+                    }
                   }
                 }
                 if (!cat) {
