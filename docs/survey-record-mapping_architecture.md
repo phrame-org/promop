@@ -161,15 +161,44 @@ marking it entered in error, which is what the dated-correction rule does to
 other sources' results (#2431). An Observation answer updates a same-day row of
 the same concept and source in place, as any observation write does.
 
-The witness reads the field's own mapping and built-in recipe, and for the
-scalar lab fields the codes derivation routes there: `resolve_lab_code_fields`
-(the field's approved mapping plus approved global `SourceCodeConceptMapping`
-LOINC aliases), Measurement only, matched on the row's effective code — a
-LOINC-shaped concept code, else its source value (`_measurement_code`) — with a
-numeric value. A source pair named by an answer is witnessed on its **canonical**
-field, and the pair is dropped as one group, because dropping only the canonical
-would let the serializer add it back from the source the patch still carries
-(#3030).
+The witness reads the field's own mapping and built-in recipe, and for a lab
+field the row its own reader selects — not a second list of codes. A lab field
+is not answered "by its code": the scalar pass reads routed codes and their
+approved LOINC aliases, display names and historical concept names, and the
+count, FLC and pair readers each select a row by their own rule. So the witness
+asks `selected_lab_measurements()` (`patient_record_service.py`), which walks
+the person's real Measurements newest first (date, then row id, cleared history
+left out, as derivation does) and records the first row that can answer each lab
+field, by that field's family of columns:
+
+| Field family | The row that decides it (the reader's own selection) |
+|---|---|
+| scalar labs | the dated pass `select_lab_value`: routed code (approved mapping + approved LOINC aliases), display name (`_SOURCE_VALUE_LAB_FIELDS`) or historical concept name (`_LEGACY_LAB_CONCEPT_FIELDS`), numeric |
+| blood counts (ANC/ALC/AMC/platelets and their cells/µL legacy columns) | the newest row the count selection meets (routed code, display name or one of its concept names), whether or not its unit converts |
+| FLC (kappa, lambda) | the first row the FLC pass meets (routed code or display name), whether or not its unit converts — the reader shows the lab's number |
+| chemistry, hemoglobin and creatinine pairs (value, unit, canonical) | the same chronological pass, one row per pair; an unreadable unit leaves the whole pair unknown |
+| QTcF | `_get_cll_data` wins whenever it finds a numeric row at **concept code** `8632-1`, whatever the alias row's date; with none, the row the lab pass routes to QTcF (an approved alias, or a LOINC-shaped source value) stands |
+| `serum_beta2_microglobulin_level` | `_get_cll_data` again: a numeric row at concept code `48094-6` |
+
+The row is read as derivation reads it: `_read_values_in_source_units` first
+(#2249 — a value that cannot be shown in its source unit is not read, nor are
+the older results of its test), then `without_cleared_history`, then the
+reader's selection. A row the reader selects but cannot convert still decides
+its field: the record then shows an explicit unknown (a count or a pair) or the
+lab's own number (an FLC), and an older answer must not be written back — it
+would be pinned as the record's own value and mask the newer result. A row with
+no number answers no quantified lab field; only the count reader takes one, and
+then as that same explicit unknown. The walk is bounded to the wanted fields'
+test identities, so a questionnaire submit does not read the patient's whole
+measurement history.
+
+A source pair named by an answer is witnessed on its **canonical** field, which
+the same row fills, and the pair is dropped as one group, because dropping only
+the canonical would let the serializer add it back from the source the patch
+still carries (#3030). `#2426`'s retirement reads a narrower thing —
+`_get_laboratory_data`'s recorded winning date, which exists only for a field
+the reader produced a value for — so an existing pending pair is left in place
+behind an unusable newer result, where this witness holds a *new* answer back.
 
 A source pair is also dated by the answer: `as_of` propagates from the pair's
 source to its canonical, and `_authored_pair_dates` uses it, so the projected
@@ -177,12 +206,11 @@ fact and `pending_source_pair_dates` carry the submission day — not the day th
 response was applied, on which a backfilled older answer would beat a newer
 import (#2426, #3030).
 
-Not witnesses: the blood-count and FLC readers select a row by other rules (a
-newer unusable result is an explicit unknown, a singleton can be skipped), the
-QTcF reader re-reads its concept after the lab pass, a result the reader finds by
-display name or historical concept name (not by a routed code) or cannot use in
-its unit, and a field whose projection is a current-state occurrence has none.
-Those remain in #3030.
+Not witnesses: a field whose projection is a current-state occurrence has
+none, because the answer it holds is not a dated fact. The imaging measurements
+`_get_cll_data` reads by concept name or code (`spleen_size`, the largest lymph
+node) are not lab results and stay outside this witness too. Those remain in
+#3030, with the semantics decision.
 
 A response that cannot write a fact at all (no projection on the deployment)
 leaves its fields pending and logs them: nothing can order responses then, so

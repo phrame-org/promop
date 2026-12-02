@@ -856,51 +856,8 @@ def _approved_sources(fields) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
-@lru_cache(maxsize=1)
-def _alias_witness_fields() -> frozenset[str]:
-    """The lab fields the scalar reader answers, whose codes can be aliases (#3030).
-
-    Blood counts and the FLC pair select their own row (a newer unusable result
-    can be an explicit unknown, a singleton can be skipped), so they are their
-    own piece of work; the scalar lab reader picks a numeric result by clinical
-    day and then measurement id, which is what the witness compares.
-    """
-    from omop_core.services.patient_record_service import (
-        BLOOD_COUNT_FIELDS, LAB_FIELDS, _FLC_FIELDS,
-    )
-
-    # QTcF is excluded on purpose: ``_get_cll_data`` re-reads concept 8632-1 by
-    # concept code after the lab pass and never sees an alias-coded row, so a
-    # witness that did would withhold an answer the record still shows. The
-    # count reader and the FLC pair select by their own rules (see above); WBC
-    # is read by the same dated, effective-code pass as the other scalars.
-    return (frozenset(LAB_FIELDS) - set(BLOOD_COUNT_FIELDS)
-            - set(_FLC_FIELDS) - {'qtcf_value'})
-
-
-def _lab_alias_codes(fields) -> dict[str, tuple[str, ...]]:
-    """The approved LOINC codes that route a Measurement to each lab field.
-
-    ``resolve_lab_code_fields`` is the reader's own route: the field's approved
-    mapping plus approved global ``SourceCodeConceptMapping`` aliases whose
-    target is that mapping's concept. The witness must read the same codes, or
-    an imported result filed under an alias is invisible to it (#3030).
-    """
-    from omop_core.services.patient_record_service import resolve_lab_code_fields
-
-    wanted = {field for field in fields if field in _alias_witness_fields()}
-    if not wanted:
-        return {}
-    by_field: dict[str, set[str]] = {}
-    for code, (field, _cast) in resolve_lab_code_fields().items():
-        if field in wanted:
-            by_field.setdefault(field, set()).add(code)
-    return {field: tuple(sorted(codes)) for field, codes in by_field.items()}
-
-
 def _fact_matches(field: str, projection: dict[str, Any],
-                  approved: list[dict[str, Any]],
-                  alias_codes: tuple[str, ...] = ()) -> dict[str, Q]:
+                  approved: list[dict[str, Any]]) -> dict[str, Q]:
     """A ``Q`` per fact table selecting every row that can answer *field*.
 
     The sources are the descriptor's projection and the field's approved
@@ -939,6 +896,14 @@ def _fact_matches(field: str, projection: dict[str, Any],
     # witnesses above may read a text column a curated reader converts, so the
     # number requirement belongs to this branch only (#3030 review).
     numeric = Q(value_as_number__isnull=False)
+    from omop_core.services.patient_record_service import _LAB_WITNESS_FIELDS
+    if field in _LAB_WITNESS_FIELDS and 'measurement' in matches:
+        # A lab field's numeric Measurement is the lab readers' to answer, and
+        # the witness of `selected_lab_measurements` applies their selection and
+        # the unit proof. A raw row they reject (an unprovable unit) must not
+        # hold the answer back through the mapping match; a curated reader may
+        # still convert the row's text (#3030 review).
+        matches['measurement'] &= Q(value_as_string__isnull=False) & ~Q(value_as_string='')
     for code in _fact_codes(field):
         # A field whose own extractor reads the code and the source value a row
         # keeps when the vocabulary that resolves it is not loaded.
@@ -948,30 +913,6 @@ def _fact_matches(field: str, projection: dict[str, Any],
             match |= (Q(**{f'{concept_field}__concept_code': code})
                       | Q(**{source_field: code})) & numeric
             matches[table] = match
-    if alias_codes:
-        # A lab alias is the Measurement's *effective* code: its concept code
-        # when that is LOINC-shaped, else its source value (``_measurement_code``).
-        # Measurement only; a row at another LOINC concept under this source
-        # value feeds that other field, not this one.
-        from omop_core.services.patient_record_service import LOINC_CODE_PATTERN
-
-        _, concept_field, source_field, _, _ = models['measurement']
-        code_field = f'{concept_field}__concept_code'
-        not_loinc = (Q(**{f'{code_field}__isnull': True})
-                     | Q(**{code_field: ''})
-                     | ~Q(**{f'{code_field}__regex': LOINC_CODE_PATTERN}))
-        source_empty = (Q(**{f'{source_field}__isnull': True})
-                        | Q(**{f'{source_field}': ''}))
-        match = matches.get('measurement') or Q(pk__in=[])
-        # The effective code, exactly as ``_measurement_code`` picks it: a
-        # LOINC-shaped concept code wins; else the source value; else the
-        # concept code again when there is no source value.
-        match |= (((Q(**{f'{code_field}__regex': LOINC_CODE_PATTERN})
-                    & Q(**{f'{code_field}__in': alias_codes}))
-                   | (not_loinc & Q(**{f'{source_field}__in': alias_codes}))
-                   | (not_loinc & source_empty & Q(**{f'{code_field}__in': alias_codes})))
-                  & numeric)
-        matches['measurement'] = match
     if name:
         for table, match in matches.items():
             _, concept_field, _, _, _ = models[table]
@@ -980,8 +921,7 @@ def _fact_matches(field: str, projection: dict[str, Any],
 
 
 def _latest_field_fact(person, field: str, projection: dict[str, Any],
-                       approved: list[dict[str, Any]] = (),
-                       alias_codes: tuple[str, ...] = ()):
+                       approved: list[dict[str, Any]] = ()):
     """The newest stored fact of *field*, as ``(date, datetime)``, or None.
 
     One query per fact table, whatever the number of sources. A proposal's row
@@ -991,7 +931,7 @@ def _latest_field_fact(person, field: str, projection: dict[str, Any],
 
     newest = None
     models = _fact_models()
-    for table, match in _fact_matches(field, projection, approved, alias_codes).items():
+    for table, match in _fact_matches(field, projection, approved).items():
         model, _, _, day, moment = models[table]
         rows = (model.objects
                 .filter(person=person, is_erroneous=False, confidence__isnull=True)
@@ -1010,6 +950,19 @@ def _latest_field_fact(person, field: str, projection: dict[str, Any],
         if newest is None or _fact_order(candidate) > _fact_order(newest):
             newest = candidate
     return newest
+
+
+def _selected_lab_rows(person, fields) -> dict[str, Any]:
+    """The Measurement each lab field's own reader selects (#3030).
+
+    The reader's selection *is* the witness, not another list of codes: a newer
+    result filed under an alias, a display name, a historical concept name, or
+    one the reader cannot convert still owns its field. Empty when none of
+    *fields* is a lab field.
+    """
+    from omop_core.services.patient_record_service import selected_lab_measurements
+
+    return selected_lab_measurements(person, fields)
 
 
 def _fact_is_after(fact, submitted_on, submitted_at) -> bool:
@@ -1037,6 +990,11 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     backfill and would make the oldest answer win. Response-versus-response
     ordering is the fact's: its moment is the answer's submission.
 
+    For a lab field the fact witness is the row the field's own reader selects
+    (``_selected_lab_rows``), so a result filed under a display name, a
+    historical concept name, an alias, or one the count, FLC or QTcF reader
+    picks by its own rule is seen too (#3030).
+
     The fields that travel with a dropped one go with it (``_answer_groups``).
     """
     from omop_core.models import RecordRevision
@@ -1049,12 +1007,25 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                      .filter(changed_at__gt=submitted_at)
                      .values_list('field', flat=True))
     approved = _approved_sources(projections)
-    aliases = _lab_alias_codes(projections)
-    for field, projection in projections.items():
+    lab_rows = _selected_lab_rows(person, patch)
+    # A lab column the answer names need not carry a descriptor projection: the
+    # reader's row still orders it (a pair's unit column, a legacy alias).
+    for field in set(projections) | (set(patch) & set(lab_rows)):
         if field in newer or patch.get(field) is None:
             continue
-        fact = _latest_field_fact(
-            person, field, projection, approved.get(field, ()), aliases.get(field, ()))
+        projection = projections.get(field)
+        fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))
+                if projection else None)
+        row = lab_rows.get(field)
+        if row is not None:
+            # The row the field's own reader selects, which may be unusable in
+            # its unit (the record then shows an explicit unknown). The fact
+            # witness above reads concepts and sources; this one reads the
+            # reader's selection, so a display-name, historical-name, count,
+            # FLC or QTcF result is seen too (#3030).
+            selected_fact = (row.measurement_date, row.measurement_datetime)
+            if fact is None or _fact_order(selected_fact) > _fact_order(fact):
+                fact = selected_fact
         if fact is not None and _fact_is_after(fact, submitted_on, submitted_at):
             newer.add(field)
     dropped: set[str] = set()

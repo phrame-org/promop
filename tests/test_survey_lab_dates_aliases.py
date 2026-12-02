@@ -123,26 +123,6 @@ def test_a_pair_source_is_withheld_with_its_canonical(hemoglobin, patient):  # n
     assert {'hemoglobin_g_dl', 'hemoglobin_level'} <= dropped
 
 
-def test_qtcf_is_not_an_alias_witness(hemoglobin, patient):  # noqa: F811
-    """The QTcF reader re-reads 8632-1 by concept code, so an alias witness would diverge."""
-    concept = ConceptFactory(
-        concept_id=8632, concept_code='8632-1', concept_name='QTcF',
-        vocabulary=VocabularyFactory(vocabulary_id='LOINC', vocabulary_name='LOINC'),
-        domain=DomainFactory(domain_id='Measurement', domain_name='Measurement'))
-    FieldConceptMapping.objects.create(
-        field_name='qtcf_value', concept=concept, vocabulary_id='LOINC',
-        concept_code='8632-1', omop_table='Measurement', status='approved',
-        value_kind='number')
-    SourceCodeConceptMapping.objects.create(
-        organization=None, source_vocabulary_id='LOINC', source_code='7777-7',
-        target_concept=concept, status='approved', omop_table='Measurement')
-
-    assert 'qtcf_value' not in srm._alias_witness_fields()
-    assert srm._lab_alias_codes({'qtcf_value'}) == {}
-    # The count selection has its own rules; WBC is read by the dated scalar pass.
-    assert 'wbc_count_thousand_per_ul' in srm._alias_witness_fields()
-
-
 def test_a_row_at_another_loinc_concept_under_the_alias_source_is_not_a_witness(hemoglobin, patient):  # noqa: F811
     """The effective code is the concept's when it is LOINC-shaped, not the source value."""
     record, _ = patient
