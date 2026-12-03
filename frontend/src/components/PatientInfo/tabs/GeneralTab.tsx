@@ -284,7 +284,7 @@ export default function GeneralTab({
         </Section>
       )}
 
-      <Section title="Race &amp; Ethnicity" description="Self-reported race and ethnicity (OMB standard categories).">
+      <Section title="Race &amp; Ethnicity" description="Self-reported race and ethnicity. You may decline to answer.">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           {field('Race', 'race', 'select')}
           {field('Ethnicity', 'ethnicity', 'select', { vocabSource: ethnicitySource })}

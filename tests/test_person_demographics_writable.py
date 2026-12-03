@@ -43,6 +43,10 @@ def demographic_vocabularies():
     ):
         VocabularyFactory(vocabulary_id=vocab, vocabulary_name=vocab)
         for code, display in pairs:
+            if code is None:
+                # `Concept.concept_code` is non-nullable, and an uncoded answer
+                # is exactly the case with no row to seed.
+                continue
             ConceptFactory(
                 vocabulary_id=vocab, concept_code=code, concept_name=display,
                 standard_concept='S',
@@ -100,6 +104,21 @@ class TestResolver:
         """Not an error — it means 'recorded, but not one of the coded options'."""
         assert resolve_concept_code('race', 'Anyvak') is None
         assert resolve_concept('race', 'Anyvak') is None
+
+    @pytest.mark.parametrize('value', ['Other Race', 'other race', 'Prefer not to answer'])
+    def test_an_uncoded_race_answer_is_offered_but_codes_nothing(self, value):
+        """#2718: the picker offers answers no concept stands for, and they are
+        recorded as text. 'Prefer not to answer' is an answer, not a blank."""
+        assert resolve_concept_code('race', value) is None
+        assert resolve_concept('race', value) is None
+
+    def test_the_uncoded_answers_are_offered(self):
+        assert 'Other Race' in [display for _code, display in RACE_CHOICES]
+        assert 'Prefer not to answer' in [display for _code, display in RACE_CHOICES]
+
+    def test_the_ethnicity_picker_offers_a_non_response_answer(self):
+        assert resolve_concept_code('ethnicity', 'Prefer not to answer') is None
+        assert 'Prefer not to answer' in [display for _code, display in ETHNICITY_CHOICES]
 
     def test_resolution_is_by_natural_key_not_a_hardcoded_id(self):
         """A concept_id belongs to a vocabulary release; the code is what endures."""
@@ -201,6 +220,48 @@ class TestWriting:
         assert person.race_source_value == 'Anyvak'
         assert person.race_concept_id is None
 
+    @pytest.mark.parametrize('field,value', [
+        ('race', 'Other Race'),
+        ('race', 'Prefer not to answer'),
+        ('ethnicity', 'Prefer not to answer'),
+    ])
+    def test_an_offered_uncoded_answer_is_recorded_as_text(
+        self, staff_client, person, field, value,
+    ):
+        """The picker offers it, so it must save — and it must replace the
+        coded answer it follows, or the stale concept keeps winning."""
+        _patch(staff_client, person, {field: 'White' if field == 'race' else 'Hispanic or Latino'})
+
+        resp = _patch(staff_client, person, {field: value})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert getattr(person, f'{field}_source_value') == value
+        assert getattr(person, f'{field}_concept_id') is None
+
+    def test_the_shared_form_saves_an_uncoded_answer(self, staff_client, person):
+        """The federated form PATCHes v1 with X-Patient-Form, not the legacy
+        path; its profile projection can keep the record value on its own. The
+        coded answer first proves the stale concept is cleared, which is the
+        half a blank fixture would not test."""
+        record = PatientRecord.objects.get(person=person)
+        _patch(staff_client, person, {'race': 'White'})
+
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'Prefer not to answer'}, format='json',
+            HTTP_X_PATIENT_FORM='1',
+        )
+
+        assert resp.status_code == 200, resp.data
+        assert 'race' in resp.data['write']['applied']
+        assert not resp.data['write']['rejected']
+        person.refresh_from_db()
+        assert person.race_source_value == 'Prefer not to answer'
+        assert person.race_concept_id is None
+        record.refresh_from_db()
+        assert record.race == 'Prefer not to answer'
+
     def test_clearing_a_value_clears_both(self, staff_client, person):
         _patch(staff_client, person, {'ethnicity': 'Hispanic or Latino'})
 
@@ -249,12 +310,36 @@ class TestProjection:
         assert PatientRecord.objects.get(person=person).gender == 'F'
 
 
+class TestDerivation:
+    """Read the answer from `Person` on a blank record: a refresh keeps a
+    `PatientRecord.race` it does not clear, so a test over the API response
+    alone can pass on a stale record value."""
+
+    def test_an_uncoded_answer_is_read_back_from_person(self):
+        person = PersonFactory(race_concept=None, race_source_value='Other Race')
+        PatientRecordFactory(person=person)
+
+        refresh_patient_record(person)
+
+        assert PatientRecord.objects.get(person=person).race == 'Other Race'
+
+    def test_the_signup_sentinel_is_not_an_answer(self):
+        """New persons are seeded with 'unknown'; derivation must not turn that
+        into a selected answer."""
+        person = PersonFactory(race_concept=None, race_source_value='unknown')
+        PatientRecordFactory(person=person)
+
+        refresh_patient_record(person)
+
+        assert PatientRecord.objects.get(person=person).race is None
+
+
 class TestDescriptor:
     def test_the_three_fields_are_writable_with_curated_options(self):
         from omop_core.services.write_descriptor import build_writable_field_descriptor
 
         d = build_writable_field_descriptor()
-        for field, count in (('gender', 3), ('race', 5), ('ethnicity', 2)):
+        for field, count in (('gender', 3), ('race', 7), ('ethnicity', 3)):
             assert d[field]['kind'] == 'direct', field
             assert d[field]['writable'] is True, field
             assert d[field]['target'] == 'patient_record', field
@@ -262,13 +347,35 @@ class TestDescriptor:
             assert len(d[field]['options']) == count, field
             assert 'fill_if_empty' not in d[field], field
 
+    def test_the_race_options_are_the_categories_in_order(self):
+        from omop_core.services.write_descriptor import build_writable_field_descriptor
+
+        options = build_writable_field_descriptor()['race']['options']
+        assert [o['value'] for o in options] == [
+            'American Indian or Alaska Native', 'Asian', 'Black or African American',
+            'Native Hawaiian or Other Pacific Islander', 'White',
+            'Other Race', 'Prefer not to answer',
+        ]
+
+    def test_an_uncoded_option_carries_no_code(self):
+        """The TS option type says `code?: string`; a null would be a second
+        shape for the same absence."""
+        from omop_core.services.write_descriptor import build_writable_field_descriptor
+
+        d = build_writable_field_descriptor()
+        race = {o['value']: o for o in d['race']['options']}
+        assert race['Other Race'] == {'value': 'Other Race'}
+        assert race['Prefer not to answer'] == {'value': 'Prefer not to answer'}
+        assert d['ethnicity']['options'][-1] == {'value': 'Prefer not to answer'}
+        assert race['White'] == {'value': 'White', 'code': '5'}
+
     def test_the_options_are_curated_not_the_whole_vocabulary(self):
         """Race has 1,409 concepts and Ethnicity 150; a picker offers neither."""
         from omop_core.services.write_descriptor import build_writable_field_descriptor
 
         d = build_writable_field_descriptor()
         assert [o['value'] for o in d['ethnicity']['options']] == [
-            'Hispanic or Latino', 'Not Hispanic or Latino',
+            'Hispanic or Latino', 'Not Hispanic or Latino', 'Prefer not to answer',
         ]
 
     def test_date_of_birth_is_replaceable(self):

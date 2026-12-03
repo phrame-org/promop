@@ -1170,7 +1170,10 @@ def build_writable_field_descriptor():
                 'payload_field': field,
                 'value_kind': 'string',
                 'options': [
-                    {'value': display, 'code': code}
+                    # `code` is the concept the answer resolves to. An uncoded
+                    # answer (Other Race, Prefer not to answer) has none, and the
+                    # descriptor omits the key rather than emit a null.
+                    {'value': display, **({'code': code} if code is not None else {})}
                     for code, display in demographic_choices(kind)
                 ],
             }

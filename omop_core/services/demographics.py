@@ -8,9 +8,11 @@ whatever concept is already there — both have to move together.
 **Curated, not the whole vocabulary.** OMOP's `Race` holds 1,409 concepts and
 `Ethnicity` holds 150 nationality-style entries (`Afghan`, `Albanian`, `Angolan`),
 which is not the question a clinical form asks. What a picker should offer is the
-five OMB race categories and the standard ethnicity pair. Anything a caller sends
-is still preserved verbatim in `*_source_value`, so curation narrows the *coded*
-answer without discarding what was actually recorded.
+five OMB race categories, the standard ethnicity pair, and the non-response
+answers ("Other Race", "Prefer not to answer") that no concept stands for.
+Anything a caller sends is still preserved verbatim in `*_source_value`, so
+curation narrows the *coded* answer without discarding what was actually
+recorded.
 
 **Resolved by `(vocabulary_id, concept_code)`, never by a hardcoded id.** A
 concept_id is a number some vocabulary release owns; the natural key is the thing
@@ -32,18 +34,34 @@ GENDER_CHOICES = (
 )
 
 # The five OMB / CDC race categories. Their concept_codes in OMOP's Race
-# vocabulary are the single digits 1-5.
+# vocabulary are the single digits 1-5. A `None` code is an answer the picker
+# offers that no *standard* concept stands for: OMOP does carry "Other Race"
+# (code 9) and "Unknown" (code UNK), but both are non-standard and retired
+# (invalid_reason D), and `resolve_concept` filters on vocabulary and code, not
+# on standing — so do not add either as a code. The answer is recorded as text
+# only, which the write path already supports (see `resolve_concept_code`).
+# Deliberately no "Unknown" option: derivation treats the exact text 'unknown'
+# as not set (`race_source_value != 'unknown'`) and the legacy Person patch
+# lists 'Unknown' as a placeholder, so the answer would vanish or read as an
+# answer depending on casing.
 RACE_CHOICES = (
     ('1', 'American Indian or Alaska Native'),
     ('2', 'Asian'),
     ('3', 'Black or African American'),
     ('4', 'Native Hawaiian or Other Pacific Islander'),
     ('5', 'White'),
+    # "Prefer not to answer" is an answer of its own, kept distinct from a
+    # missing value; "Other Race" is the answer for a patient whose race is not
+    # one of the listed categories (#2718).
+    (None, 'Other Race'),
+    (None, 'Prefer not to answer'),
 )
 
 ETHNICITY_CHOICES = (
     ('Hispanic', 'Hispanic or Latino'),
     ('Not Hispanic', 'Not Hispanic or Latino'),
+    # The same non-response answer on the other half of the question.
+    (None, 'Prefer not to answer'),
 )
 
 # Codes that resolve but are not offered in a picker. OMOP's Gender vocabulary
@@ -123,7 +141,13 @@ def resolve_concept_code(kind, value):
     if aliased is not None:
         return aliased
     for code, display in tuple(options) + tuple(extra):
-        if lowered in (code.casefold(), display.casefold()):
+        # An uncoded choice has no spelling to compare: only its display text
+        # can name it, and it resolves to `None` like any other uncoded answer.
+        if code is None:
+            spellings = (display.casefold(),)
+        else:
+            spellings = (code.casefold(), display.casefold())
+        if lowered in spellings:
             return code
     return None
 
