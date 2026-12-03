@@ -153,19 +153,21 @@ describe('PatientDetail save — the edit, not the record', () => {
       no_pre_existing_conditions: null, preexisting_conditions: [],
     } });
     await renderAndLoad();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Withdraw answer' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.change(screen.getByDisplayValue('howell@example.org'), { target: { value: 'new@example.org' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Withdraw answer' }));
-    await waitFor(() => expect(screen.getByText(/Not answered/)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByText(/No answer yet/)).toBeInTheDocument());
     await act(async () => { vi.advanceTimersByTime(2100); });
     await waitFor(() => expect(patchBody()).toMatchObject({ email: 'new@example.org' }));
     expect(patchBody()).not.toHaveProperty('no_pre_existing_conditions');
     expect(patchBody()).not.toHaveProperty('preexisting_conditions');
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' }));
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.post).toHaveBeenLastCalledWith(
       '/v1/patient-records/261/preexisting-conditions-answer/', {
-        action: 'confirm_none', expected_flag: null, expected_categories: [],
+        action: 'set_none', expected_flag: null, expected_categories: [],
       }));
   });
   it('routes a date-of-birth correction through the PatientRecord PATCH', async () => {

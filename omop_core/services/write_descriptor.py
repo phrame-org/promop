@@ -1652,12 +1652,13 @@ def build_writable_field_descriptor():
         'writable': False,
         'target': 'patient_record',
         'endpoint': 'preexisting-conditions-answer',
-        'actions': ['confirm_none', 'set_categories', 'withdraw'],
+        'actions': ['confirm_none', 'set_none', 'set_categories', 'withdraw'],
         # Every offered action needs its label: a client that refuses to
         # invent clinical wording drops an unlabelled action, so an incomplete
         # set turns into an empty dialog (exact#750 follow-up, #2396).
         'action_labels': {
-            'confirm_none': 'No pre-existing conditions',
+            'confirm_none': 'Reaffirm no pre-existing conditions',
+            'set_none': 'No pre-existing conditions',
             'set_categories': 'Save these conditions',
             'withdraw': 'Withdraw answer',
         },

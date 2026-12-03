@@ -8,17 +8,22 @@ tab.
 Existing answers are moved before the category rows go, so a stored code still
 resolves while it is in a list: the pregnancy category writes
 ``no_pregnancy_or_lactation_status = False`` (the "Pregnant or lactating"
-answer) when that field is empty, and is then removed, as is Performance
-Status. The field choices the field-mapping editor offers are retired rather
-than deleted, so a stored value keeps resolving.
+answer) when that field is empty *and* no one has deliberately cleared it, and
+is then removed, as is Performance Status. Every change is written to
+``RecordRevision`` with a migration actor, so it is distinguishable from a
+patient's own edit.
+
+The field choices the field-mapping editor offers are retired (never deleted),
+so a stored value keeps resolving. A choice an administrator had already retired
+keeps its own date; the reverse does not reactivate one, because a later
+retirement may be theirs.
 
 The reverse restores the vocabulary only. The removed list entries and the
 written pregnancy answer are patient data and cannot be reconstructed.
 """
 import logging
-from itertools import batched
 
-from django.db import migrations
+from django.db import migrations, transaction
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -27,70 +32,106 @@ REMOVED = (
     ('performanceStatus', 'Performance Status'),
     ('pregnancyOrBreastfeeding', 'Pregnancy or Breastfeeding'),
 )
+#: Seeded by 0186 from the display text (`next_code`); a curator's later rename
+#: does not change it, which is why the retirement targets the code.
+SEEDED_CHOICE_CODES = ('performance_status', 'pregnancy_or_breastfeeding')
 PREGNANCY_CODE = 'pregnancyOrBreastfeeding'
+PREGNANCY_FIELD = 'no_pregnancy_or_lactation_status'
 BATCH_SIZE = 500
+ACTOR = 'migration:0388'
 
 
-def _records_with(PatientRecord, code):
-    """Ids of records whose category list holds ``code`` (one query per batch)."""
-    return PatientRecord.objects.filter(
-        preexisting_conditions__contains=[code],
-    ).values_list('pk', flat=True)
+def _changed(apps, code, *, alias, counters):
+    PatientRecord = apps.get_model('omop_core', 'PatientRecord')
+    RecordRevision = apps.get_model('omop_core', 'RecordRevision')
+
+    last_pk = 0
+    while True:
+        batch = list(
+            PatientRecord.objects.using(alias)
+            .filter(preexisting_conditions__contains=[code], pk__gt=last_pk)
+            .order_by('pk')
+            .values_list('pk', flat=True)[:BATCH_SIZE]
+        )
+        if not batch:
+            break
+        last_pk = batch[-1]
+        # The rows are locked and re-read: a list can change between the id
+        # query and this batch, and a later edit must not be overwritten.
+        with transaction.atomic(using=alias):
+            records = list(
+                PatientRecord.objects.using(alias)
+                .select_for_update()
+                .filter(pk__in=batch)
+            )
+            updates, revisions = [], []
+            for record in records:
+                categories = record.preexisting_conditions
+                if not isinstance(categories, list) or code not in categories:
+                    continue
+                new_categories = [value for value in categories if value != code]
+                updates.append(record)
+                revisions.append(RecordRevision(
+                    patient_record_id=record.pk,
+                    changed_by=ACTOR,
+                    field='preexisting_conditions',
+                    old_value=str(categories),
+                    new_value=str(new_categories),
+                ))
+                record.preexisting_conditions = new_categories
+                # The category said "pregnancy or breastfeeding"; the Behaviour
+                # tab asks the opposite ("Not pregnant or lactating"), so the
+                # answer is False. An existing answer, and a field the patient
+                # deliberately cleared, are never overwritten.
+                if (code == PREGNANCY_CODE
+                        and record.no_pregnancy_or_lactation_status is None
+                        and PREGNANCY_FIELD not in (record.user_edited_fields or [])):
+                    revisions.append(RecordRevision(
+                        patient_record_id=record.pk,
+                        changed_by=ACTOR,
+                        field=PREGNANCY_FIELD,
+                        old_value='',
+                        new_value='False',
+                    ))
+                    record.no_pregnancy_or_lactation_status = False
+                    counters['pregnancy'] += 1
+            if updates:
+                PatientRecord.objects.using(alias).bulk_update(
+                    updates, ['preexisting_conditions', PREGNANCY_FIELD])
+                RecordRevision.objects.using(alias).bulk_create(revisions)
+                counters['changed'] += len(updates)
+        logger.info('Removed %s from %s pre-existing condition list(s)', code, len(batch))
 
 
 def forwards(apps, schema_editor):
-    PatientRecord = apps.get_model('omop_core', 'PatientRecord')
     Category = apps.get_model('omop_core', 'PreExistingConditionCategory')
     FieldChoice = apps.get_model('omop_core', 'FieldChoice')
+    alias = schema_editor.connection.alias
 
-    changed = 0
-    pregnancy_answers = 0
+    counters = {'changed': 0, 'pregnancy': 0}
     for code, _title in REMOVED:
-        ids = list(_records_with(PatientRecord, code))
-        for batch in batched(ids, BATCH_SIZE):
-            for record in PatientRecord.objects.filter(pk__in=batch):
-                categories = [
-                    value for value in (record.preexisting_conditions or [])
-                    if value != code
-                ]
-                update_fields = ['preexisting_conditions']
-                record.preexisting_conditions = categories
-                # The category said "pregnancy or breastfeeding"; the Behaviour
-                # tab asks the opposite ("Not pregnant or lactating"), so the
-                # answer is False. An existing answer is never overwritten.
-                if (code == PREGNANCY_CODE
-                        and record.no_pregnancy_or_lactation_status is None):
-                    record.no_pregnancy_or_lactation_status = False
-                    update_fields.append('no_pregnancy_or_lactation_status')
-                    pregnancy_answers += 1
-                record.save(update_fields=update_fields)
-                changed += 1
-        logger.info('Removed %s from %s pre-existing condition list(s)', code, len(ids))
+        _changed(apps, code, alias=alias, counters=counters)
 
-    Category.objects.filter(code__in=[code for code, _title in REMOVED]).delete()
-    FieldChoice.objects.filter(
+    Category.objects.using(alias).filter(
+        code__in=[code for code, _title in REMOVED]).delete()
+    FieldChoice.objects.using(alias).filter(
         field_name='preexisting_conditions',
-        display__in=[title for _code, title in REMOVED],
+        context_key='',
+        code__in=SEEDED_CHOICE_CODES,
+        retired_at__isnull=True,
     ).update(retired_at=timezone.now())
     logger.info(
         'Pre-existing conditions: %s list(s) changed, %s pregnancy answer(s) written',
-        changed, pregnancy_answers,
+        counters['changed'], counters['pregnancy'],
     )
 
 
 def backwards(apps, schema_editor):
     Category = apps.get_model('omop_core', 'PreExistingConditionCategory')
-    FieldChoice = apps.get_model('omop_core', 'FieldChoice')
+    alias = schema_editor.connection.alias
     for code, title in REMOVED:
-        Category.objects.get_or_create(code=code, defaults={'title': title})
-    FieldChoice.objects.filter(
-        field_name='preexisting_conditions',
-        display__in=[title for _code, title in REMOVED],
-    ).update(retired_at=None)
-
-
-class Migration(migrations.Migration):
-
-    dependencies = [('omop_core', '0387_alter_record_revision_source_help')]
-
-    operations = [migrations.RunPython(forwards, backwards)]
+        Category.objects.using(alias).get_or_create(
+            code=code, defaults={'title': title})
+    # The field choices are left retired: an administrator may have retired one
+    # before this release, and reactivating every match would overrule them.
+    logger.info('Pre-existing conditions: categories restored; choices stay retired')

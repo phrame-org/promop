@@ -84,10 +84,22 @@ export default function PreexistingConditionsAnswer({
   }, [needsSnapshot, personId]);
 
   const malformed = answerCategories != null && !Array.isArray(answerCategories);
-  const unknownCodes = selected.filter(code => !options.some(option => option.value === code));
+  const storedCodes = Array.isArray(answerCategories)
+    ? answerCategories.filter((v): v is string => typeof v === 'string') : [];
+  // An unrecognized stored code is the record's answer, not a draft choice:
+  // clearing the draft must not let `set_none` erase evidence nobody reviewed.
+  const storedUnknownCodes = storedCodes.filter(
+    code => !options.some(option => option.value === code));
+  const sameSet = (a: string[], b: string[]) =>
+    a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+  // "No pre-existing conditions" is also how a stored "none" is reaffirmed, so
+  // it always enables Save; a stored "none" also has to be saveable when it is
+  // cleared. The categories enable it only when they changed.
+  const dirty = noneSelected || answerFlag === true
+    || !sameSet(selected, storedCodes);
   const locked = readOnly || busy || !ready;
-  const canSave = ready && !loading && !malformed
-    && unknownCodes.length === 0 && options.length > 0;
+  const canSave = ready && !malformed && storedUnknownCodes.length === 0 && dirty
+    && (noneSelected || selected.length === 0 || (!loading && options.length > 0));
 
   const toggleCategory = (code: string, checked: boolean) => {
     setNoneSelected(false);
@@ -137,10 +149,15 @@ export default function PreexistingConditionsAnswer({
         Conditions were reported earlier. Select them below if you know them.
       </p>
     )}
-    {ready && answerFlag !== false && selected.length === 0 && !noneSelected && (
+    {ready && answerFlag == null && selected.length === 0 && !noneSelected && (
       <p className="text-sm text-muted-foreground">No answer yet.</p>
     )}
     {malformed && <p role="alert">The recorded categories need review. Reopen the page.</p>}
+    {ready && !malformed && storedUnknownCodes.length > 0 && (
+      <p role="alert">
+        Some recorded categories need review: {storedUnknownCodes.join(', ')}.
+      </p>
+    )}
     {!malformed && ready && <>
       <label className="flex items-center gap-2 text-sm font-medium">
         <input type="checkbox" disabled={locked} checked={noneSelected}
@@ -153,13 +170,14 @@ export default function PreexistingConditionsAnswer({
       </label>
       <div role="group" aria-label="Pre-existing condition categories"
         className="space-y-1 rounded-md border border-input p-3">
-        {loading ? <p className="text-sm">Loading conditions…</p> : options.map(option => <label
+        {loading ? <p className="text-sm">Loading conditions…</p> : options.length ? options.map(option => <label
           key={option.value} className="flex items-center gap-2 text-sm">
           <input type="checkbox" disabled={locked} checked={selected.includes(option.value)}
             onChange={e => toggleCategory(option.value, e.target.checked)} />{option.label}
-        </label>)}
+        </label>) : <p role="alert" className="text-sm">
+          Could not load the condition list. Reopen the page to edit conditions.
+        </p>}
       </div>
-      {unknownCodes.length > 0 && <p role="alert">Some recorded categories need review.</p>}
       <div className="flex items-center gap-3">
         <Button type="button" size="sm" disabled={locked || !canSave} onClick={save}>Save</Button>
         <p className="text-xs text-muted-foreground">

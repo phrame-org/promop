@@ -67,7 +67,7 @@ def test_preexisting_conditions_is_an_explicit_answer_not_a_column_write():
         'a generic PATCH would race the snapshot the endpoint exists to guard'
     )
     assert entry['endpoint'] == 'preexisting-conditions-answer'
-    assert set(entry['actions']) == {'confirm_none', 'set_categories', 'withdraw'}
+    assert set(entry['actions']) == {'confirm_none', 'set_none', 'set_categories', 'withdraw'}
     assert entry['answerable'] is True
 
 

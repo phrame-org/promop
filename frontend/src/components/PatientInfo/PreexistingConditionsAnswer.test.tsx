@@ -6,15 +6,24 @@ import type { PatientFormStore } from '@/federation/patientFormStore';
 
 const post = vi.fn();
 const get = vi.fn();
+const vocab = vi.hoisted(() => ({
+  options: [{ value: 'infections', label: 'Infections' }],
+  loading: false,
+}));
 vi.mock('@/api/clinicalTransport', () => ({
   clinicalClient: () => ({ post, get }),
   clinicalUrl: (path: string) => `/host${path}`,
 }));
 vi.mock('@/hooks/useVocabulary', () => ({
-  useVocabulary: () => ({ loading: false, options: [{ value: 'infections', label: 'Infections' }] }),
+  useVocabulary: () => vocab,
 }));
 
-beforeEach(() => { post.mockReset(); get.mockReset(); });
+beforeEach(() => {
+  post.mockReset();
+  get.mockReset();
+  vocab.options = [{ value: 'infections', label: 'Infections' }];
+  vocab.loading = false;
+});
 
 function editor(flag: boolean | null = true, categories: string[] = [], readOnly = false) {
   const saved = vi.fn();
@@ -110,10 +119,31 @@ describe('the simplified pre-existing-conditions answer (#2719)', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
-  it('names a recorded code the vocabulary does not carry and blocks saving', () => {
+  it('names a recorded code the vocabulary does not carry and blocks replacing it', () => {
     editor(null, ['mystery-code']);
-    expect(screen.getByRole('alert')).toHaveTextContent('Some recorded categories need review');
+    expect(screen.getByRole('alert')).toHaveTextContent('mystery-code');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('does not clear a legacy “conditions reported” answer on an unchanged Save', () => {
+    editor(false);
+    expect(screen.getByText(/Conditions were reported earlier/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('still confirms “no conditions” when the vocabulary cannot load', async () => {
+    vocab.options = [];
+    post.mockResolvedValue({ data: { no_pre_existing_conditions: true, preexisting_conditions: [] } });
+    editor(null);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load the condition list');
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_none', expected_flag: null, expected_categories: [],
+    });
   });
 
   it('reports a changed answer without claiming it was saved', async () => {
