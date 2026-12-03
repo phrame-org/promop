@@ -220,7 +220,7 @@ _UNMAPPED_GROUP_REASONS = {
 #: List-valued fields with no OMOP projection: the record keeps a
 #: comma-joined set, and the descriptor must say so or a federated client
 #: renders a scalar (#2574).
-_DIRECT_MULTI_FIELDS = frozenset({'protein_expressions'})
+_DIRECT_MULTI_FIELDS = frozenset({'protein_expressions', 'breast_tumor_location'})
 
 
 def _unmapped_group(field):
@@ -1312,8 +1312,8 @@ def build_writable_field_descriptor():
                 'multiple': True,
                 'reason': (
                     'Written directly to PatientRecord as a comma-joined set. '
-                    'The marker set has no single OMOP fact, so no projection '
-                    'is attempted.'),
+                    'The set has no single OMOP fact, so no projection is '
+                    'attempted.'),
             }
             opts = choice_options.get(field, [])
             if opts:

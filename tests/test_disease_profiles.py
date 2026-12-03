@@ -84,7 +84,7 @@ def custom_field(name='frailty_index', **kwargs):
 
 def test_the_seed_writes_each_diseases_tab_fields_and_a_replay_adds_nothing():
     # 0347's rows plus the fields cb-v2's tabs add (0383).
-    assert sizes() == {'BC': 28, 'CLL': 21, 'MM': 26, 'FL': 13, 'MCL': 8}
+    assert sizes() == {'BC': 30, 'CLL': 21, 'MM': 26, 'FL': 13, 'MCL': 8}
     assert disease_profiles.extension_fields('MCL') == set(disease_profiles.SEED_DISEASE_FIELDS['MCL'])
     assert set(FieldDiseaseMembership.objects.values_list('provenance', flat=True)) == {
         disease_profiles.SEED_PROVENANCE}
@@ -679,18 +679,18 @@ def test_scope_round_trips_through_the_curation_payload_without_naming_a_person(
     row = next(r for r in payload['memberships'] if r['field_name'] == 'hemoglobin_g_dl')
     assert row == {'field_name': 'hemoglobin_g_dl', 'disease': 'MM', 'required': False,
                    'section': '', 'sort_order': 0, 'provenance': 'curator'}
-    assert len(payload['memberships']) == 97
+    assert len(payload['memberships']) == 99
 
     FieldDiseaseMembership.objects.all().delete()
     stats = apply_payload(payload)
-    assert stats.created == {'memberships': 97}
+    assert stats.created == {'memberships': 99}
     assert diseases_of('hemoglobin_g_dl') == ['MM'] and diseases_of('stage') == ['FL', 'MCL', 'MM']
     copied = FieldDiseaseMembership.objects.get(field_name='hemoglobin_g_dl')
     assert copied.created_by is None and copied.provenance == 'curator'
     assert FieldDiseaseMembership.objects.get(field_name='stage', disease='MM').provenance == (
         disease_profiles.SEED_PROVENANCE)
     again = apply_payload(payload)
-    assert again.updated == {'memberships': 97} and not again.deleted
+    assert again.updated == {'memberships': 99} and not again.deleted
 
 
 def test_a_narrowed_or_cleared_scope_reaches_the_target():
@@ -741,7 +741,7 @@ def test_a_handwritten_payload_adds_rows_and_removes_none():
     stats = apply_payload(payload, tables=('memberships',))
     assert stats.created == {'memberships': 1} and not stats.deleted
     assert stats.skipped == {'memberships': 1} and 'no such field' in stats.warnings[0]
-    assert diseases_of('no_such_field_here') == [] and FieldDiseaseMembership.objects.count() == 97
+    assert diseases_of('no_such_field_here') == [] and FieldDiseaseMembership.objects.count() == 99
     assert FieldDiseaseMembership.objects.get(field_name='hemoglobin_g_dl').required is True
 
 
@@ -768,7 +768,7 @@ def test_a_payload_written_before_memberships_changes_no_scope_even_with_prune()
     disease_profiles.set_field_diseases('hemoglobin_g_dl', ['MM'])
     # field_curation_v1.json predates the table: it cannot say what a scope is.
     stats = apply_payload({'mappings': []}, tables=('mappings', 'memberships'), prune=True)
-    assert diseases_of('hemoglobin_g_dl') == ['MM'] and FieldDiseaseMembership.objects.count() == 97
+    assert diseases_of('hemoglobin_g_dl') == ['MM'] and FieldDiseaseMembership.objects.count() == 99
     assert 'memberships' not in stats.deleted
 
 

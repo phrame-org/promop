@@ -10,7 +10,8 @@ import { MarkedControl } from '../ProvisionalBadge';
 import { DiseaseProfileContext } from '../DiseaseProfile';
 import {
   STAGE_OPTIONS, HISTOLOGIC_TYPE_OPTIONS,
-  MENOPAUSAL_OPTIONS, TUMOR_STAGE_OPTIONS, NODES_STAGE_OPTIONS,
+  MENOPAUSAL_OPTIONS, BREAST_TUMOR_LATERALITY_OPTIONS, BREAST_TUMOR_LOCATION_OPTIONS,
+  TUMOR_STAGE_OPTIONS, NODES_STAGE_OPTIONS,
   STAGING_MODALITIES_OPTIONS, DISTANT_METASTASIS_STAGE_OPTIONS,
   YES_NO_OPTIONS, ER_OPTIONS, PR_OPTIONS, HER2_OPTIONS, HR_OPTIONS, HRD_OPTIONS,
   FL_TUMOR_GRADE_OPTIONS,
@@ -112,6 +113,10 @@ function BreastCancerSection({ formData, onChange }: Pick<Props, 'formData' | 'o
             <ClinicalField label="Histologic Type" name="histologic_type" descriptor={descriptors.histologic_type} type="select" value={formData?.histologic_type} options={histOptions} onChange={onChange} vocabSource={histologicSource} />
           </div>
           <ClinicalField label="Histologic Grade" name="tumor_grade" descriptor={descriptors.tumor_grade} type="select" value={formData?.tumor_grade} options={['1', '2', '3']} onChange={onChange} />
+          <ClinicalField label="Breast Tumor Laterality" name="breast_tumor_laterality" descriptor={descriptors.breast_tumor_laterality} type="select" value={formData?.breast_tumor_laterality} options={BREAST_TUMOR_LATERALITY_OPTIONS} onChange={onChange} />
+          <div className="sm:col-span-2">
+            <ClinicalField label="Breast Tumor Location" name="breast_tumor_location" descriptor={descriptors.breast_tumor_location} type="multiselect" value={formData?.breast_tumor_location} options={BREAST_TUMOR_LOCATION_OPTIONS} onChange={onChange} />
+          </div>
           <ClinicalField label="Menopausal Status" name="menopausal_status" descriptor={descriptors.menopausal_status} type="select" value={formData?.menopausal_status} options={MENOPAUSAL_OPTIONS} onChange={onChange} />
           <ClinicalField label="Tumor Stage" name="tumor_stage" descriptor={descriptors.tumor_stage} type="select" value={formData?.tumor_stage} options={TUMOR_STAGE_OPTIONS} onChange={onChange} vocabSource={tumorStageSource} />
           <ClinicalField label="Nodes Stage" name="nodes_stage" descriptor={descriptors.nodes_stage} type="select" value={formData?.nodes_stage} options={NODES_STAGE_OPTIONS} onChange={onChange} vocabSource={nodesStageSource} />

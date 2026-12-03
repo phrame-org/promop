@@ -9,7 +9,7 @@ import re
 #: The list-valued direct fields whose wire form this module owns. A field
 #: added here must also get its descriptor entry (`write_descriptor`); the
 #: option source stays the caller's (curated descriptor options or FieldChoice).
-FIELDS = frozenset({'protein_expressions'})
+FIELDS = frozenset({'protein_expressions', 'breast_tumor_location'})
 
 #: Spellings older clients and the seeded ProteinExpression vocabulary still
 #: serve, folded into the curated FieldChoice displays.

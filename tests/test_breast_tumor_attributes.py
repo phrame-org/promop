@@ -1,0 +1,176 @@
+"""Breast tumor laterality and location are Breast Cancer attributes (#2969).
+
+The disease list once encoded the side and the site in the disease name. Both
+are patient-record answers now: a single choice and a multi-answer set, scoped
+to Breast Cancer (#2331) and written to the record first, with no OMOP
+projection until a mapping is reviewed.
+"""
+import pytest
+from rest_framework.test import APIClient
+
+from omop_core.models import (
+    DiseaseCategoryChoice, FieldChoice, FieldDiseaseMembership, PatientRecord,
+)
+from omop_core.services import disease_profiles
+from patient_portal.models import Identity
+from tests.factories import PatientRecordFactory, PersonFactory
+from tests.migration_utils import run_data_migration
+
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('disease_extensions')]
+
+LATERALITY = ('Left', 'Right', 'Bilateral', 'Unknown')
+LOCATION = (
+    'Upper Outer Quadrant (UOQ)',
+    'Upper Inner Quadrant (UIQ)',
+    'Lower Outer Quadrant (LOQ)',
+    'Lower Inner Quadrant (LIQ)',
+    'Central Portion of Breast',
+    'Nipple and Areola',
+    'Axillary Tail of Breast',
+    'Overlapping Sites of Breast',
+    'Other Specified Site',
+    'Unknown',
+)
+
+
+@pytest.fixture(autouse=True)
+def _answers(db):
+    """The option rows come from migration 0390, which pytest skips."""
+    codes = {
+        'breast_tumor_laterality': ('left', 'right', 'bilateral', 'unknown'),
+        'breast_tumor_location': (
+            'uoq', 'uiq', 'loq', 'liq', 'central', 'nipple_areola',
+            'axillary_tail', 'overlapping', 'other', 'unknown'),
+    }
+    for field_name, answers in (
+            ('breast_tumor_laterality', LATERALITY),
+            ('breast_tumor_location', LOCATION)):
+        for order, (code, display) in enumerate(zip(codes[field_name], answers)):
+            FieldChoice.objects.get_or_create(
+                field_name=field_name, code=code,
+                defaults={'display': display, 'sort_order': order})
+
+
+def _client():
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email='breast-attributes-2969@example.test', is_staff=True))
+    return client
+
+
+def _record(**fields):
+    return PatientRecordFactory(person=PersonFactory(), **fields)
+
+
+def test_both_answers_are_nullable_record_columns():
+    person = PersonFactory()
+    record = PatientRecord.objects.create(person=person)
+
+    assert record.breast_tumor_laterality is None
+    assert record.breast_tumor_location is None
+
+    record.breast_tumor_laterality = 'Left'
+    record.breast_tumor_location = 'Upper Outer Quadrant (UOQ), Nipple and Areola'
+    record.save()
+    record.refresh_from_db()
+    assert record.breast_tumor_laterality == 'Left'
+    assert record.breast_tumor_location == 'Upper Outer Quadrant (UOQ), Nipple and Areola'
+
+
+def test_the_descriptor_offers_a_single_choice_and_a_multi_answer_set():
+    record = _record()
+    response = _client().get(
+        '/api/v1/patient-records/writable-fields/',
+        {'person_id': record.person_id}, HTTP_X_PATIENT_FORM='1')
+
+    laterality = response.data['breast_tumor_laterality']
+    assert laterality['writable'] is True
+    assert not laterality.get('multiple')
+    assert [option['value'] for option in laterality['options']] == list(LATERALITY)
+
+    location = response.data['breast_tumor_location']
+    assert location['writable'] is True
+    assert location['multiple'] is True
+    assert [option['value'] for option in location['options']] == list(LOCATION)
+
+
+def test_a_list_patch_stores_the_location_as_one_comma_joined_answer():
+    record = _record()
+    response = _client().patch(
+        f'/api/v1/patient-records/{record.person_id}/',
+        {'breast_tumor_location': ['Lower Outer Quadrant (LOQ)', 'Axillary Tail of Breast']},
+        format='json', HTTP_X_PATIENT_FORM='1')
+
+    assert response.status_code == 200, response.data.get('write')
+    record.refresh_from_db()
+    assert record.breast_tumor_location == 'Lower Outer Quadrant (LOQ), Axillary Tail of Breast'
+
+
+def test_the_native_patch_accepts_the_list_and_the_laterality_text():
+    record = _record()
+    response = _client().patch(
+        f'/api/v1/patient-records/{record.person_id}/',
+        {'breast_tumor_location': ['Upper Inner Quadrant (UIQ)'],
+         'breast_tumor_laterality': 'Right'},
+        format='json')
+
+    assert response.status_code == 200, response.data
+    record.refresh_from_db()
+    assert record.breast_tumor_location == 'Upper Inner Quadrant (UIQ)'
+    assert record.breast_tumor_laterality == 'Right'
+
+
+def test_an_unknown_location_is_refused_and_nothing_is_written():
+    record = _record(breast_tumor_location='Upper Outer Quadrant (UOQ)')
+    response = _client().patch(
+        f'/api/v1/patient-records/{record.person_id}/',
+        {'breast_tumor_location': ['Upper Outer Quadrant (UOQ)', 'Chest wall']},
+        format='json')
+
+    assert response.status_code == 400, response.data
+    record.refresh_from_db()
+    assert record.breast_tumor_location == 'Upper Outer Quadrant (UOQ)'
+
+
+def test_both_attributes_are_breast_cancers_extension_only():
+    assert {'breast_tumor_laterality', 'breast_tumor_location'} <= set(
+        disease_profiles.extension_fields('BC'))
+    for disease in ('MM', 'FL', 'CLL', 'MCL', 'Other'):
+        assert not {'breast_tumor_laterality', 'breast_tumor_location'} & set(
+            disease_profiles.extension_fields(disease)), disease
+
+
+def test_the_seed_migration_adds_the_answers_and_skips_a_missing_category():
+    FieldChoice.objects.filter(field_name__in=(
+        'breast_tumor_laterality', 'breast_tumor_location')).delete()
+    FieldDiseaseMembership.objects.filter(field_name__in=(
+        'breast_tumor_laterality', 'breast_tumor_location')).delete()
+    DiseaseCategoryChoice.objects.filter(code='BC').delete()
+
+    run_data_migration('0390_seed_breast_tumor_attributes', 'seed')
+    # The answers are not disease-specific; only the scope waits for the category.
+    assert FieldChoice.objects.filter(
+        field_name='breast_tumor_laterality').count() == len(LATERALITY)
+    assert not FieldDiseaseMembership.objects.filter(
+        field_name='breast_tumor_laterality').exists()
+
+    DiseaseCategoryChoice.objects.create(code='BC', label='Breast Cancer')
+    run_data_migration('0390_seed_breast_tumor_attributes', 'seed')
+
+    assert FieldChoice.objects.filter(
+        field_name='breast_tumor_laterality').count() == len(LATERALITY)
+    assert FieldChoice.objects.filter(
+        field_name='breast_tumor_location').count() == len(LOCATION)
+    assert set(FieldDiseaseMembership.objects.filter(
+        field_name__in=('breast_tumor_laterality', 'breast_tumor_location'),
+        disease='BC').values_list('field_name', flat=True)) == {
+            'breast_tumor_laterality', 'breast_tumor_location'}
+
+    # A replay adds nothing, and a curator's label survives it.
+    FieldChoice.objects.filter(
+        field_name='breast_tumor_laterality', code='left').update(display='Left breast')
+    run_data_migration('0390_seed_breast_tumor_attributes', 'seed')
+    assert FieldChoice.objects.filter(
+        field_name='breast_tumor_laterality').count() == len(LATERALITY)
+    assert FieldChoice.objects.get(
+        field_name='breast_tumor_laterality', code='left').display == 'Left breast'

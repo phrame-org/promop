@@ -307,6 +307,8 @@ export interface PatientInfo {
   // Breast cancer staging
   measurable_disease_by_recist_status?: boolean;
   bone_only_metastasis_status?: boolean;
+  breast_tumor_laterality?: string;
+  breast_tumor_location?: string;
   tumor_size?: number;
   tumor_stage?: string;
   nodes_stage?: string;
