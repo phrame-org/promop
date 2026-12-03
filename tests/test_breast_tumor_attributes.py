@@ -5,6 +5,10 @@ are patient-record answers now: a single choice and a multi-answer set, scoped
 to Breast Cancer (#2331) and written to the record first, with no OMOP
 projection until a mapping is reviewed.
 """
+import importlib
+import re
+from pathlib import Path
+
 import pytest
 from rest_framework.test import APIClient
 
@@ -13,7 +17,9 @@ from omop_core.models import (
     PatientRecord,
 )
 from omop_core.services import disease_profiles, multi_answer
-from omop_core.services.patient_record_service import refresh_patient_record
+from omop_core.services.patient_record_service import (
+    PATIENT_RECORD_OMOP_MAPPED_FIELDS, refresh_patient_record,
+)
 from omop_core.services.write_descriptor import (
     _DIRECT_MULTI_FIELDS, answer_options, build_writable_field_descriptor,
 )
@@ -26,37 +32,32 @@ from tests.migration_utils import run_data_migration
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('disease_extensions')]
 
-LATERALITY = ('Left', 'Right', 'Bilateral', 'Unknown')
-LOCATION = (
-    'Upper Outer Quadrant (UOQ)',
-    'Upper Inner Quadrant (UIQ)',
-    'Lower Outer Quadrant (LOQ)',
-    'Lower Inner Quadrant (LIQ)',
-    'Central Portion of Breast',
-    'Nipple and Areola',
-    'Axillary Tail of Breast',
-    'Overlapping Sites of Breast',
-    'Other Specified Site',
-    'Unknown',
-)
+#: The migration's own table: the answers a fresh install and this suite get.
+MIGRATION = importlib.import_module(
+    'omop_core.migrations.0390_seed_breast_tumor_attributes')
+CHOICES = MIGRATION.FIELD_CHOICES
+
+LATERALITY = tuple(display for _, display in CHOICES['breast_tumor_laterality'])
+LOCATION = tuple(display for _, display in CHOICES['breast_tumor_location'])
 
 
 @pytest.fixture(autouse=True)
 def _answers(db):
     """The option rows come from migration 0390, which pytest skips."""
-    codes = {
-        'breast_tumor_laterality': ('left', 'right', 'bilateral', 'unknown'),
-        'breast_tumor_location': (
-            'uoq', 'uiq', 'loq', 'liq', 'central', 'nipple_areola',
-            'axillary_tail', 'overlapping', 'other', 'unknown'),
-    }
-    for field_name, answers in (
-            ('breast_tumor_laterality', LATERALITY),
-            ('breast_tumor_location', LOCATION)):
-        for order, (code, display) in enumerate(zip(codes[field_name], answers)):
+    for field_name, answers in CHOICES.items():
+        for order, (code, display) in enumerate(answers):
             FieldChoice.objects.get_or_create(
                 field_name=field_name, code=code,
                 defaults={'display': display, 'sort_order': order})
+
+
+def _constant(name):
+    """The literal entries of a patientConstants.ts array."""
+    source = (Path(__file__).resolve().parents[1]
+              / 'frontend/src/components/PatientInfo/patientConstants.ts').read_text()
+    match = re.search(rf'export const {name} = \[(.*?)\];', source, re.S)
+    assert match, name
+    return re.findall(r"'([^']*)'", match.group(1))
 
 
 def _client():
@@ -193,6 +194,11 @@ def test_the_answer_inventories_stay_tied_to_the_descriptor():
     # The wire normaliser and the descriptor must agree on which fields are
     # sets; one list alone is the #2574 bug (a list stringified into a scalar).
     assert _DIRECT_MULTI_FIELDS == multi_answer.FIELDS
+    answer_fields = multi_answer.FIELDS | multi_answer.SINGLE_FIELDS
+    # A field the validator knows must have a descriptor entry, or a PATCH
+    # silently stops validating it (empty options accept anything).
+    assert answer_fields <= PATIENT_RECORD_OMOP_MAPPED_FIELDS
+    assert multi_answer.FIELDS <= _DIRECT_MULTI_FIELDS
 
     descriptor = build_writable_field_descriptor()
     for field_name in multi_answer.SINGLE_FIELDS:
@@ -236,6 +242,9 @@ def test_the_seed_migration_adds_the_answers_and_skips_a_missing_category():
         field_name__in=('breast_tumor_laterality', 'breast_tumor_location'),
         disease='BC').values_list('field_name', flat=True)) == {
             'breast_tumor_laterality', 'breast_tumor_location'}
+    for field_name, answers in CHOICES.items():
+        assert list(FieldChoice.objects.filter(field_name=field_name)
+                    .order_by('sort_order').values_list('code', 'display')) == list(answers)
 
     # A replay adds nothing, and a curator's label survives it.
     FieldChoice.objects.filter(
@@ -245,3 +254,8 @@ def test_the_seed_migration_adds_the_answers_and_skips_a_missing_category():
         field_name='breast_tumor_laterality').count() == len(LATERALITY)
     assert FieldChoice.objects.get(
         field_name='breast_tumor_laterality', code='left').display == 'Left breast'
+
+
+def test_the_tab_lists_the_seeded_answers():
+    assert _constant('BREAST_TUMOR_LATERALITY_OPTIONS') == list(LATERALITY)
+    assert _constant('BREAST_TUMOR_LOCATION_OPTIONS') == list(LOCATION)
