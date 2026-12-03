@@ -152,12 +152,16 @@ def _app_location(frames) -> str | None:
     """``file:line in function`` of the innermost frame of promop's own code.
 
     Not a library frame (psycopg's cursor is where every database error is
-    raised) and not this module's guard or re-raise.
+    raised) and not this module's guard or re-raise. Installed as a package, as
+    CancerBot installs it, promop's own frames are under site-packages too, and
+    still count (#2954).
     """
     for frame in reversed(frames):
-        path = frame.filename
-        if ('site-packages' in path or path.startswith(_STDLIB)
-                or os.path.abspath(path) == _THIS_FILE):
+        path = os.path.abspath(frame.filename)
+        if path == _THIS_FILE:
+            continue
+        if not path.startswith(_OWN_PACKAGES) and (
+                'site-packages' in path or path.startswith(_STDLIB)):
             continue
         return f'{os.path.basename(path)}:{frame.lineno} in {frame.name}'
     return None
@@ -165,6 +169,11 @@ def _app_location(frames) -> str | None:
 
 _STDLIB = sysconfig.get_paths()['stdlib']
 _THIS_FILE = os.path.abspath(__file__)
+# The packages pyproject.toml installs, wherever they are installed.
+_OWN_PACKAGES = tuple(
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(_THIS_FILE))), name) + os.sep
+    for name in ('omop_core', 'omop_oncology', 'omop_genomics')
+)
 
 
 def _statement_kind(sql: str) -> str:
@@ -357,9 +366,8 @@ def _reported_name(field: str, defined: frozenset[str]) -> str:
 def _refresh_logging_silenced():
     """Drop every log record while the refresh runs.
 
-    The refresh's own diagnostics quote what they diagnose -- a source unit's
-    text, an overflowing value -- next to the person_id, and with no handler
-    configured Python prints them on the operator's stderr. They belong to
+    The refresh's own diagnostics name a person_id and a field, and with no
+    handler configured Python prints them on the operator's stderr. They belong to
     the backfill, which runs the same refresh for real; the preview reports
     its failures itself, by type (see the command).
     """

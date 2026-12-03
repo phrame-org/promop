@@ -40,9 +40,9 @@ was written into the JSON. To look at a value, read that record in the admin,
 under its access controls. A record that cannot be previewed is reported, and
 logged, by error type, plus SQLSTATE and constraint name for a database error
 -- never the error message, which for a constraint violation quotes the whole
-row. The refresh's own log lines are dropped while it runs: they quote what
-they diagnose (a unit's source text, an overflowing value). The backfill, which
-runs the same refresh for real, still logs them.
+row. The refresh's own log lines are dropped while it runs. The backfill, which
+runs the same refresh for real, still logs them; since #2954 they carry no
+value and no unit source text.
 
 It keeps nothing, but it is not read-only: each record runs the real
 `refresh_patient_record`, including its `UPDATE` of `patient_record`, inside a
