@@ -119,12 +119,23 @@ describe('the simplified pre-existing-conditions answer (#2719)', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
-  it('names a recorded code the vocabulary does not carry and blocks replacing it', () => {
+  it('names a recorded code the vocabulary does not carry; only a deliberate none replaces it', () => {
     editor(null, ['mystery-code']);
     expect(screen.getByRole('alert')).toHaveTextContent('mystery-code');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('offers a deliberate clear for a legacy “conditions reported” answer', async () => {
+    post.mockResolvedValue({ data: { no_pre_existing_conditions: null, preexisting_conditions: [] } });
+    editor(false);
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear answer' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'withdraw', expected_flag: false, expected_categories: [],
+    });
   });
 
   it('does not clear a legacy “conditions reported” answer on an unchanged Save', () => {

@@ -98,7 +98,8 @@ export default function PreexistingConditionsAnswer({
   const dirty = noneSelected || answerFlag === true
     || !sameSet(selected, storedCodes);
   const locked = readOnly || busy || !ready;
-  const canSave = ready && !malformed && storedUnknownCodes.length === 0 && dirty
+  const canSave = ready && !malformed && dirty
+    && (noneSelected || storedUnknownCodes.length === 0)
     && (noneSelected || selected.length === 0 || (!loading && options.length > 0));
 
   const toggleCategory = (code: string, checked: boolean) => {
@@ -107,7 +108,8 @@ export default function PreexistingConditionsAnswer({
     setMessage('');
   };
 
-  const save = async () => {
+  const save = async (override?: 'withdraw') => {
+    const action = override ?? (noneSelected ? 'set_none' : 'set_categories');
     setBusy(true);
     setError('');
     setMessage('');
@@ -119,10 +121,10 @@ export default function PreexistingConditionsAnswer({
         clinicalUrl(`/v1/patient-records/${personId}/preexisting-conditions-answer/`), {
           // `set_none` clears any recorded categories and confirms "none" in one
           // atomic answer; a plain `confirm_none` refuses to overwrite them.
-          action: noneSelected ? 'set_none' : 'set_categories',
+          action,
           expected_flag: answerFlag ?? null,
           expected_categories: answerCategories ?? null,
-          ...(noneSelected ? {} : { categories: selected }),
+          ...(action === 'set_categories' ? { categories: selected } : {}),
         });
       await onSaved(data);
       setMessage('Saved.');
@@ -179,9 +181,13 @@ export default function PreexistingConditionsAnswer({
         </p>}
       </div>
       <div className="flex items-center gap-3">
-        <Button type="button" size="sm" disabled={locked || !canSave} onClick={save}>Save</Button>
+        <Button type="button" size="sm" disabled={locked || !canSave} onClick={() => save()}>Save</Button>
+        {answerFlag === false && storedCodes.length === 0 && (
+          <button type="button" className="text-xs underline" disabled={locked}
+            onClick={() => save('withdraw')}>Clear answer</button>
+        )}
         <p className="text-xs text-muted-foreground">
-          To clear the answer, unselect everything and save.
+          To remove recorded conditions, unselect them and save.
         </p>
       </div>
     </>}

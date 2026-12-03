@@ -29,6 +29,7 @@ from omop_core.models import (
 )
 from omop_core.services.boolean_answers import BOOLEAN_ANSWERS
 from omop_core.services.demographics import choices as demographic_choices
+from omop_core.services.pre_existing_conditions import REMOVED_CATEGORY_CODES
 from omop_core.services.mappings import (
     CONCEPT_EHR_TYPE, CONCEPT_LAB_TYPE, CONCEPT_PATIENT_REPORTED_TYPE,
     DERIVED_FIELD_TO_CODE, FIELD_COMMON_UNITS, LAB_FIELD_TO_LOINC, physical_unit,
@@ -1643,6 +1644,7 @@ def build_writable_field_descriptor():
         {'value': code, 'label': title}
         for code, title in (
             PreExistingConditionCategory.objects
+            .exclude(code__in=REMOVED_CATEGORY_CODES)
             .order_by('title')
             .values_list('code', 'title')
         )
@@ -1652,13 +1654,12 @@ def build_writable_field_descriptor():
         'writable': False,
         'target': 'patient_record',
         'endpoint': 'preexisting-conditions-answer',
-        'actions': ['confirm_none', 'set_none', 'set_categories', 'withdraw'],
+        'actions': ['confirm_none', 'set_categories', 'withdraw'],
         # Every offered action needs its label: a client that refuses to
         # invent clinical wording drops an unlabelled action, so an incomplete
         # set turns into an empty dialog (exact#750 follow-up, #2396).
         'action_labels': {
-            'confirm_none': 'Reaffirm no pre-existing conditions',
-            'set_none': 'No pre-existing conditions',
+            'confirm_none': 'No pre-existing conditions',
             'set_categories': 'Save these conditions',
             'withdraw': 'Withdraw answer',
         },

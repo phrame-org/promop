@@ -40,6 +40,12 @@ EXPLICIT_ATTESTATION_SOURCES = frozenset({
 })
 
 
+#: Categories this product no longer offers (#2719): neither is a pre-existing
+#: condition. An instance copied from an older release can still carry the rows,
+#: so every option reader excludes them and the answer writer refuses them.
+REMOVED_CATEGORY_CODES = frozenset({'performanceStatus', 'pregnancyOrBreastfeeding'})
+
+
 def condition_categories(value):
     """The recorded category codes, ignoring anything that is not a distinct code."""
     if not isinstance(value, (list, tuple)):

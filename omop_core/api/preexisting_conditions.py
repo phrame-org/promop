@@ -7,7 +7,15 @@ from rest_framework.response import Response
 from omop_core.models import (
     PatientRecord, PreExistingConditionCategory, PreexistingConditionsAttestation, RecordRevision,
 )
-from omop_core.services.pre_existing_conditions import condition_categories
+from omop_core.services.pre_existing_conditions import (
+    REMOVED_CATEGORY_CODES, condition_categories,
+)
+
+
+def _is_string_list(value):
+    """A stored category list, not a legacy object or a list holding non-strings."""
+    return value is None or (isinstance(value, list)
+                             and all(isinstance(item, str) for item in value))
 
 
 class AnswerSerializer(serializers.Serializer):
@@ -26,6 +34,9 @@ class AnswerSerializer(serializers.Serializer):
                 code__in=codes).values_list('code', flat=True))
             if set(codes) - known:
                 raise serializers.ValidationError({'categories': 'Select known category codes.'})
+            if set(codes) & REMOVED_CATEGORY_CODES:
+                raise serializers.ValidationError({
+                    'categories': 'These categories are no longer offered.'})
         elif 'categories' in data:
             raise serializers.ValidationError({'categories': 'Only allowed with set_categories.'})
         return data
@@ -68,6 +79,15 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
                         'categories': 'Remove recorded categories before confirming none.',
                     })
             else:
+                # "No conditions" replaces the whole answer, but malformed
+                # evidence (an object, a list holding null) must be reviewed,
+                # not silently attested over. Unknown category codes are a
+                # string list and are visible in the editor, so they may be
+                # replaced by the deliberate answer.
+                if not _is_string_list(record.preexisting_conditions):
+                    raise serializers.ValidationError({
+                        'categories': 'The recorded categories need review before replacing them.',
+                    })
                 record.preexisting_conditions = []
             record.no_pre_existing_conditions = True
             PreexistingConditionsAttestation.objects.update_or_create(

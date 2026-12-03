@@ -65,6 +65,7 @@ def _changed(apps, code, *, alias, counters):
                 .filter(pk__in=batch)
             )
             updates, revisions = [], []
+            now = timezone.now()
             for record in records:
                 categories = record.preexisting_conditions
                 if not isinstance(categories, list) or code not in categories:
@@ -79,6 +80,18 @@ def _changed(apps, code, *, alias, counters):
                     new_value=str(new_categories),
                 ))
                 record.preexisting_conditions = new_categories
+                # A "conditions were reported" answer with nothing left to name
+                # is no longer supported by the record; ask again rather than
+                # keep a claim this migration just invalidated.
+                if not new_categories and record.no_pre_existing_conditions is False:
+                    revisions.append(RecordRevision(
+                        patient_record_id=record.pk,
+                        changed_by=ACTOR,
+                        field='no_pre_existing_conditions',
+                        old_value='False',
+                        new_value=str(None),
+                    ))
+                    record.no_pre_existing_conditions = None
                 # The category said "pregnancy or breastfeeding"; the Behaviour
                 # tab asks the opposite ("Not pregnant or lactating"), so the
                 # answer is False. An existing answer, and a field the patient
@@ -90,14 +103,20 @@ def _changed(apps, code, *, alias, counters):
                         patient_record_id=record.pk,
                         changed_by=ACTOR,
                         field=PREGNANCY_FIELD,
-                        old_value='',
+                        old_value=str(None),
                         new_value='False',
                     ))
                     record.no_pregnancy_or_lactation_status = False
                     counters['pregnancy'] += 1
+                # `bulk_update` skips `auto_now`: stamp the change so the
+                # patient list's updated-at filter sees it.
+                record.updated_at = now
             if updates:
                 PatientRecord.objects.using(alias).bulk_update(
-                    updates, ['preexisting_conditions', PREGNANCY_FIELD])
+                    updates,
+                    ['preexisting_conditions', 'no_pregnancy_or_lactation_status',
+                     'no_pre_existing_conditions', 'updated_at'],
+                )
                 RecordRevision.objects.using(alias).bulk_create(revisions)
                 counters['changed'] += len(updates)
         logger.info('Removed %s from %s pre-existing condition list(s)', code, len(batch))
@@ -135,3 +154,16 @@ def backwards(apps, schema_editor):
     # The field choices are left retired: an administrator may have retired one
     # before this release, and reactivating every match would overrule them.
     logger.info('Pre-existing conditions: categories restored; choices stay retired')
+
+
+class Migration(migrations.Migration):
+
+    # The migration is a series of idempotent batches, each in its own
+    # transaction: `atomic = False` keeps its row locks per batch instead of
+    # holding them for the whole `migrate` (a patient PATCH or derivation would
+    # otherwise wait behind it), and a failed batch can be resumed.
+    atomic = False
+
+    dependencies = [('omop_core', '0387_alter_record_revision_source_help')]
+
+    operations = [migrations.RunPython(forwards, backwards)]

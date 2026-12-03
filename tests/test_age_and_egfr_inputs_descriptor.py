@@ -67,7 +67,7 @@ def test_preexisting_conditions_is_an_explicit_answer_not_a_column_write():
         'a generic PATCH would race the snapshot the endpoint exists to guard'
     )
     assert entry['endpoint'] == 'preexisting-conditions-answer'
-    assert set(entry['actions']) == {'confirm_none', 'set_none', 'set_categories', 'withdraw'}
+    assert set(entry['actions']) == {'confirm_none', 'set_categories', 'withdraw'}
     assert entry['answerable'] is True
 
 
@@ -115,3 +115,14 @@ def test_meets_lugano_is_a_writable_input():
     assert entry['writable'] is True
     assert entry['target'] == 'patient_record'
     assert entry['value_kind'] == 'boolean'
+
+
+def test_the_explicit_answer_does_not_offer_removed_categories():
+    """A category dropped by #2719 stays out of the picker even if a copied
+    reference row brings it back."""
+    from omop_core.models import PreExistingConditionCategory
+
+    PreExistingConditionCategory.objects.create(
+        code='performanceStatus', title='Performance Status')
+    entry = build_writable_field_descriptor()['pre_existing_condition_categories']
+    assert 'performanceStatus' not in {option['value'] for option in entry['options']}
