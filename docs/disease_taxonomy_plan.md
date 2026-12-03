@@ -102,13 +102,13 @@ are changed, these readers collapse distinct diseases into one:
 
 | Area | Missed consumer | Consequence |
 |---|---|---|
-| Patient writes / ingest | `patient_record_service.py:2224` (direct edit slug), `omop_write_service.py:195` (50-char truncation), `patient_portal/api/views.py:3512` and `:5330` (FHIR recognizer), `provisional_record.py:469`/`:1445` | Dropdown-only fix leaves PATCH, refresh, FHIR upload and the provisional pass disagreeing on identity. The FHIR uploader emits `MM` as a slug. |
+| Patient writes / ingest | `patient_record_service.py:2242` (direct edit slug), `omop_write_service.py:195` (50-char truncation), `patient_portal/api/views.py:3512` and `:5330` (FHIR recognizer), `provisional_record.py:425`/`:1437` | Dropdown-only fix leaves PATCH, refresh, FHIR upload and the provisional pass disagreeing on identity. The FHIR uploader emits `MM` as a slug. |
 | Multiple cancers / PHR | `serializers.py:1073`, `disease_profiles.py:265`, `PatientDetail.tsx:1044`, `DiseaseTab.tsx:450`, `cancer_details.py:46`/`:274`, `phr/views.py:281`/`:506`, `phr/labs.py:199`, `phr/therapy.py:313` | FL and MCL on the **same patient** can lose sections, misattribute measurements and mix chart overlays. |
 | Proposals / attestation | `provisional_record.py`, `custom_field_values.py:662`, `provisional_confirm.py:125`, `provisional.ts:35`/`:141`, `fieldScope.ts:75` | A collapsed slug can admit another diagnosis's proposal; a missing section can let a patient confirm past an invisible blocker. |
-| Curation / extraction | `concept_to_code.py:78`/`:97`, `ConceptToCodeTab.tsx:274`, `FieldMappingPage.tsx:287`, `mappingHub.ts:46`, `DiseaseCategoryPage.tsx:206`, `RelevanceSignalsPage.tsx:25`, `serializers.py:2062`, `field_choices.py:240`, `disease_field_sets.py:130` | Other endpoints keep rejecting aliases or exporting different scopes. `RelevanceSignalsPage` hardcodes five diseases. |
+| Curation / extraction | `concept_to_code.py:90`, `ConceptToCodeTab.tsx:274`, `FieldMappingPage.tsx:287`, `mappingHub.ts:46`, `DiseaseCategoryPage.tsx:206`, `RelevanceSignalsPage.tsx:25`, `serializers.py:2062`, `field_choices.py:240`, `disease_field_sets.py:130`, `views.py:12836`/`:13126` (mapping-hub count and `DiseaseCategoryMapping` CRUD) | Other endpoints keep rejecting aliases or exporting different scopes. `RelevanceSignalsPage` hardcodes five diseases; the mapping CRUD endpoints rewrite the rows that become aliases. |
 | Editors / federation | `GeneralTab.tsx:216`, `useDiseaseCategories.ts:38`/`:196`, `PatientList.tsx:158`/`:263`, `federation/PatientInfo.tsx:38`, `therapyContext.ts:5`, `federation/patientFormStore.ts:326`, `TherapyLinesPanel.tsx:57`, `api/urls.py:35` | A standalone dropdown test can coexist with an ht-phr DLBCL patient seeing FL fields or an empty therapy picker. Category change can clear the stored disease. |
 | Therapy / surveys | `therapy_line_import.py:51`/`:72`, `episode_service.py:389`, `survey_record_mapping.py:494`, `survey_record_revision.py:220`, `api/regimens.py:26`, `views.py:12968`, `patient_record_service.py:3948` | Two valid line 1s can become a duplicate; a slug change can suppress POD24. |
-| Transfer / fixtures | `reference_transfer.py:105`/`:129`, `field_curation_transfer.py:247`/`:654`/`:810`, `instance_data.py:147`, `patient_transfer.py:358`, `copy_reference_data.py:34`, `dump_field_curation.py:33`, `load_field_curation.py:81` | Answer scope is deleted before unknown codes are filtered; zero rows offers the answer to everyone. `Disease.code` is copied as a natural key. |
+| Transfer / fixtures | `reference_transfer.py:105`/`:129`, `field_curation_transfer.py:247`/`:654`/`:810`, `instance_data.py:147`, `patient_transfer.py:397`, `copy_reference_data.py:34`, `dump_field_curation.py:33`, `load_field_curation.py:81` | Answer scope is deleted before unknown codes are filtered; zero rows offers the answer to everyone. `Disease.code` is copied as a natural key. |
 | Generated contracts | `0162`, `0217`, `0365`, `field_curation_v1.json:6370`, `genomics_catalog_v1.json:20`, `load_therapy_reference_data.py:190`, `generate_therapy_csvs.py:133`, `export_field_mapping_inventory.py:191`, `populate_genomics_sample_data.py:169`, `patientReport.ts:261` | Seeded field choices, inventory and downloadable reports independently encode disease decisions. |
 
 ### 2.4 Hardcoded category-code maps
@@ -193,7 +193,7 @@ Sketch:
 class Disease(models.Model):  # existing table, additive columns
     code = models.CharField(...)              # KEEP: therapy/import natural key
     title = models.CharField(...)             # display name
-    taxonomy_code = models.SlugField(unique=True)  # NEW: stable identity
+    taxonomy_code = models.CharField(max_length=10, unique=True)  # NEW: short, immutable
     category = models.ForeignKey(DiseaseCategoryChoice, null=True, ...)
     acronym = models.CharField(max_length=20, blank=True)
     active = models.BooleanField(default=True)     # selectable in the picker
@@ -202,10 +202,33 @@ class Disease(models.Model):  # existing table, additive columns
 class DiseaseAlias(models.Model):
     name = models.TextField()
     disease = models.ForeignKey(Disease, ...)
-    namespace = models.CharField(max_length=20)  # diagnosis | category | catalog | trial
+    namespace = models.CharField(max_length=20)  # diagnosis | category | catalog | trial | episode_slug
     provenance = models.CharField(max_length=40)
     # unique on (namespace, normalized name)
 ```
+
+`taxonomy_code` is a short, immutable key allocated by the crosswalk (for
+example `mm`, `smm`, `mgus`, `pcl`, `fl`, `flbcl`, `dlbcl`, `mcl`, `cll`,
+`sll`, `mbl`, `breast`), **not** the title-derived slug. It fits the current
+`RelevanceSignal.disease` limit (10) and the 30-character scope columns. The
+display slug stays `disease_slug` (title-derived) and is the persisted patient
+and Episode identity; a slug rename needs a slug alias, not a taxonomy-code
+change. If a key cannot stay within 10 characters, Phase 2 adds an explicit
+`AlterField` for `relevance_signal.disease`,
+`field_disease_membership.disease` and `field_choice_disease.disease`, and a
+test asserts every key fits the smallest remaining limit.
+
+`Disease.code` remains the therapy natural key. The 16 new rows get an NCIt
+code where a reviewed one exists, otherwise a documented local code; both are
+allocated in the Phase 1 disposition, not invented by a migration. All nine
+existing `Disease` rows (including lung `C4872`, colorectal `C5105`, the
+`C2987` row whose title is `CLL`, and `other`) are dispositioned row by row in
+Phase 1: target taxonomy, category, active flag, title change.
+
+`DiseaseAlias` is unique on `(namespace, normalized name)`. The 141 seeded
+spellings contain five case-only pairs, so the seed writes **136 normalized
+alias rows** and keeps the accepted display spelling on the row; the resolver
+folds case before lookup.
 
 **[Astra]** Keep `Disease.code` unchanged (`C3242`, `MCL`, `DLBCL`, ...).
 Renaming it to a short taxonomy slug breaks exact-code therapy imports, admin
@@ -234,38 +257,99 @@ the five existing CancerBot-compatible strings do not change.
 
 ## 5. Data-migration rules
 
-1. **Never rewrite a patient's stored disease when the old value already has a
-   canonical disease.** The five existing canonical names keep their strings
-   and slugs; `PatientRecord.disease_slugs` stays stable.
-2. **Old names become aliases, not deletions.** Every one of the 141 rows gets
-   an explicit reviewed disposition: a canonical disease, `Other`, or
-   "context only". The DB enforces exact-text uniqueness while the API checks
-   `iexact`; normalize a separate unique key. **[Astra]**
+1. **Keep the five submitted titles and their slugs; correct the broader
+   buckets separately.** Exact `Multiple Myeloma`, `Follicular Lymphoma`,
+   `Breast Cancer`, `Chronic Lymphocytic Leukemia` and `Mantle Cell
+   Lymphoma` keep their strings and slugs. Records already flattened into a
+   broader bucket (`MM`, `Other`) are the exception: today
+   `_canonicalize_disease` stores the category label, so a smoldering myeloma
+   or marginal-zone lymphoma record is indistinguishable from the bucket.
+   Phase 1 audits the raw condition/source evidence and Phase 7 applies a
+   staged, clinically approved identity correction; it must honour
+   `user_edited_fields` and never overwrite a user edit. AC 6 is scoped to the
+   five canonical titles, not to a claim that no slug ever changes.
+2. **Old names become aliases, not deletions.** Every one of the 141 spellings
+   gets a checked-in reviewed disposition (source spelling, namespace, target
+   taxonomy code / `context-only` / `Other`, owner, date). The DB enforces
+   exact-text uniqueness while the API checks `iexact`; the alias seed stores
+   136 normalized rows for the 141 spellings (five case-only pairs) and keeps
+   the accepted spelling. A missing disposition fails an audit command with a
+   non-zero exit, as `audit_sct_history` does today.
 3. **Status, history and location names stay resolvable.** They disappear from
    the picker but resolve on ingest and in filters.
 4. **Acronyms are aliases.** `MM`, `SMM`, `MGUS`, `FL`, `DLBCL`, `MCL`, `CLL`,
    `SLL`, `MBL`, `LPL`, `MZL`, `BL`, `PMBCL`, `HGBL`, `FLBCL`, `LBCL`, `PCL`
    resolve to their disease.
-5. **`Other` keeps its meaning.** A diagnosis with no canonical disease
-   resolves to `Other`; `Other` has no extension. Curator-created categories
-   (`PC`, `PANC`, ...) and their mappings are preserved, not overwritten.
-6. **Legacy codes are namespaced aliases.** `?disease=FL`, field scope `FL`
-   and feedback `FL` must continue to mean **follicular lymphoma**, not the
-   whole BCL category. `?disease_category=FL` historically selected the FL
-   cohort; expanding it to every BCL patient is a cohort change that must be
-   preserved as legacy behavior or explicitly versioned. **[Astra]**
+5. **`Other` is a fallback, not a stored diagnosis.** A diagnosis with no
+   canonical disease is categorised as `Other` for filters/scope, but
+   derivation does not overwrite the raw `PatientRecord.disease` with `Other`.
+   `Other` has no extension. Curator-created categories (`PC`, `PANC`, ...)
+   and their mappings are preserved, not overwritten.
+6. **Legacy codes are namespaced and context-aware.** `?disease=FL`, field
+   scope `FL` and feedback `FL` must continue to mean **follicular lymphoma**,
+   not the whole BCL category. A legacy category code such as
+   `?disease_category=FL/MM/MCL/DLBCL` must keep its historical **cohort**,
+   which is a set of diseases, not one disease; store that set in a
+   legacy-cohort table (or keep the original category on each mapping row)
+   because `DiseaseAlias` points at one disease and cannot represent it.
+   `category_codes()`, `clean_codes()` and `disease_relevance.diseases()` must
+   consult the same legacy map, or the old values are rejected after the
+   rename.
 7. **Scope migration is explicit.** Existing memberships move from category
    code to disease taxonomy code with a reviewed table. Category-wide fields
    are duplicated per disease only where clinicians confirm they apply;
    removing the last membership makes a field **base**, which broadens it to
-   everyone. `0376`'s `hematologic_spread` scope needs its own review. **[Astra]**
+   everyone. `0376`'s `hematologic_spread` scope needs its own review. Scope
+   rows must not be deleted before unknown codes are filtered; an unresolved
+   code leaves the existing scope untouched and warns, mirroring the
+   membership path. A field whose scope set would become empty without a
+   reviewed disposition is a release blocker. **[Astra]**
 8. **The migration is idempotent and reversible where feasible.** Unrecognised
    values are preserved and logged, per the vocabulary-remap rule in
    `AGENTS.md`.
 9. **Transfer and fixtures move taxonomy first.** `copy_reference_data`,
    `field_curation_transfer` and `patient_transfer` must load the new taxonomy
-   before memberships; an old fixture must not turn a restricted answer into a
-   global one. **[Astra]**
+   and aliases before memberships; an old fixture must not turn a restricted
+   answer into a global one. `DiseaseAlias` joins
+   `instance_data._REFERENCE_COPIED_EXPLICIT` and
+   `reference_transfer.copied_tables()`; the field-curation fixture format
+   carries the taxonomy version. **[Astra]**
+10. **Ingest and derivation must recognise every selectable diagnosis.**
+    `_is_oncologic` and `cancer_details.CANCER_FAMILIES` currently exclude
+    MGUS, MBL, plasmacytoma, AL amyloidosis and POEMS. Phase 3 extends the
+    predicate (or adds an explicit code-family rule) and tests that each of
+    the 25 survives a refresh/ingest; a manually-only diagnosis must be
+    documented and exempted from AC 10.
+11. **Therapy resolution is exact, not substring.** `treatment_catalog.disease_code`
+    currently matches "myeloma" inside "Smoldering Multiple Myeloma" and
+    "follicular" inside FLBCL, silently inheriting MM/FL catalogs and outcomes.
+    Resolve the taxonomy code first; a disease with no `DiseaseTherapyRegimen`
+    rows gets an explicit unsupported/empty result, not a parent's catalog.
+12. **Episode identity needs a slug alias.** `find_disease_episode` matches the
+    stored truncated slug exactly, and the FHIR uploader already writes `MM`.
+    Add a slug-alias namespace and one normalisation path for PATCH, FHIR and
+    backfill; test an Episode created under each current slug, including `MM`.
+13. **Context-only is not a diagnosis.** DCIS/LCIS may canonicalise to Breast
+    Cancer as today, but personal/family history and high-risk names must
+    resolve only to a non-diagnosis context marker; the resolver must not let
+    them set `PatientRecord.disease`/`disease_slugs`.
+14. **Clinical sign-off is an explicit gate.** The 25 names, the 141
+    dispositions, the per-disease scope, the catalog/trial dispositions and
+    the progression/catch-all rules are recorded in the checked-in
+    disposition file and signed by the clinical owner before Phases 2 and 5
+    are considered done.
+
+Schema changes in Phase 2 are additive: `Disease.taxonomy_code`,
+`Disease.category`, `Disease.acronym`, `Disease.active`,
+`DiseaseCategoryChoice.selectable/published`, and `DiseaseAlias`. Plain-text
+category copies (`DiseaseCategoryMapping.category`,
+`FieldDiseaseMembership.disease`, `FieldChoiceDisease.disease`) are rewritten
+in place in the same migration as the category rename; old codes stay in the
+legacy-cohort map. `DiseaseCategoryChoice` rows are renamed in place, not
+deleted/recreated, because the delete guard refuses an in-use category. The
+`DiseaseCategoryMapping` CRUD endpoints (`views.py:13126`) and the mapping-hub
+count (`:12836`) are repointed to the same data; Phase 1 audits **every**
+mapping row, not only the 141 seeded ones.
 
 ## 6. Phased delivery (epic, not one PR)
 
@@ -274,27 +358,31 @@ consumer contract exist.
 
 | # | Child issue | Content | Depends on | Estimate |
 |---|---|---|---|---:|
-| 1 | Clinical crosswalk and migration audit | Reviewed disposition for all 141 spellings, 25 diagnoses, legacy codes and installation conflicts; count ambiguous historical records | — | 2–3 d + clinical |
-| 2 | Additive taxonomy schema and seed (A) | Extend `Disease` with `taxonomy_code`/category/acronym/active; `DiseaseAlias`; seed categories, 25 diseases, 141 aliases; opt-in read API; legacy responses unchanged | 1 | 3–4 d |
-| 3 | Resolver, writers and Episode compatibility | PATCH, shared form, OMOP refresh, provisional pass and FHIR agree on identity; old Episode parents, two line 1s, primary ranking and pending edits survive replay | 2 | 3–5 d |
-| 4 | Scope and transfer (C) | Same-group FL+MCL retains distinct fields, answers, relevance signals and genomics markers; old fixtures and copies preserve restricted/retired scopes | 3 + clinical | 5–7 d |
-| 5 | Consumer contract (minimum E) | Existing therapy keys and five CB titles pass fixtures; all 25 diseases have an explicit supported/unsupported outcome per consumer | 2 | 2–3 d |
-| 6 | Picker, curator UI, filters and federation (activate B) | Standalone and ht-phr show reviewed choices/sections; saved cohorts, exports, multi-disease stats and confirmations agree with the API | 4, 5 | 3–5 d |
-| 7 | Versioned re-derivation rollout | Staging preview accounts for every changed diagnosis, slug, proposal and line owner before a resumable backfill; unresolved cases keep evidence | 6 | 2–3 d |
+| 1 | Clinical crosswalk and migration audit | Checked-in disposition for all 141 spellings (and every non-seed curator row), 25 diagnoses, 9 existing `Disease` rows, legacy codes, 16 new `Disease.code`s, progression/transformation rules, catch-all precedence, oncologic-predicate exceptions and installation conflicts; count ambiguous historical records | — | 3–4 d + clinical |
+| 2 | Additive taxonomy schema and seed (A) | Extend `Disease` with short `taxonomy_code`/category/acronym/active; add `DiseaseCategoryChoice.selectable/published`; `DiseaseAlias`; seed categories as **not selectable**, 25 diseases, 136 normalized aliases; opt-in read API; legacy responses unchanged | 1 + clinical | 3–4 d |
+| 3 | Resolver, writers and Episode compatibility | PATCH, shared form, OMOP refresh, provisional pass and FHIR agree on identity; extend `_is_oncologic`/`CANCER_FAMILIES`; normalise the FHIR `MM` slug; add episode slug aliases; old Episode parents, two line 1s, primary ranking and pending edits survive replay | 2 | 4–5 d |
+| 4 | Scope and transfer (C) | Same-group FL+MCL retains distinct fields, answers, relevance signals and genomics markers; old fixtures and copies preserve restricted/retired scopes; filter unknown codes before deleting; carry taxonomy+aliases in the fixture | 3 + clinical | 5–7 d |
+| 5 | Consumer contract (minimum E) | Existing therapy keys and five CB titles pass fixtures; exact taxonomy-first therapy resolution with explicit unsupported results; all 25 diseases have an explicit supported/unsupported outcome per consumer | 2 + clinical | 3–4 d |
+| 6 | Picker, curator UI, filters and federation (activate B) | Publish categories/diseases; rewrite `?disease`/`?disease_category`/`Other` over the taxonomy; one section per disease (25→section map), multi-cancer dedupe by disease, attestation union, `CANCER_FAMILIES`; standalone and ht-phr agree; saved cohorts and exports preserved | 4, 5 | 4–5 d |
+| 7 | Versioned re-derivation rollout | Staging preview and clinically approved identity correction for records flattened into `MM`/`Other`; every changed diagnosis, slug, proposal and line owner accounted for before a resumable backfill; unresolved cases keep evidence | 6 | 3–4 d |
 | 8 | Breast attributes (#2969) | Laterality and location from attributable evidence; unknown retained where history cannot support a value | 2, #2969 | 2–3 d |
 
 Phase A can be one PR only if it is **additive and invisible** to existing
 readers. Today the category endpoint enumerates every row, and relevance
 immediately supports every category except `Other`, so seeding BCL in the live
-table publishes it to old clients. Schema plus an isolated seed/read API can
-ship together; live alias remapping, destructive cleanup and patient
-re-derivation stay in later releases. **[Astra]**
+table publishes it to old clients. Phase 2 therefore seeds categories with
+`selectable=False` and a published/read gate; Phase 6 flips them. Schema plus
+an isolated seed/read API can ship together; live alias remapping, destructive
+cleanup and patient re-derivation stay in later releases. **[Astra]**
 
 ## 7. Acceptance criteria (epic-level)
 
 1. The **default seed** offers 5 categories (4 + Other) and 25 selectable
    diseases; installation-specific categories (PC, PANC) and their mappings
-   are preserved. "Exactly five" describes the default seed only. **[Astra]**
+   are preserved. Phase 2 leaves `/v1/disease-categories/`, the General-tab
+   picker and the relevance set unchanged (categories seeded
+   `selectable=False`); Phase 6 publishes them. "Exactly five" describes the
+   default seed only. **[Astra]**
 2. No alias, status, history or location entry appears in the disease picker.
 3. Choosing `B-Cell Lymphomas` then `Diffuse Large B-Cell Lymphoma` stores
    `Diffuse Large B-Cell Lymphoma`; it does not store `B-Cell Lymphomas`.
@@ -302,27 +390,55 @@ re-derivation stay in later releases. **[Astra]**
    Lymphoma` get different field extensions and different disease-tab
    sections. A **single patient with both** also keeps both sections, both
    line sets and correctly attributed facts. **[Astra]**
-5. All 141 seeded names, acronyms and legacy codes resolve through the
-   namespaced alias resolver; a reviewed "context only" or "unresolved"
-   outcome is allowed. Every source spelling has an explicit disposition.
-6. The five existing CancerBot-compatible disease strings, `Disease.code`
-   values, therapy-regimen FKs and outcome M2Ms are unchanged; `disease_slug`
-   for existing records does not change. **[Astra]**
+5. A checked-in disposition covers every source spelling (141 spellings, 136
+   normalized aliases), namespace, target code / `context-only` / `Other`,
+   owner and date. An audit command exits non-zero when a spelling has no
+   disposition, as `audit_sct_history` does. **[Astra]**
+6. The five existing CancerBot-compatible disease strings, the nine
+   `Disease.code` values, therapy-regimen FKs and outcome M2Ms are unchanged.
+   `disease_slug` is unchanged for the five canonical titles; records already
+   flattened into `MM`/`Other` are corrected only by the Phase 7 staged,
+   clinically approved backfill. **[Astra]**
 7. `?disease=FL` still means follicular lymphoma. `?disease_category=BC` /
-   `BN` and the category label return the same cohort; a saved
-   `?disease_category=FL` keeps its old follicular-lymphoma cohort, and the
-   BCL filter is a separate value. **[Astra]**
+   `BN` and the category label return the same cohort; saved
+   `?disease_category=FL/MM/MCL/DLBCL` keep their historical cohorts, and each
+   new category (`BN/PCD/BCL/CLLR`) works in both `?disease=` and
+   `?disease_category=`. **[Astra]**
 8. Pre-upgrade Episodes still resolve after a rename; a patient with FL and
-   MCL keeps two line 1s, correct outcomes and PHR tracks. **[Astra]**
-9. No patient record loses a disease value; the migration reports every
-   unmapped value instead of dropping it.
+   MCL keeps two line 1s, correct outcomes and PHR tracks. A FHIR-created
+   `disease_slug='MM'` and a derivation-created `multiple-myeloma` resolve to
+   the same Episode. **[Astra]**
+9. No patient record loses a disease value; `Other` is never written over the
+   raw diagnosis; context-only names never set `disease`/`disease_slugs`; the
+   audit reports every unmapped value instead of dropping it.
 10. The relevance API, genomics catalog and therapy picker accept a disease
-    key and return per-disease results; `RelevanceSignal.disease` fits the new
-    key length. Old category codes still resolve.
+    key and return per-disease results. `RelevanceSignal.disease` and both
+    30-character scope columns fit the key, or the migration widens them.
+    Old category codes still resolve. A new disease with no specific set
+    falls back to its category until curated, and an unsupported catalog is
+    an explicit empty result.
 11. Reference copy and field-curation import preserve restricted and retired
-    scopes; an old fixture cannot make an answer global. **[Astra]**
+    scopes; an old fixture with an unknown code leaves the existing scope
+    untouched rather than globalising the answer; `DiseaseAlias` travels with
+    `copy_reference_data`. **[Astra]**
 12. Tests cover the alias resolver, both filters, scope migration, tab
     selection, Episode compatibility, transfer and the five legacy names.
+13. Each of the 25 selectable diagnoses survives an OMOP condition/refresh:
+    MGUS, MBL, plasmacytoma, AL amyloidosis and POEMS are included in
+    `_is_oncologic`/`CANCER_FAMILIES`; any intentionally manual-only
+    diagnosis is named and exempted from this criterion.
+14. No field's scope set becomes empty and no field becomes base without a
+    reviewed disposition; a before/after membership diff is part of the
+    release evidence.
+15. `?disease=Other` is an explicit membership, not the complement of the old
+    mapping; no new disease is returned by `Other`.
+16. Every selectable disease has a section mapping; a single patient with
+    FL and DLBCL gets two sections, and attestation blockers union every
+    section on screen.
+17. Therapy resolution is taxonomy-first: SMM, FLBCL and PCL do not inherit
+    MM/FL regimens or outcomes by substring.
+18. `taxonomy_code` fits every key column (or the widening migration is
+    present), and no two Episode keys share the same 42-character prefix.
 
 ## 8. Testing plan
 
@@ -401,10 +517,12 @@ Implications:
 ## 11. Measurement commands
 
 Staging/production distribution was not queried in this session because no
-database credential was available. In this repository production and staging
-are reached by naming `DATABASE_URL` explicitly (`$PROD_DATABASE_URL` /
-`$STAGING_DATABASE_URL`); `PROD_DATABASE_URL` alone is not the connection
-variable. **[Astra]** These read-only queries quantify the migration:
+database credential was available. In this repository the only connection
+variable is `DATABASE_URL`, and `.env` deliberately sets none: staging names
+`DATABASE_URL="${STAGING_DATABASE_URL:?...}"`, while a production read-only
+check leaves `.env`'s `DATABASE_URL` unchanged. There is no
+`PROD_DATABASE_URL`. **[Astra]** These read-only queries quantify the
+migration:
 
 ```sql
 -- current categories and their mapping counts
@@ -421,6 +539,13 @@ LEFT JOIN disease_category_mapping m ON lower(m.disease_name) = lower(p.disease)
 WHERE p.disease IS NOT NULL AND p.disease <> '' AND m.id IS NULL
 GROUP BY 1 ORDER BY 2 DESC;
 
+-- raw condition evidence behind records flattened into MM / Other
+SELECT c.condition_source_value, co.concept_name, count(*) AS patients
+FROM condition_occurrence c
+LEFT JOIN concept co ON co.concept_id = c.condition_concept_id
+WHERE c.is_erroneous = false
+GROUP BY 1, 2 ORDER BY 3 DESC;
+
 -- memberships by category
 SELECT disease, count(*) FROM field_disease_membership GROUP BY 1 ORDER BY 2 DESC;
 
@@ -428,3 +553,32 @@ SELECT disease, count(*) FROM field_disease_membership GROUP BY 1 ORDER BY 2 DES
 SELECT person_id, disease, disease_slug, disease_slugs FROM patient_record
 WHERE jsonb_array_length(COALESCE(disease_slugs, '[]'::jsonb)) > 1;
 ```
+
+## 12. Independent review findings and disposition
+
+Two independent reviews were run against this draft on 2026-12-03: the
+`gpt-6.2-astra` research review and two `hk-code-review` passes (structured and
+adversarial). The blocking findings below are resolved in the plan; the phase
+and acceptance criterion that carries each resolution are named.
+
+| # | Finding | Disposition | Phase / AC |
+|---|---|---|---|
+| 1 | Rule 1 froze the current lossy canonicalisation, so SMM/MGUS/PCL/MZL records would stay `Multiple Myeloma`/`Other` and the new cohorts start empty. | Rule 1 now separates the five stable titles from a staged, clinically approved identity correction; Phase 1 audits raw conditions and Phase 7 applies it with `user_edited_fields` protection. The measurement section includes a raw-condition query. | 1, 7 / AC 6, 9 |
+| 2 | The canonical key was undefined; `RelevanceSignal.disease` is 10, scope columns 30, Episode keys 42, and title slugs up to 50. | `taxonomy_code` is a short immutable key (≤10), not the title slug; `disease_slug` remains the persisted slug. Phase 2 widens the 10/30 columns if any key needs it and tests every key against the smallest limit. | 2 / AC 10, 18 |
+| 3 | Legacy category codes could not be represented by a single-disease `DiseaseAlias`, and `category_codes()` reads rows only. | Rule 6 adds a legacy-cohort table (legacy code → set of disease keys) and requires `category_codes()`, `clean_codes()` and `disease_relevance.diseases()` to consult it; old category rows are renamed in place, not deleted. | 2, 6 / AC 7 |
+| 4 | `?disease=` still switches on the six-value enum; `?disease=Other` is a complement, so new categories return nothing and new diseases leak into `Other`. | Phase 6 rewrites both filters over the taxonomy and makes `Other` an explicit membership. | 6 / AC 7, 15 |
+| 5 | `_is_oncologic`/`CANCER_FAMILIES` exclude MGUS, MBL, plasmacytoma, AL amyloidosis and POEMS, so refresh/ingest can never derive them. | Rule 10 and Phase 3 extend the predicate or add an explicit code-family rule; every one of the 25 is tested through refresh, or documented as manual-only. | 3 / AC 13 |
+| 6 | Episode identity is exact-match on a 42-character slug; the FHIR uploader already writes `MM`, and there is no slug alias. | Rule 12 adds an `episode_slug` alias namespace and one normalisation path for PATCH/FHIR/backfill. | 3 / AC 8 |
+| 7 | `treatment_catalog.disease_code` matches substrings, so SMM inherits MM and FLBCL inherits FL catalogs/outcomes. | Rule 11 and Phase 5 resolve taxonomy first and return an explicit unsupported/empty result where no catalog exists. | 5 / AC 17 |
+| 8 | `field_curation_transfer` deletes answer scope before filtering unknown codes; the fixture cannot carry the taxonomy; `DiseaseAlias` is not in the copy tables. | Rule 7/9 filters before deleting, carries taxonomy+aliases in the fixture and adds `DiseaseAlias` to reference copy. | 4 / AC 11 |
+| 9 | Phase A "seed categories" would publish BN/PCD/BCL/CLLR to old clients and relevance immediately. | Phase 2 seeds `selectable=False` behind a published/read gate; Phase 6 activates. | 2, 6 / AC 1 |
+| 10 | The 25-list does not define progression vs second primary (MGUS→MM, MBL→CLL, MZL→DLBCL) or catch-all precedence. | Phase 1 records the progression/transformation rule and a precedence table for LBCL/DLBCL-NOS/FL-grade-3B/unspecified buckets in the disposition file. | 1 / AC 5, 14 |
+| 11 | Multi-cancer sections still dedupe by category; `CANCER_FAMILIES` knows only eight slugs; attestation uses one category. | Phase 6 emits one section per disease with a 25→section map, dedupes by disease, unions attestation blockers and extends `CANCER_FAMILIES`; shared-field attribution is stated explicitly. | 6 / AC 4, 16 |
+| 12 | The nine existing `Disease` rows and the 16 new `Disease.code` values were not dispositioned. | Phase 1 dispositions all nine rows (including lung/colorectal and the `C2987` title) and allocates the 16 new codes (NCIt or documented local). | 1 / AC 6 |
+| 13 | "Context-only aliases of Breast Cancer" contradicts the resolver's early context-only return. | Rule 13 keeps DCIS/LCIS canonicalisation, but history/high-risk names resolve only to a non-diagnosis marker and never set `disease`/`disease_slugs`. | 3 / AC 9 |
+| 14 | AC 5/9 used undefined artefacts ("reviewed", "reports every unmapped value"), and no AC protected a field from silently becoming base. | Rule 2/14 require a checked-in disposition file, an audit command with non-zero exit, and a before/after membership diff. | 1, 4 / AC 5, 14 |
+
+The low-severity review findings (line references pointing at docstrings,
+`PROD_DATABASE_URL`) are corrected above. The plan remains a **planning**
+artifact: it deliberately records clinical decisions as gates rather than
+inventing them.
