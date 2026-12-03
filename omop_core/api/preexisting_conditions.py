@@ -11,7 +11,8 @@ from omop_core.services.pre_existing_conditions import condition_categories
 
 
 class AnswerSerializer(serializers.Serializer):
-    action = serializers.ChoiceField(choices=['confirm_none', 'withdraw', 'set_categories'])
+    action = serializers.ChoiceField(
+        choices=['confirm_none', 'set_none', 'withdraw', 'set_categories'])
     expected_flag = serializers.BooleanField(allow_null=True)
     expected_categories = serializers.JSONField(allow_null=True)
     categories = serializers.ListField(child=serializers.CharField(), required=False)
@@ -55,13 +56,19 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
             'no_pre_existing_conditions': record.no_pre_existing_conditions,
             'preexisting_conditions': record.preexisting_conditions,
         }
-        if data['action'] == 'confirm_none':
-            # Malformed source data must not be silently interpreted as empty.
-            if (record.preexisting_conditions not in (None, [])
-                    or condition_categories(record.preexisting_conditions)):
-                raise serializers.ValidationError({
-                    'categories': 'Remove recorded categories before confirming none.',
-                })
+        if data['action'] in ('confirm_none', 'set_none'):
+            # `confirm_none` reaffirms a stored answer and refuses to overwrite
+            # recorded categories; `set_none` is the one-step "I have none"
+            # that clears them, which the simplified editor sends (#2719).
+            if data['action'] == 'confirm_none':
+                # Malformed source data must not be silently interpreted as empty.
+                if (record.preexisting_conditions not in (None, [])
+                        or condition_categories(record.preexisting_conditions)):
+                    raise serializers.ValidationError({
+                        'categories': 'Remove recorded categories before confirming none.',
+                    })
+            else:
+                record.preexisting_conditions = []
             record.no_pre_existing_conditions = True
             PreexistingConditionsAttestation.objects.update_or_create(
                 person_id=record.person_id,

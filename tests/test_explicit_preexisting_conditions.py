@@ -201,3 +201,24 @@ def test_the_revision_names_the_user_who_answered(editor):
         patient_record=record, field='no_pre_existing_conditions')
     assert revisions.exists()
     assert set(revisions.values_list('changed_by', flat=True)) == {str(user.pk)}
+
+
+def test_set_none_clears_recorded_categories_and_confirms_atomically(editor):
+    """The simplified editor offers "no conditions" as one action (#2719)."""
+    record, _ = editor
+    PreExistingConditionCategory.objects.create(code='infections', title='Infections')
+    answer(editor, 'set_categories', categories=['infections'])
+    record.refresh_from_db()
+
+    response = answer(editor, 'set_none')
+
+    assert response.status_code == 200, response.data
+    record.refresh_from_db()
+    assert record.no_pre_existing_conditions is True
+    assert record.preexisting_conditions == []
+    assert PreexistingConditionsAttestation.objects.filter(person=record.person).exists()
+
+
+def test_set_none_refuses_a_category_payload(editor):
+    assert answer(editor, 'set_none', categories=['infections']).status_code == 400
+    assert not PreexistingConditionsAttestation.objects.exists()
