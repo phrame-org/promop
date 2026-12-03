@@ -11,6 +11,11 @@ import re
 #: option source stays the caller's (curated descriptor options or FieldChoice).
 FIELDS = frozenset({'protein_expressions', 'breast_tumor_location'})
 
+#: The single-answer fields whose value must be one curated choice. They are
+#: not list fields: a stored value is already the answer, and a comma-joined
+#: pair such as "Left, Right" is not the "Bilateral" answer.
+SINGLE_FIELDS = frozenset({'breast_tumor_laterality'})
+
 #: Spellings older clients and the seeded ProteinExpression vocabulary still
 #: serve, folded into the curated FieldChoice displays.
 _ALIASES = {
@@ -73,6 +78,27 @@ def normalise(value, *, options=(), stored=''):
         if unknown:
             raise ValueError(unknown[0])
     return ', '.join(answers)
+
+
+def normalise_single(value, *, options=(), stored=''):
+    """The stored text of one answer, or None for a clear.
+
+    ``options`` is the configured answer set; empty means the caller has no
+    vocabulary to validate against, so the answer is accepted as supplied.
+    The stored value is accepted too, so a record written before the set was
+    curated can still be sent back unchanged.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(str(value))
+    text = value.strip()
+    if not text:
+        return None
+    known = {str(option) for option in (options or ()) if str(option)}
+    if known and text not in known and text != str(stored or '').strip():
+        raise ValueError(text)
+    return text
 
 
 def option_values(entry_options):

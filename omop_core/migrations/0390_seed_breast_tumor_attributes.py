@@ -79,22 +79,6 @@ def seed(apps, schema_editor):
     ])
 
 
-def unseed(apps, schema_editor):
-    alias = schema_editor.connection.alias
-    FieldChoice = apps.get_model('omop_core', 'FieldChoice')
-    Membership = apps.get_model('omop_core', 'FieldDiseaseMembership')
-
-    for field_name, answers in FIELD_CHOICES.items():
-        FieldChoice.objects.using(alias).filter(
-            field_name=field_name, code__in=[code for code, _ in answers],
-        ).delete()
-    for code, fields in FIELD_DISEASE_SEED.items():
-        Membership.objects.using(alias).filter(
-            disease=code, field_name__in=sorted(fields),
-            provenance=SEED_PROVENANCE,
-        ).delete()
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -102,5 +86,9 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(seed, unseed),
+        # Rolling back 0389 drops the columns, but these answers are reference
+        # data a curator may have since relabelled or annotated. Deleting the
+        # rows on the way back would destroy that work, so the seed has no
+        # reverse; re-applying it adds only what is missing.
+        migrations.RunPython(seed, migrations.RunPython.noop),
     ]

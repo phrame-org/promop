@@ -109,8 +109,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     )
     from omop_core.services.field_write_service import _invert_inverse_assertion
     from omop_core.services.write_descriptor import (
-        PINNED_PROJECTION_FIELDS, _LIFECYCLE_FIELDS, _WRITE_RECIPE_INCOMPLETE,
-        get_serializer_read_only_fields, mapping_target_for,
+        PINNED_PROJECTION_FIELDS, _DIRECT_MULTI_FIELDS, _LIFECYCLE_FIELDS,
+        _WRITE_RECIPE_INCOMPLETE, get_serializer_read_only_fields,
+        mapping_target_for,
     )
 
     readable_fields = {
@@ -157,7 +158,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     # not need and that would exceed the full-refresh query budget.
     mappings = FieldConceptMapping.objects.filter(
         status='approved', field_name__in=readable_fields,
-    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name='protein_expressions').values(
+    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name__in=_DIRECT_MULTI_FIELDS).values(
         'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
         'value_kind',
     )

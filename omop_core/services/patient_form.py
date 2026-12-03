@@ -65,7 +65,9 @@ from omop_core.services.chemistry_units import (
 logger = logging.getLogger(__name__)
 
 
-from omop_core.services.multi_answer import FIELDS as _MULTI_ANSWER_FIELDS  # noqa: E402
+from omop_core.services.multi_answer import (  # noqa: E402
+    FIELDS as _MULTI_ANSWER_FIELDS, SINGLE_FIELDS as _SINGLE_ANSWER_FIELDS,
+)
 
 
 def _multiple_answer_value(name, value, entry, stored):
@@ -78,6 +80,18 @@ def _multiple_answer_value(name, value, entry, stored):
         raise WriteRefused(
             f'{name}: {str(exc)!r} is not one of the listed answers; '
             'choose an option or remove it.') from exc
+
+
+def _single_answer_value(name, value, entry, stored):
+    """The stored text of one curated answer (#2969)."""
+    from omop_core.services.multi_answer import normalise_single, option_values
+    try:
+        return normalise_single(
+            value, options=option_values(entry.get('options')), stored=stored)
+    except ValueError as exc:
+        raise WriteRefused(
+            f'{name}: {str(exc)!r} is not one of the listed answers; '
+            'choose an option or clear the field.') from exc
 
 
 def _profile_record_value(name, value, entry):
@@ -1486,6 +1500,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 continue
             if entry.get('multiple') and name in _MULTI_ANSWER_FIELDS:
                 value = _multiple_answer_value(
+                    name, value, entry, getattr(record, name, None))
+            elif name in _SINGLE_ANSWER_FIELDS:
+                value = _single_answer_value(
                     name, value, entry, getattr(record, name, None))
             if (scalar_projection and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'

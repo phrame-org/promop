@@ -585,11 +585,11 @@ class PatientRecordSerializer(serializers.ModelSerializer):
     def to_internal_value(self, data):
         """Accept the historical misspelling on writes during API migration."""
         data = data.copy() if hasattr(data, 'copy') else dict(data)
-        # List answers are stored as comma-joined strings (#2574). Normalise
-        # and validate them here as well, so the native PATCH enforces the same
-        # options as the shared form (a list used to be stringified by
-        # TextField.clean()).
-        _normalise_multi_answers(data, self.instance)
+        # List answers are stored as comma-joined strings (#2574), and a
+        # single answer is one curated choice (#2969). Normalise and validate
+        # both here as well, so the native PATCH enforces the same options as
+        # the shared form (a list used to be stringified by TextField.clean()).
+        _normalise_answers(data, self.instance)
         # A direct computed-only assignment is dropped on this native path,
         # as dev did: its callers PATCH whole records and predate the refusal,
         # so a 400 there rolled back their real edits (#2418 regression
@@ -1460,18 +1460,28 @@ class DrugExposureSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
 _SOURCE_RECORD_KEY = re.compile(r'[!-~]+')
 
 
-def _normalise_multi_answers(data, instance):
-    """Normalise every list answer the write carries, in place (#2574)."""
-    from omop_core.services.multi_answer import FIELDS, normalise
+def _normalise_answers(data, instance):
+    """Normalise every curated answer the write carries, in place (#2574, #2969)."""
+    from omop_core.services.multi_answer import (
+        FIELDS, SINGLE_FIELDS, normalise, normalise_single,
+    )
+    names = (FIELDS | SINGLE_FIELDS) & set(data)
+    if not names:
+        return
     options = write_descriptor_options()
-    for field_name in sorted(FIELDS & set(data)):
+    for field_name in sorted(names):
         stored = ''
         if instance is not None:
             stored = getattr(instance, field_name, None) or ''
         try:
-            data[field_name] = normalise(
-                data.get(field_name), options=options.get(field_name, ()),
-                stored=stored)
+            if field_name in FIELDS:
+                data[field_name] = normalise(
+                    data.get(field_name), options=options.get(field_name, ()),
+                    stored=stored)
+            else:
+                data[field_name] = normalise_single(
+                    data.get(field_name), options=options.get(field_name, ()),
+                    stored=stored)
         except ValueError as exc:
             raise serializers.ValidationError({
                 field_name: (
@@ -1481,13 +1491,13 @@ def _normalise_multi_answers(data, instance):
 
 
 def write_descriptor_options():
-    """The curated option values the descriptor serves, by list answer (#2574)."""
-    from omop_core.services.multi_answer import FIELDS, option_values
+    """The curated option values the descriptor serves, by answer field."""
+    from omop_core.services.multi_answer import FIELDS, SINGLE_FIELDS, option_values
     from omop_core.services.write_descriptor import build_writable_field_descriptor
     descriptor = build_writable_field_descriptor()
     return {
         field_name: option_values((descriptor.get(field_name) or {}).get('options'))
-        for field_name in FIELDS
+        for field_name in FIELDS | SINGLE_FIELDS
     }
 
 

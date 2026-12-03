@@ -9,11 +9,16 @@ import pytest
 from rest_framework.test import APIClient
 
 from omop_core.models import (
-    DiseaseCategoryChoice, FieldChoice, FieldDiseaseMembership, PatientRecord,
+    DiseaseCategoryChoice, FieldChoice, FieldConceptMapping, FieldDiseaseMembership,
+    PatientRecord,
 )
 from omop_core.services import disease_profiles
+from omop_core.services.patient_record_service import refresh_patient_record
 from patient_portal.models import Identity
-from tests.factories import PatientRecordFactory, PersonFactory
+from tests.factories import (
+    ConceptFactory, ObservationFactory, PatientRecordFactory, PersonFactory,
+    VocabularyFactory,
+)
 from tests.migration_utils import run_data_migration
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('disease_extensions')]
@@ -130,6 +135,47 @@ def test_an_unknown_location_is_refused_and_nothing_is_written():
     assert response.status_code == 400, response.data
     record.refresh_from_db()
     assert record.breast_tumor_location == 'Upper Outer Quadrant (UOQ)'
+
+
+def test_an_unknown_laterality_is_refused_on_both_write_paths():
+    record = _record(breast_tumor_laterality='Left')
+    client = _client()
+
+    native = client.patch(
+        f'/api/v1/patient-records/{record.person_id}/',
+        {'breast_tumor_laterality': 'Both'}, format='json')
+    assert native.status_code == 400, native.data
+    record.refresh_from_db()
+    assert record.breast_tumor_laterality == 'Left'
+
+    shared = client.patch(
+        f'/api/v1/patient-records/{record.person_id}/',
+        {'breast_tumor_laterality': 'Left, Right'},
+        format='json', HTTP_X_PATIENT_FORM='1')
+    assert shared.status_code == 400, shared.data
+    record.refresh_from_db()
+    assert record.breast_tumor_laterality == 'Left'
+
+
+def test_a_mapping_cannot_fill_the_multi_site_answer_from_one_fact():
+    record = _record()
+    VocabularyFactory(vocabulary_id='SNOMED')
+    concept = ConceptFactory(vocabulary_id='SNOMED', concept_code='X-2969-LOCATION')
+    FieldConceptMapping.objects.create(
+        field_name='breast_tumor_location', concept=concept,
+        omop_table='observation', source_value='breast-site',
+        value_kind='string', status='approved')
+    ObservationFactory(
+        person=record.person, observation_concept=concept,
+        observation_source_value='breast-site',
+        value_as_string='Upper Outer Quadrant (UOQ)')
+
+    refresh_patient_record(record.person)
+    record.refresh_from_db()
+
+    # The descriptor has no projection for the set, and one scalar fact cannot
+    # be read back as the whole answer.
+    assert record.breast_tumor_location in (None, '')
 
 
 def test_both_attributes_are_breast_cancers_extension_only():
