@@ -12,8 +12,11 @@ from omop_core.models import (
     DiseaseCategoryChoice, FieldChoice, FieldConceptMapping, FieldDiseaseMembership,
     PatientRecord,
 )
-from omop_core.services import disease_profiles
+from omop_core.services import disease_profiles, multi_answer
 from omop_core.services.patient_record_service import refresh_patient_record
+from omop_core.services.write_descriptor import (
+    _DIRECT_MULTI_FIELDS, answer_options, build_writable_field_descriptor,
+)
 from patient_portal.models import Identity
 from tests.factories import (
     ConceptFactory, ObservationFactory, PatientRecordFactory, PersonFactory,
@@ -184,6 +187,28 @@ def test_both_attributes_are_breast_cancers_extension_only():
     for disease in ('MM', 'FL', 'CLL', 'MCL', 'Other'):
         assert not {'breast_tumor_laterality', 'breast_tumor_location'} & set(
             disease_profiles.extension_fields(disease)), disease
+
+
+def test_the_answer_inventories_stay_tied_to_the_descriptor():
+    # The wire normaliser and the descriptor must agree on which fields are
+    # sets; one list alone is the #2574 bug (a list stringified into a scalar).
+    assert _DIRECT_MULTI_FIELDS == multi_answer.FIELDS
+
+    descriptor = build_writable_field_descriptor()
+    for field_name in multi_answer.SINGLE_FIELDS:
+        entry = descriptor[field_name]
+        assert not entry.get('multiple'), field_name
+        assert entry['options'], field_name
+
+    # The narrow reader the PATCH validates against offers exactly what the
+    # editor shows. Another list field's answers may not be seeded in this test.
+    for field_name in multi_answer.FIELDS | multi_answer.SINGLE_FIELDS:
+        shown = descriptor[field_name].get('options', [])
+        if shown:
+            assert [option['value'] for option in answer_options({field_name})[field_name]] == [
+                option['value'] for option in shown], field_name
+    assert answer_options({'breast_tumor_location'})['breast_tumor_location']
+    assert answer_options({'breast_tumor_laterality'})['breast_tumor_laterality']
 
 
 def test_the_seed_migration_adds_the_answers_and_skips_a_missing_category():

@@ -1493,11 +1493,10 @@ def _normalise_answers(data, instance):
 def write_descriptor_options():
     """The curated option values the descriptor serves, by answer field."""
     from omop_core.services.multi_answer import FIELDS, SINGLE_FIELDS, option_values
-    from omop_core.services.write_descriptor import build_writable_field_descriptor
-    descriptor = build_writable_field_descriptor()
+    from omop_core.services.write_descriptor import answer_options
     return {
-        field_name: option_values((descriptor.get(field_name) or {}).get('options'))
-        for field_name in FIELDS | SINGLE_FIELDS
+        field_name: option_values(options)
+        for field_name, options in answer_options(FIELDS | SINGLE_FIELDS).items()
     }
 
 
