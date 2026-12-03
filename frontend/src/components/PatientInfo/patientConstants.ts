@@ -105,6 +105,19 @@ export const HER2_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
 export const HR_OPTIONS = ['HR+', 'HR-', 'HR+ with low expression', 'HR+ with high expression', 'Unknown'];
 export const HRD_OPTIONS = ['HRD+', 'HRD-', 'Unknown'];
 export const MENOPAUSAL_OPTIONS = ['Pre-menopausal', 'Peri-menopausal', 'Post-menopausal', 'Unknown'];
+export const BREAST_TUMOR_LATERALITY_OPTIONS = ['Left', 'Right', 'Bilateral', 'Unknown'];
+export const BREAST_TUMOR_LOCATION_OPTIONS = [
+  'Upper Outer Quadrant (UOQ)',
+  'Upper Inner Quadrant (UIQ)',
+  'Lower Outer Quadrant (LOQ)',
+  'Lower Inner Quadrant (LIQ)',
+  'Central Portion of Breast',
+  'Nipple and Areola',
+  'Axillary Tail of Breast',
+  'Overlapping Sites of Breast',
+  'Other Specified Site',
+  'Unknown',
+];
 export const FLIPI_RISK_OPTIONS = ['Low', 'Intermediate', 'High'];
 export const FLIPI_FACTOR_OPTIONS = ['Age ≥ 60', 'Stage III/IV', 'Hgb < 12 g/dL', 'Nodal areas > 4', 'Elevated LDH'];
 export const GELF_OPTIONS = ['Met', 'Not Met', 'Unknown'];

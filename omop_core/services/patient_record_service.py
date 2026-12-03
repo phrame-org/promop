@@ -293,6 +293,10 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # no PET/CT or marrow result to compute it from. Listed for descriptor
     # coverage (and because every concrete data column must be classified).
     'meets_lugano',
+    # Breast tumor attributes (#2969). User-entered, never derived: the entry
+    # that once encoded them in the disease name is consolidated under Breast
+    # Cancer and these columns carry the laterality and the site(s).
+    'breast_tumor_laterality', 'breast_tumor_location',
     # Qualitative organ-function answers (#5986). User-entered, never derived:
     # imported labs must not become a Yes/No. Listed for descriptor coverage,
     # not in _OMOP_DERIVED_FIELDS, so a refresh cannot clear an answer.

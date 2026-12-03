@@ -30,6 +30,7 @@ from omop_core.models import (
 from omop_core.services.boolean_answers import BOOLEAN_ANSWERS
 from omop_core.services.demographics import choices as demographic_choices
 from omop_core.services.pre_existing_conditions import REMOVED_CATEGORY_CODES
+from omop_core.services import multi_answer
 from omop_core.services.mappings import (
     CONCEPT_EHR_TYPE, CONCEPT_LAB_TYPE, CONCEPT_PATIENT_REPORTED_TYPE,
     DERIVED_FIELD_TO_CODE, FIELD_COMMON_UNITS, LAB_FIELD_TO_LOINC, physical_unit,
@@ -219,8 +220,9 @@ _UNMAPPED_GROUP_REASONS = {
 
 #: List-valued fields with no OMOP projection: the record keeps a
 #: comma-joined set, and the descriptor must say so or a federated client
-#: renders a scalar (#2574).
-_DIRECT_MULTI_FIELDS = frozenset({'protein_expressions'})
+#: renders a scalar (#2574). One source with the wire normaliser, so a field
+#: cannot be a set on one side of that contract and a scalar on the other.
+_DIRECT_MULTI_FIELDS = multi_answer.FIELDS
 
 
 def _unmapped_group(field):
@@ -252,6 +254,63 @@ def _field_choice_options() -> dict[str, list[tuple[str, str | None, str]]]:
         primary = next((code.code for code in choice.codes.all() if code.is_primary), None)
         result.setdefault(choice.field_name, []).append((stored, primary, choice.display))
     return result
+
+
+def answer_options(field_names) -> dict[str, list[dict]]:
+    """The descriptor's answer lists for *field_names*, without building it.
+
+    The native PATCH validates a submitted answer against the options the
+    editor offered. Reading them through ``build_writable_field_descriptor``
+    builds every mapping, unit and recipe for four display strings, so this
+    reads the two option sources the descriptor itself reads: a curated
+    mapping's ``value_vocabulary`` wins where it has titles, else the field's
+    ``FieldChoice`` rows. Same precedence, same shape (``value``/``code``/
+    ``label``), so the two cannot disagree.
+    """
+    names = set(field_names)
+    choices = {
+        name: options for name, options in _field_choice_options().items()
+        if name in names and name not in _TAB_OWNED_ANSWER_SETS
+    }
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
+
+    bound = {}
+    rows = (
+        FieldConceptMapping.objects.filter(status='approved', field_name__in=names)
+        .exclude(value_vocabulary='').exclude(value_kind='json')
+        .exclude(wrong_breast_field_mappings())
+        .values('field_name', 'value_vocabulary', 'omop_table', 'concept_id',
+                'source_value', 'concept__concept_code')
+    )
+    for row in rows:
+        # Only a row the descriptor would turn into an entry can offer its
+        # vocabulary: the direct multi-answer branch never reads one, and a
+        # mapping without a table, concept or source key produces no entry.
+        if mapping_target_for(row['omop_table']) is None:
+            continue
+        if row['concept_id'] is None:
+            continue
+        if not (row['source_value'] or row['concept__concept_code']):
+            continue
+        bound[row['field_name']] = row['value_vocabulary']
+    titles = {vocabulary: _lookup_titles(vocabulary) for vocabulary in set(bound.values())}
+    options = {}
+    for name in names:
+        vocabulary = bound.get(name)
+        offered = [
+            {'value': title}
+            for title in (titles.get(vocabulary, ()) if vocabulary else ())
+        ] if name not in _DIRECT_MULTI_FIELDS and name not in _TAB_OWNED_ANSWER_SETS else []
+        if offered:
+            options[name] = offered
+        else:
+            options[name] = [
+                {'value': stored, 'code': primary,
+                 **({'label': label} if label != stored else {})}
+                for stored, primary, label in choices.get(name, ())
+            ]
+    return options
 
 
 # Columns whose vocabulary is a property of the disease, not of the field, so a
@@ -1312,8 +1371,8 @@ def build_writable_field_descriptor():
                 'multiple': True,
                 'reason': (
                     'Written directly to PatientRecord as a comma-joined set. '
-                    'The marker set has no single OMOP fact, so no projection '
-                    'is attempted.'),
+                    'The set has no single OMOP fact, so no projection is '
+                    'attempted.'),
             }
             opts = choice_options.get(field, [])
             if opts:

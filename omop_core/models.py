@@ -4444,6 +4444,12 @@ class PatientRecord(models.Model):
     # Breast cancer specific fields
     bone_only_metastasis_status = models.BooleanField(blank=True, null=True)
     menopausal_status = models.TextField(blank=True, null=True)
+    breast_tumor_laterality = models.TextField(
+        blank=True, null=True,
+        help_text="Which breast the cancer affects: Left, Right, Bilateral or Unknown.")
+    breast_tumor_location = models.TextField(
+        blank=True, null=True,
+        help_text="Anatomical site(s) of the primary breast tumor, comma-separated.")
     metastatic_status = models.BooleanField(blank=True, null=True)
     toxicity_grade = models.IntegerField(blank=True, null=True)
     planned_therapies = models.TextField(blank=True, null=True)

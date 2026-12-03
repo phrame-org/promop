@@ -224,6 +224,14 @@ export const TAB_LAYOUT: TabLayout = {
           "tumor_grade"
         ],
         [
+          "Breast Tumor Laterality",
+          "breast_tumor_laterality"
+        ],
+        [
+          "Breast Tumor Location",
+          "breast_tumor_location"
+        ],
+        [
           "Menopausal Status",
           "menopausal_status"
         ],
