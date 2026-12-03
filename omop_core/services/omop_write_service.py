@@ -322,10 +322,8 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
         # The caller resolved the slug to a concept its own taxonomy knows, but that concept row is absent
         # from the package Concept table (vocab/crosswalk skew). Fall through to the name-only episode, but
         # say so — otherwise the regimen silently reads back as "Unknown" despite the caller resolving it.
-        logger.warning(
-            '{"event": "therapy_concept_not_in_vocab", "line": %d, "concept_id": %s}',
-            line_number, therapy_concept_id,
-        )
+        # Not the line or the concept: they say what this patient was given (#2954).
+        logger.warning('{"event": "therapy_concept_not_in_vocab"}')
 
     # Normalise start_date to a date object
     if start_date and isinstance(start_date, str):

@@ -41,7 +41,7 @@ from omop_core.services.mappings import (
 from omop_core.services.clinical_units import (
     BLOOD_COUNT_FIELDS,
     canonical_wbc_unit, flc_to_canonical, wbc_to_canonical, blood_count_projection,
-    count_in_cells_per_ul, measurement_count_unit,
+    count_in_cells_per_ul, measurement_count_unit, unit_presence,
 )
 from omop_core.services.lot_regimens import (
     get_regimen_concept_id,
@@ -2286,8 +2286,8 @@ def _clear_overflowing_decimal_fields(patient_info: PatientRecord) -> None:
 
     PostgreSQL reports only a generic numeric overflow at save time. Checking
     the integer portion against each model column's declared precision lets the
-    remaining derived fields persist and identifies the bad projection value in
-    logs. Values are checked after rounding to the column's stored scale, since
+    remaining derived fields persist and names the field in logs, not its value
+    (#2954). Values are checked after rounding to the column's stored scale, since
     a near-limit fraction can otherwise round up into an overflow.
     """
     for field in PatientRecord._meta.concrete_fields:
@@ -2307,9 +2307,9 @@ def _clear_overflowing_decimal_fields(patient_info: PatientRecord) -> None:
         integer_digits = field.max_digits - field.decimal_places
         if not stored_value.is_finite() or stored_value.adjusted() + 1 > integer_digits:
             logger.warning(
-                'Skipping overflowing derived value for person_id=%s field=%s value=%r '
+                'Skipping overflowing derived value for person_id=%s field=%s '
                 '(max_digits=%s decimal_places=%s)',
-                patient_info.person_id, field.name, value,
+                patient_info.person_id, field.name,
                 field.max_digits, field.decimal_places,
             )
             setattr(patient_info, field.attname, None)
@@ -5866,8 +5866,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             flc_blocked.add(field)
             logger.warning(
                 'FLC projected without unit conversion for person_id=%s: '
-                'unit_source_value=%r is not convertible to mg/L',
-                person.person_id, m.unit_source_value,
+                'unit_source_value (%s) is not convertible to mg/L',
+                person.person_id, unit_presence(m.unit_source_value),
             )
             data[field] = Decimal(str(m.value_as_number))
             if dates_out is not None:
@@ -5924,7 +5924,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 wbc_blocked_date = m.measurement_date
                 logger.warning(
                     'WBC projections skipped for person_id=%s: unsupported or absent '
-                    'unit=%r', person.person_id, unit,
+                    'unit (%s)', person.person_id, unit_presence(unit),
                 )
                 continue
         if code != '6690-2' or canonical_value is not None:
@@ -6037,8 +6037,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 # The newest coded/display result owns the pair even with an
                 # unreadable unit; explicit Nones stop the curated fallback.
                 logger.warning(
-                    'Hemoglobin projection skipped for person_id=%s: unit=%r',
-                    person.person_id, reported_unit,
+                    'Hemoglobin projection skipped for person_id=%s: unit (%s)',
+                    person.person_id, unit_presence(reported_unit),
                 )
                 data[HEMOGLOBIN_CANONICAL] = None
                 data[HEMOGLOBIN_PAIR] = None
@@ -6081,13 +6081,13 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                     # one; the number is deliberately not kept.
                     logger.warning(
                         'Serum creatinine legacy pair skipped for person_id=%s: '
-                        'unit=%r is not convertible', person.person_id,
-                        reported_unit,
+                        'unit (%s) is not convertible', person.person_id,
+                        unit_presence(reported_unit),
                     )
                 else:
                     logger.warning(
                         'Serum creatinine projection skipped for person_id=%s: '
-                        'unit=%r', person.person_id, reported_unit,
+                        'unit (%s)', person.person_id, unit_presence(reported_unit),
                     )
                 data[CREATININE_CANONICAL] = None
                 data[CREATININE_PAIR] = None
@@ -6115,7 +6115,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 # mapping fallback from restoring the raw number.
                 logger.warning(
                     'Direct bilirubin projection skipped for person_id=%s: '
-                    'unit=%r', person.person_id, reported_unit,
+                    'unit (%s)', person.person_id, unit_presence(reported_unit),
                 )
                 data[_DIRECT_PAIR_FIELD] = None
                 data[_DIRECT_UNIT_FIELD] = None
@@ -6145,7 +6145,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             # with the same unconverted number.
             logger.warning(
                 'Chemistry projection skipped for person_id=%s field=%s: '
-                'unit=%r', person.person_id, field, reported_unit,
+                'unit (%s)', person.person_id, field, unit_presence(reported_unit),
             )
             data[field] = None
             data[spec['value']] = None
