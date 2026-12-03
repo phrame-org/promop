@@ -153,6 +153,25 @@ def test_an_android_phone_files_nothing_under_another_devices_spelling():
     assert len({code.source_code for code in android.values()}) == len(emitted)
 
 
+def test_an_approved_row_under_the_bare_key_does_not_put_android_back_on_garmins_code():
+    """A row queued under the bare key before the metric had its code (#3057),
+    since approved: the rows still go under the record type."""
+    mapping('HealthConnect', 'steps', 'steps', metric_key='steps')
+    code = wearable_rows.device_codes('android', ['steps'])['steps']
+    assert code.source_code == 'StepsRecord'
+    # A curator's approved row under another code for the metric still answers.
+    mapping('HealthConnect', 'StepCountRecord', 'steps', metric_key='steps',
+            concept=Concept.objects.get(concept_code=WEARABLE_CONCEPT_CODE['steps']))
+    code = wearable_rows.device_codes('android', ['steps'])['steps']
+    assert (code.source_code, code.concept is not None) == ('StepCountRecord', True)
+
+
+def test_a_health_connect_code_with_a_suffix_is_still_the_phones():
+    from omop_core.services.patient_record_service import _wearable_device
+    assert _wearable_device('SleepSessionRecord#rem') == _wearable_device('StepsRecord') == 'android'
+    assert _wearable_device('sleep_rem_duration') == 'sleep_rem_duration'
+
+
 def test_only_an_approved_global_mapping_for_the_devices_own_code_gives_a_concept():
     approved = mapping('Garmin', 'steps', 'steps')
     mapping('Garmin', 'resting_hr', 'resting_hr', status='proposed', suggestion_confidence=0.99)
