@@ -26,6 +26,7 @@ from omop_core.models import Concept, SourceCodeConceptMapping
 from omop_core.services import repoint_jobs
 from omop_core.services.mappings import WEARABLE_PHONE_METRICS
 from omop_core.services.wearable_parsers import apple_metric_codes
+from omop_core.services.wearable_rows import HEALTH_CONNECT_CODES
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,25 @@ APPLE_RMSSD_METRICS = [
 APPLE_RMSSD_CATEGORIES = by_code({'Heart & Cardiovascular': ('HKQuantityTypeIdentifierHeartRateVariabilityRMSSD',)})
 APPLE_RMSSD_MEASURE_CLASSES = by_code({'Aggregate over interval': ('HKQuantityTypeIdentifierHeartRateVariabilityRMSSD',)})
 APPLE_RMSSD_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_RMSSD_METRICS}
+
+# What an Android phone's sync derives from a Health Connect record type: the
+# sleep stages of a sleep session, a day's workout minutes and sessions (#3057).
+# The code is the record type with a suffix (``wearable_rows.HEALTH_CONNECT_CODES``),
+# never the bare metric key, which is Garmin's. Seeded *proposed*, as every
+# Health Connect mapping is.
+HEALTH_CONNECT_DERIVED_KEYS = ('sleep_rem_duration', 'sleep_deep_duration', 'sleep_light_duration',
+                               'workout_minutes', 'workout_count')
+HEALTH_CONNECT_DERIVED_METRICS = [
+    (HEALTH_CONNECT_CODES[key], WEARABLE_PHONE_METRICS[key]['name'], WEARABLE_PHONE_METRICS[key]['seed_unit'],
+     'Observation' if WEARABLE_PHONE_METRICS[key].get('observation') else 'Measurement',
+     WEARABLE_PHONE_METRICS[key]['vocab'], WEARABLE_PHONE_METRICS[key]['code'], key)
+    for key in HEALTH_CONNECT_DERIVED_KEYS
+]
+HEALTH_CONNECT_DERIVED_CATEGORIES = {
+    HEALTH_CONNECT_CODES[key]: WEARABLE_PHONE_METRICS[key]['category'] for key in HEALTH_CONNECT_DERIVED_KEYS}
+HEALTH_CONNECT_DERIVED_MEASURE_CLASSES = {
+    HEALTH_CONNECT_CODES[key]: WEARABLE_PHONE_METRICS[key]['measure_class'] for key in HEALTH_CONNECT_DERIVED_KEYS}
+HEALTH_CONNECT_DERIVED_METRIC_KEYS = {metric[0]: metric[6] for metric in HEALTH_CONNECT_DERIVED_METRICS}
 
 GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
@@ -306,7 +326,7 @@ class Command(BaseCommand):
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
         for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS,
-                        GARMIN_METRICS, OURA_METRICS):
+                        GARMIN_METRICS, OURA_METRICS, HEALTH_CONNECT_DERIVED_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
                 lookup_keys.add((d_vocab, d_code))
 
@@ -340,6 +360,9 @@ class Command(BaseCommand):
             # provisional until someone approves the mapping.
             ('Oura', OURA_METRICS, 'phrame-wearables-oura',
              OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
+            ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
+             HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
+             HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
         ]
 
         total_created = total_existed = total_unresolved = source_units_filled = 0
@@ -506,7 +529,7 @@ class Command(BaseCommand):
                     ))
 
         total = (len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(APPLE_RMSSD_METRICS)
-                 + len(GARMIN_METRICS) + len(OURA_METRICS))
+                 + len(GARMIN_METRICS) + len(OURA_METRICS) + len(HEALTH_CONNECT_DERIVED_METRICS))
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '

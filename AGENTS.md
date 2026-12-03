@@ -2039,7 +2039,12 @@ redirect that would add one.
   `samsung`: the Android SDK reads one store, and on a Galaxy phone that is
   Samsung Health unless the app chose Health Connect) are filed under their
   Health Connect record type (`wearable_rows.HEALTH_CONNECT_CODES`), and the
-  `HealthConnect` mappings are seeded `proposed`. Until a curator approves
+  `HealthConnect` mappings are seeded `proposed`. A metric derived from a
+  record type has the type with a suffix (`SleepSessionRecord#rem`,
+  `ExerciseSessionRecord#minutes`, #3057), seeded proposed by
+  `seed_wearable_device_mappings`; **never the bare metric key, which is
+  Garmin's code**: a new Android metric needs an entry there, and
+  `tests/test_wearable_rows.py` holds every metric the Android reader emits to one. Until a curator approves
   one, an Android phone's days are **counted and stored**, unresolved or
   provisional, and become accepted when the mapping is approved (#2835; see
   [Wearables — Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)).

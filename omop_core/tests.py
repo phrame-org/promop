@@ -8452,7 +8452,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         )
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_METRIC_KEYS, APPLE_PHONE_METRIC_KEYS, APPLE_RMSSD_METRIC_KEYS,
-            GARMIN_METRIC_KEYS,
+            GARMIN_METRIC_KEYS, HEALTH_CONNECT_DERIVED_METRIC_KEYS,
         )
         call_command('seed_openwearables_mappings', verbosity=0)
         call_command('seed_wearable_device_mappings', verbosity=0)
@@ -8467,6 +8467,9 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         stored = {(row.source_vocabulary_id, row.source_code): row for row in wearable}
         # A phone-sync code is seeded only where its destination concept exists.
         seeded_phone = [code for code in phone_only if ('Apple', code) in stored]
+        # So are an Android phone's derived codes (#3057), which no proposal lists.
+        seeded_phone += [code for code in HEALTH_CONNECT_DERIVED_METRIC_KEYS
+                         if ('HealthConnect', code) in stored]
         self.assertEqual(
             len(stored) - len(seeded_phone),
             len(OPENWEARABLES_METRIC_KEYS) + len(APPLE_METRIC_KEYS) + len(GARMIN_METRIC_KEYS)

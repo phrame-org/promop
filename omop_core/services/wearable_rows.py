@@ -82,6 +82,15 @@ HEALTH_CONNECT_CODES = {
     'body_mass': 'WeightRecord',
     'sleep_duration': 'SleepSessionRecord',
     'distance': 'DistanceRecord',
+    # Derived from a record type, as Apple's are from a HealthKit identifier
+    # (``...SleepAnalysis#rem``, ``HKWorkoutType#minutes``). Never the bare
+    # metric key: that is Garmin's code, and one spelling held under two
+    # device vocabularies makes one device's rows the other's (#3057).
+    'sleep_rem_duration': 'SleepSessionRecord#rem',
+    'sleep_deep_duration': 'SleepSessionRecord#deep',
+    'sleep_light_duration': 'SleepSessionRecord#light',
+    'workout_minutes': 'ExerciseSessionRecord#minutes',
+    'workout_count': 'ExerciseSessionRecord#count',
 }
 
 
