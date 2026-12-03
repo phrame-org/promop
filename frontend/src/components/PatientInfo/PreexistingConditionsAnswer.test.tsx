@@ -148,7 +148,7 @@ describe('the simplified pre-existing-conditions answer (#2719)', () => {
     vocab.options = [];
     post.mockResolvedValue({ data: { no_pre_existing_conditions: true, preexisting_conditions: [] } });
     editor(null);
-    expect(screen.getByRole('alert')).toHaveTextContent('Could not load the condition list');
+    expect(screen.getByText(/Could not load the condition list/)).toBeVisible();
     fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(post).toHaveBeenCalled());

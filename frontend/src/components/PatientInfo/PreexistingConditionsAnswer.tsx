@@ -178,7 +178,7 @@ export default function PreexistingConditionsAnswer({
           key={option.value} className="flex items-center gap-2 text-sm">
           <input type="checkbox" disabled={locked} checked={selected.includes(option.value)}
             onChange={e => toggleCategory(option.value, e.target.checked)} />{option.label}
-        </label>) : <p role="alert" className="text-sm">
+        </label>) : <p className="text-sm text-muted-foreground">
           Could not load the condition list. Reopen the page to edit conditions.
         </p>}
       </div>
