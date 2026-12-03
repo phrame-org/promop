@@ -8,6 +8,12 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **Pre-existing conditions: one checklist and one Save** — the category list
+  is a plain checklist, "No pre-existing conditions" is one exclusive answer
+  saved in one action (`set_none`), and the technical buttons and messages are
+  gone. Performance Status and Pregnancy or Breastfeeding are no longer
+  categories (ECOG/Karnofsky and "Not Pregnant or Lactating" carry them), and
+  migration 0388 moves existing answers (#2719).
 - **Code Mapping, Wearables tab: a Source System column and dropdown** — the
   first column is Source System (HealthKit, Garmin, ...), sortable. Sorted by
   it, each section is one collapsed entry per system, opened to load that

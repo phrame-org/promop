@@ -6,161 +6,163 @@ import type { PatientFormStore } from '@/federation/patientFormStore';
 
 const post = vi.fn();
 const get = vi.fn();
+const vocab = vi.hoisted(() => ({
+  options: [{ value: 'infections', label: 'Infections' }],
+  loading: false,
+}));
 vi.mock('@/api/clinicalTransport', () => ({
   clinicalClient: () => ({ post, get }),
   clinicalUrl: (path: string) => `/host${path}`,
 }));
 vi.mock('@/hooks/useVocabulary', () => ({
-  useVocabulary: () => ({ loading: false, options: [{ value: 'infections', label: 'Infections' }] }),
+  useVocabulary: () => vocab,
 }));
 
-beforeEach(() => { post.mockReset(); get.mockReset(); });
+beforeEach(() => {
+  post.mockReset();
+  get.mockReset();
+  vocab.options = [{ value: 'infections', label: 'Infections' }];
+  vocab.loading = false;
+});
 
-/** The categories live behind the "Choose conditions" disclosure (#2607). */
-function openChooser() {
-  fireEvent.click(screen.getByRole('button', { name: /Choose conditions/ }));
-}
-
-function editor(flag: boolean | null = true, categories: string[] = [], readOnly = false) {
+function editor(flag: boolean | null = true, categories: unknown = [], readOnly = false) {
   const saved = vi.fn();
   render(<PreexistingConditionsAnswer personId={42} flag={flag} categories={categories}
     readOnly={readOnly} onSaved={saved} />);
   return saved;
 }
 
-describe('explicit pre-existing-conditions answers', () => {
-  it('loads the dedicated snapshot when the host withholds the raw flag from its projection', async () => {
+const ANSWER_URL = '/host/v1/patient-records/42/preexisting-conditions-answer/';
+
+describe('the simplified pre-existing-conditions answer (#2719)', () => {
+  it('renders one always-visible checklist with one Save', () => {
+    editor(null);
+    expect(screen.getByRole('group', { name: 'Pre-existing condition categories' })).toBeVisible();
+    expect(screen.getByLabelText('Infections')).toBeVisible();
+    expect(screen.getByLabelText('No pre-existing conditions')).toBeVisible();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeVisible();
+    expect(screen.getByText('No answer yet.')).toBeVisible();
+  });
+
+  it('loads the dedicated snapshot when the host withholds the raw flag', async () => {
     get.mockResolvedValue({ data: { no_pre_existing_conditions: true, preexisting_conditions: [] } });
     post.mockResolvedValue({ data: { no_pre_existing_conditions: true, preexisting_conditions: [] } });
     render(<PreexistingConditionsAnswer personId={42} flag={undefined} categories={[]}
       readOnly={false} onSaved={vi.fn()} />);
     expect(post).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' }));
+    await waitFor(() => expect(screen.getByLabelText('No pre-existing conditions')).toBeChecked());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1].expected_flag).toBe(true);
-    expect(get).toHaveBeenCalledWith('/host/v1/patient-records/42/preexisting-conditions-answer/');
+    expect(get).toHaveBeenCalledWith(ANSWER_URL);
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_none', expected_flag: true, expected_categories: [],
+    });
   });
 
-  it('does not offer confirmation when the dedicated snapshot cannot be loaded', async () => {
+  it('offers no editor when the dedicated snapshot cannot be loaded', async () => {
     get.mockRejectedValue(new Error('unsupported'));
     render(<PreexistingConditionsAnswer personId={42} flag={undefined} categories={[]}
       readOnly={false} onSaved={vi.fn()} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load');
-    expect(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(post).not.toHaveBeenCalled();
-  });
-  it('does not confirm on mount or while selecting categories', () => {
-    editor();
-    expect(post).not.toHaveBeenCalled();
-    openChooser();
-    fireEvent.click(screen.getByLabelText('Infections'));
-    expect(post).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' })).toBeDisabled();
   });
 
-  it('reconfirms unchanged legacy True only on a deliberate button press', async () => {
-    const answer = { no_pre_existing_conditions: true, preexisting_conditions: [] };
-    post.mockResolvedValue({ data: answer });
-    const saved = editor();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' }));
-    await waitFor(() => expect(saved).toHaveBeenCalledWith(answer));
-    expect(post).toHaveBeenCalledWith('/host/v1/patient-records/42/preexisting-conditions-answer/', {
-      action: 'confirm_none', expected_flag: true, expected_categories: [],
+  it('keeps a stored “no conditions” answer and saves it again explicitly', async () => {
+    post.mockResolvedValue({ data: { no_pre_existing_conditions: true, preexisting_conditions: [] } });
+    const saved = editor(true);
+    expect(screen.getByLabelText('No pre-existing conditions')).toBeChecked();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_none', expected_flag: true, expected_categories: [],
     });
   });
 
-  it('shows unknown without inventing a negative answer', () => {
-    editor(null);
-    expect(screen.getByText(/Not answered/)).toBeInTheDocument();
-    expect(post).not.toHaveBeenCalled();
-  });
-
-  it('saves category codes separately from autosave and withdraws none', async () => {
+  it('a category withdraws “none” and saves the categories', async () => {
     post.mockResolvedValue({ data: { no_pre_existing_conditions: null, preexisting_conditions: ['infections'] } });
-    editor();
-    openChooser();
+    editor(true);
     fireEvent.click(screen.getByLabelText('Infections'));
-    fireEvent.click(screen.getByRole('button', { name: /Save categories/ }));
+    expect(screen.getByLabelText('No pre-existing conditions')).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1]).toEqual({
-      action: 'set_categories', categories: ['infections'], expected_flag: true, expected_categories: [],
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_categories', expected_flag: true, expected_categories: [],
+      categories: ['infections'],
     });
   });
 
-  it('withdraws without deleting recorded categories', async () => {
-    post.mockResolvedValue({ data: { no_pre_existing_conditions: null, preexisting_conditions: ['infections'] } });
+  it('“no conditions” clears the selected categories', () => {
     editor(null, ['infections']);
-    expect(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Withdraw answer' }));
-    await waitFor(() => expect(post).toHaveBeenCalled());
-    expect(post.mock.calls[0][1].action).toBe('withdraw');
-    expect(post.mock.calls[0][1]).not.toHaveProperty('categories');
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    expect(screen.getByLabelText('Infections')).not.toBeChecked();
   });
 
-  it('presents the categories as one control with a selected count (#2607)', () => {
-    editor(null);
-    const open = screen.getByRole('button', { name: 'Choose conditions' });
-    expect(open).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('group', { name: 'Pre-existing condition categories' })).toBeNull();
-
-    openChooser();
-    expect(screen.getByRole('group', { name: 'Pre-existing condition categories' })).toBeVisible();
+  it('unselecting everything and saving clears the answer', async () => {
+    post.mockResolvedValue({ data: { no_pre_existing_conditions: null, preexisting_conditions: [] } });
+    editor(null, ['infections']);
     fireEvent.click(screen.getByLabelText('Infections'));
-    expect(screen.getByRole('button', { name: 'Choose conditions (1 selected)' }))
-      .toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Selected: Infections')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_categories', expected_flag: null, expected_categories: ['infections'],
+      categories: [],
+    });
   });
 
-  it('starts with the stored categories open and summarised', () => {
-    editor(null, ['infections']);
-    expect(screen.getByRole('button', { name: 'Choose conditions (1 selected)' }))
-      .toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Selected: Infections')).toBeVisible();
-    expect(screen.getByLabelText('Infections')).toBeChecked();
-  });
-
-  it('opens the stored answer delivered by the snapshot, not only by props (#2607 review)', async () => {
-    get.mockResolvedValue({ data: { no_pre_existing_conditions: null, preexisting_conditions: ['infections'] } });
-    render(<PreexistingConditionsAnswer personId={42} flag={undefined} categories={[]}
-      readOnly={false} onSaved={vi.fn()} />);
-
-    const toggle = await screen.findByRole('button', { name: 'Choose conditions (1 selected)' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByLabelText('Infections')).toBeChecked();
-    expect(screen.getByText('Selected: Infections')).toBeVisible();
-  });
-
-  it('lets a read-only caller open the list but not change it (#2607 review)', () => {
-    editor(true, ['infections'], true);
-    const toggle = screen.getByRole('button', { name: 'Choose conditions (1 selected)' });
-    // The stored answer starts open, and reading it is not an edit.
-    expect(toggle).toBeEnabled();
-    expect(screen.getByLabelText('Infections')).toBeDisabled();
-    fireEvent.click(toggle);
-    expect(screen.queryByLabelText('Infections')).toBeNull();
-    fireEvent.click(toggle);
-    expect(screen.getByLabelText('Infections')).toBeDisabled();
-  });
-
-  it('names a selected code the vocabulary does not carry (#2607 review)', () => {
-    editor(null, ['mystery-code']);
-    expect(screen.getByText('Selected: mystery-code')).toBeVisible();
-  });
-
-  it('reports conflict without claiming confirmation succeeded', async () => {
-    post.mockRejectedValue({ response: { status: 409 } });
-    const saved = editor();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Reload');
-    expect(saved).not.toHaveBeenCalled();
-  });
-
-  it('disables actions for read-only callers', () => {
+  it('disables the whole editor for a read-only caller', () => {
     editor(true, [], true);
-    expect(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' })).toBeDisabled();
-    openChooser();
     expect(screen.getByLabelText('Infections')).toBeDisabled();
+    expect(screen.getByLabelText('No pre-existing conditions')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('names a recorded code the vocabulary does not carry; only a deliberate none replaces it', () => {
+    editor(null, ['mystery-code']);
+    expect(screen.getByRole('alert')).toHaveTextContent('mystery-code');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('offers a deliberate clear for a legacy “conditions reported” answer', async () => {
+    post.mockResolvedValue({ data: { no_pre_existing_conditions: null, preexisting_conditions: [] } });
+    editor(false);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear answer' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'withdraw', expected_flag: false, expected_categories: [],
+    });
+  });
+
+  it('does not clear a legacy “conditions reported” answer on an unchanged Save', () => {
+    editor(false);
+    expect(screen.getByText(/Conditions were reported earlier/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('still confirms “no conditions” when the vocabulary cannot load', async () => {
+    vocab.options = [];
+    post.mockResolvedValue({ data: { no_pre_existing_conditions: true, preexisting_conditions: [] } });
+    editor(null);
+    expect(screen.getByText(/Could not load the condition list/)).toBeVisible();
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_none', expected_flag: null, expected_categories: [],
+    });
+  });
+
+  it('reports a changed answer without claiming it was saved', async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    const saved = editor(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(saved).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -178,7 +180,7 @@ describe('explicit pre-existing-conditions answers', () => {
       <PreexistingConditionsAnswer personId={42} flag={true} categories={[]}
         readOnly={false} onSaved={vi.fn()} />
     </PatientFormContext.Provider>);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(store.endBypassWrite).toHaveBeenCalledTimes(1));
     expect(store.beginBypassWrite).toHaveBeenCalledTimes(1);
     expect(holds.count).toBe(0);
@@ -197,26 +199,33 @@ describe('after a save the host re-renders with the new answer', () => {
     });
     const view = render(<PreexistingConditionsAnswer {...props} flag={true} categories={[]}
       onSaved={onSaved} />);
-    openChooser();
     fireEvent.click(screen.getByLabelText('Infections'));
-    fireEvent.click(screen.getByRole('button', { name: /Save categories/ }));
-    expect(await screen.findByText('Answer saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(screen.getByLabelText('Infections')).toBeChecked();
 
     view.rerender(<PreexistingConditionsAnswer {...props} flag={null} categories={[]}
       onSaved={onSaved} />);
     expect(screen.getByLabelText('Infections')).not.toBeChecked();
-    expect(screen.queryByText('Answer saved.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Saved.')).not.toBeInTheDocument();
   });
 
-  it('drops a stale conflict alert once the host delivers the changed answer', async () => {
+  it('drops a stale changed-answer alert once the host delivers the new answer', async () => {
     post.mockRejectedValue({ response: { status: 409 } });
     const props = { personId: 42, readOnly: false, onSaved: vi.fn() };
     const view = render(<PreexistingConditionsAnswer {...props} flag={true} categories={[]} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Reload');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
 
     view.rerender(<PreexistingConditionsAnswer {...props} flag={null} categories={['infections']} />);
-    await waitFor(() => expect(screen.queryByText(/This answer changed/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/changed elsewhere/)).not.toBeInTheDocument());
+  });
+});
+
+describe('malformed stored evidence', () => {
+  it('treats a list holding a non-string as needing review, like the server', () => {
+    editor(null, [null]);
+    expect(screen.getByRole('alert')).toHaveTextContent('need review');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

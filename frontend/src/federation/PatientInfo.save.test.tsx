@@ -162,17 +162,19 @@ describe('federated PatientInfo save', () => {
       return Promise.resolve({ data: { no_pre_existing_conditions: null, preexisting_conditions: [] } });
     });
     await renderAndLoad();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Withdraw answer' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     await editAndSave('howell@example.org', 'new@example.org');
     await waitFor(() => expect(patches).toHaveLength(1));
-    fireEvent.click(screen.getByRole('button', { name: 'Withdraw answer' }));
-    await waitFor(() => expect(screen.getByText(/Not answered/)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByText(/No answer yet/)).toBeInTheDocument());
     await act(async () => { finishPatch({ data: { patient_info: { ...PATIENT_INFO, email: 'new@example.org' },
       write: { applied: ['email'] } } }); });
-    expect(screen.getByText(/Not answered/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm no pre-existing conditions' }));
+    expect(screen.getByText(/No answer yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(posts.at(-1)![1]).toMatchObject({
-      action: 'confirm_none', expected_flag: null, expected_categories: [],
+      action: 'set_none', expected_flag: null, expected_categories: [],
     }));
   });
   it('uses the host explicit-answer action without replaying it in pending autosave', async () => {
@@ -188,20 +190,22 @@ describe('federated PatientInfo save', () => {
       }, write: { applied: Object.keys(body as Record<string, unknown>) } } });
     });
     await renderAndLoad();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Withdraw answer' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fireEvent.change(screen.getByDisplayValue('howell@example.org'), { target: { value: 'new@example.org' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Withdraw answer' }));
-    await waitFor(() => expect(screen.getByText(/Not answered/)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByText(/No answer yet/)).toBeInTheDocument());
     await act(async () => { vi.advanceTimersByTime(2100); });
     await waitFor(() => expect(patches.length).toBeGreaterThan(0));
-    expect(screen.getByText(/Not answered/)).toBeInTheDocument();
+    expect(screen.getByText(/No answer yet/)).toBeInTheDocument();
     const body = patches.at(-1)![1];
     expect(body).toMatchObject({ email: 'new@example.org' });
     expect(body).not.toHaveProperty('no_pre_existing_conditions');
     expect(body).not.toHaveProperty('preexisting_conditions');
     expect(posts[0]).toEqual(['/api/v1/patient-records/261/preexisting-conditions-answer/', {
-      action: 'withdraw', expected_flag: true, expected_categories: [],
+      action: 'set_categories', expected_flag: true, expected_categories: [],
+      categories: [],
     }]);
   });
   it('labels mantle cell lymphoma as its own disease tab', async () => {

@@ -96,7 +96,7 @@ def test_stale_snapshot_is_refused_without_creating_attestation(editor):
     assert not PreexistingConditionsAttestation.objects.exists()
 
 
-@pytest.mark.parametrize('action', ['confirm_none', 'withdraw', 'set_categories'])
+@pytest.mark.parametrize('action', ['confirm_none', 'set_none', 'withdraw', 'set_categories'])
 def test_all_actions_accept_null_category_snapshot(editor, action):
     record, _ = editor
     record.preexisting_conditions = None
@@ -201,3 +201,77 @@ def test_the_revision_names_the_user_who_answered(editor):
         patient_record=record, field='no_pre_existing_conditions')
     assert revisions.exists()
     assert set(revisions.values_list('changed_by', flat=True)) == {str(user.pk)}
+
+
+def test_set_none_clears_recorded_categories_and_confirms_atomically(editor):
+    """The simplified editor offers "no conditions" as one action (#2719)."""
+    record, _ = editor
+    PreExistingConditionCategory.objects.create(code='infections', title='Infections')
+    answer(editor, 'set_categories', categories=['infections'])
+    record.refresh_from_db()
+
+    response = answer(editor, 'set_none')
+
+    assert response.status_code == 200, response.data
+    record.refresh_from_db()
+    assert record.no_pre_existing_conditions is True
+    assert record.preexisting_conditions == []
+    assert PreexistingConditionsAttestation.objects.filter(person=record.person).exists()
+
+
+def test_set_none_refuses_a_category_payload(editor):
+    assert answer(editor, 'set_none', categories=['infections']).status_code == 400
+    assert not PreexistingConditionsAttestation.objects.exists()
+
+
+def test_removed_categories_are_refused_even_if_the_row_exists(editor):
+    answer(editor, 'set_categories', categories=[])  # no-op clear, keeps the fixture simple
+    PreExistingConditionCategory.objects.create(
+        code='performanceStatus', title='Performance Status')
+    record, _ = editor
+    record.refresh_from_db()
+    response = answer(editor, 'set_categories', categories=['performanceStatus'])
+    assert response.status_code == 400
+    assert not PreexistingConditionsAttestation.objects.exists()
+
+
+def test_removed_categories_are_not_offered(editor):
+    _, client = editor
+    PreExistingConditionCategory.objects.create(
+        code='performanceStatus', title='Performance Status')
+    PreExistingConditionCategory.objects.create(
+        code='pregnancyOrBreastfeeding', title='Pregnancy or Breastfeeding')
+    response = client.get('/api/vocabularies/pre-existing-condition-category/')
+    assert response.status_code == 200
+    codes = [item['code'] for item in response.data]
+    assert 'performanceStatus' not in codes
+    assert 'pregnancyOrBreastfeeding' not in codes
+
+
+def test_set_none_refuses_malformed_stored_evidence(editor):
+    record, _ = editor
+    record.preexisting_conditions = [None]
+    record.no_pre_existing_conditions = None
+    record.save(update_fields=['preexisting_conditions', 'no_pre_existing_conditions'])
+    record.refresh_from_db()
+
+    response = answer(editor, 'set_none')
+
+    assert response.status_code == 400
+    assert not PreexistingConditionsAttestation.objects.exists()
+
+
+def test_ordinary_patch_refuses_a_removed_category(editor):
+    record, client = editor
+    PreExistingConditionCategory.objects.create(
+        code='performanceStatus', title='Performance Status')
+
+    response = client.patch(
+        f'/api/v1/patient-records/{record.person_id}/',
+        {'preexisting_conditions': ['performanceStatus'],
+         'no_pre_existing_conditions': None},
+        format='json',
+    )
+
+    assert response.status_code == 400
+    assert 'no longer offered' in str(response.data)

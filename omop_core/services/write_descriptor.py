@@ -29,6 +29,7 @@ from omop_core.models import (
 )
 from omop_core.services.boolean_answers import BOOLEAN_ANSWERS
 from omop_core.services.demographics import choices as demographic_choices
+from omop_core.services.pre_existing_conditions import REMOVED_CATEGORY_CODES
 from omop_core.services.mappings import (
     CONCEPT_EHR_TYPE, CONCEPT_LAB_TYPE, CONCEPT_PATIENT_REPORTED_TYPE,
     DERIVED_FIELD_TO_CODE, FIELD_COMMON_UNITS, LAB_FIELD_TO_LOINC, physical_unit,
@@ -1643,6 +1644,7 @@ def build_writable_field_descriptor():
         {'value': code, 'label': title}
         for code, title in (
             PreExistingConditionCategory.objects
+            .exclude(code__in=REMOVED_CATEGORY_CODES)
             .order_by('title')
             .values_list('code', 'title')
         )

@@ -115,3 +115,14 @@ def test_meets_lugano_is_a_writable_input():
     assert entry['writable'] is True
     assert entry['target'] == 'patient_record'
     assert entry['value_kind'] == 'boolean'
+
+
+def test_the_explicit_answer_does_not_offer_removed_categories():
+    """A category dropped by #2719 stays out of the picker even if a copied
+    reference row brings it back."""
+    from omop_core.models import PreExistingConditionCategory
+
+    PreExistingConditionCategory.objects.create(
+        code='performanceStatus', title='Performance Status')
+    entry = build_writable_field_descriptor()['pre_existing_condition_categories']
+    assert 'performanceStatus' not in {option['value'] for option in entry['options']}

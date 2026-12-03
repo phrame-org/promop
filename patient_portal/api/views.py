@@ -12542,6 +12542,7 @@ def concept_replacement(request, concept_id):
 
 from omop_core import models as _omop_models  # noqa: E402
 from omop_core.services.option_sources import LOOKUP_CONTEXT_PREFIX as _LOOKUP_CONTEXT_PREFIX, VOCABULARY_MODELS  # noqa: E402
+from omop_core.services.pre_existing_conditions import REMOVED_CATEGORY_CODES as _REMOVED_CATEGORY_CODES  # noqa: E402
 
 #: slug -> lookup model, as served by ``/vocabularies/<slug>/``; the names live in
 #: ``option_sources`` so the services that read lookups do not import this module.
@@ -12560,7 +12561,12 @@ def vocabulary_list(request, model_name):
         )
     has_sort_key = any(f.name == 'sort_key' for f in model._meta.get_fields())
     order_field = 'sort_key' if has_sort_key else 'title'
-    items = list(model.objects.values('code', 'title', 'source_name', 'source_url').order_by(order_field))
+    entries = model.objects
+    if model.__name__ == 'PreExistingConditionCategory':
+        # A category this release removed stays out of every picker even when
+        # `copy_reference_data` brings its row back from an older instance.
+        entries = entries.exclude(code__in=_REMOVED_CATEGORY_CODES)
+    items = list(entries.values('code', 'title', 'source_name', 'source_url').order_by(order_field))
     return Response(items)
 
 

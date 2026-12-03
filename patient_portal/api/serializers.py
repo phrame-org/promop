@@ -1275,7 +1275,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         # the write is rejected so the client chooses instead of the server guessing
         # (#1988). A partial update falls back to the stored counterpart.
         from omop_core.services.pre_existing_conditions import (
-            contradicts_no_pre_existing_conditions,
+            REMOVED_CATEGORY_CODES, contradicts_no_pre_existing_conditions,
         )
         conditions_flag = data.get(
             'no_pre_existing_conditions',
@@ -1289,6 +1289,18 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                     'Recorded pre-existing condition categories contradict '
                     '"no pre-existing conditions"; clear one of them.',
             })
+        # A category this release removed (#2719) is not a pre-existing
+        # condition; an ordinary PATCH must not put it back.
+        if 'preexisting_conditions' in data and isinstance(data['preexisting_conditions'], list):
+            retired = sorted(
+                REMOVED_CATEGORY_CODES
+                & {value for value in data['preexisting_conditions'] if isinstance(value, str)}
+            )
+            if retired:
+                raise serializers.ValidationError({
+                    'preexisting_conditions':
+                        'These categories are no longer offered; answer the question again.',
+                })
         return data
 
     def validate_stem_cell_transplant_history(self, value):
