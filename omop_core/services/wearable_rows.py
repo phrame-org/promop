@@ -202,20 +202,43 @@ def queue_unmapped(codes) -> int:
     return made
 
 
-def existing_rows(person, code, days):
+def other_device_codes(person, vocabulary) -> set:
+    """The codes the patient holds under other devices, as a row stores them.
+
+    What the inventory lists under a device vocabulary that is not
+    *vocabulary*. A wearable row filed under one of them is that device's
+    reading, never this device's and never a duplicate of it. One set for
+    both tables: a code whose mapping moved table has rows in the one it left
+    until they are relocated, while its inventory entry names the new one.
+    One query.
+    """
+    width = min(model._meta.get_field(source_col).max_length or 50
+                for model, _pk, _concept, _type, source_col, _date in TABLES.values())
+    return {value[:width] for value in PatientSourceCode.objects.filter(
+        person=person, source_vocabulary_id__in=DEVICE_VOCABULARIES,
+    ).exclude(source_vocabulary_id=vocabulary).values_list('source_value', flat=True)}
+
+
+def existing_rows(person, code, days, other_devices=None):
     """The patient's stored rows for one device code within ``days``.
 
     Yields ``(table, row id, date, value, type concept id, filed under the
     code)``. Rows filed under the code, and, where the code is resolved, rows
-    at its concept: what was written before rows carried their device code,
-    and another device's reading of the same metric, which was always read as
-    "already stored" when the value was the same.
+    at its concept: what was written before rows carried their device code
+    (those carry the concept's own code), and a row another path wrote there.
+
+    Another device's reading of the same metric is not among them (#3053):
+    *other_devices* is :func:`other_device_codes`, and a wearable row filed
+    under one of those codes is left out. Two devices that report the same
+    value for a day each keep their row; read as "already stored", the second
+    device's day was dropped whenever the two agreed.
 
     Both tables are read. A code whose mapping moved from one to the other
     has rows in the table it left until they are relocated, and a row that
     was relocated has a new id its upload's history does not name; reading
     only the mapping's table would store such a day a second time.
     """
+    other_devices = other_devices or ()
     for table, (model, pk, concept_col, type_col, source_col, date_field) in TABLES.items():
         stored = code.source_code[:model._meta.get_field(source_col).max_length or 50]
         match = Q(**{source_col: stored})
@@ -224,6 +247,9 @@ def existing_rows(person, code, days):
         for row_id, day, value, type_id, source in model.objects.filter(
                 match, person=person, is_erroneous=False, **{f'{date_field}__range': days},
         ).values_list(pk, date_field, 'value_as_number', type_col, source_col):
+            if (source != stored and type_id == WEARABLE_TYPE_CONCEPT_ID
+                    and source in other_devices):
+                continue
             yield table, row_id, day, value, type_id, source == stored
 
 

@@ -1288,9 +1288,11 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   change relocates. A patient's next import, and Generate OMOP, resolve what
   a missed hook left (`needs_resolving`).
 - **Finding what is already stored.** `existing_rows` reads rows filed under
-  the code, and rows at the code's concept: what was written before #2835,
-  and another device's reading of the same metric, which was always read as
-  "already stored" at the same value. It reads **both** tables: a code whose
+  the code, and rows at the code's concept: what was written before #2835
+  (those carry the concept's own code). **Another device's reading is not a
+  duplicate** (#3053): a wearable row filed under a code the inventory holds
+  under another device vocabulary (`other_device_codes`) is left out, so two
+  devices that report the same value for a day each keep their row. It reads **both** tables: a code whose
   mapping moved table has rows in the one it left until they are relocated,
   and a relocated row has a new id its upload's history does not name. A
   row is this device's when it is filed under its code or an upload's

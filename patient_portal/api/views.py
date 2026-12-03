@@ -5507,12 +5507,16 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # tables are read: a code whose mapping moved table has rows in the
         # one it left until they are relocated, and a day must not be stored
         # in each.
+        # Another device's reading of a metric is not this device's duplicate,
+        # whatever its value: each device keeps its own row (#3053).
+        other_devices = device_rows.other_device_codes(
+            person, next(iter(codes.values())).vocabulary) if codes else ()
         for metric_key, code in codes.items():
             # Filed under the device's code, or (rows from before they carried
-            # one, another device's reading) at the code's concept. A row
-            # entered in error is kept, but is not a value the patient has.
+            # one) at the code's concept. A row entered in error is kept, but
+            # is not a value the patient has.
             for row_table, row_id, row_date, row_val, row_type_id, under_code in (
-                    device_rows.existing_rows(person, code, days)):
+                    device_rows.existing_rows(person, code, days, other_devices)):
                 if row_val is not None:
                     existing_keys.add((metric_key, row_date, float(row_val)))
                     if row_type_id == WEARABLE_TYPE_CONCEPT_ID:

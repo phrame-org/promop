@@ -19786,6 +19786,73 @@ class GarminSyncEndpointTest(TestCase):
         self.assertEqual(resp.data['replaced'], 0)
         self.assertEqual(self._values('steps'), [9200.0, 9300.0])
 
+    # -- another device's reading of the same metric (#3053) ----------------------
+
+    def _another_devices_row(self, metric_key, value, code, vocabulary='Oura'):
+        """A reading another device stored for the day: its own code, and the
+        inventory entry that says whose code it is."""
+        from omop_core.models import Measurement, PatientSourceCode
+        from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+        from omop_core.services.pk import next_pk_batch
+        from omop_core.signals import suppress_patient_record_refresh
+        pk = next_pk_batch(Measurement, 'measurement_id', 1)[0]
+        with suppress_patient_record_refresh():
+            Measurement.objects.create(
+                measurement_id=pk, person=self.person,
+                measurement_concept=self.wearable_concepts[metric_key], measurement_date=self.day,
+                measurement_type_concept_id=WEARABLE_TYPE_CONCEPT_ID, value_as_number=value,
+                measurement_source_value=code)
+        PatientSourceCode.objects.get_or_create(
+            person=self.person, source_value=code, source_vocabulary_id=vocabulary,
+            omop_table='measurement')
+        return pk
+
+    def test_a_value_another_device_stored_for_the_day_is_not_a_duplicate(self):
+        """Oura said 52 for the night and so does Garmin: both readings are kept."""
+        from omop_core.models import Measurement
+        theirs = self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        resp, _ = self._sync([self._sample('resting_hr', 52.0)])
+        self.assertEqual(resp.data['samples_created'], 1)
+        self.assertEqual(resp.data['duplicates_skipped'], 0)
+        self.assertEqual(self._values('resting_hr'), [52.0, 52.0])
+        self.assertEqual(
+            sorted(Measurement.objects.filter(
+                person=self.person, measurement_date=self.day,
+                measurement_concept=self.wearable_concepts['resting_hr'],
+            ).values_list('measurement_source_value', flat=True)),
+            ['oura_resting_hr', 'resting_hr'])
+        self.assertTrue(Measurement.objects.filter(pk=theirs).exists())
+
+    def test_a_repeat_beside_another_devices_equal_value_keeps_both_rows(self):
+        """The same sync again: Garmin's own row is the duplicate, and neither
+        it nor Oura's equal row is removed."""
+        from omop_core.models import Measurement
+        theirs = self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        self._sync([self._sample('resting_hr', 52.0)])
+        resp, _ = self._sync([self._sample('resting_hr', 52.0)])
+        self.assertEqual(resp.data['samples_created'], 0)
+        self.assertEqual(resp.data['duplicates_skipped'], 1)
+        self.assertEqual(self._values('resting_hr'), [52.0, 52.0])
+        self.assertTrue(Measurement.objects.filter(pk=theirs).exists())
+
+    def test_a_new_value_replaces_this_devices_row_and_leaves_the_other_devices(self):
+        from omop_core.models import Measurement
+        theirs = self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        self._sync([self._sample('resting_hr', 52.0)])
+        self._sync([self._sample('resting_hr', 54.0)])
+        self.assertEqual(self._values('resting_hr'), [52.0, 54.0])
+        self.assertEqual(Measurement.objects.get(pk=theirs).value_as_number, 52)
+
+    def test_a_row_under_a_code_no_device_holds_is_still_already_stored(self):
+        """Without an inventory entry naming another device, a row at the
+        concept is read as before: the value is already there."""
+        from omop_core.models import PatientSourceCode
+        self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        PatientSourceCode.objects.filter(person=self.person).delete()
+        resp, _ = self._sync([self._sample('resting_hr', 52.0)])
+        self.assertEqual(resp.data['duplicates_skipped'], 1)
+        self.assertEqual(self._values('resting_hr'), [52.0])
+
     # -- history ----------------------------------------------------------------
 
     def test_a_sync_is_listed_and_can_be_deleted(self):
