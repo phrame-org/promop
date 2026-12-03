@@ -225,7 +225,7 @@ change. If a key cannot stay within 10 characters, Phase 2 adds an explicit
 `field_disease_membership.disease` and `field_choice_disease.disease`, and a
 test asserts every key fits the smallest remaining limit.
 
-`Disease.code` remains the therapy natural key. The 16 new rows get an NCIt
+`Disease.code` remains the therapy natural key. The 19 new rows get an NCIt
 code where a reviewed one exists, otherwise a documented local code; both are
 allocated in the Phase 1 disposition, not invented by a migration. All nine
 existing `Disease` rows (including lung `C4872`, colorectal `C5105`, the
@@ -396,25 +396,37 @@ mapping-hub count (`:12836`) are repointed to the same data; Phase 1 audits
 ### 5.1 Phase 1 crosswalk artifact
 
 `docs/disease_taxonomy_crosswalk.csv` is the working disposition file. It has
-184 proposed rows: the 141 seeded spellings, the 25 canonical diseases and 18
-acronym aliases. Columns:
+188 proposed rows: the 141 seeded spellings, the 25 canonical diseases, 18
+acronym aliases, two installation-only PC rows and two unmatched patient
+strings from `ctomop_dev`. Columns:
 
 | Column | Meaning |
 |---|---|
 | `source` | The spelling or acronym |
-| `current_category` | Today's `DiseaseCategoryMapping.category`; blank for canonical/acronym rows |
-| `target_code` | `dx-*` taxonomy key, or blank for `context_only`/`other` |
+| `current_category` | Today's `DiseaseCategoryMapping.category`; blank for canonical/acronym/installation rows |
+| `installation_category` | The category this installation assigns when it differs from the seed (`LEU`, `PC`, `DLBCL`) |
+| `installation_note` | The reported provenance of that override |
+| `target_code` | `dx-*` taxonomy key, or blank for `context_only`/`other`/`needs_review` |
 | `target_disease` | Canonical display name |
-| `disposition` | `diagnosis`, `context_only` or `other` |
+| `disposition` | `diagnosis`, `context_only`, `other` or `needs_review` |
 | `laterality` / `location` | Backfill hint for the breast attributes (#2969) |
 | `notes` | Review reason |
 | `status` | `proposed` until a clinical owner approves |
 | `owner` / `reviewed_at` | Sign-off |
 
+The 188 rows include four installation overrides on `ctomop_dev` (three
+leukaemias assigned `LEU`, DLBCL assigned `DLBCL`), two PC-only rows, and two
+unmatched patient strings: the 88-record
+`Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue`
+and the 1-record `Follicular lymphoma grade 3b`. The five blank primary values
+are a separate cohort and must be counted in the Phase 1 baseline, not silently
+folded into `Other`.
+
 All rows start `proposed`; Phase 1 is done when every row is `approved` or
 explicitly `context_only`/`other` with an owner and date. The audit command
 (Phase 2) fails when a `DiseaseCategoryMapping` row has no crosswalk row, when
-a canonical code is missing, or when a `dx-*` code is not in the 25.
+a canonical code is missing, or when a `dx-*` code is not in the 25. It also
+asserts that the five case-only pairs resolve to the same target.
 
 ## 6. Phased delivery (epic, not one PR)
 
@@ -423,7 +435,7 @@ consumer contract exist.
 
 | # | Child issue | Content | Depends on | Estimate |
 |---|---|---|---|---:|
-| 1 | Clinical crosswalk and migration audit | Checked-in disposition for all 141 spellings (and every non-seed curator row), 25 diagnoses, 9 existing `Disease` rows, legacy codes, 16 new `Disease.code`s, progression/transformation rules, catch-all precedence, oncologic-predicate exceptions, the five plasma-cell names already used as MM-extension fields, and installation conflicts; count ambiguous historical records | — | 3–4 d + clinical |
+| 1 | Clinical crosswalk and migration audit | Checked-in disposition for all 141 spellings (and every non-seed curator row), 25 diagnoses, 9 existing `Disease` rows, legacy codes, 19 new `Disease.code`s, progression/transformation rules, catch-all precedence, oncologic-predicate exceptions, the five plasma-cell names already used as MM-extension fields, and installation conflicts; count ambiguous historical records | — | 3–4 d + clinical |
 | 2 | Additive taxonomy schema and seed (A) | Extend `Disease` with short `dx-*` `taxonomy_code`/category/acronym/active; add `DiseaseCategoryChoice.selectable/published`; `DiseaseAlias`; keep the seven existing category rows selectable+published, seed `BN/PCD/BCL/CLLR` neither, seed the 25 diseases `active=False`, 136 normalized aliases; opt-in read API; legacy responses unchanged | 1 + clinical | 3–4 d |
 | 3 | Resolver, writers and Episode compatibility | PATCH, shared form, OMOP refresh, provisional pass and FHIR agree on identity; extend `_is_oncologic`/`CANCER_FAMILIES` with code-family rules; normalise the FHIR `MM` slug; add episode slug aliases; old Episode parents, two line 1s, primary ranking and pending edits survive replay | 2 | 4–5 d |
 | 4 | Scope and transfer (C) | Rewrite memberships and answer scopes to `dx-*` with a reviewed table; extend `category_codes()`/`extension_codes()`/`clean_codes()` to enumerate/accept `dx-*` while resolving legacy codes to their `dx-*` set; same-group FL+MCL retains distinct fields, answers, relevance signals and genomics markers; old fixtures and copies preserve restricted/retired scopes; filter unknown codes before deleting; carry taxonomy+aliases in the fixture | 3 + clinical | 5–7 d |
@@ -558,7 +570,7 @@ cleanup and patient re-derivation stay in later releases. **[Astra]**
   the disease spellings and backfills them.
 - Changing CancerBot/EXACT matching code in their repositories; promop
   publishes the crosswalk and contract.
-- Re-curating therapy regimens for the 16 new diseases; each disease gets an
+- Re-curating therapy regimens for the 19 new diseases; each disease gets an
   explicit supported/unsupported catalog and trial disposition.
 - Replacing `PatientRecord`'s flat table with per-disease tables.
 
@@ -627,50 +639,118 @@ Implications:
   field/catalog/trial mapping. The engineering spec can seed defaults, but it
   must not invent clinical scope.
 
-## 11. Measurement commands
+## 11. Phase 1 baseline measurements
 
 Staging/production distribution was not queried in this session because no
 database credential was available. In this repository `DATABASE_URL` is the
 only variable Django reads, and in `.env` it is **production**. A staging
 command names it explicitly as `DATABASE_URL="${STAGING_DATABASE_URL:?...}"`;
 a production read-only check leaves `.env`'s own `DATABASE_URL` unchanged.
-There is no `PROD_DATABASE_URL`. **[Astra]** These read-only queries quantify
-the migration:
+There is no `PROD_DATABASE_URL`.
+
+The numbers quoted in the PR #3064 review comment (143 `DiseaseCategoryMapping`
+rows on `ctomop_dev`, 88/1 unmatched records, 37 dual-slug records) are
+provisional until re-run with the queries below. **Phase 1 is not complete
+until both filter parameters are baselined separately**:
+
+- `?disease_category=` expands the explicit mapping rows for that category;
+- `?disease=` first matches a `DiseaseCategory` enum value (the historical
+  six), then falls back to an exact name/slug; `Other` is a complement over
+  secondary slugs, and `DLBCL` is already outside the enum.
 
 ```sql
--- current categories and their mapping counts
-SELECT category, count(*) FROM disease_category_mapping GROUP BY 1 ORDER BY 2 DESC;
+-- 1. Category mapping counts, including installation-only categories
+SELECT category, count(*) AS mappings
+FROM disease_category_mapping
+GROUP BY 1 ORDER BY 2 DESC;
 
--- distinct disease text on records and how many patients carry each
-SELECT disease, count(*) FROM patient_record
+-- 2. Distinct persons per stored disease, separating user-edited identity
+SELECT disease,
+       count(DISTINCT person_id) AS persons,
+       count(*) FILTER (WHERE user_edited_fields ? 'disease') AS user_edited,
+       count(*) FILTER (WHERE disease_slug IS NULL OR disease_slug = '') AS no_slug
+FROM patient_record
 WHERE disease IS NOT NULL AND disease <> ''
 GROUP BY 1 ORDER BY 2 DESC;
 
--- names on records that no mapping resolves
-SELECT p.disease, count(*) FROM patient_record p
-LEFT JOIN disease_category_mapping m ON lower(m.disease_name) = lower(p.disease)
+-- 3. Stored names no mapping resolves
+SELECT p.disease, count(DISTINCT p.person_id) AS persons
+FROM patient_record p
+LEFT JOIN disease_category_mapping m
+  ON lower(m.disease_name) = lower(p.disease)
 WHERE p.disease IS NOT NULL AND p.disease <> '' AND m.id IS NULL
 GROUP BY 1 ORDER BY 2 DESC;
 
--- raw condition evidence behind records flattened into MM / Other
-SELECT c.condition_source_value, co.concept_name, count(*) AS patients
+-- 4. Raw condition evidence behind records flattened into MM / Other
+SELECT c.condition_source_value, co.concept_name,
+       count(DISTINCT c.person_id) AS persons
 FROM condition_occurrence c
 LEFT JOIN concept co ON co.concept_id = c.condition_concept_id
 WHERE c.is_erroneous = false
 GROUP BY 1, 2 ORDER BY 3 DESC;
 
--- memberships by category
-SELECT disease, count(*) FROM field_disease_membership GROUP BY 1 ORDER BY 2 DESC;
+-- 5. Scalar disease_slug vs multi-cancer disease_slugs
+SELECT (disease_slug IS NOT NULL AND disease_slug <> '') AS has_scalar,
+       (disease_slugs IS NOT NULL
+        AND jsonb_array_length(disease_slugs) > 0) AS has_array,
+       count(*) AS persons
+FROM patient_record
+GROUP BY 1, 2 ORDER BY 1, 2;
 
--- records with more than one cancer and their slugs
-SELECT person_id, disease, disease_slug, disease_slugs FROM patient_record
+-- 6. Dual-slug records (the comment reports 37 on ctomop_dev)
+SELECT person_id, disease, disease_slug, disease_slugs
+FROM patient_record
 WHERE jsonb_array_length(COALESCE(disease_slugs, '[]'::jsonb)) > 1;
 
--- Disease Episodes that may be alias-equivalent (e.g. MM vs multiple-myeloma)
-SELECT person_id, episode_source_value, count(*)
+-- 7. Alias-equivalent Disease Episodes and the lines they own
+SELECT person_id, episode_source_value, count(*) AS episodes
 FROM episode
 WHERE episode_concept_id = 32528
-GROUP BY 1, 2 ORDER BY 1, 2;
+GROUP BY 1, 2 HAVING count(*) > 1;
+
+SELECT person_id, episode_parent_id, count(*) AS lines
+FROM episode
+WHERE episode_parent_id IS NOT NULL
+GROUP BY 1, 2 ORDER BY 3 DESC;
+
+-- 8. Field and answer scopes by disease key
+SELECT disease, count(*) AS fields
+FROM field_disease_membership
+GROUP BY 1 ORDER BY 2 DESC;
+
+SELECT disease, count(*) AS choices
+FROM field_choice_disease
+GROUP BY 1 ORDER BY 2 DESC;
+
+-- 9. ?disease_category=Other: explicit mapping rows (then add slug matches)
+SELECT count(DISTINCT p.person_id) AS persons
+FROM patient_record p
+JOIN disease_category_mapping m
+  ON lower(m.disease_name) = lower(p.disease)
+WHERE m.category = 'Other';
+
+-- 10. ?disease=Other: the current complement over non-Other names/labels
+WITH known AS (
+    SELECT lower(disease_name) AS name
+    FROM disease_category_mapping WHERE category <> 'Other'
+    UNION
+    SELECT lower(label) FROM disease_category_choice WHERE code <> 'Other'
+)
+SELECT count(DISTINCT p.person_id) AS persons
+FROM patient_record p
+WHERE p.disease IS NOT NULL AND p.disease <> ''
+  AND lower(p.disease) NOT IN (SELECT name FROM known);
+
+-- 11. Blank primary values (a separate cohort from Other)
+SELECT count(*) AS blank_primary
+FROM patient_record
+WHERE disease IS NULL OR disease = '';
+
+-- 12. ?disease=DLBCL: today's literal name/slug path, outside the enum
+SELECT count(DISTINCT person_id) AS persons
+FROM patient_record
+WHERE lower(disease) = 'dlbcl'
+   OR disease_slug = 'diffuse-large-b-cell-lymphoma';
 ```
 
 ## 12. Independent review findings and disposition
@@ -694,11 +774,27 @@ carries each resolution are named.
 | 9 | Phase A "seed categories" would publish BN/PCD/BCL/CLLR to old clients and relevance immediately. | `selectable` gates the picker, `published` gates the category/relevance read APIs. Phase 2 leaves the seven existing rows selectable+published, seeds the four new rows neither, and the 25 diseases `active=False`; Phase 4 rewrites scope; Phase 6 publishes/retires. AC 1 applies after Phase 6. | 2, 4, 6 / AC 1 |
 | 10 | The 25-list does not define progression vs second primary (MGUS→MM, MBL→CLL, MZL→DLBCL) or catch-all precedence. | Phase 1 records the progression/transformation rule and a precedence table for LBCL/DLBCL-NOS/FL-grade-3B/unspecified buckets in the disposition file; AC 20 requires a fixture per overlapping bucket. | 1 / AC 20 |
 | 11 | Multi-cancer sections still dedupe by category; `CANCER_FAMILIES` knows only eight slugs; attestation uses one category. | Phase 6 emits one section per disease with a 25→section map, dedupes by disease, unions attestation blockers and extends `CANCER_FAMILIES`; AC 21 states the shared-field attribution rule. | 6 / AC 4, 16, 21 |
-| 12 | The nine existing `Disease` rows and the 16 new `Disease.code` values were not dispositioned. | Phase 1 dispositions all nine rows (including lung/colorectal and the `C2987` title) and allocates the 16 new codes (NCIt or documented local). | 1 / AC 6 |
+| 12 | The nine existing `Disease` rows and the 19 new `Disease.code` values were not dispositioned. | Phase 1 dispositions all nine rows (including lung/colorectal and the `C2987` title) and allocates the 19 new codes (NCIt or documented local). | 1 / AC 6 |
 | 13 | "Context-only aliases of Breast Cancer" contradicts the resolver's early context-only return, and four history spellings are not context-only today. | Rule 13 keeps DCIS/LCIS canonicalisation, covers personal `history of`/`hx of`, and makes history/high-risk resolve only to a non-diagnosis marker. Phase 7 corrects records already storing one. | 3, 7 / AC 9 |
 | 14 | AC 5/9 used undefined artefacts ("reviewed", "reports every unmapped value"), and no AC protected a field from silently becoming base. | Rule 2/14 require a checked-in disposition file, an audit command that reads every mapping row, non-zero exit, and a before/after membership diff. | 1, 4 / AC 5, 14 |
 | 15 | Five plasma-cell concepts (`mgus`, `smoldering_multiple_myeloma`, `plasma_cell_leukemia`, `al_amyloidosis`, `poems_syndrome`) are already MM-extension **field names**, not diseases. | Phase 1 dispositions each name; AC 19 requires each selectable disease's section to be non-empty or explicitly "no disease-specific fields yet". | 1, 6 / AC 19 |
 | 16 | Phase 2 and Phase 4 both claimed the membership rewrite, and AC 1's five categories were unreachable in Phase 2. | Phase 2 leaves the seven existing rows selectable+published, seeds the new rows neither, and does not rewrite scope; Phase 4 owns the reviewed rewrite; Phase 6 publishes/retires legacy rows (`selectable=False`, `published=True`). AC 1 is scoped to after Phase 6. | 2, 4, 6 / AC 1, 14 |
+
+### 12.1 Phase 1 crosswalk review corrections (PR #3064 comment)
+
+The 2026-12-03 review comment on PR #3064 added five corrections; all are
+recorded in this branch:
+
+| # | Correction | Resolution |
+|---|---|---|
+| 1 | 19 new `Disease.code` values, not 16. Of the 25 diseases, six already have a `Disease` row; the other 19 are new, while all nine existing rows (including lung, colorectal and `other`) stay. | `docs/disease_taxonomy_plan.md` now says 19 in §4, the Phase 1 child row, §9 and §12. The crosswalk allocates all 25 `dx-*` codes. |
+| 2 | Two unmatched patient strings were missing: the 88-record DLBCL activated-B-cell value and the 1-record `Follicular lymphoma grade 3b`. | Both are in `docs/disease_taxonomy_crosswalk.csv` with `disposition=needs_review`; the review must settle concept/provenance for the first and FL/FLBCL precedence for the second. The five blank primary values are called out as a separate baseline cohort. |
+| 3 | `?disease=` and `?disease_category=` need separate baselines; `Other` and `DLBCL` take different paths. | §11 now separates the two parameters, includes the complement-over-slugs `?disease=Other`, the explicit `?disease_category=Other`, the literal `?disease=DLBCL` path, and requires preserving `Other` and installation-specific `PC`/`LEU`. |
+| 4 | The seed count hid six installation differences on `ctomop_dev`: four category overrides (`LEU` ×3, `DLBCL` ×1) and two PC-only rows. | The crosswalk has `installation_category`/`installation_note` columns, records the four overrides, and adds `Malignant neoplasm of prostate` and `Prostate Cancer` under `PC`. The audit asserts the five case-only pairs agree on their target. |
+| 5 | §11 was an occurrence count, not a Phase 1 baseline. | §11 now counts distinct persons, separates user-edited identity, cross-tabs scalar `disease_slug` against `disease_slugs` (including the reported 37 dual records), aggregates alias-equivalent Episode keys and line parents, and covers field/answer scopes by disease. |
+
+The reported `ctomop_dev` numbers are provisional until the Phase 1 queries
+are re-run; the crosswalk is still `proposed`, not clinically approved.
 
 The low-severity review findings (line references pointing at docstrings,
 `PROD_DATABASE_URL`) are corrected above. The plan remains a **planning**
