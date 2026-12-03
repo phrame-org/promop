@@ -119,13 +119,13 @@ _UNIT_PAIR_SELECTED_FIELDS = _CHEMISTRY_SELECTED_FIELDS | {
 def _unit_skip_reason(unit_code, recognised):
     """Why a unit-normalised projection skipped a row: unit, value or range.
 
-    Names the cause, never the value or the source text (#2954). A unit code
-    missing means the row's own unit text could not be read; a value the
-    converter does not recognise is different from one it recognises but finds
-    outside the column's clinical range.
+    Names the cause, never the value or the source text (#2954). A missing unit
+    code covers both a unit text that could not be read and one that conflicts
+    with the row's unit concept; a value the converter does not recognise is
+    different from one it recognises but finds outside the column's range.
     """
     if unit_code is None:
-        return 'unreadable_unit'
+        return 'unusable_unit'
     if not recognised:
         return 'unusable_value'
     return 'out_of_range'

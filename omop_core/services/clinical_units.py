@@ -127,7 +127,9 @@ def blood_count_projection(field, row):
     value = blood_count_to_canonical(row.value_as_number, unit)
     if value is None:
         if row.value_as_number is None:
-            reason = 'absent_value'
+            # Missing, or masked because its unit could not be proven (#2249):
+            # the projection cannot tell them apart here.
+            reason = 'unavailable_value'
         elif blood_count_to_canonical(1, unit) is not None:
             reason = 'invalid_count'
         else:

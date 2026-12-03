@@ -75,9 +75,16 @@ logger = logging.getLogger(__name__)
 
 def _failure(person_id, exc):
     """A swallowed failure by type, place and SQLSTATE: never its message or
-    traceback, which for a constraint violation quote the patient's row (#2954)."""
-    from omop_core.services.rederivation_preview import describe_failure, failure_detail
-    return failure_detail(describe_failure(person_id, exc))
+    traceback, which for a constraint violation quote the patient's row (#2954).
+
+    A diagnostic must never break the pass it reports on, so a failure here
+    falls back to the exception's type.
+    """
+    try:
+        from omop_core.services.rederivation_preview import describe_failure, failure_detail
+        return failure_detail(describe_failure(person_id, exc))
+    except Exception:  # noqa: BLE001 -- a diagnostic must never break the pass it reports on
+        return f'error={type(exc).__name__}'
 
 
 # Finding which source codes decide a field re-reads the provisional rows once
