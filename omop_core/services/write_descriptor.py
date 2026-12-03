@@ -275,12 +275,25 @@ def answer_options(field_names) -> dict[str, list[dict]]:
     from omop_core.models import FieldConceptMapping
     from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
 
-    bound = dict(
+    bound = {}
+    rows = (
         FieldConceptMapping.objects.filter(status='approved', field_name__in=names)
-        .exclude(value_vocabulary='')
+        .exclude(value_vocabulary='').exclude(value_kind='json')
         .exclude(wrong_breast_field_mappings())
-        .values_list('field_name', 'value_vocabulary')
+        .values('field_name', 'value_vocabulary', 'omop_table', 'concept_id',
+                'source_value', 'concept__concept_code')
     )
+    for row in rows:
+        # Only a row the descriptor would turn into an entry can offer its
+        # vocabulary: the direct multi-answer branch never reads one, and a
+        # mapping without a table, concept or source key produces no entry.
+        if mapping_target_for(row['omop_table']) is None:
+            continue
+        if row['concept_id'] is None:
+            continue
+        if not (row['source_value'] or row['concept__concept_code']):
+            continue
+        bound[row['field_name']] = row['value_vocabulary']
     titles = {vocabulary: _lookup_titles(vocabulary) for vocabulary in set(bound.values())}
     options = {}
     for name in names:
@@ -288,7 +301,7 @@ def answer_options(field_names) -> dict[str, list[dict]]:
         offered = [
             {'value': title}
             for title in (titles.get(vocabulary, ()) if vocabulary else ())
-        ] if name not in _TAB_OWNED_ANSWER_SETS else []
+        ] if name not in _DIRECT_MULTI_FIELDS and name not in _TAB_OWNED_ANSWER_SETS else []
         if offered:
             options[name] = offered
         else:

@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from omop_core.models import (
     DiseaseCategoryChoice, FieldChoice, FieldConceptMapping, FieldDiseaseMembership,
-    PatientRecord,
+    Her2Status, PatientRecord,
 )
 from omop_core.services import disease_profiles, multi_answer
 from omop_core.services.patient_record_service import (
@@ -254,6 +254,32 @@ def test_the_seed_migration_adds_the_answers_and_skips_a_missing_category():
         field_name='breast_tumor_laterality').count() == len(LATERALITY)
     assert FieldChoice.objects.get(
         field_name='breast_tumor_laterality', code='left').display == 'Left breast'
+
+
+def test_an_approved_vocabulary_mapping_is_read_the_way_the_descriptor_reads_it():
+    FieldChoice.objects.get_or_create(
+        field_name='protein_expressions', code='cd5-pos',
+        defaults={'display': 'CD5 +ve', 'sort_order': 0})
+    Her2Status.objects.create(code='pos', title='Positive')
+    concept = ConceptFactory(concept_code='X-2969-VOCAB')
+    for field_name in ('breast_tumor_laterality', 'breast_tumor_location',
+                       'protein_expressions'):
+        FieldConceptMapping.objects.create(
+            field_name=field_name, concept=concept, vocabulary_id='SNOMED',
+            concept_code=concept.concept_code, omop_table='observation',
+            source_value=f'x-2969-{field_name}', value_kind='string', status='approved',
+            value_vocabulary='Her2Status')
+
+    descriptor = build_writable_field_descriptor()
+    for field_name in multi_answer.FIELDS | multi_answer.SINGLE_FIELDS:
+        assert [option['value'] for option in answer_options({field_name})[field_name]] == [
+            option['value'] for option in descriptor[field_name].get('options', [])], field_name
+    # The direct multi-answer branch keeps the curated FieldChoice set, whatever
+    # a mapping says; the single answer follows its vocabulary, as the editor.
+    assert [option['value'] for option in answer_options(
+        {'breast_tumor_location'})['breast_tumor_location']] == list(LOCATION)
+    assert [option['value'] for option in descriptor[
+        'breast_tumor_laterality']['options']] == ['Positive']
 
 
 def test_the_tab_lists_the_seeded_answers():
