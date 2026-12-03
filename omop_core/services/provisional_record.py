@@ -1111,19 +1111,28 @@ def rejectable(fields) -> list[str]:
     The rule of ``proposal_clears`` and ``created_proposal_clears`` before the record
     is read: a calculated field, a list field and a unit never are; a created field
     (``custom_fields.<name>``) is when it is defined, approved and editable, as a field
-    a patient can write; any other column is. A reader uses it to offer the control
-    only where the PATCH would act (#137).
+    a patient can write; a column a curator made read-only never is, as the editor drops
+    a patient's write to it before any rejection is read; any other column is. A reader
+    uses it to offer the control only where the PATCH would act (#137).
     """
     prefix = custom_field_values.PENDING_PREFIX
     created = [name[len(prefix):] for name in fields if name.startswith(prefix)]
     defined = custom_field_values.definitions(created) if created else {}
+    columns = [name for name in fields if not name.startswith(prefix)]
+    read_only = set()
+    if columns:
+        from omop_core.models import FieldConceptMapping
+        read_only = set(FieldConceptMapping.objects.filter(
+            read_only=True, status='approved', field_name__in=columns,
+        ).values_list('field_name', flat=True))
     out = []
     for name in fields:
         if name.startswith(prefix):
             definition = defined.get(name[len(prefix):])
             if definition is not None and custom_field_values.is_editable(definition):
                 out.append(name)
-        elif name not in COMPUTED_INPUTS and name not in PROVISIONAL_JSON_FIELDS and not name.endswith('_units'):
+        elif (name not in COMPUTED_INPUTS and name not in PROVISIONAL_JSON_FIELDS
+              and not name.endswith('_units') and name not in read_only):
             out.append(name)
     return out
 
