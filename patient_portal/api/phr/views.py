@@ -121,9 +121,17 @@ def _proposed_fields(record, names) -> list[str]:
     marked = [n for n in dict.fromkeys(names) if n in marks]
     if not marked:
         return []
-    from omop_core.services.provisional_record import rejectable
-    from patient_portal.api.views import PatientRecordViewSet
-    return [n for n in rejectable(marked) if n not in PatientRecordViewSet._STAFF_ONLY_FIELDS]
+    from omop_core.services.provisional_record import read_only_fields, rejectable
+    from patient_portal.api.views import STAFF_ONLY_FIELDS
+    # Read once per record a section reads, not once per value.
+    read_only = getattr(record, '_phr_read_only_fields', None)
+    if read_only is None:
+        read_only = read_only_fields()
+        try:
+            record._phr_read_only_fields = read_only
+        except AttributeError:
+            pass
+    return [n for n in rejectable(marked, read_only=read_only) if n not in STAFF_ONLY_FIELDS]
 
 
 def _confidence(record, names) -> int | None:
