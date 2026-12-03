@@ -5510,7 +5510,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # Another device's reading of a metric is not this device's duplicate,
         # whatever its value: each device keeps its own row (#3053).
         other_devices = device_rows.other_device_codes(
-            person, next(iter(codes.values())).vocabulary) if codes else {}
+            person, next(iter(codes.values())).vocabulary) if codes else ()
         for metric_key, code in codes.items():
             # Filed under the device's code, or (rows from before they carried
             # one) at the code's concept. A row entered in error is kept, but

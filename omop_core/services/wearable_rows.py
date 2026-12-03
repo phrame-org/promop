@@ -202,20 +202,21 @@ def queue_unmapped(codes) -> int:
     return made
 
 
-def other_device_codes(person, vocabulary) -> dict:
-    """``{table: {source value as a row stores it}}``: the codes the patient holds under other devices.
+def other_device_codes(person, vocabulary) -> set:
+    """The codes the patient holds under other devices, as a row stores them.
 
     What the inventory lists under a device vocabulary that is not
     *vocabulary*. A wearable row filed under one of them is that device's
-    reading, never this device's and never a duplicate of it. One query.
+    reading, never this device's and never a duplicate of it. One set for
+    both tables: a code whose mapping moved table has rows in the one it left
+    until they are relocated, while its inventory entry names the new one.
+    One query.
     """
-    held = {table: set() for table in TABLES}
-    for table, value in PatientSourceCode.objects.filter(
-            person=person, source_vocabulary_id__in=DEVICE_VOCABULARIES, omop_table__in=TABLES,
-    ).exclude(source_vocabulary_id=vocabulary).values_list('omop_table', 'source_value'):
-        model, _pk, _concept, _type, source_col, _date = TABLES[table]
-        held[table].add(value[:model._meta.get_field(source_col).max_length or 50])
-    return held
+    width = min(model._meta.get_field(source_col).max_length or 50
+                for model, _pk, _concept, _type, source_col, _date in TABLES.values())
+    return {value[:width] for value in PatientSourceCode.objects.filter(
+        person=person, source_vocabulary_id__in=DEVICE_VOCABULARIES,
+    ).exclude(source_vocabulary_id=vocabulary).values_list('source_value', flat=True)}
 
 
 def existing_rows(person, code, days, other_devices=None):
@@ -237,10 +238,9 @@ def existing_rows(person, code, days, other_devices=None):
     was relocated has a new id its upload's history does not name; reading
     only the mapping's table would store such a day a second time.
     """
-    other_devices = other_devices or {}
+    other_devices = other_devices or ()
     for table, (model, pk, concept_col, type_col, source_col, date_field) in TABLES.items():
         stored = code.source_code[:model._meta.get_field(source_col).max_length or 50]
-        foreign = other_devices.get(table, ())
         match = Q(**{source_col: stored})
         if code.concept is not None:
             match |= Q(**{concept_col: code.concept.pk})
@@ -248,7 +248,7 @@ def existing_rows(person, code, days, other_devices=None):
                 match, person=person, is_erroneous=False, **{f'{date_field}__range': days},
         ).values_list(pk, date_field, 'value_as_number', type_col, source_col):
             if (source != stored and type_id == WEARABLE_TYPE_CONCEPT_ID
-                    and source in foreign):
+                    and source in other_devices):
                 continue
             yield table, row_id, day, value, type_id, source == stored
 
