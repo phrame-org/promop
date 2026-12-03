@@ -25,7 +25,7 @@ beforeEach(() => {
   vocab.loading = false;
 });
 
-function editor(flag: boolean | null = true, categories: string[] = [], readOnly = false) {
+function editor(flag: boolean | null = true, categories: unknown = [], readOnly = false) {
   const saved = vi.fn();
   render(<PreexistingConditionsAnswer personId={42} flag={flag} categories={categories}
     readOnly={readOnly} onSaved={saved} />);
@@ -219,5 +219,13 @@ describe('after a save the host re-renders with the new answer', () => {
 
     view.rerender(<PreexistingConditionsAnswer {...props} flag={null} categories={['infections']} />);
     await waitFor(() => expect(screen.queryByText(/changed elsewhere/)).not.toBeInTheDocument());
+  });
+});
+
+describe('malformed stored evidence', () => {
+  it('treats a list holding a non-string as needing review, like the server', () => {
+    editor(null, [null]);
+    expect(screen.getByRole('alert')).toHaveTextContent('need review');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

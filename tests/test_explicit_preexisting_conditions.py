@@ -259,3 +259,19 @@ def test_set_none_refuses_malformed_stored_evidence(editor):
 
     assert response.status_code == 400
     assert not PreexistingConditionsAttestation.objects.exists()
+
+
+def test_ordinary_patch_refuses_a_removed_category(editor):
+    record, client = editor
+    PreExistingConditionCategory.objects.create(
+        code='performanceStatus', title='Performance Status')
+
+    response = client.patch(
+        f'/api/v1/patient-records/{record.person_id}/',
+        {'preexisting_conditions': ['performanceStatus'],
+         'no_pre_existing_conditions': None},
+        format='json',
+    )
+
+    assert response.status_code == 400
+    assert 'no longer offered' in str(response.data)

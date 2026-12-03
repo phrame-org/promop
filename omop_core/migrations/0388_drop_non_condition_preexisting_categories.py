@@ -41,7 +41,7 @@ BATCH_SIZE = 500
 ACTOR = 'migration:0388'
 
 
-def _changed(apps, code, *, alias, counters):
+def _changed(apps, code, *, alias, known_categories, counters):
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
     RecordRevision = apps.get_model('omop_core', 'RecordRevision')
 
@@ -71,6 +71,9 @@ def _changed(apps, code, *, alias, counters):
                 if not isinstance(categories, list) or code not in categories:
                     continue
                 new_categories = [value for value in categories if value != code]
+                if any(value not in known_categories for value in new_categories
+                       if isinstance(value, str)):
+                    counters['unknown'] += 1
                 updates.append(record)
                 revisions.append(RecordRevision(
                     patient_record_id=record.pk,
@@ -107,6 +110,10 @@ def _changed(apps, code, *, alias, counters):
                         new_value='False',
                     ))
                     record.no_pregnancy_or_lactation_status = False
+                    # The answer has no OMOP backing here; mark it a pending
+                    # edit so a later derivation cannot replace it.
+                    record.user_edited_fields = sorted(
+                        set(record.user_edited_fields or []) | {PREGNANCY_FIELD})
                     counters['pregnancy'] += 1
                 # `bulk_update` skips `auto_now`: stamp the change so the
                 # patient list's updated-at filter sees it.
@@ -115,7 +122,7 @@ def _changed(apps, code, *, alias, counters):
                 PatientRecord.objects.using(alias).bulk_update(
                     updates,
                     ['preexisting_conditions', 'no_pregnancy_or_lactation_status',
-                     'no_pre_existing_conditions', 'updated_at'],
+                     'no_pre_existing_conditions', 'user_edited_fields', 'updated_at'],
                 )
                 RecordRevision.objects.using(alias).bulk_create(revisions)
                 counters['changed'] += len(updates)
@@ -127,9 +134,12 @@ def forwards(apps, schema_editor):
     FieldChoice = apps.get_model('omop_core', 'FieldChoice')
     alias = schema_editor.connection.alias
 
-    counters = {'changed': 0, 'pregnancy': 0}
+    counters = {'changed': 0, 'pregnancy': 0, 'unknown': 0}
+    known_categories = set(
+        Category.objects.using(alias).values_list('code', flat=True))
     for code, _title in REMOVED:
-        _changed(apps, code, alias=alias, counters=counters)
+        _changed(apps, code, alias=alias, known_categories=known_categories,
+                 counters=counters)
 
     Category.objects.using(alias).filter(
         code__in=[code for code, _title in REMOVED]).delete()
@@ -139,6 +149,10 @@ def forwards(apps, schema_editor):
         code__in=SEEDED_CHOICE_CODES,
         retired_at__isnull=True,
     ).update(retired_at=timezone.now())
+    if counters['unknown']:
+        logger.warning(
+            '%s pre-existing condition list(s) keep a code this vocabulary does not '
+            'carry; they need review', counters['unknown'])
     logger.info(
         'Pre-existing conditions: %s list(s) changed, %s pregnancy answer(s) written',
         counters['changed'], counters['pregnancy'],

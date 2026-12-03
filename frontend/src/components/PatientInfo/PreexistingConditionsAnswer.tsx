@@ -83,7 +83,9 @@ export default function PreexistingConditionsAnswer({
     return () => { cancelled = true; };
   }, [needsSnapshot, personId]);
 
-  const malformed = answerCategories != null && !Array.isArray(answerCategories);
+  const malformed = answerCategories != null && (
+    !Array.isArray(answerCategories)
+    || answerCategories.some(value => typeof value !== 'string'));
   const storedCodes = Array.isArray(answerCategories)
     ? answerCategories.filter((v): v is string => typeof v === 'string') : [];
   // An unrecognized stored code is the record's answer, not a draft choice:

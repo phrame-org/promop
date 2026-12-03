@@ -71,6 +71,7 @@ def test_forwards_moves_and_clears_the_two_categories():
     malformed.refresh_from_db()
     assert both.preexisting_conditions == ['infections']
     assert both.no_pregnancy_or_lactation_status is False
+    assert 'no_pregnancy_or_lactation_status' in both.user_edited_fields
     assert cleared.preexisting_conditions == []
     assert cleared.no_pregnancy_or_lactation_status is None, 'a deliberate clear is kept'
     assert answered.preexisting_conditions == []
