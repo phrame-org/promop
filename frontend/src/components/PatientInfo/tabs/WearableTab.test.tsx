@@ -1248,7 +1248,7 @@ describe('WearableTab — the record and charts read again after readings change
     await waitFor(() => expect(stepReads()).toBe(1));
     uploadFiles([createFile('oura.zip')]);
     await waitFor(() => expect(stepReads()).toBe(2));
-    return view;
+    return { view, onRefresh };
   }
 
   beforeEach(() => {
@@ -1258,26 +1258,48 @@ describe('WearableTab — the record and charts read again after readings change
     vi.useRealTimers();
   });
 
-  it('reads at once and twice more, for a record recalculated after the answer', async () => {
-    const onRefresh = vi.fn().mockResolvedValue(undefined);
-    await upload(onRefresh);
+  it('reads the record at once and twice more, without redrawing unchanged charts', async () => {
+    const { onRefresh } = await upload(vi.fn().mockResolvedValue(undefined));
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect(onRefresh).toHaveBeenCalledTimes(2);
-    expect(stepReads()).toBe(3);
-
     await act(() => vi.advanceTimersByTimeAsync(7_000));
     expect(onRefresh).toHaveBeenCalledTimes(3);
-    expect(stepReads()).toBe(4);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(onRefresh).toHaveBeenCalledTimes(3);
+    expect(stepReads()).toBe(2);
   });
 
-  it('drops the later reads when the tab closes', async () => {
-    const onRefresh = vi.fn().mockResolvedValue(undefined);
-    const view = await upload(onRefresh);
-    view.unmount();
+  it('redraws the charts when a later read brings different values', async () => {
+    const { view, onRefresh } = await upload(vi.fn().mockResolvedValue(undefined));
+    view.rerender(
+      <WearableTab formData={{ ...formData, median_daily_steps_30d: 7400 }}
+        onChange={vi.fn()} onRefresh={onRefresh} ownRecord />,
+    );
+    await waitFor(() => expect(stepReads()).toBe(3));
+  });
 
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
+  it('waits for one read to answer before timing the next', async () => {
+    const { onRefresh } = await upload(vi.fn().mockReturnValue(new Promise<void>(() => {})));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the later reads when what holds them closes', async () => {
+    const { view, onRefresh } = await upload(vi.fn().mockResolvedValue(undefined));
+    view.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the reads to the page that holds them', async () => {
+    const readingsChanged = vi.fn();
+    mockPost.mockResolvedValue({ data: { samples_created: 6 } });
+    const onRefresh = vi.fn();
+    renderTab({ onRefresh, formData, readings: { revision: 0, readingsChanged } });
+    uploadFiles([createFile('oura.zip')]);
+    await waitFor(() => expect(readingsChanged).toHaveBeenCalledTimes(1));
+    expect(onRefresh).not.toHaveBeenCalled();
   });
 });

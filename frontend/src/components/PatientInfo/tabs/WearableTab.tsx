@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useState, useRef } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import { MetricField } from './WearableMetricTools';
+import { useReadingsRefresh, wearableValuesKey, type ReadingsRefresh } from './useReadingsRefresh';
 import { WearableMetricProvider } from './wearableMetricContext';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import ProvisionalBadge from '../ProvisionalBadge';
@@ -23,6 +24,8 @@ interface Props {
   // all wearable fields are read-only (derived from OMOP, not user-editable).
   onChange?: (field: string, value: unknown) => void;
   onRefresh?: () => void | Promise<void>;
+  /** Held by a page that outlives the tab; without it the tab keeps its own. */
+  readings?: ReadingsRefresh;
   /**
    * True when the signed-in person is the patient of this record. A Garmin
    * Connect sync is filed under whoever is signed in, so the panel is offered
@@ -149,47 +152,7 @@ function formatMetricValue(metric: string, value: number): string {
   return String(value);
 }
 
-// When to read again after readings change here. Some syncs leave the record to
-// a background worker, which finishes after the sync has answered, so a read
-// made at once can still see the old values (#3071).
-const REREAD_DELAYS_MS = [3_000, 10_000];
-
-function useReadingsRefresh(onRefresh: Props['onRefresh']) {
-  const [revision, setRevision] = useState(0);
-  const mounted = useRef(false);
-  const timers = useRef<number[]>([]);
-  // The newest callback: a timer set before a re-render must not call an old one.
-  const refresh = useRef(onRefresh);
-  useEffect(() => {
-    refresh.current = onRefresh;
-  }, [onRefresh]);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      timers.current.forEach(window.clearTimeout);
-      timers.current = [];
-    };
-  }, []);
-
-  const reread = useCallback(async () => {
-    await refresh.current?.();
-    if (mounted.current) setRevision(count => count + 1);
-  }, []);
-
-  const readingsChanged = useCallback(() => {
-    timers.current.forEach(window.clearTimeout);
-    // A sync that answers after the tab has closed still re-reads the record, once.
-    timers.current = mounted.current
-      ? REREAD_DELAYS_MS.map(delay => window.setTimeout(() => void reread(), delay))
-      : [];
-    void reread();
-  }, [reread]);
-
-  return { revision, readingsChanged };
-}
-
-export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false }: Props) {
+export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false, readings }: Props) {
   // Ask about *this* patient: whether a field may be edited depends on who is
   // asking and whose record it is, not only on whether the field is mapped.
   const personId = (formData?.person_id ?? formData?.person) as number | undefined;
@@ -198,12 +161,13 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   const garminHeadingId = useId();
   const setupId = useId();
   // A sync, upload or delete made here: the record and the charts read again.
-  const { revision, readingsChanged } = useReadingsRefresh(onRefresh);
+  const ownReadings = useReadingsRefresh(onRefresh);
+  const { revision, readingsChanged } = readings ?? ownReadings;
   // Changes when the record's readings may have, so the charts drawn in place
-  // read again. The last-sync value alone is a day, which a second sync of that
-  // day leaves as it was (#3071).
-  const lastSync = formData?.wearable_last_sync_at as string | undefined;
-  const chartKey = `${lastSync ?? ''}#${revision}`;
+  // read again: after a change made here, and when a later read of the record
+  // brings different wearable values. The last-sync value alone is a day, which
+  // a second sync of that day leaves as it was (#3071).
+  const chartKey = `${revision}#${wearableValuesKey(formData)}`;
   // The device setup panels (phone app, Garmin, Oura) stay out of sight until
   // the gear is pressed, so the page opens on the patient's data. They open by
   // themselves when the browser comes back from a Garmin or Oura consent page,
