@@ -40,6 +40,9 @@ export default function PreexistingConditionsAnswer({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loaded, setLoaded] = useState<ConditionsAnswer | null>(null);
+  // A 409 means the snapshot these notes describe is stale. Until a fresh
+  // answer arrives, the widget must not assert what the server now stores.
+  const [conflict, setConflict] = useState(false);
   const needsSnapshot = flag === undefined;
   const answerFlag = needsSnapshot ? loaded?.no_pre_existing_conditions : flag;
   const answerCategories = needsSnapshot ? loaded?.preexisting_conditions : categories;
@@ -49,14 +52,20 @@ export default function PreexistingConditionsAnswer({
   // flag, as the snapshot this component fetched. Re-seed from the effective
   // answer during render instead of remounting on a key: a remount also dropped
   // the "Saved." confirmation the save had just set.
-  const answerKey = JSON.stringify([answerFlag ?? null, answerCategories ?? null]);
+  const answerKeyOf = (nextFlag: unknown, nextCategories: unknown) =>
+    JSON.stringify([nextFlag ?? null, nextCategories ?? null]);
+  const seedDraft = (nextFlag: unknown, nextCategories: unknown) => {
+    const stored = Array.isArray(nextCategories)
+      ? nextCategories.filter((v): v is string => typeof v === 'string') : [];
+    setSelected(stored);
+    setNoneSelected(nextFlag === true && stored.length === 0);
+  };
+  const answerKey = answerKeyOf(answerFlag, answerCategories);
   const [seededFrom, setSeededFrom] = useState(answerKey);
   if (seededFrom !== answerKey) {
     setSeededFrom(answerKey);
-    const stored = Array.isArray(answerCategories)
-      ? answerCategories.filter((v): v is string => typeof v === 'string') : [];
-    setSelected(stored);
-    setNoneSelected(answerFlag === true && stored.length === 0);
+    setConflict(false);
+    seedDraft(answerFlag, answerCategories);
     // An answer that changed outside this editor answers its old alert and
     // outdates its old confirmation. Our own save is still busy when its result
     // arrives, and sets its message after.
@@ -73,10 +82,7 @@ export default function PreexistingConditionsAnswer({
     )).then(({ data }) => {
       if (cancelled) return;
       setLoaded(data);
-      const stored = Array.isArray(data.preexisting_conditions)
-        ? data.preexisting_conditions : [];
-      setSelected(stored);
-      setNoneSelected(data.no_pre_existing_conditions === true && stored.length === 0);
+      seedDraft(data.no_pre_existing_conditions, data.preexisting_conditions);
     }).catch(() => {
       if (!cancelled) setError('Could not load the current answer. Reopen the page to try again.');
     });
@@ -98,14 +104,17 @@ export default function PreexistingConditionsAnswer({
   // empty draft over a stored category is an unsaved edit: the server still
   // holds the category until Save succeeds, so the widget must not claim it was
   // cleared. A differing draft is called out as unsaved instead.
-  const storedAnswerEmpty = !malformed && answerFlag == null && storedCodes.length === 0;
+  const storedAnswerEmpty = !malformed && !conflict
+    && answerFlag == null && storedCodes.length === 0;
   const draftDiffers = noneSelected !== (answerFlag === true)
     || !sameSet(selected, storedCodes);
   const labelFor = (code: string) =>
     options.find(option => option.value === code)?.label ?? code;
   const savedAnswerLabel = storedCodes.length > 0
     ? storedCodes.map(labelFor).join(', ')
-    : answerFlag === true ? 'No pre-existing conditions' : null;
+    : answerFlag === true ? 'No pre-existing conditions'
+      : answerFlag === false ? 'Conditions were reported earlier' : null;
+  const savedAnswerName = conflict ? 'Last seen answer' : 'Saved answer';
   // "No pre-existing conditions" is also how a stored "none" is reaffirmed, so
   // it always enables Save; a stored "none" also has to be saveable when it is
   // cleared. The categories enable it only when they changed.
@@ -140,10 +149,21 @@ export default function PreexistingConditionsAnswer({
           expected_categories: answerCategories ?? null,
           ...(action === 'set_categories' ? { categories: selected } : {}),
         });
+      // On a host that withholds the flag the fetched snapshot is the only
+      // saved answer, so it has to take the response too; seed the draft with it
+      // in the same update, or the re-seed would treat the acknowledged answer
+      // as an external change and drop "Saved.".
+      if (needsSnapshot) {
+        setLoaded(data);
+        setSeededFrom(answerKeyOf(data.no_pre_existing_conditions, data.preexisting_conditions));
+        seedDraft(data.no_pre_existing_conditions, data.preexisting_conditions);
+      }
+      setConflict(false);
       await onSaved(data);
       setMessage('Saved.');
     } catch (e) {
       const status = (e as { response?: { status?: number } }).response?.status;
+      if (status === 409) setConflict(true);
       setError(status === 409
         ? 'This answer changed elsewhere. Reopen the page to see the current answer.'
         : 'Could not save the answer. Reopen the page before retrying.');
@@ -169,8 +189,8 @@ export default function PreexistingConditionsAnswer({
       <p className="text-sm text-muted-foreground">No answer yet.</p>
     )}
     {ready && !malformed && draftDiffers && !busy && (
-      <p className="text-sm text-muted-foreground">
-        Unsaved changes.{savedAnswerLabel && ` Saved answer: ${savedAnswerLabel}.`}
+      <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+        Unsaved changes.{savedAnswerLabel && ` ${savedAnswerName}: ${savedAnswerLabel}.`}
       </p>
     )}
     {malformed && <p role="alert">The recorded categories need review. Reopen the page.</p>}
@@ -205,7 +225,7 @@ export default function PreexistingConditionsAnswer({
           <button type="button" className="text-xs underline" disabled={locked}
             onClick={() => save('withdraw')}>Clear answer</button>
         )}
-        {storedCodes.length > 0 && (
+        {!readOnly && storedCodes.length > storedUnknownCodes.length && (
           <p className="text-xs text-muted-foreground">
             To remove recorded conditions, unselect them and save.
           </p>

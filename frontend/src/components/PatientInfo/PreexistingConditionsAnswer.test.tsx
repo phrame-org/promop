@@ -194,7 +194,7 @@ describe('the missing-answer message describes the saved answer (#3061)', () => 
 
     expect(screen.getByLabelText('Infections')).not.toBeChecked();
     expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
-    expect(screen.getByText(/Unsaved changes/)).toHaveTextContent('Saved answer: Infections');
+    expect(screen.getByRole('status')).toHaveTextContent('Saved answer: Infections');
     expect(screen.getByText(/To remove recorded conditions/)).toBeVisible();
   });
 
@@ -235,6 +235,58 @@ describe('the missing-answer message describes the saved answer (#3061)', () => 
     expect(screen.getByText('No answer yet.')).toBeVisible();
     expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
     expect(screen.queryByText(/To remove recorded conditions/)).not.toBeInTheDocument();
+  });
+
+  it('applies a successful clear to the fetched snapshot when the host withholds the flag', async () => {
+    get.mockResolvedValue({
+      data: { no_pre_existing_conditions: null, preexisting_conditions: ['infections'] },
+    });
+    post.mockResolvedValue({
+      data: { no_pre_existing_conditions: null, preexisting_conditions: [] },
+    });
+    render(<PreexistingConditionsAnswer personId={42} flag={undefined} categories={[]}
+      readOnly={false} onSaved={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText('Infections')).toBeChecked());
+    fireEvent.click(screen.getByLabelText('Infections'));
+    expect(screen.getByLabelText('Infections')).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_categories', expected_flag: null,
+      expected_categories: ['infections'], categories: [],
+    });
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(screen.getByText('No answer yet.')).toBeVisible();
+    expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
+  });
+
+  it('does not assert a missing answer when the save conflicts', async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    editor(null);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+  });
+
+  it('marks a retained snapshot as last seen once the save conflicts', async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    editor(null, ['infections']);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(screen.getByRole('status')).toHaveTextContent('Last seen answer: Infections');
+  });
+
+  it('keeps the legacy “conditions reported” answer named beside an unsaved draft', () => {
+    editor(false);
+    fireEvent.click(screen.getByLabelText('Infections'));
+
+    expect(screen.getByText(/Unsaved changes/))
+      .toHaveTextContent('Saved answer: Conditions were reported earlier');
   });
 });
 
