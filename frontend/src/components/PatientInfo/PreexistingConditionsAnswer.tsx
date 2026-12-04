@@ -94,6 +94,18 @@ export default function PreexistingConditionsAnswer({
     code => !options.some(option => option.value === code));
   const sameSet = (a: string[], b: string[]) =>
     a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+  // The empty-answer note reads the saved snapshot, not the draft (#3061). An
+  // empty draft over a stored category is an unsaved edit: the server still
+  // holds the category until Save succeeds, so the widget must not claim it was
+  // cleared. A differing draft is called out as unsaved instead.
+  const storedAnswerEmpty = !malformed && answerFlag == null && storedCodes.length === 0;
+  const draftDiffers = noneSelected !== (answerFlag === true)
+    || !sameSet(selected, storedCodes);
+  const labelFor = (code: string) =>
+    options.find(option => option.value === code)?.label ?? code;
+  const savedAnswerLabel = storedCodes.length > 0
+    ? storedCodes.map(labelFor).join(', ')
+    : answerFlag === true ? 'No pre-existing conditions' : null;
   // "No pre-existing conditions" is also how a stored "none" is reaffirmed, so
   // it always enables Save; a stored "none" also has to be saveable when it is
   // cleared. The categories enable it only when they changed.
@@ -153,8 +165,13 @@ export default function PreexistingConditionsAnswer({
         Conditions were reported earlier. Select them below if you know them.
       </p>
     )}
-    {ready && answerFlag == null && selected.length === 0 && !noneSelected && (
+    {ready && storedAnswerEmpty && (
       <p className="text-sm text-muted-foreground">No answer yet.</p>
+    )}
+    {ready && !malformed && draftDiffers && !busy && (
+      <p className="text-sm text-muted-foreground">
+        Unsaved changes.{savedAnswerLabel && ` Saved answer: ${savedAnswerLabel}.`}
+      </p>
     )}
     {malformed && <p role="alert">The recorded categories need review. Reopen the page.</p>}
     {ready && !malformed && storedUnknownCodes.length > 0 && (
@@ -188,9 +205,11 @@ export default function PreexistingConditionsAnswer({
           <button type="button" className="text-xs underline" disabled={locked}
             onClick={() => save('withdraw')}>Clear answer</button>
         )}
-        <p className="text-xs text-muted-foreground">
-          To remove recorded conditions, unselect them and save.
-        </p>
+        {storedCodes.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            To remove recorded conditions, unselect them and save.
+          </p>
+        )}
       </div>
     </>}
     {busy && <p role="status">Saving…</p>}
