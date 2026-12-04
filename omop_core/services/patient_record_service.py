@@ -5750,14 +5750,15 @@ _SUMMED_WEARABLE_METRICS = frozenset({
 
 def _wearable_device(source_value) -> str:
     """Which device wrote a wearable row, from the source value it is filed under:
-    Oura's carry ``oura_``, HealthKit's ``HK``, Health Connect's end in ``Record``,
+    Oura's carry ``oura_``, HealthKit's ``HK``, Health Connect's are a record type
+    (``StepsRecord``, or one with a suffix: ``SleepSessionRecord#rem``),
     and Garmin's are the bare metric keys, so a source value is its own device."""
     value = source_value or ''
     if value.startswith('oura_'):
         return 'oura'
     if value.startswith('HK'):
         return 'apple'
-    if value.endswith('Record'):
+    if value.partition('#')[0].endswith('Record'):
         return 'android'
     return value
 

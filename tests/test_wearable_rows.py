@@ -117,7 +117,8 @@ def test_the_device_vocabularies_are_wearable_vocabularies_with_a_device_each():
 def test_each_device_names_a_metric_its_own_way():
     garmin = wearable_rows.device_codes('garmin', ['steps', 'resting_hr'])
     apple = wearable_rows.device_codes('apple', ['steps', 'sleep_duration', 'hrv_rmssd'])
-    android = wearable_rows.device_codes('android', ['steps', 'hrv_rmssd', 'walking_speed'])
+    android = wearable_rows.device_codes(
+        'android', ['steps', 'hrv_rmssd', 'walking_speed', 'sleep_rem_duration', 'workout_minutes'])
 
     assert {k: (c.vocabulary, c.source_code, c.table) for k, c in garmin.items()} == {
         'steps': ('Garmin', 'steps', 'observation'), 'resting_hr': ('Garmin', 'resting_hr', 'measurement')}
@@ -128,9 +129,47 @@ def test_each_device_names_a_metric_its_own_way():
     # Health Connect's record types; a metric with none is filed under its own key.
     assert {k: c.source_code for k, c in android.items()} == {
         'steps': 'StepsRecord', 'hrv_rmssd': 'HeartRateVariabilityRmssdRecord',
-        'walking_speed': 'walking_speed'}
+        'walking_speed': 'walking_speed',
+        # Derived from a record type, never Garmin's bare key (#3057).
+        'sleep_rem_duration': 'SleepSessionRecord#rem', 'workout_minutes': 'ExerciseSessionRecord#minutes'}
     assert all(c.concept is None and c.mapping_id is None for c in {**garmin, **apple, **android}.values())
     assert wearable_rows.device_codes('fitbit', ['steps']) == {}
+
+
+def test_an_android_phone_files_nothing_under_another_devices_spelling():
+    """Every metric the Android reader can emit has a Health Connect code of its
+    own (#3057). Under the bare metric key, which is Garmin's code, a patient
+    with both devices has one device's rows read, and replaced, as the other's."""
+    emitted = (set(open_wearables._ANDROID_TYPE_MAP.values()) | {'sleep_duration'}
+               | set(open_wearables.SLEEP_STAGE_METRICS.values()) | {'workout_minutes', 'workout_count'})
+    assert emitted <= set(wearable_rows.HEALTH_CONNECT_CODES), sorted(
+        emitted - set(wearable_rows.HEALTH_CONNECT_CODES))
+    android = wearable_rows.device_codes('android', sorted(emitted))
+    garmin = wearable_rows.device_codes('garmin', sorted(emitted))
+    oura = wearable_rows.device_codes('oura', sorted(emitted))
+    apple = wearable_rows.device_codes('apple', sorted(emitted))
+    theirs = {code.source_code for codes in (garmin, oura, apple) for code in codes.values()}
+    assert not {code.source_code for code in android.values()} & theirs
+    assert len({code.source_code for code in android.values()}) == len(emitted)
+
+
+def test_an_approved_row_under_the_bare_key_does_not_put_android_back_on_garmins_code():
+    """A row queued under the bare key before the metric had its code (#3057),
+    since approved: the rows still go under the record type."""
+    mapping('HealthConnect', 'steps', 'steps', metric_key='steps')
+    code = wearable_rows.device_codes('android', ['steps'])['steps']
+    assert code.source_code == 'StepsRecord'
+    # A curator's approved row under another code for the metric still answers.
+    mapping('HealthConnect', 'StepCountRecord', 'steps', metric_key='steps',
+            concept=Concept.objects.get(concept_code=WEARABLE_CONCEPT_CODE['steps']))
+    code = wearable_rows.device_codes('android', ['steps'])['steps']
+    assert (code.source_code, code.concept is not None) == ('StepCountRecord', True)
+
+
+def test_a_health_connect_code_with_a_suffix_is_still_the_phones():
+    from omop_core.services.patient_record_service import _wearable_device
+    assert _wearable_device('SleepSessionRecord#rem') == _wearable_device('StepsRecord') == 'android'
+    assert _wearable_device('sleep_rem_duration') == 'sleep_rem_duration'
 
 
 def test_only_an_approved_global_mapping_for_the_devices_own_code_gives_a_concept():

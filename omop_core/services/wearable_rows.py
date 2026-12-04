@@ -82,6 +82,15 @@ HEALTH_CONNECT_CODES = {
     'body_mass': 'WeightRecord',
     'sleep_duration': 'SleepSessionRecord',
     'distance': 'DistanceRecord',
+    # Derived from a record type, as Apple's are from a HealthKit identifier
+    # (``...SleepAnalysis#rem``, ``HKWorkoutType#minutes``). Never the bare
+    # metric key: that is Garmin's code, and one spelling held under two
+    # device vocabularies makes one device's rows the other's (#3057).
+    'sleep_rem_duration': 'SleepSessionRecord#rem',
+    'sleep_deep_duration': 'SleepSessionRecord#deep',
+    'sleep_light_duration': 'SleepSessionRecord#light',
+    'workout_minutes': 'ExerciseSessionRecord#minutes',
+    'workout_count': 'ExerciseSessionRecord#count',
 }
 
 
@@ -149,9 +158,14 @@ def device_codes(device_type, metric_keys) -> dict:
 
     if device_type == 'android':
         # The approved row that names the metric, under whatever code it holds.
+        # Not one under the bare metric key when the metric has a record type:
+        # that spelling is Garmin's, and a row queued under it before the
+        # metric had its code (#3057) must not put the rows back there.
         for mapping in mappings:
             if (mapping.status == 'approved' and mapping.target_concept_id
-                    and mapping.metric_key in codes):
+                    and mapping.metric_key in codes
+                    and not (mapping.source_code == mapping.metric_key
+                             and mapping.metric_key in HEALTH_CONNECT_CODES)):
                 codes[mapping.metric_key] = mapping.source_code
 
     by_code = {}
