@@ -249,6 +249,9 @@ describe('the missing-answer message describes the saved answer (#3061)', () => 
     await waitFor(() => expect(screen.getByLabelText('Infections')).toBeChecked());
     fireEvent.click(screen.getByLabelText('Infections'));
     expect(screen.getByLabelText('Infections')).not.toBeChecked();
+    // #3061 on the fetched-snapshot host: the saved answer still holds it.
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Unsaved changes/)).toHaveTextContent('Saved answer: Infections');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(post).toHaveBeenCalled());
@@ -287,6 +290,32 @@ describe('the missing-answer message describes the saved answer (#3061)', () => 
 
     expect(screen.getByText(/Unsaved changes/))
       .toHaveTextContent('Saved answer: Conditions were reported earlier');
+  });
+
+  it('hides the removal hint for a read-only caller', () => {
+    editor(null, ['infections'], true);
+
+    expect(screen.queryByText(/To remove recorded conditions/)).not.toBeInTheDocument();
+  });
+
+  it('hides the removal hint when every recorded code is unknown', () => {
+    editor(null, ['mystery-code']);
+
+    expect(screen.queryByText(/To remove recorded conditions/)).not.toBeInTheDocument();
+  });
+
+  it('restores “No answer yet.” when a fresh empty answer arrives after a conflict', async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    const onSaved = vi.fn();
+    const view = render(<PreexistingConditionsAnswer personId={42} readOnly={false} flag={null}
+      categories={['infections']} onSaved={onSaved} />);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+
+    view.rerender(<PreexistingConditionsAnswer personId={42} readOnly={false} flag={null}
+      categories={[]} onSaved={onSaved} />);
+    expect(await screen.findByText('No answer yet.')).toBeVisible();
   });
 });
 
