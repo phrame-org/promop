@@ -1555,6 +1555,9 @@ since the phone sync stores them under the same concepts.
   concept in their own units. It does not count toward coverage (`_NOT_WORN_METRICS`). The General
   tab's `height` skips `oura_height` rows (`PROFILE_HEIGHT_SOURCE`): a profile entry is written on
   every sync day.
+- **Two weigh-ins or blood pressures of one day: the later one is the day's.** A push lists both, in no
+  promised order; `read_push` keeps, per metric, the entry with the latest `measurementTimeInSeconds`.
+  Across pushes the last push still replaces the day.
 - **A Garmin activity for a day older than `READINGS_KEPT_DAYS` is not written**: the day's other
   activities are no longer held, and it alone would replace the day's total.
 - **Workout minutes is the mean over days that had a workout**, not over every day: a day without one

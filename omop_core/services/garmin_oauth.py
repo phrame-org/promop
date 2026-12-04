@@ -599,7 +599,8 @@ def read_push(payload, today=None):
 
     Never raises on the body's shape: Garmin sends again whatever is not
     answered 200, so a body with nothing this can read is read as nothing.
-    A user's day keeps the last value a body gives for a metric. Pulse ox and
+    A user's day keeps the last value a body gives for a metric, or for a
+    measurement taken at a moment (a weigh-in) the latest one. Pulse ox and
     respiration are different: they arrive as readings in several summaries
     across a day, over several pushes, so they are returned as each summary's
     ``(sum, count)`` for the caller to add to what earlier pushes held
@@ -615,6 +616,7 @@ def read_push(payload, today=None):
     earliest, latest = today - MAX_PUSH_DAY_AGE, today + timedelta(days=1)
 
     found = defaultdict(dict)        # user id -> {(metric, day): value}
+    taken = defaultdict(dict)        # user id -> {(metric, day): when it was measured}
     readings = defaultdict(lambda: defaultdict(dict))   # user id -> {(metric, day): {summary: (sum, count)}}
 
     def entries(kind):
@@ -630,10 +632,22 @@ def read_push(payload, today=None):
             if day is None or not earliest <= day <= latest:
                 continue
 
-            def keep(metric_key, value, user_id=user_id, day=day):
+            # A measurement taken at a moment (a weigh-in, a blood pressure):
+            # two of one day are both in the body, in no promised order, and
+            # the day's value is the later one, not whichever is listed last.
+            moment = _number(entry.get('measurementTimeInSeconds'))
+
+            def keep(metric_key, value, user_id=user_id, day=day, moment=moment):
                 value = _number(value)
-                if value is not None:
-                    found[user_id][(metric_key, day)] = round(value, 2)
+                if value is None:
+                    return
+                key = (metric_key, day)
+                held = taken[user_id].get(key)
+                if moment is not None and held is not None and moment < held:
+                    return
+                found[user_id][key] = round(value, 2)
+                if moment is not None:
+                    taken[user_id][key] = moment
 
             def average(metric_key, values, user_id=user_id, day=day, entry=entry):
                 total, count = _total(values)
