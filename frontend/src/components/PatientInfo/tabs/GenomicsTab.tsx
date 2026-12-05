@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import LegacyCytogeneticHistory from './LegacyCytogeneticHistory';
 import FieldMappingLink from '../FieldMappingLink';
+import SourceRowsButton from '../SourceRowsButton';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { Button } from '@/components/shadcn/button';
 import { useWritableFields } from '@/hooks/useWritableFields';
@@ -198,7 +199,9 @@ export default function GenomicsTab({ formData, readOnly = false }: {
           className="border-b align-top cursor-pointer hover:bg-muted/50">
           <td className="p-2 font-medium"><span className="inline-flex items-center gap-1.5">{featureLabel(v)}
             {markerFor(v) && <span onClick={e => e.stopPropagation()}>
-              <FieldMappingLink name={markerFor(v)!.field_name} label={featureLabel(v)} /></span>}</span></td>
+              <FieldMappingLink name={markerFor(v)!.field_name} label={featureLabel(v)} /></span>}
+            {markerFor(v) && v.id && <span onClick={e => e.stopPropagation()}>
+              <SourceRowsButton name={markerFor(v)!.field_name} label={featureLabel(v)} /></span>}</span></td>
           <td className="p-2 break-words max-w-xs">{v.variant_name || v.variant || v.genomic_dna_change || 'Not recorded'}
             {markerFor(v)?.kind === 'abnormality' && <span className="block text-xs text-muted-foreground">{markerFor(v)?.label}</span>}
           </td>

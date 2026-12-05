@@ -1,18 +1,37 @@
 """
 provenance_service.py — Per-(row, field) OMOP provenance lookup.
 
-Given a Person and a PatientRecord field name, returns the OMOP source rows
-that produced the current projected value.  The lookup is computed at query
-time by re-executing the same query the section extractor used.
+Given a Person and a PatientRecord field name, returns the OMOP rows behind the
+field's value (#3081).
+
+The rows listed are **candidate source rows**: the rows a derivation of this
+field looks at, read through the same snapshot derivation reads (entered-in-error
+and provisional rows left out, cleared history hidden, measurement values read in
+``unit_source_value``'s unit, a secondary cancer's linked facts kept out).
+
+A row is marked ``selected`` only when it is shown to supply the current value:
+the derivation's own extractors are run over that snapshot with tracing on, say
+which row they read, and the value they read must equal the one the record holds.
+Anything else (a pending edit, a stale record, a formula, a composite of several
+inputs) leaves the rows unmarked.
+
+``sct_date`` and the genomic fields keep their own, older rule: the mark is the
+stored history's winner (or the asserted finding), whatever the record holds; a
+pending edit is reported beside it as ``pending_edit``.
+
+Nothing is written.
 """
 
 from __future__ import annotations
 
-import logging
+import dataclasses
+import decimal
+from datetime import date, datetime, timezone as dt_timezone
 from typing import Any
 
 from omop_core.models import (
     ConditionOccurrence,
+    Death,
     DrugExposure,
     Measurement,
     Observation,
@@ -20,28 +39,46 @@ from omop_core.models import (
     Person,
     ProcedureOccurrence,
 )
-from omop_core.services.concept_cache import concept_by_loinc as _cc_by_loinc
+from omop_core.services import omop_row_pages
+from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
 from omop_core.services.provenance_registry import FieldProvenance, get_registry
 
-logger = logging.getLogger(__name__)
+MAX_ROWS = 20
+
+#: Composites computed from their constituents' stored record values, so the row
+#: behind a constituent value is also behind the composite. The others
+#: (CRAB, SLiM, measurable disease, TP53) select their inputs their own way.
+_COMPOSITES_OVER_RECORD_VALUES = frozenset({
+    'bmi', 'hr_status', 'metastatic_status', 'renal_adequacy_status',
+})
+
+#: Fields the registry lists with no way to match their rows.
+_EXTRA_SOURCE_VALUES = {
+    'stem_cell_transplant_history': ('mm-sct-history',),
+    'sct_eligibility': ('mm-sct-eligibility',),
+    'cytogenetic_markers': ('mm-cytogenetic-markers',),
+}
+
+#: Registry entries whose rows are only the ones the derivation picked out of the
+#: patient's conditions (by SNOMED hierarchy), not every condition.
+_TRACE_ONLY_FIELDS = frozenset({'active_infection_status', 'active_malignancies'})
+
+_OMOP_TAB_TABLES = {
+    'Measurement': 'measurements',
+    'Observation': 'observations',
+    'ConditionOccurrence': 'condition_occurrences',
+    'DrugExposure': 'drug_exposures',
+    'ProcedureOccurrence': 'procedure_occurrences',
+    'Death': 'death',
+}
 
 
 def get_field_provenance(person: Person, field_name: str) -> dict[str, Any] | None:
-    """Return the OMOP source rows that produced a PatientRecord field value.
+    """Return the OMOP rows behind a PatientRecord field value.
 
-    Returns None if the field is not in the provenance registry.
+    Returns None if the field has no OMOP source lookup.
     """
-    registry = get_registry()
-    entry = registry.get(field_name)
-    if entry is None:
-        return None
-
-    try:
-        record = PatientRecord.objects.get(person=person)
-    except PatientRecord.DoesNotExist:
-        record = None
-
-    return _build_provenance(person, record, field_name, entry, registry)
+    return get_fields_provenance(person, [field_name])[field_name]
 
 
 def get_fields_provenance(
@@ -49,65 +86,524 @@ def get_fields_provenance(
 ) -> dict[str, dict[str, Any] | None]:
     """Bulk provenance lookup for multiple fields.
 
-    Fetches the PatientRecord and registry once, then reuses them
-    across all field lookups to avoid N+1 queries.
+    The PatientRecord, the registry and the OMOP snapshot are read once and
+    shared across the fields.
     """
-    registry = get_registry()
-
-    try:
-        record = PatientRecord.objects.get(person=person)
-    except PatientRecord.DoesNotExist:
-        record = None
-
+    lookup = _Lookup(person)
     results: dict[str, dict[str, Any] | None] = {}
     for name in field_names:
-        entry = registry.get(name)
-        if entry is None:
-            results[name] = None
-        else:
-            results[name] = _build_provenance(person, record, name, entry, registry)
+        entry = lookup.entry(name)
+        results[name] = None if entry is None else lookup.build(name, entry)
     return results
 
 
-def _build_provenance(
-    person: Person,
-    record: PatientRecord | None,
-    field_name: str,
-    entry: FieldProvenance,
-    registry: dict[str, FieldProvenance],
-) -> dict[str, Any]:
-    """Shared logic for building a provenance dict for a single field."""
-    if record is not None:
-        current_value = getattr(record, field_name, None)
-        derivation_version = record.derivation_version
-        derived_at = record.derived_at.isoformat() if record.derived_at else None
-    else:
-        current_value = None
-        derivation_version = None
-        derived_at = None
+def traceable_fields() -> list[str]:
+    """The PatientRecord fields that have an OMOP source lookup.
 
-    if field_name == 'sct_date':
-        source_rows = _lookup_sct(person)
-    elif entry.lookup_strategy == "genomics":
-        source_rows = _lookup_genomics(person, field_name)
-    elif entry.selection_rule == "composite" and entry.constituent_fields:
-        source_rows = _lookup_composite(person, entry, registry)
-    else:
-        source_rows = _lookup_simple(person, entry)
-
-    return {
-        "field": field_name,
-        "current_value": _serialize_value(current_value),
-        "derivation_version": derivation_version,
-        "derived_at": derived_at,
-        "selection_rule": entry.selection_rule,
-        "description": entry.description,
-        "source_rows": source_rows,
-    }
+    What the patient page offers a "source rows" control on. A fixed, small
+    number of queries and no patient data: a field with no entry here has no
+    OMOP source this module can read.
+    """
+    registry = get_registry()
+    names = set(registry) | set(_alias_fields(registry)) | set(_extractor_entries())
+    names |= set(_curated_mappings())
+    return sorted(names)
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# Which rows a field can come from
+# ---------------------------------------------------------------------------
+
+
+def _alias_fields(registry) -> dict[str, str]:
+    """``{legacy alias: canonical lab field}`` for canonicals the registry knows."""
+    from omop_core.services.patient_record_service import _LAB_FIELD_ALIASES
+    return {alias: canonical
+            for canonical, aliases in _LAB_FIELD_ALIASES.items() if canonical in registry
+            for alias in aliases}
+
+
+def _extractor_entries() -> dict[str, FieldProvenance]:
+    """Entries for fields the extractors derive from their own code tables."""
+    from omop_core.services.patient_record_service import (
+        _ASSERTION_DETAIL_FIELDS, _ASSERTION_FIELDS, _BEHAVIOR_MEASUREMENT_FIELDS,
+        _INFECTION_RESULT_CODES, _TOBACCO_STATUS_CODES,
+    )
+
+    def entry(table, codes, extractor):
+        return FieldProvenance(
+            omop_table=table, lookup_strategy='loinc', concept_codes=list(codes),
+            source_values=list(codes), extractor=extractor, selection_rule='latest',
+            description=f"Latest {table.replace(',', ' or ')} row coded {', '.join(codes)}",
+        )
+
+    entries = {}
+    for code, (field, _) in _BEHAVIOR_MEASUREMENT_FIELDS.items():
+        entries[field] = entry('Measurement', [code], '_get_behavior_data')
+    for code, (field, _) in _ASSERTION_FIELDS.items():
+        entries[field] = entry('Measurement,Observation', [code], '_get_assertion_data')
+        detail = _ASSERTION_DETAIL_FIELDS.get(code)
+        if detail:
+            entries[detail] = entry('Measurement,Observation', [code], '_get_assertion_data')
+    entries['pregnancy_test_date'] = entry(
+        'Measurement,Observation', ['2106-3'], '_get_assertion_data')
+    for field, codes in _INFECTION_RESULT_CODES.items():
+        entries[field] = entry('Measurement', codes, '_get_infection_data')
+    for field in ('no_tobacco_use_status', 'tobacco_use_details'):
+        entries[field] = entry('Observation', _TOBACCO_STATUS_CODES, '_get_behavior_data')
+    return entries
+
+
+def _curated_mappings() -> dict[str, dict]:
+    """``{field: approved mapping}`` for the mappings derivation reads rows through."""
+    from omop_core.services.omop_projection import curated_read_mappings, curated_readable_fields
+    from omop_core.services.write_descriptor import mapping_target_for
+    return {
+        mapping['field_name']: mapping
+        for mapping in curated_read_mappings(curated_readable_fields())
+        if mapping_target_for(mapping['omop_table']) in ('measurement', 'observation')
+    }
+
+
+def _mapping_keys(mapping) -> set[tuple[str, int, str]]:
+    """``(table, concept_id, source value)`` of a mapping and its additional concepts."""
+    from omop_core.services.write_descriptor import mapping_target_for
+    table = mapping_target_for(mapping['omop_table']).title()
+    keys = {(table, mapping['concept_id'],
+             mapping['source_value'] or mapping['concept__concept_code'])}
+    for key in mapping['extra_keys'] or ():
+        concept_id, _, source = key.partition('|')
+        keys.add((table, int(concept_id), source))
+    return keys
+
+
+# ---------------------------------------------------------------------------
+# One request's lookup
+# ---------------------------------------------------------------------------
+
+
+class _Lookup:
+    def __init__(self, person: Person):
+        self.person = person
+        self.record = PatientRecord.objects.filter(person=person).first()
+        self.registry = get_registry()
+        self._mappings = None
+        self._derivation = None
+        self._device_codes = None
+
+    @property
+    def mappings(self) -> dict[str, dict]:
+        if self._mappings is None:
+            self._mappings = _curated_mappings()
+        return self._mappings
+
+    def entry(self, field: str) -> FieldProvenance | None:
+        if field in self.registry:
+            return self.registry[field]
+        canonical = _alias_fields(self.registry).get(field)
+        if canonical:
+            return dataclasses.replace(
+                self.registry[canonical], description=f'Copy of {canonical}')
+        extractor_entry = _extractor_entries().get(field)
+        if extractor_entry:
+            return extractor_entry
+        mapping = self.mappings.get(field)
+        if mapping:
+            return FieldProvenance(
+                omop_table=mapping['omop_table'].title(), lookup_strategy='mapping',
+                extractor='curated_values_from_snapshot', selection_rule='latest',
+                description='Latest row of the approved field concept mapping',
+            )
+        return None
+
+    def build(self, field: str, entry: FieldProvenance) -> dict[str, Any]:
+        record = self.record
+        current = getattr(record, field, None) if record else None
+        total = None
+        if field == 'sct_date':
+            rows = self._enrich(_lookup_sct(self.person))
+        elif entry.lookup_strategy == 'genomics':
+            rows = self._enrich(_lookup_genomics(self.person, field))
+        elif entry.selection_rule == 'composite' and entry.constituent_fields:
+            rows, total = self._composite(field, entry)
+        else:
+            rows, total = self._rows(field, entry)
+
+        pending = bool(record) and field in (record.user_edited_fields or [])
+        if any(row['selected'] for row in rows):
+            status = 'identified'
+        elif pending:
+            status = 'pending_edit'
+        elif rows:
+            status = 'candidates'
+        else:
+            status = 'no_rows'
+
+        return {
+            'field': field,
+            'current_value': _serialize_value(current),
+            'derivation_version': record.derivation_version if record else None,
+            'derived_at': record.derived_at.isoformat() if record and record.derived_at else None,
+            'selection_rule': entry.selection_rule,
+            'description': entry.description,
+            'selection_status': status,
+            'pending_edit': pending,
+            'total_rows': len(rows) if total is None else total,
+            'source_rows': rows,
+        }
+
+    # -- the derivation's picture -------------------------------------------
+
+    @property
+    def derivation(self) -> '_Derivation':
+        if self._derivation is None:
+            self._derivation = _Derivation(self.person, self.record)
+        return self._derivation
+
+    def _candidates(self, field: str, entry: FieldProvenance) -> tuple[list, set]:
+        """``(rows, keys of the rows that supply the current value)``; model instances."""
+        derivation = self.derivation
+        snapshot = derivation.snapshot
+        winners = derivation.winners.get(field, ())
+        found: dict[tuple, Any] = {}
+
+        def add(row):
+            if not getattr(row, 'is_erroneous', False):
+                found[_row_key(row)] = row
+
+        codes = set(entry.concept_codes or ())
+        sources = set(entry.source_values or ()) | set(_EXTRA_SOURCE_VALUES.get(field, ()))
+        patterns = [p.lower() for p in entry.concept_name_patterns or ()]
+        mapping = self.mappings.get(field)
+        keys = _mapping_keys(mapping) if mapping else set()
+
+        from omop_core.services.clinical_input_contract import RECIPES
+        clinical_input = field in RECIPES
+
+        tables = {t.strip() for t in entry.omop_table.split(',')} | {key[0] for key in keys}
+        for table, rows in (('Measurement', snapshot.measurements),
+                            ('Observation', snapshot.observations)):
+            if table not in tables:
+                continue
+            prefix = table.lower()
+            if clinical_input and table == 'Observation':
+                # The raw history of a clinical input, cleared answers included.
+                rows = snapshot.clinical_input_observations
+            for row in rows:
+                concept = getattr(row, f'{prefix}_concept')
+                source = getattr(row, f'{prefix}_source_value')
+                code = concept.concept_code if concept else None
+                name = ((concept.concept_name if concept else '') or '').lower()
+                if (code in codes or source in sources or source in codes
+                        or any(p in name for p in patterns)
+                        or (table, getattr(row, f'{prefix}_concept_id'), source) in keys):
+                    add(row)
+        if field not in _TRACE_ONLY_FIELDS:
+            if 'ConditionOccurrence' in tables and entry.lookup_strategy == 'condition':
+                for row in snapshot.conditions:
+                    add(row)
+            if 'DrugExposure' in tables:
+                for row in snapshot.drug_exposures:
+                    add(row)
+            if 'ProcedureOccurrence' in tables:
+                for row in snapshot.procedures:
+                    add(row)
+        if 'Death' in tables:
+            if snapshot.death:
+                add(Death.objects.get(pk=snapshot.death.pk))
+            if snapshot.death_date_assertion:
+                add(snapshot.death_date_assertion)
+        if field == 'cytogenetic_markers':
+            for row in snapshot.cytogenetic_observations:
+                add(row)
+
+        for row in winners:
+            if isinstance(row, Death):
+                row = Death.objects.get(pk=row.pk)
+            add(row)
+
+        selected = set()
+        if derivation.matches(field):
+            selected = {_row_key(row) for row in winners} & set(found)
+        return list(found.values()), selected
+
+    def _rows(self, field, entry) -> tuple[list[dict], int]:
+        rows, selected = self._candidates(field, entry)
+        return self._serialize(rows, selected), len(rows)
+
+    def _composite(self, field, entry) -> tuple[list[dict], int]:
+        """The rows of every constituent, each tagged with the one it feeds."""
+        out: list[dict] = []
+        total = 0
+        # A stated answer for the composite itself (a recorded CRAB assertion).
+        winners = self.derivation.winners.get(field, ())
+        if winners and self.derivation.matches(field):
+            stated = [row for row in winners if not getattr(row, 'is_erroneous', False)]
+            out += self._serialize(stated, {_row_key(row) for row in stated})
+            total += len(stated)
+        for name in entry.constituent_fields:
+            sub = self.entry(name)
+            if sub is None:
+                continue
+            if sub.lookup_strategy == 'genomics':
+                rows = self._enrich(_lookup_genomics(self.person, name))
+                for row in rows:
+                    row['selected'] = False
+                count = len(rows)
+            else:
+                found, selected = self._candidates(name, sub)
+                if field not in _COMPOSITES_OVER_RECORD_VALUES:
+                    selected = set()
+                rows, count = self._serialize(found, selected), len(found)
+            for row in rows:
+                row['constituent_field'] = name
+            out += rows
+            total += count
+        return out, total
+
+    # -- serialization ------------------------------------------------------
+
+    def _serialize(self, rows, selected) -> list[dict]:
+        """Newest first, capped at ``MAX_ROWS`` with every selected row kept."""
+        ordered = sorted(rows, key=_recency, reverse=True)
+        shown = ordered[:MAX_ROWS]
+        missing = [row for row in ordered[MAX_ROWS:] if _row_key(row) in selected]
+        if missing:
+            shown = shown[:max(0, MAX_ROWS - len(missing))] + missing[:MAX_ROWS]
+        return [self._row(row, _row_key(row) in selected) for row in shown]
+
+    def _row(self, row, selected: bool) -> dict:
+        if isinstance(row, Measurement):
+            return self._result_row(row, 'measurement', selected)
+        if isinstance(row, Observation):
+            return self._result_row(row, 'observation', selected)
+        if isinstance(row, ConditionOccurrence):
+            return self._event_row(row, 'condition', 'condition_start_date',
+                                   'condition_start_datetime', 'condition_end_date', selected)
+        if isinstance(row, DrugExposure):
+            return self._event_row(row, 'drug', 'drug_exposure_start_date',
+                                   'drug_exposure_start_datetime', 'drug_exposure_end_date', selected)
+        if isinstance(row, ProcedureOccurrence):
+            return self._event_row(row, 'procedure', 'procedure_date',
+                                   'procedure_datetime', None, selected)
+        return {
+            'table': 'Death', 'id': row.pk, 'concept_id': None, 'concept_name': None,
+            'concept_code': None, 'vocabulary_id': None, 'source_value': None,
+            'value': _iso(row.death_date), 'unit': None, 'date': _iso(row.death_date),
+            'datetime': _iso(getattr(row, 'death_datetime', None)), 'selected': selected,
+            'focus': _focus('Death', 0, None, False),
+        }
+
+    def _result_row(self, row, prefix, selected) -> dict:
+        table = prefix.title()
+        concept = getattr(row, f'{prefix}_concept')
+        unproven = bool(getattr(row, 'value_unproven', False))
+        value = None
+        if not unproven:
+            value = row.value_as_number
+            if value is None:
+                value = row.value_as_string or None
+            if value is None and row.value_as_concept_id:
+                value = row.value_as_concept.concept_name
+            if value is None:
+                value = row.value_source_value or None
+        unit = row.unit_source_value or (row.unit_concept.concept_code if row.unit_concept_id else None)
+        concept_id = getattr(row, f'{prefix}_concept_id')
+        source = getattr(row, f'{prefix}_source_value')
+        out = {
+            'table': table, 'id': row.pk, 'concept_id': concept_id,
+            **_concept_fields(concept),
+            'source_value': source, 'value': _serialize_value(value), 'unit': unit,
+            'date': _iso(getattr(row, f'{prefix}_date')),
+            'datetime': _iso(getattr(row, f'{prefix}_datetime')),
+            'selected': selected,
+            'focus': _focus(table, concept_id, source, self._is_device(table, row, prefix)),
+        }
+        if unproven:
+            out['value_unproven'] = True
+        return out
+
+    def _event_row(self, row, prefix, date_attr, datetime_attr, end_attr, selected) -> dict:
+        table = type(row).__name__
+        concept = getattr(row, f'{prefix}_concept')
+        concept_id = getattr(row, f'{prefix}_concept_id')
+        source = getattr(row, f'{prefix}_source_value')
+        fields = _concept_fields(concept)
+        out = {
+            'table': table, 'id': row.pk, 'concept_id': concept_id, **fields,
+            'source_value': source, 'value': fields['concept_name'] or source, 'unit': None,
+            'date': _iso(getattr(row, date_attr)),
+            'datetime': _iso(getattr(row, datetime_attr)),
+            'selected': selected,
+            'focus': _focus(table, concept_id, source, False),
+        }
+        if end_attr:
+            out['end_date'] = _iso(getattr(row, end_attr))
+        return out
+
+    def _is_device(self, table, row, prefix) -> bool:
+        """Whether the OMOP tab files this concept-0 row in a wearable's group."""
+        if getattr(row, f'{prefix}_concept_id') != 0:
+            return False
+        if getattr(row, f'{prefix}_type_concept_id') != WEARABLE_TYPE_CONCEPT_ID:
+            return False
+        if self._device_codes is None:
+            self._device_codes = omop_row_pages.device_codes_held(self.person)
+        return getattr(row, f'{prefix}_source_value') in self._device_codes[f'{prefix}s']
+
+    def _enrich(self, rows: list[dict]) -> list[dict]:
+        """Give the SCT and genomics lookups' rows the columns every row carries."""
+        by_table: dict[str, list[int]] = {}
+        for row in rows:
+            by_table.setdefault(row['table'], []).append(row['id'])
+        stored = {}
+        for table, model in (('Measurement', Measurement), ('Observation', Observation)):
+            if table in by_table:
+                prefix = table.lower()
+                for item in model.objects.filter(pk__in=by_table[table]).select_related(
+                        f'{prefix}_concept'):
+                    stored[table, item.pk] = item
+        for row in rows:
+            item = stored.get((row['table'], row['id']))
+            if item is None:
+                continue
+            prefix = row['table'].lower()
+            concept = getattr(item, f'{prefix}_concept')
+            concept_id = getattr(item, f'{prefix}_concept_id')
+            source = getattr(item, f'{prefix}_source_value')
+            row.update({
+                'concept_code': concept.concept_code if concept else None,
+                'vocabulary_id': concept.vocabulary_id if concept else None,
+                'datetime': _iso(getattr(item, f'{prefix}_datetime')),
+                'focus': _focus(row['table'], concept_id, source,
+                                self._is_device(row['table'], item, prefix)),
+            })
+            row['value'] = _serialize_value(row.get('value'))
+        return rows
+
+
+class _Derivation:
+    """The extractors run over the snapshot derivation reads, with tracing on."""
+
+    def __init__(self, person: Person, record: PatientRecord | None):
+        from omop_core.services import patient_record_service as prs
+        from omop_core.services.cancer_details import primary_snapshot
+        from omop_core.services.clinical_input_contract import values_from_snapshot
+        from omop_core.services.omop_projection import curated_values_from_snapshot
+
+        self.record = record
+        snapshot = prs._build_snapshot(person)
+        snapshot, linked = primary_snapshot(person, snapshot)
+        self.snapshot = snapshot = dataclasses.replace(
+            snapshot, trace={}, genomics_cache={}, lab_routing_cache={}, cancer_lines={})
+        self.values: dict[str, Any] = {}
+        self.winners: dict[str, tuple] = {}
+
+        traced = {
+            prs._get_demographics, prs._get_disease_data, prs._get_active_condition_data,
+            prs._get_vitals_data, prs._get_biomarker_data, prs._get_staging_data,
+            prs._get_behavior_data, prs._get_assertion_data, prs._get_infection_data,
+            prs._get_laboratory_data, prs._get_performance_data, prs._get_prior_procedures,
+            prs._get_lymphoma_data, prs._get_mm_specific_data, prs._get_sct_cytogenetic_data,
+        }
+        lab_fields: set[str] = set()
+        # In refresh_patient_record's order, so a later reader wins as it does there.
+        for reader in prs._section_readers():
+            if reader not in traced:
+                continue
+            snapshot.trace.clear()
+            values = reader(person, snapshot)
+            if reader is prs._get_laboratory_data:
+                lab_fields = set(values)
+            self._take(values)
+
+        # Approved mappings override every extractor but the lab one.
+        snapshot.trace.clear()
+        curated = curated_values_from_snapshot(snapshot)
+        selected: dict[str, tuple[str, int]] = {}
+        clinical = values_from_snapshot(snapshot, selected_sources=selected)
+        inputs = {row.pk: row for row in snapshot.clinical_input_observations}
+        for field, (_, pk) in selected.items():
+            if field in clinical and field != 'sct_date':
+                snapshot.trace[field] = (inputs[pk],)
+        for field, value in curated.items():
+            if field in lab_fields:
+                continue
+            if field in prs._ANSWER_LINE_FIELDS and value is not None:
+                value = prs._answer_line(field, value)
+            if record is None or prs._fits_column(record, field, value):
+                self.values[field] = value
+                self.winners[field] = snapshot.trace.get(field, ())
+
+        # A value copied from the primary cancer's linked facts names no row here.
+        for field, value in linked.items():
+            self.values[field] = value
+            self.winners[field] = ()
+
+    def _take(self, values):
+        for field, value in values.items():
+            self.values[field] = value
+            self.winners[field] = self.snapshot.trace.get(field, ())
+
+    def matches(self, field: str) -> bool:
+        """Whether what the traced rows give is what the record holds."""
+        from omop_core.services.patient_record_service import _derived_value_matches
+        if self.record is None or not self.winners.get(field):
+            return False
+        return _derived_value_matches(
+            field, self.values.get(field), getattr(self.record, field, None))
+
+
+def _row_key(row) -> tuple[str, Any]:
+    return type(row).__name__, row.pk
+
+
+_DATE_ATTRS = (
+    ('measurement_date', 'measurement_datetime'),
+    ('observation_date', 'observation_datetime'),
+    ('condition_start_date', 'condition_start_datetime'),
+    ('drug_exposure_start_date', 'drug_exposure_start_datetime'),
+    ('procedure_date', 'procedure_datetime'),
+    ('death_date', 'death_datetime'),
+)
+
+
+def _recency(row):
+    """Date, then datetime (a day-only row after the timed ones), then id."""
+    for day_attr, moment_attr in _DATE_ATTRS:
+        if hasattr(row, day_attr):
+            moment = getattr(row, moment_attr, None)
+            if moment is not None and moment.tzinfo is None:
+                moment = moment.replace(tzinfo=dt_timezone.utc)
+            return (getattr(row, day_attr) or date.min,
+                    moment or datetime.min.replace(tzinfo=dt_timezone.utc), row.pk)
+    return (date.min, datetime.min.replace(tzinfo=dt_timezone.utc), row.pk)
+
+
+def _concept_fields(concept) -> dict:
+    return {
+        'concept_name': concept.concept_name if concept else None,
+        'concept_code': concept.concept_code if concept else None,
+        'vocabulary_id': concept.vocabulary_id if concept else None,
+    }
+
+
+def _focus(table: str, concept_id, source_value, wearable: bool) -> dict:
+    """Where the OMOP tab holds the row: its table, and for a grouped table its group."""
+    return {
+        'table': _OMOP_TAB_TABLES[table],
+        'concept_id': concept_id or 0,
+        'source_value': source_value,
+        'wearable': wearable,
+    }
+
+
+def _iso(value) -> str | None:
+    return value.isoformat() if value else None
+
+
+# ---------------------------------------------------------------------------
+# Lookups with their own authority rules
 # ---------------------------------------------------------------------------
 
 
@@ -213,242 +709,6 @@ def _lookup_sct(person: Person) -> list[dict]:
             'selected': (table, row.pk) == selected_key,
         })
     return result
-
-
-def _lookup_simple(person: Person, entry: FieldProvenance) -> list[dict]:
-    """Query the appropriate OMOP table and return candidate rows."""
-    table = entry.omop_table.split(",")[0].strip()
-
-    if table == "Measurement":
-        return _lookup_measurement(person, entry)
-    elif table == "Observation":
-        return _lookup_observation(person, entry)
-    elif table == "ConditionOccurrence":
-        return _lookup_condition(person, entry)
-    elif table == "DrugExposure":
-        return _lookup_drug_exposure(person, entry)
-    elif table == "ProcedureOccurrence":
-        return _lookup_procedure(person, entry)
-    elif table == "Death":
-        return _lookup_death(person)
-    else:
-        return []
-
-
-def _lookup_measurement(person: Person, entry: FieldProvenance) -> list[dict]:
-    """Return Measurement rows matching LOINC codes or source values."""
-    from django.db.models import Q
-
-    qs = (
-        Measurement.objects.filter(person=person, value_as_number__isnull=False, confidence__isnull=True)
-        .select_related("measurement_concept")
-        .order_by("-measurement_date")
-    )
-
-    filters = Q()
-    if entry.concept_codes:
-        # Look up concept_ids for the LOINC codes.
-        concept_ids = []
-        for code in entry.concept_codes:
-            concept = _cc_by_loinc(code)
-            if concept:
-                concept_ids.append(concept.concept_id)
-        if concept_ids:
-            filters |= Q(measurement_concept_id__in=concept_ids)
-        # Also match by concept_code directly.
-        filters |= Q(measurement_concept__concept_code__in=entry.concept_codes)
-
-    if entry.source_values:
-        filters |= Q(measurement_source_value__in=entry.source_values)
-
-    if entry.concept_name_patterns:
-        for pattern in entry.concept_name_patterns:
-            filters |= Q(measurement_concept__concept_name__icontains=pattern)
-
-    if not filters:
-        return []
-
-    rows = qs.filter(filters)[:20]  # Cap to avoid huge responses.
-    result = []
-    for i, m in enumerate(rows):
-        concept_name = (
-            m.measurement_concept.concept_name if m.measurement_concept else None
-        )
-        result.append({
-            "table": "Measurement",
-            "id": m.measurement_id,
-            "concept_id": m.measurement_concept_id,
-            "concept_name": concept_name,
-            "value": m.value_as_number,
-            "unit": m.unit_source_value,
-            "date": str(m.measurement_date) if m.measurement_date else None,
-            "selected": i == 0,  # Latest is selected.
-        })
-    return result
-
-
-def _lookup_observation(person: Person, entry: FieldProvenance) -> list[dict]:
-    """Return Observation rows matching the extractor's query pattern."""
-    from django.db.models import Q
-
-    qs = (
-        Observation.objects.filter(person=person, confidence__isnull=True)
-        .select_related("observation_concept")
-        .order_by("-observation_date", "-observation_id")
-    )
-
-    filters = Q()
-    if entry.source_values:
-        filters |= Q(observation_source_value__in=entry.source_values)
-        qs = qs.filter(is_erroneous=False)
-    if entry.concept_codes:
-        filters |= Q(observation_concept__concept_code__in=entry.concept_codes)
-        filters |= Q(observation_source_value__in=entry.concept_codes)
-
-    if entry.concept_name_patterns:
-        for pattern in entry.concept_name_patterns:
-            filters |= Q(observation_concept__concept_name__icontains=pattern)
-
-    if not filters:
-        return []
-
-    qs = qs.filter(filters)
-
-    rows = qs[:20]
-    result = []
-    for i, o in enumerate(rows):
-        concept_name = (
-            o.observation_concept.concept_name if o.observation_concept else None
-        )
-        value = o.value_as_number if o.value_as_number is not None else o.value_as_string
-        result.append({
-            "table": "Observation",
-            "id": o.observation_id,
-            "concept_id": o.observation_concept_id,
-            "concept_name": concept_name,
-            "value": value,
-            "date": str(o.observation_date) if o.observation_date else None,
-            "selected": i == 0 if entry.selection_rule == "latest" else True,
-        })
-    return result
-
-
-def _lookup_condition(person: Person, entry: FieldProvenance) -> list[dict]:
-    """Return ConditionOccurrence rows."""
-    # Order so the "selected" row (latest or earliest) is always at index 0.
-    order = "condition_start_date" if entry.selection_rule == "earliest" else "-condition_start_date"
-    qs = (
-        ConditionOccurrence.objects.filter(person=person, confidence__isnull=True)
-        .select_related("condition_concept")
-        .order_by(order)
-    )
-    rows = list(qs[:20])
-    result = []
-    for i, c in enumerate(rows):
-        concept_name = (
-            c.condition_concept.concept_name if c.condition_concept else None
-        )
-        result.append({
-            "table": "ConditionOccurrence",
-            "id": c.condition_occurrence_id,
-            "concept_id": c.condition_concept_id,
-            "concept_name": concept_name,
-            "value": concept_name,
-            "date": str(c.condition_start_date) if c.condition_start_date else None,
-            "selected": i == 0 if entry.selection_rule in ("latest", "earliest") else True,
-        })
-    return result
-
-
-def _lookup_drug_exposure(person: Person, entry: FieldProvenance) -> list[dict]:
-    """Return DrugExposure rows."""
-    qs = (
-        DrugExposure.objects.filter(person=person, confidence__isnull=True)
-        .select_related("drug_concept")
-        .order_by("drug_exposure_start_date")
-    )
-    rows = qs[:20]
-    result = []
-    for i, d in enumerate(rows):
-        concept_name = d.drug_concept.concept_name if d.drug_concept else None
-        result.append({
-            "table": "DrugExposure",
-            "id": d.drug_exposure_id,
-            "concept_id": d.drug_concept_id,
-            "concept_name": concept_name,
-            "value": concept_name,
-            "start_date": str(d.drug_exposure_start_date) if d.drug_exposure_start_date else None,
-            "end_date": str(d.drug_exposure_end_date) if d.drug_exposure_end_date else None,
-            "selected": True,
-        })
-    return result
-
-
-def _lookup_procedure(person: Person, entry: FieldProvenance) -> list[dict]:
-    """Return ProcedureOccurrence rows."""
-    qs = (
-        ProcedureOccurrence.objects.filter(person=person, confidence__isnull=True)
-        .select_related("procedure_concept")
-        .order_by("-procedure_date")
-    )
-    rows = qs[:20]
-    result = []
-    for p in rows:
-        concept_name = (
-            p.procedure_concept.concept_name if p.procedure_concept else None
-        )
-        result.append({
-            "table": "ProcedureOccurrence",
-            "id": p.procedure_occurrence_id,
-            "concept_id": p.procedure_concept_id,
-            "concept_name": concept_name,
-            "value": concept_name,
-            "date": str(p.procedure_date) if p.procedure_date else None,
-            "selected": True,
-        })
-    return result
-
-
-def _lookup_death(person: Person) -> list[dict]:
-    """Return Death row if present."""
-    from omop_core.models import Death
-
-    try:
-        d = Death.objects.get(person=person)
-        return [{
-            "table": "Death",
-            "id": d.pk,
-            "concept_id": None,
-            "concept_name": None,
-            "value": str(d.death_date) if d.death_date else None,
-            "date": str(d.death_date) if d.death_date else None,
-            "selected": True,
-        }]
-    except Death.DoesNotExist:
-        return []
-
-
-def _lookup_composite(
-    person: Person, entry: FieldProvenance, registry: dict[str, FieldProvenance] | None = None,
-) -> list[dict]:
-    """For composite fields, collect source rows from all constituent fields.
-
-    ``registry`` is the caller's, so one request resolves the lab entries once.
-    """
-    if registry is None:
-        registry = get_registry()
-    all_rows: list[dict] = []
-    for sub_field in entry.constituent_fields:
-        sub_entry = registry.get(sub_field)
-        if sub_entry is None:
-            continue
-        rows = (_lookup_genomics(person, sub_field)
-                if sub_entry.lookup_strategy == "genomics" else _lookup_simple(person, sub_entry))
-        # Tag each row with the constituent field it belongs to.
-        for row in rows:
-            row["constituent_field"] = sub_field
-        all_rows.extend(rows)
-    return all_rows
 
 
 def _serialize_value(value: Any) -> Any:
