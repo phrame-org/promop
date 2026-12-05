@@ -502315,10 +502315,12 @@
         "source_values": null,
         "extractor": "_get_mm_specific_data",
         "selection_rule": "composite",
-        "description": "Composite CRAB criteria: calcium > 11, creatinine > 2, hemoglobin < 10, bone lesions",
+        "description": "A stated CRAB assertion, else True when IMWG 2014 CRAB is established from the newest dated result of a criterion: calcium > 11 mg/dL (2.75 mmol/L) or > 1 mg/dL (0.25 mmol/L) above ULN; creatinine clearance or eGFR < 40 mL/min, or serum creatinine > 2 mg/dL (177 umol/L); hemoglobin < 10 g/dL or > 2 g/dL below LLN; or recorded bone lesions. Never derived False; attribution to the plasma cell disorder and the lesion count are not assessed.",
         "constituent_fields": [
           "serum_calcium_mg_dl",
           "serum_creatinine_mg_dl",
+          "creatinine_clearance_ml_min",
+          "egfr_ml_min_173m2",
           "hemoglobin_g_dl",
           "bone_lesions"
         ]
