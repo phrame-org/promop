@@ -623,7 +623,7 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 | `plasma_cell_leukemia` | `measurement` / `observation` | SNOMED 95210003 |
 | `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:bone-lesions` |
 | `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria` |
-| `meets_slim` | — | derived from `kappa_flc`, `lambda_flc`, `clonal_plasma_cells` |
+| `meets_slim` | — | derived from `clonal_plasma_cells`, `kappa_flc`, `lambda_flc`, `kappa_lambda_ratio`; null unless a criterion is met or both are assessed |
 
 ### CLL-specific — `_get_cll_data`
 
