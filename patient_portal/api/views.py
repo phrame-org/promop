@@ -1891,7 +1891,11 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     def field_provenance(self, request, pk=None, field_name=None):
         """GET /api/v1/patient-records/{person_id}/field-provenance/{field_name}/
 
-        Return the OMOP source rows that produced a specific PatientRecord field.
+        Return the OMOP rows behind a specific PatientRecord field. They are
+        candidate rows: ``selected`` is true only on a row confirmed to supply
+        the current value, so a response may have none (``sct_date`` and the
+        genomic fields mark the stored history's winner or asserted finding;
+        see ``provenance_service``). Also served on /api/patient-info/.
         """
         person, patient_info, err = self._resolve_patient_with_auth(request, pk)
         if err:
@@ -1917,7 +1921,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     def field_provenance_bulk(self, request, pk=None):
         """GET /api/v1/patient-records/{person_id}/field-provenance/?fields=f1,f2
 
-        Bulk provenance lookup for multiple fields.
+        Bulk provenance lookup for multiple fields. Each is shaped as the
+        single-field response: ``selected`` is true only on rows confirmed to
+        supply the current value, not on every candidate row.
         """
         person, patient_info, err = self._resolve_patient_with_auth(request, pk)
         if err:
@@ -7005,6 +7011,23 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         })
 
     omop_grouped = True
+
+    @action(detail=True, methods=['get'], url_path='source-row-fields',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def source_row_fields(self, request, pk=None):
+        """GET /api/v1/patient-records/{person_id}/source-row-fields/
+
+        The fields that have an OMOP source lookup, so a page can offer
+        ``field-provenance/{field}/`` only where it can answer (#3081). The
+        list does not say which of them hold rows for this patient.
+        """
+        _, _, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+
+        from omop_core.services.provenance_service import traceable_fields
+
+        return Response({'fields': traceable_fields()})
 
     @staticmethod
     def _row_page_params(request: Request):
