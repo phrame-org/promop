@@ -767,7 +767,7 @@ def _read_values_in_source_units(person, measurements):
     same test: the newest decides, and an older one is not the current value.
     *measurements* is newest first.
     """
-    from omop_core.services.canonical_units import value_in_source_unit
+    from omop_core.services.canonical_units import measurement_stored_unit, value_in_source_unit
     unknown = 0
     blocked = set()
     for measurement in measurements:
@@ -779,8 +779,12 @@ def _read_values_in_source_units(person, measurements):
             blocked.add(test)
         # The range is not restored: it stays in unit_concept's unit on a row
         # converted on write, and a reader comparing against it must know.
+        # A restored number can also differ by column rounding alone, so the
+        # stored unit, not the difference, says the row was converted.
         measurement.range_in_concept_unit = (
-            value is not None and value != measurement.value_as_number)
+            value is not None and value != measurement.value_as_number
+            and bool(measurement.unit_concept_id)
+            and measurement_stored_unit(measurement) == measurement.unit_concept.concept_code)
         measurement.value_as_number = value
     if unknown:
         logger.warning(
