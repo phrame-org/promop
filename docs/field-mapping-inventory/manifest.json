@@ -531659,13 +531659,12 @@
         "source_values": null,
         "extractor": "_get_mm_specific_data",
         "selection_rule": "composite",
-        "description": "Composite SLiM criteria: sixty% plasma cells, light chain ratio, MRI lesions",
+        "description": "SLiM laboratory criteria: marrow clonal plasma cells >= 60%, or involved/uninvolved FLC ratio >= 100 with involved chain >= 100 mg/L in one lab event. MRI lesions are not assessed. Null unless one is met or both are assessed.",
         "constituent_fields": [
           "clonal_plasma_cells",
           "kappa_flc",
           "lambda_flc",
-          "kappa_lambda_ratio",
-          "involved_uninvolved_ratio"
+          "kappa_lambda_ratio"
         ]
       },
       "formula": null,

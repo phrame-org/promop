@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 30
+DERIVATION_VERSION = 31
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -4081,11 +4081,26 @@ def _meets_flc_criterion(
     return involved >= _SLIM_INVOLVED_FLC_MG_L
 
 
+def _combine_slim(sixty, light):
+    """One SLiM verdict from its two assessed criteria (each True/False/None).
+
+    A positive criterion establishes the event. A negative needs both assessed
+    and unmet; anything else is unknown (#3077). MRI lesions are not assessed,
+    so False speaks only for the two laboratory criteria.
+    """
+    if sixty is True or light is True:
+        return True
+    if sixty is False and light is False:
+        return False
+    return None
+
+
 def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     """Derive MM-specific boolean and coded fields from OMOP Observation table.
 
     Covers fields the lab routing cannot derive (boolean / string-valued
-    observations): plasma_cell_leukemia, bone_lesions, meets_crab.
+    observations): plasma_cell_leukemia, bone_lesions, meets_crab, and
+    meets_slim. meets_slim is always returned, and is None when unknown.
     Uses measurement_source_value as the code lookup since Concept rows may not
     be loaded in all environments.
     """
@@ -4165,20 +4180,21 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
             slim_vals.setdefault(field, []).append(
                 (float(m.value_as_number), m.unit_source_value))
 
-    plasma_pcts = [v for v, _unit in slim_vals.get('clonal_plasma_cells', [])]
+    # A negative or non-finite percentage is no evidence, not a negative.
+    plasma_pcts = [
+        v for v, _unit in slim_vals.get('clonal_plasma_cells', [])
+        if math.isfinite(v) and v >= 0
+    ]
     flc_pair = _select_flc_pair_with_ratio(snapshot.measurements, code_fields)
 
-    meets_slim = False
-    # Sixty criterion: any plasma cells measurement ≥60%
-    if any(v >= 60.0 for v in plasma_pcts):
-        meets_slim = True
-    # Ratio alone is not enough. A patient with both chains low reaches a ratio
-    # of 100 without the absolute burden, and this decides a myeloma defining
-    # event.
-    elif flc_pair is not None and _meets_flc_criterion(*flc_pair):
-        meets_slim = True
-
-    data['meets_slim'] = meets_slim
+    # Each criterion is None without evidence that can assess it. Sixty reads
+    # any plasma cell result >= 60%. Light needs a same-event kappa/lambda pair:
+    # ratio alone is not enough, since a patient with both chains low reaches a
+    # ratio of 100 without the absolute burden, and this decides a myeloma
+    # defining event.
+    sixty = any(v >= 60.0 for v in plasma_pcts) if plasma_pcts else None
+    light = _meets_flc_criterion(*flc_pair) if flc_pair is not None else None
+    data['meets_slim'] = _combine_slim(sixty, light)
 
     # ── meets_crab fallback: compute from OMOP Measurements when obs missing ─
     if 'meets_crab' not in data:
