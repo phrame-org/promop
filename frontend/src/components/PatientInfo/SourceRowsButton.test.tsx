@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '@/api/axios';
@@ -103,13 +103,41 @@ describe('source rows control', () => {
   });
 
   it('labels unconfirmed rows as candidates', async () => {
-    get.mockResolvedValue({
-      data: { ...answer, selection_status: 'candidates', source_rows: [answer.source_rows[1]], total_rows: 30 },
-    });
+    get.mockResolvedValue({ data: { ...answer, selection_status: 'candidates' } });
     renderField(context());
     await userEvent.click(button()!);
     expect(await screen.findByText(/Candidate source rows\. None could be confirmed/)).toBeInTheDocument();
-    expect(screen.getByText(/Showing 1 of 30 rows/)).toBeInTheDocument();
+    expect(screen.queryByText(/List truncated/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['newest', /the newest rows are kept and older ones left out/],
+    ['oldest', /the oldest rows are kept and newer ones left out/],
+    ['mixed', /each input keeps the end its rule reads/],
+  ] as const)('says a cut list keeps the %s rows', async (kept, text) => {
+    get.mockResolvedValue({ data: { ...answer, total_rows: 30, truncated: true, truncated_keeps: kept } });
+    renderField(context());
+    await userEvent.click(button()!);
+    expect(await screen.findByText(/List truncated: showing 2 of 30 rows/)).toHaveTextContent(text);
+  });
+
+  it.each(['Escape', 'Close'])('gives focus back to the button when closed by %s', async (how) => {
+    renderField(context());
+    await userEvent.click(button()!);
+    const dialog = await screen.findByRole('dialog');
+
+    if (how === 'Escape') await userEvent.keyboard('{Escape}');
+    else await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(button()).toHaveFocus());
+  });
+
+  it('names its table columns', async () => {
+    renderField(context());
+    await userEvent.click(button()!);
+    const headers = await screen.findAllByRole('columnheader');
+    expect(headers.every((header) => header.getAttribute('scope') === 'col')).toBe(true);
   });
 
   it('reports a failed read', async () => {

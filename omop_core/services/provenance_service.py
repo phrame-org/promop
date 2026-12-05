@@ -15,6 +15,10 @@ which row they read, and the value they read must equal the one the record holds
 Anything else (a pending edit, a stale record, a formula, a composite of several
 inputs) leaves the rows unmarked.
 
+The list is capped at ``MAX_ROWS``, from the end the field's selection rule
+looks at (the oldest rows for an ``earliest`` field, otherwise the newest), and
+never drops a row an extractor read; ``truncated_keeps`` says which end was kept.
+
 ``sct_date`` and the genomic fields keep their own, older rule: the mark is the
 stored history's winner (or the asserted finding), whatever the record holds; a
 pending edit is reported beside it as ``pending_edit``.
@@ -24,6 +28,7 @@ Nothing is written.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import decimal
 from datetime import date, datetime, timezone as dt_timezone
@@ -33,6 +38,7 @@ from omop_core.models import (
     ConditionOccurrence,
     Death,
     DrugExposure,
+    FieldFormula,
     Measurement,
     Observation,
     PatientRecord,
@@ -220,14 +226,21 @@ class _Lookup:
         record = self.record
         current = getattr(record, field, None) if record else None
         total = None
+        keeps: set[str] = set()   # the end kept by each list that was cut
         if field == 'sct_date':
-            rows = self._enrich(_lookup_sct(self.person))
+            totals: list[int] = []
+            rows = self._enrich(_lookup_sct(self.person, totals))
+            total = totals[0]
+            if total > len(rows):
+                keeps.add('newest')
         elif entry.lookup_strategy == 'genomics':
             rows = self._enrich(_lookup_genomics(self.person, field))
         elif entry.selection_rule == 'composite' and entry.constituent_fields:
-            rows, total = self._composite(field, entry)
+            rows, total, keeps = self._composite(field, entry)
         else:
             rows, total = self._rows(field, entry)
+            if total > len(rows):
+                keeps.add(_kept_end(entry))
 
         pending = bool(record) and field in (record.user_edited_fields or [])
         if any(row['selected'] for row in rows):
@@ -249,6 +262,8 @@ class _Lookup:
             'selection_status': status,
             'pending_edit': pending,
             'total_rows': len(rows) if total is None else total,
+            'truncated': bool(keeps),
+            'truncated_keeps': None if not keeps else keeps.pop() if len(keeps) == 1 else 'mixed',
             'source_rows': rows,
         }
 
@@ -260,8 +275,10 @@ class _Lookup:
             self._derivation = _Derivation(self.person, self.record)
         return self._derivation
 
-    def _candidates(self, field: str, entry: FieldProvenance) -> tuple[list, set]:
-        """``(rows, keys of the rows that supply the current value)``; model instances."""
+    def _candidates(self, field: str, entry: FieldProvenance) -> tuple[list, set, set]:
+        """``(rows, keys of the rows that supply the current value, keys of the
+        rows an extractor read)``; model instances. The last includes the first,
+        and also names rows whose value the record no longer holds."""
         derivation = self.derivation
         snapshot = derivation.snapshot
         winners = derivation.winners.get(field, ())
@@ -322,54 +339,93 @@ class _Lookup:
                 row = Death.objects.get(pk=row.pk)
             add(row)
 
-        selected = set()
-        if derivation.matches(field):
-            selected = {_row_key(row) for row in winners} & set(found)
-        return list(found.values()), selected
+        traced = {_row_key(row) for row in winners} & set(found)
+        selected = traced if derivation.matches(field) else set()
+        return list(found.values()), selected, traced
 
     def _rows(self, field, entry) -> tuple[list[dict], int]:
-        rows, selected = self._candidates(field, entry)
-        return self._serialize(rows, selected), len(rows)
+        rows, selected, traced = self._candidates(field, entry)
+        return self._serialize(rows, selected, traced, _kept_end(entry)), len(rows)
 
-    def _composite(self, field, entry) -> tuple[list[dict], int]:
+    def _composite(self, field, entry) -> tuple[list[dict], int, set[str]]:
         """The rows of every constituent, each tagged with the one it feeds."""
         out: list[dict] = []
         total = 0
+        keeps: set[str] = set()
         # A stated answer for the composite itself (a recorded CRAB assertion).
         winners = self.derivation.winners.get(field, ())
         if winners and self.derivation.matches(field):
             stated = [row for row in winners if not getattr(row, 'is_erroneous', False)]
-            out += self._serialize(stated, {_row_key(row) for row in stated})
+            keys = {_row_key(row) for row in stated}
+            out += self._serialize(stated, keys, keys, 'newest')
             total += len(stated)
+
+        constituents = []
         for name in entry.constituent_fields:
             sub = self.entry(name)
             if sub is None:
                 continue
             if sub.lookup_strategy == 'genomics':
+                constituents.append((name, sub, None))
+            else:
+                constituents.append((name, sub, self._candidates(name, sub)))
+        marked = self._inputs_to_mark(field, {
+            name: found[1] for name, _, found in constituents if found is not None})
+
+        for name, sub, found in constituents:
+            if found is None:
                 rows = self._enrich(_lookup_genomics(self.person, name))
                 for row in rows:
                     row['selected'] = False
                 count = len(rows)
             else:
-                found, selected = self._candidates(name, sub)
-                if field not in _COMPOSITES_OVER_RECORD_VALUES:
+                candidates, selected, traced = found
+                if name not in marked:
                     selected = set()
-                rows, count = self._serialize(found, selected), len(found)
+                rows = self._serialize(candidates, selected, traced, _kept_end(sub))
+                count = len(candidates)
+                if count > len(rows):
+                    keeps.add(_kept_end(sub))
             for row in rows:
                 row['constituent_field'] = name
             out += rows
             total += count
-        return out, total
+        return out, total, keeps
+
+    def _inputs_to_mark(self, field: str, confirmed: dict[str, set]) -> set[str]:
+        """The constituents whose confirmed rows also supply the composite's value.
+
+        None unless the composite is shown to be what its inputs give: it is one
+        computed from stored record values, it is neither a pending edit nor a
+        formula's result, recomputing it gives the value the record holds (so a
+        stale record marks nothing), and every input the computation used has a
+        confirmed row.
+        """
+        record = self.record
+        if (record is None or field not in _COMPOSITES_OVER_RECORD_VALUES
+                or field in (record.user_edited_fields or [])
+                or FieldFormula.objects.filter(field_name=field, is_active=True).exists()
+                or not _recomputes_to_stored(record, field)):
+            return set()
+        used = _inputs_used(record, field)
+        return used if all(confirmed.get(name) for name in used) else set()
 
     # -- serialization ------------------------------------------------------
 
-    def _serialize(self, rows, selected) -> list[dict]:
-        """Newest first, capped at ``MAX_ROWS`` with every selected row kept."""
-        ordered = sorted(rows, key=_recency, reverse=True)
-        shown = ordered[:MAX_ROWS]
-        missing = [row for row in ordered[MAX_ROWS:] if _row_key(row) in selected]
-        if missing:
-            shown = shown[:max(0, MAX_ROWS - len(missing))] + missing[:MAX_ROWS]
+    def _serialize(self, rows, selected, traced, keep: str) -> list[dict]:
+        """Capped at ``MAX_ROWS``, keeping the *keep* end (``newest`` or ``oldest``),
+        which is listed first. A row an extractor read is never dropped, so a
+        value drawn from more rows than that lists them all."""
+        ordered = sorted(rows, key=_recency, reverse=keep == 'newest')
+        must = selected | traced
+        spare = max(0, MAX_ROWS - sum(_row_key(row) in must for row in ordered))
+        shown = []
+        for row in ordered:
+            if _row_key(row) in must:
+                shown.append(row)
+            elif spare:
+                shown.append(row)
+                spare -= 1
         return [self._row(row, _row_key(row) in selected) for row in shown]
 
     def _row(self, row, selected: bool) -> dict:
@@ -439,6 +495,8 @@ class _Lookup:
         }
         if end_attr:
             out['end_date'] = _iso(getattr(row, end_attr))
+        if isinstance(row, DrugExposure):
+            out['start_date'] = out['date']   # the key this endpoint first gave drug rows
         return out
 
     def _is_device(self, table, row, prefix) -> bool:
@@ -554,6 +612,55 @@ class _Derivation:
             field, self.values.get(field), getattr(self.record, field, None))
 
 
+def _kept_end(entry: FieldProvenance) -> str:
+    """Which end of a long history the cap keeps, by the field's selection rule."""
+    return 'oldest' if entry.selection_rule == 'earliest' else 'newest'
+
+
+def _inputs_used(record: PatientRecord, field: str) -> set[str]:
+    """The constituents ``_compute_derived_fields`` took *field*'s value from."""
+    if field == 'bmi':
+        return {'weight', 'height'}
+    if field == 'metastatic_status':
+        return {'distant_metastasis_stage'}
+    if field == 'renal_adequacy_status':
+        return {'egfr_ml_min_173m2' if record.egfr_ml_min_173m2 is not None
+                else 'serum_creatinine_mg_dl'}
+    receptors = ('estrogen_receptor_status', 'progesterone_receptor_status')
+    if record.hr_status == 'HR+':
+        # One positive receptor is enough; a negative or unknown one decided nothing.
+        return {name for name in receptors
+                if 'positive' in (getattr(record, name) or '').lower()}
+    return set(receptors)
+
+
+def _recomputes_to_stored(record: PatientRecord, field: str) -> bool:
+    """Whether the record's own inputs still give the composite it stores."""
+    from omop_core.services.patient_record_service import _compute_derived_fields, _derived_value_matches
+    scratch = copy.copy(record)
+    setattr(scratch, field, None)   # some composites are left alone without inputs
+    _compute_derived_fields(scratch, apply_formulas=False)
+    expected, stored = getattr(scratch, field), getattr(record, field)
+    if expected is None or stored is None:
+        return False
+    if field == 'bmi':
+        # PatientRecord.save rounds its own BMI to two places, derivation to one.
+        return stored == expected or stored == _saved_bmi(record)
+    return _derived_value_matches(field, expected, stored)
+
+
+def _saved_bmi(record: PatientRecord) -> float | None:
+    """The BMI ``PatientRecord.save`` computes from this record."""
+    if not (record.weight and record.height):
+        return None
+    weight = float(record.weight) * (0.453592 if record.weight_units == 'lb' else 1.0)
+    factor = {'in': 0.0254, 'cm': 0.01, 'm': 1.0, 'meter': 1.0, 'meters': 1.0,
+              'metre': 1.0, 'metres': 1.0}.get(record.height_units)
+    if factor is None:
+        return None
+    return round(weight / (float(record.height) * factor) ** 2, 2)
+
+
 def _row_key(row) -> tuple[str, Any]:
     return type(row).__name__, row.pk
 
@@ -653,8 +760,11 @@ def _lookup_genomics(person: Person, field_name: str) -> list[dict]:
     return result
 
 
-def _lookup_sct(person: Person) -> list[dict]:
-    """Use derivation's SCT winner; retained history is not a recency contest."""
+def _lookup_sct(person: Person, totals: list[int] | None = None) -> list[dict]:
+    """Use derivation's SCT winner; retained history is not a recency contest.
+
+    The list is capped; *totals*, when given, receives the length of the history.
+    """
     from datetime import date
     from types import SimpleNamespace
     from django.db.models import Q
@@ -693,6 +803,8 @@ def _lookup_sct(person: Person) -> list[dict]:
     # Cross-table tie-breaks order the display only; they never decide authority.
     history.sort(key=lambda item: (getattr(item[1], f'{item[0]}_date') or date.min,
                                    item[0], item[1].pk), reverse=True)
+    if totals is not None:
+        totals.append(len(history))
     rows = history[:20]
     selected = next((item for item in history if (item[0], item[1].pk) == selected_key), None)
     if selected is not None and selected not in rows:

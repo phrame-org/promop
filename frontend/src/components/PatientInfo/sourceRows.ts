@@ -15,6 +15,7 @@ export interface SourceRow {
   unit?: string | null;
   date?: string | null;
   datetime?: string | null;
+  start_date?: string | null;
   end_date?: string | null;
   /** The derivation is shown to take the current value from this row. */
   selected: boolean;
@@ -32,6 +33,9 @@ export interface FieldSourceRows {
   selection_status: 'identified' | 'candidates' | 'pending_edit' | 'no_rows';
   pending_edit: boolean;
   total_rows: number;
+  truncated?: boolean;
+  /** The end of the history a cut list kept; `mixed` when a composite's inputs differ. */
+  truncated_keeps?: 'newest' | 'oldest' | 'mixed' | null;
   source_rows: SourceRow[];
 }
 

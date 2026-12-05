@@ -3,7 +3,7 @@ import { Rows3 } from 'lucide-react';
 import api from '@/api/axios';
 import { formatMoment, DASH } from '@/components/Patient/omopRows';
 import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger,
 } from '@/components/ui-labs/dialog';
 import { SourceRowsContext, type FieldSourceRows, type SourceRow, type SourceRows } from './sourceRows';
 
@@ -12,25 +12,43 @@ import { SourceRowsContext, type FieldSourceRows, type SourceRow, type SourceRow
  * read when it is opened. Shown only for those who may view OMOP data, and only
  * for a field the server can trace.
  */
-export default function SourceRowsButton({ name, label }: { name: string; label: string }) {
+export default function SourceRowsButton({ name, label, buttonName }: {
+  name: string;
+  label: string;
+  /** Tells apart controls that share a field, and so a label. */
+  buttonName?: string;
+}) {
   const context = useContext(SourceRowsContext);
   const [open, setOpen] = useState(false);
   if (!context || !context.fields.has(name)) return null;
   return (
-    <>
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-label={`Source rows for ${label}`}
-        title="Source rows in OMOP"
-        onClick={() => setOpen(true)}
-        className="inline-flex text-portal-text-secondary hover:text-portal-text-primary"
-      >
-        <Rows3 size={12} aria-hidden="true" />
-      </button>
-      {open && <SourceRowsDialog context={context} name={name} label={label} onClose={() => setOpen(false)} />}
-    </>
+    // The trigger belongs to the dialog so that closing it gives focus back.
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Source rows for ${buttonName ?? label}`}
+          title="Source rows in OMOP"
+          className="inline-flex text-portal-text-secondary hover:text-portal-text-primary"
+        >
+          <Rows3 size={12} aria-hidden="true" />
+        </button>
+      </DialogTrigger>
+      {open && (
+        <DialogContent className="max-h-[85vh] max-w-[60rem] overflow-y-auto">
+          <SourceRowsBody context={context} name={name} label={label} onClose={() => setOpen(false)} />
+        </DialogContent>
+      )}
+    </Dialog>
   );
+}
+
+function truncation(result: FieldSourceRows, shown: number): string {
+  if (!result.truncated) return '';
+  const end = result.truncated_keeps === 'oldest' ? 'the oldest rows are kept and newer ones left out'
+    : result.truncated_keeps === 'mixed' ? 'each input keeps the end its rule reads'
+      : 'the newest rows are kept and older ones left out';
+  return ` List truncated: showing ${shown} of ${result.total_rows} rows; ${end}. Rows the value was read from are always included.`;
 }
 
 function explanation(result: FieldSourceRows): string {
@@ -49,7 +67,7 @@ function explanation(result: FieldSourceRows): string {
   }
 }
 
-function SourceRowsDialog({ context, name, label, onClose }: {
+function SourceRowsBody({ context, name, label, onClose }: {
   context: SourceRows; name: string; label: string; onClose: () => void;
 }) {
   const [result, setResult] = useState<FieldSourceRows | null>(null);
@@ -71,43 +89,41 @@ function SourceRowsDialog({ context, name, label, onClose }: {
 
   const rows = result?.source_rows ?? [];
   return (
-    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="max-h-[85vh] max-w-[60rem] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Source rows: {label}</DialogTitle>
-          <DialogDescription>
-            {result ? explanation(result) : 'The OMOP rows behind this value.'}
-          </DialogDescription>
-        </DialogHeader>
-        {failed && <p role="alert" className="text-sm text-red-600">Could not load the source rows.</p>}
-        {!failed && !result && <p role="status" className="text-sm text-muted-foreground">Loading source rows…</p>}
-        {rows.length > 0 && (
-          <>
-            <div className="overflow-x-auto rounded-md border border-border">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
-                  <tr>
-                    {['Table', 'Concept', 'Value', 'Unit', 'Date', 'Date and time', ''].map((heading, i) => (
-                      <th key={i} className="px-3 py-2 font-semibold">{heading || <span className="sr-only">OMOP tab</span>}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {rows.map((row) => (
-                    <Row key={`${row.constituent_field ?? ''}-${row.table}-${row.id}`} row={row}
-                      onOpen={onOpenOmopRows && row.focus ? () => { onClose(); onOpenOmopRows(row.focus!); } : undefined} />
+    <>
+      <DialogHeader>
+        <DialogTitle>Source rows: {label}</DialogTitle>
+        <DialogDescription>
+          {result ? explanation(result) : 'The OMOP rows behind this value.'}
+        </DialogDescription>
+      </DialogHeader>
+      {failed && <p role="alert" className="text-sm text-red-600">Could not load the source rows.</p>}
+      {!failed && !result && <p role="status" className="text-sm text-muted-foreground">Loading source rows…</p>}
+      {result && rows.length > 0 && (
+        <>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                <tr>
+                  {['Table', 'Concept', 'Value', 'Unit', 'Date', 'Date and time', ''].map((heading, i) => (
+                    <th key={i} scope="col" className="px-3 py-2 font-semibold">{heading || <span className="sr-only">OMOP tab</span>}</th>
                   ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Values are as the OMOP row holds them; the record may show them converted or summarized.
-              {result && result.total_rows > rows.length && ` Showing ${rows.length} of ${result.total_rows} rows.`}
-            </p>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {rows.map((row) => (
+                  <Row key={`${row.constituent_field ?? ''}-${row.table}-${row.id}`} row={row}
+                    onOpen={onOpenOmopRows && row.focus ? () => { onClose(); onOpenOmopRows(row.focus!); } : undefined} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Values are as the OMOP row holds them; the record may show them converted or summarized.
+            {truncation(result, rows.length)}
+          </p>
+        </>
+      )}
+    </>
   );
 }
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import GenomicsTab from './GenomicsTab';
 import { FieldMappingLinksProvider } from '../fieldMappingLinks';
+import { SourceRowsContext } from '../sourceRows';
 
 const mocks = vi.hoisted(() => ({ historyGet: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), writable: true }));
 vi.mock('@/api/clinicalTransport', () => ({ clinicalClient: () => ({ ...mocks, get: (path: string, config: unknown) => path.includes('genomics-legacy-cytogenetics') ? mocks.historyGet(path, config) : mocks.get(path, ...(config === undefined ? [] : [config])) }), clinicalUrl: (path: string) => `/host${path}` }));
@@ -375,4 +376,18 @@ describe('field concept mapping globes', () => {
     fireEvent.click(screen.getByRole('row', { name: /MYD88/ }));
     expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
+});
+
+it('names the source-rows buttons of two findings of one marker apart', async () => {
+  mocks.get.mockImplementation(async path => ({ data: path.includes('genomics-catalog')
+    ? { markers: [{ key: 'tp53', field_name: 'genomics_tp53', gene: 'TP53', kind: 'gene', label: 'TP53' }] }
+    : [{ ...saved, gene: 'TP53', genomic_feature: 'TP53', variant: 'p.R175H' },
+       { ...saved, id: 124, gene: 'TP53', genomic_feature: 'TP53', variant: 'p.R175H' }] }));
+  render(
+    <SourceRowsContext.Provider value={{ personId: '42', fields: new Set(['genomics_tp53']) }}>
+      <GenomicsTab formData={{ person_id: 42 }} />
+    </SourceRowsContext.Provider>,
+  );
+  expect(await screen.findByRole('button', { name: 'Source rows for TP53 p.R175H (finding 123)' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Source rows for TP53 p.R175H (finding 124)' })).toBeInTheDocument();
 });

@@ -201,7 +201,8 @@ export default function GenomicsTab({ formData, readOnly = false }: {
             {markerFor(v) && <span onClick={e => e.stopPropagation()}>
               <FieldMappingLink name={markerFor(v)!.field_name} label={featureLabel(v)} /></span>}
             {markerFor(v) && v.id && <span onClick={e => e.stopPropagation()}>
-              <SourceRowsButton name={markerFor(v)!.field_name} label={featureLabel(v)} /></span>}</span></td>
+              <SourceRowsButton name={markerFor(v)!.field_name} label={featureLabel(v)}
+                buttonName={`${featureLabel(v)} ${v.variant_name || v.variant || ''} (finding ${v.id})`.replace(/ +/g, ' ')} /></span>}</span></td>
           <td className="p-2 break-words max-w-xs">{v.variant_name || v.variant || v.genomic_dna_change || 'Not recorded'}
             {markerFor(v)?.kind === 'abnormality' && <span className="block text-xs text-muted-foreground">{markerFor(v)?.label}</span>}
           </td>
