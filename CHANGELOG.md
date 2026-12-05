@@ -8,6 +8,11 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **“No answer yet.” follows the saved pre-existing-conditions answer** —
+  unselecting the last recorded category before Save no longer claims the answer
+  was cleared. The widget reports the draft as an unsaved change and keeps the
+  saved answer named, including after a failed Save; the note returns only once a
+  clear reaches the host (#3061).
 - **Pre-existing conditions: one checklist and one Save** — the category list
   is a plain checklist, "No pre-existing conditions" is one exclusive answer
   saved in one action (`set_none`), and the technical buttons and messages are

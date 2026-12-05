@@ -187,6 +187,138 @@ describe('the simplified pre-existing-conditions answer (#2719)', () => {
   });
 });
 
+describe('the missing-answer message describes the saved answer (#3061)', () => {
+  it('does not claim “No answer yet.” while a stored category is only unselected', () => {
+    editor(null, ['infections']);
+    fireEvent.click(screen.getByLabelText('Infections'));
+
+    expect(screen.getByLabelText('Infections')).not.toBeChecked();
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Saved answer: Infections');
+    expect(screen.getByText(/To remove recorded conditions/)).toBeVisible();
+  });
+
+  it('names a stored “none” while it is only unselected', () => {
+    editor(true);
+    fireEvent.click(screen.getByLabelText('No pre-existing conditions'));
+
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Unsaved changes/))
+      .toHaveTextContent('Saved answer: No pre-existing conditions');
+  });
+
+  it('keeps the saved answer visible when the clear fails', async () => {
+    post.mockRejectedValue({ response: { status: 500 } });
+    editor(null, ['infections']);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the answer');
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Unsaved changes/)).toHaveTextContent('Saved answer: Infections');
+  });
+
+  it('shows “No answer yet.” once a successful clear reaches the host', async () => {
+    const answer = { no_pre_existing_conditions: null, preexisting_conditions: [] };
+    post.mockResolvedValue({ data: answer });
+    const onSaved = vi.fn();
+    const view = render(<PreexistingConditionsAnswer personId={42} readOnly={false}
+      flag={null} categories={['infections']} onSaved={onSaved} />);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(answer));
+    view.rerender(<PreexistingConditionsAnswer personId={42} readOnly={false}
+      flag={answer.no_pre_existing_conditions} categories={answer.preexisting_conditions}
+      onSaved={onSaved} />);
+    expect(screen.getByText('No answer yet.')).toBeVisible();
+    expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/To remove recorded conditions/)).not.toBeInTheDocument();
+  });
+
+  it('applies a successful clear to the fetched snapshot when the host withholds the flag', async () => {
+    get.mockResolvedValue({
+      data: { no_pre_existing_conditions: null, preexisting_conditions: ['infections'] },
+    });
+    post.mockResolvedValue({
+      data: { no_pre_existing_conditions: null, preexisting_conditions: [] },
+    });
+    render(<PreexistingConditionsAnswer personId={42} flag={undefined} categories={[]}
+      readOnly={false} onSaved={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText('Infections')).toBeChecked());
+    fireEvent.click(screen.getByLabelText('Infections'));
+    expect(screen.getByLabelText('Infections')).not.toBeChecked();
+    // #3061 on the fetched-snapshot host: the saved answer still holds it.
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Unsaved changes/)).toHaveTextContent('Saved answer: Infections');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(ANSWER_URL, {
+      action: 'set_categories', expected_flag: null,
+      expected_categories: ['infections'], categories: [],
+    });
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(screen.getByText('No answer yet.')).toBeVisible();
+    expect(screen.queryByText(/Unsaved changes/)).not.toBeInTheDocument();
+  });
+
+  it('does not assert a missing answer when the save conflicts', async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    editor(null);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(screen.queryByText('No answer yet.')).not.toBeInTheDocument();
+  });
+
+  it('marks a retained snapshot as last seen once the save conflicts', async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    editor(null, ['infections']);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+    expect(screen.getByRole('status')).toHaveTextContent('Last seen answer: Infections');
+  });
+
+  it('keeps the legacy “conditions reported” answer named beside an unsaved draft', () => {
+    editor(false);
+    fireEvent.click(screen.getByLabelText('Infections'));
+
+    expect(screen.getByText(/Unsaved changes/))
+      .toHaveTextContent('Saved answer: Conditions were reported earlier');
+  });
+
+  it('hides the removal hint for a read-only caller', () => {
+    editor(null, ['infections'], true);
+
+    expect(screen.queryByText(/To remove recorded conditions/)).not.toBeInTheDocument();
+  });
+
+  it('hides the removal hint when every recorded code is unknown', () => {
+    editor(null, ['mystery-code']);
+
+    expect(screen.queryByText(/To remove recorded conditions/)).not.toBeInTheDocument();
+  });
+
+  it('restores “No answer yet.” when a fresh empty answer arrives after a conflict', async () => {
+    post.mockRejectedValue({ response: { status: 409 } });
+    const onSaved = vi.fn();
+    const view = render(<PreexistingConditionsAnswer personId={42} readOnly={false} flag={null}
+      categories={['infections']} onSaved={onSaved} />);
+    fireEvent.click(screen.getByLabelText('Infections'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
+
+    view.rerender(<PreexistingConditionsAnswer personId={42} readOnly={false} flag={null}
+      categories={[]} onSaved={onSaved} />);
+    expect(await screen.findByText('No answer yet.')).toBeVisible();
+  });
+});
+
 describe('after a save the host re-renders with the new answer', () => {
   it('keeps the confirmation and re-seeds the selection from the new props', async () => {
     const answer = { no_pre_existing_conditions: null, preexisting_conditions: ['infections'] };
