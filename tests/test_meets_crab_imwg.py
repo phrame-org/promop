@@ -212,3 +212,78 @@ def test_refresh_stores_the_verdict():
     PatientRecordFactory(person=person)
     _lab(person, '2160-0', 3.0, 'mg/dL')
     assert refresh_patient_record(person).meets_crab is True
+
+
+def _negative_workup(person, skip=(), bone='false'):
+    labs = {'anemia': ('718-7', 13.0, 'g/dL'), 'calcium': ('17861-6', 9.4, 'mg/dL'),
+            'renal': ('2160-0', 0.9, 'mg/dL')}
+    for name, lab in labs.items():
+        if name not in skip:
+            _lab(person, *lab)
+    if bone is not None:
+        _stated(person, 'hko:bone-lesions', bone)
+
+
+def test_false_when_every_criterion_is_assessed_and_unmet():
+    person = PersonFactory()
+    _negative_workup(person)
+    assert _crab(person) is False
+
+
+@pytest.mark.parametrize('skip,bone', [
+    (('anemia',), 'false'), (('calcium',), 'false'), (('renal',), 'false'),
+    ((), None), ((), 'unknown'),
+])
+def test_unknown_when_any_criterion_is_unassessed(skip, bone):
+    person = PersonFactory()
+    _negative_workup(person, skip=skip, bone=bone)
+    assert _crab(person) is None
+
+
+@pytest.mark.parametrize('skip,code,value,unit', [
+    ('anemia', '59260-0', 8.5, None),
+    ('anemia', '718-7', 0, 'g/dL'),
+    ('calcium', '2000-8', 2.3, None),
+    ('calcium', '17861-6', 9.4, 'banana'),
+    ('renal', '14682-9', 80, None),
+    ('renal', '62238-1', -1, 'mL/min/1.73m2'),
+])
+def test_an_unreadable_result_is_no_evidence_of_absence(skip, code, value, unit):
+    person = PersonFactory()
+    _negative_workup(person, skip=(skip,))
+    _lab(person, code, value, unit)
+    assert _crab(person) is None
+
+
+@pytest.mark.parametrize('code,value,unit', [
+    ('2164-2', 90, 'mL/min'), ('62238-1', 90, 'mL/min/1.73m2'), ('14682-9', 80, 'umol/L'),
+])
+def test_any_one_readable_renal_result_assesses_the_renal_criterion(code, value, unit):
+    person = PersonFactory()
+    _negative_workup(person, skip=('renal',))
+    _lab(person, code, value, unit)
+    assert _crab(person) is False
+
+
+def test_one_met_criterion_outweighs_the_rest():
+    person = PersonFactory()
+    _negative_workup(person, skip=('calcium',))
+    _lab(person, '17861-6', 12.0, 'mg/dL')
+    assert _crab(person) is True
+
+
+def test_a_newest_result_in_an_unproven_unit_does_not_fall_back_to_another_code():
+    """Stored in neither its source unit nor a conversion of it (#2249)."""
+    person = PersonFactory()
+    _negative_workup(person, skip=('anemia',))
+    _lab(person, '59260-0', 8.5, 'mmol/L', date='2020-01-01')
+    _lab(person, '718-7', 55, 'g/L', unit_concept=_concept('g/dL', 'UCUM'),
+         value_source_value='130', date='2024-01-15')
+    assert _crab(person) is None
+
+
+def test_refresh_stores_a_negative_verdict():
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    _negative_workup(person)
+    assert refresh_patient_record(person).meets_crab is False

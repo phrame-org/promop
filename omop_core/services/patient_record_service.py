@@ -777,6 +777,9 @@ def _read_values_in_source_units(person, measurements):
         if value is None and measurement.value_as_number is not None:
             unknown += 1
             blocked.add(test)
+            # Still a result of its date, so a reader of the newest one does
+            # not take an older result of another code in its place.
+            measurement.value_unproven = True
         # The range is not restored: it stays in unit_concept's unit on a row
         # converted on write, and a reader comparing against it must know.
         # A restored number can also differ by column rounding alone, so the
@@ -4246,14 +4249,14 @@ def _crab_result(measurement, analyte, code) -> _CrabResult | None:
 def _crab_current_results(snapshot: OmopSnapshot, code_fields, analytes) -> dict:
     """The current readable result of each of one criterion's analytes.
 
-    The newest date on which any of *analytes* has a numeric result decides the
-    criterion; on it, each analyte's latest readable row. Older results are
+    The newest date on which any of *analytes* has a numeric result, readable or
+    not, decides the criterion; on it, each analyte's latest readable row. Older results are
     never read, so a past abnormal value, or one behind an unreadable newer
     result, is no evidence.
     """
     rows = []
     for m in snapshot.measurements:
-        if m.value_as_number is None:
+        if m.value_as_number is None and not getattr(m, 'value_unproven', False):
             continue
         match = _crab_analyte(m, code_fields)
         if match and match[0] in analytes:
@@ -4275,29 +4278,56 @@ def _crab_current_results(snapshot: OmopSnapshot, code_fields, analytes) -> dict
     return current
 
 
-def _meets_crab_labs(snapshot: OmopSnapshot, code_fields) -> bool:
-    """Whether a current lab result establishes anemia, hypercalcemia or renal
-    insufficiency. False means "not established", never "assessed and absent"."""
-    anemia = _crab_current_results(snapshot, code_fields, {'hemoglobin_g_dl'})
-    for r in anemia.values():
-        if r.value < _CRAB_HGB_FLOOR_G_DL or (
-                r.low is not None and r.low - r.value > _CRAB_HGB_BELOW_LLN_G_DL):
-            return True
+def _crab_lab_criteria(snapshot: OmopSnapshot, code_fields) -> list:
+    """Anemia, hypercalcemia and renal insufficiency, each True, False or None.
 
-    calcium = _crab_current_results(snapshot, code_fields, {'serum_calcium_mg_dl'})
-    for r in calcium.values():
-        ceiling, above_uln = _CRAB_CALCIUM[r.family]
-        if r.value > ceiling or (r.high is not None and r.value - r.high > above_uln):
-            return True
+    None means the criterion's newest date has no readable result. False reads
+    only what is there: without a limit of normal the relative arm is not
+    applied, and one readable renal result assesses the renal criterion.
+    """
+    def _verdict(results, met):
+        return met(results) if results else None
 
-    renal = _crab_current_results(snapshot, code_fields, {
-        'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min', 'egfr_ml_min_173m2'})
-    # A measured clearance of the same date stands before an estimate.
-    filtration = renal.get('creatinine_clearance_ml_min') or renal.get('egfr_ml_min_173m2')
-    if filtration is not None and filtration.value < _CRAB_GFR_FLOOR:
+    def _anemia(results):
+        return any(
+            r.value < _CRAB_HGB_FLOOR_G_DL
+            or (r.low is not None and r.low - r.value > _CRAB_HGB_BELOW_LLN_G_DL)
+            for r in results.values())
+
+    def _hypercalcemia(results):
+        for r in results.values():
+            ceiling, above_uln = _CRAB_CALCIUM[r.family]
+            if r.value > ceiling or (r.high is not None and r.value - r.high > above_uln):
+                return True
+        return False
+
+    def _renal(results):
+        # A measured clearance of the same date stands before an estimate.
+        filtration = results.get('creatinine_clearance_ml_min') or results.get('egfr_ml_min_173m2')
+        if filtration is not None and filtration.value < _CRAB_GFR_FLOOR:
+            return True
+        creatinine = results.get('serum_creatinine_mg_dl')
+        return creatinine is not None and creatinine.value > _CRAB_CREATININE[creatinine.family]
+
+    return [
+        _verdict(_crab_current_results(snapshot, code_fields, analytes), met)
+        for analytes, met in (
+            ({'hemoglobin_g_dl'}, _anemia),
+            ({'serum_calcium_mg_dl'}, _hypercalcemia),
+            ({'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
+              'egfr_ml_min_173m2'}, _renal),
+        )
+    ]
+
+
+def _combine_crab(criteria) -> bool | None:
+    """One CRAB verdict: True if any criterion is met, False only if every one
+    is assessed and unmet, otherwise unknown. The rule of ``_combine_slim``."""
+    if any(c is True for c in criteria):
         return True
-    creatinine = renal.get('serum_creatinine_mg_dl')
-    return creatinine is not None and creatinine.value > _CRAB_CREATININE[creatinine.family]
+    if all(c is False for c in criteria):
+        return False
+    return None
 
 
 def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -4402,13 +4432,13 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     data['meets_slim'] = _combine_slim(sixty, light)
 
     # ── meets_crab fallback: IMWG 2014 CRAB when no stated answer exists ─────
-    # True or absent, never False. Attribution of the finding to the plasma
-    # cell disorder is not assessed, and bone lesions count on presence alone.
-    if 'meets_crab' not in data and (
-        data.get('bone_lesions') == 'Present'
-        or _meets_crab_labs(snapshot, code_fields)
-    ):
-        data['meets_crab'] = True
+    # Attribution of a finding to the plasma cell disorder is not assessed, and
+    # bone lesions count on presence alone.
+    if 'meets_crab' not in data:
+        bone = {'Present': True, 'Absent': False}.get(data.get('bone_lesions'))
+        verdict = _combine_crab([bone, *_crab_lab_criteria(snapshot, code_fields)])
+        if verdict is not None:
+            data['meets_crab'] = verdict
 
     return data
 

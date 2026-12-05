@@ -553,12 +553,14 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         extractor="_get_mm_specific_data",
         selection_rule="composite",
         description=(
-            "A stated CRAB assertion, else True when IMWG 2014 CRAB is established "
-            "from the newest dated result of a criterion: calcium > 11 mg/dL "
+            "A stated CRAB assertion, else IMWG 2014 CRAB from the newest dated "
+            "result of each criterion. True if any is met: calcium > 11 mg/dL "
             "(2.75 mmol/L) or > 1 mg/dL (0.25 mmol/L) above ULN; creatinine "
             "clearance or eGFR < 40 mL/min, or serum creatinine > 2 mg/dL "
             "(177 umol/L); hemoglobin < 10 g/dL or > 2 g/dL below LLN; or recorded "
-            "bone lesions. Never derived False; attribution to the plasma cell "
+            "bone lesions. False only if calcium, renal function and hemoglobin "
+            "each have a readable result that does not meet it and bone lesions "
+            "are recorded absent; otherwise null. Attribution to the plasma cell "
             "disorder and the lesion count are not assessed."
         ),
         constituent_fields=[

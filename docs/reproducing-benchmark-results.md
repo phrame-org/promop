@@ -622,7 +622,7 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 |---------------------|------------|-------|
 | `plasma_cell_leukemia` | `measurement` / `observation` | SNOMED 95210003 |
 | `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:bone-lesions` |
-| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria`; without one, True when the newest results (hemoglobin, calcium, creatinine, clearance or eGFR) or recorded bone lesions establish IMWG 2014 CRAB |
+| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria`; without one, IMWG 2014 CRAB from the newest results (hemoglobin, calcium, creatinine, clearance or eGFR) and recorded bone lesions: True if any criterion is met, False only if all are assessed and unmet, else null |
 | `meets_slim` | — | derived from `clonal_plasma_cells`, `kappa_flc`, `lambda_flc`, `kappa_lambda_ratio`; null unless a criterion is met or both are assessed |
 
 ### CLL-specific — `_get_cll_data`
