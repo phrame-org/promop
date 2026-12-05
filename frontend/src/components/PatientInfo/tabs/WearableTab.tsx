@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import { MetricField } from './WearableMetricTools';
+import { useReadingsRefresh, wearableValuesKey, type ReadingsRefresh } from './useReadingsRefresh';
 import { WearableMetricProvider } from './wearableMetricContext';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import ProvisionalBadge from '../ProvisionalBadge';
@@ -22,7 +23,9 @@ interface Props {
   // onChange is accepted for API consistency with other tabs but not invoked —
   // all wearable fields are read-only (derived from OMOP, not user-editable).
   onChange?: (field: string, value: unknown) => void;
-  onRefresh?: () => void;
+  onRefresh?: () => void | Promise<void>;
+  /** Held by a page that outlives the tab; without it the tab keeps its own. */
+  readings?: ReadingsRefresh;
   /**
    * True when the signed-in person is the patient of this record. A Garmin
    * Connect sync is filed under whoever is signed in, so the panel is offered
@@ -149,7 +152,7 @@ function formatMetricValue(metric: string, value: number): string {
   return String(value);
 }
 
-export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false }: Props) {
+export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false, readings }: Props) {
   // Ask about *this* patient: whether a field may be edited depends on who is
   // asking and whose record it is, not only on whether the field is mapped.
   const personId = (formData?.person_id ?? formData?.person) as number | undefined;
@@ -157,8 +160,14 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   const noData = !formData?.wearable_last_sync_at;
   const garminHeadingId = useId();
   const setupId = useId();
-  // Changes when the record's readings do, so the charts drawn in place read again.
-  const lastSync = formData?.wearable_last_sync_at as string | undefined;
+  // A sync, upload or delete made here: the record and the charts read again.
+  const ownReadings = useReadingsRefresh(onRefresh);
+  const { revision, readingsChanged } = readings ?? ownReadings;
+  // Changes when the record's readings may have, so the charts drawn in place
+  // read again: after a change made here, and when a later read of the record
+  // brings different wearable values. The last-sync value alone is a day, which
+  // a second sync of that day leaves as it was (#3071).
+  const chartKey = `${revision}#${wearableValuesKey(formData)}`;
   // The device setup panels (phone app, Garmin, Oura) stay out of sight until
   // the gear is pressed, so the page opens on the patient's data. They open by
   // themselves when the browser comes back from a Garmin or Oura consent page,
@@ -232,7 +241,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       await clinicalClient().delete(clinicalUrl(`/v1/patient-records/wearable-uploads/${uploadId}/`));
       setUploads(prev => prev.filter(u => u.id !== uploadId));
       if (expandedUpload === uploadId) setExpandedUpload(null);
-      if (onRefresh) onRefresh();
+      readingsChanged();
     } catch {
       // A refusal is told in the section the upload is listed in.
       setMessageAt(uploads.find(u => u.id === uploadId)?.device_type === 'oura' ? 'oura' : 'top');
@@ -241,7 +250,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     } finally {
       setDeletingId(null);
     }
-  }, [expandedUpload, onRefresh, uploads]);
+  }, [expandedUpload, readingsChanged, uploads]);
 
   /** Upload a list of files with a given device type. Shared by file-picker and drag-and-drop. */
   const uploadFiles = useCallback(async (files: File[], deviceType: string, at: 'top' | 'oura' = 'top') => {
@@ -291,9 +300,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       // rows were stored, and also when the upload settled earlier readings
       // whose mapping has been approved or proposed since (#2835).
       fetchUploads();
-      if ((totalCreated > 0 || totalSettled > 0) && onRefresh) {
-        onRefresh();
-      }
+      if (totalCreated > 0 || totalSettled > 0) readingsChanged();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
         || 'Upload failed. Please try again.';
@@ -301,12 +308,12 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         ? `${msg} ${storedFiles} of ${files.length} files were stored before it failed.` : msg);
       if (storedFiles > 0) {
         fetchUploads();
-        if (onRefresh) onRefresh();
+        readingsChanged();
       }
     } finally {
       setUploading(false);
     }
-  }, [onRefresh, fetchUploads, personId]);
+  }, [readingsChanged, fetchUploads, personId]);
 
   // Each upload sits in the section of its device (#2861): Garmin's in the
   // Garmin section, Apple Health's and Android's in the phone-app section.
@@ -369,7 +376,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   );
 
   return (
-    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: lastSync }}>
+    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: chartKey }}>
     <div className="relative">
       {/* A refusal to delete an upload is told here; the Oura section tells its own. */}
       {ownRecord && messageAt === 'top' && uploadError && (
@@ -431,7 +438,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
               onBusyChange={setSyncing}
               onSynced={(changed) => {
                 fetchUploads();
-                if (changed && onRefresh) onRefresh();
+                if (changed) readingsChanged();
               }}
             />
             {!uploadsLoading && <UploadsList {...uploadsProps} uploads={garminUploads} name="garmin" />}
@@ -455,7 +462,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
               onBusyChange={setSyncing}
               onSynced={(changed) => {
                 fetchUploads();
-                if (changed && onRefresh) onRefresh();
+                if (changed) readingsChanged();
               }}
             />
           ) : null}
