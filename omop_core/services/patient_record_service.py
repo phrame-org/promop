@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 31
+DERIVATION_VERSION = 32
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -767,7 +767,7 @@ def _read_values_in_source_units(person, measurements):
     same test: the newest decides, and an older one is not the current value.
     *measurements* is newest first.
     """
-    from omop_core.services.canonical_units import value_in_source_unit
+    from omop_core.services.canonical_units import measurement_stored_unit, value_in_source_unit
     unknown = 0
     blocked = set()
     for measurement in measurements:
@@ -777,6 +777,17 @@ def _read_values_in_source_units(person, measurements):
         if value is None and measurement.value_as_number is not None:
             unknown += 1
             blocked.add(test)
+            # Still a result of its date, so a reader of the newest one does
+            # not take an older result of another code in its place.
+            measurement.value_unproven = True
+        # The range is not restored: it stays in unit_concept's unit on a row
+        # converted on write, and a reader comparing against it must know.
+        # A restored number can also differ by column rounding alone, so the
+        # stored unit, not the difference, says the row was converted.
+        measurement.range_in_concept_unit = (
+            value is not None and value != measurement.value_as_number
+            and bool(measurement.unit_concept_id)
+            and measurement_stored_unit(measurement) == measurement.unit_concept.concept_code)
         measurement.value_as_number = value
     if unknown:
         logger.warning(
@@ -4095,6 +4106,230 @@ def _combine_slim(sixty, light):
     return None
 
 
+# ── CRAB fallback (IMWG 2014: Rajkumar et al., Lancet Oncol 2014;15:e538-48) ──
+
+# Codes the CRAB fallback reads beside the routed lab codes: the molar and
+# CKD-EPI 2021 spellings no PatientRecord lab field is derived from.
+_CRAB_EXTRA_CODES = {
+    '59260-0': 'hemoglobin_g_dl',              # Hemoglobin [Moles/volume] in Blood
+    '2000-8': 'serum_calcium_mg_dl',           # Calcium [Moles/volume] in Serum or Plasma
+    '14682-9': 'serum_creatinine_mg_dl',       # Creatinine [Moles/volume] in Serum or Plasma
+    '98979-8': 'egfr_ml_min_173m2',            # eGFR, CKD-EPI 2021
+}
+# A molar code names no unit promop may assume: a row needs its own.
+_CRAB_MOLAR_CODES = frozenset({'59260-0', '2000-8', '14682-9'})
+
+_GFR_UNITS = ('ml/min', 'ml/min/1.73m2', 'ml/min/1.73sqm')
+# analyte -> normalized unit -> (threshold family, factor into the family's unit)
+_CRAB_UNITS = {
+    'hemoglobin_g_dl': {
+        'g/dl': ('mass', Decimal('1')),
+        'g/l': ('mass', Decimal('0.1')),
+        # Monomer basis (16,114 g/mol), the convention for mmol/L hemoglobin.
+        'mmol/l': ('mass', Decimal('1.6114')),
+    },
+    'serum_calcium_mg_dl': {
+        'mg/dl': ('mass', Decimal('1')),
+        'mmol/l': ('molar', Decimal('1')),
+        'meq/l': ('molar', Decimal('0.5')),
+    },
+    'serum_creatinine_mg_dl': {
+        'mg/dl': ('mass', Decimal('1')),
+        'umol/l': ('molar', Decimal('1')),
+    },
+    'creatinine_clearance_ml_min': {
+        'ml/min': ('flow', Decimal('1')),
+        'ml/s': ('flow', Decimal('60')),
+        'ml/sec': ('flow', Decimal('60')),
+    },
+    'egfr_ml_min_173m2': {unit: ('flow', Decimal('1')) for unit in _GFR_UNITS},
+}
+_CRAB_DEFAULT_UNITS = {
+    'hemoglobin_g_dl': 'g/dl',
+    'serum_calcium_mg_dl': 'mg/dl',
+    'serum_creatinine_mg_dl': 'mg/dl',
+    'creatinine_clearance_ml_min': 'ml/min',
+    'egfr_ml_min_173m2': 'ml/min',
+}
+# Panel thresholds, per unit family. Hemoglobin: < 100 g/L, or more than
+# 20 g/L below the lower limit of normal. Calcium: > 11 mg/dL (2.75 mmol/L),
+# or more than 1 mg/dL (0.25 mmol/L) above the upper limit of normal.
+# Creatinine: > 2 mg/dL (177 umol/L). Filtration: < 40 mL/min.
+_CRAB_HGB_FLOOR_G_DL = Decimal('10')
+_CRAB_HGB_BELOW_LLN_G_DL = Decimal('2')
+_CRAB_CALCIUM = {'mass': (Decimal('11'), Decimal('1')),
+                 'molar': (Decimal('2.75'), Decimal('0.25'))}
+_CRAB_CREATININE = {'mass': Decimal('2'), 'molar': Decimal('177')}
+_CRAB_GFR_FLOOR = Decimal('40')
+
+
+@dataclasses.dataclass(frozen=True)
+class _CrabResult:
+    """A lab result in its threshold family's unit, with its limits of normal."""
+    family: str
+    value: Decimal
+    low: Decimal | None
+    high: Decimal | None
+
+
+def _crab_unit_key(unit):
+    """A unit spelled the way ``_CRAB_UNITS`` keys it."""
+    from omop_core.services.canonical_units import unit_code
+    text = unit_code(unit).casefold().replace('²', '2')
+    return re.sub(r'[\s{}_^]', '', text)
+
+
+def _positive_decimal(value) -> Decimal | None:
+    """*value* as a finite number above zero, else None. 0 is a placeholder."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number.is_finite() and number > 0 else None
+
+
+def _crab_analyte(measurement, code_fields) -> tuple[str, str] | None:
+    """(analyte, code) when a row is a CRAB lab input.
+
+    By concept code or LOINC source value, through the curated routing; a row
+    carrying no LOINC at all is matched by its display name.
+    """
+    code = _measurement_code(measurement)
+    field = _CRAB_EXTRA_CODES.get(code) or code_fields.get(code, (None, None))[0]
+    if field is None and not (code and _LOINC_CODE_RE.match(code)):
+        field = _SOURCE_VALUE_LAB_FIELDS.get(measurement.measurement_source_value)
+    return (field, code) if field in _CRAB_UNITS else None
+
+
+def _crab_result(measurement, analyte, code) -> _CrabResult | None:
+    """The row in its threshold family's unit, or None when it cannot be read.
+
+    The unit is the row's text when promop knows it, else its UCUM unit concept.
+    With neither, a mass or flow code takes its usual unit; a molar code none.
+    """
+    from omop_core.services.canonical_units import is_known_unit
+    units = _CRAB_UNITS[analyte]
+    concept = measurement.unit_concept if measurement.unit_concept_id else None
+    if concept is not None and concept.vocabulary_id != 'UCUM':
+        concept = None
+    concept_key = _crab_unit_key(concept.concept_code) if concept else None
+    text = (measurement.unit_source_value or '').strip()
+    key = _crab_unit_key(text) if text else None
+    if key not in units:
+        if text and (is_known_unit(text) or not concept_key):
+            return None
+        if concept_key:
+            key = concept_key
+        elif code in _CRAB_MOLAR_CODES:
+            return None
+        else:
+            key = _CRAB_DEFAULT_UNITS[analyte]
+    if key not in units:
+        return None
+    value = _positive_decimal(measurement.value_as_number)
+    if value is None:
+        return None
+    family, factor = units[key]
+    range_factor = factor
+    if getattr(measurement, 'range_in_concept_unit', False):
+        range_family, range_factor = units.get(concept_key, (None, None))
+        if range_family != family:
+            range_factor = None
+
+    def _limit(raw):
+        number = _positive_decimal(raw)
+        return None if number is None or range_factor is None else number * range_factor
+
+    return _CrabResult(family, value * factor,
+                       _limit(measurement.range_low), _limit(measurement.range_high))
+
+
+def _crab_current_results(snapshot: OmopSnapshot, code_fields, analytes) -> dict:
+    """The current readable result of each of one criterion's analytes.
+
+    The newest date on which any of *analytes* has a numeric result, readable or
+    not, decides the criterion; on it, each analyte's latest readable row. Older results are
+    never read, so a past abnormal value, or one behind an unreadable newer
+    result, is no evidence.
+    """
+    rows = []
+    for m in snapshot.measurements:
+        if m.value_as_number is None and not getattr(m, 'value_unproven', False):
+            continue
+        match = _crab_analyte(m, code_fields)
+        if match and match[0] in analytes:
+            rows.append((m, *match))
+    if not rows:
+        return {}
+    newest = max(m.measurement_date or date.min for m, _, _ in rows)
+    rows = sorted(
+        (row for row in rows if (row[0].measurement_date or date.min) == newest),
+        key=lambda row: (_flc_event_observed_at(row[0]), row[0].measurement_id),
+        reverse=True,
+    )
+    current = {}
+    for m, analyte, code in rows:
+        if analyte not in current:
+            result = _crab_result(m, analyte, code)
+            if result is not None:
+                current[analyte] = result
+    return current
+
+
+def _crab_lab_criteria(snapshot: OmopSnapshot, code_fields) -> list:
+    """Anemia, hypercalcemia and renal insufficiency, each True, False or None.
+
+    None means the criterion's newest date has no readable result. False reads
+    only what is there: without a limit of normal the relative arm is not
+    applied, and one readable renal result assesses the renal criterion.
+    """
+    def _verdict(results, met):
+        return met(results) if results else None
+
+    def _anemia(results):
+        return any(
+            r.value < _CRAB_HGB_FLOOR_G_DL
+            or (r.low is not None and r.low - r.value > _CRAB_HGB_BELOW_LLN_G_DL)
+            for r in results.values())
+
+    def _hypercalcemia(results):
+        for r in results.values():
+            ceiling, above_uln = _CRAB_CALCIUM[r.family]
+            if r.value > ceiling or (r.high is not None and r.value - r.high > above_uln):
+                return True
+        return False
+
+    def _renal(results):
+        # A measured clearance of the same date stands before an estimate.
+        filtration = results.get('creatinine_clearance_ml_min') or results.get('egfr_ml_min_173m2')
+        if filtration is not None and filtration.value < _CRAB_GFR_FLOOR:
+            return True
+        creatinine = results.get('serum_creatinine_mg_dl')
+        return creatinine is not None and creatinine.value > _CRAB_CREATININE[creatinine.family]
+
+    return [
+        _verdict(_crab_current_results(snapshot, code_fields, analytes), met)
+        for analytes, met in (
+            ({'hemoglobin_g_dl'}, _anemia),
+            ({'serum_calcium_mg_dl'}, _hypercalcemia),
+            ({'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
+              'egfr_ml_min_173m2'}, _renal),
+        )
+    ]
+
+
+def _combine_crab(criteria) -> bool | None:
+    """One CRAB verdict: True if any criterion is met, False only if every one
+    is assessed and unmet, otherwise unknown. The rule of ``_combine_slim``."""
+    if any(c is True for c in criteria):
+        return True
+    if all(c is False for c in criteria):
+        return False
+    return None
+
+
 def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     """Derive MM-specific boolean and coded fields from OMOP Observation table.
 
@@ -4196,26 +4431,14 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     light = _meets_flc_criterion(*flc_pair) if flc_pair is not None else None
     data['meets_slim'] = _combine_slim(sixty, light)
 
-    # ── meets_crab fallback: compute from OMOP Measurements when obs missing ─
+    # ── meets_crab fallback: IMWG 2014 CRAB when no stated answer exists ─────
+    # Attribution of a finding to the plasma cell disorder is not assessed, and
+    # bone lesions count on presence alone.
     if 'meets_crab' not in data:
-        _CRAB_CODES = ('718-7', '59260-0', '17861-6', '2000-0', '2164-2', '33914-3')
-        crab_vals = {}
-        for code in _CRAB_CODES:
-            for m in snapshot.meas_by_source.get(code, ()):
-                if m.value_as_number is not None:
-                    crab_vals.setdefault(code, []).append(float(m.value_as_number))
-
-        hgb_vals = crab_vals.get('718-7', []) or crab_vals.get('59260-0', [])
-        ca_vals = crab_vals.get('17861-6', []) or crab_vals.get('2000-0', [])
-        crcl_vals = crab_vals.get('2164-2', []) or crab_vals.get('33914-3', [])
-
-        crab_anemia = hgb_vals and min(hgb_vals) < 10.0
-        crab_calcium = ca_vals and max(ca_vals) > 11.0
-        crab_renal = crcl_vals and min(crcl_vals) < 40.0
-        crab_bone = data.get('bone_lesions') == 'Present'
-
-        if any([crab_anemia, crab_calcium, crab_renal, crab_bone]):
-            data['meets_crab'] = True
+        bone = {'Present': True, 'Absent': False}.get(data.get('bone_lesions'))
+        verdict = _combine_crab([bone, *_crab_lab_criteria(snapshot, code_fields)])
+        if verdict is not None:
+            data['meets_crab'] = verdict
 
     return data
 
