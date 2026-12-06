@@ -109,7 +109,9 @@ function dayLabel(iso: string) {
     : parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-function Chart({ series, compact = false }: { series: MetricSeries; compact?: boolean }) {
+function Chart({ series, compact = false, lineColor = '#64748b' }: {
+  series: MetricSeries; compact?: boolean; lineColor?: string;
+}) {
   const { days, window } = series;
   // A time axis, so a gap in syncing is a gap on the chart and the 30-day band is 30 days wide.
   const points = days.map((d) => ({ ...d, time: toTime(d.date) }));
@@ -165,7 +167,7 @@ function Chart({ series, compact = false }: { series: MetricSeries; compact?: bo
             <Line
               type="linear"
               dataKey="value"
-              stroke="#64748b"
+              stroke={lineColor}
               strokeWidth={1.5}
               isAnimationActive={false}
               dot={(props: { cx?: number; cy?: number; payload?: MetricDay; index?: number }) => {
@@ -222,8 +224,16 @@ function Chart({ series, compact = false }: { series: MetricSeries; compact?: bo
   );
 }
 
-// One colour per device, told apart on a chart and in the list above it.
-const SOURCE_COLORS = ['#0f766e', '#7c3aed', '#c2410c', '#0369a1', '#be185d'];
+// A device keeps its colour on every chart, whichever others are beside it:
+// Garmin green, Oura purple. A source not listed here takes a spare colour.
+const DEVICE_COLORS: Record<string, string> = {
+  Garmin: '#0f766e', Oura: '#7c3aed', Apple: '#c2410c', HealthConnect: '#0369a1', other: '#64748b',
+};
+const SPARE_COLORS = ['#be185d', '#a16207', '#4d7c0f'];
+
+function sourceColor(source: string, index: number) {
+  return DEVICE_COLORS[source] ?? SPARE_COLORS[index % SPARE_COLORS.length];
+}
 
 function formatValue(value: number | null) {
   return value == null ? 'no value' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -252,7 +262,7 @@ function MultiChart({ series, sources, compact = false }: {
         {sources.map((s, i) => (
           <li key={s.source} className="inline-flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full"
-              style={{ background: SOURCE_COLORS[i % SOURCE_COLORS.length] }} aria-hidden="true" />
+              style={{ background: sourceColor(s.source, i) }} aria-hidden="true" />
             <span className="font-medium">{s.label}</span>
             <span className="text-muted-foreground">{formatValue(s.value)}</span>
           </li>
@@ -305,7 +315,7 @@ function MultiChart({ series, sources, compact = false }: {
               formatter={(value, name) => [String(value), String(name)]}
             />
             {sources.map((s, i) => {
-              const color = SOURCE_COLORS[i % SOURCE_COLORS.length];
+              const color = sourceColor(s.source, i);
               return (
                 <Line
                   key={s.source}
@@ -339,8 +349,10 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
 }) {
   const { series } = useMetricSeries(personId, field, true, refreshKey);
   if (!series?.days?.length) return null;
+  // Every device that feeds the metric is a line in its own colour with its
+  // name beside it, one device included; only several show their own values.
   const named = series.sources ?? [];
-  const sources = named.length > 1 ? named : null;
+  const several = named.length > 1;
   return (
     <div className="relative mt-2 overflow-hidden rounded-md border border-border bg-muted/20"
       role="group" aria-label={`${label} over time`}>
@@ -351,17 +363,17 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
             {named.map((s, i) => (
               <li key={s.source} className="flex items-center gap-1">
                 <span className="inline-block h-2 w-2 rounded-full"
-                  style={{ background: SOURCE_COLORS[i % SOURCE_COLORS.length] }} aria-hidden="true" />
+                  style={{ background: sourceColor(s.source, i) }} aria-hidden="true" />
                 <span className="text-muted-foreground">{s.label}</span>
                 {/* One device's value is the number above it; only several are told apart. */}
-                {sources && <span className="font-medium">{formatValue(s.value)}</span>}
+                {several && <span className="font-medium">{formatValue(s.value)}</span>}
               </li>
             ))}
           </ul>
         )}
       </div>
-      {sources
-        ? <MultiChart series={series} sources={sources} compact />
+      {named.length > 0
+        ? <MultiChart series={series} sources={named} compact />
         : <Chart series={series} compact />}
     </div>
   );
@@ -397,13 +409,16 @@ function ChartDialog({
           <p className="text-sm text-muted-foreground">No readings are stored for this metric yet.</p>
         )}
         {series && series.days.length > 0 && series.sources?.length === 1 && (
-          <p className="text-sm text-muted-foreground">
-            Source: <span className="font-medium text-foreground">{series.sources[0].label}</span>
+          <p className="flex items-center gap-1.5 text-sm" aria-label={`${label} by device`}>
+            <span className="inline-block h-2.5 w-2.5 rounded-full"
+              style={{ background: sourceColor(series.sources[0].source, 0) }} aria-hidden="true" />
+            <span className="font-medium">{series.sources[0].label}</span>
           </p>
         )}
         {series && series.days.length > 0 && (series.sources && series.sources.length > 1
           ? <MultiChart series={series} sources={series.sources} />
-          : <Chart series={series} />)}
+          : <Chart series={series}
+              lineColor={series.sources?.length === 1 ? sourceColor(series.sources[0].source, 0) : undefined} />)}
         {series?.truncated && (
           <p role="note" className="text-xs text-muted-foreground">Only the 365 most recent days with readings are shown.</p>
         )}
