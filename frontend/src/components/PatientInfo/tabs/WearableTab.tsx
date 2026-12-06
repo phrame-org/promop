@@ -368,6 +368,11 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     </Section>
   );
 
+  const hasGait = [
+    formData?.walking_speed_avg_30d, formData?.walking_step_length_avg_30d,
+    formData?.walking_double_support_pct_avg_30d, formData?.walking_hr_avg_30d,
+  ].some((value) => value != null && value !== '');
+
   return (
     <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: lastSync }}>
     <div className="relative">
@@ -499,6 +504,8 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       </div>
 
       <Section title="Cardiovascular (30-Day)">
+        {/* Two to a line: resting and max heart rate, min and mean heart rate,
+            systolic and diastolic pressure, then both HRV methods. */}
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
             label="Resting Heart Rate (bpm)"
@@ -508,6 +515,56 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.resting_heart_rate_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Max Heart Rate (bpm)"
+            name="heart_rate_max_avg_30d"
+            descriptor={descriptors.heart_rate_max_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_max_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Min Heart Rate (bpm)"
+            name="heart_rate_min_avg_30d"
+            descriptor={descriptors.heart_rate_min_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_min_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Heart Rate (bpm)"
+            name="heart_rate_mean_avg_30d"
+            descriptor={descriptors.heart_rate_mean_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_mean_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Systolic Blood Pressure (mmHg)"
+            name="systolic_bp_avg_30d"
+            descriptor={descriptors.systolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.systolic_bp_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Diastolic Blood Pressure (mmHg)"
+            name="diastolic_bp_avg_30d"
+            descriptor={descriptors.diastolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.diastolic_bp_avg_30d}
             onChange={() => {}}
           />
           {/* SDNN and RMSSD are distinct statistics and are shown as
@@ -531,56 +588,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.hrv_rmssd_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Daily Heart Rate (bpm)"
-            name="heart_rate_mean_avg_30d"
-            descriptor={descriptors.heart_rate_mean_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_mean_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Daily Max Heart Rate (bpm)"
-            name="heart_rate_max_avg_30d"
-            descriptor={descriptors.heart_rate_max_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_max_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Systolic Blood Pressure (mmHg)"
-            name="systolic_bp_avg_30d"
-            descriptor={descriptors.systolic_bp_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.systolic_bp_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Diastolic Blood Pressure (mmHg)"
-            name="diastolic_bp_avg_30d"
-            descriptor={descriptors.diastolic_bp_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.diastolic_bp_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Daily Min Heart Rate (bpm)"
-            name="heart_rate_min_avg_30d"
-            descriptor={descriptors.heart_rate_min_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_min_avg_30d}
             onChange={() => {}}
           />
         </div>
@@ -696,41 +703,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </div>
       </Section>
 
-      <Section title="Fitness (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <MetricField
-            label="VO&#8322; Max (mL/kg/min)"
-            name="vo2_max_avg_30d"
-            descriptor={descriptors.vo2_max_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.vo2_max_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Distance (km/day)"
-            name="distance_km_per_day_30d"
-            descriptor={descriptors.distance_km_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.distance_km_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Flights Climbed / Day"
-            name="flights_climbed_per_day_30d"
-            descriptor={descriptors.flights_climbed_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.flights_climbed_per_day_30d}
-            onChange={() => {}}
-          />
-        </div>
-      </Section>
-
       <Section title="Body (30-Day)">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
@@ -806,41 +778,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </div>
       </Section>
 
-      <Section title="Energy (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <MetricField
-            label="Active Energy (kcal/day)"
-            name="active_energy_per_day_30d"
-            descriptor={descriptors.active_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.active_energy_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Basal Energy (kcal/day)"
-            name="basal_energy_per_day_30d"
-            descriptor={descriptors.basal_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.basal_energy_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Sedentary Time (hours/day)"
-            name="sedentary_hours_per_day_30d"
-            descriptor={descriptors.sedentary_hours_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.sedentary_hours_per_day_30d}
-            onChange={() => {}}
-          />
-        </div>
-      </Section>
-
       <Section title="Activity (30-Day)">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
@@ -883,6 +820,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.workout_minutes_per_day_30d}
             onChange={() => {}}
           />
+          <div className="sm:col-span-2">
           <MetricField
             label="Activity Trend"
             name="activity_trend_30d"
@@ -895,9 +833,78 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             options={ACTIVITY_TREND_OPTIONS}
             onChange={() => {}}
           />
+          </div>
+          <MetricField
+            label="Distance (km/day)"
+            name="distance_km_per_day_30d"
+            descriptor={descriptors.distance_km_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.distance_km_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Flights Climbed / Day"
+            name="flights_climbed_per_day_30d"
+            descriptor={descriptors.flights_climbed_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.flights_climbed_per_day_30d}
+            onChange={() => {}}
+          />
         </div>
       </Section>
 
+      <Section title="Energy (30-Day)">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+          <MetricField
+            label="Active Energy (kcal/day)"
+            name="active_energy_per_day_30d"
+            descriptor={descriptors.active_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.active_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Basal Energy (kcal/day)"
+            name="basal_energy_per_day_30d"
+            descriptor={descriptors.basal_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.basal_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Sedentary Time (hours/day)"
+            name="sedentary_hours_per_day_30d"
+            descriptor={descriptors.sedentary_hours_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sedentary_hours_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="VO&#8322; Max (mL/kg/min)"
+            name="vo2_max_avg_30d"
+            descriptor={descriptors.vo2_max_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.vo2_max_avg_30d}
+            onChange={() => {}}
+          />
+        </div>
+      </Section>
+
+      {/* Only an iPhone or Apple Watch reports these, so the section is shown
+          only to a patient who has a value in it. */}
+      {hasGait && (
       <Section title="Gait & Mobility (30-Day)">
         <p className="mb-3 text-xs text-portal-text-secondary">
           Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
@@ -945,6 +952,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           />
         </div>
       </Section>
+      )}
     </div>
     </WearableMetricProvider>
   );

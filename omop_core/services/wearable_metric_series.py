@@ -248,7 +248,7 @@ def _window(by_source: dict, anchor):
 
 
 def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[dict]:
-    """One series per device that holds rows of the field's metric; ``[]`` when fewer than two.
+    """One series per device that holds rows of the field's metric; ``[]`` when no device does.
 
     Two devices whose codes map to one concept (Garmin's ``steps`` and Oura's
     ``oura_steps``) feed one stored 30-day value. This is each one's own.
@@ -256,7 +256,9 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[
     metric, _label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
     by_source = by_source if by_source is not None else _daily_by_source(person, metric)
-    if len(by_source) < 2:
+    # One device is still named, so a value fed by a single device says whose
+    # it is; rows no device holds, alone, are not a source to name.
+    if not set(by_source) - {OTHER_SOURCE}:
         return []
     start, end = _window(by_source, anchor)
     cutoff = cutoff if cutoff is not None else _recency_cutoff(person)
@@ -362,7 +364,7 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'aggregate': _aggregate(field, metric, label),
         'window': {'start': start.isoformat(), 'end': end.isoformat()} if end else None,
         'days': days,
-        # One series per device when two or more feed this metric, else empty.
+        # One series per device that feeds this metric; empty when none does.
         'sources': sources(person, field, anchor, by_source=by_source, cutoff=cutoff),
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,

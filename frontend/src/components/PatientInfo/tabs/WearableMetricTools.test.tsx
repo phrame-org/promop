@@ -235,6 +235,30 @@ describe('a chart for every metric, with the value over it', () => {
     expect(within(chart).getByText('7,300')).toBeInTheDocument();
   });
 
+  it('names the device over the chart when only one feeds the metric', async () => {
+    mockGet.mockResolvedValue({ data: series({ sources: [twoDevices().sources![1]] }) });
+    renderInline();
+    const chart = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(within(chart).getByText('Oura Ring')).toBeInTheDocument();
+    // Its value is the number over the chart, not shown a second time.
+    expect(within(chart).queryByText('7,300')).toBeNull();
+  });
+
+  it('gives a device the same colour alone or beside another: Garmin green, Oura purple', async () => {
+    const dot = (chart: HTMLElement, name: string) =>
+      (within(chart).getByText(name).closest('li')!.querySelector('span[aria-hidden]') as HTMLElement).style.background;
+    mockGet.mockResolvedValue({ data: series({ sources: [twoDevices().sources![1]] }) });
+    const alone = renderInline();
+    expect(dot(await screen.findByRole('group', { name: 'Median Daily Steps over time' }), 'Oura Ring'))
+      .toBe('rgb(124, 58, 237)');
+    alone.unmount();
+    mockGet.mockResolvedValue({ data: twoDevices() });
+    renderInline();
+    const both = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(dot(both, 'Garmin')).toBe('rgb(15, 118, 110)');
+    expect(dot(both, 'Oura Ring')).toBe('rgb(124, 58, 237)');
+  });
+
   it('draws nothing for a metric with no value, and waits for no request', () => {
     render(
       <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
