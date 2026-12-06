@@ -178,18 +178,19 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
 
 
 # A day's heart-rate series must have at least this many 5-minute samples to
-# stand for the day (a full day is about 288): a part of a day has no honest
-# mean, lowest or highest.
+# stand for the day (a full day is about 288): a short part of a day has no
+# honest mean, lowest or highest. Today counts once it has that many, as a
+# Garmin daily does; a later sync replaces the day with its fuller figures.
 MIN_HEARTRATE_SAMPLES = 100
 
 
 def _collect_heartrate(items, today, daily) -> None:
     """Daily mean, lowest and highest heart rate from API samples
-    (``{"bpm", "timestamp"}``). Only days before ``today`` with enough samples."""
+    (``{"bpm", "timestamp"}``). Only days up to ``today`` with enough samples."""
     by_day: dict[date, list[float]] = defaultdict(list)
     for item in items:
         bpm, day = _number(item.get('bpm')), _day(item.get('timestamp'))
-        if bpm and bpm > 0 and day is not None and (today is None or day < today):
+        if bpm and bpm > 0 and day is not None and (today is None or day <= today):
             by_day[day].append(bpm)
     for day, values in by_day.items():
         if len(values) >= MIN_HEARTRATE_SAMPLES:

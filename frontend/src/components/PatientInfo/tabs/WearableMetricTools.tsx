@@ -329,8 +329,9 @@ function MultiChart({ series, sources, compact = false }: {
 
 /**
  * A metric's chart, shown with the value rather than behind a button: the
- * 30-day number sits over the top-left of the chart, and where two or more
- * devices feed it each device's own value sits under it, in its line's colour.
+ * 30-day number sits over the top-left of the chart, and each device that
+ * feeds it sits under it with its own value, in its line's colour. One device
+ * is named too, so a value says whose it is.
  */
 function InlineChart({ personId, field, label, value, refreshKey }: {
   personId: number; field: string; label: string; value: ComponentProps<typeof ClinicalField>['value'];
@@ -338,15 +339,16 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
 }) {
   const { series } = useMetricSeries(personId, field, true, refreshKey);
   if (!series?.days?.length) return null;
-  const sources = series.sources && series.sources.length > 1 ? series.sources : null;
+  const named = series.sources ?? [];
+  const sources = named.length > 1 ? named : null;
   return (
     <div className="relative mt-2 overflow-hidden rounded-md border border-border bg-muted/20"
       role="group" aria-label={`${label} over time`}>
       <div className="pointer-events-none absolute left-3 top-2 z-10">
         <div className="text-2xl font-semibold leading-none text-foreground/80">{String(value)}</div>
-        {sources && (
+        {named.length > 0 && (
           <ul className="mt-1 space-y-0.5 text-[11px]">
-            {sources.map((s, i) => (
+            {named.map((s, i) => (
               <li key={s.source} className="flex items-center gap-1">
                 <span className="inline-block h-2 w-2 rounded-full"
                   style={{ background: SOURCE_COLORS[i % SOURCE_COLORS.length] }} aria-hidden="true" />
@@ -392,6 +394,11 @@ function ChartDialog({
         )}
         {series && series.days.length === 0 && (
           <p className="text-sm text-muted-foreground">No readings are stored for this metric yet.</p>
+        )}
+        {series && series.days.length > 0 && series.sources?.length === 1 && (
+          <p className="text-sm text-muted-foreground">
+            Source: <span className="font-medium text-foreground">{series.sources[0].label}</span>
+          </p>
         )}
         {series && series.days.length > 0 && (series.sources && series.sources.length > 1
           ? <MultiChart series={series} sources={series.sources} />

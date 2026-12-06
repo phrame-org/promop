@@ -499,6 +499,8 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       </div>
 
       <Section title="Cardiovascular (30-Day)">
+        {/* Two to a line: resting and max heart rate, min and mean heart rate,
+            systolic and diastolic pressure, then both HRV methods. */}
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
             label="Resting Heart Rate (bpm)"
@@ -508,6 +510,56 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.resting_heart_rate_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Max Heart Rate (bpm)"
+            name="heart_rate_max_avg_30d"
+            descriptor={descriptors.heart_rate_max_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_max_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Min Heart Rate (bpm)"
+            name="heart_rate_min_avg_30d"
+            descriptor={descriptors.heart_rate_min_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_min_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Heart Rate (bpm)"
+            name="heart_rate_mean_avg_30d"
+            descriptor={descriptors.heart_rate_mean_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_mean_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Systolic Blood Pressure (mmHg)"
+            name="systolic_bp_avg_30d"
+            descriptor={descriptors.systolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.systolic_bp_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Diastolic Blood Pressure (mmHg)"
+            name="diastolic_bp_avg_30d"
+            descriptor={descriptors.diastolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.diastolic_bp_avg_30d}
             onChange={() => {}}
           />
           {/* SDNN and RMSSD are distinct statistics and are shown as
@@ -531,56 +583,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.hrv_rmssd_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Daily Heart Rate (bpm)"
-            name="heart_rate_mean_avg_30d"
-            descriptor={descriptors.heart_rate_mean_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_mean_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Daily Max Heart Rate (bpm)"
-            name="heart_rate_max_avg_30d"
-            descriptor={descriptors.heart_rate_max_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_max_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Systolic Blood Pressure (mmHg)"
-            name="systolic_bp_avg_30d"
-            descriptor={descriptors.systolic_bp_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.systolic_bp_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Diastolic Blood Pressure (mmHg)"
-            name="diastolic_bp_avg_30d"
-            descriptor={descriptors.diastolic_bp_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.diastolic_bp_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Daily Min Heart Rate (bpm)"
-            name="heart_rate_min_avg_30d"
-            descriptor={descriptors.heart_rate_min_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.heart_rate_min_avg_30d}
             onChange={() => {}}
           />
         </div>

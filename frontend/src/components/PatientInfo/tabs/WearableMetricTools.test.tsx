@@ -235,6 +235,14 @@ describe('a chart for every metric, with the value over it', () => {
     expect(within(chart).getByText('7,300')).toBeInTheDocument();
   });
 
+  it('names the device over the chart when only one feeds the metric', async () => {
+    mockGet.mockResolvedValue({ data: series({ sources: [twoDevices().sources![1]] }) });
+    renderInline();
+    const chart = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(within(chart).getByText('Oura Ring')).toBeInTheDocument();
+    expect(within(chart).getByText('7,300')).toBeInTheDocument();
+  });
+
   it('draws nothing for a metric with no value, and waits for no request', () => {
     render(
       <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>

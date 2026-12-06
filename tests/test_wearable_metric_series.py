@@ -322,10 +322,18 @@ def test_the_stored_steps_do_not_add_two_devices(world):
     assert record.median_daily_steps_30d == 8000
 
 
-def test_one_device_is_not_a_set_of_sources(world):
+def test_one_device_is_named_as_the_source(world):
     w = world
     hold(w, 'Garmin', 'steps')
     device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    anchor(w)
+    listed = get(w, 'staff', 'median_daily_steps_30d').json()['sources']
+    assert [(s['source'], s['label'], s['value']) for s in listed] == [('Garmin', 'Garmin', 8000)]
+
+
+def test_rows_no_device_holds_are_not_a_source_on_their_own(world):
+    w = world
+    observation(w, w['steps'].concept_id, DAY, value=100, source='hospital-steps')
     anchor(w)
     assert get(w, 'staff', 'median_daily_steps_30d').json()['sources'] == []
 
