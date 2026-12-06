@@ -572,6 +572,11 @@ _CONCEPTS = [
        'phrame-observation', 'Clinical Observation', None, 'hko:consent-capability', source='HealthKey'),
     _c(2_100_007_877, 'Histologic transformation to DLBCL', 'Observation',
        'phrame-observation', 'Clinical Observation', None, 'hko:fl-transformed-dlbcl', source='HealthKey'),
+    # Bone-lesion count bucket (#3076). Duplicated from migration 0391 so a
+    # test database has it; the mapping is what makes the field writable.
+    _c(2_100_007_901, 'Number of bone lesions', 'Observation',
+       'HK-Observation', 'Clinical Observation', None, 'hko:number-of-bone-lesions',
+       source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
     # answers, not attributes: they are what a person's skill in a language IS,

@@ -411,22 +411,22 @@
     },
     {
       "field_name": "bone_lesions",
-      "concept_vocabulary_id": "phrame-observation",
-      "concept_code_resolved": "hko:bone-lesions",
-      "concept_id": 2100007870,
-      "provenance": "system_generated",
-      "vocabulary_id": "phrame-observation",
-      "concept_code": "hko:bone-lesions",
+      "concept_vocabulary_id": "HK-Observation",
+      "concept_code_resolved": "hko:number-of-bone-lesions",
+      "concept_id": 2100007901,
+      "provenance": "curator",
+      "vocabulary_id": "HK-Observation",
+      "concept_code": "hko:number-of-bone-lesions",
       "unit": "",
-      "omop_table": "Measurement,Observation",
-      "source_value": "",
-      "value_kind": "",
-      "type_concept_id": null,
+      "omop_table": "observation",
+      "source_value": "hko:number-of-bone-lesions",
+      "value_kind": "string",
+      "type_concept_id": 32817,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion. HealthKey hko:bone-lesions: LOINC has no lytic-bone-lesion observable and 24646-7 is not a LOINC code; migration 0385."
+      "notes": "Local mint (#3076): count bucket, not presence and not an all-site count. The dev presence concept hko:bone-lesions is still read for CRAB but does not populate this field."
     },
     {
       "field_name": "bone_marrow_involvement",
@@ -6119,19 +6119,19 @@
     },
     {
       "field_name": "bone_lesions",
-      "display": "Yes",
+      "display": "1",
       "sort_order": 0,
       "codes": []
     },
     {
       "field_name": "bone_lesions",
-      "display": "No",
+      "display": "2",
       "sort_order": 1,
       "codes": []
     },
     {
       "field_name": "bone_lesions",
-      "display": "Unknown",
+      "display": "More than 2",
       "sort_order": 2,
       "codes": []
     },

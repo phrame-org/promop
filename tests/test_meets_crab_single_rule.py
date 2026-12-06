@@ -60,19 +60,17 @@ SCENARIOS = {
         lambda p: _measure(p, '2164-2', -5, 'mL/min'), None),
     'zero clearance is a placeholder': (
         lambda p: _measure(p, '2164-2', 0, 'mL/min'), None),
-    'zero clearance defers to a normal creatinine': (
+    'zero clearance defers to a normal creatinine, bone not assessed': (
         lambda p: (_measure(p, '718-7', 13.0, 'g/dL'),
                    _measure(p, '17861-6', 9.5, 'mg/dL'),
                    _measure(p, '2164-2', 0, 'mL/min'),
-                   _measure(p, '2160-0', 1.0, 'mg/dL'),
-                   _measure(p, '24646-7', 0)), False),
-    'all four assessed and negative': (
+                   _measure(p, '2160-0', 1.0, 'mg/dL')), None),
+    'three assessed and negative, bone not assessed': (
         lambda p: (_measure(p, '718-7', 13.0, 'g/dL'),
                    _measure(p, '17861-6', 9.5, 'mg/dL'),
-                   _measure(p, '2164-2', 80, 'mL/min'),
-                   _measure(p, '24646-7', 0)), False),
+                   _measure(p, '2164-2', 80, 'mL/min')), None),
     'bone lesions present': (
-        lambda p: _measure(p, '24646-7', 1), True),
+        lambda p: _measure(p, 'hko:number-of-bone-lesions', 1), True),
 }
 
 
@@ -152,7 +150,8 @@ def test_an_unknown_bone_lesion_answer_leaves_a_negative_work_up_unknown():
 
 
 @pytest.mark.parametrize('answer, expected', [
-    ('Yes', True), ('Present', True), ('2', True), ('>2', True),
+    ('Yes', True), ('Present', True), ('1', True), ('2', True),
+    ('>2', True), ('more than 2', True),
     ('No', None), ('Absent', None),
 ])
 def test_recognised_bone_lesion_answers(answer, expected):

@@ -2,7 +2,7 @@
 
 `cb-v2` and `dev` diverged after `0381_rankers_disagree`:
 
-* cb-v2 ends at `0390_seed_breast_tumor_attributes`;
+* cb-v2 ends at `0391_bone_lesion_count_3076`;
 * dev ends at `0393_mint_oura_activity_time_concept`.
 
 Both histories are now present on the merge branch, so this empty migration is
@@ -18,7 +18,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0390_seed_breast_tumor_attributes'),
+        ('omop_core', '0391_bone_lesion_count_3076'),
         ('omop_core', '0393_mint_oura_activity_time_concept'),
     ]
 

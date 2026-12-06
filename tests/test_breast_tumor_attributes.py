@@ -35,6 +35,8 @@ pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures('disease_extensions
 #: The migration's own table: the answers a fresh install and this suite get.
 MIGRATION = importlib.import_module(
     'omop_core.migrations.0390_seed_breast_tumor_attributes')
+BONE_MIGRATION = importlib.import_module(
+    'omop_core.migrations.0391_bone_lesion_count_3076')
 CHOICES = MIGRATION.FIELD_CHOICES
 
 LATERALITY = tuple(display for _, display in CHOICES['breast_tumor_laterality'])
@@ -44,6 +46,13 @@ LOCATION = tuple(display for _, display in CHOICES['breast_tumor_location'])
 @pytest.fixture(autouse=True)
 def _answers(db):
     """The option rows come from migration 0390, which pytest skips."""
+    # SINGLE_FIELDS also holds bone_lesions, seeded by migration 0391.
+    for order, (display, value, code) in enumerate(BONE_MIGRATION.ANSWERS):
+        FieldChoice.objects.get_or_create(
+            field_name='bone_lesions', code=code,
+            defaults={'display': display, 'value': value,
+                      'value_type': 'text', 'sort_order': order},
+        )
     for field_name, answers in CHOICES.items():
         for order, (code, display) in enumerate(answers):
             FieldChoice.objects.get_or_create(

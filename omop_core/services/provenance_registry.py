@@ -362,11 +362,19 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
     "bone_lesions": FieldProvenance(
         omop_table="Measurement,Observation",
         lookup_strategy="source_value",
-        concept_codes=["hko:bone-lesions"],
-        source_values=["hko:bone-lesions"],
+        concept_codes=[
+            "hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7",
+        ],
+        source_values=[
+            "hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7",
+        ],
         extractor="_get_mm_specific_data",
         selection_rule="latest",
-        description="Bone lesions by HealthKey hko:bone-lesions",
+        description=(
+            "Bone-lesion count bucket (1/2/more than 2) from the local count "
+            "concept, or a presence answer from hko:bone-lesions / legacy "
+            "24646-7. A presence-only fact does not supply a count (#3076)."
+        ),
     ),
 
     # --- Lymphoma-specific fields ---
