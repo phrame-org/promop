@@ -48,6 +48,7 @@ def seed_bone_lesion_count(apps, schema_editor):
     Concept = apps.get_model('omop_core', 'Concept')
     FieldConceptMapping = apps.get_model('omop_core', 'FieldConceptMapping')
     FieldChoice = apps.get_model('omop_core', 'FieldChoice')
+    PatientRecord = apps.get_model('omop_core', 'PatientRecord')
 
     Vocabulary.objects.get_or_create(
         vocabulary_id=VOCABULARY_ID,
@@ -82,6 +83,10 @@ def seed_bone_lesion_count(apps, schema_editor):
             # Another concept sits at the id on this instance. Mint above the
             # highest local id; the code is what callers resolve by.
             highest = Concept.objects.aggregate(top=Max('concept_id'))['top'] or 0
+            if highest >= 2_147_483_647:
+                # concept_id is int4. Do not overflow the deploy; the field
+                # stays record-only until the id space is freed.
+                return
             concept_id = max(highest, LOCAL_CONCEPT_ID_MIN) + 1
         concept = Concept.objects.create(
             concept_id=concept_id,
@@ -149,6 +154,13 @@ def seed_bone_lesion_count(apps, schema_editor):
                 display=display, sort_order=order, value=value,
                 value_type='text', retired_at=None,
             )
+
+    # A record holding the old presence answer would render an empty picker.
+    # The field is count-only, so a value that is not one of the three buckets
+    # becomes Unknown. CRAB's presence arm is reviewed separately.
+    PatientRecord.objects.exclude(bone_lesions__isnull=True).exclude(
+        bone_lesions__in=['1', '2', 'more than 2'],
+    ).update(bone_lesions=None)
 
 
 class Migration(migrations.Migration):

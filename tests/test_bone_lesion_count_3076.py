@@ -15,7 +15,9 @@ from omop_core.services.patient_record_service import (
     _get_mm_specific_data, refresh_patient_record,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
-from tests.factories import ConceptFactory, MeasurementFactory, PersonFactory
+from tests.factories import (
+    ConceptFactory, MeasurementFactory, ObservationFactory, PersonFactory,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -45,6 +47,17 @@ def test_migration_mints_the_concept_and_the_three_answers():
     assert [option['value'] for option in entry['options']] == [
         '1', '2', 'more than 2',
     ]
+
+
+def test_a_legacy_presence_record_value_becomes_unknown():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    PatientRecord.objects.create(person=person, bone_lesions='Present')
+
+    migration.seed_bone_lesion_count(django_apps, None)
+
+    assert PatientRecord.objects.get(person=person).bone_lesions is None
 
 
 def test_a_retired_presence_answer_is_not_offered():
@@ -84,8 +97,8 @@ def test_a_full_refresh_keeps_the_normalized_bucket():
     """The generic curated reader must not write the raw 5 back over the bucket."""
     migration.seed_bone_lesion_count(django_apps, None)
     person = PersonFactory()
-    MeasurementFactory(
-        person=person, measurement_source_value=BONE_COUNT, value_as_number=5)
+    ObservationFactory(
+        person=person, observation_source_value=BONE_COUNT, value_as_number=5)
 
     assert refresh_patient_record(person).bone_lesions == 'more than 2'
 
@@ -135,9 +148,10 @@ def test_a_plain_patch_cannot_store_a_presence_answer():
 
 def test_a_count_for_another_site_does_not_populate_it():
     person = PersonFactory()
+    other_site = ConceptFactory(concept_code='36768186')
     MeasurementFactory(
-        person=person, measurement_source_value='36768186',
-        value_as_number=3,
+        person=person, measurement_concept=other_site,
+        measurement_source_value='HOSP-SITE', value_as_number=3,
     )
 
     assert 'bone_lesions' not in _get_mm_specific_data(person)

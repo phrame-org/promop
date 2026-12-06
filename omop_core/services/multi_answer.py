@@ -91,7 +91,9 @@ def normalise_single(value, *, options=(), stored=''):
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError(str(value))
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(str(value))
+        value = str(value)
     text = value.strip()
     if not text:
         return None

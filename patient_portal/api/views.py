@@ -129,9 +129,7 @@ from omop_core.mapping.therapy import (
     validate_hemonc_regimen,
 )
 from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept_by_loinc as _cc_by_loinc, concept_by_name_ilike as _cc_by_name, concept_by_vocab as _cc_by_vocab
-
-#: HealthKey-minted concepts are emitted under their own FHIR coding system.
-LOCAL_CODE_SYSTEM = 'https://healthkey.ai/fhir/CodeSystem/local'
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 from omop_core.services.access import (
     MAPPING_WRITE_ROLES, PROFESSIONAL_ROLES, get_visible_orgs, build_trusting_map, get_admin_orgs,
     has_org_admin_access, has_explicit_org_admin_access, has_mapping_read_access,

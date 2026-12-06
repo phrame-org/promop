@@ -25,6 +25,8 @@ Usage:
 
 import json
 import random
+
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -810,7 +812,7 @@ class Command(BaseCommand):
                 pid, f"obs-{pid}-bone-lesions", 'hko:number-of-bone-lesions',
                 'Number of bone lesions', 'imaging', dt, 'string',
                 p['bone_lesions_count'],
-                code_system='https://healthkey.ai/fhir/CodeSystem/local',
+                code_system=LOCAL_CODE_SYSTEM,
             ))
         obs_list.append(self._obs(
             pid, f"obs-{pid}-meets-crab", '89599-5', 'Meets CRAB criteria',
