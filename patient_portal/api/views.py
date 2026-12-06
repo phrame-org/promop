@@ -7190,8 +7190,8 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         """
         from omop_core.services import wearable_section_summary
 
-        if is_machine_request(request):
-            return Response({'detail': 'Not available to a service credential.'},
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
                             status=status.HTTP_403_FORBIDDEN)
         person, patient_info, err = self._resolve_patient_with_auth(request, pk)
         if err:

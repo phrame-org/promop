@@ -23,7 +23,7 @@ describe('the summary bubble beside a Wearables section', () => {
       sleep: { summary: 'You average 7.2 hours.', recommendations: ['Keep a steady bedtime.'] },
     } } });
     renderSections(7);
-    expect(screen.getAllByRole('status')[0]).toHaveTextContent('Writing a summary');
+    expect(document.querySelector('[data-summary]')).toBeNull();
     expect(await screen.findByText('You average 7.2 hours.')).toBeInTheDocument();
     expect(screen.getByText('Keep a steady bedtime.')).toBeInTheDocument();
     expect(screen.getByText(/Written by AI/)).toBeInTheDocument();

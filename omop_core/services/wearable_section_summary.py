@@ -12,7 +12,9 @@ so it is written again only when a value changes.
 import hashlib
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import date, timedelta
 
 from django.conf import settings
 from django.core.cache import cache
@@ -26,7 +28,16 @@ CACHE_SECONDS = 7 * 24 * 3600
 # Each section is its own request, all at once, inside the web request that
 # asked: one request for every section took 20 seconds, too near the web
 # server's 30.
-TIMEOUT_SECONDS = 20
+TIMEOUT_SECONDS = 15
+CONNECT_SECONDS = 3
+# How long the web request waits for the sections in all; one still unwritten
+# then is left out of this answer.
+DEADLINE_SECONDS = 18
+# A note is kept this long after it was written even though a value moved:
+# the 30-day figures shift a little with every sync.
+MIN_REWRITE_SECONDS = 12 * 3600
+# A section that could not be written is not asked for again for this long.
+RETRY_SECONDS = 10 * 60
 RECENT_DAYS = 7
 # Fewer days than this on either side is no comparison.
 MIN_DAYS_TO_COMPARE = 3
@@ -127,15 +138,31 @@ def _digest(payload) -> str:
     return hashlib.sha256(f'{MODEL}\n{_SYSTEM}\n{text}'.encode()).hexdigest()
 
 
-def cache_key(person_id, section: str, values: dict) -> str:
-    return f'wearable-section-summary:{person_id}:{section}:{_digest(values)}'
+def cache_key(person_id, section: str) -> str:
+    return f'wearable-section-summary:{person_id}:{section}'
+
+
+def _usable(entry, digest: str, now: float):
+    """What a cached entry says: a note, ``False`` for "do not ask yet", or None for "write it"."""
+    if not isinstance(entry, dict):
+        return None
+    age = now - entry.get('at', 0)
+    if entry.get('note') is None:
+        return False if age < RETRY_SECONDS else None
+    if entry.get('digest') == digest or age < MIN_REWRITE_SECONDS:
+        return entry['note']
+    return None
 
 
 def _recent_change(person, field: str, anchor):
-    """The last week's mean against the mean of the window's earlier days, accepted days only."""
-    days = [day for day in metric_series.series(person, field, anchor, include_groups=False)['days']
-            if day['counted'] and day['status'] == 'accepted']
-    recent, earlier = days[-RECENT_DAYS:], days[:-RECENT_DAYS]
+    """The last seven days' mean against the mean of the window's earlier days, accepted days only."""
+    found = metric_series.series(person, field, anchor, include_groups=False)
+    if not found['window']:
+        return None
+    week_start = date.fromisoformat(found['window']['end']) - timedelta(days=RECENT_DAYS - 1)
+    days = [day for day in found['days'] if day['counted'] and day['status'] == 'accepted']
+    recent = [day for day in days if date.fromisoformat(day['date']) >= week_start]
+    earlier = [day for day in days if date.fromisoformat(day['date']) < week_start]
     if len(recent) < MIN_DAYS_TO_COMPARE or len(earlier) < MIN_DAYS_TO_COMPARE:
         return None
     mean = lambda rows: round(sum(row['value'] for row in rows) / len(rows), 2)  # noqa: E731
@@ -156,11 +183,10 @@ def _evidence(person, key: str, fields: dict, anchor) -> dict:
     return {'section': SECTIONS[key][0], 'metrics': metrics}
 
 
-def _write(evidence: dict) -> dict | None:
+def _write(client, evidence: dict) -> dict | None:
     """Ask Claude for one section's note. None when it cannot be asked or does not answer usably."""
     try:
-        from omop_core.mapping.anthropic_client import anthropic_client
-        response = anthropic_client().with_options(timeout=TIMEOUT_SECONDS, max_retries=0).messages.create(
+        response = client.messages.create(
             model=MODEL,
             max_tokens=4000,
             system=_SYSTEM,
@@ -189,28 +215,53 @@ def _write(evidence: dict) -> dict | None:
         return None
 
 
+def _client():
+    import anthropic
+
+    from omop_core.mapping.anthropic_client import anthropic_client
+    return anthropic_client().with_options(
+        timeout=anthropic.Timeout(TIMEOUT_SECONDS, connect=CONNECT_SECONDS), max_retries=0)
+
+
 def summaries(person, record, anchor) -> dict:
     """``{available, sections: {key: {summary, recommendations}}}`` for *record*'s approved values.
 
-    A section whose values have not changed comes from the cache; the others
-    are written at once, each by its own request. One that fails is left out
-    and tried again on the next read.
+    A section's note comes from the cache while its values are what it was
+    written from, or it is under twelve hours old. The others are written at
+    once, each by its own request, and kept as each arrives. One that fails or
+    is not back by the deadline is left out; a failure is not tried again for
+    ten minutes.
     """
     if not configured():
         return {'available': False, 'sections': {}}
     values = stored_values(record)
-    keys = {section: cache_key(person.person_id, section, fields) for section, fields in values.items()}
+    now = time.time()
+    keys = {section: cache_key(person.person_id, section) for section in values}
+    digests = {section: _digest(fields) for section, fields in values.items()}
     cached = cache.get_many(list(keys.values()))
-    sections = {section: cached[key] for section, key in keys.items() if key in cached}
-    missing = [section for section in values if section not in sections]
+    found = {section: _usable(cached.get(key), digests[section], now) for section, key in keys.items()}
+    sections = {section: note for section, note in found.items() if note}
+    missing = [section for section, note in found.items() if note is None]
     if missing:
         # The rows are read here; only the requests to Claude leave this thread.
-        evidence = [_evidence(person, section, values[section], anchor) for section in missing]
-        with ThreadPoolExecutor(max_workers=len(missing)) as pool:
-            written = dict(zip(missing, pool.map(_write, evidence)))
-        fresh = {section: note for section, note in written.items() if note}
-        cache.set_many({keys[section]: note for section, note in fresh.items()}, CACHE_SECONDS)
-        sections.update(fresh)
-        if not sections:
-            return {'available': False, 'sections': {}}
+        evidence = {section: _evidence(person, section, values[section], anchor) for section in missing}
+        client = _client()
+
+        def write(section):
+            note = _write(client, evidence[section])
+            cache.set(keys[section], {'digest': digests[section], 'note': note, 'at': time.time()},
+                      CACHE_SECONDS)
+            return note
+
+        pool = ThreadPoolExecutor(max_workers=len(missing))
+        futures = {pool.submit(write, section): section for section in missing}
+        done, _late = wait(futures, timeout=DEADLINE_SECONDS)
+        # A late section finishes behind the answer and is cached for the next read.
+        pool.shutdown(wait=False)
+        for future in done:
+            note = future.result()
+            if note:
+                sections[futures[future]] = note
+    if values and not sections:
+        return {'available': False, 'sections': {}}
     return {'available': True, 'sections': {key: sections[key] for key in values if key in sections}}

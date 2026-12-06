@@ -1451,16 +1451,20 @@ sentence on what the section's numbers show and one or two recommendations.
 
 - **Written by Claude** (`claude-opus-5-5`, low effort, structured output), with the
   deployment's `ANTHROPIC_API_KEY`, in the web request: one request per section, all at
-  once (one request for all six took 20 s). A section that fails, is refused or times out
-  (20 s, no retry) is left out, not cached, and tried on the next read; no key, or none
-  written, is `available: false` and the tab shows no bubble. Neither the values nor the reply are logged.
+  once (one request for all six took 20 s). A section that fails, is refused, times out
+  (15 s, no retry) or is not back within 18 s of the request is left out; a failure is not
+  asked for again for ten minutes, and a late one is cached for the next read. No key, or
+  none written, is `available: false` and the tab shows no bubble. Neither the values nor the reply are logged.
 - **What is sent**: per section, each field's label and 30-day value and, where both sides
-  have three or more days, the mean of the last 7 counted days against the earlier ones.
+  have three or more days, the mean of the window's last 7 calendar days against the earlier ones.
   No name, identifier, date, diagnosis or device. **Approved values only**: the stored
   record, not the provisional overlay, and accepted days only.
-- **Cached** for 7 days, per section, under a digest of the model, the prompt and that
-  section's stored values, so a section is written again only when one of its values changes. The trend alone changing does not rewrite it.
-- **Who**: whoever may read the record, at the page; a machine credential is a 403.
+- **Cached** per section with a digest of the model, the prompt and that section's stored
+  values. A note is served while the digest matches (7 days at most) or it is under twelve
+  hours old: the 30-day figures move a little with every sync. The trend alone changing does not rewrite it.
+- **Who**: whoever may read the record, signed in at the page (`is_interactive_session`);
+  a machine credential or a delegated token is a 403. It costs one `series()` read per
+  field with a value on a miss, about a hundred queries.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
