@@ -32,11 +32,10 @@ Applied migration names are immutable. Do not renumber `0389`/`0390`.
 
 ## Ownership
 
-`CODEOWNERS` names `@adamblum` as the default owner for the repository. The
-cb-v2 ↔ dev graph join is an integration/promotion change, not a #2968
-decision. Proposed owner: `@adamblum`, with the #2968 author preparing the
-cb-v2-side check and the merge-migration dry run. The owner must link the
-PR and run migrations from:
+`CODEOWNERS` names `@adamblum` as the default reviewer, but the cb-v2 ↔ dev
+graph join is owned by **@LeoMo42**, confirmed 2026-12-07. The owner prepares
+the merge-migration dry run, links the synchronization PR, and runs migrations
+from:
 
 1. an empty database;
 2. the pinned cb-v2 leaf (`0390_seed_breast_tumor_attributes`);

@@ -822,7 +822,7 @@ and 51 are in `?disease=Other`. Assigning them `dx-dlbcl` moves both cohorts.
 Migration lineage and environment ownership are recorded separately in
 [`disease_taxonomy_migration_lineage.md`](disease_taxonomy_migration_lineage.md):
 cb-v2 and dev diverge at `0382`, cb-v2 ends at `0390`, dev at `0393`, and no
-merge migration joins them. The graph join is routed to `@adamblum`; Phase 2
+merge migration joins them. The graph join is owned by `@LeoMo42`; Phase 2
 must not add a numbered migration until that owner is named.
 
 ## 12. Independent review findings and disposition
