@@ -20,8 +20,8 @@ Eligible mappings receive that destination, its domain/vocabulary/table metadata
 `origin_system=athena`, `source=Athena`, and an audit note naming the evidence
 SCCM rows. Approval status, reviewer sign-off, suggestion history and existing
 patient records are preserved. The correction affects future imports only.
-Already-Athena rows are unchanged, including the previously corrected HealthKey
-rows. No HealthKey mapping IDs are embedded in the implementation.
+Already-Athena rows are unchanged, including the previously corrected PHRAME
+rows. No PHRAME mapping IDs are embedded in the implementation.
 
 The migration snapshots Athena evidence before updating, then locks and rechecks
 both evidence and candidate rows in batches of 250. Concurrent edits are skipped;

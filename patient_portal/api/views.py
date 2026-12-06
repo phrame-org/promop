@@ -50,7 +50,7 @@ from omop_core.models import (
     ToxicityGrade, Language, LanguageSkillLevel, BinetStage, ProteinExpression,
     RichterTransformation, TumorBurden, MorphologicVariant, DiseaseActivity,
     PreExistingConditionCategory,
-    ChronicConditionOverride, Disease, DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping,
+    ChronicConditionIndicator, ChronicConditionOverride, Disease, DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping,
     CancerStage, KarnofskyScore, EcogStatus, PeripheralNeuropathyGrade,
     InfectionStatus, DiseaseProgression, MeasurableDisease, GelfCriteria,
     FlipIScore, FollicularLymphomaGrade, PostTransformationOutcome,
@@ -75,7 +75,10 @@ from omop_core.services.derivation_jobs import get_dispatcher
 from omop_core.services.patient_cleanup import delete_omop_clinical_rows
 from omop_core.services.lot_inference_service import infer_lot_for_person
 from omop_core.services.episode_service import upsert_therapy_line_episode
-from omop_core.services.mappings import CONCEPT_GENERIC_LAB, CONCEPT_PATIENT_REPORTED_TYPE, get_gender_concept
+from omop_core.services.mappings import (
+    CONCEPT_GENERIC_LAB, CONCEPT_PATIENT_REPORTED_TYPE, HK_OBSERVATION_SYSTEM, LOINC_SYSTEM,
+    SNOMED_SYSTEM, get_gender_concept,
+)
 from omop_core.services.demographics import resolve_concept as resolve_demographic_concept
 from omop_core.services.pk import next_pk, next_pk_batch
 from omop_core.mapping.table_relocation import relocatable, relocate_clinical_rows
@@ -334,7 +337,8 @@ def _drop_proposed_list_items(patient_info, patch_data):
 
 
 def apply_patient_record_patch(person, patient_info, data, *, actor, allow_reject=False, as_of=None,
-                               revision_source='', fact_ids_out=None, descriptors=None):
+                               revision_source='', fact_ids_out=None, descriptors=None,
+                               enforce_read_only=False):
     """Apply a partial update to a person's PatientRecord, as ``actor`` writes it.
 
     The save path of ``PATCH /api/v1/patient-records/<id>/`` and ``/me/``,
@@ -395,6 +399,16 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     # Silent drop (not 400) because auto-save sends the full GET representation.
     if not getattr(actor, 'is_staff', False):
         for f in PatientRecordViewSet._STAFF_ONLY_FIELDS:
+            patch_data.pop(f, None)
+    # A field a curator set read-only (FieldConceptMapping.read_only) takes no edit.
+    # Dropped, not refused, like the staff-only fields: auto-save echoes every field.
+    # Only the interactive editor: a questionnaire answer or a staff confirmation of a
+    # proposal is not typing into the field, and must not be dropped unseen.
+    if enforce_read_only:
+        from omop_core.models import FieldConceptMapping
+        for f in FieldConceptMapping.objects.filter(read_only=True, status='approved',
+                                                    field_name__in=list(patch_data)
+                                                    ).values_list('field_name', flat=True):
             patch_data.pop(f, None)
     # language_skills are PersonLanguageSkill rows, not PatientRecord columns.
     # Pop them before the serializer sees an unknown key.
@@ -1506,6 +1520,12 @@ def _request_revision_writer(patient_record, previous_values, request):
     return _write_record_revisions(patient_record, previous_values, request.user)
 
 
+def _patient_contributed(patient_info):
+    """``patient_contributed_fields`` for a record read (#3009): field names only, no values."""
+    from omop_core.services.patient_contributed import patient_contributed_fields
+    return patient_contributed_fields(patient_info)
+
+
 def _write_record_revisions(patient_record, previous_values, user, source=''):
     """Persist field-level revision-history rows for a PatientRecord update.
 
@@ -1982,6 +2002,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         return Response({
             # legacy wire format — preserved for frontend/federation host compatibility
             'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields,
+                             'patient_contributed_fields': _patient_contributed(patient_info),
                              **self._provisional_confirm_block(request, patient_info, shown, provisional_fields)},
             'user': user_data,
             # The standalone provider form mounts the shared source-pair editor
@@ -2148,7 +2169,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         with use_request_timezone(request):
             patient_info, previous_values = apply_patient_record_patch(
                 person, patient_info, request.data, actor=request.user, allow_reject=allow_reject,
-                fact_ids_out=fact_ids,
+                fact_ids_out=fact_ids, enforce_read_only=True,
             )
         body = {**PatientRecordSerializer(patient_info).data, 'previous_values': previous_values}
         if fact_ids:
@@ -2313,7 +2334,11 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     def field_provenance(self, request, pk=None, field_name=None):
         """GET /api/v1/patient-records/{person_id}/field-provenance/{field_name}/
 
-        Return the OMOP source rows that produced a specific PatientRecord field.
+        Return the OMOP rows behind a specific PatientRecord field. They are
+        candidate rows: ``selected`` is true only on a row confirmed to supply
+        the current value, so a response may have none (``sct_date`` and the
+        genomic fields mark the stored history's winner or asserted finding;
+        see ``provenance_service``). Also served on /api/patient-info/.
         """
         person, patient_info, err = self._resolve_patient_with_auth(request, pk)
         if err:
@@ -2339,7 +2364,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     def field_provenance_bulk(self, request, pk=None):
         """GET /api/v1/patient-records/{person_id}/field-provenance/?fields=f1,f2
 
-        Bulk provenance lookup for multiple fields.
+        Bulk provenance lookup for multiple fields. Each is shaped as the
+        single-field response: ``selected`` is true only on rows confirmed to
+        supply the current value, not on every candidate row.
         """
         person, patient_info, err = self._resolve_patient_with_auth(request, pk)
         if err:
@@ -2517,7 +2544,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             full_name = f"{person.given_name or ''} {person.family_name or ''}".strip()
             return Response({
                 # legacy wire format — preserved for frontend/federation host compatibility
-                'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields},
+                'patient_info': {**patient_serializer.data, 'provisional_fields': provisional_fields,
+                                 'patient_contributed_fields': _patient_contributed(patient_info)},
                 'user': user_serializer.data,
                 'patient_name': full_name,
                 # The shared form gates its controls on this flag before the
@@ -3051,7 +3079,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 or Concept.objects.filter(concept_name__icontains='breast cancer').first()
             )
             _concept_fl = (
-                Concept.objects.filter(concept_code='413448000', vocabulary_id='SNOMED').first()
+                Concept.objects.filter(concept_code='308121000', vocabulary_id='SNOMED').first()
                 or Concept.objects.filter(concept_name__icontains='follicular lymphoma').first()
                 or Concept.objects.filter(concept_name__icontains='follicular non-hodgkin').first()
             )
@@ -3550,8 +3578,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             or bool(histologic_type and 'breast' in histologic_type.lower())
                         )
                         is_fl = (
-                            # NOTE: do NOT match on snomed_code — 413448000 appears on
-                            # breast-cancer conditions in the wild (see is_breast_cancer).
+                            # NOTE: do NOT match on snomed_code — 413448000 (an
+                            # adenocarcinoma morphology, not the FL disorder
+                            # 308121000) appears on breast-cancer conditions in
+                            # the wild (see is_breast_cancer).
                             any('follicular' in c.get('display', '').lower()
                                 and 'lymphoma' in c.get('display', '').lower() for c in coding_list)
                             or bool(histologic_type and 'follicular' in histologic_type.lower())
@@ -3863,13 +3893,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         value_number = observation.get('valueQuantity', {}).get('value') if observation.get('valueQuantity') else None
                         value_codeable = observation.get('valueCodeableConcept', {}).get('text') if observation.get('valueCodeableConcept') else None
                         
-                        # Get LOINC code for lab mapping
+                        # Get LOINC code for lab mapping. A SNOMED or HealthKey
+                        # (hko:) code stands in where the field's reviewed code is
+                        # one of those; a made-up code under loinc.org never does.
                         loinc_code = None
                         if obs_code.get('coding'):
                             for coding in obs_code['coding']:
                                 if coding.get('system') == 'http://loinc.org':
                                     loinc_code = coding.get('code')
                                     break
+                            if loinc_code is None:
+                                for coding in obs_code['coding']:
+                                    if coding.get('system') in (SNOMED_SYSTEM, HK_OBSERVATION_SYSTEM):
+                                        loinc_code = coding.get('code')
+                                        break
                         
                         # Map LOINC codes to blood count fields
                         if loinc_code == '718-7':  # Hemoglobin
@@ -3923,7 +3960,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         elif loinc_code == '2885-2':  # Total Protein
                             total_protein = value_number
                         # Other markers
-                        elif loinc_code == '1754-1' or loinc_code == '48346-3':  # Beta-2 Microglobulin
+                        elif loinc_code == '1952-1':  # Beta-2 Microglobulin (1754-1 is urine albumin; 48346-3 is not a LOINC code)
                             beta2_microglobulin = value_number
                         elif loinc_code == '1988-5':  # C-Reactive Protein
                             c_reactive_protein = value_number
@@ -3963,7 +4000,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             pack_years = value_number
                         elif loinc_code == '74013-4':  # Alcohol Use
                             alcohol_use = value_codeable[:50] if value_codeable else value_codeable
-                        elif loinc_code == '11286-7':  # Drinks per Week
+                        elif loinc_code == '44940-5':  # Drinks per Week
                             drinks_per_week = value_number
                         elif loinc_code == '68516-4':  # Exercise Frequency
                             exercise_frequency = value_codeable[:50] if value_codeable else value_codeable
@@ -3991,7 +4028,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             insurance_type = value_codeable
                         elif loinc_code == '63512-8':  # Number of Dependents
                             number_of_dependents = value_number
-                        elif loinc_code == '77243-3':  # Annual Household Income
+                        elif loinc_code == '63586-2':  # Total family income in last year
                             annual_household_income = value_number
                         # Cancer Assessment Fields
                         elif loinc_code == '89247-1':  # ECOG Performance Status
@@ -4026,12 +4063,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             if observation.get('valueCodeableConcept'):
                                 value_concept = observation['valueCodeableConcept']
                                 her2_status = value_concept.get('text') or (value_concept.get('coding') or [{}])[0].get('display')
-                        elif loinc_code == '42804-5':  # Therapy Intent
+                        elif loinc_code == '104803-2':  # Therapeutic intent
                             obs_date = observation.get('effectiveDateTime', '')[:10] if observation.get('effectiveDateTime') else None
                             therapy_intent_observations.append({'date': obs_date, 'value': value_codeable})
                             if not therapy_intent:  # Keep first for backwards compatibility
                                 therapy_intent = value_codeable[:50] if value_codeable else value_codeable
-                        elif loinc_code == '91379-3':  # Reason for Discontinuation
+                        elif loinc_code == '64882-4':  # Reason stopped (discontinuation)
                             obs_date = observation.get('effectiveDateTime', '')[:10] if observation.get('effectiveDateTime') else None
                             discontinuation_observations.append({'date': obs_date, 'value': value_codeable})
                             if not reason_for_discontinuation:  # Keep first for backwards compatibility
@@ -4050,17 +4087,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             pregnancy_test_result_value = value_codeable[:50] if value_codeable else value_codeable
                             if observation.get('effectiveDateTime'):
                                 pregnancy_test_date = observation['effectiveDateTime'][:10]
-                        elif loinc_code == '8659-8':  # Contraceptive Use
+                        elif loinc_code == '13197004':  # Uses contraception (SNOMED)
                             contraceptive_use = value_codeable and value_codeable.lower() in ['yes', 'true']
                         # Consent and Support
-                        elif loinc_code == '75985-6':  # Ability to Consent
+                        elif loinc_code == 'hko:consent-capability':  # Capacity to consent
                             consent_capability = value_codeable and value_codeable.lower() in ['yes', 'true']
                         elif loinc_code == '74014-2':  # Caregiver Availability
                             caregiver_availability_status = value_codeable and value_codeable.lower() in ['yes', 'true']
                         # Mental Health and Substance Use
-                        elif loinc_code == '75618-3':  # Mental Health Disorders
+                        elif loinc_code == '45420-7':  # Mental health history
                             no_mental_health_disorder_status = value_codeable and value_codeable.lower() in ['no', 'false']
-                        elif loinc_code == '74204-0':  # Non-prescription Drug Use
+                        elif loinc_code == '74204-9':  # Drug use
                             no_substance_use_status = value_codeable and value_codeable.lower() in ['no', 'false']
                             if observation.get('note'):
                                 substance_use_details = observation['note'][0].get('text')
@@ -4116,7 +4153,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             val = observation.get('valueBoolean')
                             if val is not None:
                                 bone_only_metastasis_status = val
-                        elif 'clonal bone marrow b lymphocyte' in obs_text or loinc_code == '85319-5':
+                        elif 'clonal bone marrow b lymphocyte' in obs_text or loinc_code == '32525-8':
                             if observation.get('valueQuantity'):
                                 clonal_bone_marrow_b_lymphocytes = observation['valueQuantity'].get('value')
                         
@@ -4230,6 +4267,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                     # Accumulate new Measurement objects for bulk_create after the loop
                     # (one INSERT instead of one per observation = eliminates ~48 round-trips).
+                    _local_concepts: dict = {}   # (vocabulary, code) -> resolved concept
+                    _local_inventory: dict = {}  # (vocabulary, code, stored value) -> unit / example
                     _pending_measurements: list = []
                     _pending_provenances: list = []  # (measurement, prov_source, prov_user_id, prov_reason)
                     _t_loop_start = _time.monotonic()
@@ -4303,6 +4342,34 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             if _c.get('system') == 'http://loinc.org':
                                 obs_loinc = _c.get('code')
                                 break
+                        # A SNOMED or HealthKey (hko:) coded observation keeps its
+                        # code as the source value too, so derivation can read it;
+                        # the display name is the fallback, never a made-up code.
+                        obs_alt_vocab = obs_alt_code = None
+                        if obs_loinc is None:
+                            for _c in obs_code.get('coding', []):
+                                if _c.get('system') == SNOMED_SYSTEM and _c.get('code'):
+                                    obs_alt_vocab, obs_alt_code = 'SNOMED', _c.get('code')
+                                    break
+                                if _c.get('system') == HK_OBSERVATION_SYSTEM and _c.get('code'):
+                                    obs_alt_vocab, obs_alt_code = 'phrame-observation', _c.get('code')
+                                    break
+
+                        # Any other coded system (a hospital's own, a synthetic one)
+                        # is a source code: it keeps its code and system as the row's
+                        # identity, so it can be mapped, instead of being replaced by
+                        # the display name at the generic concept (#3044).
+                        obs_local_vocab = obs_local_code = None
+                        if obs_loinc is None and obs_alt_code is None:
+                            for _c in obs_code.get('coding', []):
+                                _lsys = (_c.get('system') or '').strip()
+                                _lcode = (_c.get('code') or '').strip()
+                                if _lsys and _lcode and _lsys != demo_system:
+                                    obs_local_code = _lcode[:255]
+                                    obs_local_vocab = (
+                                        source_vocabularies.fhir_source_vocabulary(_lsys) or _lsys
+                                    )[:255]
+                                    break
 
                         demo_code = next((c.get('code') for c in obs_code.get('coding', [])
                                           if c.get('system') == demo_system
@@ -4353,7 +4420,24 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                         if obs_loinc:
                             measurement_concept = _cc_by_loinc(obs_loinc)
-                        if not measurement_concept and obs_name:
+                        if not measurement_concept and obs_alt_code:
+                            measurement_concept = _cc_by_vocab(obs_alt_vocab, obs_alt_code)
+                        if obs_local_code and not measurement_concept:
+                            _local_key = (obs_local_vocab, obs_local_code)
+                            if _local_key not in _local_concepts:
+                                # Applies an approved mapping, else queues the code
+                                # for mapping (and mints the placeholder concept).
+                                _local_concepts[_local_key], _ = resolve_source_code(
+                                    source_code=obs_local_code,
+                                    omop_table='measurement',
+                                    source_vocabulary_id=obs_local_vocab,
+                                    source_text=obs_name or obs_local_code,
+                                    source_system='fhir-upload',
+                                    organization=upload_org,
+                                    source_unit=unit,
+                                )
+                            measurement_concept = _local_concepts[_local_key]
+                        if not measurement_concept and obs_name and not obs_local_code:
                             measurement_concept = _cc_by_name(obs_name[:50])
                         if demo_code:
                             measurement_concept = demo_unmapped
@@ -4368,7 +4452,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                             # Use LOINC code as source_value when available — it's short,
                             # unique, and avoids collisions from truncating long display names.
-                            source_value = demo_code or obs_loinc or obs_name[:50]
+                            source_value = demo_code or obs_loinc or obs_alt_code or (obs_local_code or '')[:50] or obs_name[:50]
+                            if obs_local_code and not demo_code:
+                                _entry = _local_inventory.setdefault(
+                                    (obs_local_vocab, obs_local_code, source_value),
+                                    {'unit': '', 'example': ''})
+                                if unit and not _entry['unit']:
+                                    _entry['unit'] = unit[:50]
+                                if value_number is not None and not _entry['example']:
+                                    _entry['example'] = str(value_number)[:100]
                             # LOINC 21889-1 is officially Size Tumor.  A
                             # legacy lymph-node feed may reuse that code, but
                             # only its explicit text/context can authorize the
@@ -4446,6 +4538,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             "TIMING patient=%s phase=measurements_bulk_insert elapsed=%.3fs count=%d",
                             _timing_hash, _time.monotonic() - _t_bulk_insert, len(_pending_measurements),
                         )
+
+                    # The patient holds these local codes: the Source Codes tab lists
+                    # the inventory, so a code with no entry cannot be mapped (#3044).
+                    from omop_core.models import PatientSourceCode
+                    for (_lvocab, _lcode, _lstored), _lent in _local_inventory.items():
+                        PatientSourceCode.objects.update_or_create(
+                            person=person, source_value=_lcode,
+                            source_vocabulary_id=_lvocab, omop_table='measurement',
+                            defaults={
+                                'occurrence_count': max(1, Measurement.objects.filter(
+                                    person=person, measurement_source_value=_lstored).count()),
+                                'source_unit': _lent['unit'],
+                                'example_quantity': _lent['example'],
+                            })
 
                     # --- Write OMOP Observation rows for clinical assessments ---
                     # These are non-lab FHIR observations (ECOG, TNM staging, smoking status,
@@ -4799,7 +4905,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             if concept:
                                 return concept
                         # Never mint under the licensed source vocabulary —
-                        # quarantine under HK-Drug and record the gap (#236).
+                        # quarantine under phrame-drug and record the gap (#236).
                         # Returns None only when there is no code AND no display;
                         # callers must skip the write in that case (drug_concept
                         # is NOT NULL on DrugExposure).
@@ -4825,7 +4931,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 #   1. Validate an inbound HemOnc concept_id — must be a
                                 #      currently-valid standard HemOnc Regimen.
                                 #   2. Match a real HemOnc regimen by name/synonym.
-                                #   3. Quarantine under HK-Regimen (never mint under HemOnc).
+                                #   3. Quarantine under phrame-regimen (never mint under HemOnc).
                                 _hemonc_cid = lot_data.get('hemonc_concept_id')
                                 regimen_concept = None
                                 _regimen_source_concept = None
@@ -4869,7 +4975,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                                     regimen_name, rxnav_exc,
                                                 )
                                 # Last resort: quarantine the unmatched name under
-                                # HK-Drug and record the gap.  Never pick an
+                                # phrame-drug and record the gap.  Never pick an
                                 # arbitrary Drug-domain concept — that fabricates
                                 # a wrong clinical link (#236).
                                 if regimen_concept is None and regimen_name:
@@ -5047,7 +5153,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 _report_concept = _cc_by_vocab(_vocab, _code)
                         if _report_concept is None:
                             # Never mint under the licensed source vocabulary —
-                            # quarantine under HK-Observation and record the gap (#236).
+                            # quarantine under phrame-observation and record the gap (#236).
                             _report_concept = get_or_create_quarantine_observation(
                                 source_vocabulary_id=_vocab,
                                 concept_code=_code,
@@ -5197,7 +5303,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             # Never mint under SNOMED (or any licensed
                             # vocabulary), and never pick an arbitrary
                             # Procedure-domain concept — quarantine under
-                            # HK-Procedure and record the gap (#236).
+                            # phrame-procedure and record the gap (#236).
                             # _proc_display always falls back to a placeholder,
                             # so this never returns None here.
                             _proc_concept = get_or_create_quarantine_procedure(
@@ -5742,6 +5848,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         from omop_core.services import wearable_rows as device_rows
         from omop_core.services.mappings import (
             WEARABLE_ARTIFACT_BOUNDS,
+            WEARABLE_PHONE_UNITS,
             WEARABLE_TYPE_CONCEPT_ID,
         )
         from omop_core.services.wearable_parsers import CUMULATIVE_METRICS
@@ -5784,7 +5891,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # rather than leaving it to whoever remembers to run a load.
         #
         # The vocabulary check is not redundant. lab_results.sync._ensure_concept
-        # used to mint concept_id 32865 into HK-Labs as a fallback when Athena is
+        # used to mint concept_id 32865 into phrame-labs as a fallback when Athena is
         # absent (removed, #2922) — a locally-authored row occupying a genuine
         # Athena id. Accepting one here would type every wearable row with a shadow
         # concept, which is the defect class #415 exists to eliminate.
@@ -5828,6 +5935,22 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'active_energy': 'kcal',
             'basal_energy': 'kcal',
             'body_mass': 'kg',
+            **WEARABLE_PHONE_UNITS,
+            'sleep_awake': 'h',
+            'hr_24h_mean': '/min',
+            'hr_24h_max': '/min',
+            'hr_24h_min': '/min',
+            'sedentary_time': 'h',
+            'body_bmi': 'kg/m2',
+            'body_fat_pct': '%',
+            'bp_systolic': 'mm[Hg]',
+            'bp_diastolic': 'mm[Hg]',
+            'activity_time': 'min',
+            'sleep_latency': 'min',
+            'sleep_time_in_bed': 'h',
+            'body_water_pct': '%',
+            'body_muscle_mass': 'kg',
+            'body_bone_mass': 'kg',
         }
 
         # A row is filed in its code's table (``DeviceCode.table``): the
@@ -5850,12 +5973,16 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # tables are read: a code whose mapping moved table has rows in the
         # one it left until they are relocated, and a day must not be stored
         # in each.
+        # Another device's reading of a metric is not this device's duplicate,
+        # whatever its value: each device keeps its own row (#3053).
+        other_devices = device_rows.other_device_codes(
+            person, next(iter(codes.values())).vocabulary) if codes else ()
         for metric_key, code in codes.items():
             # Filed under the device's code, or (rows from before they carried
-            # one, another device's reading) at the code's concept. A row
-            # entered in error is kept, but is not a value the patient has.
+            # one) at the code's concept. A row entered in error is kept, but
+            # is not a value the patient has.
             for row_table, row_id, row_date, row_val, row_type_id, under_code in (
-                    device_rows.existing_rows(person, code, days)):
+                    device_rows.existing_rows(person, code, days, other_devices)):
                 if row_val is not None:
                     existing_keys.add((metric_key, row_date, float(row_val)))
                     if row_type_id == WEARABLE_TYPE_CONCEPT_ID:
@@ -6744,8 +6871,8 @@ def login_view(request):
                     and GroupAccess.objects.filter(
                         identity=user, pending_email_verification=True,
                     ).exists()):
-                from patient_portal.api.email_verification import send_verification_email
-                send_verification_email(user)
+                from patient_portal.api.email_verification import _truthy, send_verification_email
+                send_verification_email(user, own_app=_truthy(request.data.get('own_app')))
                 return Response({
                     'error': 'Please verify your email address before signing in. '
                              'We have sent a new verification link to your email.',
@@ -7566,6 +7693,23 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
 
     omop_grouped = True
 
+    @action(detail=True, methods=['get'], url_path='source-row-fields',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def source_row_fields(self, request, pk=None):
+        """GET /api/v1/patient-records/{person_id}/source-row-fields/
+
+        The fields that have an OMOP source lookup, so a page can offer
+        ``field-provenance/{field}/`` only where it can answer (#3081). The
+        list does not say which of them hold rows for this patient.
+        """
+        _, _, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+
+        from omop_core.services.provenance_service import traceable_fields
+
+        return Response({'fields': traceable_fields()})
+
     @staticmethod
     def _row_page_params(request: Request):
         """``(cursor, limit)`` from the query string, or a 400 Response."""
@@ -7711,6 +7855,31 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         anchor = timezone.localtime(synced).date() if synced else None
         response = Response(metric_series.series(
             person, field, anchor, include_groups=_is_admin_actor(request)))
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    @action(detail=True, methods=['get'], url_path='wearable-summaries',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def wearable_summaries(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../wearable-summaries/
+
+        The note beside each Wearables section: a summary of its 30-day values
+        and what to do about them, written by Claude
+        (``omop_core.services.wearable_section_summary``). For a person at the
+        page who may read the record; the approved values only, so a proposed
+        one is never sent out.
+        """
+        from omop_core.services import wearable_section_summary
+
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        synced = patient_info.wearable_last_sync_at
+        anchor = timezone.localtime(synced).date() if synced else None
+        response = Response(wearable_section_summary.summaries(person, patient_info, anchor))
         response['Cache-Control'] = 'no-store'
         return response
 
@@ -8059,6 +8228,69 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
             result['deleted'] = deleted
         resp_status = status.HTTP_201_CREATED if created else status.HTTP_200_OK
         return Response(result, status=resp_status)
+
+    @action(detail=True, methods=['get', 'patch'], url_path='organization',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def organization(self, request: Request, pk: str | None = None) -> Response:
+        """GET/PATCH /api/v1/patient-records/{person_id}/organization/
+
+        The record's organization and the organizations the caller may assign
+        it to: those they can see (``get_visible_orgs``) and administer, all
+        active ones for staff. PATCH ``{"organization": "<slug>"}`` moves the
+        record, for any caller who may write that patient. A machine credential
+        and a patient on their own record are refused: choosing a tenant is a
+        professional's act.
+        """
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only a signed-in person may assign an organization.'},
+                            status=status.HTTP_403_FORBIDDEN)
+
+        user = request.user
+        from patient_portal.models import PatientUser
+        if PatientUser.objects.filter(identity=user, person=person).exists():
+            return Response({'detail': 'Only a signed-in professional may assign an organization.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        if getattr(user, 'is_staff', False):
+            options = Organization.objects.filter(is_active=True)
+        else:
+            from omop_core.authorization import can_write_patient
+            if not can_write_patient(user, person.person_id):
+                return Response({'detail': 'Access denied.'}, status=status.HTTP_403_FORBIDDEN)
+            ids = set(get_visible_orgs(user).values_list('id', flat=True))
+            ids |= set(get_admin_orgs(user).values_list('id', flat=True))
+            options = Organization.objects.filter(id__in=ids, is_active=True)
+        options = list(options.order_by('name'))
+
+        def _block():
+            current = patient_info.organization
+            return {
+                'organization': (
+                    {'id': current.pk, 'slug': current.slug, 'name': current.name}
+                    if current else None
+                ),
+                'options': [{'id': o.pk, 'slug': o.slug, 'name': o.name} for o in options],
+            }
+
+        if request.method == 'GET':
+            return Response(_block())
+
+        slug = request.data.get('organization')
+        if not isinstance(slug, str) or not slug.strip():
+            return Response({'detail': "'organization' must be an organization slug."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        target = next((o for o in options if o.slug == slug.strip()), None)
+        if target is None:
+            return Response({'detail': 'You cannot assign patients to that organization.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        with transaction.atomic():
+            record = PatientRecord.objects.select_for_update().get(pk=patient_info.pk)
+            record.organization = target
+            record.save(update_fields=['organization', 'updated_at'])
+            patient_info = record
+        return Response(_block())
 
     @action(detail=True, methods=['post'], url_path='resolve-source-codes',
             permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
@@ -12316,7 +12548,13 @@ def concept_search(request):
     if response.status_code == status.HTTP_304_NOT_MODIFIED:
         # A revalidation hit carries no body to annotate (#1457).
         return response
+    from omop_core.models import SourceCodeConceptMapping
+    page_ids = [item['concept_id'] for item in response.data.get('results', [])]
+    targets = set(SourceCodeConceptMapping.objects.filter(
+        status='approved', target_concept_id__in=page_ids,
+    ).values_list('target_concept_id', flat=True).distinct()) if page_ids else set()
     for item in response.data.get('results', []):
+        item['is_code_mapping_target'] = item['concept_id'] in targets
         # The display-name conventions and curated unit map are LOINC-specific;
         # do not infer an input type for another vocabulary from them.
         if item.get('domain_id') != 'Measurement' or item.get('vocabulary_id') != 'LOINC':
@@ -12852,6 +13090,10 @@ def mapping_stats(request):
         'chronic_overrides': {
             'total': chronic_overrides_total,
         },
+        'chronic_conditions': {
+            'indicators': ChronicConditionIndicator.objects.count(),
+            'overrides': chronic_overrides_total,
+        },
     })
 
 
@@ -13325,6 +13567,77 @@ def chronic_condition_override_detail(request, pk):
         return Response({'detail': f'An override for {obj.code} already exists'},
                         status=status.HTTP_409_CONFLICT)
     return Response(_override_json(obj))
+
+
+def _page_params(request, default=50, cap=200):
+    try:
+        page = max(int(request.query_params.get('page', 1)), 1)
+        size = min(max(int(request.query_params.get('page_size', default)), 1), cap)
+    except (TypeError, ValueError):
+        return None, None
+    return page, size
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def chronic_condition_list(request):
+    """AHRQ's Chronic Condition Indicator with HealthTree's overrides laid over it.
+
+    GET /api/v1/chronic-conditions/?search=E03&indicator=1|0|9&page=1&page_size=50
+    Reference data, no patient: the mapping pages' audience.
+    """
+    from omop_core.models import ChronicConditionIndicator
+    from omop_core.services.chronic_conditions import verdict
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Mapping access required.'}, status=status.HTTP_403_FORBIDDEN)
+    page, size = _page_params(request)
+    if page is None:
+        return Response({'detail': 'page and page_size must be whole numbers'}, status=status.HTTP_400_BAD_REQUEST)
+    qs = ChronicConditionIndicator.objects.all().order_by('code')
+    indicator = request.query_params.get('indicator', '').strip()
+    if indicator:
+        if indicator not in ('0', '1', '9'):
+            return Response({'detail': 'indicator must be 0, 1 or 9'}, status=status.HTTP_400_BAD_REQUEST)
+        qs = qs.filter(indicator=int(indicator))
+    search = request.query_params.get('search', '').strip()
+    if search:
+        qs = qs.filter(Q(code__icontains=search) | Q(description__icontains=search))
+    total = qs.count()
+    overrides = dict(ChronicConditionOverride.objects.values_list('code', 'is_chronic'))
+    results = []
+    for row in qs[(page - 1) * size: page * size]:
+        chronic, source = verdict(row.code, row.indicator, overrides)
+        results.append({'code': row.code, 'description': row.description, 'indicator': row.indicator,
+                        'chronic': chronic, 'decided_by': source})
+    release = ChronicConditionIndicator.objects.values_list('release', flat=True).first() or ''
+    return Response({'count': total, 'page': page, 'page_size': size, 'release': release, 'results': results})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def chronic_condition_frequency(request):
+    """How many patients carry each ICD-10-CM code, and whether it counts as chronic.
+
+    GET /api/v1/chronic-conditions/frequency/?search=&chronic=true|false&page=1&page_size=50
+    Counts only, never a patient: the mapping pages' audience.
+    """
+    from omop_core.services.chronic_conditions import condition_frequency
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Mapping access required.'}, status=status.HTTP_403_FORBIDDEN)
+    page, size = _page_params(request)
+    if page is None:
+        return Response({'detail': 'page and page_size must be whole numbers'}, status=status.HTTP_400_BAD_REQUEST)
+    rows, uncoded = condition_frequency()
+    chronic = request.query_params.get('chronic', '').strip().lower()
+    if chronic in ('true', 'false'):
+        rows = [r for r in rows if r['chronic'] == (chronic == 'true')]
+    elif chronic:
+        return Response({'detail': 'chronic must be true or false'}, status=status.HTTP_400_BAD_REQUEST)
+    search = request.query_params.get('search', '').strip().lower()
+    if search:
+        rows = [r for r in rows if search in r['code'].lower() or search in r['description'].lower()]
+    return Response({'count': len(rows), 'page': page, 'page_size': size, 'uncoded_patients': uncoded,
+                     'results': rows[(page - 1) * size: page * size]})
 
 
 # =============================================================================
@@ -14002,7 +14315,7 @@ class TrialSearchPreferencesViewSet(_OmopFilterMixin, viewsets.ModelViewSet):
         **This replaces `preferences`; it does not merge into it.** The
         method is PATCH and the action is called `upsert`, so the opposite
         is the natural reading and a client has already lost saved filters
-        to it (healthkey-ai/exact#444). In full:
+        to it (phrame-org/exact#444). In full:
 
         * A body carrying `preferences` **replaces the whole object**. Any
           key not in that body is gone from the stored set.
@@ -14898,7 +15211,7 @@ LOCAL_CONCEPT_VALID_END = _date(2099, 12, 31)
 
 
 def _is_local_vocabulary_id(vocabulary_id):
-    return bool(vocabulary_id and vocabulary_id.startswith('HK-'))
+    return bool(vocabulary_id and vocabulary_id.startswith('phrame-'))
 
 
 # Standard vocabularies a curator re-points a proposed mapping into. These get
@@ -14991,7 +15304,7 @@ def _serialize_code_mapping_row(concept, mapping=None, source_retirement=None,
     """One row of the Code Mapping list: a source code and where it lands.
 
     Keys read in the direction of the mapping. The source side never falls back
-    to anything on the destination concept -- doing so is what put HK-Wearable,
+    to anything on the destination concept -- doing so is what put phrame-wearable,
     a minting vocabulary, in the source column (#834). A mapping with no source
     code system reports '', which is a real state: paper labs and clinicians'
     notes carry no code system at all.
@@ -15535,9 +15848,9 @@ def _upsert_source_code_mapping(concept, data, user, mapping=None, person_id=Non
     ).strip()
     if mapping is None or 'source_vocabulary_id' in data:
         source_vocabulary_id = source_vocabularies.canonical_source_vocabulary(source_vocabulary_id)
-    if source_vocabulary_id.startswith('HK-'):
+    if source_vocabulary_id.startswith('phrame-'):
         raise serializers.ValidationError({'source_vocabulary_id': (
-            'HK-* vocabularies are minting destinations, not source code '
+            'phrame-* vocabularies are minting destinations, not source code '
             'systems. Leave this blank for an uncoded source.'
         )})
     if mapping is None or 'source_code' in data:
@@ -16970,13 +17283,13 @@ def code_mapping_suggest(request):
         source_vocab = str(source_vocab).strip()
         tables = source_vocabularies.tables_for_source_vocabulary(source_vocab)
     else:
-        # Legacy: destination_vocabulary_id → HK-* → single table.
+        # Legacy: destination_vocabulary_id → phrame-* → single table.
         vocabulary_id = str(request.data.get('destination_vocabulary_id') or '').strip()
         table = _table_for_hk_vocabulary(vocabulary_id)
         if table is None:
             return Response(
                 {'destination_vocabulary_id': (
-                    f'Suggest works on the HK-* vocabularies, not {vocabulary_id!r}. '
+                    f'Suggest works on the phrame-* vocabularies, not {vocabulary_id!r}. '
                     'Standard vocabularies hold destinations to re-point into, not '
                     'source codes to propose for.'
                 )},
@@ -17481,9 +17794,9 @@ def code_mapping_reference(request):
 
     Source and destination are deliberately different lists. A source code
     system is something codes arrive *in* -- ICD-10, LOINC, an NDC -- and is
-    never an HK-* vocabulary, because those are where we mint destinations.
+    never an phrame-* vocabulary, because those are where we mint destinations.
     A destination vocabulary is either a standard one a curator re-points into
-    or an HK-* one an import minted under.
+    or an phrame-* one an import minted under.
 
     The source list is scoped by domain and comes from the static catalogue in
     ``services/source_vocabularies``, not from the ``vocabulary`` table: most
@@ -17854,7 +18167,7 @@ def code_mapping_accuracy_analytics(request):
     })
 
 
-# HK-* vocabulary -> the clinical table whose concept-0 rows it curates. The
+# phrame-* vocabulary -> the clinical table whose concept-0 rows it curates. The
 # inverse of _QUARANTINE_TARGETS, which the resolver keys the other way.
 def _table_for_hk_vocabulary(vocabulary_id):
     for table, (hk_vocab, *_rest) in _QUARANTINE_TARGETS.items():
@@ -17967,7 +18280,7 @@ def _code_mapping_reference_payload(user=None):
         ).order_by('vocabulary_id')
     }
     hk_vocabularies = list(
-        Vocabulary.objects.filter(vocabulary_id__startswith='HK-')
+        Vocabulary.objects.filter(vocabulary_id__startswith='phrame-')
         .order_by('vocabulary_id')
         .values_list('vocabulary_id', 'vocabulary_name')
     )
@@ -17997,7 +18310,7 @@ def _code_mapping_reference_payload(user=None):
             .values_list('vocabulary_id', flat=True)
         ),
         # Tab order: the standard vocabularies a curator re-points into first,
-        # then the HK-* buckets imports fill.
+        # then the phrame-* buckets imports fill.
         'destination_vocabularies': [
             {'vocabulary_id': v, 'vocabulary_name': n, 'is_local': False}
             for v, n in standard
@@ -18655,6 +18968,70 @@ def field_mapping_detail(request, pk):
     serializer.is_valid(raise_exception=True)
     serializer.save()
     return Response(serializer.data)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def field_mapping_additional_concepts(request, pk):
+    """GET: the further concepts that feed a field. POST: attach one (#3008).
+
+    Anyone who writes mappings proposes one; approving (``status: approved``) is
+    an approval, so staff and org admins only, as it is for the mapping itself.
+    """
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services import field_additional_concepts as extras
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
+    mapping = FieldConceptMapping.objects.filter(pk=pk).first()
+    if mapping is None:
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(extras.listing(mapping))
+    if not _can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
+    approve = request.data.get('status') == 'approved'
+    if approve and not _can_approve_mappings(request.user):
+        return Response({'detail': 'Only org admins and staff can approve mappings.'},
+                        status=status.HTTP_403_FORBIDDEN)
+    try:
+        extra = extras.add(
+            mapping,
+            concept_id=request.data.get('concept_id'),
+            vocabulary_id=str(request.data.get('vocabulary_id') or ''),
+            concept_code=str(request.data.get('concept_code') or ''),
+            source_value=str(request.data.get('source_value') or ''),
+            approve=approve, user=request.user,
+        )
+    except extras.AdditionalConceptError as error:
+        return Response({'detail': error.message, 'code': error.code}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(extras.serialize(extra), status=status.HTTP_201_CREATED)
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def field_mapping_additional_concept_detail(request, pk, extra_id):
+    """PATCH ``{status}`` or DELETE one additional concept of a field mapping (#3008)."""
+    from omop_core.models import FieldConceptMappingConcept
+    from omop_core.services import field_additional_concepts as extras
+    if not _can_manage_mappings(request.user):
+        return Response({'detail': 'Mapping curator access required.'}, status=status.HTTP_403_FORBIDDEN)
+    extra = FieldConceptMappingConcept.objects.select_related('concept', 'mapping').filter(
+        pk=extra_id, mapping_id=pk).first()
+    if extra is None:
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+    # Changing what an approved concept does is an approval, as for the mapping.
+    if (extra.status == 'approved' or request.data.get('status') == 'approved') \
+            and not _can_approve_mappings(request.user):
+        return Response({'detail': 'Only org admins and staff can change approved mappings.'},
+                        status=status.HTTP_403_FORBIDDEN)
+    if request.method == 'DELETE':
+        extra.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    try:
+        extras.set_status(extra, str(request.data.get('status') or ''), request.user)
+    except extras.AdditionalConceptError as error:
+        return Response({'detail': error.message, 'code': error.code}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(extras.serialize(extra))
 
 
 @api_view(['POST'])

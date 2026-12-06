@@ -419,10 +419,14 @@ def test_a_daily_summary_becomes_the_days_six_metrics():
         'restingHeartRateInBeatsPerMinute': 52,
         'moderateIntensityDurationInSeconds': 1200, 'vigorousIntensityDurationInSeconds': 630,
         'averageStressLevel': 30, 'floorsClimbed': 4,
+        'minHeartRateInBeatsPerMinute': 47, 'maxHeartRateInBeatsPerMinute': 151,
+        'averageHeartRateInBeatsPerMinute': 66,
     }]})
     assert values(push) == {
         ('steps', DAY): 8123.0, ('distance', DAY): 6.4, ('active_energy', DAY): 450.0,
         ('basal_energy', DAY): 1700.0, ('resting_hr', DAY): 52.0, ('active_minutes', DAY): 30.5,
+        ('flights_climbed', DAY): 4.0, ('hr_24h_min', DAY): 47.0, ('hr_24h_max', DAY): 151.0,
+        ('hr_24h_mean', DAY): 66.0,
     }
     assert all(isinstance(sample, WearableSample) for sample in push.samples[USER])
     assert push.deregistered == set() and push.permissions == {} and push.readings == {}
@@ -436,9 +440,29 @@ def test_sleep_is_the_sleep_stages_and_falls_back_to_the_duration():
         {'userId': 'other-user', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000},
         {'userId': 'no-sleep', 'calendarDate': '2026-11-20', 'durationInSeconds': 0},
     ]})
-    assert values(push) == {('sleep_duration', DAY): 7.0}
+    # The night's stages are each a metric of their own, in hours.
+    assert values(push) == {
+        ('sleep_duration', DAY): 7.0, ('sleep_deep_duration', DAY): 1.5,
+        ('sleep_light_duration', DAY): 4.0, ('sleep_rem_duration', DAY): 1.5,
+        ('sleep_awake', DAY): 0.5,
+    }
     assert values(push, 'other-user') == {('sleep_duration', DAY): 7.5}
     assert 'no-sleep' not in push.samples
+
+
+def test_body_composition_and_blood_pressure_are_read_from_their_measurement_time():
+    # 2026-11-20 12:00 UTC; a measurement has no calendarDate or start time.
+    at = 1_795_176_000
+    push = read({
+        'bodyComps': [{'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+                       'weightInGrams': 71500, 'bodyMassIndex': 23.4, 'bodyFatInPercent': 18.2}],
+        'bloodPressures': [{'userId': USER, 'measurementTimeInSeconds': at, 'systolic': 118,
+                            'diastolic': 76, 'pulse': 60}],
+    })
+    assert values(push) == {
+        ('body_mass', DAY): 71.5, ('body_bmi', DAY): 23.4, ('body_fat_pct', DAY): 18.2,
+        ('bp_systolic', DAY): 118.0, ('bp_diastolic', DAY): 76.0,
+    }
 
 
 def test_hrv_and_vo2_max_are_read_from_their_own_types():
@@ -560,3 +584,76 @@ def test_a_body_that_holds_nothing_storable_is_read_as_nothing(payload):
     push = read(payload)
     assert push.samples == {} and push.readings == {}
     assert push.deregistered == set() and push.permissions == {}
+
+
+# ── A scale's extras, activities and health snapshots (#3048) ────────────────
+
+def test_a_scale_gives_body_water_muscle_and_bone_mass_in_percent_and_kilograms():
+    push = read({'bodyComps': [{
+        'userId': USER, 'measurementTimeInSeconds': 1_795_176_000, 'measurementTimeOffsetInSeconds': 0,
+        'weightInGrams': 71500, 'bodyWaterInPercent': 55.2, 'muscleMassInGrams': 31200,
+        'boneMassInGrams': 3100}]})
+    assert values(push) == {
+        ('body_mass', DAY): 71.5, ('body_water_pct', DAY): 55.2,
+        ('body_muscle_mass', DAY): 31.2, ('body_bone_mass', DAY): 3.1,
+    }
+
+
+def _weigh_in(at, grams, **more):
+    return {'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+            'weightInGrams': grams, **more}
+
+
+def test_two_weigh_ins_of_one_day_keep_the_later_one_whatever_order_they_arrive_in():
+    early, late = _weigh_in(1_795_176_000, 90170), _weigh_in(1_795_179_780, 93710)
+    for body in ([early, late], [late, early]):
+        assert values(read({'bodyComps': body})) == {('body_mass', DAY): 93.71}
+
+
+def test_an_earlier_weigh_in_still_gives_what_the_later_one_did_not_measure():
+    # Each metric is the latest measurement that has it.
+    push = read({'bodyComps': [
+        _weigh_in(1_795_179_780, 93710),
+        _weigh_in(1_795_176_000, 90170, bodyFatInPercent=21.5),
+    ]})
+    assert values(push) == {('body_mass', DAY): 93.71, ('body_fat_pct', DAY): 21.5}
+
+
+def test_two_blood_pressures_of_one_day_keep_the_later_one():
+    def reading(at, systolic, diastolic):
+        return {'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+                'systolic': systolic, 'diastolic': diastolic}
+    push = read({'bloodPressures': [reading(1_795_179_780, 121, 79), reading(1_795_176_000, 135, 88)]})
+    assert values(push) == {('bp_systolic', DAY): 121.0, ('bp_diastolic', DAY): 79.0}
+
+
+def test_a_days_activities_are_added_across_pushes_and_one_sent_again_counts_once():
+    first = read({'activities': [
+        {'userId': USER, 'summaryId': 'a1', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 1800, 'activityType': 'RUNNING'},
+        # Longer than any workout: a session nobody ended.
+        {'userId': USER, 'summaryId': 'a0', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 86400}]})
+    assert values(first) == {}        # held as readings, not as the day's value
+    stored, samples = go.merge_readings({}, first.readings[USER], today=TODAY)
+    assert samples == [WearableSample(metric_key='workout_minutes', date=DAY, value=30.0)]
+    second = read({'activities': [
+        {'userId': USER, 'summaryId': 'a2', 'startTimeInSeconds': 1_795_190_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 2700},
+        {'userId': USER, 'summaryId': 'a1', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,
+         'durationInSeconds': 1800}]})
+    stored, samples = go.merge_readings(stored, second.readings[USER], today=TODAY)
+    assert samples == [WearableSample(metric_key='workout_minutes', date=DAY, value=75.0)]
+
+
+def test_a_health_snapshots_sdrr_is_sdnn_and_a_days_snapshots_are_averaged():
+    def snapshot(summary_id, sdrr):
+        return {'userId': USER, 'summaryId': summary_id, 'calendarDate': '2026-11-20',
+                'summaries': [{'summaryType': 'heart_rate', 'avgValue': 60},
+                              {'summaryType': 'rmssd_hrv', 'avgValue': 30},
+                              {'summaryType': 'sdrr_hrv', 'avgValue': sdrr}]}
+    push = read({'healthSnapshot': [snapshot('s1', 40), snapshot('s2', 50), 'junk',
+                                    {'userId': USER, 'calendarDate': '2026-11-20', 'summaries': 'x'}]})
+    assert values(push) == {}
+    _stored, samples = go.merge_readings({}, push.readings[USER], today=TODAY)
+    assert samples == [WearableSample(metric_key='hrv_sdnn', date=DAY, value=45.0)]

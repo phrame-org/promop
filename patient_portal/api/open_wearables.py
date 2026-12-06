@@ -21,7 +21,7 @@ the upload history are the ``export.zip`` upload's.
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -207,6 +207,56 @@ def connection(request):
         Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
         OpenWearablesConnection.objects.filter(person=person).delete()
     return Response(_describe(None))
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@throttle_classes([UserRateThrottle])
+def unrecognized_types(request):
+    """What phones send that this server does not read (#2963), for an administrator.
+
+    ``GET open-wearables/unrecognized-types/`` adds up every connection's
+    count per HealthKit or Health Connect type: ``{types: [{type, records,
+    phones, first_seen, last_seen}], connections}`` most records first;
+    ``?person_id=`` narrows it to one patient's phones. Counts and dates only,
+    never a value. Staff, and org admins for the patients of their own
+    organizations (a person_id outside them reads as nothing), signed in: not a
+    patient, an analyst or a machine credential.
+    """
+    from omop_core.services.access import get_admin_orgs
+
+    admin_orgs = get_admin_orgs(request.user)
+    if (not is_interactive_session(request)
+            or not (request.user.is_staff or admin_orgs.exists())):
+        return Response({'error': 'Administrators only.'}, status=status.HTTP_403_FORBIDDEN)
+    rows = OpenWearablesConnection.objects.exclude(unrecognized_types={})
+    person_id = request.query_params.get('person_id')
+    if person_id:
+        if not person_id.isdigit():
+            return Response({'error': 'person_id must be a number.'}, status=status.HTTP_400_BAD_REQUEST)
+        rows = rows.filter(person_id=int(person_id))
+    if not request.user.is_staff:
+        rows = rows.filter(person__patient_record__organization__in=admin_orgs)
+    totals = {}
+    seen_connections = 0
+    for held in rows.values_list('unrecognized_types', flat=True).iterator():
+        if not isinstance(held, dict):
+            continue
+        seen_connections += 1
+        for name, entry in held.items():
+            if not isinstance(entry, dict):
+                continue
+            total = totals.setdefault(name, {'type': name, 'records': 0, 'phones': 0,
+                                             'first_seen': None, 'last_seen': None})
+            total['records'] += int(entry.get('records') or 0)
+            total['phones'] += 1
+            first, last = entry.get('first_seen'), entry.get('last_seen')
+            if first and (total['first_seen'] is None or first < total['first_seen']):
+                total['first_seen'] = first
+            if last and (total['last_seen'] is None or last > total['last_seen']):
+                total['last_seen'] = last
+    ordered = sorted(totals.values(), key=lambda t: (-t['records'], t['type']))
+    return Response({'types': ordered, 'connections': seen_connections})
 
 
 @api_view(['POST'])
@@ -430,6 +480,9 @@ def _ingest(device, provider, device_type, batch):
         open_wearables.close_idle_days(row, now)
         outcome.update(stored=applied.counted, repeated=applied.repeated, late=applied.late)
         row.last_sync_at = now
+        if batch.unrecognized_counts:
+            row.unrecognized_types = open_wearables.merge_unrecognized(
+                row.unrecognized_types, batch.unrecognized_counts, now)
         if batch.newest is not None:
             synced = dict(row.synced_until or {})
             try:
@@ -439,7 +492,7 @@ def _ingest(device, provider, device_type, batch):
             if held is None or batch.newest > held:
                 synced[provider] = batch.newest.isoformat()
             row.synced_until = synced
-        row.save(update_fields=['last_sync_at', 'synced_until'])
+        row.save(update_fields=['last_sync_at', 'synced_until', 'unrecognized_types'])
         if not applied.samples:
             return None, outcome
         # A day's value here is the day's total so far, so it replaces what
@@ -556,6 +609,80 @@ def sync_status(request, user_id):
         'historicalSyncCompleted': None,
         'syncedUntil': (device.connection.synced_until or {}).get(provider),
         'dataTypes': [],
+    })
+
+
+#: The newest days of each series the phone is sent (the web tab reads up to a
+#: year; a phone's chart shows the recent past).
+SUMMARY_DAYS = 90
+
+
+def _number(value):
+    """A stored aggregate as JSON: Decimal and int become numbers, text stays."""
+    from decimal import Decimal
+    return float(value) if isinstance(value, Decimal) else value
+
+
+def _slim_days(days, end):
+    """The newest ``SUMMARY_DAYS`` days up to *end*, with only what a chart draws."""
+    if end is not None:
+        floor = (end - timedelta(days=SUMMARY_DAYS - 1)).isoformat()
+        days = [d for d in days if d['date'] >= floor]
+    return [{'date': d['date'], 'value': d['value'], 'in_window': d['in_window'],
+             'counted': d['counted'], 'status': d['status']} for d in days]
+
+
+@require_http_methods(['GET'])
+def wearable_summary(request, user_id):
+    """Every 30-day aggregate on the Wearables tab, with the daily series behind it.
+
+    What the patient sees on the web tab, for the phone: the stored value of
+    each aggregate (all devices that feed the record: Apple, Garmin, Oura) and
+    the day-by-day values it was taken over, per device where two or more feed
+    a metric. A phone is known by its token, and a token names one record, so
+    this reads that patient's own record and no other.
+    """
+    from omop_core.models import PatientRecord
+    from omop_core.services import wearable_metric_series as metric_series
+    from omop_core.services.provisional_record import overlay
+
+    if not open_wearables.enabled():
+        return _off()
+    device, refused = _device(request, user_id)
+    if refused is not None:
+        return refused
+    person = Person.objects.filter(open_wearables_connection=device.connection_id).first()
+    if person is None:
+        return _json({'detail': NOT_SIGNED_IN}, 401)
+    if not record_permitted(person):
+        return _json({'detail': 'This record is switched off.'}, 403)
+    record = PatientRecord.objects.filter(person=person).first()
+    shown = overlay(record, lists=False, custom=False)[0] if record is not None else None
+    synced = getattr(shown, 'wearable_last_sync_at', None)
+    anchor = timezone.localtime(synced).date() if synced else None
+    metrics = []
+    for field in metric_series.FIELD_METRICS:
+        one = metric_series.series(person, field, anchor, include_groups=False)
+        end = anchor or (date.fromisoformat(one['days'][-1]['date']) if one['days'] else None)
+        metrics.append({
+            'field': field,
+            'label': one['label'],
+            'metric': one['metric'],
+            'statistic': one['statistic'],
+            'aggregate': one['aggregate'],
+            'value': _number(getattr(shown, field, None)),
+            'window': one['window'],
+            'days': _slim_days(one['days'], end),
+            'sources': [{'source': src['source'], 'label': src['label'], 'value': _number(src['value']),
+                         'days': _slim_days(src['days'], end)}
+                        # One device's series is `days` above; the phone gets the split only for several.
+                        for src in (one.get('sources') or []) if len(one['sources']) > 1],
+        })
+    coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
+    return _json({
+        'last_sync_at': synced.isoformat() if synced else None,
+        'coverage_ratio': _number(coverage),
+        'metrics': metrics,
     })
 
 

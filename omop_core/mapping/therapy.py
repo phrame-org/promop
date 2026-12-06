@@ -12,7 +12,7 @@ is the single choke point for resolving a regimen/drug *name* to a concept:
   3. ``get_or_create_quarantine_regimen`` / ``get_or_create_quarantine_drug`` /
      ``get_or_create_quarantine_observation`` /
      ``get_or_create_quarantine_procedure`` — mint under the local
-     HK-Regimen / HK-Drug / HK-Observation / HK-Procedure quarantine
+     phrame-regimen / phrame-drug / phrame-observation / phrame-procedure quarantine
      vocabularies (``standard_concept=None``, ``source='HealthKey'``) and
      record a ``RegimenMappingGap`` row so the unmatched name is visible for
      curation.
@@ -44,16 +44,16 @@ logger = logging.getLogger(__name__)
 
 HEMONC_VOCAB_ID = 'HemOnc'
 REGIMEN_CONCEPT_CLASS_ID = 'Regimen'
-HK_REGIMEN_VOCAB_ID = 'HK-Regimen'
-HK_DRUG_VOCAB_ID = 'HK-Drug'
-HK_OBSERVATION_VOCAB_ID = 'HK-Observation'
-HK_PROCEDURE_VOCAB_ID = 'HK-Procedure'
+HK_REGIMEN_VOCAB_ID = 'phrame-regimen'
+HK_DRUG_VOCAB_ID = 'phrame-drug'
+HK_OBSERVATION_VOCAB_ID = 'phrame-observation'
+HK_PROCEDURE_VOCAB_ID = 'phrame-procedure'
 SOURCE_HEALTHKEY = 'HealthKey'
 
-# HK-Regimen / HK-Drug are seeded by migration 0118; the others are created
-# here on first use (same on-demand pattern as HK-Labs in lab_results/sync.py).
-HK_LABS_VOCAB_ID = 'HK-Labs'
-HK_CONDITION_VOCAB_ID = 'HK-Condition'
+# phrame-regimen / phrame-drug are seeded by migration 0118; the others are created
+# here on first use (same on-demand pattern as phrame-labs in lab_results/sync.py).
+HK_LABS_VOCAB_ID = 'phrame-labs'
+HK_CONDITION_VOCAB_ID = 'phrame-condition'
 
 _HK_VOCAB_DEFAULTS = {
     HK_REGIMEN_VOCAB_ID: 'HealthKey local regimen quarantine',
@@ -124,7 +124,7 @@ def match_hemonc_regimen_by_name(name):
 
 
 def is_assertable_regimen(concept: Concept | None) -> bool:
-    """True for a valid HemOnc regimen or a live HK-Regimen quarantine concept."""
+    """True for a valid HemOnc regimen or a live phrame-regimen quarantine concept."""
     if concept is None:
         return False
     if validate_hemonc_regimen(concept):
@@ -225,7 +225,7 @@ def _get_or_create_quarantine_concept(*, vocabulary_id, domain_id,
     if vocabulary_id == HK_LABS_VOCAB_ID:
         # No importer creates a local lab concept: a curator mints one through
         # code-mappings/mint-destination/ (#2922).
-        raise ValueError('HK-Labs concepts are minted only through the curator mint endpoint.')
+        raise ValueError('phrame-labs concepts are minted only through the curator mint endpoint.')
 
     original_code = concept_code
     normalized_name = normalize_regimen_name(concept_name)
@@ -302,7 +302,7 @@ def _get_or_create_quarantine_concept(*, vocabulary_id, domain_id,
 
 
 def get_or_create_quarantine_regimen(name, source_system='fhir-upload'):
-    """Mint (or fetch) a quarantine regimen concept under HK-Regimen for an
+    """Mint (or fetch) a quarantine regimen concept under phrame-regimen for an
     unmatched regimen name, and record the mapping gap.
 
     NEVER writes to the HemOnc vocabulary.
@@ -328,7 +328,7 @@ def get_or_create_quarantine_regimen(name, source_system='fhir-upload'):
 
 def get_or_create_quarantine_drug(*, source_vocabulary_id, concept_code,
                                   concept_name, source_system='fhir-upload'):
-    """Mint (or fetch) a quarantine drug concept under HK-Drug for a drug
+    """Mint (or fetch) a quarantine drug concept under phrame-drug for a drug
     code/name that matched nothing in the licensed vocabularies, and record
     the mapping gap.
 
@@ -357,7 +357,7 @@ def get_or_create_quarantine_drug(*, source_vocabulary_id, concept_code,
 
 def get_or_create_quarantine_observation(*, source_vocabulary_id, concept_code,
                                          concept_name, source_system='fhir-upload'):
-    """Mint (or fetch) a quarantine observation concept under HK-Observation
+    """Mint (or fetch) a quarantine observation concept under phrame-observation
     for a DiagnosticReport/observation code that matched nothing in the
     licensed vocabularies, and record the mapping gap.
 
@@ -386,7 +386,7 @@ def get_or_create_quarantine_observation(*, source_vocabulary_id, concept_code,
 
 def get_or_create_quarantine_procedure(*, source_vocabulary_id, concept_code,
                                        concept_name, source_system='fhir-upload'):
-    """Mint (or fetch) a quarantine procedure concept under HK-Procedure for a
+    """Mint (or fetch) a quarantine procedure concept under phrame-procedure for a
     procedure code/name that matched nothing in the licensed vocabularies, and
     record the mapping gap.
 

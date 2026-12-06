@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 
 from omop_core.models import PatientRecord
 from omop_core.services import wearable_metric_series as series
-from omop_core.services.mappings import WEARABLE_CONCEPT_CODE, WEARABLE_METRIC_FIELDS
+from omop_core.services.mappings import WEARABLE_CONCEPT_CODE, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS
 from tests.factories import ConceptFactory, DomainFactory, VocabularyFactory
 from tests.test_omop_rows_by_concept import (  # noqa: F401  (world is a fixture)
     HOSPITAL_TYPE_ID, client_as, measurement, observation, world,
@@ -42,7 +42,7 @@ def test_every_30_day_field_has_a_metric():
     """A field the Wearables tab shows is a field the series can read."""
     declared = {name for entries in WEARABLE_METRIC_FIELDS.values() for name, _ in entries}
     assert set(series.FIELD_METRICS) == declared
-    assert all(metric in WEARABLE_CONCEPT_CODE for metric, _ in series.FIELD_METRICS.values())
+    assert all(metric in WEARABLE_FIELD_CODES for metric, _ in series.FIELD_METRICS.values())
 
 
 def test_steps_are_a_days_total_with_the_window_marked(world):
@@ -271,3 +271,111 @@ def test_with_no_accepted_reading_the_provisional_days_are_the_value(world):
     anchor(w)
     day, = get(w, 'staff', 'resting_heart_rate_avg_30d').json()['days']
     assert day['status'] == 'provisional' and day['counted'] is True
+
+
+# ── Two devices, one concept: each device's own series and value ─────────────────────
+
+def hold(w, vocabulary, code, table='observation'):
+    from omop_core.models import PatientSourceCode
+    PatientSourceCode.objects.create(
+        person=w['person'], source_vocabulary_id=vocabulary, source_value=code, omop_table=table)
+
+
+def device_obs(w, concept, day, *, value, source):
+    """An importer's row, as a device sync writes it (the wearable type concept)."""
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    return observation(w, concept, day, value=value, source=source, type_id=WEARABLE_TYPE_CONCEPT_ID)
+
+
+def test_two_devices_at_one_concept_are_two_series_with_their_own_values(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    for offset, (garmin, oura) in enumerate(((8000, 7000), (9000, 7600))):
+        day = DAY - timedelta(days=offset)
+        device_obs(w, w['steps'].concept_id, day, value=garmin, source='steps')
+        device_obs(w, w['steps'].concept_id, day, value=oura, source='oura_steps')
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+
+    assert [s['source'] for s in body['sources']] == ['Garmin', 'Oura']
+    by = {s['source']: s for s in body['sources']}
+    assert by['Garmin']['label'] == 'Garmin' and by['Oura']['label'] == 'Oura Ring'
+    assert [d['value'] for d in by['Garmin']['days']] == [9000, 8000]
+    assert [d['value'] for d in by['Oura']['days']] == [7600, 7000]
+    # the stored field's own aggregate (a median) over each device's counted days
+    assert by['Garmin']['value'] == 8500 and by['Oura']['value'] == 7300
+    # the combined series is one device's day, never both added (#3023): the larger stands
+    assert [d['value'] for d in body['days']] == [9000, 8000]
+
+
+def test_the_stored_steps_do_not_add_two_devices(world):
+    """The derivation counts a day once however many devices reported it (#3023)."""
+    from omop_core.services.patient_record_service import refresh_patient_record
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=7000, source='oura_steps')
+    refresh_patient_record(w['person'])
+    record = PatientRecord.objects.get(person=w['person'])
+    assert record.median_daily_steps_30d == 8000
+
+
+def test_one_device_is_named_as_the_source(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    anchor(w)
+    listed = get(w, 'staff', 'median_daily_steps_30d').json()['sources']
+    assert [(s['source'], s['label'], s['value']) for s in listed] == [('Garmin', 'Garmin', 8000)]
+
+
+def test_rows_no_device_holds_are_not_a_source_on_their_own(world):
+    w = world
+    observation(w, w['steps'].concept_id, DAY, value=100, source='hospital-steps')
+    anchor(w)
+    assert get(w, 'staff', 'median_daily_steps_30d').json()['sources'] == []
+
+
+def test_a_row_no_device_holds_is_another_source(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    observation(w, w['steps'].concept_id, DAY, value=100, source='hospital-steps')
+    anchor(w)
+    listed = get(w, 'staff', 'median_daily_steps_30d').json()['sources']
+    assert [(s['source'], s['label']) for s in listed] == [
+        ('Garmin', 'Garmin'), ('other', 'Other sources')]
+
+
+def test_a_hospital_row_spelled_like_a_device_code_is_not_the_devices(world):
+    """Only an importer's row (the wearable type concept) can be a device's."""
+    w = world
+    hold(w, 'Garmin', 'steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    observation(w, w['steps'].concept_id, DAY, value=100, source='steps', type_id=HOSPITAL_TYPE_ID)
+    anchor(w)
+    by = {s['source']: s for s in get(w, 'staff', 'median_daily_steps_30d').json()['sources']}
+    assert by['Garmin']['days'][0]['value'] == 8000
+    assert by['other']['days'][0]['value'] == 100
+
+
+def test_the_query_count_does_not_grow_with_the_devices_rows(world):
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+
+    def count():
+        with CaptureQueriesContext(connection) as queries:
+            assert get(w, 'staff', 'median_daily_steps_30d').status_code == 200
+        return len(queries)
+
+    device_obs(w, w['steps'].concept_id, DAY, value=8000, source='steps')
+    device_obs(w, w['steps'].concept_id, DAY, value=7000, source='oura_steps')
+    few = count()
+    for offset in range(1, 20):
+        day = DAY - timedelta(days=offset)
+        device_obs(w, w['steps'].concept_id, day, value=8000, source='steps')
+        device_obs(w, w['steps'].concept_id, day, value=7000, source='oura_steps')
+    assert count() == few

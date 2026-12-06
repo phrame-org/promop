@@ -3,7 +3,7 @@
 ## Scope and preserved work
 
 Prepare a separate PR against PROMOP `dev`, based on `550dc132`, preserving
-published [#1987](https://github.com/healthkey-ai/promop/pull/1987) on `cb-v2`
+published [#1987](https://github.com/phrame-org/promop/pull/1987) on `cb-v2`
 unchanged. This port selects the clinical SDK, projection, descriptor, provenance
 and API changes; it excludes therapy-attestation, its migration chain, unrelated
 DRF/bulk-error changes and frontend history.

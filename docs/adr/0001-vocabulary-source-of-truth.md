@@ -2,7 +2,7 @@
 
 **Status:** Proposed cross-repository policy (originally 2026-07-22; revised
 2026-09-14). The release-pinned mirror direction records the decision in
-[#337](https://github.com/healthkey-ai/promop/issues/337); shared governance and
+[#337](https://github.com/phrame-org/promop/issues/337); shared governance and
 consumer conformance are separate from implementation of the PRomop APIs.
 **Deciders:** PRomop, EXACT, CancerBot and SoC maintainers.
 **Supersession scope:** the earlier EXACT/SoC cross-vocabulary mapping proposals;

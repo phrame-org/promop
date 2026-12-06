@@ -107,7 +107,7 @@ def test_a_proposal_that_does_not_qualify_writes_nothing(world, why):
     elif why == 'rejected':
         kwargs['status'] = 'rejected'
     elif why == 'placeholder':
-        target = ConceptFactory(standard_concept=None)   # an HK-* placeholder is not standard
+        target = ConceptFactory(standard_concept=None)   # an phrame-* placeholder is not standard
     elif why == 'wrong domain':
         domain = DomainFactory(domain_id='Condition', domain_name='Condition')
         target = ConceptFactory(domain=domain, concept_class=ConceptClassFactory(

@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from omop_core.models import Concept, Measurement, Person
+from omop_core.models import Concept, Measurement, PatientRecord, Person
 from omop_core.services.patient_record_service import (
     _get_laboratory_data,
     _get_mm_specific_data,
@@ -331,7 +331,7 @@ def test_flc_pair_uses_collection_time_not_row_order():
 def test_refresh_does_not_pair_flc_from_different_events():
     person = PersonFactory()
     _measure(person, '33358-3', 0.1)
-    _measure(person, '32730-5', 50.0)
+    _measure(person, '42482-0', 50.0)
     _measure(person, '36916-5', 150.0, date='2023-01-01', unit='mg/L')
     _measure(person, '33944-0', 75.0, date='2024-06-01', unit='mg/L')
 
@@ -343,7 +343,7 @@ def test_refresh_does_not_pair_flc_from_different_events():
 def test_refresh_uses_a_same_event_flc_pair():
     person = PersonFactory()
     _measure(person, '33358-3', 0.1)
-    _measure(person, '32730-5', 50.0)
+    _measure(person, '42482-0', 50.0)
     _measure(person, '36916-5', 150.0, date='2024-06-01', unit='mg/L')
     _measure(person, '33944-0', 75.0, date='2024-06-01', unit='mg/L')
 
@@ -389,7 +389,7 @@ def test_slim_sixty_criterion_fires_on_ehr_coded_marrow_result():
     assert _get_mm_specific_data(person)['meets_slim'] is True
 
 
-def test_slim_sixty_criterion_does_not_fire_below_threshold():
+def test_slim_is_unknown_when_only_marrow_is_assessed_and_below_threshold():
     """12 % fails Sixty, and no chain pair was assessed, so the answer is not
     "not met": a criterion with no evidence is unknown (#2876)."""
     person = PersonFactory()
@@ -568,6 +568,42 @@ def test_slim_still_reads_generator_display_names():
     )
 
     assert _get_mm_specific_data(person)['meets_slim'] is True
+
+
+def test_slim_is_unknown_without_any_evidence():
+    """A patient with no marrow or light-chain result is not a negative."""
+    person = PersonFactory()
+    _measure(person, '718-7', 13.0, source_value='Hemoglobin')
+
+    data = _get_mm_specific_data(person)
+    assert 'meets_slim' in data
+    assert data['meets_slim'] is None
+
+
+def test_slim_is_false_only_when_both_criteria_are_assessed_and_unmet():
+    person = PersonFactory()
+    _measure(person, '11118-7', 12.0)
+    _measure(person, '36916-5', 300.0, unit='mg/L')
+    _measure(person, '33944-0', 250.0, unit='mg/L')
+
+    assert _get_mm_specific_data(person)['meets_slim'] is False
+
+
+def test_slim_impossible_marrow_value_is_not_evidence():
+    person = PersonFactory()
+    _measure(person, '11118-7', -1.0)
+    _measure(person, '36916-5', 300.0, unit='mg/L')
+    _measure(person, '33944-0', 250.0, unit='mg/L')
+
+    assert _get_mm_specific_data(person)['meets_slim'] is None
+
+
+def test_refresh_replaces_a_stored_false_with_unknown():
+    person = PersonFactory()
+    record = refresh_patient_record(person)
+    PatientRecord.objects.filter(pk=record.pk).update(meets_slim=False)
+
+    assert refresh_patient_record(person).meets_slim is None
 
 
 def test_mm_measurement_lookups_use_shared_prefetch():

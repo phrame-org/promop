@@ -985,7 +985,8 @@ def test_a_proposal_of_today_is_not_overwritten_by_the_fact_that_approves_it(sno
 
 # --- what the read costs -------------------------------------------------------------------
 
-READ_EXTRA_BOUND = 9
+# One more reads the fields a curator set read-only (#2979).
+READ_EXTRA_BOUND = 10
 
 
 @PORT_2958

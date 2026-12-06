@@ -87,13 +87,13 @@ const STANDARD_BADGE: Record<string, { label: string; className: string }> = {
   C: { label: "Classification", className: "bg-slate-100 text-slate-600" },
 };
 
-/** Maps omop_table to the default HK-* vocabulary and domain for minting. Mirrors _QUARANTINE_TARGETS in code_resolution.py. */
+/** Maps omop_table to the default phrame-* vocabulary and domain for minting. Mirrors _QUARANTINE_TARGETS in code_resolution.py. */
 const OMOP_TABLE_DEFAULTS: Record<string, { vocabulary_id: string; domain_id: string }> = {
-  measurement: { vocabulary_id: "HK-Labs", domain_id: "Measurement" },
-  observation: { vocabulary_id: "HK-Observation", domain_id: "Observation" },
-  condition: { vocabulary_id: "HK-Condition", domain_id: "Condition" },
-  drug_exposure: { vocabulary_id: "HK-Drug", domain_id: "Drug" },
-  procedure: { vocabulary_id: "HK-Procedure", domain_id: "Procedure" },
+  measurement: { vocabulary_id: "phrame-labs", domain_id: "Measurement" },
+  observation: { vocabulary_id: "phrame-observation", domain_id: "Observation" },
+  condition: { vocabulary_id: "phrame-condition", domain_id: "Condition" },
+  drug_exposure: { vocabulary_id: "phrame-drug", domain_id: "Drug" },
+  procedure: { vocabulary_id: "phrame-procedure", domain_id: "Procedure" },
 };
 
 type MergedCandidate = SuggestCandidate & { strategies: Set<string> };
@@ -290,7 +290,7 @@ export default function SuggestCandidates({ activity, finished, generation, onSa
       ? [{ mappingId, winner, sourceCode: events[0].source_code || String(mappingId) }] : [];
   });
   const busy = saving !== null || batchRunning || editing !== null || minting !== null;
-  const hasHkVocabularies = vocabularies.some(v => v.vocabulary_id.startsWith("HK-"));
+  const hasHkVocabularies = vocabularies.some(v => v.vocabulary_id.startsWith("phrame-"));
 
   return <section aria-label="Suggestion candidates" className="mb-4 space-y-3 rounded-md border border-slate-200 bg-white p-4">
     <button type="button" className="flex w-full items-center justify-between text-left"

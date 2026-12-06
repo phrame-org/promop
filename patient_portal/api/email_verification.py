@@ -42,6 +42,11 @@ class ResendVerificationThrottle(UserRateThrottle):
     rate = '3/minute'
 
 
+def _truthy(value) -> bool:
+    """A client's ``own_app`` flag: only a real true (JSON boolean or "true")."""
+    return value is True or (isinstance(value, str) and value.strip().lower() == 'true')
+
+
 def make_verification_link(identity, app=None) -> str:
     """The installation's /verify-email page, else PROMOP's
     (family_auth.installations.app_for); ``app`` when already looked up."""
@@ -51,8 +56,14 @@ def make_verification_link(identity, app=None) -> str:
     return f"{(app or app_for(identity)).url}/verify-email?token={token}"
 
 
-def send_verification_email(identity) -> bool:
+def send_verification_email(identity, own_app: bool = False) -> bool:
     """Send the link; return whether the backend accepted it. Never raises.
+
+    ``own_app`` is set by PROMOP's own pages (sign-up, sign-in, the resend
+    banner): the link then opens PROMOP's /verify-email and its patient list,
+    not the phr installation the account's org is configured for. It only
+    chooses between two configured origins; nothing from the request is used
+    to build the link.
 
     Signup must not fail because mail did: the account works without it, only
     email-derived access waits, and the user can ask for the link again.
@@ -61,7 +72,9 @@ def send_verification_email(identity) -> bool:
         return False
     from family_auth.installations import app_for
 
-    app = app_for(identity)
+    from family_auth.installations import promop
+
+    app = promop() if own_app else app_for(identity)
     url = make_verification_link(identity, app)
     app_name = app.name
     body = (
@@ -172,7 +185,7 @@ def resend_verification_email(request):
     """Signed-in user asks for the link again."""
     if request.user.has_verified_email:
         return Response({'detail': 'Your email address is already confirmed.'})
-    sent = send_verification_email(request.user)
+    sent = send_verification_email(request.user, own_app=_truthy(request.data.get('own_app')))
     return Response(
         {'detail': 'Verification email sent.' if sent else 'The email could not be sent. Try again later.'},
         status=status.HTTP_200_OK if sent else status.HTTP_503_SERVICE_UNAVAILABLE,

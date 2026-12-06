@@ -204,7 +204,7 @@ Generates realistic FL characteristics:
 
 ### Condition Resources
 
-1. **Follicular Lymphoma** — SNOMED 413448000, ICD-10 C82.90, with Ann Arbor
+1. **Follicular Lymphoma** — SNOMED 308121000, ICD-10 C82.90, with Ann Arbor
    staging and condition notes (FLIPI, GELF, nodal count, BM status).
 2. **DLBCL** (if transformed) — separate active Condition with its own onset date.
 
@@ -228,7 +228,7 @@ individual B-symptom Observations are the primary path.
 
 ### Condition Recognition
 
-FL: SNOMED 413448000, ICD-10 C82.*, or text match "follicular lymphoma".
+FL: SNOMED 308121000, ICD-10 C82.*, or text match "follicular lymphoma".
 DLBCL: SNOMED C83.30 family. Both present → `transformed_to_dlbcl=True`.
 
 ### B-Symptom Observations

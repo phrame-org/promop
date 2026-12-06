@@ -1,7 +1,7 @@
 """Report regimen/drug mapping gaps recorded at ingest time (issue #236).
 
 Every unmatched regimen/drug name seen by an ingest path is quarantined under
-an HK-* vocabulary and tracked in the regimen_mapping_gap table.  This command
+an phrame-* vocabulary and tracked in the regimen_mapping_gap table.  This command
 is the curation queue: names listed here need either an upstream vocabulary
 addition (future HemOnc release) or a HealthKey-authored concept.
 
@@ -16,7 +16,7 @@ from omop_core.models import RegimenMappingGap
 
 
 class Command(BaseCommand):
-    help = "Report regimen/drug mapping gaps (unmatched names quarantined under HK-* vocabularies)."
+    help = "Report regimen/drug mapping gaps (unmatched names quarantined under phrame-* vocabularies)."
 
     def add_arguments(self, parser):
         parser.add_argument(

@@ -98,7 +98,7 @@ Grant type: `client_credentials` via `POST /o/token/`
 
 `PatientRecord` is the 286-column denormalized projection that is the core of PRomop.
 Mapped clinical data enters through OMOP tables or FHIR ingest and is re-derived
-automatically. Profile/admin values enter through HealthKey extension columns on
+automatically. Profile/admin values enter through PHRAME extension columns on
 `Person` and are copied into PatientRecord for compatibility.
 
 Base path: `/api/v1/patient-records/`
@@ -684,7 +684,7 @@ Three write paths, all with the same replace semantics:
 **A request carrying `preferences` replaces the whole object; it does not merge into it.**
 The method is PATCH and the action is called `upsert`, so the opposite is the natural
 reading, and a client built on that reading lost saved filters to it
-(healthkey-ai/exact#444). In full:
+(phrame-org/exact#444). In full:
 
 - A key **absent** from the body is **removed**. That is the only way to remove one:
   a null *inside* the object is stored as the value `null`, not treated as a delete.
@@ -828,7 +828,7 @@ Query params:
 
 **Default scope (changed in #1465).** Only concepts usable as a mapping destination are
 returned: active (`invalid_reason` empty), and either standard (`standard_concept = 'S'`) or
-authored on this instance (`source = 'HealthKey'`, the `HK-*` vocabularies). Previously every
+authored on this instance (`source = 'HealthKey'`, the `phrame-*` vocabularies). Previously every
 concept in the vocabulary was returned — for SNOMED that is two-thirds retired. A client that
 needs the old behaviour passes `include_retired=true&include_non_standard=true`. The listing
 endpoint `GET /api/v1/concepts/` is unscoped, as before.
@@ -1187,7 +1187,7 @@ heartrate                          8867-4     /min            Heart rate
 # single LOINC for the free light chains, and both must project.
 monoclonal_protein_serum           51435-6    g/dL            M-protein band 1 [Mass/volume] in Serum by Electrophoresis
 monoclonal_protein_serum           33358-3    g/dL            Protein.monoclonal [Mass/volume] in Serum by Electrophoresis
-monoclonal_protein_urine           32730-5    mg/24h          Protein.monoclonal [Mass/time] in 24 hour Urine
+monoclonal_protein_urine           42482-0    mg/24h          Protein.monoclonal [Mass/time] in 24 hour Urine
 kappa_flc                          36916-5    mg/dL           Kappa light chains.free [Mass/volume] in Serum
 kappa_flc                          80515-0    mg/dL           Kappa light chains.free [Mass/volume] in Serum by nephelometry
 lambda_flc                         33944-0    mg/dL           Lambda light chains.free [Mass/volume] in Serum
@@ -1278,7 +1278,7 @@ OMOP table save / delete
                     _get_assessment_data     ← Observation (RECIST)
                     _get_laboratory_data     ← Measurement (see below)
                     _get_performance_data    ← Observation (ECOG, Karnofsky)
-                    _get_genetic_mutations   ← Measurement, LOINC 21636-6/21637-4/21667-1/…
+                    _get_genetic_mutations   ← Measurement, LOINC 21636-6/79208-5/103680-5/…
                     _get_cll_data            ← Measurement + Observation + ConditionOccurrence
                     _get_lymphoma_data       ← Observation + Measurement
                     _get_prior_procedures    ← ProcedureOccurrence

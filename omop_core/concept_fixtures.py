@@ -12,7 +12,7 @@ Tests still need concepts without a 4.6 GB Athena bundle, so the data stays, as 
 fixture that only test code imports. Deployments load the real vocabulary; see
 CHANGELOG 1.2.
 
-Locally-minted ``HK-Wearable`` concepts — the one thing Athena cannot supply —
+Locally-minted ``phrame-wearable`` concepts — the one thing Athena cannot supply —
 are installed by migrations 0143 and 0343, which run on every deploy. They are duplicated
 here so a test database has them too.
 """
@@ -46,15 +46,15 @@ _VOCABULARIES = [
          vocabulary_concept_id=0),
     # Locally-authored wearable concepts with no LOINC equivalent. Rows in this
     # vocabulary always carry source='HealthKey' and concept_id >= 2e9.
-    dict(vocabulary_id='HK-Wearable',
+    dict(vocabulary_id='phrame-wearable',
          vocabulary_name='HealthKey Wearable Metrics',
          vocabulary_reference='HealthKey local mint',
          vocabulary_version='v1',
          vocabulary_concept_id=0),
     # Locally-authored clinical assertions with no Athena code (#785, migration
-    # 0180). Same quarantine rules as HK-Wearable: source='HealthKey',
+    # 0180). Same quarantine rules as phrame-wearable: source='HealthKey',
     # standard_concept=None, concept_id in the OHDSI custom range.
-    dict(vocabulary_id='HK-Observation',
+    dict(vocabulary_id='phrame-observation',
          vocabulary_name='HealthKey local observation source concepts',
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
@@ -63,8 +63,8 @@ _VOCABULARIES = [
     # has no value set for them: its nearest concepts are speech-pathology
     # findings ('Able to speak', 'Unable to speak') asserting something
     # clinically different, and nothing codes "understand" as a language skill.
-    # Same quarantine rules as the other HK-* vocabularies.
-    dict(vocabulary_id='HK-Language',
+    # Same quarantine rules as the other phrame-* vocabularies.
+    dict(vocabulary_id='phrame-language',
          vocabulary_name='HealthKey language capability concepts',
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
@@ -112,6 +112,7 @@ _DOMAINS = [
     dict(domain_id='Observation',  domain_name='Observation',    domain_concept_id=0),
     dict(domain_id='Metadata',     domain_name='Metadata',       domain_concept_id=0),
     dict(domain_id='Gender',       domain_name='Gender',          domain_concept_id=0),
+    dict(domain_id='Procedure',    domain_name='Procedure',       domain_concept_id=0),
 ]
 
 _CONCEPT_CLASSES = [
@@ -130,6 +131,8 @@ _CONCEPT_CLASSES = [
     dict(concept_class_id='Context-dependent',   concept_class_name='Context-dependent',    concept_class_concept_id=0),
     dict(concept_class_id='Answer',              concept_class_name='Answer',               concept_class_concept_id=0),
     dict(concept_class_id='Observable Entity',   concept_class_name='Observable Entity',    concept_class_concept_id=0),
+    dict(concept_class_id='Procedure',           concept_class_name='Procedure',            concept_class_concept_id=0),
+    dict(concept_class_id='Morph Abnormality',   concept_class_name='Morph Abnormality',    concept_class_concept_id=0),
 ]
 
 
@@ -148,7 +151,7 @@ def _c(concept_id, concept_name, domain_id, vocabulary_id, concept_class_id,
 
     ``source`` follows Concept.source semantics: None means the row mirrors an
     externally-loaded vocabulary release (Athena), 'HealthKey' means it is
-    authored locally. Locally-authored rows MUST use an HK-* vocabulary and a
+    authored locally. Locally-authored rows MUST use an phrame-* vocabulary and a
     concept_id in the OHDSI custom range (>= 2e9) — see _assert_local_mint.
     """
     return dict(
@@ -167,16 +170,16 @@ def _c(concept_id, concept_name, domain_id, vocabulary_id, concept_class_id,
 
 
 # OHDSI reserves concept_id >= 2e9 for locally-authored concepts; Athena never
-# allocates there. HK-Labs occupies 2029606279-2029606349 on staging, so the
+# allocates there. phrame-labs occupies 2029606279-2029606349 on staging, so the
 # wearable block continues immediately above it.
 LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 _HK_WEARABLE_ID_BASE = 2_029_606_350
 
 
 def _hk(offset, concept_name, domain_id, concept_class_id, concept_code):
-    """Build a locally-minted HK-Wearable concept, correctly quarantined."""
+    """Build a locally-minted phrame-wearable concept, correctly quarantined."""
     return _c(
-        _HK_WEARABLE_ID_BASE + offset, concept_name, domain_id, 'HK-Wearable',
+        _HK_WEARABLE_ID_BASE + offset, concept_name, domain_id, 'phrame-wearable',
         concept_class_id, None, concept_code, source='HealthKey',
     )
 
@@ -189,7 +192,7 @@ _CONCEPTS = [
     # exposures, 290 conditions and 14 measurements.
     #
     # It must NOT carry a real vocabulary or domain. Storing it as
-    # (HK-Labs, Measurement, Lab Test) — as one database had — makes every
+    # (phrame-labs, Measurement, Lab Test) — as one database had — makes every
     # unmapped row of every domain look like a HealthKey lab test to any query
     # that groups by vocabulary or domain. See #427.
     # ------------------------------------------------------------------
@@ -341,41 +344,88 @@ _CONCEPTS = [
     # ------------------------------------------------------------------
     # CBC — hemoglobin (missing from original seeder; required for CRAB)
     # ------------------------------------------------------------------
-    _c(9001001, 'Hemoglobin [Mass/volume] in Blood',      'Measurement', 'LOINC', 'Lab Test', 'S', '718-7'),
+    _c(3000963, 'Hemoglobin [Mass/volume] in Blood',      'Measurement', 'LOINC', 'Lab Test', 'S', '718-7'),
 
     # ------------------------------------------------------------------
     # MM-specific disease burden labs
     # Required for monoclonal_protein_serum, kappa_flc, lambda_flc,
     # clonal_plasma_cells to be populated by refresh_patient_record.
+    #
+    # Every row below mirrors a genuine Athena concept: id, name and code are
+    # the vocabulary's own. These rows used to sit under promop ids 9001001-
+    # 9001020, which is how a real LOINC code came to carry an id Athena does
+    # not know (and 32730-5, "Protein [electrophoresis] in Urine", was not a
+    # LOINC code at all: the urine M-spike is 42482-0). Kappa and lambda FLC
+    # (36916-5 / 33944-0) are loaded from Athena; the invented 33944-8 /
+    # 33945-5 were retired by migration 0328, the rest by 0385. Never seed a
+    # concept under a code that is not in its vocabulary, and never under an
+    # id the vocabulary does not use for it: a HealthKey-minted concept is the
+    # way to say something a vocabulary does not.
     # ------------------------------------------------------------------
-    _c(9001002, 'Protein [electrophoresis] in Serum',             'Measurement', 'LOINC', 'Lab Test', 'S', '51435-6'),  # M-spike serum
-    _c(9001003, 'Protein [electrophoresis] in Urine',             'Measurement', 'LOINC', 'Lab Test', 'S', '32730-5'),  # M-spike urine
-    # Kappa and lambda FLC are the real LOINC codes 36916-5 and 33944-0 (loaded
-    # from Athena); the invented 33944-8 / 33945-5 concepts were retired by
-    # migration 0328. Never seed a concept under a code that is not in its
-    # vocabulary: an invented code in the LOINC range cannot be told from a
-    # typo of a real one, and a HealthKey-minted concept is the way to say
-    # something LOINC does not.
+    _c(3029713, 'Protein.monoclonal band 1 [Mass/volume] in Serum or Plasma by Electrophoresis', 'Measurement', 'LOINC', 'Lab Test', 'S', '51435-6'),  # M-spike serum
+    _c(3034655, 'Protein.monoclonal [Mass/time] in 24 hour Urine by Electrophoresis',           'Measurement', 'LOINC', 'Lab Test', 'S', '42482-0'),  # M-spike urine
     # 26098-4 is 'XR Ankle - left Views' in LOINC, 11118-7 is the marrow code.
-    _c(9001006, 'Plasma cells/100 cells in Bone marrow by Manual count', 'Measurement', 'LOINC', 'Lab Test', 'S', '11118-7'),
-    # 9001019 is skipped, a test uses it to stand in for a retired mint.
-    _c(9001020, 'Kappa light chains.free/Lambda light chains.free [Mass Ratio] in Serum', 'Measurement', 'LOINC', 'Lab Test', 'S', '48378-4'),
+    _c(3003879, 'Plasma cells/cells in Bone marrow by Manual count', 'Measurement', 'LOINC', 'Lab Test', 'S', '11118-7'),
+    _c(3053209, 'Kappa light chains.free/Lambda light chains.free [Mass Ratio] in Serum', 'Measurement', 'LOINC', 'Lab Test', 'S', '48378-4'),
 
     # ------------------------------------------------------------------
-    # Beta-2 microglobulin and other MM markers
+    # Beta-2 microglobulin and other MM markers (Athena ids and names)
     # ------------------------------------------------------------------
-    _c(9001007, 'Beta-2 microglobulin [Mass/volume] in Serum',    'Measurement', 'LOINC', 'Lab Test', 'S', '1952-1'),
-    _c(9001008, 'C reactive protein [Mass/volume] in Serum',      'Measurement', 'LOINC', 'Lab Test', 'S', '1988-5'),
-    _c(9001009, 'Erythrocyte sedimentation rate',                 'Measurement', 'LOINC', 'Lab Test', 'S', '30341-2'),
-    _c(9001010, 'Creatinine renal clearance',                     'Measurement', 'LOINC', 'Lab Test', 'S', '2164-2'),
-    _c(9001011, 'Troponin T [Mass/volume] in Serum or Plasma',    'Measurement', 'LOINC', 'Lab Test', 'S', '10839-9'),
-    _c(9001012, 'Natriuretic peptide B [Mass/volume] in Serum',   'Measurement', 'LOINC', 'Lab Test', 'S', '42637-9'),
-    _c(9001013, 'Glucose [Mass/volume] in Serum or Plasma',       'Measurement', 'LOINC', 'Lab Test', 'S', '2345-7'),
-    _c(9001014, 'Magnesium [Mass/volume] in Blood',               'Measurement', 'LOINC', 'Lab Test', 'S', '2601-3'),
-    _c(9001015, 'Sodium [Moles/volume] in Serum or Plasma',       'Measurement', 'LOINC', 'Lab Test', 'S', '2951-2'),
-    _c(9001016, 'Potassium [Moles/volume] in Serum or Plasma',    'Measurement', 'LOINC', 'Lab Test', 'S', '2823-3'),
-    _c(9001017, 'Urea nitrogen [Mass/volume] in Serum or Plasma', 'Measurement', 'LOINC', 'Lab Test', 'S', '3094-0'),
-    _c(9001018, 'Glomerular filtration rate by CKD-EPI',          'Measurement', 'LOINC', 'Lab Test', 'S', '62238-1'),
+    _c(3013201,  'Beta-2-Microglobulin [Mass/volume] in Serum or Plasma',     'Measurement', 'LOINC', 'Lab Test', 'S', '1952-1'),
+    _c(3020460,  'C reactive protein [Mass/volume] in Serum or Plasma',       'Measurement', 'LOINC', 'Lab Test', 'S', '1988-5'),
+    _c(3015183,  'Erythrocyte sedimentation rate [Velocity] in Red Blood Cells', 'Measurement', 'LOINC', 'Lab Test', 'S', '30341-2'),
+    _c(3005770,  'Creatinine renal clearance in 24 hour Urine and Serum or Plasma', 'Measurement', 'LOINC', 'Lab Test', 'S', '2164-2'),
+    _c(3021337,  'Troponin I.cardiac [Mass/volume] in Serum or Plasma',       'Measurement', 'LOINC', 'Lab Test', 'S', '10839-9'),  # not troponin T
+    _c(3031569,  'Natriuretic peptide B [Mass/volume] in Blood',              'Measurement', 'LOINC', 'Lab Test', 'S', '42637-9'),
+    _c(3004501,  'Glucose [Mass/volume] in Serum or Plasma',                  'Measurement', 'LOINC', 'Lab Test', 'S', '2345-7'),
+    _c(3012095,  'Magnesium [Moles/volume] in Serum or Plasma',               'Measurement', 'LOINC', 'Lab Test', 'S', '2601-3'),  # Moles, not Mass
+    _c(3019550,  'Sodium [Moles/volume] in Serum or Plasma',                  'Measurement', 'LOINC', 'Lab Test', 'S', '2951-2'),
+    _c(3023103,  'Potassium [Moles/volume] in Serum or Plasma',               'Measurement', 'LOINC', 'Lab Test', 'S', '2823-3'),
+    _c(3013682,  'Urea nitrogen [Mass/volume] in Serum or Plasma',            'Measurement', 'LOINC', 'Lab Test', 'S', '3094-0'),
+    _c(40764999, 'Glomerular filtration rate [Volume Rate/Area] in Serum, Plasma or Blood by Creatinine-based formula (CKD-EPI)/1.73 sq M', 'Measurement', 'LOINC', 'Lab Test', 'S', '62238-1'),
+    _c(3001420,  'Magnesium [Mass/volume] in Serum or Plasma',                'Measurement', 'LOINC', 'Lab Test', 'S', '19123-9'),
+    _c(3003785,  'Carcinoembryonic Ag [Mass/volume] in Serum or Plasma',      'Measurement', 'LOINC', 'Lab Test', 'S', '2039-6'),
+
+    # ------------------------------------------------------------------
+    # Codes the demo generators emit after the #0385 audit, so a test database
+    # resolves what the generators write. Athena ids, names and domains.
+    # ------------------------------------------------------------------
+    _c(46235473, 'Peripheral sensory neuropathy grade NCICTC',                 'Observation', 'LOINC', 'Clinical Observation', 'S', '75691-6'),
+    _c(3043872,  'Alcoholic drinks per week - Reported',                        'Observation', 'LOINC', 'Clinical Observation', 'S', '44940-5'),
+    _c(40766311, 'What was your best estimate of the total income of all family members from all sources, before taxes, in last year [PhenX]', 'Observation', 'LOINC', 'Clinical Observation', 'S', '63586-2'),
+    _c(3046968,  'Mental health history [Minimum Data Set]',                    'Observation', 'LOINC', 'Clinical Observation', 'S', '45420-7'),
+    _c(44786860, 'Drug use [NTDS]',                                             'Observation', 'LOINC', 'Clinical Observation', 'S', '74204-9'),
+    _c(40767583, 'Reason stopped [PhenX]',                                      'Observation', 'LOINC', 'Clinical Observation', 'S', '64882-4'),
+    _c(1091384,  'Therapeutic intent [Interpretation] Narrative',               'Observation', 'LOINC', 'Clinical Observation', 'S', '104803-2'),
+    _c(3035081,  'CD19 cells/cells in Bone marrow',                             'Measurement', 'LOINC', 'Lab Test', 'S', '32525-8'),
+    _c(21494128, 'Chromosome region 17p13.1 deletion in Blood or Tissue by FISH', 'Measurement', 'LOINC', 'Lab Test', 'S', '81746-0'),
+    _c(43055560, 't(4;14)(p16;q32)(FGFR3,IGH) fusion transcript [Identifier] in Blood or Tissue by FISH Nominal', 'Measurement', 'LOINC', 'Lab Test', 'S', '72726-3'),
+    _c(46236743, 't(14;16)(q32;q23)(IGH,MAF) fusion transcript in Blood or Tissue by FISH', 'Measurement', 'LOINC', 'Lab Test', 'S', '77033-9'),
+    _c(21494134, 'Chromosome region 1q21 duplication in Bone marrow by FISH',  'Measurement', 'LOINC', 'Lab Test', 'S', '81752-8'),
+    _c(3003168,  'Hyperdiploid cells/cells in Specimen by Flow cytometry (FC)', 'Measurement', 'LOINC', 'Lab Test', 'S', '30914-6'),
+    _c(21494131, 'Chromosome region 13q14 deletion in Bone marrow by FISH',    'Measurement', 'LOINC', 'Lab Test', 'S', '81749-4'),
+    _c(3020720,  'BRCA1 gene mutations found [Identifier] in Blood or Tissue by Molecular genetics method Nominal', 'Measurement', 'LOINC', 'Lab Test', 'S', '21636-6'),
+    _c(21492351, 'BRCA2 gene mutation analysis limited to known familial mutations in Blood or Tissue by Molecular genetics method', 'Measurement', 'LOINC', 'Lab Test', 'S', '79208-5'),
+    _c(1259990,  'TP53 gene full mutation analysis in Blood or Tissue by Molecular genetics method', 'Measurement', 'LOINC', 'Lab Test', 'S', '103680-5'),
+    _c(40763093, 'PIK3CA gene targeted mutation analysis in Blood or Tissue by Molecular genetics method', 'Measurement', 'LOINC', 'Lab Test', 'S', '60034-6'),
+    _c(1092026,  'Tumor area infiltrated with PD-L1 expressing immune cells/Total tumor area [Area Fraction] in Tissue by Immune stain', 'Measurement', 'LOINC', 'Lab Test', 'S', '105305-7'),
+    _c(1091860,  'Tumor cells+Macrophages+Lymphocytes.Programmed cell death ligand 1/Viable tumor cells [Ratio] in Tissue by Immune stain', 'Measurement', 'LOINC', 'Lab Test', 'S', '105303-2'),
+    _c(133154,   'Plasma cell leukemia',                    'Condition',   'SNOMED', 'Disorder',          'S',  '95210003'),
+    _c(4077864,  'Progression',                             'Observation', 'SNOMED', 'Qualifier Value',   None, '246450006'),
+    # Non-standard and retired ('U') in SNOMED, but it is the approved
+    # myeloma_type mapping on staging, so the generator emits it.
+    {**_c(4190641, 'Plasma cell myeloma - category',       'Observation', 'SNOMED', 'Morph Abnormality', None, '415109007'), 'invalid_reason': 'U'},
+    _c(4027509,  'Uses contraception',                      'Observation', 'SNOMED', 'Clinical Finding',  'S',  '13197004'),
+    _c(4172857,  'Menopause finding',                       'Observation', 'SNOMED', 'Clinical Finding',  'S',  '276477006'),
+    _c(437233,   'Multiple myeloma',                        'Condition',   'SNOMED', 'Disorder',          'S',  '109989006'),
+    _c(4147411,  'Follicular lymphoma',                     'Condition',   'SNOMED', 'Disorder',          'S',  '308121000'),
+    _c(4144157,  'Autologous peripheral blood stem cell transplant', 'Procedure', 'SNOMED', 'Procedure', 'S', '425983008'),
+    _c(1242725,  'Radiotherapy',                            'Procedure',   'SNOMED', 'Procedure',         'S',  '1287742003'),
+    _c(4141448,  'External beam radiation therapy procedure', 'Procedure', 'SNOMED', 'Procedure',         'S',  '33195004'),
+    _c(4047494,  'Biopsy of breast',                        'Procedure',   'SNOMED', 'Procedure',         'S',  '122548005'),
+    _c(4263386,  'Sentinel lymph node biopsy',              'Procedure',   'SNOMED', 'Procedure',         'S',  '396487001'),
+    _c(4213045,  'Lumpectomy of breast',                    'Procedure',   'SNOMED', 'Procedure',         'S',  '392021009'),
+    _c(4066543,  'Simple mastectomy',                       'Procedure',   'SNOMED', 'Procedure',         'S',  '172043006'),
 
     # ------------------------------------------------------------------
     # Wearable / remote-monitoring concepts.
@@ -405,6 +455,21 @@ _CONCEPTS = [
     _c(3032289,  'Walking speed 24 hour mean Calculated',                      'Measurement', 'LOINC', 'Clinical Observation', 'S', '41957-2',  date(2005, 7, 27)),
     _c(1761351,  'Flights climbed [#] Reporting Period',                       'Observation', 'LOINC', 'Clinical Observation', 'S', '100304-5', date(2022, 8, 8)),
     _c(1001786,  'Calories burned in unspecified time --during activity',      'Measurement', 'LOINC', 'Clinical Observation', 'S', '93819-1',  date(2019, 12, 13)),
+    _c(1001932,  'Deep sleep duration',                                        'Observation', 'LOINC', 'Clinical Observation', 'S', '93831-6',  date(2019, 12, 13)),
+    _c(1001771,  'Light sleep duration',                                       'Observation', 'LOINC', 'Clinical Observation', 'S', '93830-8',  date(2019, 12, 13)),
+    _c(1001480,  'REM sleep duration',                                         'Observation', 'LOINC', 'Clinical Observation', 'S', '93829-0',  date(2019, 12, 13)),
+    _c(1001952,  'Nighttime awakening duration',                               'Observation', 'LOINC', 'Clinical Observation', 'S', '93828-2',  date(2019, 12, 13)),
+    _c(3031069,  'Heart rate 24 hour mean',                                    'Measurement', 'LOINC', 'Clinical Observation', 'S', '41924-2'),
+    _c(3027998,  'Heart rate 24 hour maximum',                                 'Measurement', 'LOINC', 'Clinical Observation', 'S', '8873-2'),
+    _c(3021545,  'Heart rate 24 hour minimum',                                 'Measurement', 'LOINC', 'Clinical Observation', 'S', '8883-1'),
+    _c(36305596, 'Sedentary activity 24 hour',                                 'Observation', 'LOINC', 'Clinical Observation', 'S', '87705-0',  date(2018, 6, 15)),
+    _c(3032843,  'Percentage of body fat Measured',                            'Measurement', 'LOINC', 'Clinical Observation', 'S', '41982-0'),
+    _c(3965451,  'Duration of falling asleep',                                 'Observation', 'LOINC', 'Clinical Observation', 'S', '103212-7', date(2023, 8, 15)),
+    _c(3966466,  'Duration in bed',                                            'Measurement', 'LOINC', 'Clinical Observation', 'S', '103213-5', date(2023, 8, 15)),
+    _c(3966354,  'Percentage of body water',                                   'Measurement', 'LOINC', 'Clinical Observation', 'S', '101684-9', date(2023, 8, 15)),
+    _c(43533986, 'Body muscle mass Calculated',                                'Measurement', 'LOINC', 'Clinical Observation', 'S', '73964-9',  date(2013, 5, 21)),
+    _c(3964799,  'Body bone mass',                                             'Measurement', 'LOINC', 'Clinical Observation', 'S', '101685-6', date(2023, 8, 15)),
+    _c(3964859,  'Duration of physical activity',                              'Measurement', 'LOINC', 'Clinical Observation', 'S', '101691-4', date(2023, 8, 15)),
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
@@ -430,14 +495,14 @@ _CONCEPTS = [
     _c(4056954, 'Doctor stopped drugs - inconvenient',     'Observation', 'SNOMED', 'Context-dependent',   'S',  '182843004'),
 
     # Wearable metrics with NO LOINC equivalent — locally minted, quarantined
-    # under HK-Wearable with source='HealthKey' and ids in the OHDSI custom
+    # under phrame-wearable with source='HealthKey' and ids in the OHDSI custom
     # range. LOINC has no concept for step length, double-support percentage,
     # walking heart rate, or basal energy expenditure in kcal/day (50042-1 is
     # "Basal metabolic rate index", a normalized index, not an energy rate).
-    _hk(0, 'Walking step length',                    'Measurement', 'Clinical Observation', 'HK-WEAR-STEP-LENGTH'),
-    _hk(1, 'Walking double support time percentage', 'Measurement', 'Clinical Observation', 'HK-WEAR-DBL-SUPPORT'),
-    _hk(2, 'Heart rate during walking',              'Measurement', 'Clinical Observation', 'HK-WEAR-WALK-HR'),
-    _hk(3, 'Basal energy expenditure',               'Measurement', 'Clinical Observation', 'HK-WEAR-BASAL-ENERGY'),
+    _hk(0, 'Walking step length',                    'Measurement', 'Clinical Observation', 'phrame-wear-step-length'),
+    _hk(1, 'Walking double support time percentage', 'Measurement', 'Clinical Observation', 'phrame-wear-dbl-support'),
+    _hk(2, 'Heart rate during walking',              'Measurement', 'Clinical Observation', 'phrame-wear-walk-hr'),
+    _hk(3, 'Basal energy expenditure',               'Measurement', 'Clinical Observation', 'phrame-wear-basal-energy'),
     # RMSSD has no LOINC concept. Verified against a full Athena load
     # (1,979,416 concepts): searching LOINC for 'RMSSD' and for
     # 'successive difference' returns nothing, and the complete 'R-R interval'
@@ -447,13 +512,30 @@ _CONCEPTS = [
     # It must not be aliased onto 80404-7: that code is specifically the
     # standard-deviation form, and filing RMSSD under it is the same defect
     # class as the pre-#413 walking_speed → BMI mapping. See #438.
-    _hk(4, 'R-R interval RMSSD (heart rate variability)', 'Measurement', 'Clinical Observation', 'HK-WEAR-HRV-RMSSD'),
+    _hk(4, 'R-R interval RMSSD (heart rate variability)', 'Measurement', 'Clinical Observation', 'phrame-wear-hrv-rmssd'),
     # Vendor scores OpenWearables reports, with no LOINC or SNOMED equivalent
     # and not comparable across vendors (#2595). Only the OpenWearables seed
     # names them; no runtime metric does. Duplicated in migration 0343, which
     # is what installs them on a deployment.
-    _hk(5, 'Workout effort score (vendor-specific)',        'Observation', 'Clinical Observation', 'HK-WEAR-OW-WORKOUT-EFFORT'),
-    _hk(6, 'Cardiovascular age estimate (vendor-specific)', 'Measurement', 'Clinical Observation', 'HK-WEAR-OW-CARDIO-AGE'),
+    _hk(5, 'Workout effort score (vendor-specific)',        'Observation', 'Clinical Observation', 'phrame-wear-ow-workout-effort'),
+    _hk(6, 'Cardiovascular age estimate (vendor-specific)', 'Measurement', 'Clinical Observation', 'phrame-wear-ow-cardio-age'),
+    # The phone sync's Apple Watch metrics (#2963), minted by migration 0383.
+    _hk(7, 'Heart rate, lowest of the day', 'Measurement', 'Clinical Observation', 'phrame-wear-hr-min'),
+    _hk(8, 'Heart rate, highest of the day', 'Measurement', 'Clinical Observation', 'phrame-wear-hr-max'),
+    _hk(9, 'Heart rate recovery, 1 minute after exercise (drop in beats per minute)', 'Measurement', 'Clinical Observation', 'phrame-wear-hr-recovery-1min'),
+    _hk(10, 'Walking asymmetry percentage', 'Measurement', 'Clinical Observation', 'phrame-wear-walk-asymmetry'),
+    _hk(11, 'Sleeping wrist temperature', 'Measurement', 'Clinical Observation', 'phrame-wear-wrist-temp'),
+    _hk(12, 'Running power', 'Measurement', 'Clinical Observation', 'phrame-wear-running-power'),
+    _hk(13, 'Running vertical oscillation', 'Measurement', 'Clinical Observation', 'phrame-wear-run-vert-osc'),
+    _hk(14, 'Running ground contact time', 'Measurement', 'Clinical Observation', 'phrame-wear-run-gct'),
+    _hk(15, 'Cycling power', 'Measurement', 'Clinical Observation', 'phrame-wear-cycling-power'),
+    _hk(16, 'Cycling cadence', 'Measurement', 'Clinical Observation', 'phrame-wear-cycling-cadence'),
+    _hk(17, 'Cycling speed', 'Measurement', 'Clinical Observation', 'phrame-wear-cycling-speed'),
+    _hk(18, 'Mindful session time', 'Measurement', 'Clinical Observation', 'phrame-wear-mindful-min'),
+    _hk(19, 'Workout time', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-min'),
+    _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-count'),
+    # Oura's movement-based activity time (#3048), minted by migration 0393.
+    _hk(21, 'Activity time, medium and high intensity (movement-based)', 'Observation', 'Clinical Observation', 'phrame-wear-activity-time'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do
@@ -461,14 +543,35 @@ _CONCEPTS = [
     # assertions; ecog-assessment-date is minted but deliberately unmapped —
     # it is the event date of the ECOG score row, not a fact of its own.
     _c(2_100_007_850, 'ECOG performance status assessment date', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:ecog-assessment-date',
+       'phrame-observation', 'Clinical Observation', None, 'hko:ecog-assessment-date',
        source='HealthKey'),
     _c(2_100_007_851, 'BCL-2 inhibitor refractory disease status', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:bcl2-inhibitor-refractory',
+       'phrame-observation', 'Clinical Observation', None, 'hko:bcl2-inhibitor-refractory',
        source='HealthKey'),
     _c(2_100_007_852, 'BTK inhibitor refractory disease status', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:btk-inhibitor-refractory',
+       'phrame-observation', 'Clinical Observation', None, 'hko:btk-inhibitor-refractory',
        source='HealthKey'),
+    # Migration 0385 mints these for the demo generators and derivation: no
+    # vocabulary has an observable for a CRAB boolean, an R-ISS stage, the
+    # drug classes a myeloma is refractory to, capacity to consent or the FL
+    # generator's transformation flag. Same trade as 0180: the migration is frozen and
+    # omop_core/tests.py asserts the two copies agree.
+    _c(2_100_007_870, 'Lytic bone lesions present (myeloma CRAB criterion)', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:bone-lesions', source='HealthKey'),
+    _c(2_100_007_871, 'Meets CRAB criteria (myeloma-defining event)', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:meets-crab-criteria', source='HealthKey'),
+    _c(2_100_007_872, 'Measurable disease by IMWG criteria', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:measurable-disease-imwg', source='HealthKey'),
+    _c(2_100_007_873, 'Drug classes the disease is refractory to', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:refractory-drug-classes', source='HealthKey'),
+    _c(2_100_007_874, 'Revised International Staging System (R-ISS) stage', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:r-iss-stage', source='HealthKey'),
+    _c(2_100_007_875, 'Number of prior lines of therapy', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:prior-lines-of-therapy', source='HealthKey'),
+    _c(2_100_007_876, 'Capacity to consent to treatment', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:consent-capability', source='HealthKey'),
+    _c(2_100_007_877, 'Histologic transformation to DLBCL', 'Observation',
+       'phrame-observation', 'Clinical Observation', None, 'hko:fl-transformed-dlbcl', source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
     # answers, not attributes: they are what a person's skill in a language IS,
@@ -480,13 +583,13 @@ _CONCEPTS = [
     # Duplicated from migration 0187 so a test database has them; the drift test
     # in omop_core/tests.py asserts the two definitions stay identical.
     _c(2_100_007_853, 'Speaks language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:speak', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:speak', source='HealthKey'),
     _c(2_100_007_854, 'Reads language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:read', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:read', source='HealthKey'),
     _c(2_100_007_855, 'Writes language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:write', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:write', source='HealthKey'),
     _c(2_100_007_856, 'Understands language', 'Meas Value',
-       'HK-Language', 'Qualifier Value', None, 'hkl:understand', source='HealthKey'),
+       'phrame-language', 'Qualifier Value', None, 'hkl:understand', source='HealthKey'),
 
     # BCMA protein expression (#5674). The trial criteria name the marker as
     # `bcmaExpression`; the loaded vocabulary has no exact standard concept
@@ -508,7 +611,7 @@ _CONCEPTS = [
     _c(905602,   'Dara-KRd',     'Episode', 'HemOnc', 'Regimen', 'S', 'Dara-KRd'),      # DKRd
     _c(35806284, 'KRd',          'Episode', 'HemOnc', 'Regimen', 'S', 'KRd'),           # KRD
     _c(35806053, 'Rd',           'Episode', 'HemOnc', 'Regimen', 'S', 'Rd'),            # Rd
-    _c(35806066, 'PomDex',       'Episode', 'HemOnc', 'Regimen', 'S', 'PomDex'),        # Pd
+    _c(42542407, 'PomDex',       'Episode', 'HemOnc', 'Regimen', 'S', '50298'),         # Pd (35806066 is retired; #2764)
     _c(35806324, 'KPd',          'Episode', 'HemOnc', 'Regimen', 'S', 'KPd'),           # KPd
     _c(35806326, 'DaraPd',       'Episode', 'HemOnc', 'Regimen', 'S', 'DaraPd'),        # DPd
     _c(911941,   'Isa-Pd',       'Episode', 'HemOnc', 'Regimen', 'S', 'Isa-Pd'),        # IsaPd
@@ -537,14 +640,14 @@ def _assert_local_mint_convention():
     """Fail fast if any seeded row breaks the local-mint quarantine rules.
 
     Guards the three invariants that, when violated, produced #413 and #415:
-      - a locally-authored row must live in an HK-* vocabulary,
+      - a locally-authored row must live in an phrame-* vocabulary,
       - it must carry source='HealthKey',
       - and its concept_id must be in the OHDSI custom range (>= 2e9), which
         Athena never allocates, so it cannot collide on the primary key.
     """
     problems = []
     for row in _CONCEPTS:
-        is_hk_vocab = row['vocabulary_id'].startswith('HK-')
+        is_hk_vocab = row['vocabulary_id'].startswith('phrame-')
         is_tagged = row.get('source') == 'HealthKey'
         in_local_range = row['concept_id'] >= LOCAL_CONCEPT_ID_MIN
 
@@ -552,10 +655,10 @@ def _assert_local_mint_convention():
             if not is_hk_vocab:
                 problems.append(
                     f"{row['concept_id']} {row['concept_code']}: source='HealthKey' "
-                    f"but vocabulary is {row['vocabulary_id']!r}, not HK-*")
+                    f"but vocabulary is {row['vocabulary_id']!r}, not phrame-*")
             if not is_tagged:
                 problems.append(
-                    f"{row['concept_id']} {row['concept_code']}: HK-* vocabulary "
+                    f"{row['concept_id']} {row['concept_code']}: phrame-* vocabulary "
                     f"but source is {row.get('source')!r}, not 'HealthKey'")
             if not in_local_range:
                 problems.append(

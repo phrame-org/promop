@@ -3,20 +3,20 @@
 Thank you for your interest in contributing. PRomop is an open-source project and we welcome
 bug reports, feature requests, documentation improvements, and code contributions.
 
-For questions or support, email **support@healthkey.ai**.
+For questions or support, email **support@phrame.org**.
 
 ---
 
 ## Reporting bugs
 
-Open a [GitHub issue](https://github.com/healthkey-ai/promop/issues) and include:
+Open a [GitHub issue](https://github.com/phrame-org/promop/issues) and include:
 
 - A short description of the problem
 - Steps to reproduce it
 - What you expected to happen vs. what actually happened
 - Your OS, Python version, and whether you are using Docker or a local install
 
-For security vulnerabilities, please email **support@healthkey.ai** rather than opening a
+For security vulnerabilities, please email **support@phrame.org** rather than opening a
 public issue.
 
 ---
@@ -35,7 +35,7 @@ invests time in code.
 ### 1. Fork and branch
 
 ```bash
-git clone https://github.com/healthkey-ai/promop.git
+git clone https://github.com/phrame-org/promop.git
 cd promop
 git checkout -b your-feature-branch
 ```
@@ -134,4 +134,4 @@ Linux users: see [docs/linux-setup.md](docs/linux-setup.md).
 ## Code of conduct
 
 This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
-By participating you agree to abide by its terms. Report violations to **support@healthkey.ai**.
+By participating you agree to abide by its terms. Report violations to **support@phrame.org**.

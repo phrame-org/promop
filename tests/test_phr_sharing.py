@@ -242,10 +242,10 @@ def test_a_check_in_is_a_fixed_qr_code_and_logs_where_it_was_scanned(patient, se
 def test_an_email_invite_comes_from_the_product_the_patient_uses(patient, settings):
     # Same address as every PRomop email (its mail domain), but the patient's
     # product as the name the recipient sees, not PRomop's own.
-    settings.DEFAULT_FROM_EMAIL = 'PROMOP <noreply@healthkey.ai>'
+    settings.DEFAULT_FROM_EMAIL = 'PROMOP <support@phrame.org>'
     settings.PHR_SHARE_PRODUCT_NAME = 'HealthTree'
     grant(patient['client'], method='email', email='amara.chen@example.org')
-    assert mail.outbox[0].from_email == 'HealthTree <noreply@healthkey.ai>'
+    assert mail.outbox[0].from_email == 'HealthTree <support@phrame.org>'
 
 
 def test_an_email_invite_carries_the_link_and_can_be_sent_again(patient):
@@ -254,7 +254,7 @@ def test_an_email_invite_carries_the_link_and_can_be_sent_again(patient):
     assert len(mail.outbox) == 1
     message = mail.outbox[0]
     assert message.to == ['amara.chen@example.org']
-    assert message.subject == 'Kevin Johnson shared their HealthKey health record with you'
+    assert message.subject == 'Kevin Johnson shared their PHRAME health record with you'
     assert share['url'] in message.body and 'Hi Dr. Amara Chen' in message.body
 
     assert patient['client'].post(f"/api/v1/phr/shares/{share['id']}/resend/").status_code == 200

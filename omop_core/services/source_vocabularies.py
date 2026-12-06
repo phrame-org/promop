@@ -231,7 +231,7 @@ WEARABLE_SOURCE_VOCABULARIES = {
 # name codes no import writes.
 WEARABLE_DEVICE_VOCABULARIES = frozenset({'Apple', 'Garmin', 'HealthConnect', 'Oura'})
 # The local vocabulary the wearable metrics with no LOINC equivalent live in.
-WEARABLE_LOCAL_VOCABULARY = 'HK-Wearable'
+WEARABLE_LOCAL_VOCABULARY = 'phrame-wearable'
 
 # The metric categories a wearable mapping may carry, in the order the Edit
 # Mapping dialog offers them: those of the wearable mapping proposal, plus the
@@ -338,6 +338,9 @@ FHIR_SYSTEM_VOCABULARIES = {
     'http://hl7.org/fhir/sid/icd-10-cm': 'ICD10CM',
     'http://hl7.org/fhir/sid/icd-10': 'ICD10CM',
     'http://hl7.org/fhir/sid/cvx': 'CVX',
+    # HealthKey-minted observation concepts (hko:), the system the demo
+    # generators, the bulk importer and the legacy uploader share.
+    'https://healthkey.ai/fhir/codesystem/hk-observation': 'phrame-observation',
 }
 
 

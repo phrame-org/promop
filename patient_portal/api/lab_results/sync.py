@@ -7,7 +7,7 @@ Accepts a batch of measurements from hk-labs commit step.
 Handles:
   - LOINC concept lookup
   - UCUM unit mapping
-  - HK-Labs source concept creation (for LOINC-unmatched tests)
+  - phrame-labs source concept creation (for LOINC-unmatched tests)
   - CareSite get_or_create (if lab_name provided)
   - VisitOccurrence creation (one per upload/commit)
 Returns: created measurement_ids + visit_occurrence_id

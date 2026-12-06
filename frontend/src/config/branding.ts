@@ -14,7 +14,7 @@ export interface PortalBranding {
 export const defaultBranding: PortalBranding = {
   appName: 'PRomop',
   logoUrl: promopLogoUrl,
-  tagline: 'An Open Source Personal Health Record from HealthKey.ai',
+  tagline: 'An Open Source Personal Health Record',
   brandHsl: '212 87% 33%',
   brandHoverHsl: '212 95% 28%',
   fontFamily: 'Inter, system-ui, sans-serif',
