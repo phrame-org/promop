@@ -243,7 +243,11 @@ def _field_choice_options() -> dict[str, list[tuple[str, str | None, str]]]:
     result: dict[str, list[tuple[str, str | None, str]]] = {}
     seen: set[tuple[str, str]] = set()
     # A row holding decisions about a lookup's entries is not offered (option_sources).
-    for choice in FieldChoice.objects.prefetch_related('codes').exclude(context_key__startswith='lookup:'):
+    for choice in (
+        FieldChoice.objects.prefetch_related('codes')
+        .filter(retired_at__isnull=True)
+        .exclude(context_key__startswith='lookup:')
+    ):
         # One answer offered in several contexts (stage I in two staging
         # systems) is one text to accept here; which meaning a record means
         # is the scope's business, not this list's.

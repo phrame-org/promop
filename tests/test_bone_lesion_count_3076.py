@@ -47,6 +47,21 @@ def test_migration_mints_the_concept_and_the_three_answers():
     ]
 
 
+def test_a_retired_presence_answer_is_not_offered():
+    from django.utils import timezone
+
+    migration.seed_bone_lesion_count(django_apps, None)
+    FieldChoice.objects.create(
+        field_name='bone_lesions', display='Yes', code='yes', value='Yes',
+        retired_at=timezone.now(),
+    )
+
+    entry = build_writable_field_descriptor()['bone_lesions']
+    assert [option['value'] for option in entry['options']] == [
+        '1', '2', 'more than 2',
+    ]
+
+
 @pytest.mark.parametrize(
     ('kwargs', 'expected'),
     [
@@ -54,6 +69,7 @@ def test_migration_mints_the_concept_and_the_three_answers():
         ({'value_as_number': 2}, '2'),
         ({'value_as_number': 5}, 'more than 2'),
         ({'value_as_string': 'more than 2'}, 'more than 2'),
+        ({'value_as_string': '3'}, 'more than 2'),
     ],
 )
 def test_a_count_fact_keeps_its_bucket(kwargs, expected):
@@ -66,6 +82,7 @@ def test_a_count_fact_keeps_its_bucket(kwargs, expected):
 
 def test_a_full_refresh_keeps_the_normalized_bucket():
     """The generic curated reader must not write the raw 5 back over the bucket."""
+    migration.seed_bone_lesion_count(django_apps, None)
     person = PersonFactory()
     MeasurementFactory(
         person=person, measurement_source_value=BONE_COUNT, value_as_number=5)

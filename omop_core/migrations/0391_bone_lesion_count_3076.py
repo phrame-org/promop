@@ -35,6 +35,13 @@ ANSWERS = (
 
 
 def seed_bone_lesion_count(apps, schema_editor):
+    # 0240 / 0327 keep their seed out of Django-runner test databases, where a
+    # test may create its own row; this one does the same.
+    if schema_editor is not None:
+        name = str(schema_editor.connection.settings_dict.get('NAME') or '')
+        if name.startswith('test_'):
+            return
+
     Vocabulary = apps.get_model('omop_core', 'Vocabulary')
     Domain = apps.get_model('omop_core', 'Domain')
     ConceptClass = apps.get_model('omop_core', 'ConceptClass')

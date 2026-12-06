@@ -5701,9 +5701,10 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
                 return 'more than 2'
             return None
         text = (getattr(row, 'value_as_string', None) or '').strip().casefold()
+        if text.isdigit():
+            number = int(text)
+            return 'more than 2' if number > 2 else str(number) if number in (1, 2) else None
         return {
-            '1': '1',
-            '2': '2',
             'more than 2': 'more than 2',
             'more than two': 'more than 2',
             '>2': 'more than 2',
