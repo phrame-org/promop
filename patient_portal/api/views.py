@@ -7177,6 +7177,31 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         response['Cache-Control'] = 'no-store'
         return response
 
+    @action(detail=True, methods=['get'], url_path='wearable-summaries',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def wearable_summaries(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../wearable-summaries/
+
+        The note beside each Wearables section: a summary of its 30-day values
+        and what to do about them, written by Claude
+        (``omop_core.services.wearable_section_summary``). For a person at the
+        page who may read the record; the approved values only, so a proposed
+        one is never sent out.
+        """
+        from omop_core.services import wearable_section_summary
+
+        if is_machine_request(request):
+            return Response({'detail': 'Not available to a service credential.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        synced = patient_info.wearable_last_sync_at
+        anchor = timezone.localtime(synced).date() if synced else None
+        response = Response(wearable_section_summary.summaries(person, patient_info, anchor))
+        response['Cache-Control'] = 'no-store'
+        return response
+
     def _patch_source_code(self, request: Request, person: Person) -> Response:
         """Correct displayed source context without rewriting ETL evidence."""
         from omop_core.models import PatientSourceCode
