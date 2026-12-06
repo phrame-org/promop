@@ -1,18 +1,26 @@
 import { useCallback, useContext, useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { KeyMetricsContext, MAX_KEY_METRICS, METRIC_MIME } from './keyMetrics';
+import { KeyMetricsContext, MAX_KEY_METRICS, METRIC_LABEL_MIME, METRIC_MIME } from './keyMetrics';
 import { MetricThumbnail } from './WearableMetricTools';
 import metricKeys from './wearableMetricKeys.json';
 
 const STORAGE_KEY = 'promop-wearable-key-metrics';
 const KNOWN = new Set(Object.keys(metricKeys));
 
-function readPinned(): string[] {
+interface Pin { name: string; label?: string }
+
+/** Saved as `{name, label}`; a bare name, which an earlier build wrote, is read too. */
+function readPinned(): Pin[] {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
     if (!Array.isArray(saved)) return [];
-    return [...new Set(saved.filter((name): name is string => typeof name === 'string' && KNOWN.has(name)))]
-      .slice(0, MAX_KEY_METRICS);
+    const pins: Pin[] = [];
+    for (const entry of saved) {
+      const name = typeof entry === 'string' ? entry : entry?.name;
+      if (typeof name !== 'string' || !KNOWN.has(name) || pins.some((pin) => pin.name === name)) continue;
+      pins.push({ name, label: typeof entry?.label === 'string' ? entry.label : undefined });
+    }
+    return pins.slice(0, MAX_KEY_METRICS);
   } catch {
     return [];
   }
@@ -20,19 +28,19 @@ function readPinned(): string[] {
 
 /** Holds which metrics the reader keeps at the top of the tab, in this browser. */
 export function KeyMetricsProvider({ children }: { children: ReactNode }) {
-  const [pinned, setPinned] = useState<string[]>(readPinned);
+  const [pins, setPins] = useState<Pin[]>(readPinned);
   const [said, setSaid] = useState('');
 
   const toggle = useCallback((name: string, label?: string) => {
     if (!KNOWN.has(name)) return false;
     const shown = label ?? name;
-    const has = pinned.includes(name);
-    if (!has && pinned.length >= MAX_KEY_METRICS) {
+    const has = pins.some((pin) => pin.name === name);
+    if (!has && pins.length >= MAX_KEY_METRICS) {
       setSaid(`Key Health Metrics holds ${MAX_KEY_METRICS}. Remove one to add ${shown}.`);
       return false;
     }
-    const next = has ? pinned.filter((other) => other !== name) : [...pinned, name];
-    setPinned(next);
+    const next = has ? pins.filter((pin) => pin.name !== name) : [...pins, { name, label }];
+    setPins(next);
     setSaid(has ? `${shown} removed from Key Health Metrics` : `${shown} added to Key Health Metrics`);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -40,9 +48,13 @@ export function KeyMetricsProvider({ children }: { children: ReactNode }) {
       // Storage that is full or switched off costs the choice, not the page.
     }
     return true;
-  }, [pinned]);
+  }, [pins]);
 
-  const value = useMemo(() => ({ pinned, toggle }), [pinned, toggle]);
+  const value = useMemo(() => ({
+    pinned: pins.map((pin) => pin.name),
+    labels: Object.fromEntries(pins.flatMap((pin) => (pin.label ? [[pin.name, pin.label]] : []))),
+    toggle,
+  }), [pins, toggle]);
   return (
     <KeyMetricsContext.Provider value={value}>
       {children}
@@ -60,7 +72,7 @@ export default function KeyMetricsStrip({ values }: { values?: Record<string, un
   const keyMetrics = useContext(KeyMetricsContext);
   const [over, setOver] = useState(false);
   if (!keyMetrics) return null;
-  const { pinned, toggle } = keyMetrics;
+  const { pinned, labels, toggle } = keyMetrics;
   const full = pinned.length >= MAX_KEY_METRICS;
 
   const carriesMetric = (event: DragEvent) => Array.from(event.dataTransfer.types).includes(METRIC_MIME);
@@ -69,7 +81,7 @@ export default function KeyMetricsStrip({ values }: { values?: Record<string, un
     event.preventDefault();
     setOver(false);
     const name = event.dataTransfer.getData(METRIC_MIME);
-    if (name && !pinned.includes(name)) toggle(name);
+    if (name && !pinned.includes(name)) toggle(name, event.dataTransfer.getData(METRIC_LABEL_MIME) || undefined);
   };
 
   return (
@@ -82,7 +94,10 @@ export default function KeyMetricsStrip({ values }: { values?: Record<string, un
         event.dataTransfer.dropEffect = full ? 'none' : 'copy';
         if (!over) setOver(true);
       }}
-      onDragLeave={() => setOver(false)}
+      // Crossing onto a thumbnail inside the strip is not leaving it.
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+      }}
       onDrop={onDrop}
       className={[
         'mb-6 rounded-lg border p-3',
@@ -100,7 +115,7 @@ export default function KeyMetricsStrip({ values }: { values?: Record<string, un
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {pinned.map((name) => (
           <li key={name} data-key-metric={name} className="relative min-w-0 rounded-md border border-border bg-background p-2">
-            <MetricThumbnail field={name} value={values?.[name]}>
+            <MetricThumbnail field={name} value={values?.[name]} label={labels[name]}>
               {(label) => (
                 <button
                   type="button"

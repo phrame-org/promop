@@ -29,7 +29,7 @@ const pinned = () => Array.from(document.querySelectorAll('[data-key-metric]'))
   .map((node) => node.getAttribute('data-key-metric'));
 const strip = () => document.querySelector('[data-key-metrics]') as HTMLElement;
 const carrying = (name: string) => ({
-  dataTransfer: { types: [METRIC_MIME, 'text/plain'], getData: () => name, setData: () => {}, dropEffect: '' },
+  dataTransfer: { types: [METRIC_MIME, 'text/plain'], getData: (type: string) => (type === METRIC_MIME ? name : ''), setData: () => {}, dropEffect: '' },
 });
 const handle = (name: string) => screen.getByRole('button', { name: `Move ${name}` });
 

@@ -3,7 +3,7 @@ import {
   type DragEvent, type KeyboardEvent, type ReactElement, type ReactNode,
 } from 'react';
 import { GripVertical } from 'lucide-react';
-import { KeyMetricsContext, METRIC_MIME } from './keyMetrics';
+import { KeyMetricsContext, METRIC_LABEL_MIME, METRIC_MIME } from './keyMetrics';
 
 const STORAGE_KEY = 'promop-wearable-chart-order';
 
@@ -134,6 +134,7 @@ export default function SortableMetricGrid({ section, children }: { section: str
               event.dataTransfer.effectAllowed = 'copyMove';
               event.dataTransfer.setData('text/plain', item.name);
               event.dataTransfer.setData(METRIC_MIME, item.name);
+              event.dataTransfer.setData(METRIC_LABEL_MIME, item.label);
               const cell = event.currentTarget.parentElement;
               if (cell) event.dataTransfer.setDragImage?.(cell, cell.offsetWidth - 12, 12);
               setDragging(item.name);

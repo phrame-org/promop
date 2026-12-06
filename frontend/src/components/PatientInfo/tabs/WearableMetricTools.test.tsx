@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MetricField } from './WearableMetricTools';
+import { MetricField, MetricThumbnail } from './WearableMetricTools';
 import { WearableMetricProvider } from './wearableMetricContext';
 import { resetClinicalTransport, setClinicalTransport } from '@/api/clinicalTransport';
 
@@ -293,5 +293,36 @@ describe('a chart for every metric, with the value over it', () => {
     expect(list).toHaveTextContent('Oura Ring');
     expect(await screen.findByRole('table', { name: /by day and device/ })).toBeInTheDocument();
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  });
+});
+
+describe('a Key Health Metrics thumbnail', () => {
+  beforeEach(() => { mockGet.mockReset(); });
+
+  it('shares one request with the chart of the same field and shows no legend', async () => {
+    mockGet.mockResolvedValue({ data: series({ label: 'Steps (server)' }) });
+    render(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={5400} label="Median Daily Steps" />
+        <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number"
+          value={5400} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    const tile = await screen.findByRole('group', { name: 'Median Daily Steps' });
+    await waitFor(() => expect(screen.getByRole('group', { name: /over time/ })).toBeInTheDocument());
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(within(tile).getByText('5400')).toBeInTheDocument();
+    expect(within(tile).queryByText(/Provisional \(no approved/)).toBeNull();
+  });
+
+  it('says so when the metric has no value, and names it by the series when the tab gave no label', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    render(
+      <WearableMetricProvider value={{ personId: 7 }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={null} />
+      </WearableMetricProvider>,
+    );
+    const tile = await screen.findByRole('group', { name: 'Median Daily Steps' });
+    expect(within(tile).getByText('No value')).toBeInTheDocument();
   });
 });
