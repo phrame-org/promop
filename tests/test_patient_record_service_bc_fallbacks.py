@@ -238,7 +238,7 @@ def test_mm_specific_data_merges_measurement_and_observation_sources():
 
     MeasurementFactory(
         person=person,
-        measurement_source_value='24646-7',
+        measurement_source_value='hko:number-of-bone-lesions',
         value_as_number=1,
     )
     ObservationFactory(
@@ -249,5 +249,5 @@ def test_mm_specific_data_merges_measurement_and_observation_sources():
 
     data = _get_mm_specific_data(person)
 
-    assert data['bone_lesions'] == 'Present'
+    assert data['bone_lesions'] == '1'
     assert data['plasma_cell_leukemia'] is True

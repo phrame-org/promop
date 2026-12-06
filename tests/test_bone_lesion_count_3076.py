@@ -1,0 +1,82 @@
+"""#3076: ``bone_lesions`` is a count bucket, not presence.
+
+The field gets a local count concept and three curated answers. A count fact
+keeps its bucket; a presence-only fact leaves the count empty; a count for
+another site is a different concept and cannot populate it.
+"""
+import importlib
+
+import pytest
+from django.apps import apps as django_apps
+
+from omop_core.models import Concept, FieldChoice, FieldConceptMapping
+from omop_core.services.patient_record_service import _get_mm_specific_data
+from omop_core.services.write_descriptor import build_writable_field_descriptor
+from tests.factories import ConceptFactory, MeasurementFactory, PersonFactory
+
+pytestmark = pytest.mark.django_db
+
+migration = importlib.import_module('omop_core.migrations.0391_bone_lesion_count_3076')
+BONE_COUNT = 'hko:number-of-bone-lesions'
+
+
+def test_migration_mints_the_concept_and_the_three_answers():
+    migration.seed_bone_lesion_count(django_apps, None)
+
+    concept = Concept.objects.get(
+        vocabulary_id='HK-Observation', concept_code=BONE_COUNT)
+    mapping = FieldConceptMapping.objects.get(field_name='bone_lesions')
+    assert mapping.concept_id == concept.concept_id
+    assert mapping.status == 'approved'
+    assert mapping.value_kind == 'string'
+    assert mapping.omop_table == 'observation'
+
+    answers = list(
+        FieldChoice.objects.filter(field_name='bone_lesions')
+        .order_by('sort_order').values_list('value', flat=True)
+    )
+    assert answers == ['1', '2', 'more than 2']
+
+    entry = build_writable_field_descriptor()['bone_lesions']
+    assert entry['writable'] is True
+    assert [option['value'] for option in entry['options']] == [
+        '1', '2', 'more than 2',
+    ]
+
+
+@pytest.mark.parametrize(
+    ('kwargs', 'expected'),
+    [
+        ({'value_as_number': 1}, '1'),
+        ({'value_as_number': 2}, '2'),
+        ({'value_as_number': 5}, 'more than 2'),
+        ({'value_as_string': 'more than 2'}, 'more than 2'),
+    ],
+)
+def test_a_count_fact_keeps_its_bucket(kwargs, expected):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, **kwargs)
+
+    assert _get_mm_specific_data(person)['bone_lesions'] == expected
+
+
+def test_a_presence_only_fact_leaves_the_count_empty():
+    person = PersonFactory()
+    present = ConceptFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7',
+        value_as_concept_id=present.concept_id,
+    )
+
+    assert 'bone_lesions' not in _get_mm_specific_data(person)
+
+
+def test_a_count_for_another_site_does_not_populate_it():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='36768186',
+        value_as_number=3,
+    )
+
+    assert 'bone_lesions' not in _get_mm_specific_data(person)

@@ -1,0 +1,120 @@
+"""Give ``bone_lesions`` its own count concept (#3076).
+
+Neither standard concept fits: OMOP 36768186 is presence, SNOMED 246206008 is
+a count for any anatomical site. The field stores a count bucket (1 / 2 /
+more than 2), so it gets a local HK concept and three curated answers. The
+five existing CancerBot answers are already in that shape and are preserved by
+the choices, not rewritten.
+
+The write path stores the answer as ``value_as_string``; the reader accepts an
+imported ``value_as_number`` too, and leaves the count empty for a fact that
+carries only presence (no number or bucket). A count for another site cannot
+populate it: it is a different concept.
+"""
+from datetime import date
+
+from django.db import migrations
+
+
+CONCEPT_ID = 2_100_007_901
+CONCEPT_CODE = 'hko:number-of-bone-lesions'
+VOCABULARY_ID = 'HK-Observation'
+
+#: Curated, human-entered clinical assertion.
+_EHR_TYPE_CONCEPT_ID = 32817
+
+ANSWERS = (
+    ('1', '1', '1'),
+    ('2', '2', '2'),
+    ('More than 2', 'more than 2', 'more_than_2'),
+)
+
+
+def seed_bone_lesion_count(apps, schema_editor):
+    Vocabulary = apps.get_model('omop_core', 'Vocabulary')
+    Domain = apps.get_model('omop_core', 'Domain')
+    ConceptClass = apps.get_model('omop_core', 'ConceptClass')
+    Concept = apps.get_model('omop_core', 'Concept')
+    FieldConceptMapping = apps.get_model('omop_core', 'FieldConceptMapping')
+    FieldChoice = apps.get_model('omop_core', 'FieldChoice')
+
+    Vocabulary.objects.get_or_create(
+        vocabulary_id=VOCABULARY_ID,
+        defaults={
+            'vocabulary_name': 'HealthKey local observation source concepts',
+            'vocabulary_reference': 'https://healthkey.ai',
+            'vocabulary_version': '1.0',
+            'vocabulary_concept_id': 0,
+        },
+    )
+    Domain.objects.get_or_create(
+        domain_id='Observation',
+        defaults={'domain_name': 'Observation', 'domain_concept_id': 0},
+    )
+    ConceptClass.objects.get_or_create(
+        concept_class_id='Clinical Observation',
+        defaults={
+            'concept_class_name': 'Clinical Observation',
+            'concept_class_concept_id': 0,
+        },
+    )
+
+    concept, _ = Concept.objects.get_or_create(
+        vocabulary_id=VOCABULARY_ID,
+        concept_code=CONCEPT_CODE,
+        defaults={
+            'concept_id': CONCEPT_ID,
+            'concept_name': 'Number of bone lesions',
+            'domain_id': 'Observation',
+            'concept_class_id': 'Clinical Observation',
+            'standard_concept': None,
+            'source': 'HealthKey',
+            'valid_start_date': date(1970, 1, 1),
+            'valid_end_date': date(2099, 12, 31),
+            'invalid_reason': None,
+        },
+    )
+
+    FieldConceptMapping.objects.update_or_create(
+        field_name='bone_lesions',
+        defaults=dict(
+            concept=concept,
+            vocabulary_id=VOCABULARY_ID,
+            concept_code=CONCEPT_CODE,
+            omop_table='observation',
+            source_value=CONCEPT_CODE,
+            value_kind='string',
+            type_concept_id=_EHR_TYPE_CONCEPT_ID,
+            status='approved',
+            notes=(
+                'Local mint (#3076): count bucket, not presence and not an '
+                'all-site count.'
+            ),
+        ),
+    )
+
+    # The old Yes / No / Unknown picker described presence. The field now takes
+    # the three answers CancerBot stores; an empty value remains Unknown.
+    FieldChoice.objects.filter(field_name='bone_lesions').delete()
+    FieldChoice.objects.bulk_create([
+        FieldChoice(
+            field_name='bone_lesions',
+            display=display,
+            sort_order=order,
+            code=code,
+            value=value,
+            value_type='text',
+        )
+        for order, (display, value, code) in enumerate(ANSWERS)
+    ])
+
+
+class Migration(migrations.Migration):
+
+    dependencies = [('omop_core', '0390_seed_breast_tumor_attributes')]
+
+    operations = [
+        # The concept and mapping stay on rollback: deleting them would leave
+        # stored patient facts pointing at a concept that no longer exists.
+        migrations.RunPython(seed_bone_lesion_count, migrations.RunPython.noop),
+    ]
