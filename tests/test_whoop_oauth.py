@@ -288,11 +288,11 @@ TODAY = date(2026, 11, 26)
 
 
 def test_the_first_sync_reads_ninety_days_and_a_later_one_starts_a_few_days_back():
-    assert wo.sync_window(None, TODAY) == (TODAY - timedelta(days=90), TODAY)
+    assert wo.sync_window(None, TODAY) == (TODAY - timedelta(days=wo.INITIAL_DAYS), TODAY)
     assert wo.sync_window(TODAY - timedelta(days=1), TODAY) == (TODAY - timedelta(days=8), TODAY)
     assert wo.sync_window(TODAY, TODAY) == (TODAY - timedelta(days=7), TODAY)
     # A long gap is cut to the ninety days.
-    assert wo.sync_window(TODAY - timedelta(days=400), TODAY)[0] == TODAY - timedelta(days=90)
+    assert wo.sync_window(TODAY - timedelta(days=400), TODAY)[0] == TODAY - timedelta(days=wo.INITIAL_DAYS)
 
 
 def test_a_sync_right_after_another_would_only_repeat_it():

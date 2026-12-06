@@ -222,3 +222,19 @@ def test_a_bad_record_beside_good_ones_costs_only_itself():
                                           'recovery': ['x', recovery()], 'cycle': [cycle(), 7]}))
     assert ('sleep_duration', '2026-11-02') in got and ('resting_hr', '2026-11-02') in got
     assert {s.date for s in samples_from_records({'sleep': [sleep()]})} == {date(2026, 11, 2)}
+
+
+def test_a_recovery_without_its_cycle_is_filed_on_its_sleeps_day():
+    """Cycles left unticked: the recovery goes on the day its sleep ended, not the UTC day it was made."""
+    from omop_core.services.whoop_parser import samples_from_records
+    records = {
+        'sleep': [{'id': 's1', 'start': '2026-11-30T12:00:00.000Z', 'end': '2026-11-30T20:00:00.000Z',
+                   'timezone_offset': '+11:00', 'nap': False, 'score_state': 'SCORED',
+                   'score': {'stage_summary': {'total_light_sleep_time_milli': 4 * 3600000,
+                                               'total_slow_wave_sleep_time_milli': 3600000,
+                                               'total_rem_sleep_time_milli': 3600000}}}],
+        'recovery': [{'cycle_id': 99, 'sleep_id': 's1', 'created_at': '2026-11-30T20:05:00.000Z',
+                      'score_state': 'SCORED', 'score': {'resting_heart_rate': 52}}],
+    }
+    found = {(s.metric_key, s.date.isoformat()): s.value for s in samples_from_records(records)}
+    assert found[('resting_hr', '2026-12-01')] == 52

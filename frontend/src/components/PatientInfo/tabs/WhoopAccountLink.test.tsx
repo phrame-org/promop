@@ -168,11 +168,11 @@ describe('WhoopAccountLink', () => {
     expect(text).toHaveTextContent('only part of the range was read');
   });
 
-  it('re-reads the last 90 days when asked', async () => {
+  it('re-reads the last 30 days when asked', async () => {
     mockGet.mockResolvedValue(connected());
     mockPost.mockResolvedValue(synced());
     render(<WhoopAccountLink personId={7} />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Re-read last 90 days' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Re-read last 30 days' }));
     expect(mockPost).toHaveBeenCalledWith(expect.stringContaining('/v1/whoop/sync/'), { person_id: 7, full: true });
     expect(await screen.findByText(/Synced 2026-08-28/)).toBeInTheDocument();
   });

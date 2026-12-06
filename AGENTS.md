@@ -1801,7 +1801,14 @@ on `/api/v1/` only.
   the same metrics use, all **proposed**: a WHOOP reading is provisional or
   unresolved until a curator approves its mapping. An existing instance needs
   the command run once, or the next vocabulary load.
-- **Sync behaviour is Oura's**: first sync 90 days, later ones from a week
+- **Three differences from Oura's sync.** The first sync, and "Re-read", read 30
+  days (`INITIAL_DAYS`): WHOOP pages 25 records at a time and allows the app 100
+  requests a minute and 10,000 a day in all. Days after the server's UTC today
+  are kept (this morning for a patient east of it); only the window's early edge
+  is filtered. Connecting again does **not** revoke the earlier token: WHOOP's
+  revoke names no token and reads as ending the user's whole grant, the new
+  pair included (not verified live).
+- **Otherwise sync behaviour is Oura's**: later syncs start a week
   before the last, a 12-second budget, `incomplete` and `unavailable` leave
   `synced_through` where it was, a second sync within five minutes is
   `skipped: "recent"`, a refused refresh or a 401 is a 409 with

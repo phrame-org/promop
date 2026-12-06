@@ -38754,6 +38754,18 @@ class WhoopOAuthEndpointTest(TestCase):
         exchange.assert_not_called()
         self.assertFalse(WhoopConnection.objects.exists())
 
+    def test_connecting_again_revokes_nothing(self):
+        """WHOOP's revoke ends the whole grant, the token just issued included."""
+        from unittest import mock
+        from omop_core.models import WhoopConnection
+        client = self._as(self.identity)
+        self._return(client, code='first', state=self._start(client))
+        with mock.patch('omop_core.services.whoop_oauth.revoke') as revoke:
+            response, _ = self._return(client, code='second', state=self._start(client))
+        self.assertEqual(response['Location'], '/?whoop=connected')
+        revoke.assert_not_called()
+        self.assertEqual(WhoopConnection.objects.filter(person=self.person).count(), 1)
+
     def test_a_record_switched_off_while_on_whoops_page_is_not_connected_and_the_token_is_revoked(self):
         from unittest import mock
         from omop_core.models import WhoopConnection
@@ -38794,7 +38806,7 @@ class WhoopOAuthEndpointTest(TestCase):
         self.assertEqual(upload.filename, f'WHOOP sync {timezone.now().date():%Y-%m}')
         # The first sync reads ninety days; what it read is remembered.
         start, end = fetch.call_args.args[1:3]
-        self.assertEqual((end - start).days, 90)
+        self.assertEqual((end - start).days, 30)
         self.assertIsInstance(fetch.call_args.kwargs['deadline'], float)
         row = WhoopConnection.objects.get()
         self.assertEqual(row.synced_through, end)
@@ -38833,7 +38845,7 @@ class WhoopOAuthEndpointTest(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertNotIn('skipped', response.data)
         start, end = fetch.call_args.args[1:3]
-        self.assertEqual((end - start).days, 90)
+        self.assertEqual((end - start).days, 30)
 
     def test_an_incomplete_sync_is_not_counted_and_a_refused_kind_holds_the_window(self):
         from omop_core.models import WhoopConnection

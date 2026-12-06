@@ -307,8 +307,8 @@ export default function WhoopAccountLink({
               {syncing ? 'Syncing...' : 'Sync now'}
             </button>
             <button type="button" onClick={() => void sync(true)} aria-disabled={idle} disabled={idle}
-              title="Read the last 90 days again from WHOOP, to fill any gaps" className={secondary}>
-              Re-read last 90 days
+              title="Read the last 30 days again from WHOOP, to fill any gaps" className={secondary}>
+              Re-read last 30 days
             </button>
             <button type="button" onClick={() => void disconnect()} aria-disabled={idle} className={secondary}>
               {busy ? 'Disconnecting...' : 'Disconnect WHOOP'}
@@ -325,7 +325,7 @@ export default function WhoopAccountLink({
           <p className="mt-1 text-xs text-gray-500">
             Connect your WHOOP account once and this site reads your sleep and sleep stages, resting heart
             rate, heart rate variability, blood oxygen, breathing rate, daily heart rate and workout time,
-            starting with the last 90 days. You approve it on WHOOP&rsquo;s own page and can disconnect at
+            starting with the last 30 days. You approve it on WHOOP&rsquo;s own page and can disconnect at
             any time.
           </p>
           <button type="button" onClick={() => void connect()} aria-disabled={idle} className={`mt-3 ${primary}`}>

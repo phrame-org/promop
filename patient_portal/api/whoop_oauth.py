@@ -207,7 +207,6 @@ def oauth_callback(request):
 
     # WHOOP is only called outside the lock: a call here would hold the
     # patient's ETL and clinical writes for as long as WHOOP takes.
-    superseded = None      # an earlier connection's access token, revoked after the commit
     refused = False
     with transaction.atomic():
         # Person first, then the connection: the order a sync takes them in.
@@ -220,11 +219,10 @@ def oauth_callback(request):
         else:
             row = WhoopConnection.objects.select_for_update().filter(person=person).first() \
                 or WhoopConnection(person=person)
-            if row.pk:
-                # Connecting again, perhaps another WHOOP account: the earlier
-                # token is revoked as stored (an expired one is already dead),
-                # and the first sync reads the recent days afresh.
-                superseded = garmin_oauth.decrypt(row.access_token)
+            # Connecting again, perhaps another WHOOP account: the first sync
+            # reads the recent days afresh. The earlier token is NOT revoked:
+            # WHOOP's revoke names no token and reads as ending the user's
+            # whole grant to this app, which would take the new pair with it.
             row.last_sync_at = None
             row.synced_through = None
             row.connected_by_id = read.identity_id
@@ -234,8 +232,6 @@ def oauth_callback(request):
     if refused:
         _abandon(tokens.access_token, person_id)
         return _back('error')
-    if superseded:
-        _abandon(superseded, person_id)
     logger.info('whoop_connected person_id=%s', person_id)
     return _back('connected')
 
@@ -299,9 +295,11 @@ def sync(request):
 
     # WHOOP is asked for a wider span of instants than the days wanted (a day
     # is a local day): a day outside the window may be read in part, and a
-    # part must not replace that day's total.
+    # part must not replace that day's total. Only the early edge can be a
+    # part; a day after the server's (UTC) today is this morning for somebody
+    # east of it, and nothing lies in the future.
     samples = [sample for sample in samples_from_records(fetched.documents)
-               if start <= sample.date <= end]
+               if sample.date >= start]
     label = f'WHOOP sync {today:%Y-%m}'
     result = {'samples_created': 0, 'duplicates_skipped': 0, 'replaced': 0}
     with transaction.atomic():

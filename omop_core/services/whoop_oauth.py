@@ -70,14 +70,17 @@ REQUEST_TIMEOUT_SECONDS = 6.0
 # that starts just before it can still run a connect and a read timeout (9
 # seconds), which leaves room for the write that follows.
 BUDGET_SECONDS = 12.0
-# 25 records a page: 90 days of sleeps, cycles or recoveries is 4 or 5 pages.
+# 25 records a page: 30 days of sleeps, cycles or recoveries is 2 pages.
 MAX_PAGES_PER_ENDPOINT = 30
 MAX_DOCUMENTS = 20000
 STATE_MAX_AGE_SECONDS = 15 * 60
 EXPIRY_MARGIN_SECONDS = 300
-# The first sync reads this many days; a patient's tab needs the recent ones
-# and a request has a budget.
-INITIAL_DAYS = 90
+# The first sync reads this many days; a patient's tab shows 30-day values
+# and a request has a budget. WHOOP pages 25 records at a time and allows this
+# app 100 requests a minute and 10,000 a day in all (its documented default):
+# 30 days is two pages a kind, about eight requests, where 90 was near twenty
+# and could run out of budget at the same place every time.
+INITIAL_DAYS = 30
 # A cycle is scored only once it has ended and recent days are revised, so a
 # sync re-reads the last week it already has.
 OVERLAP_DAYS = 7

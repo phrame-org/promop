@@ -129,7 +129,7 @@ def _collect_cycles(cycles, daily) -> None:
                 daily[metric][day] = [value]
 
 
-def _collect_recoveries(recoveries, cycle_days, daily) -> None:
+def _collect_recoveries(recoveries, cycle_days, sleep_days, daily) -> None:
     for recovery in recoveries:
         score = _score(recovery)
         if score is None:
@@ -137,7 +137,11 @@ def _collect_recoveries(recoveries, cycle_days, daily) -> None:
         cycle_id = recovery.get('cycle_id')
         day = cycle_days.get(str(cycle_id)) if cycle_id is not None and not isinstance(cycle_id, bool) else None
         if day is None:
-            # Its cycle was not read: the UTC day the recovery was made on.
+            # Its cycle was not read (the patient left cycles unticked): the
+            # day of the sleep it scores, as the sleep itself is filed.
+            day = sleep_days.get(str(recovery.get('sleep_id')))
+        if day is None:
+            # Neither was read: the UTC day the recovery was made on.
             created = _instant(recovery.get('created_at'))
             day = created.date() if created else None
         if day is None:
@@ -148,6 +152,16 @@ def _collect_recoveries(recoveries, cycle_days, daily) -> None:
             if value is not None:
                 # One recovery per cycle: a repeated day is the later record.
                 daily[metric][day] = [value]
+
+
+def _sleep_days(sleeps) -> dict:
+    """sleep id -> the local day it ended on, for a recovery whose cycle was not read."""
+    days = {}
+    for sleep in sleeps:
+        end = _instant(sleep.get('end'))
+        if end is not None and sleep.get('id') is not None:
+            days[str(sleep['id'])] = _local_day(end, _offset(sleep.get('timezone_offset')))
+    return days
 
 
 def _collect_sleeps(sleeps, daily) -> None:
@@ -199,8 +213,9 @@ def samples_from_records(records: dict[str, list]) -> list[WearableSample]:
     daily: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
     cycles = _records(records, 'cycle')
     _collect_cycles(cycles, daily)
-    _collect_recoveries(_records(records, 'recovery'), _cycle_days(cycles), daily)
-    _collect_sleeps(_records(records, 'sleep'), daily)
+    sleeps = _records(records, 'sleep')
+    _collect_recoveries(_records(records, 'recovery'), _cycle_days(cycles), _sleep_days(sleeps), daily)
+    _collect_sleeps(sleeps, daily)
     _collect_workouts(_records(records, 'workout'), daily)
     return [
         WearableSample(metric_key=metric, date=day,
