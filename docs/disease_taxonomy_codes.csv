@@ -1,0 +1,29 @@
+category,taxonomy_code,disease,proposed_disease_code,code_source,code_review_status,catalog_disposition,phase6_active,source_note,notes,status
+BN,dx-breast,Breast Cancer,C9335,existing Disease row,approved,Existing,true,,keep code/title/PK,proposed
+PCD,dx-mm,Multiple Myeloma,C3242,existing Disease row,approved,Existing,true,,keep code/title/PK,proposed
+PCD,dx-smm,Smoldering Multiple Myeloma,C7149,NCIt candidate (web lookup),needs terminology review,Unsupported,true,MONDO/NCIt lookup candidate,review equivalence; currently linked to C3242 in the workbook,proposed
+PCD,dx-mgus,Monoclonal Gammopathy of Undetermined Significance,C3996,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+PCD,dx-pcl,Plasma Cell Leukemia,C3180,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,review primary vs secondary PCL,proposed
+PCD,dx-sbp,Solitary Bone Plasmacytoma,C7812,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+PCD,dx-emp,Extramedullary Plasmacytoma,C4002,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+PCD,dx-al,AL Amyloidosis,C158963,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,generic Amyloidosis stays Other,proposed
+PCD,dx-poems,POEMS Syndrome,C80303,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+PCD,dx-pcn,"Plasma Cell Neoplasm, Unspecified",LOCAL-PCN-NOS,local proposal,needs terminology review,Unsupported,true,residual bucket,exact NCIt equivalence not verified,proposed
+BCL,dx-fl,Follicular Lymphoma,C3209,existing Disease row,approved,Existing,true,,keep code/title/PK,proposed
+BCL,dx-flbcl,Follicular Large B-Cell Lymphoma,C7192,NCIt candidate (web lookup),needs terminology review,Unsupported,true,WHO-HAEM5 grade 3B candidate,clinical decision for historical grade 3b record,proposed
+BCL,dx-lbcl,"Large B-Cell Lymphoma, Unspecified",LOCAL-LBCL-NOS,local proposal,needs terminology review,Unsupported,true,residual bucket,broad text cannot establish DLBCL,proposed
+BCL,dx-dlbcl,Diffuse Large B-Cell Lymphoma,DLBCL,existing Disease row,approved,Limited,true,,keep local code/PK,proposed
+BCL,dx-mcl,Mantle Cell Lymphoma,MCL,existing Disease row,approved,Existing,true,,keep local code/PK,proposed
+BCL,dx-mzl,Marginal Zone Lymphoma,C4341,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,review MALT inputs,proposed
+BCL,dx-pmbcl,Primary Mediastinal Large B-Cell Lymphoma,C9280,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+BCL,dx-hgbl,High-Grade B-Cell Lymphoma,C138211,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+BCL,dx-bl,Burkitt Lymphoma,C2912,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+BCL,dx-lpl,Lymphoplasmacytic Lymphoma,C3212,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,review Waldenstrom inputs,proposed
+BCL,dx-bcl-oth,Other Specified B-Cell Lymphoma,LOCAL-BCL-OTHER,local proposal,needs terminology review,Unsupported,true,residual bucket,preserve the known out-of-list subtype,proposed
+BCL,dx-bcl-nos,"B-Cell Lymphoma, Unspecified",LOCAL-BCL-NOS,local proposal,needs terminology review,Unsupported,true,residual bucket,insufficient subtype evidence,proposed
+CLLR,dx-cll,Chronic Lymphocytic Leukemia,C2987,existing Disease row,approved,Existing,true,,keep code; display title change reviewed separately,proposed
+CLLR,dx-sll,Small Lymphocytic Lymphoma,C7540,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,,proposed
+CLLR,dx-mbl,"Monoclonal B-Cell Lymphocytosis, CLL-Type",C199373,NCIt candidate (web lookup),needs terminology review,Unsupported,true,NCIt lookup candidate,MBL alone must not create CLL trial eligibility,proposed
+,,Lung Cancer,C4872,existing Disease row,approved,Legacy links only,false,,uncategorised; keep PK/code; not in picker,proposed
+,,Colorectal Cancer,C5105,existing Disease row,approved,Legacy links only,false,,uncategorised; keep PK/code; not in picker,proposed
+,,Other,other,existing Disease row,approved,Legacy sentinel,false,,historical sentinel; not a picker diagnosis,proposed

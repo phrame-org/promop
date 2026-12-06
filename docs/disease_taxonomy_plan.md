@@ -428,6 +428,30 @@ explicitly `context_only`/`other` with an owner and date. The audit command
 a canonical code is missing, or when a `dx-*` code is not in the 25. It also
 asserts that the five case-only pairs resolve to the same target.
 
+### 5.2 Phase 2 `Disease.code` allocation
+
+`docs/disease_taxonomy_codes.csv` is the proposed allocation for the 25
+diseases plus the three uncategorised existing rows:
+
+- six existing codes stay unchanged: `C9335`, `C3242`, `C3209`, `C2987`,
+  `MCL`, `DLBCL`;
+- lung `C4872`, colorectal `C5105` and `other` stay too, uncategorised and
+  inactive in the picker;
+- the 19 new diseases use an NCIt candidate where a reviewed one exists,
+  otherwise a documented `LOCAL-*` key (see `code_source` and
+  `code_review_status`). All candidates start `needs terminology review`;
+  no code is renamed;
+- `phase6_active` is `false` for lung, colorectal and `other`, `true` for the
+  25 selectable diseases;
+- `catalog_disposition` is `Existing`, `Limited`, `Unsupported`,
+  `Legacy links only` or `Legacy sentinel`. `Unsupported` means no default
+  disease-specific regimen, outcome or trial mapping; it does not delete
+  installation-authored links.
+
+The table is a proposal until the terminology review and #3098 sign-off. It
+does not authorize clinical equivalence; that remains #3097/#3099.
+
+
 ## 6. Phased delivery (epic, not one PR)
 
 **[Astra]** Reordered: do not activate the picker until scope and the minimum
