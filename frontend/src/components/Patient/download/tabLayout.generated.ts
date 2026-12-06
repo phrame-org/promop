@@ -1064,24 +1064,6 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Respiratory (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Min SpO₂ (%)",
-          "oxygen_saturation_min_30d"
-        ],
-        [
-          "Avg SpO₂ (%)",
-          "oxygen_saturation_avg_30d"
-        ],
-        [
-          "Respiratory Rate (breaths/min)",
-          "respiratory_rate_avg_30d"
-        ]
-      ]
-    },
-    {
       "title": "Sleep (30-Day)",
       "component": "WearableTab",
       "fields": [
@@ -1112,6 +1094,24 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Avg Time in Bed (hours)",
           "time_in_bed_hours_avg_30d"
+        ]
+      ]
+    },
+    {
+      "title": "Respiratory (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Min SpO₂ (%)",
+          "oxygen_saturation_min_30d"
+        ],
+        [
+          "Avg SpO₂ (%)",
+          "oxygen_saturation_avg_30d"
+        ],
+        [
+          "Respiratory Rate (breaths/min)",
+          "respiratory_rate_avg_30d"
         ]
       ]
     },
