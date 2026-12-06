@@ -30,6 +30,7 @@ import LabsTab from "@/components/PatientInfo/tabs/LabsTab";
 import GenomicsTab from "@/components/PatientInfo/tabs/GenomicsTab";
 import BehaviorTab from "@/components/PatientInfo/tabs/BehaviorTab";
 import WearableTab from "@/components/PatientInfo/tabs/WearableTab";
+import { useReadingsRefresh } from "@/components/PatientInfo/tabs/useReadingsRefresh";
 import ClinicalSummaryTab from "@/components/PatientInfo/tabs/ClinicalSummaryTab";
 import PatientOmopTab from "./PatientOmopTab";
 import type { OmopFocus } from "./omopRows";
@@ -769,6 +770,9 @@ export default function PatientDetail({
 
   reloadRef.current = reloadPatientInfo;
 
+  // Held here so the Wearables tab's later reads survive a change of tab (#3071).
+  const wearableReadings = useReadingsRefresh(reloadPatientInfo);
+
   // A professional confirming the proposals the record shows (#2870). The server lists what it
   // will confirm on the record read (`provisional_confirm`) and saves each field's own current
   // proposal; the page sends what it showed so a stale page confirms nothing it did not see, then
@@ -1383,7 +1387,7 @@ export default function PatientDetail({
                 {activeTab === genomicsIdx && <GenomicsTab formData={editedInfo} />}
                 {allergiesIdx >= 0 && activeTab === allergiesIdx && <AllergyList user={user ?? null} />}
                 {activeTab === behaviorIdx && <BehaviorTab formData={editedInfo} onChange={handleFieldChange} onRefresh={reloadPatientInfo} />}
-                {activeTab === wearablesIdx && <WearableTab formData={editedInfo} onChange={handleFieldChange} onRefresh={reloadPatientInfo} canSyncOwnDevice={ownRecord} ownRecord={ownRecord} onOpenOmopRows={omopIdx >= 0 ? openOmopRows : undefined} canOpenMappings={!patientMode && canViewMappings(user)} />}
+                {activeTab === wearablesIdx && <WearableTab formData={editedInfo} onChange={handleFieldChange} onRefresh={reloadPatientInfo} readings={wearableReadings} canSyncOwnDevice={ownRecord} ownRecord={ownRecord} onOpenOmopRows={omopIdx >= 0 ? openOmopRows : undefined} canOpenMappings={!patientMode && canViewMappings(user)} />}
                 {activeTab === summaryIdx && <ClinicalSummaryTab formData={editedInfo} onNavigateToLabs={() => setActiveTab(labsIdx)} />}
                 {surveysIdx >= 0 && activeTab === surveysIdx && <PatientSurveys user={user ?? null} />}
                 {omopIdx >= 0 && activeTab === omopIdx && personId && <PatientOmopTab personId={personId} focus={omopFocus?.personId === personId ? omopFocus : null} />}
