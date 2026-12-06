@@ -753,6 +753,48 @@ WHERE lower(disease) = 'dlbcl'
    OR disease_slug = 'diffuse-large-b-cell-lymphoma';
 ```
 
+### 11.1 `ctomop_dev` baseline (2026-12-06)
+
+The baseline is recorded in
+[`disease_taxonomy_baseline.md`](disease_taxonomy_baseline.md). Key results:
+
+| Measure | Value |
+|---|---:|
+| Patient records | 3,008 |
+| `DiseaseCategoryMapping` rows | 143 (141 seed + 2 PC) |
+| Categories | 9 (`LEU` and `PC` installation-only) |
+| Distinct non-blank `disease` values | 8 |
+| Blank primary | 5 |
+| User-edited `disease` | 5 |
+| Scalar `disease_slug` only / both / neither | 1,606 / 1,395 / 7 |
+| Multi-cancer (`disease_slugs` > 1) | 37 |
+| `FieldDiseaseMembership` rows | 97 |
+| `FieldChoiceDisease` rows | 0 |
+
+Filter cohorts:
+
+| Filter | Persons | Note |
+|---|---:|---|
+| `?disease_category=BC` | 1,000 | 999 BC + 1 FL with a secondary breast slug |
+| `?disease_category=MM` | 1,000 | — |
+| `?disease_category=FL` | 950 | 911 FL + 2 FL grade I + 37 DLBCL activated via secondary FL slug |
+| `?disease_category=DLBCL` | 0 | the 88 activated-B-cell strings do not match the DLBCL mapping row |
+| `?disease_category=Other` | 0 | — |
+| `?disease_category=PC` | 1 | — |
+| `?disease=FL` | 950 | same as category |
+| `?disease=Other` | 52 | 51 DLBCL activated + 1 FL grade 3b |
+| `?disease=DLBCL` | 0 | literal path |
+
+The database has no Disease Episodes (`episode_concept_id = 32528`): all 5,296
+episodes are treatment-regimen episodes and no row has a parent. It is also
+pre-#2969 (no breast attribute columns), so the 97/BC-27 scope counts are not
+the current code's 98/BC-30. Re-run this baseline after the migration graph is
+current before using it as a release number.
+
+The 88-record activated-B-cell DLBCL cohort is the main Phase 1 decision: 37
+are currently in the FL cohort through a secondary `follicular-lymphoma` slug
+and 51 are in `?disease=Other`. Assigning them `dx-dlbcl` moves both cohorts.
+
 ## 12. Independent review findings and disposition
 
 Two independent review rounds were run against this draft on 2026-12-03: the
