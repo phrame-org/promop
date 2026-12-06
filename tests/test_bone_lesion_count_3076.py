@@ -10,6 +10,7 @@ import pytest
 from django.apps import apps as django_apps
 
 from omop_core.models import Concept, FieldChoice, FieldConceptMapping
+from omop_core.services.multi_answer import normalise_single
 from omop_core.services.patient_record_service import (
     _get_mm_specific_data, refresh_patient_record,
 )
@@ -81,6 +82,38 @@ def test_a_presence_only_fact_leaves_the_count_empty():
     )
 
     assert 'bone_lesions' not in _get_mm_specific_data(person)
+
+
+def test_a_count_is_read_by_its_resolved_concept_too():
+    """An ETL row keeps the hospital source code but resolves to the local concept."""
+    person = PersonFactory()
+    # The reader matches the resolved concept's code; the vocabulary is the
+    # factory's, which keeps this test independent of the fixture seed.
+    concept = ConceptFactory(concept_code=BONE_COUNT)
+    MeasurementFactory(
+        person=person, measurement_concept=concept,
+        measurement_source_value='HOSP-123', value_as_number=2,
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesions'] == '2'
+
+
+def test_a_greater_than_operator_keeps_the_more_than_two_bucket():
+    person = PersonFactory()
+    operator = ConceptFactory(concept_code='>')
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=operator, value_as_number=2,
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesions'] == 'more than 2'
+
+
+def test_a_plain_patch_cannot_store_a_presence_answer():
+    with pytest.raises(ValueError):
+        normalise_single('Yes', options=['1', '2', 'more than 2'], stored='')
+
+    assert normalise_single('2', options=['1', '2', 'more than 2'], stored='') == '2'
 
 
 def test_a_count_for_another_site_does_not_populate_it():

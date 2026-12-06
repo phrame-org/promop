@@ -1356,7 +1356,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
             'measurement_concept', 'value_as_concept',
             'measurement_source_concept',
             'qualifier_concept', 'measurement_concept__vocabulary',
-            'unit_concept',
+            'unit_concept', 'operator_concept',
         )
         .order_by('-measurement_date', '-measurement_id')
     )
@@ -5681,6 +5681,18 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         """
         number = getattr(row, 'value_as_number', None)
         if number is not None:
+            operator = getattr(getattr(row, 'operator_concept', None), 'concept_code', None)
+            if operator == '>':
+                # "> 2" is the bucket. "> 1" is at least two, which the buckets
+                # cannot tell from "> 2"; leave the ambiguous ones empty.
+                return 'more than 2' if number >= 2 else None
+            if operator == '>=':
+                return 'more than 2' if number >= 3 else None
+            if operator:
+                # "<" / "<=" describe a ceiling, not a count.
+                return None
+            if number != int(number):
+                return None
             if number == 1:
                 return '1'
             if number == 2:
@@ -5717,8 +5729,12 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
 
     # Newest usable count wins across both tables; a newer presence-only row
     # does not erase an older count, it simply carries no count of its own.
-    count_rows = list(_rows_by_sources(snapshot, [BONE_LESION_COUNT_CODE]))
-    count_rows += _rows_by_sources(
+    # Match the resolved concept code as well as the source text: the bulk
+    # ingest preserves a hospital's source code on a row whose concept is the
+    # local count (#3076).
+    count_rows = list(_union_by_code_and_source(
+        snapshot, [BONE_LESION_COUNT_CODE], table='measurement'))
+    count_rows += _union_by_code_and_source(
         snapshot, [BONE_LESION_COUNT_CODE], table='observation')
     count_rows.sort(key=_fact_recency_key, reverse=True)
     for row in count_rows:
