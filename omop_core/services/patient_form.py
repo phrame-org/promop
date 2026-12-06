@@ -347,6 +347,7 @@ FORM_LABELS = {
     'ca19_9_u_ml': ('CA 19-9', 'U/mL'),
     'bnp_pg_ml': ('BNP', 'pg/mL'),
     'bmi': ('BMI', None),
+    'body_bmi_avg_30d': ('Body Mass Index', 'kg/m²'),
     'vo2_max_avg_30d': ('VO2 max', 'mL/kg/min'),
     'walking_hr_avg_30d': ('Walking HR', 'bpm'),
     'ecog_performance_status': ('ECOG performance status', None),

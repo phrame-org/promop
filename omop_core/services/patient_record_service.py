@@ -5766,6 +5766,7 @@ def slim_components_for_edit(person: Person, *, trigger_fields) -> dict | None:
 # Codes the CRAB fallback reads beside the routed lab codes: the molar and
 # CKD-EPI 2021 spellings no PatientRecord lab field is derived from.
 _CRAB_EXTRA_CODES = {
+    '2164-2': 'creatinine_clearance_ml_min',   # measured clearance, source-only rows
     '59260-0': 'hemoglobin_g_dl',              # Hemoglobin [Moles/volume] in Blood
     '2000-8': 'serum_calcium_mg_dl',           # Calcium [Moles/volume] in Serum or Plasma
     '14682-9': 'serum_creatinine_mg_dl',       # Creatinine [Moles/volume] in Serum or Plasma
@@ -5897,7 +5898,12 @@ def _crab_result(measurement, analyte, code) -> _CrabResult | None:
         number = _positive_decimal(raw)
         return None if number is None or range_factor is None else number * range_factor
 
-    return _CrabResult(family, value * factor,
+    converted = value * factor
+    if analyte == 'serum_creatinine_mg_dl' and converted > Decimal('999.99'):
+        # The canonical column is Decimal(5, 2); a larger value is not a
+        # readable creatinine result (#2430).
+        return None
+    return _CrabResult(family, converted,
                        _limit(measurement.range_low), _limit(measurement.range_high))
 
 

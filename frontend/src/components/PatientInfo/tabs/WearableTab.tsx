@@ -476,14 +476,16 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
         </OuraUpload>
       )}
 
+        </div>
+      )}
+
       {/* Uploads with no section above to sit in (#2861): a device whose panel
           is not offered on this page, as on the embedded page. Collapsed, and
-          still reachable, so no upload is hidden. */}
+          still reachable, so no upload is hidden. It stays outside the hidden
+          settings panel so a read-only record can still open its history. */}
       {ownRecord && !uploadsLoading && leftoverUploads.length > 0 && (
         <div className="mb-4 rounded-md border border-gray-200 px-4">
           <UploadsList {...uploadsProps} uploads={leftoverUploads} name="other" />
-        </div>
-      )}
         </div>
       )}
 
