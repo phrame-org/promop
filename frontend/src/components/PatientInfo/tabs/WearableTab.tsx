@@ -671,41 +671,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </SortableMetricGrid>
       </Section>
 
-      <Section title="Respiratory (30-Day)" aside={<SectionSummary section="respiratory" />}>
-        <SortableMetricGrid section="respiratory">
-          <MetricField
-            label="Min SpO&#8322; (%)"
-            name="oxygen_saturation_min_30d"
-            descriptor={descriptors.oxygen_saturation_min_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.oxygen_saturation_min_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg SpO&#8322; (%)"
-            name="oxygen_saturation_avg_30d"
-            descriptor={descriptors.oxygen_saturation_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.oxygen_saturation_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Respiratory Rate (breaths/min)"
-            name="respiratory_rate_avg_30d"
-            descriptor={descriptors.respiratory_rate_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.respiratory_rate_avg_30d}
-            onChange={() => {}}
-          />
-        </SortableMetricGrid>
-      </Section>
-
       <Section title="Body (30-Day)" aside={<SectionSummary section="body" />}>
         <SortableMetricGrid section="body">
           <MetricField
@@ -900,6 +865,41 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.vo2_max_avg_30d}
+            onChange={() => {}}
+          />
+        </SortableMetricGrid>
+      </Section>
+
+      <Section title="Respiratory (30-Day)" aside={<SectionSummary section="respiratory" />}>
+        <SortableMetricGrid section="respiratory">
+          <MetricField
+            label="Min SpO&#8322; (%)"
+            name="oxygen_saturation_min_30d"
+            descriptor={descriptors.oxygen_saturation_min_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.oxygen_saturation_min_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg SpO&#8322; (%)"
+            name="oxygen_saturation_avg_30d"
+            descriptor={descriptors.oxygen_saturation_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.oxygen_saturation_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Respiratory Rate (breaths/min)"
+            name="respiratory_rate_avg_30d"
+            descriptor={descriptors.respiratory_rate_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.respiratory_rate_avg_30d}
             onChange={() => {}}
           />
         </SortableMetricGrid>

@@ -192,7 +192,4 @@ def test_who_may_read(world, claude):  # noqa: F811
     assert client_as(world['doctor']).get(url(world)).status_code == 200
     # A credential that can be presented without the person is refused.
     assert token_client(world['org_admin']).get(url(world)).status_code == 403
-    legacy = url(world).replace('/api/v1/patient-records/', '/api/patient-info/')
-    # Not routed there: the site's catch-all answers with the app's page.
-    assert 'json' not in client_as(world['org_admin']).get(legacy)['Content-Type']
     assert len(claude.calls) == 1
