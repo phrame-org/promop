@@ -26,10 +26,12 @@ def url(w):
     return f"/api/v1/patient-records/{w['person'].person_id}/wearable-summaries/"
 
 
-def reply(sections, stop_reason='end_turn'):
+def reply(summary='Resting rate is 58.', recommendations=('Keep walking daily.', 'x', 'y', 'z'),
+          stop_reason='end_turn'):
     return SimpleNamespace(stop_reason=stop_reason, content=[
         SimpleNamespace(type='thinking', thinking=''),
-        SimpleNamespace(type='text', text=json.dumps({'sections': sections})),
+        SimpleNamespace(type='text', text=json.dumps(
+            {'summary': summary, 'recommendations': list(recommendations)})),
     ])
 
 
@@ -39,8 +41,7 @@ def claude(monkeypatch, settings):
     settings.ANTHROPIC_API_KEY = 'test-key'
     cache.clear()
     calls = []
-    box = {'reply': reply([{'section': 'cardiovascular', 'summary': 'Resting rate is 58.',
-                            'recommendations': ['Keep walking daily.', 'x', 'y', 'z']}])}
+    box = {'reply': reply()}
 
     class Messages:
         def create(self, **kwargs):
@@ -78,30 +79,33 @@ def test_writes_caches_and_sends_no_identity(world, claude):  # noqa: F811
     response = client_as(world['org_admin']).get(url(world))
     assert response.status_code == 200
     assert response['Cache-Control'] == 'no-store'
-    assert response.json() == {'available': True, 'sections': {'cardiovascular': {
-        'summary': 'Resting rate is 58.', 'recommendations': ['Keep walking daily.', 'x', 'y']}}}
+    note = {'summary': 'Resting rate is 58.', 'recommendations': ['Keep walking daily.', 'x', 'y']}
+    assert response.json() == {'available': True, 'sections': {'cardiovascular': note, 'sleep': note}}
 
+    # One request per section, each with that section alone.
+    bodies = sorted((json.loads(call['messages'][0]['content']) for call in claude.calls),
+                    key=lambda body: body['section'])
+    assert [body['section'] for body in bodies] == ['Cardiovascular', 'Sleep']
+    assert bodies[0]['metrics'] == [
+        {'metric': wearable_metric_series.FIELD_METRICS['resting_heart_rate_avg_30d'][1], '30_day_value': 58}]
     sent = claude.calls[0]
     assert sent['model'] == 'claude-opus-5-5'
-    body = json.loads(sent['messages'][0]['content'])
-    assert [s['section'] for s in body['sections']] == ['cardiovascular', 'sleep']
-    assert body['sections'][0]['metrics'] == [
-        {'metric': wearable_metric_series.FIELD_METRICS['resting_heart_rate_avg_30d'][1], '30_day_value': 58}]
     # Labels and numbers only: nothing that says whose they are, and no dates.
     assert set(sent) == {'model', 'max_tokens', 'system', 'output_config', 'messages'}
-    assert set(body) == {'sections'}
-    for section in body['sections']:
-        assert set(section) == {'section', 'title', 'metrics'}
+    for section in bodies:
+        assert set(section) == {'section', 'metrics'}
         for metric in section['metrics']:
             assert set(metric) <= {'metric', '30_day_value', 'last_7_days_mean',
                                    'earlier_days_mean', 'days_with_data'}
 
     # The same values are not written again; a changed one is.
     client_as(world['org_admin']).get(url(world))
-    assert len(claude.calls) == 1
+    assert len(claude.calls) == 2
+    # Only the section whose value changed.
     set_values(world, resting_heart_rate_avg_30d=61)
     client_as(world['org_admin']).get(url(world))
-    assert len(claude.calls) == 2
+    assert len(claude.calls) == 3
+    assert json.loads(claude.calls[2]['messages'][0]['content'])['section'] == 'Cardiovascular'
 
 
 def test_no_values_asks_nobody(world, claude):  # noqa: F811
@@ -118,8 +122,8 @@ def test_no_key_is_unavailable(world, claude, settings):  # noqa: F811
 
 @pytest.mark.parametrize('bad', [
     RuntimeError('boom'),
-    reply([], stop_reason='refusal'),
-    reply([{'section': 'not-asked', 'summary': 'x', 'recommendations': []}]),
+    reply(stop_reason='refusal'),
+    reply(summary='  '),
 ])
 def test_a_failure_shows_nothing_and_is_not_cached(world, claude, bad):  # noqa: F811
     set_values(world, resting_heart_rate_avg_30d=58)
