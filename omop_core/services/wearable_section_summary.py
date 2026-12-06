@@ -34,7 +34,7 @@ SECTIONS = {
     'cardiovascular': ('Cardiovascular', (
         'resting_heart_rate_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d',
         'heart_rate_mean_avg_30d', 'systolic_bp_avg_30d', 'diastolic_bp_avg_30d',
-        'hrv_sdnn_avg_30d', 'hrv_rmssd_avg_30d',
+        'hrv_rmssd_avg_30d', 'hrv_sdnn_avg_30d',
     )),
     'sleep': ('Sleep', (
         'sleep_duration_hours_avg_30d', 'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d',
