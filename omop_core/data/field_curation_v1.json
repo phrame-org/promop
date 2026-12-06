@@ -6119,19 +6119,19 @@
     },
     {
       "field_name": "bone_lesions",
-      "display": "Yes",
+      "display": "1",
       "sort_order": 0,
       "codes": []
     },
     {
       "field_name": "bone_lesions",
-      "display": "No",
+      "display": "2",
       "sort_order": 1,
       "codes": []
     },
     {
       "field_name": "bone_lesions",
-      "display": "Unknown",
+      "display": "More than 2",
       "sort_order": 2,
       "codes": []
     },

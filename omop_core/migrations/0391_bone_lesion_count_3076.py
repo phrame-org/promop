@@ -14,6 +14,10 @@ populate it: it is a different concept.
 from datetime import date
 
 from django.db import migrations
+from django.db.models import Max
+from django.utils import timezone
+
+LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 
 
 CONCEPT_ID = 2_100_007_901
@@ -59,21 +63,32 @@ def seed_bone_lesion_count(apps, schema_editor):
         },
     )
 
-    concept, _ = Concept.objects.get_or_create(
-        vocabulary_id=VOCABULARY_ID,
-        concept_code=CONCEPT_CODE,
-        defaults={
-            'concept_id': CONCEPT_ID,
-            'concept_name': 'Number of bone lesions',
-            'domain_id': 'Observation',
-            'concept_class_id': 'Clinical Observation',
-            'standard_concept': None,
-            'source': 'HealthKey',
-            'valid_start_date': date(1970, 1, 1),
-            'valid_end_date': date(2099, 12, 31),
-            'invalid_reason': None,
-        },
-    )
+    concept = Concept.objects.filter(
+        vocabulary_id=VOCABULARY_ID, concept_code=CONCEPT_CODE,
+    ).order_by('concept_id').first()
+    if concept is not None:
+        if not concept.source:
+            Concept.objects.filter(pk=concept.pk).update(source='HealthKey')
+    else:
+        concept_id = CONCEPT_ID
+        if Concept.objects.filter(concept_id=concept_id).exists():
+            # Another concept sits at the id on this instance. Mint above the
+            # highest local id; the code is what callers resolve by.
+            highest = Concept.objects.aggregate(top=Max('concept_id'))['top'] or 0
+            concept_id = max(highest, LOCAL_CONCEPT_ID_MIN) + 1
+        concept = Concept.objects.create(
+            concept_id=concept_id,
+            vocabulary_id=VOCABULARY_ID,
+            concept_code=CONCEPT_CODE,
+            concept_name='Number of bone lesions',
+            domain_id='Observation',
+            concept_class_id='Clinical Observation',
+            standard_concept=None,
+            source='HealthKey',
+            valid_start_date=date(1970, 1, 1),
+            valid_end_date=date(2099, 12, 31),
+            invalid_reason=None,
+        )
 
     FieldConceptMapping.objects.update_or_create(
         field_name='bone_lesions',
@@ -86,6 +101,14 @@ def seed_bone_lesion_count(apps, schema_editor):
             value_kind='string',
             type_concept_id=_EHR_TYPE_CONCEPT_ID,
             status='approved',
+            # Reset the presence recipe's shape and attribution rather than
+            # inheriting what update_or_create leaves out.
+            unit='',
+            value_vocabulary='',
+            multiple=False,
+            provenance='curator',
+            reviewer=None,
+            reviewed_at=None,
             notes=(
                 'Local mint (#3076): count bucket, not presence and not an '
                 'all-site count.'
@@ -93,20 +116,32 @@ def seed_bone_lesion_count(apps, schema_editor):
         ),
     )
 
-    # The old Yes / No / Unknown picker described presence. The field now takes
-    # the three answers CancerBot stores; an empty value remains Unknown.
-    FieldChoice.objects.filter(field_name='bone_lesions').delete()
-    FieldChoice.objects.bulk_create([
-        FieldChoice(
-            field_name='bone_lesions',
-            display=display,
-            sort_order=order,
-            code=code,
-            value=value,
-            value_type='text',
+    # The old Yes / No / Unknown picker described presence. Retire it and
+    # upsert the three count answers by stable code, so curated answer
+    # attributes (aliases, concepts, scopes) survive.
+    now = timezone.now()
+    keep = {code for _display, _value, code in ANSWERS}
+    for choice in FieldChoice.objects.filter(field_name='bone_lesions'):
+        if choice.code in keep:
+            continue
+        if choice.retired_at is None:
+            FieldChoice.objects.filter(pk=choice.pk).update(retired_at=now)
+
+    for order, (display, value, code) in enumerate(ANSWERS):
+        choice = (
+            FieldChoice.objects.filter(field_name='bone_lesions', code=code)
+            .order_by('pk').first()
         )
-        for order, (display, value, code) in enumerate(ANSWERS)
-    ])
+        if choice is None:
+            FieldChoice.objects.create(
+                field_name='bone_lesions', display=display, sort_order=order,
+                code=code, value=value, value_type='text',
+            )
+        else:
+            FieldChoice.objects.filter(pk=choice.pk).update(
+                display=display, sort_order=order, value=value,
+                value_type='text', retired_at=None,
+            )
 
 
 class Migration(migrations.Migration):

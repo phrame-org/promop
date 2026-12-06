@@ -688,7 +688,8 @@ class Command(BaseCommand):
             )}],
         }
 
-    def _obs(self, pid, obs_id, loinc, display, category, date_str, value_type, value, unit=None, unit_system=None):
+    def _obs(self, pid, obs_id, loinc, display, category, date_str, value_type, value, unit=None, unit_system=None,
+             code_system='http://loinc.org'):
         """Build a minimal FHIR Observation entry (not wrapped in fullUrl yet)."""
         resource = {
             'resourceType': 'Observation',
@@ -696,7 +697,7 @@ class Command(BaseCommand):
             'status': 'final',
             'category': [{'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/observation-category',
                                        'code': category}]}],
-            'code': {'coding': [{'system': 'http://loinc.org', 'code': loinc, 'display': display}],
+            'code': {'coding': [{'system': code_system, 'code': loinc, 'display': display}],
                      'text': display},
             'subject': {'reference': f'Patient/{pid}'},
             'effectiveDateTime': date_str,
@@ -809,6 +810,7 @@ class Command(BaseCommand):
                 pid, f"obs-{pid}-bone-lesions", 'hko:number-of-bone-lesions',
                 'Number of bone lesions', 'imaging', dt, 'string',
                 p['bone_lesions_count'],
+                code_system='https://healthkey.ai/fhir/CodeSystem/local',
             ))
         obs_list.append(self._obs(
             pid, f"obs-{pid}-meets-crab", '89599-5', 'Meets CRAB criteria',

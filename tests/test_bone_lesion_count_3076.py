@@ -10,7 +10,9 @@ import pytest
 from django.apps import apps as django_apps
 
 from omop_core.models import Concept, FieldChoice, FieldConceptMapping
-from omop_core.services.patient_record_service import _get_mm_specific_data
+from omop_core.services.patient_record_service import (
+    _get_mm_specific_data, refresh_patient_record,
+)
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from tests.factories import ConceptFactory, MeasurementFactory, PersonFactory
 
@@ -59,6 +61,15 @@ def test_a_count_fact_keeps_its_bucket(kwargs, expected):
         person=person, measurement_source_value=BONE_COUNT, **kwargs)
 
     assert _get_mm_specific_data(person)['bone_lesions'] == expected
+
+
+def test_a_full_refresh_keeps_the_normalized_bucket():
+    """The generic curated reader must not write the raw 5 back over the bucket."""
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=5)
+
+    assert refresh_patient_record(person).bone_lesions == 'more than 2'
 
 
 def test_a_presence_only_fact_leaves_the_count_empty():

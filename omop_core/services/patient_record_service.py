@@ -226,7 +226,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 38
+DERIVATION_VERSION = 39
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1613,6 +1613,11 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
     ).items():
         if seen is not None:
             seen.add(field)
+        if field == 'bone_lesions':
+            # The MM extractor owns this field now: it normalizes a count to
+            # the 1/2/more than 2 bucket. Letting the generic mapping reader
+            # write the raw number back would undo that (#3076).
+            continue
         if field in _ANSWER_LINE_FIELDS and value is not None:
             value = _answer_line(field, value)
         if field not in lab_derived_fields and _fits_column(patient_info, field, value):
