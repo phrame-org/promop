@@ -6,6 +6,7 @@ import { WearableMetricProvider } from './wearableMetricContext';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import ProvisionalBadge from '../ProvisionalBadge';
 import Section from '../Section';
+import SortableMetricGrid from './SortableMetricGrid';
 import GarminAccountLink from './GarminAccountLink';
 import GarminConnectSync from './GarminConnectSync';
 import OpenWearablesLink from './OpenWearablesLink';
@@ -506,7 +507,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       <Section title="Cardiovascular (30-Day)">
         {/* Two to a line: resting and max heart rate, min and mean heart rate,
             systolic and diastolic pressure, then both HRV methods. */}
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+        <SortableMetricGrid section="cardiovascular">
           <MetricField
             label="Resting Heart Rate (bpm)"
             name="resting_heart_rate_avg_30d"
@@ -571,16 +572,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
               distinct fields. A patient normally has one or the other
               depending on their device, not both. */}
           <MetricField
-            label="HRV SDNN (ms)"
-            name="hrv_sdnn_avg_30d"
-            descriptor={descriptors.hrv_sdnn_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.hrv_sdnn_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
             label="HRV RMSSD (ms)"
             name="hrv_rmssd_avg_30d"
             descriptor={descriptors.hrv_rmssd_avg_30d}
@@ -590,46 +581,21 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.hrv_rmssd_avg_30d}
             onChange={() => {}}
           />
-        </div>
-      </Section>
-
-      <Section title="Respiratory (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
-            label="Min SpO&#8322; (%)"
-            name="oxygen_saturation_min_30d"
-            descriptor={descriptors.oxygen_saturation_min_30d}
+            label="HRV SDNN (ms)"
+            name="hrv_sdnn_avg_30d"
+            descriptor={descriptors.hrv_sdnn_avg_30d}
             showReason={false}
             showAccepted
             type="number"
-            value={formData?.oxygen_saturation_min_30d}
+            value={formData?.hrv_sdnn_avg_30d}
             onChange={() => {}}
           />
-          <MetricField
-            label="Avg SpO&#8322; (%)"
-            name="oxygen_saturation_avg_30d"
-            descriptor={descriptors.oxygen_saturation_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.oxygen_saturation_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Respiratory Rate (breaths/min)"
-            name="respiratory_rate_avg_30d"
-            descriptor={descriptors.respiratory_rate_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.respiratory_rate_avg_30d}
-            onChange={() => {}}
-          />
-        </div>
+        </SortableMetricGrid>
       </Section>
 
       <Section title="Sleep (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+        <SortableMetricGrid section="sleep">
           <MetricField
             label="Avg Sleep Duration (hours)"
             name="sleep_duration_hours_avg_30d"
@@ -700,11 +666,46 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.time_in_bed_hours_avg_30d}
             onChange={() => {}}
           />
-        </div>
+        </SortableMetricGrid>
+      </Section>
+
+      <Section title="Respiratory (30-Day)">
+        <SortableMetricGrid section="respiratory">
+          <MetricField
+            label="Min SpO&#8322; (%)"
+            name="oxygen_saturation_min_30d"
+            descriptor={descriptors.oxygen_saturation_min_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.oxygen_saturation_min_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg SpO&#8322; (%)"
+            name="oxygen_saturation_avg_30d"
+            descriptor={descriptors.oxygen_saturation_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.oxygen_saturation_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Respiratory Rate (breaths/min)"
+            name="respiratory_rate_avg_30d"
+            descriptor={descriptors.respiratory_rate_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.respiratory_rate_avg_30d}
+            onChange={() => {}}
+          />
+        </SortableMetricGrid>
       </Section>
 
       <Section title="Body (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+        <SortableMetricGrid section="body">
           <MetricField
             label="Body Mass (kg)"
             name="body_mass_avg_30d"
@@ -775,11 +776,11 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.bone_mass_kg_avg_30d}
             onChange={() => {}}
           />
-        </div>
+        </SortableMetricGrid>
       </Section>
 
       <Section title="Activity (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+        <SortableMetricGrid section="activity">
           <MetricField
             label="Median Daily Steps"
             name="median_daily_steps_30d"
@@ -854,11 +855,11 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.flights_climbed_per_day_30d}
             onChange={() => {}}
           />
-        </div>
+        </SortableMetricGrid>
       </Section>
 
       <Section title="Energy (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+        <SortableMetricGrid section="energy">
           <MetricField
             label="Active Energy (kcal/day)"
             name="active_energy_per_day_30d"
@@ -899,7 +900,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.vo2_max_avg_30d}
             onChange={() => {}}
           />
-        </div>
+        </SortableMetricGrid>
       </Section>
 
       {/* Only an iPhone or Apple Watch reports these, so the section is shown
@@ -909,7 +910,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         <p className="mb-3 text-xs text-portal-text-secondary">
           Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
         </p>
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+        <SortableMetricGrid section="gait-mobility">
           <MetricField
             label="Walking Speed (km/hr)"
             name="walking_speed_avg_30d"
@@ -950,7 +951,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.walking_hr_avg_30d}
             onChange={() => {}}
           />
-        </div>
+        </SortableMetricGrid>
       </Section>
       )}
     </div>

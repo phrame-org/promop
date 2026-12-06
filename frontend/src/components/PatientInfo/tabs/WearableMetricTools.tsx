@@ -1,5 +1,5 @@
-import { useContext, useEffect, useId, useRef, useState, type ComponentProps } from 'react';
-import { ChartLine, Database, ListTree } from 'lucide-react';
+import { useContext, useEffect, useState, type ComponentProps } from 'react';
+import { ChartLine, ListTree } from 'lucide-react';
 import {
   CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
@@ -454,65 +454,15 @@ function ChartDialog({
   );
 }
 
-/** The buttons beside a 30-day value. */
+/** The buttons beside a 30-day value. The OMOP rows behind it are reached from the chart dialog. */
 function MetricTools({ field, label, hasValue }: { field: string; label: string; hasValue: boolean }) {
   const { personId, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
   const metricKey = (metricKeys as Record<string, string>)[field];
   const [chartOpen, setChartOpen] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const noteId = useId();
-  // A lookup that answers after the reader has left the tab must not move them.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
   if (!hasValue || personId == null) return null;
-
-  // The rows are found when asked: a page of eighteen metrics reads none until
-  // one is clicked, and a metric's groups are what the OMOP tab opens.
-  const openRows = async () => {
-    if (!onOpenOmopRows) return;
-    setOpening(true);
-    setFailed(false);
-    try {
-      const res = await clinicalClient().get(clinicalUrl(`/v1/patient-records/${personId}/wearable-metric/`), { params: { field } });
-      if (!mounted.current) return;
-      const groups: MetricGroup[] = res.data?.groups ?? [];
-      if (groups.length === 0) {
-        setFailed(true);
-      } else if (groups.length === 1) {
-        onOpenOmopRows(groups[0]);
-      } else {
-        // Several groups hold rows of one metric: the chart's list names each.
-        setChartOpen(true);
-      }
-    } catch {
-      if (mounted.current) setFailed(true);
-    } finally {
-      if (mounted.current) setOpening(false);
-    }
-  };
 
   return (
     <div className="flex shrink-0 items-center gap-1 pt-7">
-      {onOpenOmopRows && (
-        <button
-          type="button"
-          onClick={openRows}
-          disabled={opening}
-          aria-label={`Show the OMOP rows behind ${label}`}
-          aria-describedby={failed ? noteId : undefined}
-          title="Show the OMOP rows this value was computed from"
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-50"
-        >
-          <Database aria-hidden="true" size={16} />
-        </button>
-      )}
       {canOpenMappings && metricKey && (
         <a
           href={wearableMetricMappingsUrl(metricKey)}
@@ -534,11 +484,6 @@ function MetricTools({ field, label, hasValue }: { field: string; label: string;
       >
         <ChartLine aria-hidden="true" size={16} />
       </button>
-      {failed && (
-        <span id={noteId} role="status" className="ml-1 whitespace-nowrap text-[11px] text-red-700">
-          No OMOP rows found.
-        </span>
-      )}
       {chartOpen && (
         <ChartDialog
           open={chartOpen}

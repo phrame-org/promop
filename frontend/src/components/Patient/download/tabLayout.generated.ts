@@ -1054,30 +1054,12 @@ export const TAB_LAYOUT: TabLayout = {
           "diastolic_bp_avg_30d"
         ],
         [
-          "HRV SDNN (ms)",
-          "hrv_sdnn_avg_30d"
-        ],
-        [
           "HRV RMSSD (ms)",
           "hrv_rmssd_avg_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Respiratory (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Min SpO₂ (%)",
-          "oxygen_saturation_min_30d"
         ],
         [
-          "Avg SpO₂ (%)",
-          "oxygen_saturation_avg_30d"
-        ],
-        [
-          "Respiratory Rate (breaths/min)",
-          "respiratory_rate_avg_30d"
+          "HRV SDNN (ms)",
+          "hrv_sdnn_avg_30d"
         ]
       ]
     },
@@ -1112,6 +1094,24 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Avg Time in Bed (hours)",
           "time_in_bed_hours_avg_30d"
+        ]
+      ]
+    },
+    {
+      "title": "Respiratory (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Min SpO₂ (%)",
+          "oxygen_saturation_min_30d"
+        ],
+        [
+          "Avg SpO₂ (%)",
+          "oxygen_saturation_avg_30d"
+        ],
+        [
+          "Respiratory Rate (breaths/min)",
+          "respiratory_rate_avg_30d"
         ]
       ]
     },
