@@ -226,7 +226,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 38
+DERIVATION_VERSION = 39
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1356,7 +1356,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
             'measurement_concept', 'value_as_concept',
             'measurement_source_concept',
             'qualifier_concept', 'measurement_concept__vocabulary',
-            'unit_concept',
+            'unit_concept', 'operator_concept',
         )
         .order_by('-measurement_date', '-measurement_id')
     )
@@ -1613,6 +1613,11 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
     ).items():
         if seen is not None:
             seen.add(field)
+        if field == 'bone_lesions':
+            # The MM extractor owns this field now: it normalizes a count to
+            # the 1/2/more than 2 bucket. Letting the generic mapping reader
+            # write the raw number back would undo that (#3076).
+            continue
         if field in _ANSWER_LINE_FIELDS and value is not None:
             value = _answer_line(field, value)
         if field not in lab_derived_fields and _fits_column(patient_info, field, value):
@@ -5205,7 +5210,9 @@ def _decimal_or_none(value):
 #: ``bone_lesions`` answers that are a lesion and that are none. The writers
 #: emit Yes / No / Unknown (the curated choices) and Present / Absent (the OMOP
 #: extractor); CancerBot's source answers are counts (1, 2, >2).
-_BONE_LESIONS_POSITIVE = frozenset({'present', 'yes', 'true', '1', '2', '>2'})
+_BONE_LESIONS_POSITIVE = frozenset({
+    'present', 'yes', 'true', '1', '2', '>2', 'more than 2', 'more than two',
+})
 _BONE_LESIONS_NEGATIVE = frozenset({'absent', 'no', 'false', '0', 'none', 'negative'})
 
 
@@ -5642,9 +5649,12 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     # read below.
     MM_LOINC_CODES = {
         '47082-2': 'plasma_cell_leukemia',   # Plasma cell leukemia status (boolean)
-        '24646-7': 'bone_lesions',            # Bone lesion presence (boolean → text)
         '89599-5': 'meets_crab',              # CRAB criteria met (boolean)
     }
+    # `bone_lesions` is a count bucket, not presence (#3076). Only the local
+    # count concept populates it: a LOINC 24646-7 presence fact leaves the
+    # count unknown, and a count for another site is a different concept.
+    BONE_LESION_COUNT_CODE = 'hko:number-of-bone-lesions'
 
     def _coerce_mm_boolean(number_value, string_value):
         if number_value is not None:
@@ -5660,10 +5670,51 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     def _set_mm_field(field, bool_val):
         if bool_val is None or field in data:
             return
-        if field == 'bone_lesions':
-            data[field] = 'Present' if bool_val else 'Absent'
-        else:
-            data[field] = bool_val
+        data[field] = bool_val
+
+    def _bone_lesion_count(row):
+        """The stored bucket for a count fact, or None when it carries no count.
+
+        A numeric 3 or more is the ``more than 2`` bucket, never the exact
+        number. A presence-only fact (``value_as_concept_id`` and no value)
+        deliberately returns None: it does not say how many lesions there are.
+        """
+        number = getattr(row, 'value_as_number', None)
+        if number is not None:
+            operator = getattr(getattr(row, 'operator_concept', None), 'concept_code', None)
+            if operator == '>':
+                # "> 2" is the bucket. "> 1" is at least two, which the buckets
+                # cannot tell from "> 2"; leave the ambiguous ones empty.
+                return 'more than 2' if number >= 2 else None
+            if operator == '>=':
+                return 'more than 2' if number >= 3 else None
+            if operator:
+                # "<" / "<=" describe a ceiling, not a count.
+                return None
+            if number != int(number):
+                return None
+            if number == 1:
+                return '1'
+            if number == 2:
+                return '2'
+            if number > 2:
+                return 'more than 2'
+            return None
+        text = (getattr(row, 'value_as_string', None) or '').strip().casefold()
+        try:
+            number = Decimal(text)
+        except (InvalidOperation, TypeError, ValueError):
+            number = None
+        if number is not None and number.is_finite():
+            if number != number.to_integral_value():
+                return None
+            number = int(number)
+            return 'more than 2' if number > 2 else str(number) if number in (1, 2) else None
+        return {
+            'more than 2': 'more than 2',
+            'more than two': 'more than 2',
+            '>2': 'more than 2',
+        }.get(text)
 
     # Some environments split MM facts across Measurement and Observation, so
     # merge both and let the newest usable row per field win regardless of
@@ -5682,6 +5733,22 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
             MM_LOINC_CODES.get(source_value),
             _coerce_mm_boolean(row.value_as_number, row.value_as_string),
         )
+
+    # Newest usable count wins across both tables; a newer presence-only row
+    # does not erase an older count, it simply carries no count of its own.
+    # Match the resolved concept code as well as the source text: the bulk
+    # ingest preserves a hospital's source code on a row whose concept is the
+    # local count (#3076).
+    count_rows = list(_union_by_code_and_source(
+        snapshot, [BONE_LESION_COUNT_CODE], table='measurement'))
+    count_rows += _union_by_code_and_source(
+        snapshot, [BONE_LESION_COUNT_CODE], table='observation')
+    count_rows.sort(key=_fact_recency_key, reverse=True)
+    for row in count_rows:
+        count = _bone_lesion_count(row)
+        if count is not None:
+            data['bone_lesions'] = count
+            break
 
     # ── meets_slim: derived from plasma cells and FLC ratio in OMOP ─────────
     slim_components = _slim_components_from_snapshot(snapshot)
