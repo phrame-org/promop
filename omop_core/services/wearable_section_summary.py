@@ -12,6 +12,7 @@ so it is written again only when a value changes.
 import hashlib
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from django.conf import settings
 from django.core.cache import cache
@@ -22,8 +23,10 @@ logger = logging.getLogger(__name__)
 
 MODEL = 'claude-opus-5-5'
 CACHE_SECONDS = 7 * 24 * 3600
-# One request writes every section, inside the web request that asked for it.
-TIMEOUT_SECONDS = 25
+# Each section is its own request, all at once, inside the web request that
+# asked: one request for every section took 20 seconds, too near the web
+# server's 30.
+TIMEOUT_SECONDS = 20
 RECENT_DAYS = 7
 # Fewer days than this on either side is no comparison.
 MIN_DAYS_TO_COMPARE = 3
@@ -68,13 +71,13 @@ page in a personal health record. Many of its users are living with cancer or ar
 so some will be fatigued, anaemic or on medicines that change heart rate, sleep and weight.
 
 You are given, per section, each metric's 30-day figure and, where there are enough days, the \
-mean of the last 7 days against the mean of the days before. For each section write:
+mean of the last 7 days against the mean of the days before. For the section write:
 
-- summary: one or two plain sentences on what the numbers show: where they sit against typical \
+- summary: one plain sentence, 35 words at most, on what the numbers show: where they sit against typical \
 adult ranges and what has changed lately. Quote the figures that matter. Say nothing about a \
 metric that has no figure.
-- recommendations: one to three things the person can do, each a single sentence that starts \
-with a verb and is specific to these numbers. When a figure is somewhere a clinician would \
+- recommendations: one or two things the person can do, each a single sentence of 20 words \
+at most that starts with a verb and is specific to these numbers. When a figure is somewhere a clinician would \
 want to know about (for example resting blood pressure at or above 140/90, oxygen saturation \
 dipping below 90%, a resting heart rate that has climbed by ten beats, weight that has moved \
 by several percent in a month), make the first recommendation to raise it with the care team.
@@ -82,26 +85,15 @@ by several percent in a month), make the first recommendation to raise it with t
 Write to the person as "you". Do not diagnose, name a disease, or suggest starting, stopping \
 or changing a medicine. Do not tell someone in treatment to push through fatigue. A wearable's \
 figures are estimates: do not treat one as a clinical measurement. No headings, lists inside \
-sentences, emoji or exclamation marks. Return only sections you were given."""
+sentences, emoji or exclamation marks."""
 
 _SCHEMA = {
     'type': 'object',
     'properties': {
-        'sections': {
-            'type': 'array',
-            'items': {
-                'type': 'object',
-                'properties': {
-                    'section': {'type': 'string'},
-                    'summary': {'type': 'string'},
-                    'recommendations': {'type': 'array', 'items': {'type': 'string'}},
-                },
-                'required': ['section', 'summary', 'recommendations'],
-                'additionalProperties': False,
-            },
-        },
+        'summary': {'type': 'string'},
+        'recommendations': {'type': 'array', 'items': {'type': 'string'}},
     },
-    'required': ['sections'],
+    'required': ['summary', 'recommendations'],
     'additionalProperties': False,
 }
 
@@ -135,8 +127,8 @@ def _digest(payload) -> str:
     return hashlib.sha256(f'{MODEL}\n{_SYSTEM}\n{text}'.encode()).hexdigest()
 
 
-def cache_key(person_id, values: dict) -> str:
-    return f'wearable-section-summary:{person_id}:{_digest(values)}'
+def cache_key(person_id, section: str, values: dict) -> str:
+    return f'wearable-section-summary:{person_id}:{section}:{_digest(values)}'
 
 
 def _recent_change(person, field: str, anchor):
@@ -151,70 +143,74 @@ def _recent_change(person, field: str, anchor):
             'days_with_data': len(days)}
 
 
-def _evidence(person, values: dict, anchor) -> list[dict]:
-    """What the model is shown: labels and numbers, nothing that says whose they are."""
-    sections = []
-    for key, fields in values.items():
-        metrics = []
-        for name, value in fields.items():
-            metric = {'metric': metric_series.FIELD_METRICS[name][1], '30_day_value': value}
-            if name != 'activity_trend_30d':
-                change = _recent_change(person, name, anchor)
-                if change:
-                    metric.update(change)
-            metrics.append(metric)
-        sections.append({'section': key, 'title': SECTIONS[key][0], 'metrics': metrics})
-    return sections
+def _evidence(person, key: str, fields: dict, anchor) -> dict:
+    """What the model is shown of one section: labels and numbers, nothing that says whose."""
+    metrics = []
+    for name, value in fields.items():
+        metric = {'metric': metric_series.FIELD_METRICS[name][1], '30_day_value': value}
+        if name != 'activity_trend_30d':
+            change = _recent_change(person, name, anchor)
+            if change:
+                metric.update(change)
+        metrics.append(metric)
+    return {'section': SECTIONS[key][0], 'metrics': metrics}
 
 
-def _write(evidence: list[dict]) -> dict | None:
-    """Ask Claude for the notes. None when it cannot be asked or does not answer usably."""
+def _write(evidence: dict) -> dict | None:
+    """Ask Claude for one section's note. None when it cannot be asked or does not answer usably."""
     try:
         from omop_core.mapping.anthropic_client import anthropic_client
         response = anthropic_client().with_options(timeout=TIMEOUT_SECONDS, max_retries=0).messages.create(
             model=MODEL,
-            max_tokens=8000,
+            max_tokens=4000,
             system=_SYSTEM,
             output_config={
                 'effort': 'low',
                 'format': {'type': 'json_schema', 'schema': _SCHEMA},
             },
-            messages=[{'role': 'user', 'content': json.dumps({'sections': evidence})}],
+            messages=[{'role': 'user', 'content': json.dumps(evidence)}],
         )
         if response.stop_reason != 'end_turn':
             logger.warning('wearable_section_summary_unusable stop_reason=%s', response.stop_reason)
             return None
         text = next((block.text for block in response.content if block.type == 'text'), '')
-        answered = json.loads(text)['sections']
+        answer = json.loads(text)
+        summary = str(answer['summary']).strip()
+        if not summary:
+            return None
+        return {
+            'summary': summary,
+            'recommendations': [str(item).strip() for item in answer['recommendations']
+                                if str(item).strip()][:3],
+        }
     except Exception as exc:  # noqa: BLE001 - the tab shows no bubble; never the values or the reply
         logger.warning('wearable_section_summary_failed kind=%s status=%s',
                        type(exc).__name__, getattr(exc, 'status_code', None))
         return None
-    asked = {section['section'] for section in evidence}
-    out = {}
-    for entry in answered:
-        summary = str(entry.get('summary', '')).strip()
-        if entry.get('section') in asked and summary:
-            out[entry['section']] = {
-                'summary': summary,
-                'recommendations': [str(item).strip() for item in entry.get('recommendations', [])
-                                    if str(item).strip()][:3],
-            }
-    return out or None
 
 
 def summaries(person, record, anchor) -> dict:
-    """``{available, sections: {key: {summary, recommendations}}}`` for *record*'s approved values."""
+    """``{available, sections: {key: {summary, recommendations}}}`` for *record*'s approved values.
+
+    A section whose values have not changed comes from the cache; the others
+    are written at once, each by its own request. One that fails is left out
+    and tried again on the next read.
+    """
     if not configured():
         return {'available': False, 'sections': {}}
     values = stored_values(record)
-    if not values:
-        return {'available': True, 'sections': {}}
-    key = cache_key(person.person_id, values)
-    sections = cache.get(key)
-    if sections is None:
-        sections = _write(_evidence(person, values, anchor))
-        if sections is None:
+    keys = {section: cache_key(person.person_id, section, fields) for section, fields in values.items()}
+    cached = cache.get_many(list(keys.values()))
+    sections = {section: cached[key] for section, key in keys.items() if key in cached}
+    missing = [section for section in values if section not in sections]
+    if missing:
+        # The rows are read here; only the requests to Claude leave this thread.
+        evidence = [_evidence(person, section, values[section], anchor) for section in missing]
+        with ThreadPoolExecutor(max_workers=len(missing)) as pool:
+            written = dict(zip(missing, pool.map(_write, evidence)))
+        fresh = {section: note for section, note in written.items() if note}
+        cache.set_many({keys[section]: note for section, note in fresh.items()}, CACHE_SECONDS)
+        sections.update(fresh)
+        if not sections:
             return {'available': False, 'sections': {}}
-        cache.set(key, sections, CACHE_SECONDS)
-    return {'available': True, 'sections': sections}
+    return {'available': True, 'sections': {key: sections[key] for key in values if key in sections}}
