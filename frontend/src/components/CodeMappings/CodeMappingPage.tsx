@@ -180,7 +180,7 @@ const describeSuggestRun = (run: SuggestRunProgress) => {
 /**
  * Which tab a row belongs to — keyed by source vocabulary.
  * Blank source_vocabulary_id ("") means uncoded/free text.
- * Apple, Garmin, HL7-PHR, HealthConnect and CDISC-BC rows are consolidated under the
+ * Apple, Garmin, Oura, Whoop, HL7-PHR, HealthConnect and CDISC-BC rows are consolidated under the
  * Wearables tab.
  * ICD10CM rows are merged into the ICD-10 tab (#1028).
  * FHIR OID URIs are merged into their canonical OMOP vocabulary.
@@ -189,6 +189,7 @@ const VOCABULARY_ALIASES: Record<string, string> = {
   Apple: "OpenWearables",
   Garmin: "OpenWearables",
   Oura: "OpenWearables",
+  Whoop: "OpenWearables",
   "HL7-PHR": "OpenWearables",
   HealthConnect: "OpenWearables",
   "CDISC-BC": "OpenWearables",

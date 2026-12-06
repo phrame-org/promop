@@ -1,0 +1,224 @@
+"""The WHOOP record reader: every metric, which day a record belongs to, and
+what is skipped. Pure functions; no test needs a database."""
+from datetime import date
+
+import pytest
+
+from omop_core.services.whoop_parser import samples_from_records
+
+HOUR = 3_600_000
+
+
+def by_metric(samples):
+    return {(s.metric_key, s.date.isoformat()): s.value for s in samples}
+
+
+def cycle(cycle_id=1, start='2026-11-02T03:30:00.000Z', end='2026-11-03T03:10:00.000Z', offset='-05:00',
+          state='SCORED', **score):
+    return {'id': cycle_id, 'start': start, 'end': end, 'timezone_offset': offset, 'score_state': state,
+            'score': {'strain': 9.1, 'kilojoule': 8000, 'average_heart_rate': 68, 'max_heart_rate': 151,
+                      **score}}
+
+
+def recovery(cycle_id=1, state='SCORED', created='2026-11-02T12:00:00.000Z', **score):
+    return {'cycle_id': cycle_id, 'sleep_id': 'abc', 'created_at': created, 'score_state': state,
+            'score': {'user_calibrating': False, 'recovery_score': 61, 'resting_heart_rate': 52,
+                      'hrv_rmssd_milli': 48.25, 'spo2_percentage': 96.5, 'skin_temp_celsius': 33.7,
+                      **score}}
+
+
+def sleep(end='2026-11-02T11:30:00.000Z', start='2026-11-02T03:30:00.000Z', offset='-05:00', nap=False,
+          state='SCORED', breath=15.2, light=4, deep=1.5, rem=2, awake=0.5, in_bed=8):
+    return {'id': 'x', 'start': start, 'end': end, 'timezone_offset': offset, 'nap': nap,
+            'score_state': state,
+            'score': {'respiratory_rate': breath, 'sleep_performance_percentage': 90,
+                      'stage_summary': {
+                          'total_in_bed_time_milli': in_bed * HOUR, 'total_awake_time_milli': awake * HOUR,
+                          'total_light_sleep_time_milli': light * HOUR,
+                          'total_slow_wave_sleep_time_milli': deep * HOUR,
+                          'total_rem_sleep_time_milli': rem * HOUR}}}
+
+
+def workout(start='2026-11-02T22:00:00.000Z', end='2026-11-02T22:45:00.000Z', offset='-05:00', **over):
+    return {'start': start, 'end': end, 'timezone_offset': offset, 'sport_name': 'running',
+            'score_state': 'PENDING_SCORE', **over}
+
+
+# ── Every metric ────────────────────────────────────────────────────────────
+
+def test_every_metric_of_a_day_is_read_and_no_proprietary_score():
+    got = by_metric(samples_from_records({
+        'cycle': [cycle()], 'recovery': [recovery()], 'sleep': [sleep()], 'workout': [workout()]}))
+    assert got == {
+        ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151,
+        ('resting_hr', '2026-11-02'): 52, ('hrv_rmssd', '2026-11-02'): 48.25, ('spo2', '2026-11-02'): 96.5,
+        ('sleep_duration', '2026-11-02'): 7.5, ('sleep_light_duration', '2026-11-02'): 4,
+        ('sleep_deep_duration', '2026-11-02'): 1.5, ('sleep_rem_duration', '2026-11-02'): 2,
+        ('sleep_awake', '2026-11-02'): 0.5, ('sleep_time_in_bed', '2026-11-02'): 8,
+        ('respiratory_rate', '2026-11-02'): 15.2,
+        ('workout_minutes', '2026-11-02'): 45,
+    }
+
+
+def test_values_are_rounded_to_two_places():
+    got = by_metric(samples_from_records({'sleep': [sleep(light=1 / 3, deep=0, rem=0, awake=0, in_bed=0)]}))
+    assert got == {('sleep_duration', '2026-11-02'): 0.33, ('sleep_light_duration', '2026-11-02'): 0.33,
+                   ('respiratory_rate', '2026-11-02'): 15.2}
+
+
+# ── Which day ───────────────────────────────────────────────────────────────
+
+def test_a_cycles_day_is_the_local_date_twelve_hours_after_it_began():
+    # Asleep at 22:30 local on the 1st: the cycle describes the 2nd.
+    assert ('hr_24h_mean', '2026-11-02') in by_metric(samples_from_records({'cycle': [cycle()]}))
+    # Asleep after midnight, at 01:00 local on the 2nd: still the 2nd.
+    late = cycle(start='2026-11-02T06:00:00.000Z', end='2026-11-03T04:00:00.000Z')
+    assert ('hr_24h_mean', '2026-11-02') in by_metric(samples_from_records({'cycle': [late]}))
+    # The same instant east of Greenwich is another day.
+    east = cycle(start='2026-11-02T03:30:00.000Z', end='2026-11-03T03:10:00.000Z', offset='+09:00')
+    assert ('hr_24h_mean', '2026-11-03') in by_metric(samples_from_records({'cycle': [east]}))
+
+
+def test_an_open_cycle_gives_no_heart_rate_but_still_dates_its_recovery():
+    # Today's cycle has not ended; its recovery was scored this morning.
+    got = by_metric(samples_from_records({'cycle': [cycle(end=None, state='PENDING_SCORE')],
+                                          'recovery': [recovery()]}))
+    assert set(got) == {('resting_hr', '2026-11-02'), ('hrv_rmssd', '2026-11-02'), ('spo2', '2026-11-02')}
+
+
+def test_a_recovery_whose_cycle_was_not_read_is_dated_by_its_creation_in_utc():
+    got = by_metric(samples_from_records({'recovery': [recovery(cycle_id=99, created='2026-11-04T01:00:00.000Z')]}))
+    assert ('resting_hr', '2026-11-04') in got
+    # With neither a cycle nor a date it is skipped.
+    assert samples_from_records({'recovery': [recovery(cycle_id=99, created=None)]}) == []
+
+
+def test_a_sleep_belongs_to_the_local_day_it_ended_on():
+    # Ends 23:30 UTC on the 2nd: the 2nd in New York, the 3rd in Tokyo.
+    assert ('sleep_duration', '2026-11-02') in by_metric(samples_from_records(
+        {'sleep': [sleep(end='2026-11-02T23:30:00.000Z', offset='-05:00')]}))
+    assert ('sleep_duration', '2026-11-03') in by_metric(samples_from_records(
+        {'sleep': [sleep(end='2026-11-02T23:30:00.000Z', offset='+09:00')]}))
+    # 02:00 UTC is still the evening before, west of Greenwich.
+    assert ('sleep_duration', '2026-11-01') in by_metric(samples_from_records(
+        {'sleep': [sleep(end='2026-11-02T02:00:00.000Z', offset='-05:00')]}))
+
+
+@pytest.mark.parametrize('offset', [None, '', 'EST', 5, '+25:00', '-05:99', '05:00'])
+def test_an_offset_that_cannot_be_read_is_utc(offset):
+    got = by_metric(samples_from_records({'sleep': [sleep(end='2026-11-02T02:00:00.000Z', offset=offset)]}))
+    assert ('sleep_duration', '2026-11-02') in got
+
+
+def test_an_offset_without_a_colon_and_an_instant_with_its_own_zone_are_read():
+    got = by_metric(samples_from_records({'sleep': [sleep(end='2026-11-02T04:00:00+02:00', offset='-0500')]}))
+    # 02:00 UTC, 21:00 the evening before in the record's zone.
+    assert ('sleep_duration', '2026-11-01') in got
+
+
+def test_a_workout_belongs_to_the_local_day_it_began_on_and_the_days_are_added():
+    got = by_metric(samples_from_records({'workout': [
+        workout(),                                                            # 17:00 local, 45 min
+        workout(start='2026-11-03T03:00:00.000Z', end='2026-11-03T03:30:00.000Z'),  # 22:00 local on the 2nd
+        workout(start='2026-11-03T15:00:00.000Z', end='2026-11-03T15:20:00.000Z'),
+    ]}))
+    assert got == {('workout_minutes', '2026-11-02'): 75, ('workout_minutes', '2026-11-03'): 20}
+
+
+# ── Sleep: naps, sums and the main sleep ────────────────────────────────────
+
+def test_a_days_sleeps_are_added_naps_included_and_the_breathing_rate_is_the_longest_nights():
+    got = by_metric(samples_from_records({'sleep': [
+        sleep(light=3, deep=1, rem=1, awake=0.5, in_bed=5.5, breath=14.0),
+        sleep(end='2026-11-02T20:00:00.000Z', nap=True, light=1, deep=0, rem=0, awake=0.25, in_bed=1.25,
+              breath=18.0),
+        # A second, shorter night-time sleep the same day.
+        sleep(end='2026-11-02T08:00:00.000Z', light=1, deep=0.5, rem=0.5, awake=0, in_bed=2, breath=16.0),
+    ]}))
+    assert got == {
+        ('sleep_duration', '2026-11-02'): 8, ('sleep_light_duration', '2026-11-02'): 5,
+        ('sleep_deep_duration', '2026-11-02'): 1.5, ('sleep_rem_duration', '2026-11-02'): 1.5,
+        ('sleep_awake', '2026-11-02'): 0.75, ('sleep_time_in_bed', '2026-11-02'): 8.75,
+        ('respiratory_rate', '2026-11-02'): 14.0,
+    }
+
+
+def test_a_day_of_naps_alone_has_sleep_and_no_breathing_rate():
+    got = by_metric(samples_from_records({'sleep': [sleep(nap=True, light=1, deep=0, rem=0, awake=0, in_bed=1)]}))
+    assert got == {('sleep_duration', '2026-11-02'): 1, ('sleep_light_duration', '2026-11-02'): 1,
+                   ('sleep_time_in_bed', '2026-11-02'): 1}
+
+
+# ── What is not read ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('state', ['PENDING_SCORE', 'UNSCORABLE', None, 'scored'])
+def test_records_whoop_has_not_scored_are_not_read(state):
+    assert samples_from_records({
+        'cycle': [cycle(state=state)], 'recovery': [recovery(state=state)], 'sleep': [sleep(state=state)],
+    }) == []
+
+
+def test_a_workout_needs_only_its_start_and_end():
+    assert by_metric(samples_from_records({'workout': [workout(score_state='UNSCORABLE')]})) == {
+        ('workout_minutes', '2026-11-02'): 45}
+
+
+def test_zero_and_missing_figures_are_no_figure():
+    got = by_metric(samples_from_records({
+        'cycle': [cycle(average_heart_rate=0, max_heart_rate=None)],
+        'recovery': [recovery(resting_heart_rate=0, spo2_percentage=None, hrv_rmssd_milli=41)],
+        'sleep': [sleep(breath=0, awake=0, in_bed=0, deep=0)],
+    }))
+    assert got == {('hrv_rmssd', '2026-11-02'): 41, ('sleep_duration', '2026-11-02'): 6,
+                   ('sleep_light_duration', '2026-11-02'): 4, ('sleep_rem_duration', '2026-11-02'): 2}
+    # A sleep with no time asleep is no sleep.
+    assert samples_from_records({'sleep': [sleep(light=0, deep=0, rem=0)]}) == []
+
+
+def test_a_workout_nobody_ended_or_that_runs_backwards_is_skipped():
+    assert samples_from_records({'workout': [
+        workout(end='2026-11-03T10:00:01.000Z'),                 # just over twelve hours
+        workout(end='2026-11-02T21:00:00.000Z'),                 # ends before it starts
+        workout(end=None), workout(start='yesterday'),
+    ]}) == []
+    assert by_metric(samples_from_records({'workout': [workout(end='2026-11-03T10:00:00.000Z')]})) == {
+        ('workout_minutes', '2026-11-02'): 720}
+
+
+def test_two_cycles_on_one_day_are_the_longer_ones_figures():
+    short = cycle(cycle_id=2, start='2026-11-02T14:00:00.000Z', end='2026-11-02T16:00:00.000Z',
+                  average_heart_rate=99, max_heart_rate=120)
+    for order in ([cycle(), short], [short, cycle()]):
+        assert by_metric(samples_from_records({'cycle': order})) == {
+            ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151}
+
+
+MALFORMED = [
+    None, 'junk', 5, [], {}, {'score_state': 'SCORED'}, {'score_state': 'SCORED', 'score': 'high'},
+    {'score_state': 'SCORED', 'score': {}, 'start': 5, 'end': [], 'timezone_offset': {}},
+    {'id': {'a': 1}, 'cycle_id': ['x'], 'score_state': 'SCORED', 'score': {'stage_summary': 'none'},
+     'start': '2026-13-45T99:00:00Z', 'end': 'never', 'created_at': 12},
+    {'id': True, 'cycle_id': True, 'score_state': 'SCORED', 'start': '0001-01-01T00:00:00Z',
+     'end': '0001-01-01T05:00:00Z', 'timezone_offset': '-14:00', 'created_at': '0001-01-01T00:00:00Z',
+     'score': {'average_heart_rate': 'fast', 'max_heart_rate': True, 'resting_heart_rate': [],
+               'hrv_rmssd_milli': float('nan'), 'spo2_percentage': float('inf'),
+               'respiratory_rate': {}, 'stage_summary': {'total_light_sleep_time_milli': 'long'}}},
+]
+
+
+@pytest.mark.parametrize('kind', ['cycle', 'recovery', 'sleep', 'workout'])
+def test_malformed_records_are_skipped_never_raised(kind):
+    assert samples_from_records({kind: MALFORMED}) == []
+
+
+@pytest.mark.parametrize('records', [None, [], 'x', {'cycle': None}, {'sleep': 'x', 'recovery': 5},
+                                     {'stress': [{'a': 1}]}])
+def test_an_answer_that_is_not_records_gives_nothing(records):
+    assert samples_from_records(records) == []
+
+
+def test_a_bad_record_beside_good_ones_costs_only_itself():
+    got = by_metric(samples_from_records({'sleep': [None, {'score_state': 'SCORED'}, sleep()],
+                                          'recovery': ['x', recovery()], 'cycle': [cycle(), 7]}))
+    assert ('sleep_duration', '2026-11-02') in got and ('resting_hr', '2026-11-02') in got
+    assert {s.date for s in samples_from_records({'sleep': [sleep()]})} == {date(2026, 11, 2)}

@@ -717,6 +717,17 @@ OURA_CLIENT_ID = os.environ.get('OURA_CLIENT_ID', '')
 OURA_CLIENT_SECRET = os.environ.get('OURA_CLIENT_SECRET', '')
 OURA_REDIRECT_URI = os.environ.get('OURA_REDIRECT_URI', '')
 
+# WHOOP API app: a patient links their WHOOP account by OAuth and this server
+# reads their days. Register the app at https://developer-dashboard.whoop.com.
+#   WHOOP_CLIENT_ID / WHOOP_CLIENT_SECRET: the app's client id and secret.
+# Tokens are stored under GARMIN_TOKEN_KEY (the wearable token key), so it must
+# be set as well. The redirect URL registered with WHOOP is
+# <APP_BASE_URL>/api/v1/whoop/oauth/callback/ unless WHOOP_REDIRECT_URI says
+# otherwise; it must match the registration exactly.
+WHOOP_CLIENT_ID = os.environ.get('WHOOP_CLIENT_ID', '')
+WHOOP_CLIENT_SECRET = os.environ.get('WHOOP_CLIENT_SECRET', '')
+WHOOP_REDIRECT_URI = os.environ.get('WHOOP_REDIRECT_URI', '')
+
 # Open Wearables SDK routes (#2810): a phone app built on the Open Wearables
 # SDK syncs HealthKit and Health Connect straight to this deployment. Needs no
 # credentials; set to false to answer 404 on the routes and hide the panel.

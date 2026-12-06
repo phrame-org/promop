@@ -100,6 +100,7 @@ def close_account(person: Person, identity: Identity | None = None, *, actor: Id
         # token that can tell it is deleted with the person (#2802).
         _forget_garmin(person)
         _forget_oura(person)
+        _forget_whoop(person)
         _forget_open_wearables(person)
         # Survey responses PROTECT the person and EpisodeEvent has a bare
         # integer key, so both go first; then the person's cascade does the rest.
@@ -124,6 +125,7 @@ def erase_record(person: Person, *, actor: Identity | None = None, purpose: str 
         files = _document_files(person)
         _forget_garmin(person)
         _forget_oura(person)
+        _forget_whoop(person)
         _forget_open_wearables(person)
         # One derivation at the end, not one per deleted row (AGENTS.md, Bulk OMOP Row Deletes).
         with suppress_patient_record_refresh():
@@ -182,6 +184,14 @@ def _forget_oura(person: Person) -> None:
     from omop_core.services import oura_oauth
 
     oura_oauth.forget(person)
+
+
+def _forget_whoop(person: Person) -> None:
+    """Revoke a linked WHOOP account's access: the connection goes with the
+    person, and an unrevoked token would stay good at WHOOP."""
+    from omop_core.services import whoop_oauth
+
+    whoop_oauth.forget(person)
 
 
 def _forget_open_wearables(person: Person) -> None:

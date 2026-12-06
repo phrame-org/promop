@@ -1,10 +1,11 @@
-"""Seed SourceCodeConceptMapping rows for Apple HealthKit, Garmin FIT and Oura metrics.
+"""Seed SourceCodeConceptMapping rows for Apple HealthKit, Garmin FIT, Oura and WHOOP metrics.
 
 Creates one *approved* mapping per Apple or Garmin source code, derived from
 the existing hard-coded mapping tables in wearable_parsers.py and mappings.py.
 These mappings represent the code paths that are already proven in production.
 The Oura Ring codes (#2889) are seeded *proposed*: a curator approves them, and
 until then an Oura reading is provisional or unresolved, like any unreviewed code.
+The WHOOP codes are seeded *proposed* as well, every one of them.
 
 Idempotent: uses get_or_create on (source_vocabulary_id, source_code). All it
 adds to a row that exists is the metric's source unit, its category, its
@@ -285,6 +286,34 @@ APPLE_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_METRICS}
 GARMIN_METRIC_KEYS = {metric[0]: metric[6] for metric in GARMIN_METRICS}
 OURA_METRIC_KEYS = {metric[0]: metric[6] for metric in OURA_METRICS}
 
+# The metrics a WHOOP sync reads (``whoop_parser``): metric key -> (name, unit).
+# Each is mapped where Oura's code for the same metric is, with its domain,
+# category and measure class, so the two devices cannot drift apart. The code
+# is the metric key behind ``whoop_`` (``wearable_rows.WHOOP_CODE_PREFIX``).
+WHOOP_DISPLAY = {
+    'resting_hr': ('Resting heart rate (from the recovery)', 'bpm'),
+    'hrv_rmssd': ('Heart rate variability (RMSSD)', 'ms'),
+    'spo2': ('Oxygen saturation (SpO2)', '%'),
+    'respiratory_rate': ('Respiratory rate (in the longest sleep)', 'breaths/min'),
+    'hr_24h_mean': ('Heart rate, mean of the cycle', 'bpm'),
+    'hr_24h_max': ('Heart rate, highest of the cycle', 'bpm'),
+    'sleep_duration': ('Sleep duration', 'h'),
+    'sleep_light_duration': ('Light sleep duration', 'h'),
+    'sleep_deep_duration': ('Deep (slow wave) sleep duration', 'h'),
+    'sleep_rem_duration': ('REM sleep duration', 'h'),
+    'sleep_awake': ('Time awake during sleep', 'h'),
+    'sleep_time_in_bed': ('Time in bed', 'h'),
+    'workout_minutes': ('Workout time', 'min'),
+}
+_OURA_BY_KEY = {metric[6]: metric for metric in OURA_METRICS}
+WHOOP_METRICS = [
+    ('whoop_' + key, name, unit, *_OURA_BY_KEY[key][3:6], key)
+    for key, (name, unit) in WHOOP_DISPLAY.items()
+]
+WHOOP_CATEGORIES = {'whoop_' + key: OURA_CATEGORIES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
+WHOOP_MEASURE_CLASSES = {'whoop_' + key: OURA_MEASURE_CLASSES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
+WHOOP_METRIC_KEYS = {metric[0]: metric[6] for metric in WHOOP_METRICS}
+
 
 # Rows seeded *proposed* although their vocabulary is seeded approved, because
 # what the device reports is not quite what the standard concept means, so a
@@ -312,7 +341,7 @@ SUPERSEDED_DESTINATIONS = {
 
 
 class Command(BaseCommand):
-    help = 'Seed SourceCodeConceptMapping rows for Apple HealthKit, Garmin FIT and Oura Ring metrics.'
+    help = 'Seed SourceCodeConceptMapping rows for Apple HealthKit, Garmin FIT, Oura Ring and WHOOP metrics.'
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -326,7 +355,7 @@ class Command(BaseCommand):
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
         for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS,
-                        GARMIN_METRICS, OURA_METRICS, HEALTH_CONNECT_DERIVED_METRICS):
+                        GARMIN_METRICS, OURA_METRICS, WHOOP_METRICS, HEALTH_CONNECT_DERIVED_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
                 lookup_keys.add((d_vocab, d_code))
 
@@ -360,6 +389,9 @@ class Command(BaseCommand):
             # provisional until someone approves the mapping.
             ('Oura', OURA_METRICS, 'phrame-wearables-oura',
              OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
+            # WHOOP's likewise: every row proposed.
+            ('Whoop', WHOOP_METRICS, 'phrame-wearables-whoop',
+             WHOOP_CATEGORIES, WHOOP_MEASURE_CLASSES, WHOOP_METRIC_KEYS, 'proposed'),
             ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
              HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
              HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
@@ -529,7 +561,8 @@ class Command(BaseCommand):
                     ))
 
         total = (len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(APPLE_RMSSD_METRICS)
-                 + len(GARMIN_METRICS) + len(OURA_METRICS) + len(HEALTH_CONNECT_DERIVED_METRICS))
+                 + len(GARMIN_METRICS) + len(OURA_METRICS) + len(WHOOP_METRICS)
+                 + len(HEALTH_CONNECT_DERIVED_METRICS))
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '
