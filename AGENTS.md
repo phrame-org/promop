@@ -1441,6 +1441,32 @@ spelling), `PatientSourceCodesTab.wearables.test.tsx`,
 
 ---
 
+## Wearables — Section Summaries Written by Claude
+
+Beside each 30-day section's name on the Wearables tab is a text bubble: one or two
+sentences on what the section's numbers show and up to three recommendations.
+`GET /api/v1/patient-records/<id>/wearable-summaries/` (v1 only;
+`omop_core/services/wearable_section_summary.py`) returns
+`{available, sections: {<key>: {summary, recommendations}}}` for every section at once.
+
+- **Written by Claude** (`claude-opus-5-5`, low effort, structured output), with the
+  deployment's `ANTHROPIC_API_KEY`, in the web request. No key, a failure, a refusal or a
+  timeout (25 s, no retry) is `available: false` and the tab shows no bubble; nothing is
+  cached then. Neither the values nor the reply are logged.
+- **What is sent**: per section, each field's label and 30-day value and, where both sides
+  have three or more days, the mean of the last 7 counted days against the earlier ones.
+  No name, identifier, date, diagnosis or device. **Approved values only**: the stored
+  record, not the provisional overlay, and accepted days only.
+- **Cached** for 7 days under a digest of the model, the prompt and the stored values, so
+  it is written again only when a value changes. The trend alone changing does not rewrite it.
+- **Who**: whoever may read the record, at the page; a machine credential is a 403.
+- `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
+  holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
+- The page reads it once per tab and again when the record's last sync changes
+  (`SectionSummary.tsx`); the bubble says it was written by AI and is not medical advice.
+
+Tests: `tests/test_wearable_section_summary.py`, `SectionSummary.test.tsx`.
+
 ## Wearables — Oura Ring Export Upload
 
 A patient who wears an Oura Ring uploads the data export Oura's Membership
