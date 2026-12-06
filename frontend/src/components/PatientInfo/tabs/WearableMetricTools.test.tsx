@@ -111,24 +111,6 @@ describe('30-day metric tools', () => {
     expect(within(dialog).getByText(/not counted in the aggregate/i)).toBeInTheDocument();
   });
 
-  it('does not move the reader once they have left the tab', async () => {
-    let answer: (value: unknown) => void = () => {};
-    mockGet.mockImplementation((url: string) => (
-      String(url).includes('wearable-metric')
-        ? new Promise((resolve) => { answer = resolve; })
-        : Promise.resolve({ data: {} })
-    ));
-    const open = vi.fn();
-    const { unmount } = renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: /omop rows/i }));
-    await waitFor(() => expect(mockGet).toHaveBeenCalledWith(
-      '/v1/patient-records/7/wearable-metric/', expect.anything()));
-    unmount();
-    answer({ data: series() });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(open).not.toHaveBeenCalled();
-  });
-
   it('says so when no reading is stored', async () => {
     mockGet.mockResolvedValue({ data: series({ days: [], window: null, groups: [] }) });
     renderField(5500);
@@ -146,25 +128,22 @@ describe('30-day metric tools', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be loaded/i);
   });
 
-  it('has no link to rows where the OMOP tab is not offered', () => {
-    renderField(5500, undefined);
-    expect(screen.queryByRole('button', { name: /omop rows/i })).toBeNull();
-    expect(screen.getByRole('button', { name: /chart/i })).toBeInTheDocument();
-  });
-
-  it('opens the one group holding the rows', async () => {
+  it('has no icon for the rows beside the value: they are reached from the chart', async () => {
     mockGet.mockResolvedValue({ data: series() });
-    const open = vi.fn();
-    renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: 'Show the OMOP rows behind Median Daily Steps' }));
-    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({
-      table: 'observations', concept_id: 3, source_value: null, wearable: true,
-    }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    renderField(5500, vi.fn());
+    expect(screen.queryByRole('button', { name: /omop rows/i })).toBeNull();
   });
 
-  it('lists each group when the rows are in several', async () => {
+  it('lists no rows in the chart where the OMOP tab is not offered', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    renderField(5500, undefined);
+    await userEvent.click(screen.getByRole('button', { name: /chart/i }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('table');
+    expect(within(dialog).queryByText(/omop rows behind it/i)).toBeNull();
+  });
+
+  it('opens a group of rows from the chart', async () => {
     const groups = [
       { table: 'observations', concept_id: 3, concept_name: 'Steps', source_value: null, wearable: true, rows: 3 },
       { table: 'measurements', concept_id: 4, concept_name: 'Step count', source_value: null, wearable: false, rows: 1 },
@@ -172,23 +151,20 @@ describe('30-day metric tools', () => {
     mockGet.mockResolvedValue({ data: series({ groups }) });
     const open = vi.fn();
     renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: /omop rows/i }));
+    await userEvent.click(screen.getByRole('button', { name: /chart/i }));
     const dialog = await screen.findByRole('dialog');
     expect(open).not.toHaveBeenCalled();
     await userEvent.click(await within(dialog).findByRole('button', { name: /Step count/ }));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ table: 'measurements', concept_id: 4 }));
   });
 
-  it('tells a reader there are no rows when none are found', async () => {
+  it('lists no rows in the chart when none are found', async () => {
     mockGet.mockResolvedValue({ data: series({ groups: [] }) });
-    const open = vi.fn();
-    renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: /omop rows/i }));
-    // Said where a sighted reader sees it, not only to a screen reader.
-    const note = await screen.findByText(/no omop rows found/i);
-    expect(note).toBeVisible();
-    expect(note).not.toHaveClass('sr-only');
-    expect(open).not.toHaveBeenCalled();
+    renderField(5500, vi.fn());
+    await userEvent.click(screen.getByRole('button', { name: /chart/i }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('table');
+    expect(within(dialog).queryByText(/omop rows behind it/i)).toBeNull();
   });
 });
 

@@ -1335,7 +1335,9 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   federation host replaces it) and read again when the record's last sync changes
   (`refreshKey`). The stored value is the larger device's day (#3023).
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
-  icon, and a link to its rows where the OMOP tab is offered.
+  icon; the chart's dialog lists its OMOP rows where the OMOP tab is offered (no icon
+  of their own beside the value). The fields of a section can be rearranged by drag or
+  the handle's arrow keys (`SortableMetricGrid`), kept in the browser per section.
   `GET patient-records/<id>/wearable-metric/?field=<30-day field>`
   (`omop_core/services/wearable_metric_series.py`) reads the rows the derivation
   reads (same concept-code or source-value match, bounds, entered-in-error left
