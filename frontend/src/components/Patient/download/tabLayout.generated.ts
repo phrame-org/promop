@@ -1098,24 +1098,6 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Respiratory (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Min SpO₂ (%)",
-          "oxygen_saturation_min_30d"
-        ],
-        [
-          "Avg SpO₂ (%)",
-          "oxygen_saturation_avg_30d"
-        ],
-        [
-          "Respiratory Rate (breaths/min)",
-          "respiratory_rate_avg_30d"
-        ]
-      ]
-    },
-    {
       "title": "Body (30-Day)",
       "component": "WearableTab",
       "fields": [
@@ -1202,6 +1184,24 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "VO₂ Max (mL/kg/min)",
           "vo2_max_avg_30d"
+        ]
+      ]
+    },
+    {
+      "title": "Respiratory (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Min SpO₂ (%)",
+          "oxygen_saturation_min_30d"
+        ],
+        [
+          "Avg SpO₂ (%)",
+          "oxygen_saturation_avg_30d"
+        ],
+        [
+          "Respiratory Rate (breaths/min)",
+          "respiratory_rate_avg_30d"
         ]
       ]
     },

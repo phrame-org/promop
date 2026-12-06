@@ -6,6 +6,7 @@ import { WearableMetricProvider } from './wearableMetricContext';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import ProvisionalBadge from '../ProvisionalBadge';
 import Section from '../Section';
+import SectionSummary, { SectionSummaryProvider } from './SectionSummary';
 import SortableMetricGrid from './SortableMetricGrid';
 import GarminAccountLink from './GarminAccountLink';
 import GarminConnectSync from './GarminConnectSync';
@@ -376,6 +377,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
   return (
     <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: lastSync }}>
+    <SectionSummaryProvider personId={personId} refreshKey={lastSync}>
     <div className="relative">
       {/* A refusal to delete an upload is told here; the Oura section tells its own. */}
       {ownRecord && messageAt === 'top' && uploadError && (
@@ -504,7 +506,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </p>
       </div>
 
-      <Section title="Cardiovascular (30-Day)">
+      <Section title="Cardiovascular (30-Day)" aside={<SectionSummary section="cardiovascular" />}>
         {/* Two to a line: resting and max heart rate, min and mean heart rate,
             systolic and diastolic pressure, then both HRV methods. */}
         <SortableMetricGrid section="cardiovascular">
@@ -594,7 +596,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </SortableMetricGrid>
       </Section>
 
-      <Section title="Sleep (30-Day)">
+      <Section title="Sleep (30-Day)" aside={<SectionSummary section="sleep" />}>
         <SortableMetricGrid section="sleep">
           <MetricField
             label="Avg Sleep Duration (hours)"
@@ -669,42 +671,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </SortableMetricGrid>
       </Section>
 
-      <Section title="Respiratory (30-Day)">
-        <SortableMetricGrid section="respiratory">
-          <MetricField
-            label="Min SpO&#8322; (%)"
-            name="oxygen_saturation_min_30d"
-            descriptor={descriptors.oxygen_saturation_min_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.oxygen_saturation_min_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg SpO&#8322; (%)"
-            name="oxygen_saturation_avg_30d"
-            descriptor={descriptors.oxygen_saturation_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.oxygen_saturation_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Respiratory Rate (breaths/min)"
-            name="respiratory_rate_avg_30d"
-            descriptor={descriptors.respiratory_rate_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.respiratory_rate_avg_30d}
-            onChange={() => {}}
-          />
-        </SortableMetricGrid>
-      </Section>
-
-      <Section title="Body (30-Day)">
+      <Section title="Body (30-Day)" aside={<SectionSummary section="body" />}>
         <SortableMetricGrid section="body">
           <MetricField
             label="Body Mass (kg)"
@@ -779,7 +746,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </SortableMetricGrid>
       </Section>
 
-      <Section title="Activity (30-Day)">
+      <Section title="Activity (30-Day)" aside={<SectionSummary section="activity" />}>
         <SortableMetricGrid section="activity">
           <MetricField
             label="Median Daily Steps"
@@ -858,7 +825,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </SortableMetricGrid>
       </Section>
 
-      <Section title="Energy (30-Day)">
+      <Section title="Energy (30-Day)" aside={<SectionSummary section="energy" />}>
         <SortableMetricGrid section="energy">
           <MetricField
             label="Active Energy (kcal/day)"
@@ -903,10 +870,45 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </SortableMetricGrid>
       </Section>
 
+      <Section title="Respiratory (30-Day)" aside={<SectionSummary section="respiratory" />}>
+        <SortableMetricGrid section="respiratory">
+          <MetricField
+            label="Min SpO&#8322; (%)"
+            name="oxygen_saturation_min_30d"
+            descriptor={descriptors.oxygen_saturation_min_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.oxygen_saturation_min_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg SpO&#8322; (%)"
+            name="oxygen_saturation_avg_30d"
+            descriptor={descriptors.oxygen_saturation_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.oxygen_saturation_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Respiratory Rate (breaths/min)"
+            name="respiratory_rate_avg_30d"
+            descriptor={descriptors.respiratory_rate_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.respiratory_rate_avg_30d}
+            onChange={() => {}}
+          />
+        </SortableMetricGrid>
+      </Section>
+
       {/* Only an iPhone or Apple Watch reports these, so the section is shown
           only to a patient who has a value in it. */}
       {hasGait && (
-      <Section title="Gait & Mobility (30-Day)">
+      <Section title="Gait & Mobility (30-Day)" aside={<SectionSummary section="gait-mobility" />}>
         <p className="mb-3 text-xs text-portal-text-secondary">
           Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
         </p>
@@ -955,6 +957,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       </Section>
       )}
     </div>
+    </SectionSummaryProvider>
     </WearableMetricProvider>
   );
 }
