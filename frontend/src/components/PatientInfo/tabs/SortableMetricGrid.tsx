@@ -1,8 +1,9 @@
 import {
-  Children, isValidElement, useEffect, useRef, useState,
+  Children, isValidElement, useContext, useEffect, useRef, useState,
   type DragEvent, type KeyboardEvent, type ReactElement, type ReactNode,
 } from 'react';
 import { GripVertical } from 'lucide-react';
+import { KeyMetricsContext, METRIC_MIME } from './keyMetrics';
 
 const STORAGE_KEY = 'promop-wearable-chart-order';
 
@@ -49,7 +50,8 @@ function arrange(items: Item[], saved: unknown): Item[] {
 /**
  * A section's metric fields, two to a line, which the reader can rearrange:
  * drag a field's handle onto another field, or focus the handle and press an arrow key. The
- * arrangement is kept in this browser, per section.
+ * arrangement is kept in this browser, per section. Where the tab has a Key
+ * Health Metrics strip, the same handle is dragged onto it (or Enter pressed).
  */
 export default function SortableMetricGrid({ section, children }: { section: string; children: ReactNode }) {
   const items = Children.toArray(children).filter(isValidElement)
@@ -58,6 +60,7 @@ export default function SortableMetricGrid({ section, children }: { section: str
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [moved, setMoved] = useState('');
+  const keyMetrics = useContext(KeyMetricsContext);
   const handles = useRef(new Map<string, HTMLButtonElement>());
   // A cell moved later in the list is re-inserted, which blurs the handle in it.
   const refocus = useRef<string | null>(null);
@@ -79,6 +82,12 @@ export default function SortableMetricGrid({ section, children }: { section: str
   };
 
   const onKeyDown = (event: KeyboardEvent, name: string, index: number) => {
+    if (event.key === 'Enter' && keyMetrics) {
+      // Enter is the keyboard's way to the strip a drag reaches.
+      event.preventDefault();
+      keyMetrics.toggle(name, ordered[index].label);
+      return;
+    }
     const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
     if (step === undefined) return;
     event.preventDefault();
@@ -122,14 +131,17 @@ export default function SortableMetricGrid({ section, children }: { section: str
             // Only the handle drags, so the values and legends stay selectable.
             draggable
             onDragStart={(event) => {
-              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.effectAllowed = 'copyMove';
               event.dataTransfer.setData('text/plain', item.name);
+              event.dataTransfer.setData(METRIC_MIME, item.name);
               const cell = event.currentTarget.parentElement;
               if (cell) event.dataTransfer.setDragImage?.(cell, cell.offsetWidth - 12, 12);
               setDragging(item.name);
             }}
             onDragEnd={() => { setDragging(null); setOver(null); }}
-            title="Drag to rearrange, or press an arrow key"
+            title={keyMetrics
+              ? 'Drag to rearrange or onto Key Health Metrics; arrow keys move it, Enter adds or removes it there'
+              : 'Drag to rearrange, or press an arrow key'}
             onKeyDown={(event) => onKeyDown(event, item.name, index)}
             className="absolute right-0 top-0 cursor-grab rounded p-0.5 text-muted-foreground opacity-40 hover:bg-muted hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 group-hover/metric:opacity-100"
           >

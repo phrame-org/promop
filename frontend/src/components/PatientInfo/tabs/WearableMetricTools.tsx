@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ComponentProps } from 'react';
+import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { ChartLine, ListTree } from 'lucide-react';
 import {
   CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -375,6 +375,35 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
       {named.length > 0
         ? <MultiChart series={series} sources={named} compact />
         : <Chart series={series} compact />}
+    </div>
+  );
+}
+
+/**
+ * A metric small enough for the Key Health Metrics strip: its label, its
+ * 30-day value and its chart without axes. *children* is given the label, for
+ * the button that takes the thumbnail off.
+ */
+export function MetricThumbnail({ field, value, children }: {
+  field: string; value: unknown; children?: (label: string) => ReactNode;
+}) {
+  const { personId, refreshKey } = useContext(MetricContext);
+  const { series } = useMetricSeries(personId, field, true, refreshKey);
+  const label = series?.label ?? field.replace(/_/g, ' ');
+  const hasValue = value !== undefined && value !== null && value !== '';
+  const named = series?.sources ?? [];
+  return (
+    <div role="group" aria-label={label}>
+      <p className="truncate pr-4 text-[11px] text-muted-foreground" title={label}>{label}</p>
+      <p className="text-lg font-semibold leading-tight text-foreground/80">{hasValue ? String(value) : 'No value'}</p>
+      {series && series.days.length > 0 && (
+        <div className="[&_.h-28]:h-12">
+          {named.length > 0
+            ? <MultiChart series={series} sources={named} compact />
+            : <Chart series={series} compact />}
+        </div>
+      )}
+      {children?.(label)}
     </div>
   );
 }
