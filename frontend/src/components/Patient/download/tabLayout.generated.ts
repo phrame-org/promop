@@ -1034,20 +1034,16 @@ export const TAB_LAYOUT: TabLayout = {
           "resting_heart_rate_avg_30d"
         ],
         [
-          "HRV SDNN (ms)",
-          "hrv_sdnn_avg_30d"
+          "Avg Daily Max Heart Rate (bpm)",
+          "heart_rate_max_avg_30d"
         ],
         [
-          "HRV RMSSD (ms)",
-          "hrv_rmssd_avg_30d"
+          "Avg Daily Min Heart Rate (bpm)",
+          "heart_rate_min_avg_30d"
         ],
         [
           "Avg Daily Heart Rate (bpm)",
           "heart_rate_mean_avg_30d"
-        ],
-        [
-          "Avg Daily Max Heart Rate (bpm)",
-          "heart_rate_max_avg_30d"
         ],
         [
           "Avg Systolic Blood Pressure (mmHg)",
@@ -1058,8 +1054,12 @@ export const TAB_LAYOUT: TabLayout = {
           "diastolic_bp_avg_30d"
         ],
         [
-          "Avg Daily Min Heart Rate (bpm)",
-          "heart_rate_min_avg_30d"
+          "HRV SDNN (ms)",
+          "hrv_sdnn_avg_30d"
+        ],
+        [
+          "HRV RMSSD (ms)",
+          "hrv_rmssd_avg_30d"
         ]
       ]
     },
@@ -1116,24 +1116,6 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Fitness (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "VO₂ Max (mL/kg/min)",
-          "vo2_max_avg_30d"
-        ],
-        [
-          "Distance (km/day)",
-          "distance_km_per_day_30d"
-        ],
-        [
-          "Flights Climbed / Day",
-          "flights_climbed_per_day_30d"
-        ]
-      ]
-    },
-    {
       "title": "Body (30-Day)",
       "component": "WearableTab",
       "fields": [
@@ -1168,24 +1150,6 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Energy (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Active Energy (kcal/day)",
-          "active_energy_per_day_30d"
-        ],
-        [
-          "Basal Energy (kcal/day)",
-          "basal_energy_per_day_30d"
-        ],
-        [
-          "Sedentary Time (hours/day)",
-          "sedentary_hours_per_day_30d"
-        ]
-      ]
-    },
-    {
       "title": "Activity (30-Day)",
       "component": "WearableTab",
       "fields": [
@@ -1208,6 +1172,36 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Activity Trend",
           "activity_trend_30d"
+        ],
+        [
+          "Distance (km/day)",
+          "distance_km_per_day_30d"
+        ],
+        [
+          "Flights Climbed / Day",
+          "flights_climbed_per_day_30d"
+        ]
+      ]
+    },
+    {
+      "title": "Energy (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Active Energy (kcal/day)",
+          "active_energy_per_day_30d"
+        ],
+        [
+          "Basal Energy (kcal/day)",
+          "basal_energy_per_day_30d"
+        ],
+        [
+          "Sedentary Time (hours/day)",
+          "sedentary_hours_per_day_30d"
+        ],
+        [
+          "VO₂ Max (mL/kg/min)",
+          "vo2_max_avg_30d"
         ]
       ]
     },

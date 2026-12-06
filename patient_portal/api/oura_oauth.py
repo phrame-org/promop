@@ -291,7 +291,8 @@ def sync(request):
         if access is None:
             return Response({'error': 'No Oura account is connected.', 'connected': False},
                             status=status.HTTP_404_NOT_FOUND)
-        fetched = oura_oauth.fetch_days(access, start, end, deadline=deadline)
+        fetched = oura_oauth.fetch_days(access, start, end, deadline=deadline,
+                                        synced_through=None if full else row.synced_through)
     except oura_oauth.OuraOAuthError as exc:
         logger.info('oura_sync_refused person_id=%s status=%s upstream=%s',
                     person.person_id, exc.status, exc.upstream)

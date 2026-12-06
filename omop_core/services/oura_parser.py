@@ -180,7 +180,8 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
 # A day's heart-rate series must have at least this many 5-minute samples to
 # stand for the day (a full day is about 288): a short part of a day has no
 # honest mean, lowest or highest. Today counts once it has that many, as a
-# Garmin daily does; a later sync replaces the day with its fuller figures.
+# Garmin daily does; the next sync reads the day again (oura_oauth's
+# ``synced_through``) and replaces it with its fuller figures. Days are UTC days.
 MIN_HEARTRATE_SAMPLES = 100
 
 

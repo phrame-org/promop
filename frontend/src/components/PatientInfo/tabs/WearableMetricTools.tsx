@@ -54,7 +54,7 @@ interface MetricSeries {
   aggregate: string;
   window: { start: string; end: string } | null;
   days: MetricDay[];
-  /** One series per device when two or more feed this metric, else empty. */
+  /** One series per device that feeds this metric; empty when no device does. */
   sources?: SourceSeries[];
   /** The derivation reads no reading older than this day, when any wearable reading is newer. */
   recency_cutoff: string | null;
@@ -353,7 +353,8 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
                 <span className="inline-block h-2 w-2 rounded-full"
                   style={{ background: SOURCE_COLORS[i % SOURCE_COLORS.length] }} aria-hidden="true" />
                 <span className="text-muted-foreground">{s.label}</span>
-                <span className="font-medium">{formatValue(s.value)}</span>
+                {/* One device's value is the number above it; only several are told apart. */}
+                {sources && <span className="font-medium">{formatValue(s.value)}</span>}
               </li>
             ))}
           </ul>

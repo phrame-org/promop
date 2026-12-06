@@ -240,7 +240,8 @@ describe('a chart for every metric, with the value over it', () => {
     renderInline();
     const chart = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
     expect(within(chart).getByText('Oura Ring')).toBeInTheDocument();
-    expect(within(chart).getByText('7,300')).toBeInTheDocument();
+    // Its value is the number over the chart, not shown a second time.
+    expect(within(chart).queryByText('7,300')).toBeNull();
   });
 
   it('draws nothing for a metric with no value, and waits for no request', () => {

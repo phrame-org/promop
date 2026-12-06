@@ -364,7 +364,7 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'aggregate': _aggregate(field, metric, label),
         'window': {'start': start.isoformat(), 'end': end.isoformat()} if end else None,
         'days': days,
-        # One series per device when two or more feed this metric, else empty.
+        # One series per device that feeds this metric; empty when none does.
         'sources': sources(person, field, anchor, by_source=by_source, cutoff=cutoff),
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
