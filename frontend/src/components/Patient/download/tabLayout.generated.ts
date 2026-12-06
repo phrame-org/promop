@@ -1054,12 +1054,12 @@ export const TAB_LAYOUT: TabLayout = {
           "diastolic_bp_avg_30d"
         ],
         [
-          "HRV SDNN (ms)",
-          "hrv_sdnn_avg_30d"
-        ],
-        [
           "HRV RMSSD (ms)",
           "hrv_rmssd_avg_30d"
+        ],
+        [
+          "HRV SDNN (ms)",
+          "hrv_sdnn_avg_30d"
         ]
       ]
     },

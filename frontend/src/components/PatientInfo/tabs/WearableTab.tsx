@@ -572,16 +572,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
               distinct fields. A patient normally has one or the other
               depending on their device, not both. */}
           <MetricField
-            label="HRV SDNN (ms)"
-            name="hrv_sdnn_avg_30d"
-            descriptor={descriptors.hrv_sdnn_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.hrv_sdnn_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
             label="HRV RMSSD (ms)"
             name="hrv_rmssd_avg_30d"
             descriptor={descriptors.hrv_rmssd_avg_30d}
@@ -589,6 +579,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.hrv_rmssd_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="HRV SDNN (ms)"
+            name="hrv_sdnn_avg_30d"
+            descriptor={descriptors.hrv_sdnn_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.hrv_sdnn_avg_30d}
             onChange={() => {}}
           />
         </SortableMetricGrid>
