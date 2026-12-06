@@ -31,7 +31,7 @@ describe('a section whose charts can be rearranged', () => {
 
   it('moves a field to where it is dropped, and keeps the order in this browser', () => {
     const first = renderGrid();
-    fireEvent.dragStart(cell('distance'), { dataTransfer: transfer });
+    fireEvent.dragStart(screen.getByRole('button', { name: 'Move Distance' }), { dataTransfer: transfer });
     fireEvent.dragOver(cell('steps'), { dataTransfer: transfer });
     fireEvent.drop(cell('steps'), { dataTransfer: transfer });
     expect(order()).toEqual(['distance', 'steps', 'trend']);
@@ -48,6 +48,22 @@ describe('a section whose charts can be rearranged', () => {
     // The first field has nowhere earlier to go.
     fireEvent.keyDown(screen.getByRole('button', { name: 'Move Trend' }), { key: 'ArrowLeft' });
     expect(order()).toEqual(['trend', 'steps', 'distance']);
+  });
+
+  it('keeps the handle focused through keyboard moves in either direction', () => {
+    renderGrid();
+    const handle = screen.getByRole('button', { name: 'Move Steps' });
+    handle.focus();
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Move Steps' }), { key: 'ArrowRight' });
+    expect(order()).toEqual(['trend', 'distance', 'steps']);
+    expect(screen.getByRole('button', { name: 'Move Steps' })).toHaveFocus();
+  });
+
+  it('drags by the handle only, so a field\'s text can still be selected', () => {
+    renderGrid();
+    expect(cell('steps')).not.toHaveAttribute('draggable');
+    expect(screen.getByRole('button', { name: 'Move Steps' })).toHaveAttribute('draggable', 'true');
   });
 
   it('keeps one section\'s order apart from another\'s', () => {
