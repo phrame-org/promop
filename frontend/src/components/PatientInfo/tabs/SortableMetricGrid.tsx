@@ -51,7 +51,7 @@ function arrange(items: Item[], saved: unknown): Item[] {
  * drag a field's handle onto another field, or focus the handle and press an arrow key. The
  * arrangement is kept in this browser, per section.
  */
-export default function SortableMetricGrid({ section, children }: { section: string; children: ReactNode }) {
+export default function SortableMetricGrid({ section, children, readOnly = false }: { section: string; children: ReactNode; readOnly?: boolean }) {
   const items = Children.toArray(children).filter(isValidElement)
     .flatMap((child) => toItem(child as ReactElement) ?? []);
   const [saved, setSaved] = useState<string[] | undefined>(() => readSaved()[section]);
@@ -112,6 +112,7 @@ export default function SortableMetricGrid({ section, children }: { section: str
             over === item.name && dragging !== item.name ? 'outline outline-2 outline-offset-4 outline-teal-600' : '',
           ].join(' ').trim()}
         >
+          {!readOnly && (
           <button
             type="button"
             aria-label={`Move ${item.label}`}
@@ -135,6 +136,7 @@ export default function SortableMetricGrid({ section, children }: { section: str
           >
             <GripVertical aria-hidden="true" size={14} />
           </button>
+          )}
           {item.node}
         </div>
       ))}

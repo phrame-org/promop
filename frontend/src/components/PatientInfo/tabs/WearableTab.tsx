@@ -393,6 +393,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
             type="button"
             aria-label="Wearable settings"
             title="Wearable settings"
+            disabled={readOnly}
             aria-expanded={showSetup}
             aria-controls={setupId}
             onClick={() => setShowSetup(open => !open)}
@@ -512,7 +513,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
       <Section title="Cardiovascular (30-Day)" aside={<SectionSummary section="cardiovascular" />}>
         {/* Two to a line: resting and max heart rate, min and mean heart rate,
             systolic and diastolic pressure, then both HRV methods. */}
-        <SortableMetricGrid section="cardiovascular">
+        <SortableMetricGrid section="cardiovascular" readOnly={readOnly}>
           <MetricField
             label="Resting Heart Rate (bpm)"
             name="resting_heart_rate_avg_30d"
@@ -600,7 +601,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
       </Section>
 
       <Section title="Sleep (30-Day)" aside={<SectionSummary section="sleep" />}>
-        <SortableMetricGrid section="sleep">
+        <SortableMetricGrid section="sleep" readOnly={readOnly}>
           <MetricField
             label="Avg Sleep Duration (hours)"
             name="sleep_duration_hours_avg_30d"
@@ -675,7 +676,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
       </Section>
 
       <Section title="Body (30-Day)" aside={<SectionSummary section="body" />}>
-        <SortableMetricGrid section="body">
+        <SortableMetricGrid section="body" readOnly={readOnly}>
           <MetricField
             label="Body Mass (kg)"
             name="body_mass_avg_30d"
@@ -750,7 +751,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
       </Section>
 
       <Section title="Activity (30-Day)" aside={<SectionSummary section="activity" />}>
-        <SortableMetricGrid section="activity">
+        <SortableMetricGrid section="activity" readOnly={readOnly}>
           <MetricField
             label="Median Daily Steps"
             name="median_daily_steps_30d"
@@ -829,7 +830,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
       </Section>
 
       <Section title="Energy (30-Day)" aside={<SectionSummary section="energy" />}>
-        <SortableMetricGrid section="energy">
+        <SortableMetricGrid section="energy" readOnly={readOnly}>
           <MetricField
             label="Active Energy (kcal/day)"
             name="active_energy_per_day_30d"
@@ -874,7 +875,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
       </Section>
 
       <Section title="Respiratory (30-Day)" aside={<SectionSummary section="respiratory" />}>
-        <SortableMetricGrid section="respiratory">
+        <SortableMetricGrid section="respiratory" readOnly={readOnly}>
           <MetricField
             label="Min SpO&#8322; (%)"
             name="oxygen_saturation_min_30d"
@@ -915,7 +916,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
         <p className="mb-3 text-xs text-portal-text-secondary">
           Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
         </p>
-        <SortableMetricGrid section="gait-mobility">
+        <SortableMetricGrid section="gait-mobility" readOnly={readOnly}>
           <MetricField
             label="Walking Speed (km/hr)"
             name="walking_speed_avg_30d"
