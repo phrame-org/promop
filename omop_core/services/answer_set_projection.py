@@ -102,8 +102,10 @@ def _spellings(choices):
 
     Scope is not consulted: a choice scoped to Breast Cancer is still the
     answer a breast record saved, and the write that saved it already passed
-    the descriptor's offered set. A spelling two live choices answer to names
-    neither (the database forbids it; a retired choice yields to the live one).
+    the descriptor's offered set. A retired choice yields to the live one that
+    replaced it; two **live** choices that share a spelling (a display and a
+    code are unique per field and context, a stored value is not) name neither,
+    because a guess there would be worse than a pending edit.
     """
     found = {}
     live = {}
@@ -130,7 +132,7 @@ def _spellings(choices):
 
 
 def _recipes(field, mapping=None):
-    """``(mapping, choices, {stored answer: recipe})``, or None.
+    """``(mapping, choices, {choice code: recipe})``, or None.
 
     A choice with no approved decision, or whose source key would not fit the
     column, has no recipe. The projector refuses a set that names one, so a
