@@ -1246,6 +1246,7 @@ export default function PatientDetail({
       name={patientName}
       diseaseType={diseaseType}
       diseaseLabel={primaryDiseaseLabel}
+      descriptors={writableFields.descriptors}
     />
   ) : null;
 

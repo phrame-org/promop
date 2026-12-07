@@ -23,6 +23,10 @@ import { displayUnitLabel } from '@/federation/unitPresentation';
 
 export type DiseaseType = 'breast' | 'lymphoma' | 'myeloma' | 'cll' | 'mcl' | 'other';
 
+/** Reviewed wording for the two answers of a nullable boolean (#2640). */
+export interface AnswerLabels { true?: string; false?: string }
+export type FieldAnswerLabels = Record<string, AnswerLabels>;
+
 export interface ReportField { label: string; value: string }
 export interface ReportTable { columns: string[]; rows: string[][] }
 export interface ReportSection {
@@ -92,10 +96,19 @@ export interface ReportExtras {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/;
 
-/** How a PatientRecord value reads on paper; `null` when there is nothing to print. */
-export function formatValue(value: unknown): string | null {
+/** How a PatientRecord value reads on paper; `null` when there is nothing to print.
+ *
+ * A boolean prints the wording the form uses when the descriptor carries it
+ * (`answer_labels`: "HIV Positive" / "No HIV"), and Yes/No otherwise, so the
+ * paper copy asks the same question as the screen (#2640).
+ */
+export function formatValue(value: unknown, answerLabels?: AnswerLabels): string | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'boolean') {
+    return value
+      ? answerLabels?.true ?? 'Yes'
+      : answerLabels?.false ?? 'No';
+  }
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : null;
   if (typeof value === 'string') {
     const text = value.trim();
@@ -103,7 +116,8 @@ export function formatValue(value: unknown): string | null {
     return ISO_DATE.test(text) ? formatShortDate(text) : text;
   }
   if (Array.isArray(value)) {
-    const parts = value.map(formatValue).filter((v): v is string => v !== null);
+    const parts = value.map((item) => formatValue(item, answerLabels))
+      .filter((v): v is string => v !== null);
     return parts.length ? parts.join(', ') : null;
   }
   return null; // an object has no single reading; the tabs that hold one are assembled
@@ -155,7 +169,11 @@ interface ExtraFields {
 function layoutSections(
   record: Row,
   sections: TabLayoutSection[],
-  opts: { patientMode: boolean; extra?: Record<string, ExtraFields> },
+  opts: {
+    patientMode: boolean;
+    extra?: Record<string, ExtraFields>;
+    answerLabels?: FieldAnswerLabels;
+  },
 ): ReportSection[] {
   return sections
     .filter((s) => !(s.staffOnly && opts.patientMode))
@@ -170,7 +188,7 @@ function layoutSections(
           // report that omitted it would read as if the question were out of
           // scope (#2830). An absent key (undefined) still omits the row.
           ? 'Unknown'
-          : formatValue(raw);
+          : formatValue(raw, opts.answerLabels?.[name]);
         if (value !== null) fields.push({ label: relabel(record, name, label), value });
         fields.push(...(extra?.after?.[name] ?? []));
       }
@@ -225,6 +243,18 @@ function genomicsSection(loaded: Loaded<GenomicFinding>): ReportSection | null {
     ]);
 }
 
+/** The reviewed boolean wording a descriptor map carries, keyed by field. */
+export function answerLabelsFrom(
+  descriptors: Record<string, { answer_labels?: AnswerLabels } | undefined>,
+): FieldAnswerLabels {
+  const labels: FieldAnswerLabels = {};
+  for (const [name, descriptor] of Object.entries(descriptors)) {
+    const pair = descriptor?.answer_labels;
+    if (pair && (pair.true || pair.false)) labels[name] = pair;
+  }
+  return labels;
+}
+
 export function buildPatientReport(input: {
   record: Row;
   name: string;
@@ -234,8 +264,10 @@ export function buildPatientReport(input: {
   patientMode: boolean;
   extras: ReportExtras;
   generatedAt?: Date;
+  /** Descriptor `answer_labels` per field, so booleans read as the form asks. */
+  answerLabels?: FieldAnswerLabels;
 }): PatientReport {
-  const { record, patientMode, extras } = input;
+  const { record, patientMode, extras, answerLabels } = input;
   const generatedAt = input.generatedAt ?? new Date();
   const age = ageFrom(record.date_of_birth, generatedAt);
   const tabs: ReportTab[] = [];
@@ -246,6 +278,7 @@ export function buildPatientReport(input: {
     title: 'General',
     sections: layoutSections(record, TAB_LAYOUT.GeneralTab, {
       patientMode,
+      answerLabels,
       extra: {
         'Patient Details': {
           first: [
@@ -263,7 +296,7 @@ export function buildPatientReport(input: {
     const sections = layoutSections(
       record,
       TAB_LAYOUT.DiseaseTab.filter((s) => components.includes(s.component)),
-      { patientMode },
+      { patientMode, answerLabels },
     );
     const cytogenetics = input.diseaseType === 'myeloma' ? formatValue(record.cytogenetic_markers) : null;
     if (cytogenetics) {
@@ -289,7 +322,7 @@ export function buildPatientReport(input: {
           ]),
         },
       } : null,
-      ...layoutSections(record, TAB_LAYOUT.TreatmentTab, { patientMode }),
+      ...layoutSections(record, TAB_LAYOUT.TreatmentTab, { patientMode, answerLabels }),
       courses.length ? {
         title: 'Supportive Therapy',
         table: {
@@ -306,7 +339,7 @@ export function buildPatientReport(input: {
     ]),
   });
 
-  tabs.push({ title: 'Labs', sections: layoutSections(record, TAB_LAYOUT.LabsTab, { patientMode }) });
+  tabs.push({ title: 'Labs', sections: layoutSections(record, TAB_LAYOUT.LabsTab, { patientMode, answerLabels }) });
   tabs.push({ title: 'Genomics', sections: nonEmpty([genomicsSection(extras.genomics)]) });
   if (extras.allergies) {
     tabs.push({
@@ -316,8 +349,8 @@ export function buildPatientReport(input: {
         (a) => [a.allergen_name, a.criticality || '', a.clinical_status || '', date(a.recorded_date)])]),
     });
   }
-  tabs.push({ title: 'Behavior', sections: layoutSections(record, TAB_LAYOUT.BehaviorTab, { patientMode }) });
-  tabs.push({ title: 'Wearables', sections: layoutSections(record, TAB_LAYOUT.WearableTab, { patientMode }) });
+  tabs.push({ title: 'Behavior', sections: layoutSections(record, TAB_LAYOUT.BehaviorTab, { patientMode, answerLabels }) });
+  tabs.push({ title: 'Wearables', sections: layoutSections(record, TAB_LAYOUT.WearableTab, { patientMode, answerLabels }) });
 
   const disease = formatValue(record.disease);
   const dob = formatValue(record.date_of_birth);

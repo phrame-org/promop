@@ -1,5 +1,5 @@
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
-import { buildPatientReport, loadReportExtras, type DiseaseType } from './patientReport';
+import { buildPatientReport, loadReportExtras, type DiseaseType, type FieldAnswerLabels } from './patientReport';
 import { renderReportPdf } from './renderReportPdf';
 import { saveBlob } from '@/utils/download';
 
@@ -31,6 +31,9 @@ export async function downloadPdf(input: {
   diseaseType: DiseaseType;
   diseaseLabel?: string;
   patientMode: boolean;
+  /** Reviewed boolean wording from the descriptor, so the paper copy asks the
+   *  same question as the form (#2640). */
+  answerLabels?: FieldAnswerLabels;
 }) {
   const extras = await loadReportExtras(input.personId, input.patientMode);
   const bytes = renderReportPdf(buildPatientReport({ ...input, extras }));
