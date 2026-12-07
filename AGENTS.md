@@ -2414,25 +2414,35 @@ cross-encoder, `BAAI/bge-reranker-v2-m3`, loaded through sentence-transformers
 like the embedding model (baked into `Dockerfile.gcp`, `HF_HUB_OFFLINE=1`; the
 tests stub `_get_model`, an autouse fixture in `conftest.py`). It scores each
 (source, candidate) pair from 0 to 1 and returns a score for every candidate,
-as Jev does. It reads the `source_context` Jev is sent, as words rather than
-JSON (#3123, "what the model reads" in the module). The source's text is its
-description, then up to four other names (the metadata's `code.text` and
-coding displays, the loaded source concept, UMLS, the SNOMED concept it means
-at least), the resource's method and body site, and the expected code system.
-A candidate's text is its name and matched synonyms, and **a further fact only
-where the source states the same one**: its code system, when one is expected.
-A cross-encoder scores shared words, so a label on one side alone is not
-evidence (a prototype that labelled every source "clinical observation" drew
-it to LOINC's class of that name); do not add the candidate's class, domain or
-the record's table to either text. The LOINC axes are not written out either:
-the axis rules have already removed every candidate that conflicts with a
-settled axis, so the words would be the same on every LOINC pair, and measured
-on 3,127 codes they lowered agreement with Jev (hematology 81% to 70%). Units,
-value types and the category reach the ranking through what the pipeline
-derives from them: the axes that decide the candidate list, and the expected
-code system. A resource with more codings than names
-shown is a panel and lends only the source code's own display. The ranker
-reads no database, and each side is cut at 700 characters. Its scores are relevance scores, not
+as Jev does. It works from the `source_context` Jev is sent (#3123, "what the
+model reads" in the module), in two ways:
+
+- **Names are its text.** A cross-encoder scores the words two texts share, so
+  the source's text is everything the context knows the source *by*: its
+  description, then up to four other names (the metadata's `code.text` and
+  coding displays, the loaded source concept, UMLS, the SNOMED concept it means
+  at least), and the resource's method and body site. A candidate's text is its
+  name and matched synonyms. Epic's `8716-3` "Vital signs" coding
+  (`GENERIC_CODES`) is not a name of each vital sign, a resource that lists a
+  panel of codings lends only the source code's own display, and an aggregated
+  `text` or `display` counts only when it gives one name.
+- **The expected code system is a rule on its scores.** Where the context
+  expects a code system (`expected_vocabulary`, what Jev is told as "prefer a
+  LOINC candidate that fits"), the pick is the best candidate in that system
+  that scores `MIN_SCORE` or more, else the best overall; the scores themselves
+  are unchanged and the note says when the rule decided.
+
+**Do not write labels into either text**: not the expected code system, the
+candidate's class or domain, the record's table, nor the LOINC axes. Written as
+"Code system: LOINC" on both sides the label lifted every LOINC candidate
+whatever its name (an unrelated pair from 0.001 to 0.9, so the decline stopped
+firing, and an exact name in another code system from 1.0 to 0.02); "clinical
+observation" on a source drew it to LOINC's class of that name; and the axes,
+which the axis rules have already applied to the candidate list, lowered
+agreement with Jev when written out. Units, value types and the category reach
+the ranking through what the pipeline derives from them. The ranker reads no
+database, builds its text inside the same guard as scoring, and cuts each side
+at 700 characters, names giving way first. Its scores are relevance scores, not
 calibrated probabilities, so under **both** it is a *vote*: Jev's pick and
 Jev's probability are the winner and the stored confidence whenever Jev
 chose a concept and scored it, and the reranker's own pick wins only when Jev
