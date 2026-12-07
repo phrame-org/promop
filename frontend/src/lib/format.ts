@@ -49,12 +49,12 @@ export function labValueText(value: unknown, valueString?: unknown): string {
  * A chart axis tick without binary noise (#2612).
  *
  * Recharts computes its own ticks; on a tight domain they can print
- * `96.71499999999999`. Six significant digits keep the tick readable and
- * distinct without inventing precision the source does not have.
+ * `96.71499999999999`. Six decimal places are enough to tell adjacent ticks
+ * apart at the five decimals a fact column stores, while cutting the noise.
  */
 export function formatAxisTick(value: number): string {
   if (!Number.isFinite(value)) return '';
-  return String(Number(value.toPrecision(6)));
+  return String(Number(value.toFixed(6)));
 }
 
 export function formatShortDate(iso: string): string {

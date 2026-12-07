@@ -210,9 +210,8 @@ describe("ClinicalSummaryTab — lab results (measurements)", () => {
     expect(screen.queryByText("96.71500")).not.toBeInTheDocument();
   });
 
-  it("shows a string answer and a reviewed unit instead of a fabricated zero (#2612)", () => {
-    // A null Decimal arrives as "": it is absent, not 0, and the unit column
-    // uses the display mapping the Labs surfaces use.
+  it("shows a string answer instead of a fabricated zero (#2612)", () => {
+    // A null Decimal arrives as "": it is absent, not 0.
     const measurements = [
       { measurement_id: 1, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-01-01", value_as_number: "", unit_source_value: "mm[Hg]", range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "normal", measurement_datetime: null },
     ];
@@ -222,8 +221,25 @@ describe("ClinicalSummaryTab — lab results (measurements)", () => {
     });
     renderTab({ person_id: 100 });
     expect(screen.getByText("normal")).toBeInTheDocument();
-    expect(screen.getByText("mmHg")).toBeInTheDocument();
     expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+
+  it("keeps a qualitative reading in a table when the group grows (#2612)", () => {
+    // The chart plots numeric values; a blank decimal would have been plotted
+    // as 0 and the text answer would disappear with a third reading.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-01-01", value_as_number: "", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "normal", measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-02-01", value_as_number: "", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "high", measurement_datetime: null },
+      { measurement_id: 3, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-03-01", value_as_number: "", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "low", measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.queryByTestId("lab-trend-chart")).not.toBeInTheDocument();
+    expect(screen.getByText("normal")).toBeInTheDocument();
+    expect(screen.getByText("high")).toBeInTheDocument();
   });
 
   it("does not round a small nonzero result to zero (#2612)", () => {
@@ -305,8 +321,6 @@ describe("ClinicalSummaryTab — observations section", () => {
     renderTab({ person_id: 100 });
     expect(screen.getByText("96.72")).toBeInTheDocument();
     expect(screen.queryByText("96.71500")).not.toBeInTheDocument();
-    // The unit column uses the same display mapping as Labs.
-    expect(screen.getByText("10³/µL")).toBeInTheDocument();
   });
 
   it("keeps a qualitative answer when the decimal is blank (#2612)", () => {

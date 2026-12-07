@@ -1,5 +1,4 @@
-import { fmtNum, formatAxisTick, formatShortDate } from "@/lib/format";
-import { displayUnitLabel } from "@/federation/unitPresentation";
+import { fmtNum, formatAxisTick, formatShortDate, hasNumericValue } from "@/lib/format";
 import {
   Area,
   AreaChart,
@@ -13,6 +12,7 @@ import {
 } from "recharts";
 
 import type { LabResultValue, LabValueStatus } from "@/federation/types";
+import { displayUnitLabel } from "@/federation/unitPresentation";
 
 interface Props {
   values: LabResultValue[];
@@ -32,7 +32,7 @@ export function LabTrendChart({ values, unit }: Props) {
   // `latest?.unit ?? ""`, while a unitless value (respiratory rate from an EHR
   // import) carries null, so a strict comparison dropped every point.
   const numeric = values.filter(
-    (r) => r.value != null && (r.unit ?? "") === (unit ?? ""),
+    (r) => hasNumericValue(r.value) && (r.unit ?? "") === (unit ?? ""),
   ) as Array<LabResultValue & { value: number }>;
   if (numeric.length === 0) {
     return (
@@ -94,7 +94,7 @@ export function LabTrendChart({ values, unit }: Props) {
                 : refMax != null
                   ? `< ${fmtNum(refMax)}`
                   : `> ${fmtNum(refMin!)}`}{" "}
-              {displayUnitLabel(unit) ?? ""}
+              {unit}
             </span>
           </span>
         </div>
@@ -219,7 +219,7 @@ function SinglePoint({
     <div className="rounded-md border border-border bg-card p-6">
       <p className="text-xs text-muted-foreground">{point.label}</p>
       <p className="mt-1 font-mono text-3xl font-semibold text-foreground">
-        {fmtNum(point.value)} <span className="text-base text-muted-foreground">{displayUnitLabel(point.unit) ?? ""}</span>
+        {fmtNum(point.value)} <span className="text-base text-muted-foreground">{point.unit}</span>
       </p>
       {(refMin != null || refMax != null) && (
         <p className="mt-1 text-xs text-muted-foreground">

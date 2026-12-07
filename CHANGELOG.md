@@ -677,11 +677,11 @@ All notable changes to PRomop are documented here.
   Both now use one `labValueText` — two decimals, and a nonzero result that
   two decimals would erase (the free-light-chain ratio `0.004`) keeps up to the
   five places a fact column stores — and the Labs card and results list use the
-  same function, so a value cannot read differently on two screens. Units go
-  through the shared display mapping (`10*3/uL` → `10³/µL`) and the
-  observations table gained a Unit column. A blank decimal (`""` from a null
-  `DecimalField`) is absent, not `0`, and the trend chart's Y-axis ticks drop
-  binary noise.
+  same function, so a value cannot read differently on two screens. A blank
+  decimal (`""` from a null `DecimalField`) is absent, not `0`; a group holding
+  a qualitative answer stays a table instead of being charted as zero; and the
+  trend chart drops blank values and prints its Y-axis ticks without binary
+  noise.
 - **Latitude and longitude stop rendering as empty boxes (#2616)** — a record
   without a point showed two empty number inputs, which read as a broken
   control; the postal-code lookup fills city and region, not the point. A

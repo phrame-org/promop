@@ -58,9 +58,11 @@ describe('hasNumericValue', () => {
 });
 
 describe('formatAxisTick', () => {
-  it('removes binary noise from a tight axis', () => {
+  it('removes binary noise from a tight axis without merging ticks', () => {
     expect(formatAxisTick(96.71499999999999)).toBe('96.715');
     expect(formatAxisTick(96.7148)).toBe('96.7148');
+    // Adjacent ticks at the stored five-decimal precision stay distinct.
+    expect(formatAxisTick(96.71482)).toBe('96.71482');
     expect(formatAxisTick(10)).toBe('10');
     expect(formatAxisTick(Number.NaN)).toBe('');
   });

@@ -4,8 +4,7 @@ import Section from "../Section";
 import { useInfiniteOmopQuery } from "@/hooks/useInfiniteOmopQuery";
 import { InfiniteScrollSentinel } from "@/components/UI/InfiniteScrollSentinel";
 import { LabTrendChart } from "@/components/labs/LabTrendChart";
-import { formatShortDate, labValueText } from "@/lib/format";
-import { displayUnitLabel } from "@/federation/unitPresentation";
+import { formatShortDate, hasNumericValue, labValueText } from "@/lib/format";
 import type {
   ConditionRow,
   DrugExposureRow,
@@ -379,7 +378,8 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
             {measGroups.map((group) => (
               <div key={group.key} className="mb-6 last:mb-0">
                 <h4 className="mb-2 text-sm font-semibold text-foreground">{group.label}</h4>
-                {group.values.length >= 3 ? (
+                {group.values.length >= 3
+                  && group.values.every((v) => hasNumericValue(v.value)) ? (
                   <LabTrendChart values={group.values} unit={group.unit} />
                 ) : (
                   <DataTable headers={["Date", "Value", "Unit"]}>
@@ -389,7 +389,7 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                         <td className="px-3 py-2 text-foreground">
                           {labValueText(v.value, v.value_string)}
                         </td>
-                        <td className="px-3 py-2 text-muted-foreground">{displayUnitLabel(v.unit) ?? "\u2014"}</td>
+                        <td className="px-3 py-2 text-muted-foreground">{v.unit ?? "\u2014"}</td>
                       </tr>
                     ))}
                   </DataTable>
@@ -421,9 +421,6 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                   <td className="px-3 py-2 text-muted-foreground">{fmtDate(o.observation_date)}</td>
                   <td className="px-3 py-2 text-foreground">
                     {labValueText(o.value_as_number, o.value_as_string ?? o.value_source_value)}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">
-                    {displayUnitLabel(o.unit_source_value) ?? "\u2014"}
                   </td>
                 </tr>
               ))}
