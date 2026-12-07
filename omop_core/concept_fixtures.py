@@ -18,6 +18,7 @@ here so a test database has them too.
 """
 from datetime import date
 
+from django.core.management.base import CommandError
 from django.db import transaction
 
 from omop_core.models import Concept, ConceptClass, Domain, Vocabulary
@@ -173,6 +174,11 @@ def _c(concept_id, concept_name, domain_id, vocabulary_id, concept_class_id,
 # allocates there. phrame-labs occupies 2029606279-2029606349 on staging, so the
 # wearable block continues immediately above it.
 LOCAL_CONCEPT_ID_MIN = 2_000_000_000
+
+# cb-v2 minted its marker concept under ``HK-Genomics`` before dev's rename to
+# ``phrame-*`` (#2978). Its rows predate the convention and the rename is a
+# separate change, so the guard accepts that one vocabulary as tagged-local.
+LEGACY_LOCAL_VOCABULARIES = frozenset({'HK-Genomics'})
 _HK_WEARABLE_ID_BASE = 2_029_606_350
 
 
@@ -655,9 +661,10 @@ def _assert_local_mint_convention():
         is_hk_vocab = row['vocabulary_id'].startswith('phrame-')
         is_tagged = row.get('source') == 'HealthKey'
         in_local_range = row['concept_id'] >= LOCAL_CONCEPT_ID_MIN
+        is_legacy_local = row['vocabulary_id'] in LEGACY_LOCAL_VOCABULARIES
 
         if is_hk_vocab or is_tagged:
-            if not is_hk_vocab:
+            if not is_hk_vocab and not is_legacy_local:
                 problems.append(
                     f"{row['concept_id']} {row['concept_code']}: source='HealthKey' "
                     f"but vocabulary is {row['vocabulary_id']!r}, not phrame-*")
