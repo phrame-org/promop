@@ -671,6 +671,12 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **The patient report asks a boolean the way the form does (#2640)** — the
+  downloadable record printed every boolean as "Yes"/"No", even where the form
+  offers reviewed wording ("HIV Positive" / "No HIV", #2608). The download now
+  reads the descriptor's `answer_labels` for each row, so the paper copy asks
+  the same question as the screen; a boolean without reviewed wording keeps
+  Yes/No.
 - **A direct SLiM-input save reads the scan's evidence (#2885)** — a PATCH of
   `clonal_plasma_cells`, `kappa_flc`, `lambda_flc` or `kappa_lambda_ratio` wrote
   PatientRecord and derived both SLiM criteria from the record's own columns, so

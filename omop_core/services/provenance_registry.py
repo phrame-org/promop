@@ -376,6 +376,18 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
             "fact does not supply a count (#3076)."
         ),
     ),
+    "bone_lesion_presence": FieldProvenance(
+        omop_table="Measurement,Observation",
+        lookup_strategy="source_value",
+        concept_codes=["24646-7", "hko:number-of-bone-lesions"],
+        source_values=["24646-7", "hko:number-of-bone-lesions"],
+        extractor="_get_mm_specific_data",
+        selection_rule="latest",
+        description=(
+            "Whether a bone lesion is present: a count fact when one answers "
+            "(see bone_lesions), otherwise a presence-only 24646-7 fact (#3076)."
+        ),
+    ),
 
     # --- Lymphoma-specific fields ---
     "flipi_score": FieldProvenance(
@@ -574,7 +586,7 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         constituent_fields=[
             "serum_calcium_mg_dl", "serum_creatinine_mg_dl",
             "creatinine_clearance_ml_min", "egfr_ml_min_173m2",
-            "hemoglobin_g_dl", "bone_lesions",
+            "hemoglobin_g_dl", "bone_lesions", "bone_lesion_presence",
         ],
     ),
     "meets_slim": FieldProvenance(

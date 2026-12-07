@@ -4263,6 +4263,11 @@ class PatientRecord(models.Model):
 
     # Additional lab values
     bone_lesions = models.TextField(blank=True, null=True)
+    # Derived from the count fact or a presence-only fact (#3076): True when a
+    # lesion is present, False when the assessment found none, None when no
+    # evidence exists. Kept apart from the count bucket so a presence-only
+    # result neither invents a count nor loses CRAB's negative evidence.
+    bone_lesion_presence = models.BooleanField(blank=True, null=True)
     meets_crab = models.BooleanField(blank=True, null=True)
     estimated_glomerular_filtration_rate = models.IntegerField(blank=True, null=True)
     renal_adequacy_status = models.BooleanField(blank=True, null=True)

@@ -379,7 +379,7 @@ def in_force(choice, role: str = 'value_as_concept'):
 _NO_CONCEPT = object()
 
 
-def _answer_meanings(field_names):
+def _answer_meanings(field_names, *, decisions_only=False):
     """What each choice of the given fields means as a concept (#1224).
 
     Returns ``(choices, meanings, aliases, NONE)``: the choice rows, a
@@ -387,6 +387,11 @@ def _answer_meanings(field_names):
     and no code covers, and the aliases per choice. Both readers of an answer's
     concept, the projection (answer to concept) and the derivation (concept to
     answer), take it from here, so they cannot disagree about a decision.
+
+    ``decisions_only`` drops the legacy primary-code fallback: a choice with no
+    approved ``value_as_concept`` decision means nothing. A field whose issue
+    requires a reviewed destination per answer (#3103) uses that, so a code a
+    curator attached later cannot make an unreviewed answer project.
     """
     from omop_core.models import (
         FieldChoice, FieldChoiceAlias, FieldChoiceCode, FieldValueConceptMapping as Mapping,
@@ -431,7 +436,8 @@ def _answer_meanings(field_names):
             elif row.target_concept_id:
                 turned_down.setdefault(row.choice_id, set()).add(row.target_concept_id)
 
-    legacy_ids = [pk for pk in ids if pk not in decided and pk not in blocked]
+    legacy_ids = [] if decisions_only else [
+        pk for pk in ids if pk not in decided and pk not in blocked]
     legacy: dict[int, int] = {}
     if legacy_ids:
         codes = list(FieldChoiceCode.objects.filter(choice_id__in=legacy_ids, is_primary=True)
@@ -468,7 +474,27 @@ def _answer_meanings(field_names):
     return choices, meanings, aliases, NONE
 
 
-def answer_concept_ids(field_names) -> dict[str, dict[str, int]]:
+def answer_concepts_by_choice(field_names, *, decisions_only=False) -> dict[str, dict[int, int]]:
+    """``{field_name: {choice pk: concept id}}``: what each answer writes.
+
+    The same decisions ``answer_concept_ids`` reads, keyed by the choice rather
+    than by every spelling of it. A caller that writes a fact **for one choice
+    it already holds** (a per-answer recipe, #3103) uses this: two choices can
+    share a stored value, and a spelling map would then hand the live answer a
+    retired answer's concept.
+    """
+    choices, meanings, _aliases, NONE = _answer_meanings(
+        field_names, decisions_only=decisions_only)
+    result = {}
+    for choice in choices:
+        meaning = meanings.get(choice['pk'])
+        if meaning is None or meaning is NONE:
+            continue
+        result.setdefault(choice['field_name'], {})[choice['pk']] = meaning
+    return result
+
+
+def answer_concept_ids(field_names, *, decisions_only=False) -> dict[str, dict[str, int]]:
     """The concept each answer of the given fields writes as ``value_as_concept_id``.
 
     ``{field_name: {spelling: concept_id}}``, where a spelling is the label, the
@@ -503,7 +529,8 @@ def answer_concept_ids(field_names) -> dict[str, dict[str, int]]:
     # decides and no code covers says nothing, as before. Only a spelling that
     # means exactly one concept is projected; where a live choice and a retired
     # one share a spelling, the live one speaks.
-    choices, meanings, aliases, NONE = _answer_meanings(field_names)
+    choices, meanings, aliases, NONE = _answer_meanings(
+        field_names, decisions_only=decisions_only)
 
     def spellings(rows):
         live: dict[str, dict[str, set]] = {}

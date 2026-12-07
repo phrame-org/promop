@@ -97,7 +97,8 @@ _OMOP_DERIVED_FIELDS = [
     'kappa_flc', 'lambda_flc', 'clonal_plasma_cells', 'kappa_lambda_ratio',
     'involved_uninvolved_ratio',
     # MM boolean/coded fields (derived by _get_mm_specific_data)
-    'plasma_cell_leukemia', 'bone_lesions', 'meets_crab', 'meets_slim',
+    'plasma_cell_leukemia', 'bone_lesions', 'bone_lesion_presence',
+    'meets_crab', 'meets_slim',
     # MM cytogenetics + SCT (derived by _get_sct_cytogenetic_data)
     'cytogenetic_markers', 'sct_date', 'sct_date_precision',
     'stem_cell_transplant_history', 'sct_eligibility',

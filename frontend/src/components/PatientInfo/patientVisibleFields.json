@@ -43,6 +43,7 @@
     "body_height_cm_avg_30d",
     "body_mass_avg_30d",
     "body_water_pct_avg_30d",
+    "bone_lesion_presence",
     "bone_lesions",
     "bone_marrow_involvement",
     "bone_mass_kg_avg_30d",
