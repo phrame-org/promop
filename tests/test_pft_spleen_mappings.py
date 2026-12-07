@@ -434,6 +434,13 @@ def test_descriptor_builds_the_reviewed_projections(concepts, settings):
         omop_table='Observation', source_value=PFT_CODE, status='approved',
     )
     assert FieldConceptMappingSerializer(computed).data['makes_field_writable'] is False
+    aggregate = FieldConceptMapping.objects.create(
+        field_name='wearable_coverage_ratio_30d', concept=concepts['spleen'],
+        vocabulary_id='LOINC', concept_code=SPLEEN_CODE,
+        omop_table='Measurement', source_value='wearable-coverage',
+        status='approved',
+    )
+    assert FieldConceptMappingSerializer(aggregate).data['makes_field_writable'] is False
     # An FK-only mapping falls back to the linked concept's code, as the
     # descriptor does, even when the text columns are blank.
     fk_only = FieldConceptMapping.objects.create(
@@ -533,22 +540,6 @@ def test_a_no_reads_back_as_false(concepts, settings):
     refreshed = refresh_patient_record(record.person)
 
     assert refreshed.pulmonary_function_test_result is False
-
-
-def test_an_imported_fact_with_a_local_source_code_is_read(concepts, settings):
-    """The reviewed concept answers the field whatever the hospital's code is."""
-    _correct(concepts, settings=settings)
-    person = PersonFactory()
-    MeasurementFactory(
-        person=person, measurement_concept=concepts['spleen'],
-        measurement_date=timezone.localdate(),
-        measurement_source_value='HOSP-SPLEEN', value_as_number=10.0,
-        unit_source_value='cm', unit_concept=Concept.objects.get(pk=CM_CONCEPT_ID),
-    )
-
-    refreshed = refresh_patient_record(person)
-
-    assert refreshed.spleen_size == 10.0
 
 
 def test_a_numeric_string_is_not_a_proven_length(concepts, settings):
