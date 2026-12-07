@@ -48,12 +48,14 @@ def backfill_presence(apps, schema_editor):
             update['bone_lesions'] = None
         edited = set(record.user_edited_fields or ())
         if 'bone_lesions' in edited and 'bone_lesions' in update:
-            # The answer moved to the presence column: move its pending marker
-            # with it, or the next refresh clears the derived value and puts an
-            # empty count back, losing a record-first edit with no fact.
-            edited.discard('bone_lesions')
             if 'bone_lesion_presence' in update:
+                # The answer moved to the presence column: move its pending
+                # marker with it, or the next refresh clears the derived value
+                # and puts an empty count back, losing a record-first edit.
+                edited.discard('bone_lesions')
                 edited.add('bone_lesion_presence')
+            # Otherwise the patient's answer was Unknown or a clear: keeping
+            # the count marker keeps that pending clear against an older fact.
             update['user_edited_fields'] = sorted(edited)
         if update:
             PatientRecord.objects.filter(pk=record.pk).update(**update)
@@ -63,7 +65,7 @@ def backfill_presence(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("omop_core", "0391_bone_lesion_count_3076"),
+        ("omop_core", "0392_propose_breast_tumor_mappings"),
     ]
 
     operations = [

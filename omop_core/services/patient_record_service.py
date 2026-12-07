@@ -1689,6 +1689,13 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         pending_custom = custom_field_values.pending_values(patient_info)
         previous_custom_fields = dict(patient_info.custom_fields or {})
         previous_user_edited = list(patient_info.user_edited_fields or [])
+        # A pending clearance of the count supersedes the count facts it clears
+        # until the projection lands; they may still say "2". Presence-only
+        # facts are not superseded and still answer the bone arm.
+        pending_bone_clear = (
+            'bone_lesions' in preserved
+            and not str(preserved.get('bone_lesions') or '').strip()
+        )
 
         # Clear all OMOP-derived fields before re-deriving so deletions are reflected.
         _clear_derived_fields(patient_info)
@@ -1724,6 +1731,10 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 # score is paired with (or suppressed by) the same row (#2996).
                 section_values = _get_performance_data(
                     person, snapshot, facts_out=performance_facts)
+            elif section_fn is _get_mm_specific_data:
+                section_values = section_fn(
+                    person, snapshot,
+                    ignore_count_presence=pending_bone_clear)
             else:
                 section_values = section_fn(person, snapshot)
             for field, value in section_values.items():
@@ -1897,7 +1908,8 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         # "no lesions" -- and leaves the facts' presence until it projects.
         if ('bone_lesions' in still_orphaned
                 and _bone_lesions_component(patient_info.bone_lesions) is not None):
-            patient_info.bone_lesion_presence = True
+            patient_info.bone_lesion_presence = bool(
+                _bone_lesions_component(patient_info.bone_lesions))
             still_orphaned = [
                 field for field in still_orphaned
                 if field != 'bone_lesion_presence'
@@ -5329,7 +5341,15 @@ def derive_meets_crab(patient_info: PatientRecord):
     else:
         renal = None
     bone = _bone_lesions_component(patient_info.bone_lesions)
-    if bone is None and patient_info.bone_lesion_presence is not None:
+    pending_presence = (
+        'bone_lesion_presence' in (patient_info.user_edited_fields or ())
+        and patient_info.bone_lesion_presence is not None
+    )
+    if pending_presence:
+        # A pending patient answer outranks the count (record-first): an older
+        # imported count must not overrule it before its projection lands.
+        bone = bool(patient_info.bone_lesion_presence)
+    elif bone is None and patient_info.bone_lesion_presence is not None:
         # The count bucket is the newer, more specific answer (#3076); a
         # presence-only fact still counts as an assessed bone arm, and its
         # negative answer is what lets a full work-up say "not met".
@@ -5709,6 +5729,10 @@ _OPERATOR_NAMES = {
     'greater than': '>', 'greater than or equal to': '>=',
     'less than': '<', 'less than or equal to': '<=',
 }
+#: An operator concept that is not one of the supported comparisons. It is
+#: *not* the same as no operator: without an operator a number is the exact
+#: count, while `!= 2` (for example) admits zero as well and states nothing.
+UNKNOWN_OPERATOR = '?'
 
 
 def _measurement_operator(row) -> str | None:
@@ -5719,7 +5743,9 @@ def _measurement_operator(row) -> str | None:
     the id, a symbol or a SNOMED code; fixtures use the symbol itself. One
     normalisation feeds both the bucket reader and the presence reader, so an
     imported standard operator cannot mean one thing to one and nothing to the
-    other.
+    other. An operator concept that matches none of these returns
+    :data:`UNKNOWN_OPERATOR`, which both readers treat as "states nothing" --
+    never as an exact count.
     """
     operator = getattr(row, 'operator_concept', None)
     if operator is None:
@@ -5733,10 +5759,12 @@ def _measurement_operator(row) -> str | None:
     if code in ('=', '==', '>', '>=', '<', '<='):
         return '=' if code == '==' else code
     name = (getattr(operator, 'concept_name', '') or '').strip().casefold()
-    return _OPERATOR_NAMES.get(name)
+    return _OPERATOR_NAMES.get(name, UNKNOWN_OPERATOR)
 
 
-def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
+def _get_mm_specific_data(
+        person: Person, snapshot: OmopSnapshot = None, *,
+        ignore_count_presence: bool = False) -> dict:
     """Derive MM-specific boolean and coded fields from OMOP Observation table.
 
     Covers fields the lab routing cannot derive (boolean / string-valued
@@ -5776,11 +5804,19 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         return None
 
     def _presence_answer(row):
-        """Yes/No for a presence row, from its number, string or coded answer."""
+        """Yes/No for a presence row, from its number, string or coded answer.
+
+        A presence question takes the numeric boolean encodings 0 and 1 only;
+        any other quantity (a count entered under the wrong concept, a -1
+        placeholder) states no yes/no answer.
+        """
+        number = getattr(row, 'value_as_number', None)
+        if number is not None:
+            if number == int(number) and int(number) in (0, 1):
+                return bool(int(number))
+            return None
         value = _coerce_mm_boolean(
-            getattr(row, 'value_as_number', None),
-            getattr(row, 'value_as_string', None),
-        )
+            None, getattr(row, 'value_as_string', None))
         if value is not None:
             return value
         # The bulk ingest can carry the answer as a coded value with neither a
@@ -5819,6 +5855,8 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         if number is None or number != number.to_integral_value():
             return None
         number = int(number)
+        if operator == UNKNOWN_OPERATOR:
+            return None
         if operator == '>':
             return True if number >= 0 else None
         if operator == '>=':
@@ -5917,8 +5955,11 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         count = _bone_lesion_count(row)
         if count is not None:
             data['bone_lesions'] = count
-            count_presence = True
+            if not ignore_count_presence:
+                count_presence = True
             break
+        if ignore_count_presence:
+            continue
         # A newer row that states an answer without a bucket (an exact 0, or a
         # ">0") is still the newest answer: an older count must not override it.
         row_presence = _count_presence(row)

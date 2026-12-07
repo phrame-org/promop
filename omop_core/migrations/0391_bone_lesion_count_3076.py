@@ -160,7 +160,7 @@ def seed_bone_lesion_count(apps, schema_editor):
     # CB writes "More than 2", ">2" and "3" for the same answer, and a
     # record-first pending edit has no OMOP fact to recover it from. A value
     # that is not a count (the presence answers this field used to hold) is
-    # left for 0392, which reads its presence meaning before clearing it.
+    # left for 0393, which reads its presence meaning before clearing it.
     for record in PatientRecord.objects.exclude(
             bone_lesions__isnull=True).exclude(bone_lesions='').iterator():
         text = str(record.bone_lesions).strip().casefold()

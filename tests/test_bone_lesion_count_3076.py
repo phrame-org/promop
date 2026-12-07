@@ -23,7 +23,7 @@ pytestmark = pytest.mark.django_db
 
 migration = importlib.import_module('omop_core.migrations.0391_bone_lesion_count_3076')
 presence_migration = importlib.import_module(
-    'omop_core.migrations.0392_bone_lesion_presence_3076')
+    'omop_core.migrations.0393_bone_lesion_presence_3076')
 BONE_COUNT = 'hko:number-of-bone-lesions'
 
 
@@ -301,6 +301,41 @@ def test_an_operator_row_states_presence_without_a_bucket(
     assert data['bone_lesion_presence'] is expected
 
 
+def test_an_unsupported_operator_states_nothing():
+    person = PersonFactory()
+    concept = ConceptFactory(concept_code='!=')
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=concept, value_as_number=2,
+    )
+
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert 'bone_lesion_presence' not in data
+
+
+@pytest.mark.parametrize('number,expected', [(0, False), (1, True)])
+def test_a_numeric_presence_answer_is_a_boolean(number, expected):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7',
+        value_as_number=number,
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesion_presence'] is expected
+
+
+@pytest.mark.parametrize('number', [-1, 2])
+def test_a_non_boolean_presence_number_is_undecided(number):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7',
+        value_as_number=number,
+    )
+
+    assert 'bone_lesion_presence' not in _get_mm_specific_data(person)
+
+
 @pytest.mark.parametrize('operator,number', [('<', 0), ('<=', -1)])
 def test_an_impossible_bound_states_nothing(operator, number):
     person = PersonFactory()
@@ -411,7 +446,32 @@ def test_a_pending_clear_survives_a_refresh():
     PatientRecord.objects.filter(person=person).update(
         bone_lesions=None, user_edited_fields=['bone_lesions'])
 
-    assert refresh_patient_record(person).bone_lesions is None
+    record = refresh_patient_record(person)
+    assert record.bone_lesions is None
+    # The cleared count fact no longer speaks for presence either.
+    assert record.bone_lesion_presence is None
+    assert record.meets_crab is None
+
+
+def test_a_pending_absence_outranks_an_imported_count():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=2)
+    PatientRecord.objects.filter(person=person).update(
+        bone_lesions=None, bone_lesion_presence=False,
+        hemoglobin_g_dl=12, serum_calcium_mg_dl=9,
+        creatinine_clearance_ml_min=60,
+        user_edited_fields=[
+            'bone_lesion_presence', 'hemoglobin_g_dl',
+            'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
+        ])
+
+    record = refresh_patient_record(person)
+    assert record.bone_lesions == '2'
+    assert record.bone_lesion_presence is False
+    assert record.meets_crab is False
 
 
 def test_a_pending_count_sets_presence_on_refresh():
@@ -461,6 +521,27 @@ def test_a_pending_presence_edit_keeps_its_marker_through_the_migration():
     record = PatientRecord.objects.get(person=person)
     assert record.user_edited_fields == ['bone_lesion_presence']
     assert refresh_patient_record(person).bone_lesion_presence is False
+
+
+def test_a_pending_unknown_answer_keeps_a_pending_clear():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=2)
+    PatientRecord.objects.filter(person=person).update(
+        bone_lesions='Unknown', user_edited_fields=['bone_lesions'])
+
+    migration.seed_bone_lesion_count(django_apps, None)
+    presence_migration.backfill_presence(django_apps, None)
+
+    record = PatientRecord.objects.get(person=person)
+    assert record.bone_lesions is None
+    assert record.user_edited_fields == ['bone_lesions']
+
+    refreshed = refresh_patient_record(person)
+    assert refreshed.bone_lesions is None
+    assert refreshed.meets_crab is None
 
 
 def test_the_presence_column_has_provenance_and_feeds_crab():
