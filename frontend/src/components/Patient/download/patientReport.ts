@@ -16,6 +16,7 @@ import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { formatShortDate } from '@/lib/format';
 import type { EditableTherapyLine } from '@/api/therapyLines';
 import type { SupportiveTherapyCourse } from '@/api/supportiveTherapies';
+import type { FieldDescriptor } from '@/hooks/useWritableFields';
 import { TAB_LAYOUT } from './tabLayout.generated';
 import type { TabLayoutSection } from './tabLayoutTypes';
 import { intentLabel, valueLabel } from '@/api/therapyLabels';
@@ -23,8 +24,12 @@ import { displayUnitLabel } from '@/federation/unitPresentation';
 
 export type DiseaseType = 'breast' | 'lymphoma' | 'myeloma' | 'cll' | 'mcl' | 'other';
 
-/** Reviewed wording for the two answers of a nullable boolean (#2640). */
-export interface AnswerLabels { true?: string; false?: string }
+/** Reviewed wording for the two answers of a nullable boolean (#2640).
+ *
+ * Derived from the descriptor's own type, so renaming `answer_labels` there
+ * breaks this file instead of silently dropping the wording from the report.
+ */
+export type AnswerLabels = NonNullable<FieldDescriptor['answer_labels']>;
 export type FieldAnswerLabels = Record<string, AnswerLabels>;
 
 export interface ReportField { label: string; value: string }
@@ -245,7 +250,7 @@ function genomicsSection(loaded: Loaded<GenomicFinding>): ReportSection | null {
 
 /** The reviewed boolean wording a descriptor map carries, keyed by field. */
 export function answerLabelsFrom(
-  descriptors: Record<string, { answer_labels?: AnswerLabels } | undefined>,
+  descriptors: Record<string, Pick<FieldDescriptor, 'answer_labels'> | undefined>,
 ): FieldAnswerLabels {
   const labels: FieldAnswerLabels = {};
   for (const [name, descriptor] of Object.entries(descriptors)) {
