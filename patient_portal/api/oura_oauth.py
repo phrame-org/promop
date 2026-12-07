@@ -257,8 +257,6 @@ def sync(request):
     days instead of continuing from where the last sync ended (to fill a gap),
     and is not skipped for following a sync within five minutes.
     """
-    from .views import PatientRecordViewSet
-
     person, refusal = _own_person(request)
     if refusal is not None:
         return refusal
@@ -267,21 +265,32 @@ def sync(request):
     if shown not in (None, '') and str(shown).strip() != str(person.person_id):
         return Response({'error': 'Oura sync writes to your own record only.'},
                         status=status.HTTP_403_FORBIDDEN)
+    code, payload = run_sync(person, request.user, full=body.get('full') is True)
+    return Response(payload, status=code)
+
+
+def run_sync(person, uploaded_by, *, full=False, budget=None):
+    """One sync of *person*'s Oura account: ``(HTTP status, payload)``.
+
+    What the ``sync`` route answers with, and what the background sync
+    (``patient_portal.tasks.sync_oura_account``) runs on a worker, where
+    *budget* is longer than a web request's. The caller has already decided
+    that this person may be synced."""
+    from .views import PatientRecordViewSet
+
     if not record_permitted(person):
-        return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
+        return 403, {'error': RECORD_OFF}
     row = OuraConnection.objects.filter(person=person).first()
     if row is None:
-        return Response({'error': 'No Oura account is connected.', 'connected': False},
-                        status=status.HTTP_404_NOT_FOUND)
-    full = body.get('full') is True
+        return 404, {'error': 'No Oura account is connected.', 'connected': False}
     if not full and oura_oauth.recently_synced(row):
-        return Response({'skipped': 'recent', 'samples_created': 0, 'replaced': 0,
-                         'last_sync_at': row.last_sync_at.isoformat()})
+        return 200, {'skipped': 'recent', 'samples_created': 0, 'replaced': 0,
+                     'last_sync_at': row.last_sync_at.isoformat()}
     if not oura_oauth.configured():
-        return Response({'error': oura_oauth.NOT_CONFIGURED}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return 503, {'error': oura_oauth.NOT_CONFIGURED}
 
-    # One deadline for the whole request: the refresh and the read share it.
-    deadline = time.monotonic() + oura_oauth.BUDGET_SECONDS
+    # One deadline for the whole sync: the refresh and the read share it.
+    deadline = time.monotonic() + (budget or oura_oauth.BUDGET_SECONDS)
     today = timezone.now().date()
     start, end = oura_oauth.sync_window(None if full else row.synced_through, today)
     try:
@@ -289,14 +298,13 @@ def sync(request):
         # retires the old refresh token at Oura.
         access = oura_oauth.fresh_access_token(person)
         if access is None:
-            return Response({'error': 'No Oura account is connected.', 'connected': False},
-                            status=status.HTTP_404_NOT_FOUND)
+            return 404, {'error': 'No Oura account is connected.', 'connected': False}
         fetched = oura_oauth.fetch_days(access, start, end, deadline=deadline,
                                         synced_through=None if full else row.synced_through)
     except oura_oauth.OuraOAuthError as exc:
         logger.info('oura_sync_refused person_id=%s status=%s upstream=%s',
                     person.person_id, exc.status, exc.upstream)
-        return Response({'error': exc.message, 'reconnect': exc.status == 409}, status=exc.status)
+        return exc.status, {'error': exc.message, 'reconnect': exc.status == 409}
 
     samples = samples_from_documents(fetched.documents, today)
     label = f'Oura Ring sync {today:%Y-%m}'
@@ -307,7 +315,7 @@ def sync(request):
         # asked again: seconds have passed at Oura.
         Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
         if not record_permitted(person):
-            return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
+            return 403, {'error': RECORD_OFF}
         # The connection this read was made for, still: the patient may have
         # disconnected, or connected another account (the row is reused, so
         # its pk is the same), while Oura was being read. Locked after the
@@ -315,17 +323,15 @@ def sync(request):
         live = OuraConnection.objects.select_for_update().filter(
             pk=row.pk, connected_at=row.connected_at).first()
         if live is None:
-            return Response({'error': oura_oauth.CHANGED, 'reconnect': False},
-                            status=status.HTTP_409_CONFLICT)
+            return 409, {'error': oura_oauth.CHANGED, 'reconnect': False}
         if samples:
             written = PatientRecordViewSet()._write_wearable_samples(
-                request.user, person, 'oura', samples, label, True)
+                uploaded_by, person, 'oura', samples, label, True)
             if isinstance(written, Response):
                 # The server cannot store wearable rows at all (its type
                 # concept is missing).
                 logger.error('oura_sync_unstorable status=%s', written.status_code)
-                return Response({'error': 'Your Oura data could not be stored.'},
-                                status=status.HTTP_503_SERVICE_UNAVAILABLE)
+                return 503, {'error': 'Your Oura data could not be stored.'}
             result = written
             _fold_history(person, label, result, 'oura')
         update = {}
@@ -365,4 +371,4 @@ def sync(request):
                 fetched.incomplete)
     result.setdefault('unmapped_samples', 0)
     result.setdefault('unmapped_metrics', [])
-    return Response(result)
+    return 200, result

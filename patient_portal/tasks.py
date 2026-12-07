@@ -24,3 +24,104 @@ def send_password_reset_task(self, identity_id: int, by_administrator: bool) -> 
         send_password_reset_to(identity_id, by_administrator=by_administrator, raise_on_failure=True)
     except PasswordResetEmailError as exc:
         raise self.retry(exc=exc, countdown=60 * 2 ** self.request.retries)
+
+
+# ── Oura in the background ──────────────────────────────────────────────────
+# A connected Oura account is read on a schedule, so a patient's days are here
+# without the Wearables tab being opened (Celery beat runs the first task; see
+# CELERY_BEAT_SCHEDULE). Each account is its own task: one slow or refused
+# account holds up nobody else's.
+
+OURA_DISPATCH_LOCK = 'oura-background-sync-dispatch'
+# Beat asks every quarter hour, so a worker restarted often (a deploy restarts
+# beat's clock) still gets a round; which accounts are due is their last sync's
+# business, not beat's. The lock keeps two schedulers to one round.
+OURA_DISPATCH_LOCK_SECONDS = 10 * 60
+# An account Oura refused is left alone this long: its patient has to connect
+# again, and asking Oura every round would not change that.
+OURA_RECONNECT_WAIT_SECONDS = 24 * 3600
+# A worker is not holding a browser: enough for 90 days and the heart-rate series.
+OURA_BACKGROUND_BUDGET_SECONDS = 90.0
+
+
+def _oura_wait_key(connection_id) -> str:
+    return f'oura-background-sync-wait:{connection_id}'
+
+
+@shared_task(name='patient_portal.sync_oura_accounts')
+def sync_oura_accounts_task() -> int:
+    """Queue a sync for every connected Oura account not read lately. Returns how many."""
+    import logging
+    from datetime import timedelta
+
+    from django.conf import settings
+    from django.core.cache import cache
+    from django.db.models import F, Q
+    from django.utils import timezone
+
+    from omop_core.models import OuraConnection
+    from omop_core.services import oura_oauth
+
+    hours = settings.OURA_BACKGROUND_SYNC_HOURS
+    if hours <= 0:
+        return 0
+    if not oura_oauth.configured():
+        # The worker needs the Oura app's id and secret and the token key, as the web service does.
+        logging.getLogger(__name__).warning('oura_background_sync skipped=not_configured')
+        return 0
+    if not cache.add(OURA_DISPATCH_LOCK, 1, timeout=OURA_DISPATCH_LOCK_SECONDS):
+        return 0
+    due = timezone.now() - timedelta(hours=hours)
+    ids = list(OuraConnection.objects
+               .filter(Q(last_sync_at__isnull=True) | Q(last_sync_at__lt=due))
+               # Never read first, then the longest unread.
+               .order_by(F('last_sync_at').asc(nulls_first=True), 'pk')
+               .values_list('pk', flat=True)[:settings.OURA_BACKGROUND_SYNC_MAX_ACCOUNTS])
+    for position, pk in enumerate(ids):
+        # Spread out: Oura's request limit is the whole application's.
+        sync_oura_account_task.apply_async(args=[pk], countdown=position * 2)
+    return len(ids)
+
+
+@shared_task(name='patient_portal.sync_oura_account')
+def sync_oura_account_task(connection_id: int) -> str:
+    """Read one connected account's days from Oura and store them.
+
+    The same sync the patient's own "Sync now" runs (``run_sync``), with a
+    worker's time instead of a web request's. Returns a word for the outcome;
+    nothing of the patient's is logged or returned.
+
+    Only for the account that connected it, while that account is active and
+    still this record's patient: a record handed to another account does not
+    go on being fed by its earlier patient's ring."""
+    import logging
+
+    from django.core.cache import cache
+
+    from omop_core.models import OuraConnection
+    from patient_portal.api.oura_oauth import run_sync
+    from patient_portal.models import PatientUser
+
+    log = logging.getLogger(__name__)
+    row = OuraConnection.objects.select_related('person', 'connected_by').filter(pk=connection_id).first()
+    if row is None:
+        return 'gone'
+    owner = row.connected_by
+    if owner is None or not owner.is_active \
+            or not PatientUser.objects.filter(identity=owner, person=row.person).exists():
+        outcome = 'unlinked'
+    elif cache.get(_oura_wait_key(connection_id)) == row.connected_at.isoformat():
+        outcome = 'reconnect-wait'
+    else:
+        code, payload = run_sync(row.person, owner, budget=OURA_BACKGROUND_BUDGET_SECONDS)
+        if code == 200:
+            outcome = payload.get('skipped') or ('incomplete' if payload.get('incomplete') else 'synced')
+        elif payload.get('reconnect'):
+            # The patient has to connect again; the tab says so when they open
+            # it. Connecting again changes connected_at, which ends the wait.
+            cache.set(_oura_wait_key(connection_id), row.connected_at.isoformat(), OURA_RECONNECT_WAIT_SECONDS)
+            outcome = 'reconnect'
+        else:
+            outcome = f'refused-{code}'
+    log.info('oura_background_sync connection_id=%s outcome=%s', connection_id, outcome)
+    return outcome
