@@ -29,7 +29,7 @@ def test_migration_mints_the_concept_and_the_three_answers():
     migration.seed_bone_lesion_count(django_apps, None)
 
     concept = Concept.objects.get(
-        vocabulary_id='HK-Observation', concept_code=BONE_COUNT)
+        vocabulary_id='phrame-observation', concept_code=BONE_COUNT)
     mapping = FieldConceptMapping.objects.get(field_name='bone_lesions')
     assert mapping.concept_id == concept.concept_id
     assert mapping.status == 'approved'
