@@ -58,7 +58,7 @@ FIELD_MAPPINGS = {
         'value_vocabulary': '',
         'multiple': False,
         'status': 'approved',
-        'provenance': 'migration 0394 (#3126)',
+        'provenance': 'migration 0394',
         'notes': (
             'Corrected per SME review (#3126, CancerBot #5927): SNOMED '
             '165016006 "Lung function testing done" replaces LOINC 19858-0 '
@@ -80,7 +80,7 @@ FIELD_MAPPINGS = {
         'value_vocabulary': '',
         'multiple': False,
         'status': 'approved',
-        'provenance': 'migration 0394 (#3126)',
+        'provenance': 'migration 0394',
         'notes': (
             'Corrected per SME review (#3126, CancerBot #5927): LOINC 32489-7 '
             '"Spleen tip distance below costal margin" (Measurement, cm) '

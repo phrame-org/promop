@@ -166,14 +166,14 @@ def test_migration_repoints_both_fields_by_natural_key(concepts, settings):
     assert (pft.concept_id, pft.vocabulary_id, pft.concept_code) == (
         PFT_CONCEPT_ID, 'SNOMED', PFT_CODE)
     assert (pft.omop_table, pft.unit, pft.value_kind) == ('Observation', '', 'boolean')
-    assert (pft.status, pft.provenance) == ('approved', 'migration 0394 (#3126)')
+    assert (pft.status, pft.provenance) == ('approved', 'migration 0394')
     assert '#3126' in pft.notes
 
     spleen = FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD)
     assert (spleen.concept_id, spleen.vocabulary_id, spleen.concept_code) == (
         SPLEEN_CONCEPT_ID, 'LOINC', SPLEEN_CODE)
     assert (spleen.omop_table, spleen.unit, spleen.value_kind) == ('Measurement', 'cm', 'number')
-    assert (spleen.status, spleen.provenance) == ('approved', 'migration 0394 (#3126)')
+    assert (spleen.status, spleen.provenance) == ('approved', 'migration 0394')
     assert '#3126' in spleen.notes
 
     # The old concepts stay loaded: facts already written under them are not
