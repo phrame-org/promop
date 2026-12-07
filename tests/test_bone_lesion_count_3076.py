@@ -235,6 +235,98 @@ def test_a_full_refresh_keeps_a_negative_presence_fact_for_crab():
     assert record.meets_crab is False
 
 
+def test_a_coded_presence_answer_is_read():
+    person = PersonFactory()
+    absent = ConceptFactory(concept_name='Absent')
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7',
+        value_as_concept=absent,
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesion_presence'] is False
+
+
+def test_a_presence_fact_is_found_by_its_resolved_concept():
+    """A hospital row keeps its own source code but resolves to the LOINC."""
+    person = PersonFactory()
+    resolved = ConceptFactory(concept_code='24646-7')
+    MeasurementFactory(
+        person=person, measurement_concept=resolved,
+        measurement_source_value='HOSP-77', value_as_number=0,
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesion_presence'] is False
+
+
+def test_an_exact_zero_count_is_absence_without_a_bucket():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=0,
+    )
+
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert data['bone_lesion_presence'] is False
+
+
+def test_a_greater_than_one_count_is_presence_without_a_bucket():
+    person = PersonFactory()
+    operator = ConceptFactory(concept_code='>')
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=operator, value_as_number=1,
+    )
+
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert data['bone_lesion_presence'] is True
+
+
+def test_clearing_a_count_drops_the_presence_it_implied():
+    from omop_core.models import PatientRecord
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+
+    person = PersonFactory()
+    record = PatientRecord.objects.create(
+        person=person, bone_lesions='2', bone_lesion_presence=True,
+        hemoglobin_g_dl=12, serum_calcium_mg_dl=9,
+        creatinine_clearance_ml_min=60,
+    )
+    recompute_patient_record_fields(record, changed_fields={'bone_lesions'})
+    assert record.bone_lesion_presence is True
+    assert record.meets_crab is True
+
+    record.bone_lesions = None
+    recompute_patient_record_fields(record, changed_fields={'bone_lesions'})
+    assert record.bone_lesion_presence is None
+    assert record.meets_crab is None
+
+
+def test_a_pending_presence_edit_keeps_its_marker_through_the_migration():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    PatientRecord.objects.create(
+        person=person, bone_lesions='Absent', user_edited_fields=['bone_lesions'])
+
+    migration.seed_bone_lesion_count(django_apps, None)
+    presence_migration.backfill_presence(django_apps, None)
+
+    record = PatientRecord.objects.get(person=person)
+    assert record.user_edited_fields == ['bone_lesion_presence']
+    assert refresh_patient_record(person).bone_lesion_presence is False
+
+
+def test_the_presence_column_has_provenance_and_feeds_crab():
+    from omop_core.services.provenance_registry import get_registry
+
+    registry = get_registry()
+    assert registry['bone_lesion_presence'].source_values == ['24646-7']
+    assert 'bone_lesion_presence' in registry['meets_crab'].constituent_fields
+
+
 def test_a_count_is_read_by_its_resolved_concept_too():
     """An ETL row keeps the hospital source code but resolves to the local concept."""
     person = PersonFactory()

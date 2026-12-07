@@ -37,10 +37,20 @@ def backfill_presence(apps, schema_editor):
         elif text in PRESENCE_NEGATIVE:
             update['bone_lesion_presence'] = False
             update['bone_lesions'] = None
-        elif text not in COUNTS:
+        else:
             update['bone_lesions'] = None
+        edited = set(record.user_edited_fields or ())
+        if 'bone_lesions' in edited and 'bone_lesions' in update:
+            # The answer moved to the presence column: move its pending marker
+            # with it, or the next refresh clears the derived value and puts an
+            # empty count back, losing a record-first edit with no fact.
+            edited.discard('bone_lesions')
+            if 'bone_lesion_presence' in update:
+                edited.add('bone_lesion_presence')
+            update['user_edited_fields'] = sorted(edited)
         if update:
             PatientRecord.objects.filter(pk=record.pk).update(**update)
+
 
 
 class Migration(migrations.Migration):

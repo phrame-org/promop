@@ -2246,6 +2246,13 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     # MM defining events are computed, but their source facts are ordinary
     # editable inputs. A direct edit to one of those inputs must move the verdict
     # now rather than leaving a stale result from the last OMOP refresh.
+    if 'bone_lesions' in dependency_changed:
+        # A direct count edit is the newest bone evidence: a count is a lesion,
+        # and clearing it drops a presence that may have come from the count, so
+        # the old answer cannot keep CRAB met. The next refresh restores
+        # presence from the facts; a presence-only fact is independent evidence.
+        has_count = bool((patient_info.bone_lesions or '').strip())
+        patient_info.bone_lesion_presence = True if has_count else None
     if derive_crab or MEETS_CRAB_INPUT_FIELDS.intersection(dependency_changed):
         # A source-pair edit changes the canonical g/dL read-model without
         # being an explicit canonical write, so the verdict must follow it too.
@@ -5707,6 +5714,42 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
                 return False
         return None
 
+    def _presence_answer(row):
+        """Yes/No for a presence row, from its number, string or coded answer."""
+        value = _coerce_mm_boolean(
+            getattr(row, 'value_as_number', None),
+            getattr(row, 'value_as_string', None),
+        )
+        if value is not None:
+            return value
+        # The bulk ingest can carry the answer as a coded value with neither a
+        # number nor a string; an unrecognised concept stays undecided.
+        return _coerce_mm_boolean(
+            None, _usable_concept_name(getattr(row, 'value_as_concept', None)),
+        )
+
+    def _count_presence(row):
+        """Presence established by a count row that may not fill a bucket.
+
+        An exact 0 is "none seen"; a ``>``/``>=`` of at least one is "at
+        least one". A ceiling (``<``/``<=``) states nothing unless it excludes
+        every lesion. A fractional number is not a count.
+        """
+        number = getattr(row, 'value_as_number', None)
+        operator = getattr(
+            getattr(row, 'operator_concept', None), 'concept_code', None)
+        if number is None:
+            return None
+        if operator in ('>', '>='):
+            return True if number >= 1 else None
+        if operator in ('<', '<='):
+            return False if number <= 0 else None
+        if operator in ('=', '==') or not operator:
+            if number != int(number) or number < 0:
+                return None
+            return number >= 1
+        return None
+
     def _set_mm_field(field, bool_val):
         if bool_val is None or field in data:
             return
@@ -5793,33 +5836,32 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     count_rows += _union_by_code_and_source(
         snapshot, [BONE_LESION_COUNT_CODE], table='observation')
     count_rows.sort(key=_fact_recency_key, reverse=True)
-    count_present = False
+    count_presence = None
     for row in count_rows:
+        if count_presence is None:
+            count_presence = _count_presence(row)
         count = _bone_lesion_count(row)
         if count is not None:
             data['bone_lesions'] = count
-            count_present = True
+            count_presence = True
             break
 
     # The presence fact is evidence on its own: "no lesions seen" is what lets
     # a fully negative CRAB work-up answer "not met" instead of "unknown". A
-    # count is itself presence, so it wins; otherwise the newest fact that
-    # states an answer decides, and a fact that states neither leaves it unset.
-    presence = None
-    presence_rows = list(_rows_by_sources(snapshot, [BONE_LESION_PRESENCE_CODE]))
-    presence_rows += _rows_by_sources(
-        snapshot, [BONE_LESION_PRESENCE_CODE], table='observation')
-    presence_rows.sort(key=_fact_recency_key, reverse=True)
-    for row in presence_rows:
-        value = _coerce_mm_boolean(
-            getattr(row, 'value_as_number', None),
-            getattr(row, 'value_as_string', None),
-        )
-        if value is not None:
-            presence = value
-            break
-    if count_present:
-        presence = True
+    # count fact is the more specific answer, so its presence (or an exact 0)
+    # wins; otherwise the newest presence fact that states an answer decides.
+    presence = count_presence
+    if presence is None:
+        presence_rows = list(_union_by_code_and_source(
+            snapshot, [BONE_LESION_PRESENCE_CODE], table='measurement'))
+        presence_rows += _union_by_code_and_source(
+            snapshot, [BONE_LESION_PRESENCE_CODE], table='observation')
+        presence_rows.sort(key=_fact_recency_key, reverse=True)
+        for row in presence_rows:
+            value = _presence_answer(row)
+            if value is not None:
+                presence = value
+                break
     if presence is not None:
         data['bone_lesion_presence'] = presence
 
