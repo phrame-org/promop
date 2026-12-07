@@ -1,5 +1,6 @@
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
-import { buildPatientReport, loadReportExtras, type DiseaseType, type FieldAnswerLabels } from './patientReport';
+import { answerLabelsFrom, buildPatientReport, loadReportExtras, type DiseaseType, type FieldAnswerLabels } from './patientReport';
+import { fetchWritableFields } from '@/hooks/useWritableFields';
 import { renderReportPdf } from './renderReportPdf';
 import { saveBlob } from '@/utils/download';
 
@@ -36,6 +37,14 @@ export async function downloadPdf(input: {
   answerLabels?: FieldAnswerLabels;
 }) {
   const extras = await loadReportExtras(input.personId, input.patientMode);
-  const bytes = renderReportPdf(buildPatientReport({ ...input, extras }));
+  // The descriptor is per patient and cached by the page, but the download
+  // must not depend on whether that render had finished: reading it here uses
+  // the same cache (or the same in-flight request), so the first PDF says the
+  // same words as a later one (#2640 review). A descriptor that cannot be
+  // read must not stop the report: it falls back to Yes/No, as the form does
+  // when the descriptor is unavailable.
+  const answerLabels = input.answerLabels
+    ?? answerLabelsFrom(await fetchWritableFields(input.personId).catch(() => ({})));
+  const bytes = renderReportPdf(buildPatientReport({ ...input, extras, answerLabels }));
   saveFile(bytes as BlobPart, `${baseFilename(input.personId, input.patientMode)}.pdf`, 'application/pdf');
 }

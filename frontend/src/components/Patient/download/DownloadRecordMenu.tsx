@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Download, FileJson, FileText } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/shadcn/popover';
-import { answerLabelsFrom, type DiseaseType, type FieldAnswerLabels } from './patientReport';
+import type { DiseaseType } from './patientReport';
 import { downloadFhir, downloadPdf } from './downloadRecord';
 
 interface Props {
@@ -12,9 +12,6 @@ interface Props {
   name: string;
   diseaseType: DiseaseType;
   diseaseLabel?: string;
-  /** The writable-field descriptor the page already holds; its `answer_labels`
-   *  make a boolean read on paper as it reads in the form (#2640). */
-  descriptors?: Record<string, { answer_labels?: FieldAnswerLabels[string] } | undefined>;
 }
 
 type Format = 'fhir' | 'pdf';
@@ -25,7 +22,7 @@ type Format = 'fhir' | 'pdf';
  * staff download the one they are viewing; the server's export permission
  * decides the rest.
  */
-export default function DownloadRecordMenu({ personId, patientMode, record, name, diseaseType, diseaseLabel, descriptors }: Props) {
+export default function DownloadRecordMenu({ personId, patientMode, record, name, diseaseType, diseaseLabel }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<Format | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,10 +33,7 @@ export default function DownloadRecordMenu({ personId, patientMode, record, name
     setError(null);
     try {
       if (format === 'fhir') await downloadFhir(personId, patientMode);
-      else await downloadPdf({
-        record, name, personId, diseaseType, diseaseLabel, patientMode,
-        answerLabels: answerLabelsFrom(descriptors ?? {}),
-      });
+      else await downloadPdf({ record, name, personId, diseaseType, diseaseLabel, patientMode });
     } catch {
       setError(format === 'fhir'
         ? 'Could not download the FHIR record. Please try again.'
