@@ -37,6 +37,7 @@
     "bmi",
     "bnp_pg_ml",
     "body_mass_avg_30d",
+    "bone_lesion_presence",
     "bone_lesions",
     "bone_marrow_involvement",
     "bone_only_metastasis_status",

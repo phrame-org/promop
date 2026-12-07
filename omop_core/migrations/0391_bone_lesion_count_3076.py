@@ -12,6 +12,7 @@ carries only presence (no number or bucket). A count for another site cannot
 populate it: it is a different concept.
 """
 from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from django.db import migrations
 from django.db.models import Max
@@ -155,12 +156,35 @@ def seed_bone_lesion_count(apps, schema_editor):
                 value_type='text', retired_at=None,
             )
 
-    # A record holding the old presence answer would render an empty picker.
-    # The field is count-only, so a value that is not one of the three buckets
-    # becomes Unknown. CRAB's presence arm is reviewed separately.
-    PatientRecord.objects.exclude(bone_lesions__isnull=True).exclude(
-        bone_lesions__in=['1', '2', 'more than 2'],
-    ).update(bone_lesions=None)
+    # Recognised spellings of the three buckets are normalised, not cleared:
+    # CB writes "More than 2", ">2" and "3" for the same answer, and a
+    # record-first pending edit has no OMOP fact to recover it from. A value
+    # that is not a count (the presence answers this field used to hold) is
+    # left for 0393, which reads its presence meaning before clearing it.
+    for record in PatientRecord.objects.exclude(
+            bone_lesions__isnull=True).exclude(bone_lesions='').iterator():
+        text = str(record.bone_lesions).strip().casefold()
+        if text in ('1', '2'):
+            bucket = text
+        elif text in ('more than 2', 'more than two', '>2'):
+            bucket = 'more than 2'
+        else:
+            try:
+                number = Decimal(text)
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+            if not number.is_finite() or number != number.to_integral_value():
+                continue
+            number = int(number)
+            if number in (1, 2):
+                bucket = str(number)
+            elif number > 2:
+                bucket = 'more than 2'
+            else:
+                continue
+        if record.bone_lesions != bucket:
+            PatientRecord.objects.filter(pk=record.pk).update(
+                bone_lesions=bucket)
 
 
 class Migration(migrations.Migration):
