@@ -374,13 +374,13 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
     "bone_lesion_presence": FieldProvenance(
         omop_table="Measurement,Observation",
         lookup_strategy="source_value",
-        concept_codes=["24646-7"],
-        source_values=["24646-7"],
+        concept_codes=["24646-7", "hko:number-of-bone-lesions"],
+        source_values=["24646-7", "hko:number-of-bone-lesions"],
         extractor="_get_mm_specific_data",
         selection_rule="latest",
         description=(
-            "Whether a bone lesion is present: a count fact, or a presence-only "
-            "24646-7 fact when no count answers (#3076)."
+            "Whether a bone lesion is present: a count fact when one answers "
+            "(see bone_lesions), otherwise a presence-only 24646-7 fact (#3076)."
         ),
     ),
 

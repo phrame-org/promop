@@ -14,6 +14,13 @@ before.
 
 Neither reverse restores data: the schema reverse drops the column, and the
 data reverse is a no-op. The mapping and concepts stay on rollback.
+
+An instance that already ran the **original** 0391 (the version that cleared
+the answers instead of normalising them) lost them before this migration can
+read them; recovering those needs RecordRevision or OMOP history, so this
+migration does not invent a value. No deploy environment runs `cb-v2`
+(staging deploys `dev`, production `main`), so the amended 0391 is the one
+CancerBot applies.
 """
 from django.db import migrations, models
 

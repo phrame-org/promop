@@ -301,6 +301,48 @@ def test_an_operator_row_states_presence_without_a_bucket(
     assert data['bone_lesion_presence'] is expected
 
 
+@pytest.mark.parametrize('operator,number', [('<', 0), ('<=', -1)])
+def test_an_impossible_bound_states_nothing(operator, number):
+    person = PersonFactory()
+    concept = ConceptFactory(concept_code=operator)
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=concept, value_as_number=number,
+    )
+
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert 'bone_lesion_presence' not in data
+
+
+@pytest.mark.parametrize('concept_id,expected', [
+    (4172703, '2'),      # equal to
+    (4172704, 'more than 2'),  # greater than, from a count of 2
+])
+def test_a_standard_omop_operator_is_resolved(concept_id, expected):
+    person = PersonFactory()
+    operator = ConceptFactory(concept_id=concept_id, concept_code=str(concept_id))
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=operator, value_as_number=2,
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesions'] == expected
+
+
+def test_a_string_count_keeps_its_operator():
+    person = PersonFactory()
+    operator = ConceptFactory(concept_code='>')
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=operator, value_as_string='0',
+    )
+
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert data['bone_lesion_presence'] is True
+
+
 def test_a_newer_zero_count_is_terminal():
     """An exact 0 is the newest answer; an older bucket must not resurrect."""
     person = PersonFactory()
@@ -337,6 +379,7 @@ def test_a_genuine_count_edit_owns_the_presence():
     person = PersonFactory()
     record = PatientRecord.objects.create(
         person=person, bone_lesions='2', bone_lesion_presence=True,
+        user_edited_fields=['bone_lesions'],
         hemoglobin_g_dl=12, serum_calcium_mg_dl=9,
         creatinine_clearance_ml_min=60,
     )
@@ -352,8 +395,38 @@ def test_a_genuine_count_edit_owns_the_presence():
         presence_trigger_fields={'bone_lesions'})
     assert record.bone_lesion_presence is None
     assert record.meets_crab is None
-    assert 'bone_lesions' not in (record.user_edited_fields or [])
+    # The clear stays pending until its projection is acknowledged; only the
+    # presence marker is dropped.
+    assert 'bone_lesions' in (record.user_edited_fields or [])
     assert 'bone_lesion_presence' not in (record.user_edited_fields or [])
+
+
+def test_a_pending_clear_survives_a_refresh():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=2)
+    # The fact's signal created the record; the patient then clears the count.
+    PatientRecord.objects.filter(person=person).update(
+        bone_lesions=None, user_edited_fields=['bone_lesions'])
+
+    assert refresh_patient_record(person).bone_lesions is None
+
+
+def test_a_pending_count_sets_presence_on_refresh():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7', value_as_number=0)
+    # The negative presence fact derived first; the patient then enters a count.
+    PatientRecord.objects.filter(person=person).update(
+        bone_lesions='2', user_edited_fields=['bone_lesions'])
+
+    record = refresh_patient_record(person)
+    assert record.bone_lesions == '2'
+    assert record.bone_lesion_presence is True
 
 
 def test_an_echoed_count_does_not_replace_a_migrated_presence():
@@ -394,7 +467,9 @@ def test_the_presence_column_has_provenance_and_feeds_crab():
     from omop_core.services.provenance_registry import get_registry
 
     registry = get_registry()
-    assert registry['bone_lesion_presence'].source_values == ['24646-7']
+    entry = registry['bone_lesion_presence']
+    assert '24646-7' in entry.source_values
+    assert BONE_COUNT in entry.source_values
     assert 'bone_lesion_presence' in registry['meets_crab'].constituent_fields
 
 

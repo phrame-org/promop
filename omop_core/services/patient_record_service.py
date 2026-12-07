@@ -1891,6 +1891,17 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             setattr(patient_info, field, value)
             if not matches:
                 still_orphaned.append(field)
+        # A pending count is an edited answer, so presence follows it: the API
+        # must not show "2 lesions" beside an empty or fact-derived negative
+        # presence. An explicit clear is different -- it states no count, not
+        # "no lesions" -- and leaves the facts' presence until it projects.
+        if ('bone_lesions' in still_orphaned
+                and _bone_lesions_component(patient_info.bone_lesions) is not None):
+            patient_info.bone_lesion_presence = True
+            still_orphaned = [
+                field for field in still_orphaned
+                if field != 'bone_lesion_presence'
+            ]
         # Individual courses supersede legacy aggregate supportive-field edits.
         from omop_core.services.supportive_therapy_service import supportive_course_summary
         course_values = supportive_course_summary(person)
@@ -2254,17 +2265,15 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     if 'bone_lesions' in (
             dependency_changed if presence_trigger_fields is None
             else set(presence_trigger_fields)):
-        # A genuine count edit owns the answer now: presence follows a
-        # recognised count answer, an unknown or cleared value states no
-        # presence, and a migrated marker on the count does not survive it. The
-        # presence marker is dropped so the next refresh can restore
-        # fact-derived evidence instead of preserving this edit's None.
+        # A genuine count edit owns the presence answer now: it follows a
+        # recognised count answer, and an unknown or cleared value states no
+        # presence. Only the presence marker is dropped; the count's own marker
+        # stays, so an explicit clear survives until the projection represents
+        # it (record-first) and the old fact cannot silently restore the count.
         component = _bone_lesions_component(patient_info.bone_lesions)
         patient_info.bone_lesion_presence = component
         pending = set(patient_info.user_edited_fields or ())
         pending.discard('bone_lesion_presence')
-        if component is None:
-            pending.discard('bone_lesions')
         patient_info.user_edited_fields = sorted(pending)
     if derive_crab or MEETS_CRAB_INPUT_FIELDS.intersection(dependency_changed):
         # A source-pair edit changes the canonical g/dL read-model without
@@ -5690,6 +5699,43 @@ def slim_components_for_edit(person: Person, *, trigger_fields) -> dict | None:
     return _slim_components_from_snapshot(_build_snapshot(person))
 
 
+#: Standard OMOP comparison-operator concepts (CDM `operator_concept_id`).
+_OPERATOR_SYMBOLS = {
+    '4172703': '=', '4172704': '>', '4171755': '>=',
+    '4171754': '<', '4171756': '<=',
+}
+_OPERATOR_NAMES = {
+    'equal to': '=', 'equals': '=', 'exact': '=',
+    'greater than': '>', 'greater than or equal to': '>=',
+    'less than': '<', 'less than or equal to': '<=',
+}
+
+
+def _measurement_operator(row) -> str | None:
+    """The comparison symbol of a fact's operator concept, or None.
+
+    OMOP stores the operator as a standard concept (4172703 ``=``, 4172704
+    ``>``, 4171755 ``>=``, 4171754 ``<``, 4171756 ``<=``) whose code may be
+    the id, a symbol or a SNOMED code; fixtures use the symbol itself. One
+    normalisation feeds both the bucket reader and the presence reader, so an
+    imported standard operator cannot mean one thing to one and nothing to the
+    other.
+    """
+    operator = getattr(row, 'operator_concept', None)
+    if operator is None:
+        return None
+    for value in (getattr(operator, 'concept_id', None),
+                  getattr(operator, 'concept_code', None)):
+        symbol = _OPERATOR_SYMBOLS.get(str(value))
+        if symbol is not None:
+            return symbol
+    code = (getattr(operator, 'concept_code', None) or '').strip()
+    if code in ('=', '==', '>', '>=', '<', '<='):
+        return '=' if code == '==' else code
+    name = (getattr(operator, 'concept_name', '') or '').strip().casefold()
+    return _OPERATOR_NAMES.get(name)
+
+
 def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     """Derive MM-specific boolean and coded fields from OMOP Observation table.
 
@@ -5743,27 +5789,34 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
             None, _usable_concept_name(getattr(row, 'value_as_concept', None)),
         )
 
-    def _count_presence(row):
-        """Presence established by a count row that may not fill a bucket.
-
-        An exact 0 is "none seen"; a ``>``/``>=`` that admits a positive count
-        is "at least one"; a ``<``/``<=`` that excludes every positive count is
-        "none". A ceiling that admits one lesion, and a fractional number, state
-        nothing. A string count is read when the row carries no number.
-        """
+    def _row_number(row):
+        """A fact's number and operator, from its value or a numeric string."""
         number = getattr(row, 'value_as_number', None)
-        operator = getattr(
-            getattr(row, 'operator_concept', None), 'concept_code', None)
         if number is None:
             text = (getattr(row, 'value_as_string', None) or '').strip()
             try:
                 number = Decimal(text)
             except (InvalidOperation, TypeError, ValueError):
-                return None
+                return None, None
             if not number.is_finite():
-                return None
-            operator = None
-        if number != int(number):
+                return None, None
+        else:
+            number = Decimal(str(number))
+            if not number.is_finite():
+                return None, None
+        return number, _measurement_operator(row)
+
+    def _count_presence(row):
+        """Presence established by a count row that may not fill a bucket.
+
+        An exact 0 is "none seen"; a ``>``/``>=`` that admits a positive count
+        is "at least one"; a ``<``/``<=`` whose only admissible count is zero is
+        "none". A bound that admits both zero and a lesion, or admits no
+        non-negative count at all, states nothing. A string count is read with
+        its operator, exactly as a numeric one is.
+        """
+        number, operator = _row_number(row)
+        if number is None or number != number.to_integral_value():
             return None
         number = int(number)
         if operator == '>':
@@ -5771,10 +5824,10 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         if operator == '>=':
             return True if number >= 1 else None
         if operator == '<':
-            return False if number <= 1 else None
+            return False if number == 1 else None
         if operator == '<=':
-            return False if number <= 0 else None
-        if operator in ('=', '==') or not operator:
+            return False if number == 0 else None
+        if operator == '=' or not operator:
             if number < 0:
                 return None
             return number >= 1
@@ -5791,47 +5844,40 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         A numeric 3 or more is the ``more than 2`` bucket, never the exact
         number. A presence-only fact (``value_as_concept_id`` and no value)
         deliberately returns None: it does not say how many lesions there are.
+        A numeric string carries the same operator as a number.
         """
-        number = getattr(row, 'value_as_number', None)
+        number, operator = _row_number(row)
         if number is not None:
-            operator = getattr(getattr(row, 'operator_concept', None), 'concept_code', None)
             if operator == '>':
                 # "> 2" is the bucket. "> 1" is at least two, which the buckets
                 # cannot tell from "> 2"; leave the ambiguous ones empty.
                 return 'more than 2' if number >= 2 else None
             if operator == '>=':
                 return 'more than 2' if number >= 3 else None
-            if operator in ('=', '=='):
+            if operator == '=':
                 # An explicit exact count, e.g. an imported "exactly 2".
-                if number != int(number):
+                if number != number.to_integral_value():
                     return None
-                if number == 1:
+                value = int(number)
+                if value == 1:
                     return '1'
-                if number == 2:
+                if value == 2:
                     return '2'
-                return 'more than 2' if number > 2 else None
+                return 'more than 2' if value > 2 else None
             if operator:
                 # "<" / "<=" describe a ceiling, not a count.
                 return None
-            if number != int(number):
+            if number != number.to_integral_value():
                 return None
-            if number == 1:
+            value = int(number)
+            if value == 1:
                 return '1'
-            if number == 2:
+            if value == 2:
                 return '2'
-            if number > 2:
+            if value > 2:
                 return 'more than 2'
             return None
         text = (getattr(row, 'value_as_string', None) or '').strip().casefold()
-        try:
-            number = Decimal(text)
-        except (InvalidOperation, TypeError, ValueError):
-            number = None
-        if number is not None and number.is_finite():
-            if number != number.to_integral_value():
-                return None
-            number = int(number)
-            return 'more than 2' if number > 2 else str(number) if number in (1, 2) else None
         return {
             'more than 2': 'more than 2',
             'more than two': 'more than 2',
