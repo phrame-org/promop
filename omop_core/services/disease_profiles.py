@@ -187,6 +187,7 @@ def resolver() -> Callable[[object], str | None]:
     maps to ``Other``. Anything else is ``None``.
     """
     from omop_core.models import DiseaseCategoryMapping
+    from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
     from omop_core.services.genomics_catalog import disease_code
 
     known = category_codes()
@@ -207,6 +208,9 @@ def resolver() -> Callable[[object], str | None]:
                 # profile is the base record, which is an answer, not an error.
                 code = (DiseaseCategoryMapping.objects.filter(disease_name__iexact=text)
                         .values_list('category', flat=True).first())
+                if code in UNSAFE_CATEGORY_PROMOTIONS:
+                    # A subtype of MM/FL/CLL is not the parent category (#3098).
+                    code = None
             answers[text] = code if code in known else None
         return answers[text]
 

@@ -1,0 +1,144 @@
+"""#3098: a diagnosis with no catalog is not served its parent's.
+
+``Smoldering Multiple Myeloma``, ``Follicular Large B-Cell Lymphoma`` and
+``Plasma Cell Leukemia`` are separate diagnoses in the 25-disease list. The
+legacy ``DiseaseCategoryMapping`` still maps them to ``MM``/``FL``; the catalog,
+outcome, relevance and regimen consumers must not follow that mapping.
+"""
+import pytest
+from django.test import override_settings
+from rest_framework.test import APIClient
+
+from omop_core.models import (
+    Disease, DiseaseCategoryMapping, DiseaseTherapyRegimen, TherapyOutcome,
+    TherapyRegimen, TherapyRound,
+)
+from omop_core.services import disease_relevance
+from omop_core.services.genomics_catalog import disease_code as relevance_code
+from omop_core.services.treatment_catalog import (
+    catalog_supported, disease_code, outcomes_for_disease,
+)
+from patient_portal.models import Identity
+from tests.factories import PatientRecordFactory
+
+pytestmark = pytest.mark.django_db
+
+UNSUPPORTED = (
+    'Smoldering Multiple Myeloma',
+    'Follicular Large B-Cell Lymphoma',
+    'Plasma Cell Leukemia',
+)
+
+PACKAGED = dict(ROOT_URLCONF='tests.urls_packaged_api')
+
+
+@pytest.fixture
+def catalog():
+    """The MM catalog the three subtypes used to inherit."""
+    mm = Disease.objects.create(code='C3242', title='Multiple Myeloma')
+    round_obj = TherapyRound.objects.create(
+        code='first_line_therapy', title='First Line Therapy')
+    regimen = TherapyRegimen.objects.create(code='vrd', title='VRd')
+    DiseaseTherapyRegimen.objects.create(
+        disease=mm, round=round_obj, regimen=regimen)
+    outcome = TherapyOutcome.objects.create(
+        code='VGPR', title='Very Good Partial Response',
+        value='Very Good Partial Response')
+    outcome.diseases.set([mm])
+    for name, category in (
+        ('Smoldering Multiple Myeloma', 'MM'),
+        ('Plasma Cell Leukemia', 'MM'),
+        ('Follicular Large B-Cell Lymphoma', 'FL'),
+    ):
+        DiseaseCategoryMapping.objects.create(
+            disease_name=name, category=category)
+    return regimen
+
+
+@pytest.fixture
+def api():
+    identity = Identity.objects.create_user(
+        email='disease-catalog@example.test')
+    client = APIClient()
+    client.force_authenticate(identity)
+    return client
+
+
+@pytest.mark.parametrize('value', UNSUPPORTED)
+def test_a_subtype_is_not_resolved_to_its_parent(value):
+    assert disease_code(value) == value
+    assert catalog_supported(value) is False
+    assert outcomes_for_disease(value) == []
+    assert relevance_code(value) is None
+
+
+def test_the_legacy_category_row_does_not_promote_a_subtype(catalog):
+    assert disease_code('Smoldering Multiple Myeloma') == (
+        'Smoldering Multiple Myeloma')
+    assert outcomes_for_disease('Smoldering Multiple Myeloma') == []
+
+
+def test_regimens_are_empty_for_an_unsupported_diagnosis(catalog):
+    from omop_core.api.regimens import regimen_list_payload
+    query = {
+        'disease': 'Smoldering Multiple Myeloma',
+        'round': 'first_line_therapy',
+    }
+    assert regimen_list_payload(query) == []
+    supported = regimen_list_payload({
+        'disease': 'Multiple Myeloma', 'round': 'first_line_therapy'})
+    assert [row['code'] for row in supported] == ['vrd']
+
+
+def test_outcomes_follow_the_exact_disease(catalog):
+    assert 'VGPR' in {
+        row['code'] for row in outcomes_for_disease('Multiple Myeloma')}
+    assert outcomes_for_disease('Smoldering Multiple Myeloma') == []
+    codes = {row['code'] for row in outcomes_for_disease('Breast Cancer')}
+    assert 'VGPR' not in codes and 'PR' in codes
+
+
+def test_other_and_an_absent_disease_keep_the_default_outcomes():
+    """The sentinel and "no diagnosis yet" are not an unsupported diagnosis."""
+    all_codes = {'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD'}
+    assert {row['code'] for row in outcomes_for_disease('Other')} == all_codes
+    assert {row['code'] for row in outcomes_for_disease(None)} == all_codes
+
+
+def test_relevance_does_not_promote_a_subtype(monkeypatch):
+    import omop_core.services.disease_episodes as episodes
+    record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    monkeypatch.setattr(disease_relevance, 'diseases', lambda: ('MM', 'FL'))
+    monkeypatch.setattr(
+        episodes, 'disease_keys_on_record', lambda person: ())
+
+    assert disease_relevance.patient_diseases(record.person) == []
+
+
+def test_product_api_serves_no_catalog_for_an_unsupported_diagnosis(api, catalog):
+    regimens = api.get('/api/v1/therapy-regimens/', {
+        'disease': 'Smoldering Multiple Myeloma',
+        'round': 'first_line_therapy',
+    })
+    assert regimens.status_code == 200
+    assert regimens.data == []
+
+    outcomes = api.get('/api/v1/therapy-outcomes/', {
+        'disease': 'Smoldering Multiple Myeloma'})
+    assert outcomes.status_code == 200
+    assert outcomes.data == []
+
+
+@override_settings(**PACKAGED)
+def test_packaged_api_serves_no_catalog_for_an_unsupported_diagnosis(api, catalog):
+    regimens = api.get('/federation/v1/therapy-regimens/', {
+        'disease': 'Smoldering Multiple Myeloma',
+        'round': 'first_line_therapy',
+    })
+    assert regimens.status_code == 200
+    assert regimens.data == []
+
+    outcomes = api.get('/federation/v1/therapy-outcomes/', {
+        'disease': 'Smoldering Multiple Myeloma'})
+    assert outcomes.status_code == 200
+    assert outcomes.data == []

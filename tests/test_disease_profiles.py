@@ -233,11 +233,21 @@ def test_a_membership_edit_changes_no_stored_value():
 
 # ── A record's profile ────────────────────────────────────────────────────
 
-def test_a_disease_name_a_curator_maps_to_a_category_gets_that_profile():
+def test_a_subtype_does_not_get_its_parents_profile():
+    """MM is split into finer diagnoses; the legacy mapping is not evidence (#3098)."""
     record = PatientRecordFactory(disease='Smoldering myeloma')
     assert disease_relevance.patient_diseases(record.person) == []
     DiseaseCategoryMapping.objects.create(disease_name='Smoldering myeloma', category='MM')
-    assert disease_relevance.patient_diseases(record.person) == ['MM']
+    assert disease_relevance.patient_diseases(record.person) == []
+
+
+def test_a_disease_name_mapped_to_a_single_disease_category_gets_that_profile():
+    """A category the 25-disease list does not split still resolves."""
+    record = PatientRecordFactory(disease='Carcinoma of breast')
+    assert disease_relevance.patient_diseases(record.person) == []
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Carcinoma of breast', category='BC')
+    assert disease_relevance.patient_diseases(record.person) == ['BC']
 
 
 def test_relevance_reads_the_rows_so_moving_a_field_moves_its_tier():
@@ -285,10 +295,11 @@ def test_receiving_signals_reads_the_categories_once_not_once_per_signal(staff):
     assert RelevanceSignal.objects.count() == 6
 
     # A disease name is looked up once however many signals carry it.
-    DiseaseCategoryMapping.objects.create(disease_name='Smoldering myeloma', category='MM')
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Carcinoma of breast', category='BC')
     with CaptureQueriesContext(connection) as queries:
         response = staff.post('/api/v1/relevance/signals/', [
-            {'disease': 'Smoldering myeloma', 'concept_id': concept_id, 'document_count': 1, 'period': '2026-12'}
+            {'disease': 'Carcinoma of breast', 'concept_id': concept_id, 'document_count': 1, 'period': '2026-12'}
             for concept_id in concepts], format='json')
     assert response.status_code in (200, 201), response.data
     assert sum('FROM "disease_category_mapping"' in q['sql'] for q in queries) == 1

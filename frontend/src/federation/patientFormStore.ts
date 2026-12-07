@@ -323,8 +323,17 @@ export class PatientFormStore {
   ): Promise<Record<string, FormFieldDescriptor>> => {
     if (fields.planned_therapies?.options_source !== 'therapy_regimens') return fields;
     const enriched = { ...fields };
+    const namedDisease = typeof values.disease === 'string' && values.disease.trim().length > 0;
     const disease = diseaseToDiseaseCode(values.disease);
     try {
+      if (!disease && namedDisease) {
+        // The record names a diagnosis the catalog has no rows for yet. Say so
+        // instead of asking the reader to select a disease (#3098).
+        enriched.planned_therapies = { ...enriched.planned_therapies,
+          options: [],
+          options_note: 'No disease-specific planned therapies are available for this diagnosis yet.' };
+        return enriched;
+      }
       if (!disease) throw new Error('Select a disease to see available therapies.');
       const round = plannedTherapyRound(values.therapy_lines_count, values.lines_of_therapy);
       const regimens = await this.client.get<Array<{ title: string; value?: string }>>(

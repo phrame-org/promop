@@ -1,16 +1,46 @@
-/** Existing treatment-picker disease routing, shared by both form surfaces. */
+/**
+ * The exact disease spelling to catalog code map (#3098).
+ *
+ * The backend resolves a catalog by exact code/title; a subtype the 25-disease
+ * list makes its own diagnosis must not be sent as its parent. There is no
+ * substring match: `Smoldering Multiple Myeloma` is not `Multiple Myeloma`.
+ */
+const DISEASE_ALIASES: Record<string, string> = {
+  c3242: 'C3242',
+  mm: 'C3242',
+  myeloma: 'C3242',
+  'multiple myeloma': 'C3242',
+  c3209: 'C3209',
+  fl: 'C3209',
+  'follicular lymphoma': 'C3209',
+  c9335: 'C9335',
+  bc: 'C9335',
+  breast: 'C9335',
+  'breast cancer': 'C9335',
+  c2987: 'C2987',
+  cll: 'C2987',
+  'chronic lymphocytic leukemia': 'C2987',
+  'chronic lymphocytic leukaemia': 'C2987',
+  mcl: 'MCL',
+  'mantle cell lymphoma': 'MCL',
+  dlbcl: 'DLBCL',
+  'diffuse large b-cell lymphoma': 'DLBCL',
+};
+
+const CATEGORY_CODES: Record<string, string | undefined> = {
+  myeloma: 'C3242',
+  cll: 'C2987',
+  breast: 'C9335',
+};
+
 export function diseaseToDiseaseCode(disease: unknown, diseaseType = 'other'): string | undefined {
   if (typeof disease === 'string') {
-    const d = disease.toLowerCase();
-    if (['c3242', 'c3209', 'c9335', 'c2987', 'mcl', 'dlbcl'].includes(d)) return disease.toUpperCase();
-    if (d.includes('mantle')) return 'MCL';
-    if (d.includes('follicular')) return 'C3209';
-    if (d.includes('myeloma') || d === 'mm') return 'C3242';
-    if (d.includes('cll') || d.includes('chronic lymphocytic') || d.includes('chronic lymphoid')) return 'C2987';
-    if (d.includes('breast')) return 'C9335';
-    if (d.includes('diffuse large b-cell') || d.includes('dlbcl')) return 'DLBCL';
+    const text = disease.trim().toLowerCase().replace(/\s+/g, ' ');
+    // A named diagnosis resolves exactly or not at all; the category tab is
+    // not evidence for it. A subtype therefore asks for no parent catalog.
+    if (text) return DISEASE_ALIASES[text];
   }
-  return ({ myeloma: 'C3242', cll: 'C2987', breast: 'C9335' } as Record<string, string>)[diseaseType];
+  return CATEGORY_CODES[diseaseType];
 }
 
 /** The highest line number the record's line rows carry; 0 when there are none.

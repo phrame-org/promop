@@ -91,6 +91,28 @@ describe('planned-therapy options from a host catalog', () => {
       .toMatch(/No planned therapies are available/);
   });
 
+  it('names an unsupported diagnosis instead of asking for one', async () => {
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('writable-fields')) return { data: {
+        planned_therapies: { writable: true, target: 'patient_record', multiple: true,
+          options_source: 'therapy_regimens' } } };
+      if (url.includes('therapy-regimens')) return { data: [{ title: 'VRd' }] };
+      return { data: { patient_info: { person_id: 12,
+        disease: 'Smoldering Multiple Myeloma', therapy_lines_count: '1' },
+        write_enabled: true } };
+    });
+    const store = new PatientFormStore({ get, patch: vi.fn() } as unknown as AxiosInstance, '/api');
+
+    await store.load();
+
+    expect(store.getSnapshot().fields.planned_therapies.options).toEqual([]);
+    expect(store.getSnapshot().fields.planned_therapies.options_note)
+      .toMatch(/No disease-specific planned therapies are available/);
+    // It must not ask the catalog with the parent's code.
+    expect(get.mock.calls.some(([url]) => String(url).includes('therapy-regimens')))
+      .toBe(false);
+  });
+
   it('offers a retry when the catalog request fails', async () => {
     const get = vi.fn(async (url: string) => {
       if (url.includes('writable-fields')) return { data: {

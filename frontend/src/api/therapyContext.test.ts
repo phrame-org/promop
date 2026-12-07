@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+
+import { diseaseToDiseaseCode } from './therapyContext';
+
+describe('diseaseToDiseaseCode', () => {
+  it('resolves the catalog-backed diagnoses exactly', () => {
+    expect(diseaseToDiseaseCode('Multiple Myeloma')).toBe('C3242');
+    expect(diseaseToDiseaseCode('multiple myeloma')).toBe('C3242');
+    expect(diseaseToDiseaseCode('C3242')).toBe('C3242');
+    expect(diseaseToDiseaseCode('Follicular Lymphoma')).toBe('C3209');
+    expect(diseaseToDiseaseCode('Breast Cancer')).toBe('C9335');
+    expect(diseaseToDiseaseCode('CLL')).toBe('C2987');
+    expect(diseaseToDiseaseCode('Mantle Cell Lymphoma')).toBe('MCL');
+    expect(diseaseToDiseaseCode('Diffuse large B-cell lymphoma')).toBe('DLBCL');
+  });
+
+  it('does not promote a subtype to its parent (#3098)', () => {
+    for (const disease of [
+      'Smoldering Multiple Myeloma',
+      'Plasma Cell Leukemia',
+      'Follicular Large B-Cell Lymphoma',
+      'Monoclonal B-Cell Lymphocytosis, CLL-Type',
+    ]) {
+      expect(diseaseToDiseaseCode(disease, 'myeloma')).toBeUndefined();
+    }
+  });
+
+  it('uses the disease type only when no diagnosis is named', () => {
+    expect(diseaseToDiseaseCode(undefined, 'myeloma')).toBe('C3242');
+    expect(diseaseToDiseaseCode('', 'cll')).toBe('C2987');
+    expect(diseaseToDiseaseCode(null, 'breast')).toBe('C9335');
+    expect(diseaseToDiseaseCode(undefined, 'other')).toBeUndefined();
+  });
+});

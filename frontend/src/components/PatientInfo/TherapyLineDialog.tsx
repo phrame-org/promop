@@ -20,6 +20,8 @@ interface Props {
   line?: EditableTherapyLine;
   /** Disease code for filtering regimens to this patient's disease. */
   diseaseCode?: string;
+  /** The record names a diagnosis the catalog does not support yet (#3098). */
+  diseaseUnsupported?: boolean;
   onClose: () => void;
   /** Receives the re-derived record so the tab updates without a refetch. */
   onAuthored: (patientInfo: Record<string, unknown>) => void;
@@ -62,6 +64,7 @@ export default function TherapyLineDialog({
   defaultLineNumber,
   line,
   diseaseCode,
+  diseaseUnsupported,
   onClose,
   onAuthored,
   connection,
@@ -565,7 +568,9 @@ export default function TherapyLineDialog({
                   <p className="text-xs text-muted-foreground mb-1.5">
                     {diseaseCode
                       ? 'No regimens found for this disease and line.'
-                      : 'No disease identified — search by name instead.'}
+                      : diseaseUnsupported
+                        ? 'No disease-specific regimens are available for this diagnosis yet. Search all regimens instead.'
+                        : 'No disease identified — search by name instead.'}
                   </p>
                   <button
                     type="button"

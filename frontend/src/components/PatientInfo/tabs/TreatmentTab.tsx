@@ -117,6 +117,8 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
 
   // Planned therapy regimen picker: load regimens for the patient's disease + next line.
   const diseaseCode = diseaseToDiseaseCode(formData?.disease, diseaseType);
+  // A named diagnosis with no catalog is not "no disease": it is unsupported.
+  const diseaseUnsupported = Boolean(formData?.disease) && !diseaseCode;
   // The authoring dialog counts the lines the record actually carries, not the
   // derived `therapy_lines_count`: an imported patient can have a non-zero
   // count with no line rows to edit, and Math.max(count, ...[]) then opened
@@ -237,7 +239,8 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
           personId={personId}
           defaultLineNumber={authoringLine}
           line={dialogState.mode === 'edit' ? dialogState.line : undefined}
-          diseaseCode={diseaseToDiseaseCode(formData?.disease, diseaseType)}
+          diseaseCode={diseaseCode}
+          diseaseUnsupported={diseaseUnsupported}
           onClose={() => setDialogState(null)}
           onAuthored={(info) => {
             invalidateWritableFieldsCache(personId);
@@ -314,7 +317,9 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
               {plannedRegimens.map((r) => <option key={r.code} value={r.title}>{r.title}</option>)}
             </select>
             {plannedError && <p role="alert" className="text-sm text-red-700">{plannedError}</p>}
-            {!diseaseCode && <p className="text-xs text-muted-foreground">Select a disease to see available therapies.</p>}
+            {!diseaseCode && (diseaseUnsupported
+              ? <p className="text-xs text-muted-foreground">No disease-specific planned therapies are available for this diagnosis yet.</p>
+              : <p className="text-xs text-muted-foreground">Select a disease to see available therapies.</p>)}
             {diseaseCode && !loadingPlanned && !plannedError && plannedRegimens.length === 0 && <p className="text-xs text-muted-foreground">No regimens are available for the next line.</p>}
             </>}
 
