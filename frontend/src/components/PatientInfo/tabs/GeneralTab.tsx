@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useVocabulary } from '@/hooks/useVocabulary';
 import { useCategoryObjects, useAllDiseaseMappings } from '@/hooks/useDiseaseCategories';
 import { editableWithoutFormStore, useWritableFields } from '@/hooks/useWritableFields';
@@ -95,8 +95,9 @@ export default function GeneralTab({
     ? calculateAge(formData.date_of_birth as string)
     : null;
 
-  // A stored point may be half-filled (an import set one side); either value
-  // means there is something to show and correct (#2616).
+  // The API keeps both coordinates or neither; the OR covers the moment a
+  // correction has cleared one side, which must not close the pair mid-edit
+  // (#2616).
   const hasCoordinate = (value: unknown) => value !== null && value !== undefined && value !== '';
   const hasCoordinates = hasCoordinate(formData?.latitude) || hasCoordinate(formData?.longitude);
   // Opened once, never closed on a keystroke: clearing the only recorded side
@@ -109,7 +110,21 @@ export default function GeneralTab({
   // A first point stays reachable from the empty state, but only through an
   // explicit action: the row must not look like two broken boxes, and must not
   // offer a write the caller cannot make (#2616 review).
-  const canAddCoordinates = !locked && editableWithoutFormStore(descriptors.latitude);
+  // The write is the pair: offering the action with one side refused would open
+  // a form that can never be completed (#2616 review).
+  const canAddCoordinates = !locked
+    && editableWithoutFormStore(descriptors.latitude)
+    && editableWithoutFormStore(descriptors.longitude);
+  // The action replaces the row that holds the button, so the revealed control
+  // must take the focus; otherwise a keyboard reader lands on <body> (#2616
+  // review).
+  const latitudeWrap = useRef<HTMLDivElement>(null);
+  const [focusCoordinate, setFocusCoordinate] = useState(false);
+  useEffect(() => {
+    if (!focusCoordinate || !coordinateEditorOpen) return;
+    latitudeWrap.current?.querySelector('input')?.focus();
+    setFocusCoordinate(false);
+  }, [focusCoordinate, coordinateEditorOpen]);
 
   /**
    * A measurement is an event, so it needs a date; a Person attribute is not, so
@@ -298,10 +313,19 @@ export default function GeneralTab({
               <p className="text-sm text-muted-foreground">Withheld or not recorded.</p>
             </div>
           ) : coordinateEditorOpen ? (
-            <>
+            <div ref={latitudeWrap} className="contents">
               {field('Latitude', 'latitude', 'number')}
               {field('Longitude', 'longitude', 'number')}
-            </>
+              {!hasCoordinates && (
+                <div className="sm:col-span-2">
+                  <button type="button"
+                    className="text-sm text-muted-foreground underline"
+                    onClick={() => setCoordinateEditorOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="space-y-1.5 sm:col-span-2">
               <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
@@ -311,7 +335,7 @@ export default function GeneralTab({
                   <>
                     {' '}
                     <button type="button" className="font-medium underline"
-                      onClick={() => setCoordinateEditorOpen(true)}>
+                      onClick={() => { setCoordinateEditorOpen(true); setFocusCoordinate(true); }}>
                       Add coordinates
                     </button>
                   </>

@@ -449,20 +449,39 @@ describe('GeneralTab — previously unreachable Person fields', () => {
     expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: /add coordinates/i }));
-    expect(screen.getByText(/^latitude$/i)).toBeInTheDocument();
-    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
-
-    const input = screen.getByText(/^latitude$/i).parentElement?.parentElement
+    const latitude = screen.getByText(/^latitude$/i).parentElement?.parentElement
       ?.querySelector('input');
-    fireEvent.change(input!, { target: { value: '42.36' } });
+    expect(latitude).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    // The button unmounts the row it sits in, so the revealed control must
+    // take focus or a keyboard reader lands on the document body.
+    await waitFor(() => expect(document.activeElement).toBe(latitude));
+
+    fireEvent.change(latitude!, { target: { value: '42.36' } });
     expect(onChange).toHaveBeenCalledWith('latitude', expect.anything());
+
+    // An abandoned first point can be closed again instead of leaving two
+    // empty boxes until the tab remounts.
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not recorded.')).toBeInTheDocument();
   });
 
-  it('does not offer first-point entry to a caller who cannot write (#2616)', async () => {
+  it('does not offer first-point entry when one side is refused (#2616)', async () => {
+    // The write is the pair, so one refused side is enough to withhold it.
     mockGet.mockResolvedValue({
       data: { ...PERSON_FIELDS, latitude: { ...profile('latitude', 'number'), writable: false } },
     });
     await renderTab({ city: 'Boston', person_id: 999 });
+    expect(await screen.findByText('Not recorded.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add coordinates/i })).not.toBeInTheDocument();
+  });
+
+  it('does not offer first-point entry when only longitude is refused (#2616)', async () => {
+    mockGet.mockResolvedValue({
+      data: { ...PERSON_FIELDS, longitude: { ...profile('longitude', 'number'), writable: false } },
+    });
+    await renderTab({ city: 'Boston', person_id: 1001 });
     expect(await screen.findByText('Not recorded.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /add coordinates/i })).not.toBeInTheDocument();
   });
@@ -521,6 +540,21 @@ describe('GeneralTab — coordinates', () => {
     expect(screen.getByText('Not recorded.')).toBeInTheDocument();
   });
 
+  it('treats 0 as a coordinate, in number and string form (#2616)', async () => {
+    // The API sends DecimalField values as strings, and 0 is the equator or the
+    // prime meridian; a truthiness refactor must not hide it.
+    await renderTab({ latitude: 0, longitude: 0, person_id: 1000 });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue('0')).toHaveLength(2);
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('treats "0" strings as a recorded point too (#2616)', async () => {
+    await renderTab({ latitude: '0', longitude: '0', person_id: 1002 });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue('0')).toHaveLength(2);
+  });
+
   it('shows a recorded point and keeps it correctable (#2616)', async () => {
     await renderTab({ latitude: 42.36, longitude: -71.06, person_id: 993 });
     expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
@@ -528,12 +562,6 @@ describe('GeneralTab — coordinates', () => {
     expect(screen.getByDisplayValue('42.36')).toBeEnabled();
     expect(screen.getByDisplayValue('-71.06')).toBeEnabled();
     expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
-  });
-
-  it('shows a half-filled point rather than hiding it (#2616)', async () => {
-    await renderTab({ latitude: 42.36, person_id: 994 });
-    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
-    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
   });
 
   it('renders a point read-only when the caller may not edit it (#2616)', async () => {
@@ -549,9 +577,9 @@ describe('GeneralTab — coordinates', () => {
     expect(screen.getByDisplayValue('-71.06')).toBeDisabled();
   });
 
-  it('says the point is withheld when demographics are redacted (#2616)', async () => {
-    // The serializer nulls the pair for a non-owner while suppression is on;
-    // that is consent-withheld, not "not recorded".
+  it('says the point may be withheld or unrecorded when demographics are redacted (#2616)', async () => {
+    // The serializer nulls the pair for a non-owner while suppression is on and
+    // cannot say whether a point existed, so the row must not pick one state.
     await renderTab({ city: null, demographics_redacted: true, person_id: 997 });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
@@ -583,10 +611,13 @@ describe('GeneralTab — coordinates', () => {
     // A federated host that does not send latitude/longitude must not offer a
     // field whose save it would refuse, and must not borrow the "not recorded"
     // wording either: withheld and unrecorded are different states (#2616).
-    await renderTab({ city: 'Boston', person_id: 992 }, vi.fn(), false);
+    await renderTab({ city: 'Boston', latitude: 42.36, longitude: -71.06, person_id: 992 }, vi.fn(), false);
     expect(await screen.findByText(/^city$/i)).toBeInTheDocument();
     expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^longitude$/i)).not.toBeInTheDocument();
+    // A present point must not leak through a withholding mount.
+    expect(screen.queryByDisplayValue('42.36')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('-71.06')).not.toBeInTheDocument();
     expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
   });
 });

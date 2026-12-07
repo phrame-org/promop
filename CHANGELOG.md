@@ -677,7 +677,8 @@ All notable changes to PRomop are documented here.
   record with a point still shows both (read-only when the caller may not
   edit, and kept mounted while a correction is typed), a record without one
   says "Not recorded." with an explicit **Add coordinates** action for a
-  caller who may write, a non-owner reading a record whose patient suppresses
+  caller who may write both sides (the pair opens focused on the first input
+  and can be cancelled), a non-owner reading a record whose patient suppresses
   demographics says "Withheld or not recorded.", and a host mounted through
   the federation adapter (`showCoordinates={false}`) gets neither — the states
   never read the same.
