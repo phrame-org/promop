@@ -9,6 +9,8 @@ worker like the vector retrieval's ``bge-small-en-v1.5``).
 
 Its contract is that of :func:`omop_core.mapping.suggestions.rank_candidates_jev`:
 ``(chosen, note, alternatives)``, with a score in ``alternatives`` for every candidate.
+It reads the source context Jev is sent, as words rather than JSON (#3123; see "what
+the model reads" below), so the two rankers judge the same evidence.
 Its scores are relevance scores, not calibrated probabilities, so a run uses its
 choice as a *vote* (see "Auto-approve on agreement") and Jev's probability stays the
 confidence a mapping stores.
@@ -49,10 +51,143 @@ def _get_model():
     return _model
 
 
+# --- what the model reads -----------------------------------------------------------
+#
+# A cross-encoder scores the words two texts share. So the source's text holds
+# everything the pipeline knows the source by, and a candidate is shown a fact beyond
+# its name only where the source states the same kind of fact in the same words: its
+# code system, when the source is expected in one. A label on one side alone is not
+# evidence; it is a word that may happen to match (#3123: "clinical observation" on a
+# source against LOINC's class of that name).
+#
+# The LOINC axes are not written out. The axis rules have already removed every
+# candidate that conflicts with an axis the source settled, so the candidates left
+# agree with the source on those axes, and writing them on both sides adds the same
+# words to every LOINC pair. Measured on 3,127 codes, it raised the scores and lowered
+# agreement with Jev (hematology 81% to 70%).
+
+#: Other names of the source shown after its description.
+MAX_NAMES = 4
+#: One name, the description, and one whole side of a pair, in characters: a pair far
+#: inside what the model reads in one pass, whatever a sending system attached. The
+#: description is cut short of the whole so that what follows it is never cut off.
+MAX_NAME_CHARS = 160
+MAX_DESCRIPTION_CHARS = 400
+MAX_TEXT_CHARS = 700
+#: Elements of the source resource whose display says what was measured or where,
+#: with the word the text gives them.
+_METADATA_FACTS = (('method', 'Method'), ('bodySite', 'Body site'))
+
+
+def _clean(value, limit=MAX_NAME_CHARS):
+    """*value* as one line of text, or '' for anything that is not text or a number."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return ''
+    return ' '.join(str(value).split())[:limit]
+
+
+def _concept_text(value):
+    """The display of a FHIR CodeableConcept or string: its text, else its first coding's."""
+    if isinstance(value, str):
+        return _clean(value)
+    if not isinstance(value, dict):
+        return ''
+    if isinstance(value.get('text'), str) and value['text'].strip():
+        return _clean(value['text'])
+    for coding in value.get('coding') if isinstance(value.get('coding'), list) else []:
+        if isinstance(coding, dict) and _clean(coding.get('display')):
+            return _clean(coding['display'])
+    return ''
+
+
+def _resource(metadata):
+    """The resource in stored source metadata: under ``fhir``, or the metadata itself."""
+    if not isinstance(metadata, dict):
+        return {}
+    return metadata['fhir'] if isinstance(metadata.get('fhir'), dict) else metadata
+
+
+def _metadata_names(metadata, source_code):
+    """What the sending system called the code: ``code.text`` and its codings' displays.
+
+    The coding that is the source code itself comes first. A resource that lists more
+    codings than :data:`MAX_NAMES` is naming a panel (Epic files a set of vital signs
+    under one resource, each with its LOINC), and the displays of the others would be
+    the names of other tests, so only its own is taken.
+    """
+    resource = _resource(metadata)
+    code = resource.get('code')
+    names = []
+    if isinstance(code, dict):
+        names.append(_clean(code.get('text')))
+        codings = [c for c in code.get('coding') if isinstance(c, dict)] \
+            if isinstance(code.get('coding'), list) else []
+        own = [c for c in codings if source_code and _clean(c.get('code')) == _clean(source_code)]
+        others = [c for c in codings if c not in own] if len(codings) <= MAX_NAMES else []
+        names += [_clean(c.get('display')) for c in own + others]
+    elif isinstance(code, str):
+        names.append(_clean(code))
+    for key in ('display', 'text'):
+        if isinstance(metadata, dict) and isinstance(metadata.get(key), str):
+            names.append(_clean(metadata[key]))
+    return [n for n in names if n]
+
+
+def _other_names(ctx, known):
+    """Names of the source beyond *known*, most direct first, each once."""
+    snomed = ctx.get('snomed') if isinstance(ctx.get('snomed'), dict) else {}
+    loaded = ctx.get('loaded_source_concept') if isinstance(ctx.get('loaded_source_concept'), dict) else {}
+    names = [
+        *_metadata_names(ctx.get('source_metadata'), ctx.get('code')),
+        _clean(loaded.get('name')),
+        _clean(ctx.get('umls_preferred_name')),
+        *(_clean(r.get('concept_name')) for r in snomed.get('references') or [] if isinstance(r, dict)),
+    ]
+    seen, out = {k.casefold() for k in known}, []
+    for name in names:
+        if name and name.casefold() not in seen:
+            seen.add(name.casefold())
+            out.append(name)
+    return out[:MAX_NAMES]
+
+
+def _expected_vocabulary(ctx):
+    expected = ctx.get('expected_vocabulary')
+    return _clean(expected.get('vocabulary_id')) if isinstance(expected, dict) else ''
+
+
+def _join(parts):
+    return '. '.join(p.rstrip('.') for p in parts if p)[:MAX_TEXT_CHARS]
+
+
 def _source_text(source_value, source_description, source_context):
+    """Everything the source context says the source is, as one line of words.
+
+    The description first, as before; then the other names the context holds for it
+    (what the sending system attached, the loaded source concept, UMLS, the SNOMED
+    concept it means at least), the method and body site the resource names, and the
+    code system a fitting answer is expected in. These come from the context Jev is
+    sent (:func:`suggestions.rank_candidates_jev`). The rest of the metadata reaches
+    the ranking through what the pipeline derives from it: a unit, a value type or a
+    specimen settles a LOINC axis, which decides the candidates both rankers are
+    shown; a laboratory category or an attached LOINC sets the expected code system.
+    """
     ctx = source_context if isinstance(source_context, dict) else {}
-    text = (source_description or ctx.get('original_description') or '').strip()
-    return text or str(source_value or '').strip()
+    text = _clean(source_description, MAX_DESCRIPTION_CHARS) \
+        or _clean(ctx.get('original_description'), MAX_DESCRIPTION_CHARS) or _clean(source_value)
+    parts = [text]
+    names = _other_names(ctx, known=[text])
+    if names:
+        parts.append('Also called: ' + '; '.join(names))
+    resource = _resource(ctx.get('source_metadata'))
+    for key, word in _METADATA_FACTS:
+        fact = _concept_text(resource.get(key))
+        if fact:
+            parts.append(f'{word}: {fact}')
+    expected = _expected_vocabulary(ctx)
+    if expected:
+        parts.append(f'Code system: {expected}')
+    return _join(parts)
 
 
 def _synonym_text(synonym):
@@ -67,11 +202,20 @@ def _synonym_text(synonym):
     return str(synonym or '').strip()
 
 
-def _candidate_text(candidate):
-    parts = [str(candidate.get('concept_name') or '').strip()]
+def _candidate_text(candidate, source_context=None):
+    """A candidate's name and matched synonyms, and its code system where one is expected.
+
+    With no source context, or one that expects no code system, this is the name and
+    synonyms alone.
+    """
+    ctx = source_context if isinstance(source_context, dict) else {}
+    names = [str(candidate.get('concept_name') or '').strip()]
     synonyms = [_synonym_text(s) for s in candidate.get('matched_synonyms') or []]
-    parts += [s for s in synonyms if s][:MAX_SYNONYMS]
-    return '; '.join(p for p in parts if p)
+    names += [s for s in synonyms if s][:MAX_SYNONYMS]
+    parts = ['; '.join(n for n in names if n)]
+    if _expected_vocabulary(ctx) and _clean(candidate.get('vocabulary_id')):
+        parts.append(f"Code system: {_clean(candidate.get('vocabulary_id'))}")
+    return _join(parts)
 
 
 def _sigmoid(x):
@@ -126,7 +270,7 @@ def rank_candidates_reranker(source_value, candidates, source_description='', *,
         return unavailable('model_unavailable', 'The reranker model could not be loaded.', exc)
 
     query = _source_text(source_value, source_description, source_context)
-    pairs = [(query, _candidate_text(c)) for c in candidates]
+    pairs = [(query, _candidate_text(c, source_context)) for c in candidates]
     try:
         scores = _unit_scores(model.predict(pairs, batch_size=BATCH_SIZE))
         if len(scores) != len(candidates) or not all(math.isfinite(s) for s in scores):
