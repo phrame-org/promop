@@ -12,7 +12,7 @@ from django.apps import apps as django_apps
 from omop_core.models import Concept, FieldChoice, FieldConceptMapping
 from omop_core.services.multi_answer import normalise_single
 from omop_core.services.patient_record_service import (
-    _get_mm_specific_data, refresh_patient_record,
+    _get_mm_specific_data, derive_meets_crab, refresh_patient_record,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from tests.factories import (
@@ -22,6 +22,8 @@ from tests.factories import (
 pytestmark = pytest.mark.django_db
 
 migration = importlib.import_module('omop_core.migrations.0391_bone_lesion_count_3076')
+presence_migration = importlib.import_module(
+    'omop_core.migrations.0392_bone_lesion_presence_3076')
 BONE_COUNT = 'hko:number-of-bone-lesions'
 
 
@@ -49,15 +51,61 @@ def test_migration_mints_the_concept_and_the_three_answers():
     ]
 
 
-def test_a_legacy_presence_record_value_becomes_unknown():
+def test_a_legacy_presence_record_value_keeps_its_presence():
     from omop_core.models import PatientRecord
 
     person = PersonFactory()
-    PatientRecord.objects.create(person=person, bone_lesions='Present')
+    PatientRecord.objects.create(person=person, bone_lesions='Absent')
+
+    migration.seed_bone_lesion_count(django_apps, None)
+    assert PatientRecord.objects.get(person=person).bone_lesions == 'Absent'
+
+    presence_migration.backfill_presence(django_apps, None)
+
+    record = PatientRecord.objects.get(person=person)
+    assert record.bone_lesions is None
+    assert record.bone_lesion_presence is False
+
+
+def test_a_legacy_count_is_normalised_and_counts_as_presence():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    PatientRecord.objects.create(person=person, bone_lesions='More than 2')
+
+    migration.seed_bone_lesion_count(django_apps, None)
+    presence_migration.backfill_presence(django_apps, None)
+
+    record = PatientRecord.objects.get(person=person)
+    assert record.bone_lesions == 'more than 2'
+    assert record.bone_lesion_presence is True
+
+
+@pytest.mark.parametrize('legacy', ['More than 2', '>2', '3'])
+def test_a_recognised_count_spelling_is_not_cleared(legacy):
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    PatientRecord.objects.create(person=person, bone_lesions=legacy)
 
     migration.seed_bone_lesion_count(django_apps, None)
 
-    assert PatientRecord.objects.get(person=person).bone_lesions is None
+    assert PatientRecord.objects.get(person=person).bone_lesions == 'more than 2'
+
+
+def test_an_unknown_answer_loses_the_count_but_not_an_invented_presence():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    PatientRecord.objects.create(person=person, bone_lesions='Unknown')
+
+    migration.seed_bone_lesion_count(django_apps, None)
+    presence_migration.backfill_presence(django_apps, None)
+    presence_migration.backfill_presence(django_apps, None)
+
+    record = PatientRecord.objects.get(person=person)
+    assert record.bone_lesions is None
+    assert record.bone_lesion_presence is None
 
 
 def test_a_retired_presence_answer_is_not_offered():
@@ -103,15 +151,88 @@ def test_a_full_refresh_keeps_the_normalized_bucket():
     assert refresh_patient_record(person).bone_lesions == 'more than 2'
 
 
-def test_a_presence_only_fact_leaves_the_count_empty():
+def test_a_presence_only_fact_keeps_presence_and_leaves_the_count_empty():
     person = PersonFactory()
-    present = ConceptFactory()
     MeasurementFactory(
-        person=person, measurement_source_value='24646-7',
-        value_as_concept_id=present.concept_id,
+        person=person, measurement_source_value='24646-7', value_as_number=1,
     )
 
-    assert 'bone_lesions' not in _get_mm_specific_data(person)
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert data['bone_lesion_presence'] is True
+
+
+def test_a_negative_presence_fact_is_crab_evidence():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7', value_as_number=0,
+    )
+
+    data = _get_mm_specific_data(person)
+    record = PatientRecord(
+        person=person, hemoglobin_g_dl=12, serum_calcium_mg_dl=9,
+        creatinine_clearance_ml_min=60,
+        bone_lesion_presence=data['bone_lesion_presence'],
+    )
+
+    assert derive_meets_crab(record) is False
+
+
+def test_a_positive_presence_fact_is_crab_evidence():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7', value_as_number=1,
+    )
+
+    data = _get_mm_specific_data(person)
+    record = PatientRecord(
+        person=person, hemoglobin_g_dl=12, serum_calcium_mg_dl=9,
+        creatinine_clearance_ml_min=60,
+        bone_lesion_presence=data['bone_lesion_presence'],
+    )
+
+    assert derive_meets_crab(record) is True
+
+
+def test_a_count_is_presence_and_wins_over_a_presence_fact():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7', value_as_number=0,
+        measurement_date='2026-01-01',
+    )
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=2,
+        measurement_date='2026-01-02',
+    )
+
+    data = _get_mm_specific_data(person)
+    assert data['bone_lesions'] == '2'
+    assert data['bone_lesion_presence'] is True
+
+
+def test_a_full_refresh_keeps_a_negative_presence_fact_for_crab():
+    """The CB contract: normal labs plus "no lesions seen" is "not met"."""
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    PatientRecord.objects.create(
+        person=person, hemoglobin_g_dl=12, serum_calcium_mg_dl=9,
+        creatinine_clearance_ml_min=60,
+        user_edited_fields=[
+            'hemoglobin_g_dl', 'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
+        ],
+    )
+    MeasurementFactory(
+        person=person, measurement_source_value='24646-7', value_as_number=0,
+    )
+
+    record = refresh_patient_record(person)
+    assert record.bone_lesion_presence is False
+    assert record.meets_crab is False
 
 
 def test_a_count_is_read_by_its_resolved_concept_too():
@@ -137,6 +258,17 @@ def test_a_greater_than_operator_keeps_the_more_than_two_bucket():
     )
 
     assert _get_mm_specific_data(person)['bone_lesions'] == 'more than 2'
+
+
+def test_an_equality_operator_keeps_an_exact_count():
+    person = PersonFactory()
+    operator = ConceptFactory(concept_code='=')
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=operator, value_as_number=2,
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesions'] == '2'
 
 
 def test_a_plain_patch_cannot_store_a_presence_answer():

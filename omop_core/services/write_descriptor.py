@@ -481,6 +481,9 @@ _COMPUTED_INPUTS = {
         'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
         'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions',
     ],
+    # Derived from the count bucket or a presence-only fact (#3076); the count
+    # is the editable surface, and CRAB reads this when the bucket is empty.
+    'bone_lesion_presence': ['bone_lesions'],
     'tnbc_status': [
         'estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status',
     ],

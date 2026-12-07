@@ -226,7 +226,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 39
+DERIVATION_VERSION = 40
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -5297,13 +5297,19 @@ def derive_meets_crab(patient_info: PatientRecord):
         renal = creatinine > Decimal('2')
     else:
         renal = None
+    bone = _bone_lesions_component(patient_info.bone_lesions)
+    if bone is None and patient_info.bone_lesion_presence is not None:
+        # The count bucket is the newer, more specific answer (#3076); a
+        # presence-only fact still counts as an assessed bone arm, and its
+        # negative answer is what lets a full work-up say "not met".
+        bone = bool(patient_info.bone_lesion_presence)
     components = [
         # 0 g/dL fits the column but is an ETL placeholder, not a blood count:
         # unknown, as in the OMOP fallback.
         None if hgb is None or hgb <= 0 else hgb < Decimal('10'),
         None if calcium is None else calcium > Decimal('11'),
         renal,
-        _bone_lesions_component(patient_info.bone_lesions),
+        bone,
     ]
     if any(component is True for component in components):
         return True
@@ -5684,8 +5690,11 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     }
     # `bone_lesions` is a count bucket, not presence (#3076). Only the local
     # count concept populates it: a LOINC 24646-7 presence fact leaves the
-    # count unknown, and a count for another site is a different concept.
+    # count unknown, and a count for another site is a different concept. The
+    # presence fact is not discarded: it answers `bone_lesion_presence`, which
+    # CRAB's bone arm reads when the bucket is empty.
     BONE_LESION_COUNT_CODE = 'hko:number-of-bone-lesions'
+    BONE_LESION_PRESENCE_CODE = '24646-7'
 
     def _coerce_mm_boolean(number_value, string_value):
         if number_value is not None:
@@ -5719,6 +5728,15 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
                 return 'more than 2' if number >= 2 else None
             if operator == '>=':
                 return 'more than 2' if number >= 3 else None
+            if operator in ('=', '=='):
+                # An explicit exact count, e.g. an imported "exactly 2".
+                if number != int(number):
+                    return None
+                if number == 1:
+                    return '1'
+                if number == 2:
+                    return '2'
+                return 'more than 2' if number > 2 else None
             if operator:
                 # "<" / "<=" describe a ceiling, not a count.
                 return None
@@ -5775,11 +5793,35 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     count_rows += _union_by_code_and_source(
         snapshot, [BONE_LESION_COUNT_CODE], table='observation')
     count_rows.sort(key=_fact_recency_key, reverse=True)
+    count_present = False
     for row in count_rows:
         count = _bone_lesion_count(row)
         if count is not None:
             data['bone_lesions'] = count
+            count_present = True
             break
+
+    # The presence fact is evidence on its own: "no lesions seen" is what lets
+    # a fully negative CRAB work-up answer "not met" instead of "unknown". A
+    # count is itself presence, so it wins; otherwise the newest fact that
+    # states an answer decides, and a fact that states neither leaves it unset.
+    presence = None
+    presence_rows = list(_rows_by_sources(snapshot, [BONE_LESION_PRESENCE_CODE]))
+    presence_rows += _rows_by_sources(
+        snapshot, [BONE_LESION_PRESENCE_CODE], table='observation')
+    presence_rows.sort(key=_fact_recency_key, reverse=True)
+    for row in presence_rows:
+        value = _coerce_mm_boolean(
+            getattr(row, 'value_as_number', None),
+            getattr(row, 'value_as_string', None),
+        )
+        if value is not None:
+            presence = value
+            break
+    if count_present:
+        presence = True
+    if presence is not None:
+        data['bone_lesion_presence'] = presence
 
     # ── meets_slim: derived from plasma cells and FLC ratio in OMOP ─────────
     slim_components = _slim_components_from_snapshot(snapshot)
