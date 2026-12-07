@@ -427,7 +427,10 @@ describe('GeneralTab — previously unreachable Person fields', () => {
   });
 
   it('renders each of them, and none read-only', async () => {
-    await renderTab({ phone_number: '617-555-0100', facility_name: 'Dana-Farber' });
+    await renderTab({
+      phone_number: '617-555-0100', facility_name: 'Dana-Farber',
+      latitude: 42.36, longitude: -71.06,
+    });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     for (const name of Object.keys(PERSON_FIELDS)) {
@@ -435,6 +438,33 @@ describe('GeneralTab — previously unreachable Person fields', () => {
     }
     expect(screen.getByDisplayValue('617-555-0100')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Dana-Farber')).toBeInTheDocument();
+    // The point is reachable on a record that has one (#2616 keeps that).
+    expect(screen.getByDisplayValue('42.36')).toBeEnabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeEnabled();
+  });
+
+  it('adds a first point through an explicit action, not empty boxes (#2616)', async () => {
+    const onChange = vi.fn();
+    await renderTab({ city: 'Boston', person_id: 998 }, onChange);
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: /add coordinates/i }));
+    expect(screen.getByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+
+    const input = screen.getByText(/^latitude$/i).parentElement?.parentElement
+      ?.querySelector('input');
+    fireEvent.change(input!, { target: { value: '42.36' } });
+    expect(onChange).toHaveBeenCalledWith('latitude', expect.anything());
+  });
+
+  it('does not offer first-point entry to a caller who cannot write (#2616)', async () => {
+    mockGet.mockResolvedValue({
+      data: { ...PERSON_FIELDS, latitude: { ...profile('latitude', 'number'), writable: false } },
+    });
+    await renderTab({ city: 'Boston', person_id: 999 });
+    expect(await screen.findByText('Not recorded.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add coordinates/i })).not.toBeInTheDocument();
   });
 
   it('gives clinician validation its own section', async () => {
@@ -525,7 +555,7 @@ describe('GeneralTab — coordinates', () => {
     await renderTab({ city: null, demographics_redacted: true, person_id: 997 });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
-    expect(screen.getByText('Withheld.')).toBeInTheDocument();
+    expect(screen.getByText('Withheld or not recorded.')).toBeInTheDocument();
     expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
   });
 

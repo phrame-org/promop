@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useVocabulary } from '@/hooks/useVocabulary';
 import { useCategoryObjects, useAllDiseaseMappings } from '@/hooks/useDiseaseCategories';
-import { useWritableFields } from '@/hooks/useWritableFields';
+import { editableWithoutFormStore, useWritableFields } from '@/hooks/useWritableFields';
 import ClinicalField from '../ClinicalField';
 import TreatingInstitutionField from '../TreatingInstitutionField';
 import Section from '../Section';
@@ -106,6 +106,10 @@ export default function GeneralTab({
   useEffect(() => {
     if (hasCoordinates) setCoordinateEditorOpen(true);
   }, [hasCoordinates]);
+  // A first point stays reachable from the empty state, but only through an
+  // explicit action: the row must not look like two broken boxes, and must not
+  // offer a write the caller cannot make (#2616 review).
+  const canAddCoordinates = !locked && editableWithoutFormStore(descriptors.latitude);
 
   /**
    * A measurement is an event, so it needs a date; a Person attribute is not, so
@@ -281,15 +285,17 @@ export default function GeneralTab({
               matcher measures distance to sites from it). A record without one
               says so instead of offering two empty boxes a reader takes for a
               broken control; the postal-code lookup fills city and region, not
-              the point. A host that withholds precise location passes
-              showCoordinates={false} and gets neither, so "not recorded" and
-              "withheld" never read the same (#2616). */}
+              the point, and a first point is added through an explicit action.
+              A host mounted through the federation adapter gets neither (the
+              `showCoordinates={false}` mount), so withheld and unrecorded never
+              read the same (#2616). */}
           {showCoordinates && (formData?.demographics_redacted ? (
             // The serializer nulls the point for a non-owner when the patient
-            // suppresses demographics; that is withheld, not unrecorded.
+            // suppresses demographics. It cannot say whether a point exists, so
+            // the row must not claim either way.
             <div className="space-y-1.5 sm:col-span-2">
               <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
-              <p className="text-sm text-muted-foreground">Withheld.</p>
+              <p className="text-sm text-muted-foreground">Withheld or not recorded.</p>
             </div>
           ) : coordinateEditorOpen ? (
             <>
@@ -299,7 +305,18 @@ export default function GeneralTab({
           ) : (
             <div className="space-y-1.5 sm:col-span-2">
               <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
-              <p className="text-sm text-muted-foreground">Not recorded.</p>
+              <p className="text-sm text-muted-foreground">
+                Not recorded.
+                {canAddCoordinates && (
+                  <>
+                    {' '}
+                    <button type="button" className="font-medium underline"
+                      onClick={() => setCoordinateEditorOpen(true)}>
+                      Add coordinates
+                    </button>
+                  </>
+                )}
+              </p>
             </div>
           ))}
         </div>
