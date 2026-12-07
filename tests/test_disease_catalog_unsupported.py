@@ -146,15 +146,42 @@ def test_an_outcome_only_catalog_counts_as_supported():
         row['code'] for row in outcomes_for_disease('Smoldering Multiple Myeloma')}
 
 
+def test_relevance_does_not_readd_the_parent_from_a_flattened_condition(monkeypatch):
+    from tests.factories import ConditionOccurrenceFactory, ConceptFactory
+    record = PatientRecordFactory(disease='Plasma Cell Leukemia')
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Plasma cell leukemia', category='MM')
+    ConditionOccurrenceFactory(
+        person=record.person,
+        condition_concept=ConceptFactory(
+            concept_name='Plasma cell leukemia', concept_code='PCL-TEST'),
+        condition_source_value='Plasma cell leukemia',
+    )
+    # The condition's signal derives the record; put the subtype back as the
+    # primary a curator typed, without a second refresh.
+    record.__class__.objects.filter(pk=record.pk).update(
+        disease='Plasma Cell Leukemia')
+    record.refresh_from_db()
+    monkeypatch.setattr(disease_relevance, 'diseases', lambda: ('MM', 'BC'))
+
+    assert disease_relevance.patient_diseases(record.person) == []
+
+
 def test_the_patient_read_serves_the_server_resolved_catalog_code():
     from patient_portal.api.serializers import PatientRecordSerializer
     DiseaseCategoryMapping.objects.create(
         disease_name='Carcinoma of breast', category='BC')
 
     bc = PatientRecordFactory(disease='Carcinoma of breast')
-    assert PatientRecordSerializer(bc).data['disease_catalog_code'] == 'C9335'
+    data = PatientRecordSerializer(bc).data
+    assert data['disease_catalog_code'] == 'C9335'
+    assert data['disease_catalog_for'] == 'Carcinoma of breast'
     smm = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
     assert PatientRecordSerializer(smm).data['disease_catalog_code'] is None
+    skipped = PatientRecordSerializer(
+        bc, context={'skip_disease_catalog': True}).data
+    assert 'disease_catalog_code' not in skipped
+    assert 'disease_catalog_for' not in skipped
 
 
 def test_relevance_does_not_promote_a_subtype(monkeypatch):

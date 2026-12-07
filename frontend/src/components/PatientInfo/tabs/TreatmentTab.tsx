@@ -118,13 +118,17 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
   // Planned therapy regimen picker: load regimens for the patient's disease + next line.
   const diseaseCode = diseaseToDiseaseCode(
     formData?.disease, diseaseType,
-    formData?.disease_catalog_code as string | null | undefined);
+    formData?.disease_catalog_code as string | null | undefined,
+    formData?.disease_catalog_for as string | null | undefined);
   // A named diagnosis with no catalog is not "no disease": it is unsupported.
-  // Blank and the `Other` sentinel name no diagnosis.
-  const namedDisease = typeof formData?.disease === 'string'
-    && formData.disease.trim().length > 0
-    && formData.disease.trim().toLowerCase() !== 'other';
+  // Blank and the `Other` sentinel name no diagnosis; `Other` has no
+  // disease-specific regimens but keeps the default outcomes.
+  const diseaseText = typeof formData?.disease === 'string'
+    ? formData.disease.trim() : '';
+  const isOther = diseaseText.toLowerCase() === 'other';
+  const namedDisease = diseaseText.length > 0 && !isOther;
   const diseaseUnsupported = namedDisease && !diseaseCode;
+  const noDiseaseSpecificCatalog = diseaseUnsupported || isOther;
   // The authoring dialog counts the lines the record actually carries, not the
   // derived `therapy_lines_count`: an imported patient can have a non-zero
   // count with no line rows to edit, and Math.max(count, ...[]) then opened
@@ -304,7 +308,7 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
         </ul> : <p className="text-sm text-muted-foreground">{String(formData.supportive_therapies || 'No supportive therapies recorded.')}</p>}
       </Section>
       {supportiveDialog && personId !== null && !readOnly && <SupportiveTherapyDialog
-        personId={personId} diseaseCode={diseaseCode} diseaseUnsupported={diseaseUnsupported} course={supportiveDialog.course}
+        personId={personId} diseaseCode={diseaseCode} diseaseUnsupported={noDiseaseSpecificCatalog} course={supportiveDialog.course}
         onClose={() => setSupportiveDialog(null)} onSaved={(info) => onRecordRefreshed?.(info)}
       />}
 
@@ -323,7 +327,7 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
               {plannedRegimens.map((r) => <option key={r.code} value={r.title}>{r.title}</option>)}
             </select>
             {plannedError && <p role="alert" className="text-sm text-red-700">{plannedError}</p>}
-            {!diseaseCode && (diseaseUnsupported
+            {!diseaseCode && (noDiseaseSpecificCatalog
               ? <p className="text-xs text-muted-foreground">No disease-specific planned therapies are available for this diagnosis yet.</p>
               : <p className="text-xs text-muted-foreground">Select a disease to see available therapies.</p>)}
             {diseaseCode && !loadingPlanned && !plannedError && plannedRegimens.length === 0 && <p className="text-xs text-muted-foreground">No regimens are available for the next line.</p>}

@@ -37,6 +37,12 @@ Two things are deliberately still on the legacy path until their phase:
   category until Phase 4 rewrites the scopes, so an SMM record can show the MM
   section while its catalog/relevance set is empty. That is the known Phase 4
   gap, not a second identity rule.
+- **A condition-derived secondary cancer** is still canonicalized by
+  derivation, so a PCL condition becomes the `multiple-myeloma` key. The
+  relevance reader drops the primary's own legacy parent from the secondary set
+  (so a PCL primary does not get MM back), but a genuinely distinct parent
+  cancer on the same record is not distinguishable until Phase 7; that
+  correction is the Phase 7 audit, not a new identity rule.
 
 `Disease.code` and every primary key stay as they are. The 19 new codes are the
 proposal in `docs/disease_taxonomy_codes.csv` in the Phase 1 artifact (#3064;
@@ -51,7 +57,8 @@ display alias in Phase 2 after a collision check (no other row holds that title)
 ## Supported means "has a catalog"
 
 A disease is supported when it is one of the six catalog-backed codes, or when
-its exact `Disease` row has at least one `DiseaseTherapyRegimen` link. Every
+its exact `Disease` row has at least one `DiseaseTherapyRegimen` or
+`TherapyOutcome` link. Every
 other exact diagnosis is **explicitly unsupported**: it gets an empty answer,
 never a parent's catalog and never the unscoped defaults by accident.
 

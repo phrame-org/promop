@@ -56,7 +56,9 @@ export default function TherapyLinesPanel({ store, readOnly = false, onChanged, 
   const nextLine = lastRecordedLine + 1;
   const diseaseName = state.values.disease;
   const diseaseCode = diseaseToDiseaseCode(
-    diseaseName, 'other', state.values.disease_catalog_code as string | null | undefined);
+    diseaseName, 'other',
+    state.values.disease_catalog_code as string | null | undefined,
+    state.values.disease_catalog_for as string | null | undefined);
   // A named diagnosis with no catalog is not "no disease" (#3098).
   const namedDisease = typeof diseaseName === 'string'
     && diseaseName.trim().length > 0

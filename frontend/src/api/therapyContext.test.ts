@@ -33,6 +33,13 @@ describe('diseaseToDiseaseCode', () => {
     // An absent server value still resolves the six exact spellings.
     expect(diseaseToDiseaseCode('Multiple Myeloma', 'other', null))
       .toBe('C3242');
+    // The code belongs to the diagnosis it resolved; an edited disease must
+    // not inherit the previous one's catalog.
+    expect(diseaseToDiseaseCode(
+      'Smoldering Multiple Myeloma', 'other', 'C3242', 'Multiple Myeloma'))
+      .toBeUndefined();
+    expect(diseaseToDiseaseCode(
+      'Multiple Myeloma', 'other', 'C3242', 'Multiple Myeloma')).toBe('C3242');
   });
 
   it('uses the disease type only when no diagnosis is named', () => {

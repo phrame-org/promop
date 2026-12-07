@@ -73,10 +73,14 @@ def disease_code(value):
     aliases = {
         'bc': 'BC', 'breast': 'BC', 'breast cancer': 'BC',
         'mm': 'MM', 'myeloma': 'MM', 'multiple myeloma': 'MM',
+        'multiple myeloma (disorder)': 'MM',
         'fl': 'FL', 'lymphoma': 'FL', 'follicular lymphoma': 'FL',
+        'follicular lymphoma (disorder)': 'FL',
         'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
         'cll': 'CLL', 'chronic lymphocytic leukemia': 'CLL',
         'chronic lymphocytic leukaemia': 'CLL',
+        'chronic lymphocytic leukemia (disorder)': 'CLL',
+        'chronic lymphocytic leukaemia (disorder)': 'CLL',
         'dlbcl': 'DLBCL', 'diffuse large b cell lymphoma': 'DLBCL',
     }
     code = aliases.get(key)

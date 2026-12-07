@@ -323,9 +323,12 @@ export class PatientFormStore {
   ): Promise<Record<string, FormFieldDescriptor>> => {
     if (fields.planned_therapies?.options_source !== 'therapy_regimens') return fields;
     const enriched = { ...fields };
-    const namedDisease = typeof values.disease === 'string' && values.disease.trim().length > 0;
+    const namedDisease = typeof values.disease === 'string'
+      && values.disease.trim().length > 0;
     const disease = diseaseToDiseaseCode(
-      values.disease, 'other', values.disease_catalog_code as string | null | undefined);
+      values.disease, 'other',
+      values.disease_catalog_code as string | null | undefined,
+      values.disease_catalog_for as string | null | undefined);
     try {
       if (!disease && namedDisease) {
         // The record names a diagnosis the catalog has no rows for yet. Say so

@@ -37,9 +37,17 @@ export function diseaseToDiseaseCode(
   disease: unknown,
   diseaseType = 'other',
   catalogCode?: string | null,
+  catalogFor?: string | null,
 ): string | undefined {
   // The server owns disease identity: its exact code wins when it sent one.
-  if (typeof catalogCode === 'string' && catalogCode.trim()) return catalogCode.trim();
+  // It describes `catalogFor`; after an unsaved disease edit the code belongs
+  // to the previous diagnosis and must not be reused.
+  const sameDisease = typeof catalogFor !== 'string' || !catalogFor.trim()
+    || (typeof disease === 'string'
+      && catalogFor.trim().toLowerCase() === disease.trim().toLowerCase());
+  if (sameDisease && typeof catalogCode === 'string' && catalogCode.trim()) {
+    return catalogCode.trim();
+  }
   if (typeof disease === 'string') {
     const text = disease.trim().toLowerCase().replace(/\s+/g, ' ');
     // A named diagnosis resolves exactly or not at all; the category tab is

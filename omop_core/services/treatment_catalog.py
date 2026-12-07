@@ -30,7 +30,7 @@ REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secon
 
 _CATEGORY_TO_NCI = {
     'BC': 'C9335', 'MM': 'C3242', 'FL': 'C3209',
-    'CLL': 'C2987', 'MCL': 'MCL', 'Other': '',
+    'CLL': 'C2987', 'MCL': 'MCL', 'DLBCL': 'DLBCL', 'Other': '',
 }
 
 
@@ -53,11 +53,15 @@ _ALIASES = {
     'bc': 'C9335', 'breast': 'C9335', 'breast cancer': 'C9335',
     'c3242': 'C3242',
     'mm': 'C3242', 'myeloma': 'C3242', 'multiple myeloma': 'C3242',
+    'multiple myeloma (disorder)': 'C3242',
     'c3209': 'C3209',
     'fl': 'C3209', 'follicular lymphoma': 'C3209',
+    'follicular lymphoma (disorder)': 'C3209',
     'c2987': 'C2987',
     'cll': 'C2987', 'chronic lymphocytic leukemia': 'C2987',
     'chronic lymphocytic leukaemia': 'C2987',
+    'chronic lymphocytic leukemia (disorder)': 'C2987',
+    'chronic lymphocytic leukaemia (disorder)': 'C2987',
     'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
     'dlbcl': 'DLBCL', 'diffuse large b-cell lymphoma': 'DLBCL',
     'other': 'Other',
@@ -116,6 +120,10 @@ def disease_code(value):
             code = _CATEGORY_TO_NCI.get(category)
             if code:
                 return code
+            # An installation's own category may be a Disease row itself.
+            row = disease_row(category)
+            if row is not None:
+                return row.code
     except DatabaseError:
         pass  # Table may not exist during early migrations
     return value or ''
