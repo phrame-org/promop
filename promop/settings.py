@@ -1026,7 +1026,10 @@ CELERY_BEAT_SCHEDULE = {}
 if OURA_BACKGROUND_SYNC_HOURS > 0:
     CELERY_BEAT_SCHEDULE['oura-background-sync'] = {
         'task': 'patient_portal.sync_oura_accounts',
-        'schedule': OURA_BACKGROUND_SYNC_HOURS * 3600,
+        # Asked every quarter hour; the task queues only accounts not read in
+        # OURA_BACKGROUND_SYNC_HOURS. Beat's clock restarts with the worker, so
+        # an entry as long as the interval would never fire where deploys are frequent.
+        'schedule': 15 * 60,
     }
 
 

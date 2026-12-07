@@ -38328,39 +38328,69 @@ class OuraOAuthEndpointTest(TestCase):
 
     def test_the_background_sync_stores_an_accounts_days_with_nobody_signed_in(self):
         from omop_core.models import OuraConnection, WearableUpload
-        row = self._connect()
+        row = self._connect(connected_by=self.identity)
         outcome, _ = self._background(row.pk)
         self.assertEqual(outcome, 'synced')
         self.assertEqual(self._steps(), [8200.0])
         self.assertIsNotNone(OuraConnection.objects.get().last_sync_at)
-        # The same monthly history row a patient's own sync writes to.
-        self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='oura').count(), 1)
+        # The same monthly history row a patient's own sync writes to, in their name.
+        upload = WearableUpload.objects.get(person=self.person, device_type='oura')
+        self.assertEqual(upload.uploaded_by_id, self.identity.pk)
         # A later round replaces the day, as the patient's own sync does.
         OuraConnection.objects.update(last_sync_at=timezone.now() - timedelta(hours=4))
         self._background(row.pk, self._days(steps=9100))
         self.assertEqual(self._steps(), [9100.0])
         self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='oura').count(), 1)
+        # Right after a sync there is nothing to read again.
+        outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'recent')
+        fetch.assert_not_called()
+
+    def test_the_background_sync_is_only_for_the_account_that_is_still_the_records_patient(self):
+        from patient_portal.models import PatientUser
+        # Nobody recorded as having connected it.
+        row = self._connect()
+        outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'unlinked')
+        fetch.assert_not_called()
+        # Connected by an account that is not this record's patient (any more).
+        type(row).objects.filter(pk=row.pk).update(connected_by=self.other_identity)
+        self.assertEqual(self._background(row.pk)[0], 'unlinked')
+        # The patient's account, deactivated.
+        type(row).objects.filter(pk=row.pk).update(connected_by=self.identity)
+        type(self.identity).objects.filter(pk=self.identity.pk).update(is_active=False)
+        self.assertEqual(self._background(row.pk)[0], 'unlinked')
+        type(self.identity).objects.filter(pk=self.identity.pk).update(is_active=True)
+        self.assertTrue(PatientUser.objects.filter(identity=self.identity, person=self.person).exists())
+        self.assertEqual(self._background(row.pk)[0], 'synced')
 
     def test_the_background_sync_writes_nothing_for_a_record_that_is_off_or_a_dead_connection(self):
         from unittest import mock
         from omop_core.services import oura_oauth
         from patient_portal.tasks import sync_oura_account_task
-        row = self._connect()
+        row = self._connect(connected_by=self.identity)
         with mock.patch('patient_portal.api.oura_oauth.record_permitted', return_value=False):
             outcome, fetch = self._background(row.pk)
         self.assertEqual(outcome, 'refused-403')
         fetch.assert_not_called()
-        # Oura no longer accepts the tokens: left for the patient to reconnect.
+        # Oura no longer accepts the tokens: left for the patient to reconnect,
+        # and Oura is not asked again every round.
         refused = oura_oauth.OuraOAuthError(oura_oauth.RECONNECT, status=409)
-        with mock.patch('omop_core.services.oura_oauth.fresh_access_token', side_effect=refused):
+        with mock.patch('omop_core.services.oura_oauth.fresh_access_token', side_effect=refused) as asked:
             self.assertEqual(sync_oura_account_task(row.pk), 'reconnect')
+            self.assertEqual(sync_oura_account_task(row.pk), 'reconnect-wait')
+            self.assertEqual(asked.call_count, 1)
         self.assertEqual(self._steps(), [])
         self.assertTrue(type(row).objects.filter(pk=row.pk).exists())
+        # Connecting again ends the wait.
+        type(row).objects.filter(pk=row.pk).update(connected_at=timezone.now())
+        self.assertEqual(self._background(row.pk)[0], 'synced')
         # A connection removed since it was queued.
         self.assertEqual(sync_oura_account_task(row.pk + 1000), 'gone')
 
-    def test_the_round_queues_only_accounts_not_read_lately_and_only_once(self):
+    def test_the_round_queues_only_accounts_not_read_lately_never_read_first_and_only_once(self):
         from unittest import mock
+        from django.core.cache import cache
         from patient_portal import tasks
         stale = self._connect(last_sync_at=timezone.now() - timedelta(hours=5))
         never = self._connect(person=self.other_person)
@@ -38369,10 +38399,25 @@ class OuraOAuthEndpointTest(TestCase):
         with mock.patch.object(tasks.sync_oura_account_task, 'apply_async') as queued, \
                 mock.patch('omop_core.services.oura_oauth.configured', return_value=True):
             self.assertEqual(tasks.sync_oura_accounts_task(), 2)
-            self.assertEqual({call.kwargs['args'][0] for call in queued.call_args_list}, {stale.pk, never.pk})
-            # A second scheduler in the same quarter hour queues nothing.
+            self.assertEqual([call.kwargs['args'][0] for call in queued.call_args_list], [never.pk, stale.pk])
+            self.assertEqual([call.kwargs['countdown'] for call in queued.call_args_list], [0, 2])
+            # A second scheduler in the same minutes queues nothing.
             self.assertEqual(tasks.sync_oura_accounts_task(), 0)
             self.assertEqual(queued.call_count, 2)
+            # No more than the round's cap.
+            cache.clear()
+            with self.settings(OURA_BACKGROUND_SYNC_MAX_ACCOUNTS=1):
+                self.assertEqual(tasks.sync_oura_accounts_task(), 1)
+
+    def test_the_schedule_names_a_task_the_worker_knows(self):
+        from django.conf import settings
+        from promop.celery import app
+        from patient_portal import tasks
+        entry = settings.CELERY_BEAT_SCHEDULE['oura-background-sync']
+        self.assertEqual(entry['task'], tasks.sync_oura_accounts_task.name)
+        self.assertEqual(app.conf.beat_schedule['oura-background-sync']['task'], entry['task'])
+        # Asked more often than the dispatch lock lasts, or a round would be lost to it.
+        self.assertGreater(entry['schedule'], tasks.OURA_DISPATCH_LOCK_SECONDS)
 
     def test_the_round_is_off_when_switched_off_or_not_configured(self):
         from unittest import mock

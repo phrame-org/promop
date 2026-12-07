@@ -1727,21 +1727,26 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
   subscriptions: `/v2/webhook/subscription`).
 - **Read in the background every three hours.** Celery beat, started inside the worker
   (`--beat` in `start-worker.sh` and `render.yaml`), runs `patient_portal.sync_oura_accounts`
-  every `OURA_BACKGROUND_SYNC_HOURS` (default 3; 0 switches it off): one
-  `patient_portal.sync_oura_account` task per connection not read in that time, two seconds
-  apart, 500 a round at most (`OURA_BACKGROUND_SYNC_MAX_ACCOUNTS`), one round per quarter hour
-  whatever the number of schedulers (a cache lock). Each task is the patient's own sync
-  (`run_sync` in `patient_portal/api/oura_oauth.py`, which the route also calls) with a worker's
-  90 seconds in place of the request's 12, written as the account that connected: same
+  every 15 minutes; it queues one `patient_portal.sync_oura_account` task per connection not
+  read in `OURA_BACKGROUND_SYNC_HOURS` (default 3; 0 switches it off), never-read first, two
+  seconds apart, 500 a round at most (`OURA_BACKGROUND_SYNC_MAX_ACCOUNTS`), one round per ten
+  minutes whatever the number of schedulers (a cache lock). **The beat entry must stay short:**
+  beat's clock restarts with the worker, so an entry as long as the interval never fires where
+  deploys are frequent; what is due is decided by `last_sync_at`. Each task is the patient's own
+  sync (`run_sync` in `patient_portal/api/oura_oauth.py`, which the route also calls) with a
+  worker's 90 seconds in place of the request's 12, written as the account that connected: same
   window, same `replace_daily`, same history row, same record-off and connection-changed
-  checks. A connection Oura refuses is left for the patient to reconnect; nothing of the
-  patient's is logged. **The worker needs `OURA_CLIENT_ID`, `OURA_CLIENT_SECRET` and
-  `GARMIN_TOKEN_KEY`** (it refreshes tokens); without them the round queues nothing. With no
-  `CELERY_BROKER_URL` there is no beat, and the tab's sync on opening is what a deployment
-  gets. Production's worker start command is in `render.yaml`, so it takes a Blueprint sync
-  to gain `--beat`; staging's is `start-worker.sh`. This is a patient's standing connection
-  being read, the one exception to "a sync is the person's own act"; Garmin's saved key and
-  WHOOP are still read only when their patient asks.
+  checks. It runs only while `connected_by` is set, active and still that record's patient
+  (`PatientUser`), else `unlinked`: a record handed to another account is not fed by its earlier
+  patient's ring. A connection Oura refuses is left for the patient to reconnect and not asked
+  about again for 24 hours (a cache mark keyed to `connected_at`); nothing of the patient's is
+  logged. **The worker needs `OURA_CLIENT_ID`, `OURA_CLIENT_SECRET` and `GARMIN_TOKEN_KEY`**
+  (it refreshes tokens); without them the round logs `skipped=not_configured` and queues
+  nothing. With no `CELERY_BROKER_URL` there is no beat, and the tab's sync on opening is what
+  a deployment gets. Production's worker start command is in `render.yaml`, so it takes a
+  Blueprint sync to gain `--beat`; staging's is `start-worker.sh`. This is a patient's standing
+  connection being read, the one exception to "a sync is the person's own act"; Garmin's saved
+  key and WHOOP are still read only when their patient asks.
 - **Not verified against a live account.** Whether the `sleep` endpoint filters by
   `day` or by bedtime is not known: if by bedtime, the first day of a window could
   return only part of a night and `replace_daily` would replace a correct total.
