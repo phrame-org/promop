@@ -4343,6 +4343,30 @@ the unit it is stored in.
 - **Admin credentials**: set via `ADMIN_EMAIL` / `ADMIN_PASSWORD` env vars on Render (no hardcoded default)
 - **Hostnames and connection strings**: do not commit them — this is a public repo. Service URLs and database hostnames live in `.env` and the Render/GCP dashboards.
 
+### Cloud Run: the application loads before gunicorn listens
+
+Cloud Run sends an instance traffic once its startup probe passes, and the probe is a TCP
+connect to port 8080. gunicorn binds the port before its workers import the application, so
+`Dockerfile.gcp` starts it with `ops/gunicorn_cloud_run.py` (#3135): `preload_app` and an
+`on_starting` hook import Django and the URLconf in the master, before the bind. "Listening"
+then means "can answer", a rollout keeps traffic on the old revision until the new one has
+loaded, and the import runs once, during startup, when the instance has CPU without a
+request.
+
+- **The import is slow and uneven on a fresh instance**: 22 s at the median, 197 to 242 s on
+  3 of 101 instances in a week, against about 1 s on a developer machine. It waits on file
+  reads, not CPU. Before #3135 requests sent in that time waited in gunicorn's listen backlog
+  (a four-minute stall after the 2026-12-07 rollout).
+- **Both deploy workflows give the startup probe 600 s** (`--startup-probe`, 120 attempts 5 s
+  apart), Cloud Run's maximum. Keep it with the preload: the default probe gives up at 240 s
+  and would kill an instance whose import ran longer.
+- **Nothing imported at startup may open a database connection or start a thread.** The
+  workers are forked from the master and would share the connection; a thread exists in none
+  of them. `tests/test_gunicorn_cloud_run.py` holds the import to that, and the image and the
+  workflows to the two rules above.
+- Render is unaffected: `start.sh` runs gunicorn without the file, and Render's health check
+  is an HTTP request.
+
 <a id="render-api-access"></a>
 ### Render API access (staging and production)
 

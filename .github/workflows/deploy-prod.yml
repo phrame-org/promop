@@ -129,11 +129,16 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
+      # The image loads the application before it listens on the port
+      # (ops/gunicorn_cloud_run.py), so the probe passes only once a request
+      # can be answered. 120 attempts 5 s apart is 600 s, Cloud Run's maximum:
+      # the default probe gives up at 240 s, and a load has taken 242 s (#3135).
       - name: Deploy new revision (no traffic)
         run: |
           gcloud run services update ${SERVICE_NAME} \
             --image ${ARTIFACT_REPO}/ctomop:${IMAGE_TAG} \
             --region ${GCP_REGION} \
+            --startup-probe tcpSocket.port=8080,periodSeconds=5,timeoutSeconds=1,failureThreshold=120 \
             --no-traffic --quiet
 
       # The first run loads the vocabularies and can take up to an hour.
