@@ -175,12 +175,13 @@ class TestCllMeasurements:
         data = _cmd().get_cll_data(person)
         assert data['qtcf_value'] == pytest.approx(430.0)
 
-    def test_spleen_size(self):
+    def test_spleen_diameter_does_not_answer_tip_distance(self):
+        """44996-6 is an ultrasound diameter, not the reviewed field (#3126)."""
         person = PersonFactory()
         concept = _loinc_concept('44996-6', 'Spleen Diameter US')
         MeasurementFactory(person=person, measurement_concept=concept, value_as_number=14.5)
         data = _cmd().get_cll_data(person)
-        assert data['spleen_size'] == pytest.approx(14.5)
+        assert 'spleen_size' not in data
 
     def test_largest_lymph_node_size(self):
         person = PersonFactory()

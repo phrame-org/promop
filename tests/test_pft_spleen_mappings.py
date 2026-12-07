@@ -605,35 +605,29 @@ def _diameter_measurement(person, value=14.5):
     )
 
 
-def test_the_corrected_mapping_wins_over_the_legacy_diameter_reader(concepts, settings):
-    """44996-6 is a legacy ultrasound diameter; 32489-7 is the field's meaning.
-
-    Both can reach one record, and the reviewed mapping is the current answer.
-    Kept as an explicit rule so the two measurements are never silently
-    interchanged without a test noticing.
-    """
+def test_a_legacy_diameter_does_not_answer_the_tip_distance_field(concepts, settings):
+    """44996-6 is an ultrasound diameter; the field means 32489-7 tip distance."""
     _correct(concepts, settings=settings)
     person = PersonFactory()
     _diameter_measurement(person)
-    MeasurementFactory(
-        person=person, measurement_concept=concepts['spleen'],
-        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
-        value_as_number=10.0, unit_source_value='cm',
-        unit_concept=Concept.objects.get(pk=CM_CONCEPT_ID),
-    )
 
     refreshed = refresh_patient_record(person)
 
-    assert refreshed.spleen_size == 10.0
+    assert refreshed.spleen_size is None
 
 
-def test_clearing_the_tip_distance_falls_back_to_the_legacy_diameter(concepts, settings):
-    """Documents the known limit: the two measurements share one column.
+def test_a_refresh_clears_a_value_derived_from_the_legacy_diameter(concepts, settings):
+    """The field is derived now, so a stale diameter-derived value is cleared."""
+    _correct(concepts, settings=settings)
+    record = PatientRecordFactory(spleen_size=14.5)
+    _diameter_measurement(record.person)
 
-    A cleared 32489-7 fact is suppressed by ``without_cleared_history``, and
-    the legacy 44996-6 diameter is the only remaining answer. Separating the
-    measurements is a follow-up schema decision, not this mapping change.
-    """
+    refreshed = refresh_patient_record(record.person)
+
+    assert refreshed.spleen_size is None
+
+
+def test_clearing_the_tip_distance_does_not_resurrect_the_legacy_diameter(concepts, settings):
     _correct(concepts, settings=settings)
     record = PatientRecordFactory(spleen_size=10.0)
     _diameter_measurement(record.person)
@@ -642,7 +636,20 @@ def test_clearing_the_tip_distance_falls_back_to_the_legacy_diameter(concepts, s
     assert response.status_code == 200, response.data
     refreshed = refresh_patient_record(record.person)
 
-    assert refreshed.spleen_size == 14.5
+    assert refreshed.spleen_size is None
+
+
+def test_a_user_entered_spleen_value_survives_the_clear_and_refresh(concepts, settings):
+    """The field is derived, but a pending user answer is not a derived value."""
+    _correct(concepts, settings=settings)
+    record = PatientRecordFactory(
+        spleen_size=12.0, user_edited_fields=[SPLEEN_FIELD])
+    _diameter_measurement(record.person)
+
+    refreshed = refresh_patient_record(record.person)
+
+    assert refreshed.spleen_size == 12.0
+    assert SPLEEN_FIELD in (refreshed.user_edited_fields or [])
 
 
 def test_an_existing_answer_is_not_rewritten_by_the_correction(concepts, settings):

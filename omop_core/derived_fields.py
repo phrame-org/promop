@@ -151,6 +151,10 @@ _OMOP_DERIVED_FIELDS = [
     'serum_beta2_microglobulin_level',
     'binet_stage', 'tumor_burden', 'disease_activity',
     'bone_marrow_involvement', 'hepatomegaly', 'splenomegaly', 'lymphadenopathy',
+    # Reviewed tip distance (LOINC 32489-7, #3126). Derived so a refresh clears
+    # a value read from the legacy 44996-6 ultrasound diameter; a user's own
+    # answer survives as a pending edit.
+    'spleen_size',
     'btk_inhibitor_refractory', 'bcl2_inhibitor_refractory', 'lymphocyte_doubling_time',
     # Lymphoma
     'flipi_score', 'gelf_criteria_status', 'tumor_grade',
