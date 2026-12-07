@@ -97,7 +97,7 @@ def test_writes_caches_and_sends_no_identity(world, claude, monkeypatch):  # noq
     # One request per section, each with that section alone.
     bodies = sorted((json.loads(call['messages'][0]['content']) for call in claude.calls),
                     key=lambda body: body['section'])
-    assert [body['section'] for body in bodies] == ['Cardiovascular', 'Sleep']
+    assert [body['section'] for body in bodies] == ['Heart & Breathing', 'Sleep']
     assert bodies[0]['metrics'] == [
         {'metric': wearable_metric_series.FIELD_METRICS['resting_heart_rate_avg_30d'][1], '30_day_value': 58}]
     sent = claude.calls[0]
@@ -121,7 +121,7 @@ def test_writes_caches_and_sends_no_identity(world, claude, monkeypatch):  # noq
     monkeypatch.setattr(summary, 'MIN_REWRITE_SECONDS', 0)
     client_as(world['org_admin']).get(url(world))
     assert len(claude.calls) == 3
-    assert json.loads(claude.calls[2]['messages'][0]['content'])['section'] == 'Cardiovascular'
+    assert json.loads(claude.calls[2]['messages'][0]['content'])['section'] == 'Heart & Breathing'
 
 
 def test_no_values_asks_nobody(world, claude):  # noqa: F811
