@@ -5714,21 +5714,21 @@
     {
       "field_name": "toxicity_grade",
       "concept_vocabulary_id": "SNOMED",
-      "concept_code_resolved": "246112005",
-      "concept_id": 4077563,
+      "concept_code_resolved": "446401000124104",
+      "concept_id": 763789,
       "provenance": "system_generated",
       "vocabulary_id": "SNOMED",
-      "concept_code": "246112005",
+      "concept_code": "446401000124104",
       "unit": "",
       "omop_table": "Observation",
       "source_value": "",
-      "value_kind": "",
+      "value_kind": "number",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
       "status": "proposed",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "CTCAE grade finding (SNOMED 446401000124104, OMOP 763789), the parent of the CTCAE grades 1-5. Replaces generic SNOMED 246112005 'Severity' per the SME review in CancerBot #5927; the answers stay the numeric grades in value_as_number (#3104)."
     },
     {
       "field_name": "tp53_disruption",

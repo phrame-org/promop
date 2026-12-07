@@ -83,7 +83,7 @@ def projection_for_descriptor(entry):
 
 
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
-                                 ecog_reference=None, pair_ecog=False):
+                                 ecog_reference=None, pair_ecog=False, dates_out=None):
     """Read approved scalar mappings during external OMOP refreshes only.
 
     Direct saves acknowledge successful projections without reading them back.
@@ -97,6 +97,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     suppressed, and the winning score is dated by its own row (#2996). The
     provisional pass leaves it off, since it has no extractor read to pair a
     proposed score against and must not suppress one.
+
+    ``dates_out``, when given, receives ``field -> (row_date, row_id)`` for every
+    value read, so the caller can order it against an extractor's own pick.
     """
     from omop_core.services.patient_record_service import (
         PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,
@@ -246,6 +249,10 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 )
                 value = normalise_cytogenetic_markers(read_cytogenetic_summary(row))
             values[name] = value
+            if dates_out is not None:
+                # The row this value came from, so a caller can order it
+                # against its own extractor's pick (#3104).
+                dates_out[name] = (row_date, row.pk)
             if name == 'ecog_performance_status':
                 ecog_mapped_score = True
                 ecog_mapped_date = row_date
