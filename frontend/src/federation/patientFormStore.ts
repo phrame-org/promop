@@ -329,9 +329,13 @@ export class PatientFormStore {
       if (!disease && namedDisease) {
         // The record names a diagnosis the catalog has no rows for yet. Say so
         // instead of asking the reader to select a disease (#3098).
+        const note = 'No disease-specific planned therapies are available for this diagnosis yet.';
         enriched.planned_therapies = { ...enriched.planned_therapies,
           options: [],
-          options_note: 'No disease-specific planned therapies are available for this diagnosis yet.' };
+          writable: false,
+          retryable: false,
+          reason: note,
+          options_note: note };
         return enriched;
       }
       if (!disease) throw new Error('Select a disease to see available therapies.');

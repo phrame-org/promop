@@ -5,42 +5,42 @@
  * list makes its own diagnosis must not be sent as its parent. There is no
  * substring match: `Smoldering Multiple Myeloma` is not `Multiple Myeloma`.
  */
-const DISEASE_ALIASES: Record<string, string> = {
-  c3242: 'C3242',
-  mm: 'C3242',
-  myeloma: 'C3242',
-  'multiple myeloma': 'C3242',
-  c3209: 'C3209',
-  fl: 'C3209',
-  'follicular lymphoma': 'C3209',
-  c9335: 'C9335',
-  bc: 'C9335',
-  breast: 'C9335',
-  'breast cancer': 'C9335',
-  c2987: 'C2987',
-  cll: 'C2987',
-  'chronic lymphocytic leukemia': 'C2987',
-  'chronic lymphocytic leukaemia': 'C2987',
-  mcl: 'MCL',
-  'mantle cell lymphoma': 'MCL',
-  dlbcl: 'DLBCL',
-  'diffuse large b-cell lymphoma': 'DLBCL',
-};
+const DISEASE_ALIASES = new Map<string, string>([
+  ['c3242', 'C3242'],
+  ['mm', 'C3242'],
+  ['myeloma', 'C3242'],
+  ['multiple myeloma', 'C3242'],
+  ['c3209', 'C3209'],
+  ['fl', 'C3209'],
+  ['follicular lymphoma', 'C3209'],
+  ['c9335', 'C9335'],
+  ['bc', 'C9335'],
+  ['breast', 'C9335'],
+  ['breast cancer', 'C9335'],
+  ['c2987', 'C2987'],
+  ['cll', 'C2987'],
+  ['chronic lymphocytic leukemia', 'C2987'],
+  ['chronic lymphocytic leukaemia', 'C2987'],
+  ['mcl', 'MCL'],
+  ['mantle cell lymphoma', 'MCL'],
+  ['dlbcl', 'DLBCL'],
+  ['diffuse large b-cell lymphoma', 'DLBCL'],
+]);
 
-const CATEGORY_CODES: Record<string, string | undefined> = {
-  myeloma: 'C3242',
-  cll: 'C2987',
-  breast: 'C9335',
-};
+const CATEGORY_CODES = new Map<string, string>([
+  ['myeloma', 'C3242'],
+  ['cll', 'C2987'],
+  ['breast', 'C9335'],
+]);
 
 export function diseaseToDiseaseCode(disease: unknown, diseaseType = 'other'): string | undefined {
   if (typeof disease === 'string') {
     const text = disease.trim().toLowerCase().replace(/\s+/g, ' ');
     // A named diagnosis resolves exactly or not at all; the category tab is
     // not evidence for it. A subtype therefore asks for no parent catalog.
-    if (text) return DISEASE_ALIASES[text];
+    if (text) return DISEASE_ALIASES.get(text);
   }
-  return CATEGORY_CODES[diseaseType];
+  return CATEGORY_CODES.get(diseaseType);
 }
 
 /** The highest line number the record's line rows carry; 0 when there are none.

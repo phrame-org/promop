@@ -54,7 +54,13 @@ export default function TherapyLinesPanel({ store, readOnly = false, onChanged, 
   const lastRecordedLine = lines.reduce(
     (max, line) => Math.max(max, Number(line.line) || 0), 0);
   const nextLine = lastRecordedLine + 1;
-  const diseaseCode = diseaseToDiseaseCode(state.values.disease);
+  const diseaseName = state.values.disease;
+  const diseaseCode = diseaseToDiseaseCode(diseaseName);
+  // A named diagnosis with no catalog is not "no disease" (#3098).
+  const namedDisease = typeof diseaseName === 'string'
+    && diseaseName.trim().length > 0
+    && diseaseName.trim().toLowerCase() !== 'other';
+  const diseaseUnsupported = namedDisease && !diseaseCode;
   const complete = state.values.therapy_history_complete === true;
   const editable = !readOnly && state.writable && personId !== null;
 
@@ -196,6 +202,7 @@ export default function TherapyLinesPanel({ store, readOnly = false, onChanged, 
       defaultLineNumber={nextLine}
       line={dialog.mode === 'edit' ? dialog.line : undefined}
       diseaseCode={diseaseCode}
+      diseaseUnsupported={diseaseUnsupported}
       connection={connection}
       onClose={() => setDialog(null)}
       onAuthored={() => {

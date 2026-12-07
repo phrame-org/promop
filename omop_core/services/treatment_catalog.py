@@ -10,7 +10,10 @@ legacy ``DiseaseCategoryMapping`` category. ``Smoldering Multiple Myeloma``,
 ``Follicular Large B-Cell Lymphoma`` and ``Plasma Cell Leukemia`` are their own
 diagnoses; they must not inherit the MM or FL catalog, outcomes or trial key.
 """
+from django.db import DatabaseError
 from django.db.models import Q
+
+from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
 
 OUTCOMES = [
     ('CR', 'Complete Response', 'Complete Response (CR)'),
@@ -23,6 +26,12 @@ OUTCOMES = [
 ]
 REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory', 'Multi-Refractory']
 
+
+
+_CATEGORY_TO_NCI = {
+    'BC': 'C9335', 'MM': 'C3242', 'FL': 'C3209',
+    'CLL': 'C2987', 'MCL': 'MCL', 'Other': '',
+}
 
 
 DISEASE_TITLES = {
@@ -40,9 +49,13 @@ SUPPORTED_DISEASE_CODES = frozenset(DISEASE_TITLES)
 #: historical cohort named by ``DiseaseCategoryMapping`` is a filter concern.
 #: Nothing here matches a longer diagnosis by substring.
 _ALIASES = {
+    'c9335': 'C9335',
     'bc': 'C9335', 'breast': 'C9335', 'breast cancer': 'C9335',
+    'c3242': 'C3242',
     'mm': 'C3242', 'myeloma': 'C3242', 'multiple myeloma': 'C3242',
+    'c3209': 'C3209',
     'fl': 'C3209', 'follicular lymphoma': 'C3209',
+    'c2987': 'C2987',
     'cll': 'C2987', 'chronic lymphocytic leukemia': 'C2987',
     'chronic lymphocytic leukaemia': 'C2987',
     'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
@@ -84,7 +97,27 @@ def disease_code(value):
     if text in _ALIASES:
         return _ALIASES[text]
     row = disease_row(value)
-    return row.code if row is not None else (value or '')
+    if row is not None:
+        return row.code
+    # A legacy spelling the DiseaseCategoryMapping files under a category that
+    # is still one disease (BC, MCL, DLBCL, an installation's own category)
+    # resolves through that category. MM/FL/CLL now hold subtypes, so a name
+    # mapped there must not inherit the parent (#3098).
+    try:
+        from omop_core.models import DiseaseCategoryMapping
+        category = (
+            DiseaseCategoryMapping.objects
+            .filter(disease_name__iexact=str(value or '').strip())
+            .values_list('category', flat=True)
+            .first()
+        )
+        if category and category not in UNSAFE_CATEGORY_PROMOTIONS:
+            code = _CATEGORY_TO_NCI.get(category)
+            if code:
+                return code
+    except DatabaseError:
+        pass  # Table may not exist during early migrations
+    return value or ''
 
 
 def catalog_supported(value):

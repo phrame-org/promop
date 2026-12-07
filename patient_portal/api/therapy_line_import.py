@@ -74,6 +74,10 @@ def _revalidate_outcomes(person: Person, lines: list[ImportLine]) -> None:
             alias.casefold(): value
             for alias, value in outcome_aliases(disease).items()
         }
+        if not aliases:
+            # A diagnosis with no catalog is refused by the authoring path
+            # (unknown_disease); do not turn that into an outcome error (#3098).
+            continue
         value = aliases.get(original.strip().casefold())
         if value is None:
             raise TherapyLineRejected(
@@ -187,6 +191,10 @@ class TherapyLineImportSerializer(serializers.Serializer):
                     alias.casefold(): value
                     for alias, value in outcome_aliases(line.get('disease') or primary).items()
                 }
+                if not aliases:
+                    # Refused by the authoring path as unknown_disease (#3098).
+                    errors.append(error)
+                    continue
                 value = aliases.get(line['outcome'].strip().casefold())
                 if value is None:
                     error['outcome'] = (

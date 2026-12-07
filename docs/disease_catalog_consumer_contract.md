@@ -21,11 +21,26 @@ Significance`, `Plasma Cell Leukemia`, `Follicular Large B-Cell Lymphoma`,
 files one of those under `MM`/`FL`/`CLL` is a category suggestion, not evidence
 that the subtype has the parent's regimens or outcomes. Those three categories
 are listed in `omop_core/services/disease_taxonomy.py` as
-`UNSAFE_CATEGORY_PROMOTIONS`; the catalog, relevance and field-profile resolvers
-do not follow them.
+`UNSAFE_CATEGORY_PROMOTIONS`; the catalog and relevance resolvers do not follow
+them. A category the list does **not** split (`BC`, `MCL`, `DLBCL`, an
+installation's own category) still resolves through its legacy spelling, so the
+135 seeded names and the General-tab picker keep working.
+
+Two things are deliberately still on the legacy path until their phase:
+
+- **Derivation** (`_canonicalize_disease`) still rewrites a legacy name to its
+  parent, so a record already flattened to `Multiple Myeloma` is an MM record
+  and keeps the MM catalog. Phase 7 performs the clinically approved identity
+  correction; this contract governs a record whose `disease` already names the
+  subtype.
+- **The Disease tab's field profile** (`record_category`) still uses the legacy
+  category until Phase 4 rewrites the scopes, so an SMM record can show the MM
+  section while its catalog/relevance set is empty. That is the known Phase 4
+  gap, not a second identity rule.
 
 `Disease.code` and every primary key stay as they are. The 19 new codes are the
-proposal in `docs/disease_taxonomy_codes.csv` (in the Phase 1 artifact, #3064):
+proposal in `docs/disease_taxonomy_codes.csv` in the Phase 1 artifact (#3064;
+that file is not on this branch yet):
 six existing codes unchanged, 19 NCIt candidates or documented `LOCAL-*` keys,
 and lung `C4872`, colorectal `C5105` and `other` uncategorised, inactive and
 legacy-only. The terminology lookup is owned by Leo (`@LeoMo42`); clinical

@@ -30,5 +30,8 @@ describe('diseaseToDiseaseCode', () => {
     expect(diseaseToDiseaseCode('', 'cll')).toBe('C2987');
     expect(diseaseToDiseaseCode(null, 'breast')).toBe('C9335');
     expect(diseaseToDiseaseCode(undefined, 'other')).toBeUndefined();
+    // An object literal's prototype keys are not diseases.
+    expect(diseaseToDiseaseCode('constructor')).toBeUndefined();
+    expect(diseaseToDiseaseCode('__proto__')).toBeUndefined();
   });
 });

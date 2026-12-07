@@ -118,7 +118,11 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
   // Planned therapy regimen picker: load regimens for the patient's disease + next line.
   const diseaseCode = diseaseToDiseaseCode(formData?.disease, diseaseType);
   // A named diagnosis with no catalog is not "no disease": it is unsupported.
-  const diseaseUnsupported = Boolean(formData?.disease) && !diseaseCode;
+  // Blank and the `Other` sentinel name no diagnosis.
+  const namedDisease = typeof formData?.disease === 'string'
+    && formData.disease.trim().length > 0
+    && formData.disease.trim().toLowerCase() !== 'other';
+  const diseaseUnsupported = namedDisease && !diseaseCode;
   // The authoring dialog counts the lines the record actually carries, not the
   // derived `therapy_lines_count`: an imported patient can have a non-zero
   // count with no line rows to edit, and Math.max(count, ...[]) then opened
@@ -298,7 +302,7 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
         </ul> : <p className="text-sm text-muted-foreground">{String(formData.supportive_therapies || 'No supportive therapies recorded.')}</p>}
       </Section>
       {supportiveDialog && personId !== null && !readOnly && <SupportiveTherapyDialog
-        personId={personId} diseaseCode={diseaseCode} course={supportiveDialog.course}
+        personId={personId} diseaseCode={diseaseCode} diseaseUnsupported={diseaseUnsupported} course={supportiveDialog.course}
         onClose={() => setSupportiveDialog(null)} onSaved={(info) => onRecordRefreshed?.(info)}
       />}
 

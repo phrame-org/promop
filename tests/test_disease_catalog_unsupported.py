@@ -72,10 +72,38 @@ def test_a_subtype_is_not_resolved_to_its_parent(value):
     assert relevance_code(value) is None
 
 
+def test_a_legacy_breast_spelling_keeps_the_breast_catalog():
+    """BC is not split by the 25-disease list; its legacy names still resolve."""
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Carcinoma of breast', category='BC')
+    assert disease_code('Carcinoma of breast') == 'C9335'
+    assert catalog_supported('Carcinoma of breast') is True
+    codes = {
+        row['code'] for row in outcomes_for_disease('Carcinoma of breast')}
+    assert 'PR' in codes and 'VGPR' not in codes
+
+
 def test_the_legacy_category_row_does_not_promote_a_subtype(catalog):
     assert disease_code('Smoldering Multiple Myeloma') == (
         'Smoldering Multiple Myeloma')
     assert outcomes_for_disease('Smoldering Multiple Myeloma') == []
+
+
+def test_a_legacy_breast_spelling_keeps_its_regimens():
+    from omop_core.api.regimens import regimen_list_payload
+    bc = Disease.objects.create(code='C9335', title='Breast Cancer')
+    round_obj = TherapyRound.objects.create(
+        code='first_line_therapy', title='First Line Therapy')
+    regimen = TherapyRegimen.objects.create(code='ac', title='AC')
+    DiseaseTherapyRegimen.objects.create(
+        disease=bc, round=round_obj, regimen=regimen)
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Carcinoma of breast', category='BC')
+
+    assert [
+        row['code'] for row in regimen_list_payload({
+            'disease': 'Carcinoma of breast', 'round': 'first_line_therapy'})
+    ] == ['ac']
 
 
 def test_regimens_are_empty_for_an_unsupported_diagnosis(catalog):

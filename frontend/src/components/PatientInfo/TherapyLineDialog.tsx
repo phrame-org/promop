@@ -77,7 +77,7 @@ export default function TherapyLineDialog({
   const [endDate, setEndDate] = useState(line?.end_date ?? '');
   const [outcome, setOutcome] = useState(line?.outcome ?? '');
   const [outcomes, setOutcomes] = useState<TherapyOutcomeChoice[]>([]);
-  const [loadingOutcomes, setLoadingOutcomes] = useState(true);
+  const [loadingOutcomes, setLoadingOutcomes] = useState(!diseaseUnsupported);
   const [outcomeError, setOutcomeError] = useState('');
   const [intent, setIntent] = useState(line?.intent ?? '');
   const [discReason, setDiscReason] = useState(line?.discontinuation_reason ?? '');
@@ -100,13 +100,19 @@ export default function TherapyLineDialog({
 
   useEffect(() => {
     let active = true;
+    if (diseaseUnsupported) {
+      // A named unsupported diagnosis gets no catalog, not the unscoped
+      // defaults an absent disease receives (#3098). The initial state is
+      // already empty and not loading.
+      return () => { active = false; };
+    }
     listTherapyOutcomes(diseaseCode, connection).then((items) => {
       if (active) setOutcomes(items);
     }).catch(() => {
       if (active) setOutcomeError('Could not load outcomes. Close and reopen to retry.');
     }).finally(() => { if (active) setLoadingOutcomes(false); });
     return () => { active = false; };
-  }, [diseaseCode, connection]);
+  }, [diseaseCode, diseaseUnsupported, connection]);
 
   // Regimen picker state
   const [selectedRegimen, setSelectedRegimen] = useState<TherapyRegimen | null>(null);

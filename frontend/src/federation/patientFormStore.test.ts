@@ -106,7 +106,9 @@ describe('planned-therapy options from a host catalog', () => {
     await store.load();
 
     expect(store.getSnapshot().fields.planned_therapies.options).toEqual([]);
-    expect(store.getSnapshot().fields.planned_therapies.options_note)
+    expect(store.getSnapshot().fields.planned_therapies.writable).toBe(false);
+    expect(store.getSnapshot().fields.planned_therapies.retryable).toBe(false);
+    expect(store.getSnapshot().fields.planned_therapies.reason)
       .toMatch(/No disease-specific planned therapies are available/);
     // It must not ask the catalog with the parent's code.
     expect(get.mock.calls.some(([url]) => String(url).includes('therapy-regimens')))

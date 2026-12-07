@@ -280,6 +280,19 @@ def test_a_code_resolves_in_any_case_and_a_name_mapped_to_other_is_the_base_reco
     assert staff.get(WRITABLE, {'disease': 'no such disease'}).status_code == 400
 
 
+def test_a_subtype_name_is_refused_as_a_relevance_signal(staff):
+    """MM/FL/CLL are split; a legacy category row is not evidence for the parent."""
+    concept = ConceptFactory()
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Smoldering myeloma', category='MM')
+    response = staff.post('/api/v1/relevance/signals/', [{
+        'disease': 'Smoldering myeloma', 'concept_id': concept.concept_id,
+        'document_count': 1, 'period': '2026-12',
+    }], format='json')
+    assert response.status_code == 400
+    assert 'Smoldering myeloma' in str(response.data)
+
+
 def test_receiving_signals_reads_the_categories_once_not_once_per_signal(staff):
     concepts = [ConceptFactory().concept_id for _ in range(6)]
 
