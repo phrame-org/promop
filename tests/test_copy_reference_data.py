@@ -25,7 +25,12 @@ from omop_core.models import (
     TherapyRegimenComponent,
     Vocabulary,
 )
-from omop_core.services.reference_transfer import apply_reference, read_reference
+from omop_core.services.reference_transfer import (
+    apply_reference,
+    apply_wearable_mappings,
+    read_reference,
+    read_wearable_mappings,
+)
 from omop_core.services.field_curation_transfer import TransferStats
 from omop_core.services.instance_copy import register_source_connection
 from tests.factories import ConceptFactory, ConceptClassFactory, DomainFactory, VocabularyFactory
@@ -277,3 +282,114 @@ def test_lab_markers_copy_by_loinc_code():
     assert LabMarker.objects.get(loinc_code='48378-4').disease_slugs == ['myeloma']
     assert stats.updated['LabMarker'] == 1
     assert LabMarker.objects.count() == 2
+
+
+# ── --wearables: the Wearables tab's mappings and the concepts they name ──
+
+def _release_concept(concept_id: int, vocabulary_id: str, code: str, domain_id: str = 'Measurement') -> Concept:
+    """A concept a vocabulary release would have loaded."""
+    return ConceptFactory(
+        concept_id=concept_id, concept_code=code, concept_name=f'{vocabulary_id} {code}',
+        vocabulary=VocabularyFactory(vocabulary_id=vocabulary_id, vocabulary_name=vocabulary_id),
+        domain=DomainFactory(domain_id=domain_id, domain_name=domain_id),
+        concept_class=ConceptClassFactory(concept_class_id='Clinical Observation',
+                                          concept_class_name='Clinical Observation'),
+        standard_concept='S', source='athena',
+    )
+
+
+def _wearable_mapping(code: str, target: Concept, **extra: object) -> SourceCodeConceptMapping:
+    return SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='Oura', source_code=code, target_concept=target,
+        destination_vocabulary_id=target.vocabulary_id, omop_table='measurement', status='approved',
+        domain_id='Measurement', metric_key=code.removeprefix('oura_'), **extra,
+    )
+
+
+def test_wearables_copy_brings_mappings_units_and_the_concepts_they_name():
+    steps = _release_concept(40_758_552, 'LOINC', '55423-8')
+    unit = _release_concept(8_541, 'UCUM', '/min', domain_id='Unit')
+    minted = ConceptFactory(
+        concept_id=2_000_000_600, concept_code='phrame-wear-activity-time', concept_name='Activity time',
+        vocabulary=VocabularyFactory(vocabulary_id='phrame-wearable', vocabulary_name='phrame-wearable'),
+        domain=steps.domain, concept_class=steps.concept_class, standard_concept=None, source='HealthKey',
+    )
+    _wearable_mapping('oura_steps', steps, destination_unit_concept=unit)
+    _wearable_mapping('oura_active_minutes', minted)
+    hospital = SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='ICD10CM', source_code='C90.0', omop_table='condition', status='proposed',
+        domain_id='Condition',
+    )
+    payload = read_wearable_mappings('default')
+
+    SourceCodeConceptMapping.objects.all().delete()
+    Concept.objects.filter(pk__in=[steps.pk, unit.pk, minted.pk]).delete()
+    # UCUM and the local vocabulary have no other concept here, so their rows go too.
+    Vocabulary.objects.filter(vocabulary_id__in=['UCUM', 'phrame-wearable']).delete()
+    stats = apply_wearable_mappings(payload)
+
+    assert stats.created == {'Concept (HealthKey)': 1, 'Concept (release)': 2, 'code_mappings': 2}
+    assert stats.warnings == []
+    # A release concept keeps the release's id, so a later vocabulary load finds its row.
+    assert Concept.objects.get(vocabulary_id='LOINC', concept_code='55423-8').pk == steps.pk
+    copied = SourceCodeConceptMapping.objects.get(source_code='oura_steps')
+    assert (copied.target_concept_id, copied.destination_unit_concept_id) == (steps.pk, unit.pk)
+    assert (copied.status, copied.metric_key) == ('approved', 'steps')
+    local = Concept.objects.get(vocabulary_id='phrame-wearable', concept_code='phrame-wear-activity-time')
+    assert SourceCodeConceptMapping.objects.get(source_code='oura_active_minutes').target_concept_id == local.pk
+    # Nothing outside the wearable vocabularies is read or written.
+    assert not SourceCodeConceptMapping.objects.filter(source_code=hospital.source_code).exists()
+
+
+def test_wearables_copy_leaves_other_mappings_and_existing_concepts_alone():
+    steps = _release_concept(40_758_552, 'LOINC', '55423-8')
+    _wearable_mapping('oura_steps', steps)
+    hospital = SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='ICD10CM', source_code='C90.0', omop_table='condition', status='approved',
+        domain_id='Condition', notes='kept',
+    )
+    payload = read_wearable_mappings('default')
+    Concept.objects.filter(pk=steps.pk).update(concept_name='the name here')
+    SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura').update(status='proposed')
+
+    stats = apply_wearable_mappings(payload)
+
+    assert stats.created.get('Concept (release)', 0) == 0
+    assert Concept.objects.get(pk=steps.pk).concept_name == 'the name here'
+    assert SourceCodeConceptMapping.objects.get(source_code='oura_steps').status == 'approved'
+    hospital.refresh_from_db()
+    assert (hospital.status, hospital.notes) == ('approved', 'kept')
+
+
+def test_wearables_copy_does_not_reuse_an_id_another_concept_holds():
+    steps = _release_concept(40_758_552, 'LOINC', '55423-8')
+    _wearable_mapping('oura_steps', steps)
+    payload = read_wearable_mappings('default')
+    SourceCodeConceptMapping.objects.all().delete()
+    Concept.objects.filter(pk=steps.pk).update(concept_code='another-code')
+
+    stats = apply_wearable_mappings(payload)
+
+    assert stats.skipped['Concept (release)'] == 1
+    assert any('LOINC:55423-8' in w and 'another concept here' in w for w in stats.warnings)
+    assert SourceCodeConceptMapping.objects.get(source_code='oura_steps').target_concept_id is None
+
+
+def test_wearables_dry_run_writes_nothing():
+    steps = _release_concept(40_758_552, 'LOINC', '55423-8')
+    _wearable_mapping('oura_steps', steps)
+    payload = read_wearable_mappings('default')
+    SourceCodeConceptMapping.objects.all().delete()
+    Concept.objects.filter(pk=steps.pk).delete()
+
+    stats = apply_wearable_mappings(payload, dry_run=True)
+
+    assert stats.created['code_mappings'] == 1
+    assert not SourceCodeConceptMapping.objects.exists()
+    assert not Concept.objects.filter(pk=steps.pk).exists()
+
+
+def test_wearables_cannot_be_combined_with_prune(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv('SOURCE_DATABASE_URL', 'postgresql://example.invalid/source')
+    with pytest.raises(CommandError, match='--prune cannot be combined with --wearables'):
+        call_command('copy_reference_data', '--wearables', '--prune')
