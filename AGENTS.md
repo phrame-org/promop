@@ -2413,8 +2413,36 @@ The reranker (`omop_core/mapping/reranker.py`, #2950) is a self-hosted
 cross-encoder, `BAAI/bge-reranker-v2-m3`, loaded through sentence-transformers
 like the embedding model (baked into `Dockerfile.gcp`, `HF_HUB_OFFLINE=1`; the
 tests stub `_get_model`, an autouse fixture in `conftest.py`). It scores each
-(source text, candidate name and synonyms) pair from 0 to 1 and returns a score
-for every candidate, as Jev does. Its scores are relevance scores, not
+(source, candidate) pair from 0 to 1 and returns a score for every candidate,
+as Jev does. It works from the `source_context` Jev is sent (#3123, "what the
+model reads" in the module), in two ways:
+
+- **Names are its text.** A cross-encoder scores the words two texts share, so
+  the source's text is everything the context knows the source *by*: its
+  description, then up to four other names (the metadata's `code.text` and
+  coding displays, the loaded source concept, UMLS, the SNOMED concept it means
+  at least), and the resource's method and body site. A candidate's text is its
+  name and matched synonyms. Epic's `8716-3` "Vital signs" coding
+  (`GENERIC_CODES`) is not a name of each vital sign, a resource that lists a
+  panel of codings lends only the source code's own display, and an aggregated
+  `text` or `display` counts only when it gives one name.
+- **The expected code system is a rule on its scores.** Where the context
+  expects a code system (`expected_vocabulary`, what Jev is told as "prefer a
+  LOINC candidate that fits"), the pick is the best candidate in that system
+  that scores `MIN_SCORE` or more, else the best overall; the scores themselves
+  are unchanged and the note says when the rule decided.
+
+**Do not write labels into either text**: not the expected code system, the
+candidate's class or domain, the record's table, nor the LOINC axes. Written as
+"Code system: LOINC" on both sides the label lifted every LOINC candidate
+whatever its name (an unrelated pair from 0.001 to 0.9, so the decline stopped
+firing, and an exact name in another code system from 1.0 to 0.02); "clinical
+observation" on a source drew it to LOINC's class of that name; and the axes,
+which the axis rules have already applied to the candidate list, lowered
+agreement with Jev when written out. Units, value types and the category reach
+the ranking through what the pipeline derives from them. The ranker reads no
+database, builds its text inside the same guard as scoring, and cuts each side
+at 700 characters, names giving way first. Its scores are relevance scores, not
 calibrated probabilities, so under **both** it is a *vote*: Jev's pick and
 Jev's probability are the winner and the stored confidence whenever Jev
 chose a concept and scored it, and the reranker's own pick wins only when Jev
@@ -2431,9 +2459,10 @@ ranker did not answer, or both declined).
 A description is often missing or generic: the ETL may send "Vitals" for a code
 that is clearly specific, and Epic adds LOINC `8716-3` "Vital signs" to every
 vital sign. The Source Metadata the mapping dialog shows (usually the FHIR
-resource that carried the code) says what it really is, so both rankers get
-that JSON **in full, de-identified**, as `source_metadata` beside the
-description (#1782, #1786, #1791). The dialog sends its row's metadata with
+resource that carried the code) says what it really is, so Jev and Anthropic
+get that JSON **in full, de-identified**, as `source_metadata` beside the
+description (#1782, #1786, #1791), and the reranker reads the names, method
+and body site in it (#3123). The dialog sends its row's metadata with
 suggest-one, falling back to this table's SCCM row; batch runs use each queue
 row's own. Retrieval never reads it and no other patient's data is consulted.
 

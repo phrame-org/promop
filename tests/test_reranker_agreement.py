@@ -49,6 +49,51 @@ def test_the_reranker_chooses_the_best_pair_and_scores_every_candidate(monkeypat
     assert 'Glu' in model.pairs[0][1], 'a candidate is shown with its synonyms'
 
 
+def test_a_synonym_is_shown_as_its_text_not_as_the_dict_that_holds_it(monkeypatch):
+    """``enrich_candidates`` stores a synonym as ``{'text', 'language_concept_id'}`` (#3116)."""
+    model = FakeModel([0.9, 0.2])
+    monkeypatch.setattr(reranker, '_get_model', lambda: model)
+    candidates = [
+        {'concept_id': 1, 'concept_name': 'Leukocytes [#/volume] in Blood', 'matched_synonyms': [
+            {'text': 'WBC', 'language_concept_id': 4180186},
+            {'text': '  ', 'language_concept_id': 4180186},
+            {'language_concept_id': 4180186},
+            None,
+            {'text': 'White blood cells', 'language_concept_id': 4180186},
+            'Leucocytes',
+            {'text': 'A fourth synonym', 'language_concept_id': 4180186},
+        ]},
+        {'concept_id': 2, 'concept_name': 'White blood cell count', 'matched_synonyms': []},
+    ]
+
+    reranker.rank_candidates_reranker('WBC', candidates, 'WBC')
+
+    assert [text for _query, text in model.pairs] == [
+        'Leukocytes [#/volume] in Blood; WBC; White blood cells; Leucocytes',
+        'White blood cell count',
+    ], 'the first three synonyms that have text, and nothing of the dict around them'
+
+
+def test_the_reranker_reads_the_synonyms_enrichment_attaches(monkeypatch, pick):
+    """The shape is taken from ``enrich_candidates`` itself, not restated here."""
+    from omop_core.mapping.suggestion_context import enrich_candidates
+    from omop_core.models import ConceptSynonym
+    from tests.factories import ConceptFactory
+
+    language = ConceptFactory(concept_code='LANG-EN', concept_name='English')
+    ConceptSynonym.objects.create(
+        concept=pick, concept_synonym_name='Distinctive source assay', language_concept=language)
+    model = FakeModel([0.9])
+    monkeypatch.setattr(reranker, '_get_model', lambda: model)
+
+    enriched = enrich_candidates(
+        [as_candidate(pick)], 'Distinctive source assay', None, min_similarity=0.3)
+    assert enriched[0]['matched_synonyms'], 'the synonym matched'
+    reranker.rank_candidates_reranker('X1', enriched, 'Distinctive source assay')
+
+    assert model.pairs[0][1] == 'Model pick; Distinctive source assay'
+
+
 def test_raw_logits_become_scores_between_zero_and_one(monkeypatch):
     monkeypatch.setattr(reranker, '_get_model', lambda: FakeModel([-4.0, 3.0]))
     chosen, _note, alternatives = reranker.rank_candidates_reranker('GLU', CANDIDATES)
