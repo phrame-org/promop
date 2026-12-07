@@ -95,6 +95,11 @@ export default function GeneralTab({
     ? calculateAge(formData.date_of_birth as string)
     : null;
 
+  // A stored point may be half-filled (an import set one side); either value
+  // means there is something to show and correct (#2616).
+  const hasCoordinate = (value: unknown) => value !== null && value !== undefined && value !== '';
+  const hasCoordinates = hasCoordinate(formData?.latitude) || hasCoordinate(formData?.longitude);
+
   /**
    * A measurement is an event, so it needs a date; a Person attribute is not, so
    * it does not. Offering a result date beside a gender picker would suggest the
@@ -265,12 +270,24 @@ export default function GeneralTab({
             ? field('State', 'region', 'select', { options: US_STATES })
             : field('Region/State', 'region', 'text')}
 
-          {/* Normally filled in by the zip lookup above, but writable: trial
-              matching measures distance to sites from these, so a wrong pair is
-              worth being able to correct by hand. A federated host that does not
-              send precise location passes showCoordinates={false}. */}
-          {showCoordinates && field('Latitude', 'latitude', 'number')}
-          {showCoordinates && field('Longitude', 'longitude', 'number')}
+          {/* A point that exists is worth being able to correct by hand (the
+              matcher measures distance to sites from it). A record without one
+              says so instead of offering two empty boxes a reader takes for a
+              broken control; the postal-code lookup fills city and region, not
+              the point. A host that withholds precise location passes
+              showCoordinates={false} and gets neither, so "not recorded" and
+              "withheld" never read the same (#2616). */}
+          {showCoordinates && (hasCoordinates ? (
+            <>
+              {field('Latitude', 'latitude', 'number')}
+              {field('Longitude', 'longitude', 'number')}
+            </>
+          ) : (
+            <div className="space-y-1.5 sm:col-span-2">
+              <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
+              <p className="text-sm text-muted-foreground">Not recorded.</p>
+            </div>
+          ))}
         </div>
       </Section>
 

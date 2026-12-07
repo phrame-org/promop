@@ -483,18 +483,50 @@ describe('GeneralTab — coordinates', () => {
     mockGet.mockResolvedValue({ data: COORDS });
   });
 
-  it('offers the coordinate inputs by default', async () => {
+  it('says the point is not recorded instead of offering empty boxes (#2616)', async () => {
     await renderTab({ city: 'Boston', person_id: 991 });
+    expect(await screen.findByText(/^city$/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^longitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not recorded.')).toBeInTheDocument();
+  });
+
+  it('shows a recorded point and keeps it correctable (#2616)', async () => {
+    await renderTab({ latitude: 42.36, longitude: -71.06, person_id: 993 });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    expect(screen.getByDisplayValue('42.36')).toBeEnabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeEnabled();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('shows a half-filled point rather than hiding it (#2616)', async () => {
+    await renderTab({ latitude: 42.36, person_id: 994 });
     expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
     expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
   });
 
+  it('renders a point read-only when the caller may not edit it (#2616)', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        ...COORDS,
+        latitude: { ...COORDS.latitude, writable: false },
+        longitude: { ...COORDS.longitude, writable: false },
+      },
+    });
+    await renderTab({ latitude: 42.36, longitude: -71.06, person_id: 995 });
+    expect(await screen.findByDisplayValue('42.36')).toBeDisabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeDisabled();
+  });
+
   it('hides precise coordinates when the host withholds them', async () => {
     // A federated host that does not send latitude/longitude must not offer a
-    // field whose save it would refuse.
+    // field whose save it would refuse, and must not borrow the "not recorded"
+    // wording either: withheld and unrecorded are different states (#2616).
     await renderTab({ city: 'Boston', person_id: 992 }, vi.fn(), false);
     expect(await screen.findByText(/^city$/i)).toBeInTheDocument();
     expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^longitude$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
   });
 });
