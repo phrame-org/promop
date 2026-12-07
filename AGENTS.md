@@ -1472,6 +1472,21 @@ sentence on what the section's numbers show and one or two recommendations.
 
 Tests: `tests/test_wearable_section_summary.py`, `SectionSummary.test.tsx`.
 
+## Wearables — Key Health Metrics Strip
+
+At the top of the Wearables tab is a strip that holds up to five metrics the reader chose,
+as thumbnails (label, 30-day value, chart without axes): `KeyMetricsStrip.tsx`. A chart is
+added by dragging its handle onto the strip, or by Enter on the handle (which also takes it
+off); each thumbnail has a remove button; a sixth is refused (a full strip takes no drop
+and says "Holds 5"). The handle's drag carries the field name under
+`application/x-promop-metric` and the tab's label under `application/x-promop-metric-label`
+(`keyMetrics.ts`); only names in `wearableMetricKeys.json` are taken. A thumbnail marks a
+provisional value as the field does, draws its chart bare (`bare`: no legend or note), and
+shares the field's own `wearable-metric/` request while it is in flight (`fetchSeries`). The
+choice is kept in this browser (`localStorage['promop-wearable-key-metrics']`, `{name, label}`
+entries), not on the server, like a section's chart order. Tests: `KeyMetricsStrip.test.tsx`,
+`WearableMetricTools.test.tsx`.
+
 ## Wearables — Oura Ring Export Upload
 
 A patient who wears an Oura Ring uploads the data export Oura's Membership

@@ -6,6 +6,7 @@ import { WearableMetricProvider } from './wearableMetricContext';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import ProvisionalBadge from '../ProvisionalBadge';
 import Section from '../Section';
+import KeyMetricsStrip, { KeyMetricsProvider } from './KeyMetricsStrip';
 import SectionSummary, { SectionSummaryProvider } from './SectionSummary';
 import SortableMetricGrid from './SortableMetricGrid';
 import GarminAccountLink from './GarminAccountLink';
@@ -378,6 +379,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   return (
     <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: lastSync }}>
     <SectionSummaryProvider personId={personId} refreshKey={lastSync}>
+    <KeyMetricsProvider>
     <div className="relative">
       {/* A refusal to delete an upload is told here; the Oura section tells its own. */}
       {ownRecord && messageAt === 'top' && uploadError && (
@@ -505,6 +507,8 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           readings behind it have been stored and are not yet confirmed.
         </p>
       </div>
+
+      <KeyMetricsStrip values={formData as Record<string, unknown> | undefined} />
 
       <Section title="Cardiovascular (30-Day)" aside={<SectionSummary section="cardiovascular" />}>
         {/* Two to a line: resting and max heart rate, min and mean heart rate,
@@ -957,6 +961,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       </Section>
       )}
     </div>
+    </KeyMetricsProvider>
     </SectionSummaryProvider>
     </WearableMetricProvider>
   );
