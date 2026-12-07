@@ -62,10 +62,10 @@ def _measurement_value_in_unit(row, target_unit):
     unit named by ``unit_source_value`` (or the unit concept when it has no
     source spelling), so that is the unit to convert from (#2249). Only a
     length mapping is converted (the reviewed spleen field, #3126); every other
-    curated unit keeps its historical behaviour. A row with no unit, or an
-    unrecognised spelling, keeps the historical number. ``None`` means a known
-    unit that cannot be converted to the field's unit, and the caller must not
-    present the number.
+    curated unit keeps its historical behaviour. ``None`` means the unit is not
+    proven (neither the source spelling nor the UCUM concept is recognised), or
+    a known length unit cannot be converted to the field's unit; the caller
+    must not present the number.
     """
     from omop_core.services.canonical_units import (
         UNIT_GROUPS, convert, is_known_unit, unit_code,
@@ -77,13 +77,19 @@ def _measurement_value_in_unit(row, target_unit):
         # historical read behaviour rather than gain a new conversion rule.
         return row.value_as_number
     source = (row.unit_source_value or '').strip()
-    if not source and row.unit_concept_id and row.unit_concept is not None:
-        source = row.unit_concept.concept_code
     source = unit_code(source) if source else ''
     if not source or not is_known_unit(source):
-        # An unrecognised spelling is unknown, not a reason to hide a number
-        # that was readable before the field had a curated unit.
-        return row.value_as_number
+        # The text spelling may be a hospital's own wording ("millimeters");
+        # the recognised UCUM concept is the ETL's other proof.
+        concept_unit = (
+            row.unit_concept.concept_code
+            if row.unit_concept_id and row.unit_concept is not None else ''
+        )
+        source = unit_code(concept_unit) if concept_unit else ''
+    if not source or not is_known_unit(source):
+        # Neither spelling proves the unit; a length must not be presented as
+        # centimetres without one (#2249).
+        return None
     if source == target:
         return row.value_as_number
     if source not in lengths:

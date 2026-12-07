@@ -427,6 +427,13 @@ def test_descriptor_builds_the_reviewed_projections(concepts, settings):
     for field_name in (PFT_FIELD, SPLEEN_FIELD):
         row = FieldConceptMapping.objects.get(field_name=field_name)
         assert FieldConceptMappingSerializer(row).data['makes_field_writable'] is True
+    # A computed field stays read-only however complete its mapping looks.
+    computed = FieldConceptMapping.objects.create(
+        field_name='tnbc_status', concept=concepts['pft'],
+        vocabulary_id='SNOMED', concept_code=PFT_CODE,
+        omop_table='Observation', source_value=PFT_CODE, status='approved',
+    )
+    assert FieldConceptMappingSerializer(computed).data['makes_field_writable'] is False
 
 
 # ── Both write paths ───────────────────────────────────────────────────────
@@ -520,8 +527,8 @@ def test_a_no_reads_back_as_false(concepts, settings):
     assert refreshed.pulmonary_function_test_result is False
 
 
-def test_an_unknown_unit_spelling_keeps_the_stored_number(concepts, settings):
-    """An unrecognised spelling is unknown, not a conversion failure."""
+def test_an_unproven_unit_is_not_shown(concepts, settings):
+    """Neither the spelling nor the UCUM concept can prove a length unit."""
     _correct(concepts, settings=settings)
     bogus = _ensure_concept(9999, 'bogus', 'UCUM', 'unrecognised unit',
                             domain_id='Unit')
@@ -534,7 +541,23 @@ def test_an_unknown_unit_spelling_keeps_the_stored_number(concepts, settings):
 
     refreshed = refresh_patient_record(person)
 
-    assert refreshed.spleen_size == 14.5
+    assert refreshed.spleen_size is None
+
+
+def test_an_unrecognised_spelling_uses_the_ucum_concept(concepts, settings):
+    """A hospital's 'millimeters' text is proven by the row's mm concept."""
+    _correct(concepts, settings=settings)
+    millimetre = _ensure_concept(8588, 'mm', 'UCUM', 'millimeter', domain_id='Unit')
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
+        value_as_number=30, unit_source_value='millimeters', unit_concept=millimetre,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size == 3.0
 
 
 def test_an_unconvertible_unit_is_not_shown(concepts, settings):

@@ -2122,11 +2122,17 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
         A curator can otherwise approve a mapping, see it listed as approved,
         and find the field still read-only with nothing saying why.
         """
-        from omop_core.services.write_descriptor import mapping_table_is_writable
+        from omop_core.services.write_descriptor import (
+            computed_only_fields, mapping_table_is_writable,
+        )
         from omop_core.services.clinical_input_contract import NEW_INPUT_FIELDS, capabilities
 
         if obj.field_name in NEW_INPUT_FIELDS or (obj.field_name == 'sct_date' and obj.concept_id == 0):
             return capabilities(mappings={obj.field_name: obj})[obj.field_name]['writable']
+        if obj.field_name in computed_only_fields():
+            # A computed field is read-only on the record API however complete
+            # its mapping looks.
+            return False
 
         return bool(
             obj.status == 'approved'
