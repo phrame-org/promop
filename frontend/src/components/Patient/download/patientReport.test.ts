@@ -244,7 +244,7 @@ describe('tri-state answers (#2830)', () => {
     });
     const rows = rowsOf(report);
 
-    for (const label of ['Pulmonary Function Test Normal', 'Bone Imaging Normal',
+    for (const label of ['Pulmonary Function Test Done', 'Bone Imaging Normal',
       'Negative Pregnancy Test Result']) {
       expect(rows.find((row) => row.label === label)?.value, label).toBe('Unknown');
     }
@@ -254,7 +254,7 @@ describe('tri-state answers (#2830)', () => {
     const report = build({ pulmonary_function_test_result: true, bone_imaging_result: false });
     const rows = rowsOf(report);
 
-    expect(rows.find((r) => r.label === 'Pulmonary Function Test Normal')?.value).toBe('Yes');
+    expect(rows.find((r) => r.label === 'Pulmonary Function Test Done')?.value).toBe('Yes');
     expect(rows.find((r) => r.label === 'Bone Imaging Normal')?.value).toBe('No');
   });
 

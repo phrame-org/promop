@@ -6795,6 +6795,10 @@ def _get_cll_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     loinc_map = {
         '48094-6': 'serum_beta2_microglobulin_level',
         '8632-1':  'qtcf_value',
+        # Legacy ultrasound diameter, a different measurement from the field's
+        # reviewed meaning: spleen tip distance below the costal margin, LOINC
+        # 32489-7 (#3126). Kept for historical rows; an approved mapping's
+        # fact for the corrected concept takes precedence on a full refresh.
         '44996-6': 'spleen_size',
     }
     for loinc_code, field in loinc_map.items():

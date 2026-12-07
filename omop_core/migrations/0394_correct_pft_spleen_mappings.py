@@ -25,14 +25,24 @@ concepts are left loaded, and facts already stored under them are preserved.
 The concepts are resolved by natural key ``(vocabulary_id, concept_code)``; on
 an instance whose vocabulary is not loaded yet the row keeps the corrected text
 and a NULL concept, which ``load_athena_vocabularies`` /
-``manage.py resolve_field_concept_mappings`` fills in later. There is no
-reverse: restoring the wrong concepts would only re-point the recipe at a
-meaning the SME rejected.
+``manage.py resolve_field_concept_mappings`` fills in later. A row a curator has
+already re-pointed to another concept, and a row a curator removed, are left
+alone and logged: this migration corrects the stale seed, not a local clinical
+decision. There is no reverse: restoring the wrong concepts would only re-point
+the recipe at a meaning the SME rejected.
 """
+import logging
+
 from django.db import migrations
+
+logger = logging.getLogger(__name__)
 
 FIELD_MAPPINGS = {
     'pulmonary_function_test_result': {
+        # The seeded proposal this migration corrects. A row at any other
+        # concept is a local curation decision and is left alone.
+        'old_vocabulary_id': 'LOINC',
+        'old_concept_code': '19858-0',
         'vocabulary_id': 'SNOMED',
         'concept_code': '165016006',
         'omop_table': 'Observation',
@@ -53,6 +63,8 @@ FIELD_MAPPINGS = {
         ),
     },
     'spleen_size': {
+        'old_vocabulary_id': 'SNOMED',
+        'old_concept_code': '16294009',
         'vocabulary_id': 'LOINC',
         'concept_code': '32489-7',
         'omop_table': 'Measurement',
@@ -79,32 +91,51 @@ def correct_mappings(apps, schema_editor):
     FieldConceptMapping = apps.get_model('omop_core', 'FieldConceptMapping')
 
     for field_name, spec in FIELD_MAPPINGS.items():
+        mapping = FieldConceptMapping.objects.filter(field_name=field_name).first()
+        if mapping is None:
+            # 0240 seeds this row; a missing one is a curator's removal, and
+            # re-creating it would override that decision.
+            logger.warning(
+                'field mapping %s is absent; the #3126 correction left it alone',
+                field_name,
+            )
+            continue
+        allowed = {
+            (spec['old_vocabulary_id'], spec['old_concept_code']),
+            (spec['vocabulary_id'], spec['concept_code']),
+        }
+        if (mapping.vocabulary_id, mapping.concept_code) not in allowed:
+            # A curator replaced the seeded proposal with another concept.
+            # That is a local clinical decision, not the stale seed this
+            # migration corrects; surface it instead of overwriting it.
+            logger.warning(
+                'field mapping %s names %s:%s, which is neither the stale '
+                'proposal nor the #3126 target; left unchanged',
+                field_name, mapping.vocabulary_id, mapping.concept_code,
+            )
+            continue
         concept = Concept.objects.filter(
             vocabulary_id=spec['vocabulary_id'],
             concept_code=spec['concept_code'],
         ).order_by('concept_id').first()
-        FieldConceptMapping.objects.update_or_create(
-            field_name=field_name,
-            defaults={
-                'concept': concept,
-                'vocabulary_id': spec['vocabulary_id'],
-                'concept_code': spec['concept_code'],
-                'unit': spec['unit'],
-                'omop_table': spec['omop_table'],
-                'source_value': spec['source_value'],
-                'value_kind': spec['value_kind'],
-                'type_concept_id': spec['type_concept_id'],
-                'value_vocabulary': spec['value_vocabulary'],
-                'multiple': spec['multiple'],
-                'status': spec['status'],
-                'provenance': spec['provenance'],
-                'notes': spec['notes'],
-                # The reviewer named on the old, rejected concept did not
-                # approve this one; the migration supplies the recipe.
-                'reviewer': None,
-                'reviewed_at': None,
-            },
-        )
+        mapping.concept = concept
+        mapping.vocabulary_id = spec['vocabulary_id']
+        mapping.concept_code = spec['concept_code']
+        mapping.unit = spec['unit']
+        mapping.omop_table = spec['omop_table']
+        mapping.source_value = spec['source_value']
+        mapping.value_kind = spec['value_kind']
+        mapping.type_concept_id = spec['type_concept_id']
+        mapping.value_vocabulary = spec['value_vocabulary']
+        mapping.multiple = spec['multiple']
+        mapping.status = spec['status']
+        mapping.provenance = spec['provenance']
+        mapping.notes = spec['notes']
+        # The reviewer named on the old, rejected concept did not approve this
+        # one; the migration supplies the recipe.
+        mapping.reviewer = None
+        mapping.reviewed_at = None
+        mapping.save()
 
 
 class Migration(migrations.Migration):

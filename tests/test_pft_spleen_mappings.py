@@ -19,6 +19,8 @@ from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 from rest_framework.test import APIClient
 
+from django.utils import timezone
+
 from omop_core.models import (
     Concept, FieldConceptMapping, Measurement, Observation, PatientRecord,
 )
@@ -28,7 +30,8 @@ from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity
 from tests.conftest import FIELD_CURATION_FIXTURE
 from tests.factories import (
-    ConceptFactory, DomainFactory, PatientRecordFactory, VocabularyFactory,
+    ConceptFactory, DomainFactory, MeasurementFactory, PatientRecordFactory,
+    PersonFactory, VocabularyFactory,
 )
 from tests.migration_utils import run_data_migration
 
@@ -172,6 +175,34 @@ def test_migration_is_idempotent(concepts, settings):
 
     assert FieldConceptMapping.objects.filter(field_name__in=[PFT_FIELD, SPLEEN_FIELD]).count() == 2
     assert FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD).concept_id == SPLEEN_CONCEPT_ID
+
+
+def test_migration_leaves_a_divergent_curator_mapping_alone(concepts, settings):
+    """A local concept decision is not the stale seed this migration corrects."""
+    settings.CELERY_BROKER_URL = ''
+    other = _ensure_concept(
+        999999, '999999', 'SNOMED', 'Another spleen measurement',
+        domain_id='Measurement',
+    )
+    FieldConceptMapping.objects.create(
+        field_name=SPLEEN_FIELD, concept=other,
+        vocabulary_id='SNOMED', concept_code='999999',
+        unit='cm', omop_table='Measurement', value_kind='number',
+        status='approved', provenance='curator', notes='Local clinical decision.',
+    )
+    FieldConceptMapping.objects.create(
+        field_name=PFT_FIELD, concept=concepts['old_loinc'],
+        vocabulary_id='LOINC', concept_code=PFT_OLD_CODE,
+        unit='', omop_table='Observation', source_value='', value_kind='',
+        status='proposed', provenance='system_generated',
+    )
+
+    run_data_migration(MIGRATION, FUNCTION)
+
+    spleen = FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD)
+    assert (spleen.concept_id, spleen.concept_code, spleen.notes) == (
+        999999, '999999', 'Local clinical decision.')
+    assert FieldConceptMapping.objects.get(field_name=PFT_FIELD).concept_id == PFT_CONCEPT_ID
 
 
 def test_migration_keeps_the_text_and_resolves_when_the_vocabulary_loads(settings):
@@ -339,6 +370,36 @@ def test_a_no_reads_back_as_false(concepts, settings):
     refreshed = refresh_patient_record(record.person)
 
     assert refreshed.pulmonary_function_test_result is False
+
+
+def test_the_corrected_mapping_wins_over_the_legacy_diameter_reader(concepts, settings):
+    """44996-6 is a legacy ultrasound diameter; 32489-7 is the field's meaning.
+
+    Both can reach one record, and the reviewed mapping is the current answer.
+    Kept as an explicit rule so the two measurements are never silently
+    interchanged without a test noticing.
+    """
+    _correct(concepts, settings=settings)
+    diameter = _ensure_concept(
+        449966, '44996-6', 'LOINC', 'Spleen diameter by US',
+        domain_id='Measurement',
+    )
+    person = PersonFactory()
+    today = timezone.localdate()
+    for concept, code, value in (
+        (diameter, '44996-6', 14.5),
+        (concepts['spleen'], SPLEEN_CODE, 10.0),
+    ):
+        MeasurementFactory(
+            person=person, measurement_concept=concept,
+            measurement_date=today, measurement_source_value=code,
+            value_as_number=value, unit_source_value='cm',
+            unit_concept=Concept.objects.get(pk=CM_CONCEPT_ID),
+        )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size == 10.0
 
 
 def test_an_existing_answer_is_not_rewritten_by_the_correction(concepts, settings):
