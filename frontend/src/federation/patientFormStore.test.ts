@@ -115,6 +115,54 @@ describe('planned-therapy options from a host catalog', () => {
       .toBe(false);
   });
 
+  it('treats Other as no disease-specific catalogue, not as an unsupported diagnosis', async () => {
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('writable-fields')) return { data: {
+        planned_therapies: { writable: true, target: 'patient_record', multiple: true,
+          options_source: 'therapy_regimens' } } };
+      if (url.includes('therapy-regimens')) return { data: [{ title: 'VRd' }] };
+      return { data: { patient_info: { person_id: 12,
+        disease: ' other ', therapy_lines_count: '0',
+        // A stale code must not turn the sentinel into a diagnosis.
+        disease_catalog_code: 'C3242', disease_catalog_for: 'Other' },
+        write_enabled: true } };
+    });
+    const store = new PatientFormStore({ get, patch: vi.fn() } as unknown as AxiosInstance, '/api');
+
+    await store.load();
+
+    expect(store.getSnapshot().fields.planned_therapies.options).toEqual([]);
+    expect(store.getSnapshot().fields.planned_therapies.writable).toBe(false);
+    expect(store.getSnapshot().fields.planned_therapies.retryable).toBe(false);
+    expect(store.getSnapshot().fields.planned_therapies.reason)
+      .toMatch(/No disease-specific planned therapies are available/);
+    expect(store.getSnapshot().fields.planned_therapies.options_note)
+      .toMatch(/No disease-specific planned therapies are available/);
+    expect(get.mock.calls.some(([url]) => String(url).includes('therapy-regimens')))
+      .toBe(false);
+  });
+
+  it('asks for a disease instead of offering a retry when none is named', async () => {
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('writable-fields')) return { data: {
+        planned_therapies: { writable: true, target: 'patient_record', multiple: true,
+          options_source: 'therapy_regimens' } } };
+      if (url.includes('therapy-regimens')) return { data: [{ title: 'VRd' }] };
+      return { data: { patient_info: { person_id: 12,
+        disease: '', therapy_lines_count: '0' }, write_enabled: true } };
+    });
+    const store = new PatientFormStore({ get, patch: vi.fn() } as unknown as AxiosInstance, '/api');
+
+    await store.load();
+
+    expect(store.getSnapshot().fields.planned_therapies.writable).toBe(false);
+    expect(store.getSnapshot().fields.planned_therapies.retryable).toBe(false);
+    expect(store.getSnapshot().fields.planned_therapies.reason)
+      .toMatch(/Select a disease/);
+    expect(get.mock.calls.some(([url]) => String(url).includes('therapy-regimens')))
+      .toBe(false);
+  });
+
   it('asks with the server-resolved code for a legacy breast name', async () => {
     const get = vi.fn(async (url: string) => {
       if (url.includes('writable-fields')) return { data: {
@@ -123,6 +171,7 @@ describe('planned-therapy options from a host catalog', () => {
       if (url.includes('therapy-regimens')) return { data: [{ title: 'AC' }] };
       return { data: { patient_info: { person_id: 12,
         disease: 'Carcinoma of breast', disease_catalog_code: 'C9335',
+        disease_catalog_for: 'Carcinoma of breast',
         therapy_lines_count: '1' }, write_enabled: true } };
     });
     const store = new PatientFormStore({ get, patch: vi.fn() } as unknown as AxiosInstance, '/api');

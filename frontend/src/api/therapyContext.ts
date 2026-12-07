@@ -39,12 +39,15 @@ export function diseaseToDiseaseCode(
   catalogCode?: string | null,
   catalogFor?: string | null,
 ): string | undefined {
-  // The server owns disease identity: its exact code wins when it sent one.
-  // It describes `catalogFor`; after an unsaved disease edit the code belongs
-  // to the previous diagnosis and must not be reused.
-  const sameDisease = typeof catalogFor !== 'string' || !catalogFor.trim()
-    || (typeof disease === 'string'
-      && catalogFor.trim().toLowerCase() === disease.trim().toLowerCase());
+  // `Other` is a sentinel, never a diagnosis: no catalog code, even a stale
+  // one the server still carries beside it, may make it look like one.
+  if (isOtherDisease(disease)) return undefined;
+  // The server owns disease identity: its exact code wins when it sent one,
+  // but only beside the disease text it describes. A code-only payload cannot
+  // prove which diagnosis it belongs to, so an unsaved edit must not reuse it.
+  const sameDisease = typeof catalogFor === 'string' && catalogFor.trim().length > 0
+    && typeof disease === 'string'
+    && catalogFor.trim().toLowerCase() === disease.trim().toLowerCase();
   if (sameDisease && typeof catalogCode === 'string' && catalogCode.trim()) {
     return catalogCode.trim();
   }
@@ -55,6 +58,18 @@ export function diseaseToDiseaseCode(
     if (text) return DISEASE_ALIASES.get(text);
   }
   return CATEGORY_CODES.get(diseaseType);
+}
+
+/** Whether the value is the `Other` sentinel rather than a named diagnosis. */
+export function isOtherDisease(disease: unknown): boolean {
+  return typeof disease === 'string'
+    && disease.trim().toLowerCase() === 'other';
+}
+
+/** Whether the value names a diagnosis: non-blank and not the `Other` sentinel. */
+export function isNamedDisease(disease: unknown): boolean {
+  return typeof disease === 'string'
+    && disease.trim().length > 0 && !isOtherDisease(disease);
 }
 
 /** The highest line number the record's line rows carry; 0 when there are none.

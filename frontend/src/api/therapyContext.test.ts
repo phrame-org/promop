@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { diseaseToDiseaseCode } from './therapyContext';
+import { diseaseToDiseaseCode, isNamedDisease, isOtherDisease } from './therapyContext';
 
 describe('diseaseToDiseaseCode', () => {
   it('resolves the catalog-backed diagnoses exactly', () => {
@@ -26,8 +26,11 @@ describe('diseaseToDiseaseCode', () => {
   });
 
   it('takes the server-resolved catalog code first', () => {
+    expect(diseaseToDiseaseCode(
+      'Carcinoma of breast', 'other', 'C9335', 'Carcinoma of breast')).toBe('C9335');
+    // A code without the disease text it describes cannot prove its identity.
     expect(diseaseToDiseaseCode('Carcinoma of breast', 'other', 'C9335'))
-      .toBe('C9335');
+      .toBeUndefined();
     expect(diseaseToDiseaseCode('Smoldering Multiple Myeloma', 'myeloma', null))
       .toBeUndefined();
     // An absent server value still resolves the six exact spellings.
@@ -40,6 +43,20 @@ describe('diseaseToDiseaseCode', () => {
       .toBeUndefined();
     expect(diseaseToDiseaseCode(
       'Multiple Myeloma', 'other', 'C3242', 'Multiple Myeloma')).toBe('C3242');
+  });
+
+  it('recognises the Other sentinel and blank/named diseases', () => {
+    expect(isOtherDisease('Other')).toBe(true);
+    expect(isOtherDisease(' other ')).toBe(true);
+    expect(isOtherDisease('Multiple Myeloma')).toBe(false);
+    expect(isOtherDisease(undefined)).toBe(false);
+    expect(isNamedDisease('Multiple Myeloma')).toBe(true);
+    expect(isNamedDisease('Other')).toBe(false);
+    expect(isNamedDisease('  ')).toBe(false);
+    expect(isNamedDisease(null)).toBe(false);
+    // A stale server code must not turn the sentinel into a diagnosis.
+    expect(diseaseToDiseaseCode(
+      ' other ', 'other', 'C3242', 'Other')).toBeUndefined();
   });
 
   it('uses the disease type only when no diagnosis is named', () => {

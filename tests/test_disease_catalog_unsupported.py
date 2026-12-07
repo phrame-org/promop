@@ -45,6 +45,15 @@ def catalog():
         code='VGPR', title='Very Good Partial Response',
         value='Very Good Partial Response')
     outcome.diseases.set([mm])
+    # A parent FL catalog so an FLBCL query can prove it does not inherit it.
+    fl = Disease.objects.create(code='C3209', title='Follicular Lymphoma')
+    fl_regimen = TherapyRegimen.objects.create(code='rchop', title='R-CHOP')
+    DiseaseTherapyRegimen.objects.create(
+        disease=fl, round=round_obj, regimen=fl_regimen)
+    fl_outcome = TherapyOutcome.objects.create(
+        code='PR-FL', title='Partial Response (FL)',
+        value='Partial Response')
+    fl_outcome.diseases.set([fl])
     for name, category in (
         ('Smoldering Multiple Myeloma', 'MM'),
         ('Plasma Cell Leukemia', 'MM'),
@@ -59,6 +68,16 @@ def catalog():
 def api():
     identity = Identity.objects.create_user(
         email='disease-catalog@example.test')
+    client = APIClient()
+    client.force_authenticate(identity)
+    return client
+
+
+@pytest.fixture
+def staff_api():
+    """A credential that may read relevance and write a signal."""
+    identity = Identity.objects.create_user(
+        email='disease-catalog-staff@example.test', is_staff=True)
     client = APIClient()
     client.force_authenticate(identity)
     return client
@@ -116,6 +135,21 @@ def test_regimens_are_empty_for_an_unsupported_diagnosis(catalog):
     supported = regimen_list_payload({
         'disease': 'Multiple Myeloma', 'round': 'first_line_therapy'})
     assert [row['code'] for row in supported] == ['vrd']
+
+
+def test_fl_parent_keeps_its_catalog_while_flbcl_does_not(catalog):
+    from omop_core.api.regimens import regimen_list_payload
+
+    assert [
+        row['code'] for row in regimen_list_payload({
+            'disease': 'Follicular Lymphoma', 'round': 'first_line_therapy'})
+    ] == ['rchop']
+    assert regimen_list_payload({
+        'disease': 'Follicular Large B-Cell Lymphoma',
+        'round': 'first_line_therapy'}) == []
+    assert 'PR-FL' in {
+        row['code'] for row in outcomes_for_disease('Follicular Lymphoma')}
+    assert outcomes_for_disease('Follicular Large B-Cell Lymphoma') == []
 
 
 def test_outcomes_follow_the_exact_disease(catalog):
@@ -194,30 +228,110 @@ def test_relevance_does_not_promote_a_subtype(monkeypatch):
     assert disease_relevance.patient_diseases(record.person) == []
 
 
-def test_product_api_serves_no_catalog_for_an_unsupported_diagnosis(api, catalog):
+@pytest.mark.parametrize('value', UNSUPPORTED)
+def test_product_api_serves_no_catalog_for_an_unsupported_diagnosis(api, catalog, value):
     regimens = api.get('/api/v1/therapy-regimens/', {
-        'disease': 'Smoldering Multiple Myeloma',
+        'disease': value,
         'round': 'first_line_therapy',
     })
     assert regimens.status_code == 200
     assert regimens.data == []
 
     outcomes = api.get('/api/v1/therapy-outcomes/', {
-        'disease': 'Smoldering Multiple Myeloma'})
+        'disease': value})
     assert outcomes.status_code == 200
     assert outcomes.data == []
 
 
 @override_settings(**PACKAGED)
-def test_packaged_api_serves_no_catalog_for_an_unsupported_diagnosis(api, catalog):
+@pytest.mark.parametrize('value', UNSUPPORTED)
+def test_packaged_api_serves_no_catalog_for_an_unsupported_diagnosis(api, catalog, value):
     regimens = api.get('/federation/v1/therapy-regimens/', {
-        'disease': 'Smoldering Multiple Myeloma',
+        'disease': value,
         'round': 'first_line_therapy',
     })
     assert regimens.status_code == 200
     assert regimens.data == []
 
     outcomes = api.get('/federation/v1/therapy-outcomes/', {
-        'disease': 'Smoldering Multiple Myeloma'})
+        'disease': value})
     assert outcomes.status_code == 200
     assert outcomes.data == []
+
+
+def test_product_api_keeps_the_fl_parent_catalog(api, catalog):
+    response = api.get('/api/v1/therapy-regimens/', {
+        'disease': 'Follicular Lymphoma', 'round': 'first_line_therapy'})
+    assert response.status_code == 200
+    assert [row['code'] for row in response.data] == ['rchop']
+
+
+@override_settings(**PACKAGED)
+def test_packaged_api_keeps_the_fl_parent_catalog(api, catalog):
+    response = api.get('/federation/v1/therapy-regimens/', {
+        'disease': 'Follicular Lymphoma', 'round': 'first_line_therapy'})
+    assert response.status_code == 200
+    assert [row['code'] for row in response.data] == ['rchop']
+
+
+@pytest.mark.parametrize('value', UNSUPPORTED)
+def test_relevance_explicit_subtype_is_a_400(staff_api, catalog, value):
+    response = staff_api.get('/api/v1/relevance/', {'disease': value})
+    assert response.status_code == 400
+    assert isinstance(response.data['disease'], str)
+    assert response.data['disease'].startswith(f"Unsupported disease '{value}'.")
+
+
+def test_relevance_by_patient_carries_person_id_and_an_empty_set(staff_api, catalog):
+    record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    response = staff_api.get('/api/v1/relevance/', {
+        'person_id': record.person_id})
+    assert response.status_code == 200
+    assert 'version' in response.data
+    assert response.data['person_id'] == record.person_id
+    assert response.data['diseases'] == []
+    assert response.data['concepts'] == []
+    assert response.data['unmapped_fields'] == {}
+
+
+def test_relevance_keeps_an_installation_category(staff_api):
+    from omop_core.models import DiseaseCategoryChoice
+
+    DiseaseCategoryChoice.objects.create(code='PC', label='Prostate Cancer')
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Prostate Cancer', category='PC')
+
+    relevance = staff_api.get('/api/v1/relevance/', {
+        'disease': 'Prostate Cancer'})
+    assert relevance.status_code == 200
+    assert relevance.data['diseases'] == ['PC']
+
+    regimens = staff_api.get('/api/v1/therapy-regimens/', {
+        'disease': 'Prostate Cancer'})
+    assert regimens.status_code == 200
+    assert regimens.data == []
+
+
+def test_writable_fields_explicit_subtype_is_a_400(staff_api, catalog):
+    response = staff_api.get('/api/v1/patient-records/writable-fields/', {
+        'disease': 'Smoldering Multiple Myeloma'})
+    assert response.status_code == 400
+    assert isinstance(response.data['detail'], str)
+    assert response.data['detail'].startswith(
+        "Unknown disease 'Smoldering Multiple Myeloma'.")
+
+
+def test_relevance_signal_write_is_index_keyed(staff_api, catalog):
+    from omop_core.models import RelevanceSignal
+    response = staff_api.post('/api/v1/relevance/signals/', [
+        {'disease': 'Multiple Myeloma', 'concept_id': 1,
+         'document_count': 1, 'period': '2026-12'},
+        {'disease': 'Smoldering Multiple Myeloma', 'concept_id': 1,
+         'document_count': 1, 'period': '2026-12'},
+    ], format='json')
+    assert response.status_code == 400
+    body = response.json()
+    assert set(body) == {'1'}
+    assert body['1']['disease'][0].startswith(
+        "Unsupported disease 'Smoldering Multiple Myeloma'.")
+    assert RelevanceSignal.objects.count() == 0

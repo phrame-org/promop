@@ -12,7 +12,7 @@ import TherapyLineDialog from '../TherapyLineDialog';
 import SupportiveTherapyDialog from '../SupportiveTherapyDialog';
 import type { SupportiveTherapyCourse } from '@/api/supportiveTherapies';
 import { usePatientFormStore } from '@/federation/PatientFormContext';
-import { diseaseToDiseaseCode, lastRecordedTherapyLine, plannedTherapyRound } from '@/api/therapyContext';
+import { diseaseToDiseaseCode, isNamedDisease, isOtherDisease, lastRecordedTherapyLine, plannedTherapyRound } from '@/api/therapyContext';
 import { intentLabel, valueLabel } from '@/api/therapyLabels';
 
 interface Props {
@@ -123,10 +123,8 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
   // A named diagnosis with no catalog is not "no disease": it is unsupported.
   // Blank and the `Other` sentinel name no diagnosis; `Other` has no
   // disease-specific regimens but keeps the default outcomes.
-  const diseaseText = typeof formData?.disease === 'string'
-    ? formData.disease.trim() : '';
-  const isOther = diseaseText.toLowerCase() === 'other';
-  const namedDisease = diseaseText.length > 0 && !isOther;
+  const isOther = isOtherDisease(formData?.disease);
+  const namedDisease = isNamedDisease(formData?.disease);
   const diseaseUnsupported = namedDisease && !diseaseCode;
   const noDiseaseSpecificCatalog = diseaseUnsupported || isOther;
   // The authoring dialog counts the lines the record actually carries, not the
