@@ -37,7 +37,7 @@ export default function MintConceptDialog(props: Props) {
   const [searchingParent, setSearchingParent] = useState(false);
   const parentTimerRef = useRef<number>(0);
 
-  const groups = props.vocabularies.filter(v => v.vocabulary_id.startsWith("HK-"));
+  const groups = props.vocabularies.filter(v => v.vocabulary_id.startsWith("phrame-"));
   const update = (key: keyof typeof fields, value: string) => {
     setFields(prev => ({ ...prev, [key]: value }));
     setReview(null); setConfirmed(false); setError("");
@@ -110,7 +110,7 @@ export default function MintConceptDialog(props: Props) {
         <fieldset disabled={busy} className="mt-4 grid gap-3">
           <label>Custom vocabulary group
             <select autoFocus className={inputClass} value={fields.vocabulary_id} required onChange={e => update("vocabulary_id", e.target.value)}>
-              <option value="">Choose an existing HK-* group</option>
+              <option value="">Choose an existing phrame-* group</option>
               {groups.map(v => <option key={v.vocabulary_id} value={v.vocabulary_id}>{v.vocabulary_id} — {v.vocabulary_name}</option>)}
             </select>
           </label>

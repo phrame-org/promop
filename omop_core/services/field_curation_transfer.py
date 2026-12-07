@@ -57,6 +57,7 @@ from omop_core.models import (
     FieldChoiceCode,
     FieldConceptMapping,
     FieldDiseaseMembership,
+    FieldConceptMappingConcept,
     FieldFormula,
     FieldSynonym,
     Organization,
@@ -80,7 +81,7 @@ DEFAULT_TABLES = ('mappings', 'synonyms')
 _MAPPING_FIELDS = (
     'provenance',
     'vocabulary_id', 'concept_code', 'unit', 'omop_table', 'source_value',
-    'value_kind', 'type_concept_id', 'value_vocabulary', 'multiple',
+    'value_kind', 'type_concept_id', 'value_vocabulary', 'multiple', 'read_only',
     'status', 'reviewed_at', 'notes',
     'tab',
 )
@@ -88,8 +89,10 @@ _MAPPING_FIELDS = (
 # blank: attribution does not cross instances. A placement is curation the
 # target owns, so an absent ``tab`` is not carried: blank on create, left
 # alone on update (the committed fixture predates the column, #2328).
-_OPTIONAL_MAPPING_FIELDS = frozenset({'provenance', 'tab'})
-_NOT_CARRIED_WHEN_ABSENT = frozenset({'tab'})
+# ``read_only`` (editable is the default) is absent from payloads written before it
+# existed: false on create, left alone on update.
+_OPTIONAL_MAPPING_FIELDS = frozenset({'provenance', 'tab', 'read_only'})
+_NOT_CARRIED_WHEN_ABSENT = frozenset({'tab', 'read_only'})
 _CUSTOM_FIELD_FIELDS = ('display_name', 'tab', 'field_type', 'mode')
 # A field's scope (#2331): one row per disease whose extension it is in.
 _MEMBERSHIP_FIELDS = ('required', 'section', 'sort_order')
@@ -214,6 +217,18 @@ def read_payload(
             .select_related('concept')
             .order_by('field_name')
         ]
+        # Further concepts of a mapping (#3008). Carried only where there are
+        # some, so a payload without any (the committed fixture) is unchanged.
+        extras: dict[str, list[dict]] = {}
+        for e in (FieldConceptMappingConcept.objects.using(using)
+                  .select_related('concept', 'mapping').order_by('mapping__field_name', 'id')):
+            extras.setdefault(e.mapping.field_name, []).append({
+                'vocabulary_id': e.concept.vocabulary_id, 'concept_code': e.concept.concept_code,
+                'source_value': e.source_value, 'status': e.status,
+            })
+        for row in payload['mappings']:
+            if row['field_name'] in extras:
+                row['additional_concepts'] = extras[row['field_name']]
 
     if 'custom_fields' in tables:
         payload['custom_fields'] = [
@@ -561,7 +576,7 @@ def _resolve_concept(row: dict, stats: TransferStats) -> Concept | None:
 def _apply_mappings(rows: list[dict], stats: TransferStats) -> None:
     existing = {m.field_name: m for m in FieldConceptMapping.objects.all()}
     for row in rows:
-        values = {name: row.get(name, '') if name in _OPTIONAL_MAPPING_FIELDS else row[name]
+        values = {name: row.get(name, False if name == 'read_only' else '') if name in _OPTIONAL_MAPPING_FIELDS else row[name]
                   for name in _MAPPING_FIELDS}
         # A payload written before #2605 may carry a `{score}`-style marker;
         # it must not put one back into storage on the target instance.
@@ -573,7 +588,8 @@ def _apply_mappings(rows: list[dict], stats: TransferStats) -> None:
 
         mapping = existing.get(row['field_name'])
         if mapping is None:
-            FieldConceptMapping.objects.create(field_name=row['field_name'], **values)
+            mapping = FieldConceptMapping.objects.create(field_name=row['field_name'], **values)
+            _apply_additional_concepts(mapping, row, stats)
             stats._bump(stats.created, 'mappings')
             continue
         for name in _NOT_CARRIED_WHEN_ABSENT - set(row):
@@ -581,7 +597,31 @@ def _apply_mappings(rows: list[dict], stats: TransferStats) -> None:
         for name, value in values.items():
             setattr(mapping, name, value)
         mapping.save(update_fields=[*values, 'updated_at'])
+        _apply_additional_concepts(mapping, row, stats)
         stats._bump(stats.updated, 'mappings')
+
+
+def _apply_additional_concepts(mapping, row: dict, stats: TransferStats) -> None:
+    """Make the mapping's further concepts what the source's are (#3008).
+
+    A payload without the key (an older one) leaves them alone. A concept this
+    instance has not loaded is skipped with a warning; reviewers do not travel.
+    """
+    if 'additional_concepts' not in row:
+        return
+    keep = set()
+    for item in row['additional_concepts']:
+        concept = Concept.objects.filter(
+            vocabulary_id=item['vocabulary_id'], concept_code=item['concept_code']).first()
+        if concept is None:
+            stats.warn(f"{mapping.field_name}: additional concept {item['vocabulary_id']}:"
+                       f"{item['concept_code']} is not loaded here — skipped.")
+            continue
+        extra, _ = FieldConceptMappingConcept.objects.update_or_create(
+            mapping=mapping, concept=concept, source_value=item.get('source_value', ''),
+            defaults={'status': item['status'], 'reviewer': None})
+        keep.add(extra.pk)
+    mapping.additional_concepts.exclude(pk__in=keep).delete()
 
 
 def _apply_custom_fields(rows: list[dict], stats: TransferStats) -> None:

@@ -266,7 +266,7 @@ def _stage_expression():
     """
     return Coalesce(*(
         _stage_subquery(model, code)
-        for code in ('21908-9-riss', '21908-9')
+        for code in ('hko:r-iss-stage', '21908-9')
         for model in (Measurement, Observation)
     ))
 

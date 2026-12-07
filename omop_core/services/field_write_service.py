@@ -838,11 +838,10 @@ def _write_genetic_mutations(person, mutations, today):
     because we only ever touch 32865-typed rows we authored (an imported mutation has a different type).
     A mutation whose gene is not one of the reviewed genes, or whose gene LOINC is not loaded, is skipped.
     Returns the genes written."""
-    from omop_core.services.patient_record_service import _GENETIC_MUTATION_LOINCS
-    gene_to_code = {
-        gene.upper(): code for code, gene in _GENETIC_MUTATION_LOINCS.items()
-        if gene
-    }
+    from omop_core.services.patient_record_service import (
+        _GENETIC_MUTATION_LOINCS, _GENETIC_MUTATION_WRITE_LOINCS,
+    )
+    gene_to_code = {gene.upper(): code for gene, code in _GENETIC_MUTATION_WRITE_LOINCS.items()}
     all_gene_codes = set(_GENETIC_MUTATION_LOINCS)
     type_concept = _patient_reported_type()
 

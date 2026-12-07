@@ -46,7 +46,7 @@ LOINC_COMMON_PATH = HKLABS_ROOT / 'data' / 'loinc_common.json'
 LAB_CATALOG_PATH = HKLABS_ROOT / 'fixtures' / 'lab_catalog.json'
 CURATED_ALIASES_PATH = HKLABS_ROOT / 'fixtures' / 'curated_aliases_manual.json'
 
-ORIGIN_SYSTEM = 'hk-labs-seed'
+ORIGIN_SYSTEM = 'phrame-labs-seed'
 
 
 def _normalize(text):

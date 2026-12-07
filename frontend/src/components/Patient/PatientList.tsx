@@ -11,7 +11,7 @@ import AddPatientDialog from './AddPatientDialog';
 import { loadPage } from '@/utils/loadPage';
 
 import { columnsFor, DEFAULT_ORDERING, loadPreferences, REVIEW_FILTER_DEFAULTS, type ExtraColumn, type ReviewFilters } from './patientListViews';
-import { canOpenPatients, canViewMappings, isStaffOrOrgAdmin } from '@/utils/roles';
+import { canOpenPatients, canViewMappings, isOwnRecord, isStaffOrOrgAdmin } from '@/utils/roles';
 import { blobErrorMessage, filenameFromDisposition, saveBlob } from '@/utils/download';
 import { otherRoleMarker } from '@/utils/roleDescriptions';
 
@@ -722,9 +722,14 @@ function PatientListContent({ currentUser, logout }: { currentUser: User | null;
                   </td>
                   {canOpen && <td className="px-4 py-3 font-medium" onClick={openPatient(patient.person_id)}>
                     <span className="block w-28 truncate" title={patient.patient_name || undefined}>{patient.demographics_redacted ? 'Withheld' : patient.patient_name || 'Not recorded'}</span>
-                    {!!patient.other_roles?.length && (
+                    {(isOwnRecord(currentUser, patient.person_id) || !!patient.other_roles?.length) && (
                       <span className="mt-1 flex flex-wrap gap-1">
-                        {patient.other_roles.map((role) => {
+                        {isOwnRecord(currentUser, patient.person_id) && (
+                          <span title="This is your own patient record" className="whitespace-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                            You
+                          </span>
+                        )}
+                        {(patient.other_roles ?? []).map((role) => {
                           const marker = otherRoleMarker(role);
                           return (
                             <span key={role} title={marker.title} className="whitespace-nowrap rounded bg-purple-100 px-1.5 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-950 dark:text-purple-200">

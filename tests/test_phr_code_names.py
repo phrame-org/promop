@@ -8,7 +8,10 @@ it.
 """
 import pytest
 
-from omop_core.models import PatientSourceCode, ProcedureOccurrence, SourceCodeConceptMapping
+from omop_core.models import (
+    PatientSourceCode, ProcedureOccurrence, SourceCodeConceptMapping, UmlsConcept, UmlsRelease, UmlsSourceCode,
+)
+from omop_core.services.source_descriptions import describe_source_code
 from omop_core.signals import suppress_patient_record_refresh
 from patient_portal.models import Identity, PatientUser
 from rest_framework.test import APIClient
@@ -296,3 +299,71 @@ def test_names_differing_only_in_case_are_one_name(record):
     meds = signed_in(record).get('/api/v1/phr/medications/').data['medications']
 
     assert [m['name'] for m in meds] == ['Pomalyst 4 mg capsule']
+
+
+# #2947: CPT is named from UMLS, and its preferred term for a pathology code
+# lists every specimen the code covers -- 1,741 characters for 88305, cut at
+# 255 mid-list ("... Abortion - spontaneous/missed, Artery, biopsy ...").
+
+SPECIMEN_LIST = ('Level IV - Surgical pathology, gross and microscopic examination Abortion - spontaneous/missed '
+                 + 'Artery, biopsy Bone marrow, biopsy Brain/meninges, other than for tumor resection ' * 20)
+
+
+def umls_cpt(code, root='CPT', **atoms):
+    release, _ = UmlsRelease.objects.get_or_create(release_version='phr-names')
+    cui = UmlsConcept.objects.create(cui=f'C{code}'[:8], preferred_name=code, release=release)
+    for term_type, name in atoms.items():
+        UmlsSourceCode.objects.create(concept=cui, root_source=root, code=code, term_type=term_type,
+                                      name=name, is_preferred=True)
+
+
+def test_a_cpt_name_too_long_to_show_whole_gives_way_to_the_consumer_friendly_one(record):
+    umls_cpt('88305', PT=SPECIMEN_LIST,
+             ETCF='Pathology examination of tissue using a microscope, intermediate complexity',
+             SY='LEVEL IV SURG PATHOLOGY GROSS&MICROSCOPIC EXAM', AB='TISSUE EXAM BY PATHOLOGIST',
+             ETCLIN='Surgical pathology with gross and microscopic examination of specimen from biopsy of uterus')
+    unmapped_procedure(record, 1, '88305')
+
+    items = signed_in(record).get('/api/v1/phr/procedures/').data['procedures']
+
+    assert [p['name'] for p in items] == ['Pathology examination of tissue using a microscope, intermediate complexity']
+    # The mapping queue keeps the official descriptor, cut or not.
+    assert describe_source_code('CPT4', '88305') == SPECIMEN_LIST[:255]
+
+
+def test_without_a_consumer_friendly_name_the_short_descriptor_is_shown(record):
+    umls_cpt('88307', PT=SPECIMEN_LIST, SY='LEVEL V SURG PATHOLOGY GROSS&MICROSCOPIC EXAM',
+             AB='TISSUE EXAM BY PATHOLOGIST')
+    unmapped_procedure(record, 1, '88307')
+
+    items = signed_in(record).get('/api/v1/phr/procedures/').data['procedures']
+
+    assert [p['name'] for p in items] == ['LEVEL V SURG PATHOLOGY GROSS&MICROSCOPIC EXAM']
+
+
+def test_a_cpt_name_that_fits_stays_the_official_one(record):
+    # The Therapy page reads the official wording ("infusion"); the consumer one has none.
+    official = ('Chemotherapy administration, intravenous infusion technique; '
+                'up to 1 hour, single or initial substance/drug')
+    umls_cpt('96413', PT=official, ETCF='Administration of chemotherapy into vein, 1 hour or less',
+             AB='CHEMO IV INFUSION 1 HR')
+    unmapped_procedure(record, 1, '96413')
+
+    items = signed_in(record).get('/api/v1/phr/procedures/').data['procedures']
+
+    assert [p['name'] for p in items] == [official]
+
+
+def test_a_name_that_fits_is_kept_in_a_vocabulary_without_these_term_types():
+    # RxNorm has no PT; its usual pick (preferred, longest) stays when it fits.
+    umls_cpt('313782', root='RXNORM', SCD='acetaminophen 325 MG Oral Tablet', SY='APAP 325 MG Oral Tablet')
+
+    assert describe_source_code('RxNorm', '313782', whole=True) == 'acetaminophen 325 MG Oral Tablet'
+
+
+def test_without_a_whole_reader_name_the_official_one_is_cut_rather_than_another_named(record):
+    # A clinician entry fits but names one specimen; the cut official descriptor is the honest one.
+    umls_cpt('88309', PT=SPECIMEN_LIST,
+             ETCLIN='Surgical pathology with gross and microscopic examination of specimen from biopsy of uterus')
+
+    assert describe_source_code('CPT4', '88309', whole=True) == SPECIMEN_LIST[:255]

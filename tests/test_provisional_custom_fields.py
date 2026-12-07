@@ -428,6 +428,29 @@ def test_the_phr_primary_cancer_carries_the_mark_of_the_spread_it_shows(world):
     assert cancer['spread'] == 'Bone marrow' and cancer['confidence'] == 76
 
 
+def test_the_phr_names_a_proposed_created_field_only_when_a_patient_can_reject_it(world):
+    # #137: proposed_fields lists a created field only where the PATCH would act on it:
+    # defined, approved and editable. Otherwise the client would offer "Not mine" for a
+    # rejection PRomop then ignores.
+    person, record = world
+    PatientRecord.objects.filter(pk=record.pk).update(
+        disease='Follicular lymphoma', disease_slug='follicular-lymphoma')
+    PatientRecordProvisional.objects.create(
+        person=person, disease='Follicular lymphoma', disease_slug='follicular-lymphoma',
+        custom_fields={'hematologic_spread': 'Bone marrow'})
+    PatientRecordConfidence.objects.create(person=person, custom_fields={'hematologic_spread': 76})
+    client = signed_in(person, record.organization)
+
+    def named():
+        return client.get('/api/v1/phr/diagnoses/').json()['cancer'][0].get('proposed_fields', [])
+
+    assert named() == []                                         # not defined at all
+    spread = field('hematologic_spread', mode='computed')
+    assert named() == []                                         # defined, but computed: not the patient's to write
+    CustomPatientField.objects.filter(pk=spread.pk).update(mode='editable')
+    assert named() == ['custom_fields.hematologic_spread']
+
+
 # --- writes: a typed value approves it ------------------------------------------------
 
 def test_entering_a_value_approves_it_and_drops_only_that_mark(world):

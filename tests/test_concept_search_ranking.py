@@ -293,9 +293,9 @@ GLEASON_SNOMED = {
 @pytest.fixture()
 def plain_language(vocabulary):
     """What else a curator's plain words match on staging: a HealthKey lab, an ingredient."""
-    reference_rows('HK-Labs', 'Measurement', 'Lab Test')
+    reference_rows('phrame-labs', 'Measurement', 'Lab Test')
     Concept.objects.create(
-        concept_id=9400001, concept_code='hkl:psa', concept_name='PSA', vocabulary_id='HK-Labs',
+        concept_id=9400001, concept_code='hkl:psa', concept_name='PSA', vocabulary_id='phrame-labs',
         domain_id='Measurement', concept_class_id='Lab Test', standard_concept=None,
         source='HealthKey', valid_start_date=date(1970, 1, 1), valid_end_date=date(2099, 12, 31))
     synonym(PSA_SERUM, 'PSA SERPL-MCNC')
@@ -509,3 +509,26 @@ def test_the_embedders_search_keeps_its_own_ordering(vocabulary):
     # And no synonym recall: "antigen" does not reach LOINC's "Ag".
     queryset, _ = search_queryset('prostate specific antigen', {})
     assert '2857-1' not in set(queryset.values_list('concept_code', flat=True))
+
+
+def test_standard_concepts_come_first_and_code_mapping_targets_are_flagged(api, vocabulary):
+    # A non-standard concept with an exact name match must not beat a standard one.
+    reference_rows('LOINC', 'Measurement', 'Lab Test')
+    Concept.objects.create(
+        concept_id=999001, concept_code='X-1', concept_name='Prostate specific Ag',
+        vocabulary_id='LOINC', domain_id='Measurement', concept_class_id='Lab Test',
+        standard_concept=None, valid_start_date=date(1970, 1, 1),
+        valid_end_date=date(2099, 12, 31),
+    )
+    SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='Epic', source_code='PSA', source_code_description='PSA',
+        target_concept_id=PSA_SERUM[0], status='approved', origin='import',
+        domain_id='Measurement', omop_table='measurement',
+    )
+    response = api.get(URL, {'q': 'prostate specific Ag', 'include_non_standard': 'true'})
+    assert response.status_code == 200
+    rows = response.json()['results']
+    flags = [r['standard_concept'] == 'S' for r in rows]
+    assert flags == sorted(flags, reverse=True)
+    targets = {r['concept_code'] for r in rows if r['is_code_mapping_target']}
+    assert targets == {'2857-1'}

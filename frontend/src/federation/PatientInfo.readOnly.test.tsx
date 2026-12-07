@@ -177,7 +177,10 @@ describe('read-only federated PatientInfo controls', () => {
     const expand = await screen.findByRole('button', { name: /^Apple ?export\.zip/ });
     expect(expand).toBeEnabled();
     fireEvent.click(expand);
-    expect(await screen.findByRole('columnheader', { name: 'Metric' })).toBeInTheDocument();
+    // The upload opens to its days; a day opens the metric rows (#2861).
+    const day = await screen.findByRole('button', { name: /2026-08-01/ });
+    fireEvent.click(day);
+    expect(await screen.findByText('Steps')).toBeInTheDocument();
 
     await visit('History');
     const labsLink = await screen.findByRole('button', { name: 'Labs tab' });

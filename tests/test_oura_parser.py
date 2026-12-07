@@ -132,3 +132,66 @@ def test_a_plain_sleep_file_is_not_added_to_sleepmodel():
     assert values[('sleep_duration', date(2024, 7, 1))] == 8.0
     alone = by_metric(parse_oura_export(zip_of({'sleep.csv': SLEEP}), 'oura.zip'))
     assert alone[('sleep_duration', date(2024, 7, 1))] == 8.0
+
+
+def test_sleep_stages_and_sedentary_time_are_hours_per_day():
+    values = by_metric(oura_parser.samples_from_documents({
+        'activity': [{'day': '2026-11-20', 'steps': 5000, 'sedentary_time': 36000}],
+        'sleep': [
+            {'day': '2026-11-20', 'type': 'long_sleep', 'total_sleep_duration': 27000,
+             'deep_sleep_duration': 5400, 'light_sleep_duration': 14400,
+             'rem_sleep_duration': 5400, 'awake_time': 1800},
+            {'day': '2026-11-20', 'type': 'late_nap', 'total_sleep_duration': 1800,
+             'light_sleep_duration': 1800, 'awake_time': 0},
+        ],
+    }))
+    day = date(2026, 11, 20)
+    assert values[('sedentary_time', day)] == 10.0
+    assert values[('sleep_deep_duration', day)] == 1.5
+    assert values[('sleep_light_duration', day)] == 4.5      # the nap's 30 min added
+    assert values[('sleep_rem_duration', day)] == 1.5
+    assert values[('sleep_awake', day)] == 0.5
+
+
+def _beats(day, count, low=50, high=130):
+    return [{'bpm': low + (high - low) * i // (count - 1), 'source': 'awake',
+             'timestamp': f'{day}T{i * 24 // count:02d}:00:00+00:00'} for i in range(count)]
+
+
+def test_a_complete_days_heart_rate_gives_its_mean_lowest_and_highest():
+    values = by_metric(oura_parser.samples_from_documents(
+        {'heartrate': _beats('2026-11-20', 200)}, today=date(2026, 11, 21)))
+    day = date(2026, 11, 20)
+    assert values[('hr_24h_min', day)] == 50.0 and values[('hr_24h_max', day)] == 130.0
+    assert 85 < values[('hr_24h_mean', day)] < 95
+
+
+def test_a_short_part_of_a_day_or_a_day_after_today_has_no_heart_rate_range():
+    docs = {'heartrate': _beats('2026-11-20', 20) + _beats('2026-11-22', 200)}
+    assert by_metric(oura_parser.samples_from_documents(docs, today=date(2026, 11, 21))) == {}
+
+
+def test_today_has_a_heart_rate_range_once_it_has_enough_samples():
+    docs = {'heartrate': _beats('2026-11-21', 120)}
+    values = by_metric(oura_parser.samples_from_documents(docs, today=date(2026, 11, 21)))
+    day = date(2026, 11, 21)
+    assert values[('hr_24h_min', day)] == 50.0 and values[('hr_24h_max', day)] == 130.0
+
+
+def test_basal_energy_is_total_less_active_calories():
+    rows = ('day;steps;high_activity_time;medium_activity_time;active_calories;total_calories\n'
+            '2024-07-01;8200;600;1800;410;2310\n'
+            '2024-07-02;5000;0;600;300;0\n')
+    values = by_metric(parse_oura_export(rows.encode(), 'dailyactivity.csv'))
+    assert values[('basal_energy', date(2024, 7, 1))] == 1900
+    # No total (0 is Oura's "no figure"), no basal reading.
+    assert ('basal_energy', date(2024, 7, 2)) not in values
+
+
+def test_equivalent_walking_distance_is_stored_in_km():
+    rows = ('day;steps;high_activity_time;medium_activity_time;active_calories;equivalent_walking_distance\n'
+            '2024-07-01;8200;600;1800;410;6500\n'
+            '2024-07-02;5000;0;600;300;0\n')
+    values = by_metric(parse_oura_export(rows.encode(), 'dailyactivity.csv'))
+    assert values[('distance', date(2024, 7, 1))] == 6.5
+    assert ('distance', date(2024, 7, 2)) not in values

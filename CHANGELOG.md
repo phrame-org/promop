@@ -864,6 +864,29 @@ All notable changes to PRomop are documented here.
   in the same newest-result pass as hemoglobin and calcium, keeps the reported
   pair for eGFR, and leaves the field unknown when the newest unit cannot be
   read. `DERIVATION_VERSION` 30.
+
+- **Invented and mis-identified standard codes retired from the demo
+  generators, fixtures and seeds** — an audit of every LOINC, SNOMED and
+  RxNorm code the myeloma, follicular-lymphoma and breast-cancer generators,
+  `concept_fixtures` and the bulk importer emit, against the loaded LOINC
+  release and Athena, found 24 spellings in no release (`24646-7` "bone
+  lesions", `47082-2` "plasma cell leukemia", `32730-5` urine M-spike,
+  `11286-7` drinks per week, `77243-3` annual income, `21908-9-riss`, ...),
+  five of them with Concept rows minted under `vocabulary_id='LOINC'`, and
+  a dozen real codes used for something else (`89599-5` "Meets CRAB" is a
+  Toxoplasma culture, `57905-2` "myeloma type" a stool haemoglobin test,
+  pomalidomide coded as clonidine, vincristine as a yeast). Each is now the
+  real code, the field's approved mapping, or a HealthKey `HK-Observation`
+  concept where no vocabulary says the thing (bone lesions, CRAB, R-ISS
+  stage, IMWG measurable disease, refractory drug classes, prior lines,
+  consent capability, the FL transformation flag). Migration `0385` mints those,
+  recodes stored rows (a row under a mis-identified real code moves only
+  when it has the generator's shape), repoints the mapping rows and deletes
+  the invented concepts. `concept_fixtures` seeds real LOINC codes under
+  their Athena ids instead of promop's `90010xx`. The bulk importer and the
+  generators share one HealthKey FHIR code system,
+  `https://healthkey.ai/fhir/CodeSystem/hk-observation`.
+
 - **Computed rows offer the pencil only when a source is editable (#2244)** —
   a computed value whose dependency chain bottoms out in fields the record does
   not own (No Active Infection → `active_infection_status` → OMOP condition
@@ -891,6 +914,7 @@ All notable changes to PRomop are documented here.
   cancer. PHR names require source-vocabulary evidence rather than guessing from
   a bare code. Seen-count existence, totals and rebuilds agree on OID aliases
   and truncated source-code keys. No existing clinical data is rewritten.
+
 - **Wearables: file upload, upload history and delete only on your own
   record** — the three act on the signed-in person's own record, but the tab
   showed them on every record: an account that is a patient and also staff,
@@ -1183,7 +1207,7 @@ All notable changes to PRomop are documented here.
 - **Copying between instances** — models are classified as system, reference or
   patient data (`omop_core/services/instance_data.py`). `copy_curation` is
   renamed `copy_reference_data` and now also copies lookups, therapy reference data,
-  mapping destination candidates and HealthKey concepts.
+  mapping destination candidates and PHRAME concepts.
   New `copy_patient` copies patients, by id or `--filter-org-id`, with every
   link remapped.
 

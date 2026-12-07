@@ -328,13 +328,13 @@ def test_non_numeric_value_for_a_number_field_fails_closed():
 
 
 def test_assertion_boolean_field_writes_and_rederives_true_and_false():
-    # A direct-boolean assertion field (contraceptive_use; LOINC 8659-8) made writable via its EXISTING
+    # A direct-boolean assertion field (contraceptive_use; SNOMED 13197004) made writable via its EXISTING
     # assertion code must round-trip through _get_assertion_data (which reads the same concept) — both
     # True and False, guarding the bool('False')==True trap. Same concept as the reader → no clobber.
     person = PersonFactory()
     PatientRecordFactory(person=person)
     _seed_patient_reported_type()
-    ConceptFactory(concept_code='8659-8', concept_name='Contraceptive use')  # LOINC + Measurement by factory default
+    ConceptFactory(concept_code='13197004', vocabulary=VocabularyFactory(vocabulary_id='SNOMED'), concept_name='Uses contraception')
 
     r = apply_field_writes(person, {'contraceptive_use': True}, today=date(2026, 8, 25))
     assert 'contraceptive_use' in r.applied and not r.rejected
@@ -349,12 +349,12 @@ def test_inverse_assertion_field_writes_the_source_answer_not_the_field_polarity
     person = PersonFactory()
     PatientRecordFactory(person=person)
     _seed_patient_reported_type()
-    concept = ConceptFactory(concept_code='75618-3', concept_name='Mental health disorders')
+    concept = ConceptFactory(concept_code='45420-7', concept_name='Mental health history')
     FieldConceptMapping.objects.create(
         field_name='no_mental_health_disorder_status',
         concept=concept,
         omop_table='observation',
-        source_value='75618-3',
+        source_value='45420-7',
         value_kind='boolean',
         status='approved',
     )
@@ -377,12 +377,12 @@ def test_inverse_assertion_field_projects_through_the_patient_patch_path():
     person = PersonFactory()
     PatientRecordFactory(person=person)
     _seed_patient_reported_type()
-    concept = ConceptFactory(concept_code='75618-3', concept_name='Mental health disorders')
+    concept = ConceptFactory(concept_code='45420-7', concept_name='Mental health history')
     projection = {
         'omop_table': 'observation',
         'concept_id': concept.concept_id,
         'type_concept_id': 32865,
-        'source_value': '75618-3',
+        'source_value': '45420-7',
         'value_kind': 'boolean',
     }
 
@@ -435,7 +435,7 @@ def test_canonical_inverse_concept_with_custom_source_still_roundtrips():
     person = PersonFactory()
     PatientRecordFactory(person=person)
     _seed_patient_reported_type()
-    concept = ConceptFactory(concept_code='75618-3', concept_name='Mental health disorders')
+    concept = ConceptFactory(concept_code='45420-7', concept_name='Mental health history')
     FieldConceptMapping.objects.create(
         field_name='no_mental_health_disorder_status',
         concept=concept,
@@ -461,9 +461,11 @@ def test_canonical_inverse_concept_with_custom_source_still_roundtrips():
 # variant→value_as_string, origin→qualifier_concept, interpretation→value_as_concept). Genes dropped
 # from a later PATCH are marked entered-in-error (a safe delete of OUR 32865-typed rows). Every test
 # anchors the write to the SAME derivation the read path uses.
-from omop_core.services.patient_record_service import _GENETIC_MUTATION_LOINCS  # noqa: E402
+from omop_core.services.patient_record_service import _GENETIC_MUTATION_WRITE_LOINCS  # noqa: E402
 
-_GENE_CODE = {g: c for c, g in _GENETIC_MUTATION_LOINCS.items()}
+# The code the editor writes per gene. Readers accept more (the demo generators'
+# codes too), so the reader table cannot be inverted to find it.
+_GENE_CODE = dict(_GENETIC_MUTATION_WRITE_LOINCS)
 # The LOINC answer concepts the writer and the derivation key on, with their
 # real names: the old maps stored SNOMED codes here and meant "Struck by" by
 # pathogenic (cancerbot #5671).

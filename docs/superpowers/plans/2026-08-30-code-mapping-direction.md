@@ -76,7 +76,7 @@ decision and never acting on it left every curated field exactly as unwritable a
 
 ### 2.2 The direction is still inverted in the data
 
-`propose_all_code_mappings` (`views.py:8179`) walks `_local_concept_queryset()` — HealthKey
+`propose_all_code_mappings` (`views.py:8179`) walks `_local_concept_queryset()` — PHRAME
 concepts in `HK-*` vocabularies — and creates a row per concept with:
 
 ```python
@@ -224,12 +224,12 @@ in the order a curator checks them.
 | Field | Control | Required | Tooltip |
 |---|---|---|---|
 | **Destination Concept ID** | number, writable | ✅ | "The OMOP concept this source code means. Type an id directly or pick one from the search above." |
-| **Destination Concept Name** | text | ✅ | "Name of the destination concept. Editable only for a HealthKey-minted concept; Athena concepts are named by Athena." |
+| **Destination Concept Name** | text | ✅ | "Name of the destination concept. Editable only for a PHRAME-minted concept; Athena concepts are named by Athena." |
 | **Destination Concept Code** | read-only | — | "The destination concept's own code in its vocabulary, e.g. 33358-3." |
 | **Destination Vocabulary ID** | read-only | — | "Vocabulary the destination concept belongs to — SNOMED, LOINC, or an HK-* vocabulary when we minted it." |
 | **Search vocabulary** | `<select>`, defaults to the destination's, widenable to "All vocabularies" | ❌ | Scopes the concept search only. |
 | **Destination Concept Class** | read-only | — | "The concept's class within its vocabulary, e.g. Clinical Finding, Lab Test." |
-| **Standard Concept** | read-only | — | "'S' means a standard Athena concept. Blank means a HealthKey-minted concept in a quarantined HK-* vocabulary." |
+| **Standard Concept** | read-only | — | "'S' means a standard Athena concept. Blank means a PHRAME-minted concept in a quarantined HK-* vocabulary." |
 | **Destination Table** | read-only, from Domain | ✅ | "The OMOP clinical table the fact is stored in. Follows from Domain." |
 
 Everything below Destination Concept ID is derived from the resolved concept, so all of it is
@@ -500,7 +500,7 @@ Then route the three ingest paths through it:
 - **`patient_portal/api/lab_results/sync.py`** — `_preload_hk_concepts` (`:423`) currently mints
   HK-Labs concepts **without `source='HealthKey'`** (`:449-463`), which violates the
   concept_fixtures invariant at `concept_fixtures.py:512-529` that every `HK-*` row is
-  HealthKey-sourced. Routing it through the shared helper fixes that bug and gets it proposed
+  PHRAME-sourced. Routing it through the shared helper fixes that bug and gets it proposed
   mappings for free. A data migration should backfill `source='HealthKey'` on existing
   `HK-Labs` rows — currently zero in `promop_dev`, so the fix is cheap now and expensive later.
 - **legacy `upload_fhir_bundle`** (`views.py:3341` etc.) — already calls the module; its calls
@@ -790,7 +790,7 @@ stale.
 - **An unloaded LOINC/SNOMED code vanished.** Rule 1 returned before the mint branch, so a code
   whose concept is not loaded on a deploy landed at 0 with nothing in the queue — the likeliest
   way a code goes missing, LOINC being the dominant system for these labs. It now records a
-  proposal *without* minting; the fix is a vocabulary load, not a HealthKey concept shadowing a
+  proposal *without* minting; the fix is a vocabulary load, not a PHRAME concept shadowing a
   real LOINC one. That made `target_concept` nullable, which is the honest model — "seen, no
   destination yet" is a review state — and incidentally fixed an INNER JOIN that hid mappings
   whose concept a vocabulary reload had removed.

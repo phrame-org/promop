@@ -200,7 +200,7 @@ def test_codes_for_one_metric_share_its_key_category_and_measure_class():
         ('Apple', 'HKQuantityTypeIdentifierRestingHeartRate'), ('Garmin', 'resting_hr'),
         ('HL7-PHR', 'restingHeartRate'), ('HealthConnect', 'RestingHeartRateRecord')}
     assert sources('body_mass') == {
-        ('OpenWearables', 'weight'), ('Apple', 'HKQuantityTypeIdentifierBodyMass'),
+        ('OpenWearables', 'weight'), ('Apple', 'HKQuantityTypeIdentifierBodyMass'), ('Garmin', 'body_mass'),
         ('HL7-PHR', 'bodyMass'), ('HealthConnect', 'WeightRecord')}
     assert sources('sleep_duration') == {
         ('Apple', 'HKCategoryTypeIdentifierSleepAnalysis'), ('Garmin', 'sleep_duration'),
@@ -296,7 +296,7 @@ def test_the_phr_source_table_is_one_row_per_wearable_metric():
             seeded += [code.upper() for code in device.APPLE_METRIC_KEYS]
         assert len(seeded) == len(set(seeded)), vocabulary
     counts = {vocabulary: len(metrics) for vocabulary, metrics, *_maps in hl7.SEED_SETS}
-    assert counts == {'HL7-PHR': 122, 'Apple': 60, 'HealthConnect': 35}
+    assert counts == {'HL7-PHR': 161, 'Apple': 60, 'HealthConnect': 35}
 
 
 def test_a_metric_has_one_target_domain_and_unit_in_every_vocabulary():
@@ -327,8 +327,8 @@ def test_no_code_is_listed_under_two_values():
                          for code in group]
                 assert len(codes) == len(set(codes)), module.__name__
                 checked += 1
-    # A category and a measure class list for each of six metric lists.
-    assert checked == 12
+    # A category and a measure class list for each of seven metric lists.
+    assert checked == 14
 
 
 # ── API: read ───────────────────────────────────────────────────────────
@@ -369,7 +369,7 @@ def test_reference_carries_the_allowed_lists_and_their_vocabularies(curator):
 # ── API: write ──────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize('category', [
-    'Symptoms', 'Reproductive Health', 'Mental Wellbeing', 'Self-care', 'Hearing'])
+    'Reproductive Health', 'Mental Wellbeing', 'Self-care', 'Hearing'])
 def test_a_category_no_seed_uses_yet_is_still_a_valid_value(curator, category):
     assert category not in {
         value for _l, _m, categories, _mc, _k in _seed_lists() for value in categories.values()}

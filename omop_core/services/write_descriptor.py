@@ -431,6 +431,26 @@ _WEARABLE_METRIC = {
     'active_energy_per_day_30d': 'active_energy',
     'basal_energy_per_day_30d': 'basal_energy',
     'body_mass_avg_30d': 'body_mass',
+    'deep_sleep_hours_avg_30d': 'sleep_deep_duration',
+    'light_sleep_hours_avg_30d': 'sleep_light_duration',
+    'rem_sleep_hours_avg_30d': 'sleep_rem_duration',
+    'awake_hours_avg_30d': 'sleep_awake',
+    'heart_rate_mean_avg_30d': 'hr_24h_mean',
+    'heart_rate_max_avg_30d': 'hr_24h_max',
+    'heart_rate_min_avg_30d': 'hr_24h_min',
+    'sedentary_hours_per_day_30d': 'sedentary_time',
+    'body_bmi_avg_30d': 'body_bmi',
+    'body_fat_pct_avg_30d': 'body_fat_pct',
+    'systolic_bp_avg_30d': 'bp_systolic',
+    'diastolic_bp_avg_30d': 'bp_diastolic',
+    'activity_minutes_per_day_30d': 'activity_time',
+    'sleep_latency_min_avg_30d': 'sleep_latency',
+    'time_in_bed_hours_avg_30d': 'sleep_time_in_bed',
+    'body_water_pct_avg_30d': 'body_water_pct',
+    'muscle_mass_kg_avg_30d': 'body_muscle_mass',
+    'bone_mass_kg_avg_30d': 'body_bone_mass',
+    'body_height_cm_avg_30d': 'height',
+    'workout_minutes_per_day_30d': 'workout_minutes',
 }
 
 #: `inputs` that name a RESOURCE, not a PatientRecord field.
@@ -2221,4 +2241,24 @@ def build_writable_field_descriptor():
         'documentation': 'docs/writable-field-descriptor.md',
     }
 
+    return _apply_read_only(descriptor)
+
+
+def _apply_read_only(descriptor):
+    """Report a field a curator set read-only as not writable.
+
+    Editable is what a mapping gives a field; ``FieldConceptMapping.read_only`` takes
+    it back for one field. Only a field that was writable is changed, and the entry
+    keeps its kind and projection, so everything that reads how the field is stored
+    still works.
+    """
+    from omop_core.models import FieldConceptMapping
+    names = set(FieldConceptMapping.objects.filter(read_only=True, status='approved').values_list('field_name', flat=True))
+    for field in names & set(descriptor):
+        entry = descriptor[field]
+        if entry.get('writable'):
+            descriptor[field] = {
+                **entry, 'writable': False, 'read_only': True,
+                'reason': 'Set read-only in Field Mappings; values arrive from the record\'s source data.',
+            }
     return descriptor

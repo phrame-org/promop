@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import csv
 import re
+from functools import reduce
+from operator import or_
 from pathlib import Path
+
+from django.db.models import Q
 
 from omop_core.models import ChronicConditionOverride
 
@@ -139,10 +143,17 @@ def _indicators(codes: set[str]) -> dict[str, int]:
     from omop_core.models import ChronicConditionIndicator
 
     found = dict(ChronicConditionIndicator.objects.filter(code__in=codes).values_list('code', 'indicator'))
-    for code in codes - set(found):
-        under = set(ChronicConditionIndicator.objects.filter(code__startswith=code)
-                    .values_list('indicator', flat=True)[:200])
-        found[code] = under.pop() if len(under) == 1 else 9
+    missing = codes - set(found)
+    if missing:
+        # One query for every missing code's descendants, not one per code.
+        under: dict[str, set[int]] = {code: set() for code in missing}
+        wanted = reduce(or_, (Q(code__startswith=code) for code in missing))
+        for code, indicator in ChronicConditionIndicator.objects.filter(wanted).values_list('code', 'indicator'):
+            for prefix in missing:
+                if code.startswith(prefix):
+                    under[prefix].add(indicator)
+        for code in missing:
+            found[code] = next(iter(under[code])) if len(under[code]) == 1 else 9
     return found
 
 
@@ -151,12 +162,9 @@ def is_chronic(code: str | None, indicators: dict[str, int], overrides: dict[str
     AHRQ's indicator; only 1 is chronic."""
     normalized = normalize_icd10cm(code)
     if normalized:
-        flat = normalized.replace('.', '')
-        for n in range(len(flat), 2, -1):
-            prefix = flat[:n]
-            key = prefix[:3] + ('.' + prefix[3:] if len(prefix) > 3 else '')
-            if key in overrides:
-                return overrides[key]
+        chronic, source = verdict(normalized, None, overrides)
+        if source == 'override':
+            return chronic
     return indicators.get(code) == 1
 
 
@@ -208,3 +216,74 @@ def chronic_filter(rows, *, self_reported=frozenset()):
             if dates:
                 earliest[heir.pk] = min(dates + ([earliest[heir.pk]] if heir.pk in earliest else []))
     return reasons, earliest
+
+
+# ------------------------------------------------- the Chronic Conditions page
+
+def verdict(code: str, indicator: int | None, overrides: dict[str, bool]) -> tuple[bool, str]:
+    """Whether the PHR counts a code as chronic, and who decided: ``override``
+    (HealthTree's table) or ``ahrq`` (the indicator)."""
+    flat = code.replace('.', '')
+    for n in range(len(flat), 2, -1):
+        prefix = flat[:n]
+        key = prefix[:3] + ('.' + prefix[3:] if len(prefix) > 3 else '')
+        if key in overrides:
+            return overrides[key], 'override'
+    return indicator == 1, 'ahrq'
+
+
+def condition_frequency() -> tuple[list[dict], int]:
+    """How many patients carry each ICD-10-CM code in their conditions.
+
+    Returns ``(rows, uncoded_patients)``. Rows are grouped in the database by
+    coding (concept, source concept, source text), so the cost follows the number
+    of distinct codings, not of conditions; each group is then given its ICD-10-CM
+    code as the PHR gives it (``condition_icd10cm``). A patient who carries one
+    code under two codings is counted once per coding. Entered-in-error rows are
+    left out. Counts only: no patient is named.
+    """
+    from types import SimpleNamespace
+
+    from django.db.models import Count
+
+    from omop_core.models import ChronicConditionIndicator, ConditionOccurrence, Concept
+
+    groups = list(
+        ConditionOccurrence.objects.filter(is_erroneous=False)
+        .values('condition_concept_id', 'condition_source_concept_id', 'condition_source_value')
+        .annotate(patients=Count('person_id', distinct=True))
+    )
+    wanted = {g[k] for g in groups for k in ('condition_concept_id', 'condition_source_concept_id') if g[k]}
+    concepts = Concept.objects.in_bulk(wanted)
+    rows = [
+        SimpleNamespace(
+            pk=i,
+            condition_concept_id=g['condition_concept_id'],
+            condition_concept=concepts.get(g['condition_concept_id']),
+            condition_source_concept_id=g['condition_source_concept_id'],
+            condition_source_concept=concepts.get(g['condition_source_concept_id']),
+            condition_source_value=g['condition_source_value'],
+        )
+        for i, g in enumerate(groups)
+    ]
+    codes = condition_icd10cm(rows)
+    patients: dict[str, int] = {}
+    uncoded = 0
+    for i, g in enumerate(groups):
+        code = codes.get(i)
+        if code:
+            patients[code] = patients.get(code, 0) + g['patients']
+        else:
+            uncoded += g['patients']
+    indicators = _indicators(set(patients)) if patients else {}
+    described = dict(ChronicConditionIndicator.objects.filter(code__in=patients).values_list('code', 'description'))
+    overrides = dict(ChronicConditionOverride.objects.values_list('code', 'is_chronic'))
+    out = []
+    for code, n in patients.items():
+        chronic, source = verdict(code, indicators.get(code), overrides)
+        out.append({
+            'code': code, 'description': described.get(code, ''), 'indicator': indicators.get(code),
+            'chronic': chronic, 'decided_by': source, 'patients': n,
+        })
+    out.sort(key=lambda r: (-r['patients'], r['code']))
+    return out, uncoded

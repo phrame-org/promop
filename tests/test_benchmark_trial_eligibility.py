@@ -562,7 +562,7 @@ def test_stage_reads_the_r_iss_code_the_derivation_prefers():
     person = PersonFactory(year_of_birth=1960)
     MeasurementFactory(
         person=person, measurement_concept=ConceptFactory(concept_code='21905-5'),
-        measurement_source_value='21908-9-riss', value_as_string='Stage III')
+        measurement_source_value='hko:r-iss-stage', value_as_string='Stage III')
 
     assert _fetch_omop_trial_row(person.person_id)['stage'] == 'Stage III'
     assert _get_staging_data(person)['stage'] == 'Stage III'
@@ -574,7 +574,7 @@ def test_stage_reads_the_r_iss_code_the_derivation_prefers():
 # extractor agree on the value given. A row is (table, concept code, source
 # value, date, answer columns).
 
-_ISS, _RISS, _T = '21908-9', '21908-9-riss', '21905-5'
+_ISS, _RISS, _T = '21908-9', 'hko:r-iss-stage', '21905-5'
 
 
 def _seed_rows(person, rows):

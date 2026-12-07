@@ -18,15 +18,16 @@ from omop_core.mapping.code_resolution import (
     choose_proposal, proposal_percent, provisional_proposal,
 )
 from omop_core.models import (
-    Measurement, Observation, PatientRecord, PatientRecordConfidence, PatientSourceCode,
+    Concept, Measurement, Observation, PatientRecord, PatientRecordConfidence, PatientSourceCode,
     SourceCodeConceptMapping, WearableUpload,
 )
 from omop_core.services import garmin_connect, garmin_oauth, open_wearables, wearable_parsers, wearable_rows
 from omop_core.services.mappings import (
-    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_CODE, WEARABLE_CONCEPT_VOCAB, WEARABLE_METRIC_FIELDS,
+    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_CODE, WEARABLE_CONCEPT_VOCAB, WEARABLE_FIELD_CODES,
+    WEARABLE_METRIC_FIELDS,
     WEARABLE_OBSERVATION_METRICS, WEARABLE_TYPE_CONCEPT_ID,
 )
-from omop_core.services.patient_record_service import _get_wearable_data
+from omop_core.services.patient_record_service import _get_wearable_data, refresh_patient_record
 from omop_core.services.source_vocabularies import WEARABLE_DEVICE_VOCABULARIES, WEARABLE_SOURCE_VOCABULARIES
 from omop_core.signals import suppress_patient_record_refresh
 from tests.factories import (
@@ -57,7 +58,7 @@ def mapping(vocabulary, code, metric, status='approved', **more):
 
 
 def test_every_metric_has_30_day_fields_the_record_holds_and_can_mark():
-    assert set(WEARABLE_METRIC_FIELDS) == set(WEARABLE_CONCEPT_CODE)
+    assert set(WEARABLE_METRIC_FIELDS) == set(WEARABLE_FIELD_CODES)
     record = {f.name for f in PatientRecord._meta.concrete_fields}
     markable = {f.name for f in PatientRecordConfidence._meta.concrete_fields}
     for metric, fields in WEARABLE_METRIC_FIELDS.items():
@@ -116,19 +117,59 @@ def test_the_device_vocabularies_are_wearable_vocabularies_with_a_device_each():
 def test_each_device_names_a_metric_its_own_way():
     garmin = wearable_rows.device_codes('garmin', ['steps', 'resting_hr'])
     apple = wearable_rows.device_codes('apple', ['steps', 'sleep_duration', 'hrv_rmssd'])
-    android = wearable_rows.device_codes('android', ['steps', 'hrv_rmssd', 'walking_speed'])
+    android = wearable_rows.device_codes(
+        'android', ['steps', 'hrv_rmssd', 'walking_speed', 'sleep_rem_duration', 'workout_minutes'])
 
     assert {k: (c.vocabulary, c.source_code, c.table) for k, c in garmin.items()} == {
         'steps': ('Garmin', 'steps', 'observation'), 'resting_hr': ('Garmin', 'resting_hr', 'measurement')}
-    # Apple has no code for a metric HealthKit does not export under.
+    # Apple has no code for a metric HealthKit does not export under. RMSSD is iOS 27's (#3032).
     assert {k: c.source_code for k, c in apple.items()} == {
-        'steps': 'HKQuantityTypeIdentifierStepCount', 'sleep_duration': 'HKCategoryTypeIdentifierSleepAnalysis'}
+        'steps': 'HKQuantityTypeIdentifierStepCount', 'sleep_duration': 'HKCategoryTypeIdentifierSleepAnalysis',
+        'hrv_rmssd': 'HKQuantityTypeIdentifierHeartRateVariabilityRMSSD'}
     # Health Connect's record types; a metric with none is filed under its own key.
     assert {k: c.source_code for k, c in android.items()} == {
         'steps': 'StepsRecord', 'hrv_rmssd': 'HeartRateVariabilityRmssdRecord',
-        'walking_speed': 'walking_speed'}
+        'walking_speed': 'walking_speed',
+        # Derived from a record type, never Garmin's bare key (#3057).
+        'sleep_rem_duration': 'SleepSessionRecord#rem', 'workout_minutes': 'ExerciseSessionRecord#minutes'}
     assert all(c.concept is None and c.mapping_id is None for c in {**garmin, **apple, **android}.values())
     assert wearable_rows.device_codes('fitbit', ['steps']) == {}
+
+
+def test_an_android_phone_files_nothing_under_another_devices_spelling():
+    """Every metric the Android reader can emit has a Health Connect code of its
+    own (#3057). Under the bare metric key, which is Garmin's code, a patient
+    with both devices has one device's rows read, and replaced, as the other's."""
+    emitted = (set(open_wearables._ANDROID_TYPE_MAP.values()) | {'sleep_duration'}
+               | set(open_wearables.SLEEP_STAGE_METRICS.values()) | {'workout_minutes', 'workout_count'})
+    assert emitted <= set(wearable_rows.HEALTH_CONNECT_CODES), sorted(
+        emitted - set(wearable_rows.HEALTH_CONNECT_CODES))
+    android = wearable_rows.device_codes('android', sorted(emitted))
+    garmin = wearable_rows.device_codes('garmin', sorted(emitted))
+    oura = wearable_rows.device_codes('oura', sorted(emitted))
+    apple = wearable_rows.device_codes('apple', sorted(emitted))
+    theirs = {code.source_code for codes in (garmin, oura, apple) for code in codes.values()}
+    assert not {code.source_code for code in android.values()} & theirs
+    assert len({code.source_code for code in android.values()}) == len(emitted)
+
+
+def test_an_approved_row_under_the_bare_key_does_not_put_android_back_on_garmins_code():
+    """A row queued under the bare key before the metric had its code (#3057),
+    since approved: the rows still go under the record type."""
+    mapping('HealthConnect', 'steps', 'steps', metric_key='steps')
+    code = wearable_rows.device_codes('android', ['steps'])['steps']
+    assert code.source_code == 'StepsRecord'
+    # A curator's approved row under another code for the metric still answers.
+    mapping('HealthConnect', 'StepCountRecord', 'steps', metric_key='steps',
+            concept=Concept.objects.get(concept_code=WEARABLE_CONCEPT_CODE['steps']))
+    code = wearable_rows.device_codes('android', ['steps'])['steps']
+    assert (code.source_code, code.concept is not None) == ('StepCountRecord', True)
+
+
+def test_a_health_connect_code_with_a_suffix_is_still_the_phones():
+    from omop_core.services.patient_record_service import _wearable_device
+    assert _wearable_device('SleepSessionRecord#rem') == _wearable_device('StepsRecord') == 'android'
+    assert _wearable_device('sleep_rem_duration') == 'sleep_rem_duration'
 
 
 def test_only_an_approved_global_mapping_for_the_devices_own_code_gives_a_concept():
@@ -205,7 +246,7 @@ def test_an_unscored_proposal_never_stands_at_zero(settings):
 
 def test_a_local_wearable_concept_is_a_destination_for_a_devices_proposal_only(provisional_on):
     local = concept_for('hrv_rmssd')
-    assert (local.vocabulary_id, local.standard_concept) == ('HK-Wearable', None)
+    assert (local.vocabulary_id, local.standard_concept) == ('phrame-wearable', None)
     device = mapping('Garmin', 'hrv_rmssd', 'hrv_rmssd', status='proposed', concept=local)
     hospital = mapping('urn:oid:1.2.3', 'HRV', 'hrv_rmssd', status='proposed', concept=local,
                        suggestion_confidence=0.95)
@@ -439,3 +480,116 @@ def test_oura_files_its_codes_under_its_own_spelling_not_garmins():
     assert {c.source_code for c in garmin.values()} == {'steps', 'hrv_rmssd'}
     assert {c.source_code for c in oura.values()} == {'oura_steps', 'oura_hrv_rmssd'}
     assert {c.vocabulary for c in oura.values()} == {'Oura'}
+
+
+@pytest.mark.parametrize('metric', ['sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration'])
+def test_a_sleep_stage_from_any_device_feeds_its_30_day_field(metric):
+    """The phone sync, Oura and Garmin store a stage under one LOINC concept."""
+    person = PatientRecordFactory().person
+    concept = ConceptFactory(
+        vocabulary=VocabularyFactory(vocabulary_id='LOINC'), concept_code=WEARABLE_FIELD_CODES[metric],
+        domain=DomainFactory(domain_id='Observation'), standard_concept='S')
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(8):
+            ObservationFactory(person=person, observation_concept=concept,
+                               observation_date=today - timedelta(days=back),
+                               value_as_number=1.5, observation_source_value=metric)
+    (field, _label), = WEARABLE_METRIC_FIELDS[metric]
+    assert float(_get_wearable_data(person)[field]) == 1.5
+
+
+@pytest.mark.parametrize('metric', ['sleep_awake', 'hr_24h_mean', 'sedentary_time', 'bp_systolic', 'body_fat_pct'])
+def test_a_new_metric_from_a_proposed_mapping_shows_as_provisional(provisional_on, metric):
+    """Readings kept provisional by a proposed mapping reach the 30-day field marked
+    with a confidence, and stay out of the approved record."""
+    person = PatientRecordFactory().person
+    concept = concept_for(metric)
+    low, high = WEARABLE_ARTIFACT_BOUNDS[metric]
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(8):
+            day = today - timedelta(days=back)
+            value = round(low + (high - low) / 4, 2)
+            if metric in WEARABLE_OBSERVATION_METRICS:
+                ObservationFactory(person=person, observation_concept=concept, observation_date=day,
+                                   value_as_number=value, observation_source_value=metric, confidence=70)
+            else:
+                MeasurementFactory(person=person, measurement_concept=concept, measurement_date=day,
+                                   value_as_number=value, measurement_source_value=metric, confidence=70,
+                                   # What the wearable writer stores; a vital sign needs its unit to be read.
+                                   unit_source_value='mm[Hg]' if metric.startswith('bp_') else None)
+    refresh_patient_record(person)
+
+    (field, _label), = WEARABLE_METRIC_FIELDS[metric]
+    assert getattr(PatientRecord.objects.get(person=person), field) is None
+    assert getattr(person.patient_record_provisional, field) is not None
+    assert getattr(person.patient_record_confidence, field) == 70
+
+
+def test_the_phone_heart_rate_range_is_seeded_at_standard_loinc():
+    from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+    assert (WEARABLE_PHONE_METRICS['heart_rate_min']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_min']['code']) == ('LOINC', '8883-1')
+    assert (WEARABLE_PHONE_METRICS['heart_rate_max']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_max']['code']) == ('LOINC', '8873-2')
+
+
+# ── #3048: height, and Oura's activity time ──────────────────────────────────
+
+def _height_rows(person, value, source_value, type_concept, days=8, unit='cm'):
+    concept = (Concept.objects.filter(vocabulary_id='LOINC', concept_code='8302-2').first()
+               or ConceptFactory(vocabulary=VocabularyFactory(vocabulary_id='LOINC'), concept_code='8302-2',
+                                 domain=DomainFactory(domain_id='Measurement'), standard_concept='S'))
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(days):
+            MeasurementFactory(person=person, measurement_concept=concept,
+                               measurement_date=today - timedelta(days=back), value_as_number=value,
+                               measurement_source_value=source_value, unit_source_value=unit,
+                               measurement_type_concept=type_concept)
+
+
+def _wearable_type():
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    return (Concept.objects.filter(pk=WEARABLE_TYPE_CONCEPT_ID).first()
+            or ConceptFactory(concept_id=WEARABLE_TYPE_CONCEPT_ID))
+
+
+def test_the_wearable_height_reads_a_devices_rows_and_never_a_hospitals():
+    """A hospital records height at the same concept, in its own unit and years apart."""
+    from omop_core.services.patient_record_service import _get_vitals_data
+    person = PatientRecordFactory().person
+    _height_rows(person, 65, 'HEIGHT', ConceptFactory(), days=1, unit='in')
+    assert 'body_height_cm_avg_30d' not in _get_wearable_data(person)
+    # A patient with no device has no wearable window either.
+    assert not _get_wearable_data(person).get('wearable_last_sync_at')
+
+    _height_rows(person, 180, 'oura_height', _wearable_type())
+    data = _get_wearable_data(person)
+    assert float(data['body_height_cm_avg_30d']) == 180.0
+    # A profile's height, written on every sync day, is no sign the ring was worn.
+    assert not data.get('wearable_coverage_ratio_30d')
+    # And the General tab keeps the measured height over the profile's newer rows.
+    assert _get_vitals_data(person)['height'] == 65
+
+
+def test_a_profile_height_is_the_general_tabs_only_when_nothing_was_measured():
+    from omop_core.services.patient_record_service import _get_vitals_data
+    person = PatientRecordFactory().person
+    _height_rows(person, 180, 'oura_height', _wearable_type(), days=2)
+    assert 'height' not in _get_vitals_data(person)
+
+
+def test_ouras_activity_time_and_intensity_minutes_are_two_fields():
+    person = PatientRecordFactory().person
+    intensity, activity = concept_for('active_minutes'), concept_for('activity_time')
+    today = timezone.now().date()
+    with suppress_patient_record_refresh():
+        for back in range(8):
+            day = today - timedelta(days=back)
+            ObservationFactory(person=person, observation_concept=intensity, observation_date=day,
+                               value_as_number=4, observation_source_value='active_minutes')
+            ObservationFactory(person=person, observation_concept=activity, observation_date=day,
+                               value_as_number=60, observation_source_value='oura_active_minutes')
+    data = _get_wearable_data(person)
+    assert float(data['active_minutes_per_day_30d']) == 4.0
+    assert float(data['activity_minutes_per_day_30d']) == 60.0

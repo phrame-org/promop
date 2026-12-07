@@ -180,7 +180,7 @@ class TherapyLineImportSerializer(serializers.Serializer):
                 error['line_number'] = 'This line appears more than once in the request.'
             concept_id = line.get('regimen_concept_id')
             if concept_id and not is_assertable_regimen(concepts.get(concept_id)):
-                error['regimen_concept_id'] = f'{concept_id} is not a valid HemOnc or HK-Regimen regimen concept.'
+                error['regimen_concept_id'] = f'{concept_id} is not a valid HemOnc or phrame-regimen regimen concept.'
             if line.get('outcome'):
                 line['_outcome_input'] = line['outcome']
                 aliases = {

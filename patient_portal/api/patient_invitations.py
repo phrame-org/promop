@@ -62,7 +62,7 @@ def _patient_invitation_message(invitation, accept_url: str) -> tuple[str, str]:
         f"  {accept_url}\n\n"
         f"This link expires in {_days(settings.INVITE_TTL_DAYS)}.\n\n"
         f"If you weren't expecting this invitation, you can ignore this email.\n\n"
-        f"— The HealthKey team"
+        f"— The PROMOP team"
     )
     return subject, body
 

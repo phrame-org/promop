@@ -187,7 +187,7 @@ def ensure_queue_rows(codes, rows_by_key, *, create=True) -> dict:
     with the Seen count of one (the global rebuild corrects it, and this person's
     row count is not the code's), the inventory's source metadata, and a name
     from Athena or UMLS where there is one, so the ranker sees what a curator
-    sees. Left out, and counted: an HK-* source system (a minting vocabulary,
+    sees. Left out, and counted: an phrame-* source system (a minting vocabulary,
     never a source; ``clean()`` rejects it and ``create`` would not), and a row
     the unique constraint would refuse (organization, source system and code, case
     sensitive, whatever the table). With ``create`` false nothing is written and
@@ -203,7 +203,7 @@ def ensure_queue_rows(codes, rows_by_key, *, create=True) -> dict:
         for canonical, raw in sorted(wanted.items()):
             if canonical in have or (not code.held and existing):
                 continue
-            if raw.startswith('HK-') or canonical.startswith('HK-'):
+            if raw.startswith('phrame-') or canonical.startswith('phrame-'):
                 hk_skipped += 1
                 continue
             wanted_rows.append((code, raw))
@@ -598,7 +598,7 @@ def run(person_id, *, ranker='jev', limit=None, tables=None, dry_run=False, skip
         f'{len(rows)} queue row(s) decide them; {len(ids)} to propose for. Queue rows: '
         f'{queue["created"]} created, {queue["missing"] if dry_run or skip_propose else 0} would be '
         f'created, {queue["collisions"]} skipped (already exist), {queue["hk_skipped"]} skipped '
-        f'(HK-* source system).')
+        f'(phrame-* source system).')
 
     if dry_run:
         summary['report'] = proposal_report(report_codes)

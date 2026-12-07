@@ -1,0 +1,195 @@
+"""The note beside each Wearables section, written by Claude from its 30-day values.
+
+``GET /api/v1/patient-records/<id>/wearable-summaries/`` sends the approved
+values of each section, under their labels and nothing that says whose they
+are, and caches what comes back under a digest of what was sent.
+"""
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from django.core.cache import cache
+
+from omop_core.models import PatientRecord
+from omop_core.services import wearable_metric_series
+from omop_core.services import wearable_section_summary as summary
+from rest_framework.test import APIClient
+
+from tests.test_omop_rows_by_concept import client_as as token_client, world  # noqa: F401  (world is a fixture)
+
+pytestmark = pytest.mark.django_db
+
+TAB = Path(__file__).resolve().parents[1] / 'frontend/src/components/PatientInfo/tabs/WearableTab.tsx'
+
+
+def client_as(identity):
+    """Signed in at the page: the endpoint is not for a delegated token."""
+    client = APIClient()
+    client.force_login(identity)
+    return client
+
+
+def url(w):
+    return f"/api/v1/patient-records/{w['person'].person_id}/wearable-summaries/"
+
+
+def reply(summary='Resting rate is 58.', recommendations=('Keep walking daily.', 'x', 'y', 'z'),
+          stop_reason='end_turn'):
+    return SimpleNamespace(stop_reason=stop_reason, content=[
+        SimpleNamespace(type='thinking', thinking=''),
+        SimpleNamespace(type='text', text=json.dumps(
+            {'summary': summary, 'recommendations': list(recommendations)})),
+    ])
+
+
+@pytest.fixture
+def claude(monkeypatch, settings):
+    """A stand-in for the Anthropic client that records what it was sent."""
+    settings.ANTHROPIC_API_KEY = 'test-key'
+    cache.clear()
+    calls = []
+    box = {'reply': reply()}
+
+    class Messages:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            if box.get('by_request'):
+                return box['by_request'](**kwargs)
+            if isinstance(box['reply'], Exception):
+                raise box['reply']
+            return box['reply']
+
+    class Client:
+        messages = Messages()
+
+        def with_options(self, **kwargs):
+            assert kwargs['max_retries'] == 0 and kwargs['timeout'].read == summary.TIMEOUT_SECONDS
+            return self
+
+    monkeypatch.setattr('omop_core.mapping.anthropic_client.anthropic_client', lambda: Client())
+    return SimpleNamespace(calls=calls, box=box)
+
+
+def set_values(w, **values):
+    PatientRecord.objects.filter(person=w['person']).update(**values)
+
+
+def test_sections_match_the_tab():
+    """Every field of a section on the tab is in SECTIONS, in the tab's order."""
+    source = TAB.read_text()
+    blocks = re.findall(r'<SortableMetricGrid section="([^"]+)"[^>]*>(.*?)</SortableMetricGrid>', source, re.S)
+    on_tab = {key: tuple(re.findall(r'\bname="([a-z0-9_]+)"', body)) for key, body in blocks}
+    assert on_tab == {key: fields for key, (_title, fields) in summary.SECTIONS.items()}
+    for _title, fields in summary.SECTIONS.values():
+        assert set(fields) <= set(wearable_metric_series.FIELD_METRICS)
+
+
+def test_writes_caches_and_sends_no_identity(world, claude, monkeypatch):  # noqa: F811
+    set_values(world, resting_heart_rate_avg_30d=58, sleep_duration_hours_avg_30d=7.2)
+    response = client_as(world['org_admin']).get(url(world))
+    assert response.status_code == 200
+    assert response['Cache-Control'] == 'no-store'
+    note = {'summary': 'Resting rate is 58.', 'recommendations': ['Keep walking daily.', 'x', 'y']}
+    assert response.json() == {'available': True, 'sections': {'cardiovascular': note, 'sleep': note}}
+
+    # One request per section, each with that section alone.
+    bodies = sorted((json.loads(call['messages'][0]['content']) for call in claude.calls),
+                    key=lambda body: body['section'])
+    assert [body['section'] for body in bodies] == ['Cardiovascular', 'Sleep']
+    assert bodies[0]['metrics'] == [
+        {'metric': wearable_metric_series.FIELD_METRICS['resting_heart_rate_avg_30d'][1], '30_day_value': 58}]
+    sent = claude.calls[0]
+    assert sent['model'] == 'claude-opus-5-5'
+    # Labels and numbers only: nothing that says whose they are, and no dates.
+    assert set(sent) == {'model', 'max_tokens', 'system', 'output_config', 'messages'}
+    for section in bodies:
+        assert set(section) == {'section', 'metrics'}
+        for metric in section['metrics']:
+            assert set(metric) <= {'metric', '30_day_value', 'last_7_days_mean',
+                                   'earlier_days_mean', 'days_with_data'}
+
+    # The same values are not written again; a changed one is.
+    client_as(world['org_admin']).get(url(world))
+    assert len(claude.calls) == 2
+    # A value that moves within twelve hours of the note is not a reason to write again.
+    set_values(world, resting_heart_rate_avg_30d=61)
+    client_as(world['org_admin']).get(url(world))
+    assert len(claude.calls) == 2
+    # After that, only the section whose value changed is written.
+    monkeypatch.setattr(summary, 'MIN_REWRITE_SECONDS', 0)
+    client_as(world['org_admin']).get(url(world))
+    assert len(claude.calls) == 3
+    assert json.loads(claude.calls[2]['messages'][0]['content'])['section'] == 'Cardiovascular'
+
+
+def test_no_values_asks_nobody(world, claude):  # noqa: F811
+    assert client_as(world['org_admin']).get(url(world)).json() == {'available': True, 'sections': {}}
+    assert claude.calls == []
+
+
+def test_no_key_is_unavailable(world, claude, settings):  # noqa: F811
+    settings.ANTHROPIC_API_KEY = ''
+    set_values(world, resting_heart_rate_avg_30d=58)
+    assert client_as(world['org_admin']).get(url(world)).json() == {'available': False, 'sections': {}}
+    assert claude.calls == []
+
+
+@pytest.mark.parametrize('bad', [
+    RuntimeError('boom'),
+    reply(stop_reason='refusal'),
+    reply(summary='  '),
+])
+def test_a_failure_shows_nothing_and_waits_before_asking_again(world, claude, bad, monkeypatch):  # noqa: F811
+    set_values(world, resting_heart_rate_avg_30d=58)
+    claude.box['reply'] = bad
+    assert client_as(world['org_admin']).get(url(world)).json() == {'available': False, 'sections': {}}
+    assert client_as(world['org_admin']).get(url(world)).json() == {'available': False, 'sections': {}}
+    assert len(claude.calls) == 1
+    # Once the wait is over it is asked again, and a note then shows.
+    monkeypatch.setattr(summary, 'RETRY_SECONDS', 0)
+    claude.box['reply'] = reply()
+    assert client_as(world['org_admin']).get(url(world)).json()['available'] is True
+    assert len(claude.calls) == 2
+
+
+def test_one_section_failing_leaves_the_others(world, claude):  # noqa: F811
+    set_values(world, resting_heart_rate_avg_30d=58, sleep_duration_hours_avg_30d=7.2)
+    good = claude.box['reply']
+
+    class Sometimes:
+        def __call__(self, **kwargs):
+            if json.loads(kwargs['messages'][0]['content'])['section'] == 'Sleep':
+                raise RuntimeError('boom')
+            return good
+    claude.box['by_request'] = Sometimes()
+    body = client_as(world['org_admin']).get(url(world)).json()
+    assert list(body['sections']) == ['cardiovascular']
+
+
+def test_the_last_week_is_calendar_days(monkeypatch):
+    """Ten readings spread over the window: the last seven days, not the last seven readings."""
+    from datetime import date, timedelta
+    end = date(2026, 11, 30)
+    days = [{'date': (end - timedelta(days=offset)).isoformat(), 'value': float(offset),
+             'counted': True, 'status': 'accepted'} for offset in (0, 2, 4, 9, 12, 15, 18, 21, 24, 27)]
+    days.append({'date': (end - timedelta(days=1)).isoformat(), 'value': 500.0,
+                 'counted': True, 'status': 'provisional'})
+    monkeypatch.setattr(summary.metric_series, 'series', lambda *a, **k: {
+        'window': {'start': (end - timedelta(days=29)).isoformat(), 'end': end.isoformat()},
+        'days': sorted(days, key=lambda day: day['date'])})
+    assert summary._recent_change(None, 'body_mass_avg_30d', end) == {
+        'last_7_days_mean': 2.0, 'earlier_days_mean': 18.0, 'days_with_data': 10}
+
+
+def test_who_may_read(world, claude):  # noqa: F811
+    set_values(world, resting_heart_rate_avg_30d=58)
+    for who in ('analyst', 'outsider'):
+        assert client_as(world[who]).get(url(world)).status_code in (403, 404)
+    assert claude.calls == []
+    assert client_as(world['patient']).get(url(world)).status_code == 200
+    assert client_as(world['doctor']).get(url(world)).status_code == 200
+    # A credential that can be presented without the person is refused.
+    assert token_client(world['org_admin']).get(url(world)).status_code == 403
+    assert len(claude.calls) == 1

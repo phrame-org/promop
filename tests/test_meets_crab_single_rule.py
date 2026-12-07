@@ -113,10 +113,10 @@ def test_a_same_day_unitless_molar_row_does_not_hide_a_readable_hemoglobin():
 
 
 def test_a_stated_crab_fact_wins_over_the_inputs():
-    """An explicit 89599-5 result is the source's own verdict and stands."""
+    """An explicit hko:meets-crab-criteria result is the source's own verdict and stands."""
     person = PersonFactory()
     _measure(person, '718-7', 8.0, 'g/dL')
-    _measure(person, '89599-5', 0)
+    _measure(person, 'hko:meets-crab-criteria', 0)
     assert refresh_patient_record(person).meets_crab is False
 
 

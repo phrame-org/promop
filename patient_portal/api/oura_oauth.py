@@ -253,7 +253,9 @@ def sync(request):
     ``skipped: "recent"`` and reads nothing.
 
     JSON body: ``person_id``, the record the page is showing, which is refused
-    unless it is the caller's own.
+    unless it is the caller's own; ``full: true`` re-reads the whole last 90
+    days instead of continuing from where the last sync ended (to fill a gap),
+    and is not skipped for following a sync within five minutes.
     """
     from patient_portal.locks import lock_patient_rows
 
@@ -273,7 +275,8 @@ def sync(request):
     if row is None:
         return Response({'error': 'No Oura account is connected.', 'connected': False},
                         status=status.HTTP_404_NOT_FOUND)
-    if oura_oauth.recently_synced(row):
+    full = body.get('full') is True
+    if not full and oura_oauth.recently_synced(row):
         return Response({'skipped': 'recent', 'samples_created': 0, 'replaced': 0,
                          'last_sync_at': row.last_sync_at.isoformat()})
     if not oura_oauth.configured():
@@ -282,7 +285,7 @@ def sync(request):
     # One deadline for the whole request: the refresh and the read share it.
     deadline = time.monotonic() + oura_oauth.BUDGET_SECONDS
     today = timezone.now().date()
-    start, end = oura_oauth.sync_window(row.synced_through, today)
+    start, end = oura_oauth.sync_window(None if full else row.synced_through, today)
     try:
         # The refresh, if one is due, commits on its own before the read: it
         # retires the old refresh token at Oura.
@@ -290,13 +293,14 @@ def sync(request):
         if access is None:
             return Response({'error': 'No Oura account is connected.', 'connected': False},
                             status=status.HTTP_404_NOT_FOUND)
-        fetched = oura_oauth.fetch_days(access, start, end, deadline=deadline)
+        fetched = oura_oauth.fetch_days(access, start, end, deadline=deadline,
+                                        synced_through=None if full else row.synced_through)
     except oura_oauth.OuraOAuthError as exc:
         logger.info('oura_sync_refused person_id=%s status=%s upstream=%s',
                     person.person_id, exc.status, exc.upstream)
         return Response({'error': exc.message, 'reconnect': exc.status == 409}, status=exc.status)
 
-    samples = samples_from_documents(fetched.documents)
+    samples = samples_from_documents(fetched.documents, today)
     label = f'Oura Ring sync {today:%Y-%m}'
     result = {'samples_created': 0, 'duplicates_skipped': 0, 'replaced': 0}
     with transaction.atomic():
@@ -350,6 +354,8 @@ def sync(request):
         'end_date': end.isoformat(),
         'unavailable': fetched.unavailable,
         'incomplete': fetched.incomplete,
+        'heartrate_refused': fetched.heartrate_refused,
+        'optional_refused': fetched.optional_refused,
         # What Oura sent, by kind, and how many daily values this site could
         # read from it: counts only, so an empty sync can be told apart from
         # one whose documents were not in a shape the reader knows.
