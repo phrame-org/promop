@@ -194,6 +194,21 @@ describe("ClinicalSummaryTab — lab results (measurements)", () => {
     expect(screen.getByText(/3 values/)).toBeInTheDocument();
   });
 
+  it("prints a table value with the shared number formatter (#2612)", () => {
+    // The History table used to print the raw float: 96.71499999999999.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Hemoglobin", measurement_date: "2024-01-01", value_as_number: 14.0, unit_source_value: "g/dL", range_low: 12, range_high: 17, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "Hemoglobin", measurement_date: "2024-02-01", value_as_number: 96.71499999999999, unit_source_value: "g/dL", range_low: 12, range_high: 17, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("96.71")).toBeInTheDocument();
+    expect(screen.queryByText("96.71499999999999")).not.toBeInTheDocument();
+  });
+
   it("does not show trend chart for groups with <3 readings", () => {
     const measurements = [
       { measurement_id: 1, person: 100, measurement_source_value: "Hemoglobin", measurement_date: "2024-01-01", value_as_number: 14.0, unit_source_value: "g/dL", range_low: 12, range_high: 17, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
@@ -231,6 +246,30 @@ describe("ClinicalSummaryTab — observations section", () => {
     renderTab({ person_id: 100 });
     expect(screen.getByText("Smoking status")).toBeInTheDocument();
     expect(screen.getByText("Never smoker")).toBeInTheDocument();
+  });
+
+  it("prints an observation value with the shared number formatter (#2612)", () => {
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "observations") {
+        return queryWith("observations", [
+          {
+            observation_id: 2,
+            person: 100,
+            observation_source_value: "Some ratio",
+            observation_date: "2024-05-01",
+            value_as_number: 96.71499999999999,
+            value_as_string: null,
+            value_source_value: null,
+            observation_concept: 322,
+            is_erroneous: false,
+          },
+        ]);
+      }
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("96.71")).toBeInTheDocument();
+    expect(screen.queryByText("96.71499999999999")).not.toBeInTheDocument();
   });
 });
 

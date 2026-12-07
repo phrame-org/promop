@@ -4,7 +4,7 @@ import Section from "../Section";
 import { useInfiniteOmopQuery } from "@/hooks/useInfiniteOmopQuery";
 import { InfiniteScrollSentinel } from "@/components/UI/InfiniteScrollSentinel";
 import { LabTrendChart } from "@/components/labs/LabTrendChart";
-import { formatShortDate } from "@/lib/format";
+import { fmtNum, formatShortDate } from "@/lib/format";
 import type {
   ConditionRow,
   DrugExposureRow,
@@ -386,7 +386,7 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                       <tr key={v.measurement_id}>
                         <td className="px-3 py-2 text-muted-foreground">{fmtDate(v.measured_at)}</td>
                         <td className="px-3 py-2 text-foreground">
-                          {v.value != null ? v.value : v.value_string ?? "\u2014"}
+                          {v.value != null ? fmtNum(v.value) : v.value_string ?? "\u2014"}
                         </td>
                         <td className="px-3 py-2 text-muted-foreground">{v.unit ?? "\u2014"}</td>
                       </tr>
@@ -420,7 +420,7 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                   <td className="px-3 py-2 text-muted-foreground">{fmtDate(o.observation_date)}</td>
                   <td className="px-3 py-2 text-foreground">
                     {o.value_as_number != null
-                      ? o.value_as_number
+                      ? fmtNum(o.value_as_number)
                       : o.value_as_string ?? o.value_source_value ?? "\u2014"}
                   </td>
                 </tr>
