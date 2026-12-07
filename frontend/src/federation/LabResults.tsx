@@ -9,7 +9,7 @@ import { EditMeasurementDialog } from "@/components/labs/EditMeasurementDialog";
 import { LabValueCard } from "@/components/labs/LabValueCard";
 import { StatusDot } from "@/components/labs/StatusDot";
 import { DataSourceBadge } from "@/components/labs/DataSourceBadge";
-import { fmtNum, formatShortDate } from "@/lib/format";
+import { fmtNum, formatShortDate, labValueText } from "@/lib/format";
 import { LabTrendChart } from "@/components/labs/LabTrendChart";
 import { LoadingIndicator } from "@/components/labs/LoadingIndicator";
 import { PaginationControls } from "@/components/labs/PaginationControls";
@@ -408,6 +408,5 @@ export function LabResults({
 export default LabResults;
 
 function formatValue(r: LabResultValue): string {
-  if (r.value != null) return String(Number(Number(r.value).toFixed(2)));
-  return r.value_string || "—";
+  return labValueText(r.value, r.value_string);
 }

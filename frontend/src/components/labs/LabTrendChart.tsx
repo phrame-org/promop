@@ -1,4 +1,5 @@
-import { fmtNum, formatShortDate } from "@/lib/format";
+import { fmtNum, formatAxisTick, formatShortDate } from "@/lib/format";
+import { displayUnitLabel } from "@/federation/unitPresentation";
 import {
   Area,
   AreaChart,
@@ -12,7 +13,6 @@ import {
 } from "recharts";
 
 import type { LabResultValue, LabValueStatus } from "@/federation/types";
-import { displayUnitLabel } from "@/federation/unitPresentation";
 
 interface Props {
   values: LabResultValue[];
@@ -94,7 +94,7 @@ export function LabTrendChart({ values, unit }: Props) {
                 : refMax != null
                   ? `< ${fmtNum(refMax)}`
                   : `> ${fmtNum(refMin!)}`}{" "}
-              {unit}
+              {displayUnitLabel(unit) ?? ""}
             </span>
           </span>
         </div>
@@ -118,12 +118,15 @@ export function LabTrendChart({ values, unit }: Props) {
               tickMargin={6}
               padding={{ left: 8, right: 8 }}
             />
+            {/* Recharts derives its own ticks; on a tight domain they can be
+                raw floats such as 96.71499999999999 (#2612). */}
             <YAxis
               domain={[yMin, yMax]}
               stroke="var(--color-muted-foreground)"
               fontSize={11}
               width={40}
               tickMargin={2}
+              tickFormatter={formatAxisTick}
             />
 
             {refMin != null && (
@@ -216,7 +219,7 @@ function SinglePoint({
     <div className="rounded-md border border-border bg-card p-6">
       <p className="text-xs text-muted-foreground">{point.label}</p>
       <p className="mt-1 font-mono text-3xl font-semibold text-foreground">
-        {fmtNum(point.value)} <span className="text-base text-muted-foreground">{point.unit}</span>
+        {fmtNum(point.value)} <span className="text-base text-muted-foreground">{displayUnitLabel(point.unit) ?? ""}</span>
       </p>
       {(refMin != null || refMax != null) && (
         <p className="mt-1 text-xs text-muted-foreground">
