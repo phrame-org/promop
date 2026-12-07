@@ -1230,6 +1230,7 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
 | `garmin` | `Garmin` | the metric key (`steps`) |
 | `apple` | `Apple` | the HealthKit identifier, cut to the 50-character column |
 | `oura` | `Oura` | the metric key behind `oura_` (`oura_hrv_rmssd`), never Garmin's bare spelling; see [Oura Ring Export Upload](#wearables--oura-ring-export-upload) |
+| `whoop` | `Whoop` | the metric key behind `whoop_` (`whoop_hrv_rmssd`), for Oura's reason; see [WHOOP Account by OAuth](#wearables--whoop-account-by-oauth) |
 | `android` | `HealthConnect` | the Health Connect record type (`HEALTH_CONNECT_CODES`; the code of an approved mapping that names the metric wins) |
 
 - **What an import stores.** The approved global mapping for exactly that
@@ -1734,6 +1735,104 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
 
 Tests: `tests/test_oura_oauth.py`, `patient_portal.tests.OuraOAuthEndpointTest`,
 `OuraAccountLink.test.tsx`.
+
+## Wearables — WHOOP Account by OAuth
+
+A patient links their WHOOP account once and this server **pulls** their days
+from WHOOP's developer API (v2), as it does for an Oura account: OAuth2, read on
+demand with history, no webhook, nothing while the tab is closed. The **WHOOP**
+section of the Wearables tab sits directly below Oura Ring. It is the Oura
+feature again, and every rule under
+[Oura Account by OAuth](#wearables--oura-account-by-oauth) holds unless stated
+here. Rules in `omop_core/services/whoop_oauth.py`, day rules in
+`omop_core/services/whoop_parser.py`, routes in `patient_portal/api/whoop_oauth.py`,
+on `/api/v1/` only.
+
+| Route | Who | What |
+|---|---|---|
+| `GET whoop/connection/` | a signed-in patient | `{configured, connected, connected_at, last_sync_at, synced_through}`; never a token |
+| `DELETE whoop/connection/` | a signed-in patient | disconnect: access is revoked at WHOOP, the row removed; `{disconnected, whoop_notified}` |
+| `POST whoop/oauth/start/` | a patient signed in to this site | `{authorize_url}`, WHOOP's consent page |
+| `GET whoop/oauth/callback/` | the same browser, back from WHOOP | stores the connection, redirects to `/?whoop=connected\|denied\|error` |
+| `POST whoop/sync/` | a signed-in patient | reads their days from WHOOP and stores them |
+
+- **Configuration, per deployment, on the web service**: `WHOOP_CLIENT_ID`,
+  `WHOOP_CLIENT_SECRET`, and the wearable token key (`GARMIN_TOKEN_KEY`, with
+  its fallbacks). All three or the tab offers nothing. Register the app in
+  WHOOP's developer dashboard with the redirect URL
+  `<APP_BASE_URL>/api/v1/whoop/oauth/callback/` (`WHOOP_REDIRECT_URI` overrides
+  it; it must match the registration).
+- **What differs from Oura's OAuth.** No PKCE: WHOOP's flow is the plain
+  authorization code with the client secret, so the browser binding is the
+  signed state (salt `whoop-oauth-state`, so no other device's state is a WHOOP
+  state) and the session nonce alone. Scopes
+  `offline read:recovery read:cycles read:sleep read:workout` (`SCOPES`);
+  `offline` is what makes WHOOP issue a refresh token, and a refresh asks for it
+  again. Refresh tokens are single use, saved as Oura's are. Revoking is
+  `DELETE /developer/v2/user/access` with the access token, which ends the
+  member's whole grant to this app.
+- **`WhoopConnection`** (system data, one per person, no WHOOP user id): tokens,
+  `connected_at`, `last_sync_at`, `synced_through`. `copy_patient --replace`
+  refuses a person who has one; erasing a record or closing an account revokes
+  at WHOOP first, best effort (`erasure._forget_whoop`).
+- **What a sync reads.** Four collections (`ENDPOINTS`): `v2/cycle`,
+  `v2/recovery`, `v2/activity/sleep`, `v2/activity/workout`, 25 records a page
+  by `nextToken`. WHOOP filters by instant, not by day, so the request runs
+  from the day before the window to two days after it, and only samples whose
+  day falls inside the window are written.
+- **The day rules** (`whoop_parser.samples_from_records`). Only records WHOOP
+  has scored (`score_state` `SCORED`); a 0 or a missing figure is no figure. A
+  day is the record's local day by its `timezone_offset`.
+  - `recovery`: resting heart rate, HRV (**RMSSD**, milliseconds) and SpO2, on
+    its cycle's day.
+  - `cycle`, once ended: the day's mean and highest heart rate. A cycle runs
+    from one sleep onset to the next, so its day is the local date twelve hours
+    after its start; of two cycles on a day the longer one stands.
+  - `sleep`: time asleep, in each stage, awake and in bed, added over the
+    sleeps that **ended** on the day, naps included; breathing rate from the
+    longest sleep that is not a nap.
+  - `workout`: minutes from start to end (12 hours at most), added over the day
+    it began on; a workout needs no score.
+- **Ordinary source codes.** `whoop_<metric>` under the `Whoop` vocabulary
+  (device `whoop`, in `WEARABLE_DEVICE_VOCABULARIES`), so every rule under
+  [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
+  covers it. `seed_wearable_device_mappings` seeds thirteen rows
+  (`origin_system` `phrame-wearables-whoop`) at the concepts Oura's rows for
+  the same metrics use, all **proposed**: a WHOOP reading is provisional or
+  unresolved until a curator approves its mapping. An existing instance needs
+  the command run once, or the next vocabulary load.
+- **Three differences from Oura's sync.** The first sync, and "Re-read", read 30
+  days (`INITIAL_DAYS`): WHOOP pages 25 records at a time and allows the app 100
+  requests a minute and 10,000 a day in all. Days after the server's UTC today
+  are kept (this morning for a patient east of it); only the window's early edge
+  is filtered. Connecting again does **not** revoke the earlier token: WHOOP's
+  revoke names no token and reads as ending the user's whole grant, the new
+  pair included (not verified live).
+- **Otherwise sync behaviour is Oura's**: later syncs start a week
+  before the last, a 12-second budget, `incomplete` and `unavailable` leave
+  `synced_through` where it was, a second sync within five minutes is
+  `skipped: "recent"`, a refused refresh or a 401 is a 409 with
+  `reconnect: true`, a collection WHOOP answers 403 to is left out (all four
+  is a 409), the connection is checked again under the lock before writing, a
+  day's total replaces (`replace_daily=True`), history is one
+  "WHOOP sync <YYYY-MM>" upload per patient per month, and the record is
+  re-derived through the derivation dispatcher.
+- **The tab** (`WhoopAccountLink.tsx`) draws the section itself, only with
+  `canSyncOwnDevice`, and nothing where no app is configured and nothing was
+  ever synced. `/?whoop=<outcome>` opens the settings and is carried to the
+  account's own record, as `?oura=` is.
+- **Not verified against a live account.** The endpoints, fields and the
+  revoke call are WHOOP's documented v2 names, not a captured response: check a
+  first real sync's `unavailable`, `documents_returned` and `samples_read`.
+  Whether a refresh without `scope=offline` still returns a refresh token, and
+  the heart-rate figures of a cycle that is still open, are not known.
+- **Not built**: a file upload (WHOOP's export), body measurements and the
+  profile (`read:body_measurement`, `read:profile` are not asked for), a
+  heart-rate series, webhooks or any scheduled sync, steps, and WHOOP's own
+  scores (recovery, strain, sleep performance), which are proprietary.
+
+Tests: `tests/test_whoop_oauth.py`, `tests/test_whoop_parser.py`,
+`patient_portal.tests.WhoopOAuthEndpointTest`, `WhoopAccountLink.test.tsx`.
 
 ## Wearables — Garmin Connect Sync
 

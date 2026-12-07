@@ -245,9 +245,9 @@ function Chart({ series, compact = false, bare = false, lineColor = '#64748b' }:
 }
 
 // A device keeps its colour on every chart, whichever others are beside it:
-// Garmin green, Oura purple. A source not listed here takes a spare colour.
+// Garmin green, Oura purple, WHOOP red. A source not listed here takes a spare colour.
 const DEVICE_COLORS: Record<string, string> = {
-  Garmin: '#0f766e', Oura: '#7c3aed', Apple: '#c2410c', HealthConnect: '#0369a1', other: '#64748b',
+  Garmin: '#0f766e', Oura: '#7c3aed', Whoop: '#b91c1c', Apple: '#c2410c', HealthConnect: '#0369a1', other: '#64748b',
 };
 const SPARE_COLORS = ['#be185d', '#a16207', '#4d7c0f'];
 

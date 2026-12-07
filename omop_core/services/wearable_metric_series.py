@@ -145,6 +145,7 @@ SOURCE_LABELS = {
     'HealthConnect': 'Health Connect',
     'Garmin': 'Garmin',
     'Oura': 'Oura Ring',
+    'Whoop': 'WHOOP',
 }
 OTHER_SOURCE = 'other'
 

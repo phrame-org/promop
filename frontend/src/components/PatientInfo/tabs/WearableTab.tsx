@@ -14,6 +14,7 @@ import GarminConnectSync from './GarminConnectSync';
 import OpenWearablesLink from './OpenWearablesLink';
 import OuraAccountLink from './OuraAccountLink';
 import OuraUpload from './OuraUpload';
+import WhoopAccountLink from './WhoopAccountLink';
 import UploadsList, { type UploadRecord } from './UploadsList';
 import { pendingClause } from './wearableResult';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
@@ -102,6 +103,7 @@ const DEVICE_LABELS: Record<string, string> = {
   apple: 'Apple',
   android: 'Android',
   oura: 'Oura',
+  whoop: 'WHOOP',
 };
 
 /** A device type the list does not name is shown as the server sent it. */
@@ -162,17 +164,17 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   const setupId = useId();
   // Changes when the record's readings do, so the charts drawn in place read again.
   const lastSync = formData?.wearable_last_sync_at as string | undefined;
-  // The device setup panels (phone app, Garmin, Oura) stay out of sight until
-  // the gear is pressed, so the page opens on the patient's data. They open by
-  // themselves when the browser comes back from a Garmin or Oura consent page,
-  // whose outcome they report and, for Oura, act on.
+  // The device setup panels (phone app, Garmin, Oura, WHOOP) stay out of sight
+  // until the gear is pressed, so the page opens on the patient's data. They
+  // open by themselves when the browser comes back from a Garmin, Oura or WHOOP
+  // consent page, whose outcome they report and, for Oura and WHOOP, act on.
   const [showSetup, setShowSetup] = useState(
-    () => ['garmin', 'oura'].some(name => new URLSearchParams(window.location.search).has(name)),
+    () => ['garmin', 'oura', 'whoop'].some(name => new URLSearchParams(window.location.search).has(name)),
   );
   const [uploading, setUploading] = useState(false);
   // A Garmin Connect sync in flight: uploads and deletes wait for it, as it
   // waits for them.
-  // A count, not a flag: the Garmin sync and the Oura account's sync can run
+  // A count, not a flag: the Garmin sync and the Oura and WHOOP accounts' syncs can run
   // together, and the first to finish must not unlock what the other holds.
   const [syncCount, setSyncCount] = useState(0);
   const syncing = syncCount > 0;
@@ -322,7 +324,10 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     : [];
   // Oura's sit in the Oura section, which is offered wherever an upload is.
   const ouraUploads = ownRecord ? uploads.filter(u => u.device_type === 'oura') : [];
-  const placed = new Set([...garminUploads, ...phoneUploads, ...ouraUploads].map(u => u.id));
+  // WHOOP's sync history sits in the WHOOP section, offered where its account is.
+  const whoopUploads = canSyncOwnDevice ? uploads.filter(u => u.device_type === 'whoop') : [];
+  const placed = new Set(
+    [...garminUploads, ...phoneUploads, ...ouraUploads, ...whoopUploads].map(u => u.id));
   // The phone uploads wait while the panel has not said whether it is there,
   // rather than show here for a moment and then move.
   const waiting = canSyncOwnDevice && phonePanelShown === null;
@@ -472,6 +477,23 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         >
           {!uploadsLoading && <UploadsList {...uploadsProps} uploads={ouraUploads} name="oura" />}
         </OuraUpload>
+      )}
+
+      {/* WHOOP: the account linked once, whose days this site reads, as Oura's
+          are. It has no file upload, so the section is its account alone. */}
+      {canSyncOwnDevice && (
+        <WhoopAccountLink
+          personId={personId}
+          disabled={uploading || deletingId !== null}
+          onBusyChange={setSyncing}
+          onSynced={(changed) => {
+            fetchUploads();
+            if (changed && onRefresh) onRefresh();
+          }}
+          hasUploads={!uploadsLoading && whoopUploads.length > 0}
+        >
+          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={whoopUploads} name="whoop" />}
+        </WhoopAccountLink>
       )}
 
       {/* Uploads with no section above to sit in (#2861): a device whose panel
