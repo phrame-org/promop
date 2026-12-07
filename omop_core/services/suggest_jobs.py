@@ -80,7 +80,8 @@ def selection_summary(params):
         # What the run does about auto-approval (#1532): 'on' with the confidence at or
         # above which a proposal is approved as it is written, 'off' (the curator's
         # choice) or 'disabled' with the reason (not an approver, no worker queue, dry
-        # run). The counts are kept up to date while the run works.
+        # run, agreement without Both, the reranker alone). The counts are kept up to
+        # date while the run works.
         'auto_approve_state': params.get('auto_approve_state') or (
             'on' if params.get('auto_approve_threshold') is not None else 'off'),
         'auto_approve_threshold': (
@@ -125,10 +126,6 @@ def _run_auto_approval(run, params):
             return None, None, 'disabled', 'invalid'
         if not isinstance(threshold, int):
             return None, None, 'off', ''
-        if params.get('ranking_model') in suggest_auto_approve.RELEVANCE_ONLY_RANKERS:
-            # Its score is not a confidence (#3118); the request said so, the worker
-            # holds to it whatever the params now say.
-            return None, None, 'disabled', suggest_auto_approve.REASON_RERANKER_ONLY
     if params.get('dry_run'):
         return None, None, 'disabled', suggest_auto_approve.REASON_DRY_RUN
     # Read again, not from an object loaded when the run was queued: a curator who has
@@ -141,6 +138,13 @@ def _run_auto_approval(run, params):
         return None, None, 'off', ''
     if not suggest_auto_approve.available():
         return None, None, 'disabled', suggest_auto_approve.REASON_NO_WORKER
+    model = params.get('ranking_model')
+    if isinstance(model, str) and model in suggest_auto_approve.RELEVANCE_ONLY_RANKERS:
+        # Its score is not a confidence (#3118). The request said so; the worker holds to
+        # it whatever the params now say, after the reasons plan() gives first. (A value
+        # that is not text is no ranker, and must not raise here: this runs before the
+        # run's own error handling.)
+        return None, None, 'disabled', suggest_auto_approve.REASON_RERANKER_ONLY
     return threshold, starter, 'on', ''
 
 

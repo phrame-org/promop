@@ -2417,9 +2417,9 @@ tests stub `_get_model`, an autouse fixture in `conftest.py`). It scores each
 for every candidate, as Jev does. Its scores are relevance scores, not
 calibrated probabilities, so under **both** it is a *vote*: Jev's pick and
 Jev's probability are the winner and the stored confidence whenever Jev
-chose a concept, and the reranker's own pick wins only when Jev chose none (it
-declined, or did not answer); its score is then stored and shown, and is never
-auto-approved on (#3118). A best score under 0.30 is a decline. When the model cannot load or score, it returns
+chose a concept and scored it, and the reranker's own pick wins only when Jev
+chose none (it declined, or did not answer); the reranker's score is then
+stored and shown, and is never auto-approved on (#3118). A best score under 0.30 is a decline. When the model cannot load or score, it returns
 the usual "Ranking model unavailable" retrieval fallback, never a verdict.
 Under **both**, `ranking_timings['agreement']` says whether the rankers
 `'agree'` (both answered and chose one concept), `'disagree'` (both answered
@@ -2761,8 +2761,11 @@ them and `suggest_jobs.execute_run` drives them.
   auto-approved; Jev's probabilities can, alone or under "Both". **The
   reranker's score never can** (#3118): it says how alike two texts are, not how
   likely the mapping is right, so a proposal whose stored score is the
-  reranker's (`suggestions.chosen_ranker`, `RELEVANCE_ONLY_RANKERS`) stays
-  proposed whatever the number: a run ranked by the reranker alone is
+  reranker's stays proposed whatever the number. The gate fails closed:
+  `qualifies` approves only a score whose ranker (`suggestions.chosen_ranker`)
+  is in `CONFIDENCE_RANKERS` (Jev, Anthropic), so a new ranker approves nothing
+  until it is added there, and a test stub of `rank_candidates_dispatch` must
+  name a ranker on its alternatives. So a run ranked by the reranker alone is
   `disabled` with reason `reranker_only` (the value sent is still remembered as
   the curator's), and under "Both" a pick the reranker made because Jev
   declined or could not be reached is written as a proposal. The score is
@@ -2796,7 +2799,7 @@ them and `suggest_jobs.execute_run` drives them.
   disabled there. The run payload says so: `auto_approve: {state: 'disabled',
   reason: 'no_worker'}`, and `reference.suggest_auto_approve.available` is false.
   The states are `on` (with the threshold), `off`, and `disabled` with a reason
-  (`not_approver`, `no_worker`, `dry_run`, `invalid`, `reranker_only`).
+  (`not_approver`, `no_worker`, `dry_run`, `invalid`, `needs_both`, `reranker_only`).
 - **The run records what it did, as it goes.** `SuggestRun.selection` holds
   `auto_approve_state`, `auto_approve_threshold`, `auto_approve_reason`,
   `auto_approved` and `auto_approve_errors`, and the counts are written as each

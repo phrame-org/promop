@@ -344,6 +344,9 @@ describe("CodeMappingPage", () => {
       fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "reranker" } });
       expect(warning).toHaveTextContent(
         "No auto-approval with this ranker: the reranker's score is a relevance score, not a confidence");
+      // The number is not used, so the box is closed and a run never waits on it.
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Suggest" })).toBeEnabled();
 
       fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
       expect((await screen.findAllByText(/Auto-approval did not run: the reranker's score is a relevance score/)).length)

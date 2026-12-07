@@ -20,7 +20,8 @@ it writes it. The rules that shape this:
   auto-approves.
 * **Only on a confidence.** The cross-encoder reranker's score says how alike two texts
   are, not how likely the mapping is right, so a proposal whose stored score is the
-  reranker's is never approved (#3118): a run ranked by the reranker alone approves
+  reranker's, or names no ranker known to give one, is never approved (#3118): a run
+  ranked by the reranker alone approves
   nothing and says so, and under Both a pick the reranker made because Jev declined or
   could not be reached stays proposed.
 * **Only where a worker does the re-point.** An approval queues a re-point of every
@@ -45,6 +46,8 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from rest_framework.exceptions import APIException
 
+from omop_core.mapping.reranker import RANKER_ID as RERANKER_ID
+
 logger = logging.getLogger(__name__)
 
 MIN_THRESHOLD = 90
@@ -66,9 +69,13 @@ REASON_NO_WORKER = 'no_worker'
 REASON_DRY_RUN = 'dry_run'
 REASON_NEEDS_BOTH = 'needs_both'
 REASON_RERANKER_ONLY = 'reranker_only'
-#: Rankers whose score is not a probability that the pick is right. A proposal scored by
-#: one is never auto-approved (#3118).
-RELEVANCE_ONLY_RANKERS = frozenset({'reranker'})
+#: Rankers whose score is a confidence that the pick is right. Only a proposal whose
+#: stored score came from one of these is auto-approved (#3118): a ranker not named
+#: here, or a score that names none, approves nothing.
+CONFIDENCE_RANKERS = frozenset({'jev', 'anthropic'})
+#: Rankers whose score is not one: a run ranked by one of these alone approves nothing,
+#: and is told so before it starts.
+RELEVANCE_ONLY_RANKERS = frozenset({RERANKER_ID})
 REASON_TEXT = {
     REASON_RERANKER_ONLY: (
         "The reranker's score is a relevance score, not a confidence, so a run ranked by "
@@ -240,7 +247,7 @@ def percent_text(score) -> str:
     return '?' if percent is None else format(percent.normalize(), 'f')
 
 
-def qualifies(mapping, threshold, *, concept, agreement=None, scored_by=None) -> bool:
+def qualifies(mapping, threshold, *, concept, scored_by, agreement=None) -> bool:
     """Whether the proposal just written on *mapping* is one to approve.
 
     Needs a destination, a score a ranker stood behind (the first retrieval hit written
@@ -250,13 +257,13 @@ def qualifies(mapping, threshold, *, concept, agreement=None, scored_by=None) ->
     does not qualify; it never fails the run.
 
     *scored_by* is the ranker the stored score came from
-    (:func:`omop_core.mapping.suggestions.chosen_ranker`). A relevance score is not a
-    confidence, whatever its size, so one from :data:`RELEVANCE_ONLY_RANKERS` never
-    qualifies (#3118).
+    (:func:`omop_core.mapping.suggestions.chosen_ranker`), and must be one of
+    :data:`CONFIDENCE_RANKERS`. The reranker's relevance score is not a confidence,
+    whatever its size, and neither is a score nobody can attribute (#3118).
     """
     if concept is None or mapping.suggestion_fallback:
         return False
-    if scored_by in RELEVANCE_ONLY_RANKERS:
+    if scored_by not in CONFIDENCE_RANKERS:
         return False
     percent = _score_percent(mapping.suggestion_confidence)
     if threshold == ON_AGREEMENT:

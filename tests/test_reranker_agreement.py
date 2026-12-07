@@ -198,8 +198,13 @@ def threshold_run(monkeypatch, concept, user, *, model, jev, rerank_score, thres
         {'concept_id': candidate['concept_id'], 'concept_name': candidate['concept_name'],
          'confidence': score, 'ranker': ranker}])
     jev_verdict = {
-        'declines': (None, 'No suitable concept: nothing fits', []),
+        # As the real ranker does: a declining Jev still scores every candidate it was
+        # shown, here above the threshold, so only the order of the two rankers' entries
+        # keeps its number from being read as the score of the reranker's pick.
+        'declines': (None, 'No suitable concept: nothing fits', scored(0.97, 'jev')[2]),
         'unavailable': (candidate, 'Best-match fallback. Ranking model unavailable. Details: x', None),
+        # Jev chose the concept and gave no probability for it.
+        'unscored': (candidate, 'jev ranked', []),
     }.get(jev) or scored(jev, 'jev')
     stub_rankers(monkeypatch, jev_verdict, scored(rerank_score, 'reranker'))
     return suggestions.suggest_mappings(
@@ -210,6 +215,8 @@ def threshold_run(monkeypatch, concept, user, *, model, jev, rerank_score, thres
 @pytest.mark.parametrize('model, jev, threshold', [
     ('both', 'declines', 90),       # Jev found nothing suitable; the reranker's pick wins
     ('both', 'unavailable', 90),    # Jev could not be reached; the reranker answers alone
+    ('both', 'unscored', 90),       # Jev's pick, but the only score for it is the reranker's
+    ('both', 'unscored', suggest_auto_approve.ON_AGREEMENT),  # ... and they agree
     ('reranker', 'declines', 90),   # Jev is not asked
     ('reranker', 'declines', 100),  # not even a score of exactly 1.0
 ])
@@ -236,13 +243,15 @@ def test_jevs_confidence_still_clears_the_threshold_under_both(monkeypatch, pick
     assert row.suggestion_confidence == 0.95 and row.auto_approved_confidence == 0.95
 
 
-def test_a_score_that_names_no_ranker_qualifies_as_before(pick):
+def test_only_a_ranker_known_to_give_a_confidence_qualifies(pick):
     row = queue_row(suggestion_confidence=0.95, target_concept=pick)
-    assert suggest_auto_approve.qualifies(row, 90, concept=pick)
-    assert suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by='jev')
-    assert not suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by='reranker')
-    assert not suggest_auto_approve.qualifies(
-        row, suggest_auto_approve.ON_AGREEMENT, concept=pick, agreement='agree', scored_by='reranker')
+    for ranker in ('jev', 'anthropic'):
+        assert suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by=ranker)
+    # Fails closed: the reranker, a ranker added later, and a score nobody can attribute.
+    for ranker in ('reranker', 'some-new-ranker', None, ''):
+        assert not suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by=ranker), ranker
+        assert not suggest_auto_approve.qualifies(
+            row, suggest_auto_approve.ON_AGREEMENT, concept=pick, agreement='agree', scored_by=ranker)
 
 
 def test_a_reranker_only_run_is_told_before_it_starts(pick, staff):
@@ -280,7 +289,7 @@ def rank_with(monkeypatch, concept, confidence, agreement):
     candidate = as_candidate(concept)
     monkeypatch.setattr(suggestions, 'umls_candidates', lambda *a: ([candidate], 'C1'))
     monkeypatch.setattr(suggestions, 'rank_candidates_dispatch', lambda *a, **kw: (
-        candidate, 'ranked', [{'concept_id': concept.concept_id, 'confidence': confidence}],
+        candidate, 'ranked', [{'concept_id': concept.concept_id, 'confidence': confidence, 'ranker': 'jev'}],
         {'agreement': agreement}))
 
 
@@ -334,11 +343,11 @@ def test_without_a_real_agreement_the_row_stays_proposed(monkeypatch, pick, staf
 def test_agreement_mode_reads_no_threshold(monkeypatch, pick, staff):
     mapping = type('M', (), {'suggestion_fallback': False, 'suggestion_confidence': 0.6})()
     on = suggest_auto_approve.ON_AGREEMENT
-    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree') is True
-    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick, agreement='agree') is False
-    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='disagree') is False
+    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree', scored_by='jev') is True
+    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick, agreement='agree', scored_by='jev') is False
+    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='disagree', scored_by='jev') is False
     mapping.suggestion_fallback = True
-    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree') is False
+    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree', scored_by='jev') is False
 
 
 def test_a_later_run_replaces_the_flag(monkeypatch, pick, staff):
