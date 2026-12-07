@@ -1719,8 +1719,11 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
   refused unless it is the caller's own. The tab renders the section's account
   part only with `canSyncOwnDevice`.
 - **The tab** (`OuraAccountLink.tsx`) reads the days by itself right after
-  connecting (`?oura=connected`) and when it opens with a last sync older than 12
-  hours; otherwise "Sync now". **Nothing syncs while the tab is closed**: a
+  connecting (`?oura=connected`) and when it opens with a last sync older than one hour (it was 12:
+  the ring adds to today all day); otherwise "Sync now". A sync that stored something
+  makes the tab's charts read their rows again at once and the record be read again 8 seconds
+  later, after its derivation (`afterSync` in `WearableTab.tsx`; the same for Garmin and WHOOP):
+  the record's last-sync day does not move for a second sync of one day. **Nothing syncs while the tab is closed**: a
   scheduled or webhook-driven sync is not built (Oura offers webhook
   subscriptions: `/v2/webhook/subscription`, with the app's id and secret; the
   patient would have to be matched by Oura's user id, which needs the `personal`

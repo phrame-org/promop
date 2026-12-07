@@ -43,7 +43,8 @@ const OUTCOMES: Record<Outcome, { tone: 'good' | 'bad'; text: string }> = {
 
 const URL_PATH = '/v1/oura/connection/';
 /** A sync older than this is repeated when the tab opens. */
-const STALE_MS = 12 * 60 * 60 * 1000;
+// The device adds to today all day, so the tab reads it again when it opens an hour on.
+const STALE_MS = 60 * 60 * 1000;
 
 const KIND_LABELS: Record<string, string> = {
   activity: 'activity', sleep: 'sleep', spo2: 'blood oxygen', vo2: 'VO₂ max',

@@ -589,6 +589,22 @@ describe('WearableTab — Garmin Connect sync', () => {
     }
   });
 
+  it('reads the charts again after a sync, though the last-sync day has not moved', async () => {
+    mockPost.mockResolvedValue({ data: SYNCED });
+    const onRefresh = vi.fn();
+    renderOwn({
+      onRefresh,
+      formData: { person_id: 7, wearable_last_sync_at: '2026-11-22T00:00:00Z', median_daily_steps_30d: 5400 },
+    });
+    const chartReads = () => mockGet.mock.calls.filter(([url, config]) =>
+      String(url).includes('/wearable-metric/') && config?.params?.field === 'median_daily_steps_30d').length;
+    await waitFor(() => expect(chartReads()).toBe(1));
+    typeKey();
+    fireEvent.click(syncButton());
+    await waitFor(() => expect(chartReads()).toBe(2));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
   it('defaults to 30 days and syncs on Enter', async () => {
     mockPost.mockResolvedValue({ data: { ...SYNCED, samples_created: 1, replaced: 0, duplicates_skipped: 0 } });
     renderOwn();

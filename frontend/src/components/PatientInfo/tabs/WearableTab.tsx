@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import { MetricField } from './WearableMetricTools';
@@ -153,6 +153,9 @@ function formatMetricValue(metric: string, value: number): string {
   if (metric === 'bp_diastolic') return `${value.toFixed(1)} mmHg`;
   return String(value);
 }
+
+/** How long after a sync the record is read again: its derivation is queued, not done in the sync. */
+const DERIVATION_WAIT_MS = 8000;
 
 export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false }: Props) {
   // Ask about *this* patient: whether a field may be edited depends on who is
@@ -381,8 +384,24 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     formData?.walking_double_support_pct_avg_30d, formData?.walking_hr_avg_30d,
   ].some((value) => value != null && value !== '');
 
+  // A sync that stored something: the charts read their rows again at once (the
+  // record's last-sync day does not move for a second sync of one day), and the
+  // record is read now and once more when its derivation, which runs behind the
+  // sync on a worker, has had time to finish.
+  const [syncs, setSyncs] = useState(0);
+  const lateRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(lateRefresh.current), []);
+  const afterSync = (changed: boolean) => {
+    fetchUploads();
+    if (!changed) return;
+    setSyncs((n) => n + 1);
+    onRefresh?.();
+    clearTimeout(lateRefresh.current);
+    lateRefresh.current = setTimeout(() => onRefresh?.(), DERIVATION_WAIT_MS);
+  };
+
   return (
-    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: lastSync }}>
+    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: `${lastSync ?? ''}|${syncs}` }}>
     <SectionSummaryProvider personId={personId} refreshKey={lastSync}>
     <KeyMetricsProvider>
     <div className="relative">
@@ -444,10 +463,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
               disabled={uploading || deletingId !== null}
               metricLabels={METRIC_LABELS}
               onBusyChange={setSyncing}
-              onSynced={(changed) => {
-                fetchUploads();
-                if (changed && onRefresh) onRefresh();
-              }}
+              onSynced={afterSync}
             />
             {!uploadsLoading && <UploadsList {...uploadsProps} uploads={garminUploads} name="garmin" />}
           </div>
@@ -468,10 +484,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
               personId={personId}
               disabled={uploading || deletingId !== null}
               onBusyChange={setSyncing}
-              onSynced={(changed) => {
-                fetchUploads();
-                if (changed && onRefresh) onRefresh();
-              }}
+              onSynced={afterSync}
             />
           ) : null}
         >
@@ -486,10 +499,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
           personId={personId}
           disabled={uploading || deletingId !== null}
           onBusyChange={setSyncing}
-          onSynced={(changed) => {
-            fetchUploads();
-            if (changed && onRefresh) onRefresh();
-          }}
+          onSynced={afterSync}
           hasUploads={!uploadsLoading && whoopUploads.length > 0}
         >
           {!uploadsLoading && <UploadsList {...uploadsProps} uploads={whoopUploads} name="whoop" />}
