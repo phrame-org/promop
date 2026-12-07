@@ -589,6 +589,30 @@ the answer machinery of the built-in coded fields and adds no second answer syst
   fields, does not yet narrow what the patient tab offers. A condition, drug or procedure
   table cannot hold a coded answer, so a dropdown cannot be stored there.
 
+### Per-answer projection of a comma-joined field (#3103)
+
+`breast_tumor_location` stores several Breast Cancer sites as one comma-joined
+set. A reviewed **approved** `FieldConceptMapping` with `multiple=True` and a
+resolved concept switches on a per-answer recipe
+(`omop_core/services/answer_set_projection.py`): each selected site is one
+Observation at that site's own concept, keyed `breast-location:<choice code>`,
+and a deselected site is cleared by a dated row. The answers' concepts come
+from their approved `value_as_concept` decisions, so the answer editor and the
+projection agree; an answer with no decision has no recipe and a set that names
+one is not projected at all (the edit stays pending) rather than writing part of
+the set. The field's concept is the gate and the reviewed question, not the
+value of every row.
+
+Readback reads the field's own rows before the cleared-history filter (so a
+clear is seen) and returns them in the field's canonical answer order; a row
+that carries only a `value_as_concept_id` reads through
+`answer_values_by_concept`. While the mapping is proposed, `write_descriptor`
+keeps the record-only entry (#2574) and nothing is written or read. A legacy
+spelling a `FieldChoiceAlias` names resolves to the reviewed answer and keeps
+its own text on the fact. Laterality needs no new engine: an approved mapping
+of `value_kind = concept` uses the scalar recipe below, with one fact and the
+answer as `value_as_concept_id`.
+
 ### Filling a created field from existing facts (#2941)
 
 A created field reads imported OMOP facts at its mapping's concept whenever a record is

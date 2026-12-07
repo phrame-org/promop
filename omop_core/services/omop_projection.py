@@ -389,6 +389,14 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
         except Exception:
             logger.warning('Cytogenetic projection failed; edit remains pending')
             return False
+    from omop_core.services.answer_set_projection import FIELDS as ANSWER_SET_FIELDS
+    if field_name in ANSWER_SET_FIELDS and 'choice_projections' in projection:
+        from omop_core.services.answer_set_projection import project_selections
+        try:
+            return project_selections(person, field_name, value, projection)
+        except Exception:
+            logger.warning('Answer-set projection failed; edit remains pending')
+            return False
     # Some descriptors project affirmative answers only: No/Unknown is not a
     # negative occurrence, so it stays pending on PatientRecord. Distinct from
     # an ordinary boolean observation, which records No as 0.0 (#5521). The

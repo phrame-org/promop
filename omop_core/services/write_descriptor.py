@@ -1366,7 +1366,13 @@ def build_writable_field_descriptor():
         if field in _DIRECT_MULTI_FIELDS:
             # Explicit, before the curated rows: a surviving or newly approved
             # mapping must not restore the single-string Observation projection
-            # this field no longer has (#2574).
+            # this field no longer has (#2574). A field with a reviewed
+            # per-answer recipe projects one fact per answer instead (#3103).
+            from omop_core.services.answer_set_projection import descriptor_entry
+            set_entry = descriptor_entry(field, choice_options.get(field, []))
+            if set_entry is not None:
+                descriptor[field] = set_entry
+                continue
             entry = {
                 'kind': KIND_DIRECT,
                 'writable': True,

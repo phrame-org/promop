@@ -1176,6 +1176,10 @@ class OmopSnapshot:
     obs_by_source: dict         # source_value → [Observation]
     death_date_assertion: object | None = None  # Latest UI assertion, including an explicit clear
     cytogenetic_observations: list = dataclasses.field(default_factory=list)
+    # Observations before the cleared-history filter: a cleared answer-set row
+    # this app wrote (a removed breast site, #3103) stays visible to its reader,
+    # which orders the rows itself.
+    answer_set_observations: list = dataclasses.field(default_factory=list)
     # Rows whose concept is a proposed mapping's (confidence is not null). The
     # lists above hold real rows only, so a provisional value never reaches
     # patient_record (docs/provisional_data_plan.md, invariant 3).
@@ -1414,6 +1418,8 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     from omop_core.services.clinical_input_contract import RECIPES
     clinical_sources = {recipe[0] for recipe in RECIPES.values()}
     clinical_input_observations = [o for o in observations if o.observation_source_value in clinical_sources]
+    # The answer-set reader needs a clear row, which the filter below removes.
+    answer_set_observations = list(observations)
     cancer_detail_rows = measurements + observations
     measurements = without_cleared_history(measurements, 'measurement')
     observations = without_cleared_history(observations, 'observation')
@@ -1433,6 +1439,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         cancer_detail_rows=cancer_detail_rows,
         cytogenetic_observations=cytogenetic_observations,
         breast_measurements=breast_measurements,
+        answer_set_observations=answer_set_observations,
         clinical_input_observations=clinical_input_observations,
         meas_by_code=meas_by_code,
         obs_by_code=obs_by_code,
@@ -1523,6 +1530,14 @@ def _derived_value_matches(field_name, derived_value, saved_value):
     """Compare at the PatientRecord column's precision, including float extractors."""
     if _is_empty(derived_value) or _is_empty(saved_value):
         return _is_empty(derived_value) and _is_empty(saved_value)
+    from omop_core.services import multi_answer
+    if field_name in multi_answer.FIELDS:
+        # A comma-joined set is answers, not a string: its order is the order
+        # the reader checked them in, and a derivation returns the field's
+        # canonical order (#3103). The same members are the same answer.
+        def members(text):
+            return sorted(part.strip() for part in str(text or '').split(',') if part.strip())
+        return members(derived_value) == members(saved_value)
     field = PatientRecord._meta.get_field(field_name)
     if isinstance(field, models.DecimalField):
         quantum = Decimal(1).scaleb(-field.decimal_places)
@@ -4713,6 +4728,15 @@ def _get_bc_clinical_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         )
     if tox_obs and tox_obs.value_as_number is not None:
         data['toxicity_grade'] = int(tox_obs.value_as_number)
+
+    # Breast tumor attributes (#3103). A reviewed per-answer set recipe reads
+    # its own rows back; a proposed mapping and a record nobody projected leave
+    # the stored value alone.
+    from omop_core.services import answer_set_projection
+    for field in sorted(answer_set_projection.FIELDS):
+        value = answer_set_projection.read_value(field, snapshot)
+        if value is not None:
+            data[field] = value
 
     return data
 
