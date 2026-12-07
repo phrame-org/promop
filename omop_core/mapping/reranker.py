@@ -55,9 +55,22 @@ def _source_text(source_value, source_description, source_context):
     return text or str(source_value or '').strip()
 
 
+def _synonym_text(synonym):
+    """The words of one matched synonym.
+
+    ``suggestion_context.enrich_candidates`` stores each as ``{'text',
+    'language_concept_id'}``; a plain string is accepted too. Printing the dict would
+    have the model score its keys and the language concept id (#3116).
+    """
+    if isinstance(synonym, dict):
+        synonym = synonym.get('text')
+    return str(synonym or '').strip()
+
+
 def _candidate_text(candidate):
     parts = [str(candidate.get('concept_name') or '').strip()]
-    parts += [str(s) for s in (candidate.get('matched_synonyms') or [])[:MAX_SYNONYMS]]
+    synonyms = [_synonym_text(s) for s in candidate.get('matched_synonyms') or []]
+    parts += [s for s in synonyms if s][:MAX_SYNONYMS]
     return '; '.join(p for p in parts if p)
 
 
