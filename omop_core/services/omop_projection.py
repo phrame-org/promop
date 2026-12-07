@@ -321,7 +321,8 @@ def project_field_to_omop(mapping) -> int:
                 if mapping.field_name not in (record.user_edited_fields or []):
                     continue
                 if project_single_value(record.person, mapping.field_name,
-                                        getattr(record, mapping.field_name), projection):
+                                        getattr(record, mapping.field_name), projection,
+                                        fresh=True):
                     refresh_patient_record(record.person)
                     count += 1
         except Exception:
@@ -350,7 +351,7 @@ def _projection_unit_for_person(person, projection):
 
 def project_single_value(person, field_name, value, projection, *, acknowledge_existing=False,
                          after_pk=None, type_concept_id=None, patient_user_id=None,
-                         fact_date=None, as_of=None, as_of_datetime=None):
+                         fact_date=None, as_of=None, as_of_datetime=None, fresh=False):
     """Update a matching non-erroneous fact on its date, or create it.
 
     Matching includes the concept and source key. Earlier dates are history and
@@ -378,6 +379,11 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     (#2870), and every questionnaire answer, by its submission (#3012). The moment
     wins over a scoped fact's write clock, so a retry of an answer is ordered by the
     answer, not by when it ran. A typed edit passes neither and is today's fact.
+
+    *fresh* is read by the per-answer set recipe: the mapping-approval backfill
+    holds one descriptor across many patients, so the recipe is rebuilt inside
+    each patient's transaction and a decision withdrawn while it runs cannot
+    authorize a later write.
     """
     from omop_core.services.clinical_input_contract import uses_dedicated_writer
     if uses_dedicated_writer(field_name):
@@ -388,6 +394,18 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
             return project_selections(person, value, projection)
         except Exception:
             logger.warning('Cytogenetic projection failed; edit remains pending')
+            return False
+    from omop_core.services.answer_set_projection import FIELDS as ANSWER_SET_FIELDS
+    if field_name in ANSWER_SET_FIELDS and 'choice_projections' in projection:
+        from omop_core.services.answer_set_projection import project_selections
+        try:
+            return project_selections(
+                person, field_name, value, projection,
+                type_concept_id=type_concept_id, patient_user_id=patient_user_id,
+                fact_date=fact_date, as_of=as_of, as_of_datetime=as_of_datetime,
+                fresh=fresh)
+        except Exception:
+            logger.warning('Answer-set projection failed; edit remains pending')
             return False
     # Some descriptors project affirmative answers only: No/Unknown is not a
     # negative occurrence, so it stays pending on PatientRecord. Distinct from
