@@ -60,14 +60,22 @@ def _measurement_value_in_unit(row, target_unit):
 
     ``_build_snapshot`` rewrites a Measurement's ``value_as_number`` to the
     unit named by ``unit_source_value`` (or the unit concept when it has no
-    source spelling), so that is the unit to convert from (#2249). A row with
-    no unit keeps the historical behaviour: the number is used as stored.
-    ``None`` means a known unit that cannot be converted to the field's unit,
-    and the caller must not present the number.
+    source spelling), so that is the unit to convert from (#2249). Only a
+    length mapping is converted (the reviewed spleen field, #3126); every other
+    curated unit keeps its historical behaviour. A row with no unit, or an
+    unrecognised spelling, keeps the historical number. ``None`` means a known
+    unit that cannot be converted to the field's unit, and the caller must not
+    present the number.
     """
     from omop_core.services.canonical_units import (
         UNIT_GROUPS, convert, is_known_unit, unit_code,
     )
+    target = unit_code(target_unit)
+    lengths = UNIT_GROUPS['Len']
+    if target not in lengths:
+        # This PR reviews a length field. Other curated units keep their
+        # historical read behaviour rather than gain a new conversion rule.
+        return row.value_as_number
     source = (row.unit_source_value or '').strip()
     if not source and row.unit_concept_id and row.unit_concept is not None:
         source = row.unit_concept.concept_code
@@ -76,16 +84,12 @@ def _measurement_value_in_unit(row, target_unit):
         # An unrecognised spelling is unknown, not a reason to hide a number
         # that was readable before the field had a curated unit.
         return row.value_as_number
-    if source == target_unit:
+    if source == target:
         return row.value_as_number
-    properties = [
-        name for name, units in UNIT_GROUPS.items()
-        if source in units and target_unit in units
-    ]
-    if len(properties) != 1:
+    if source not in lengths:
         return None
     try:
-        return convert(row.value_as_number, source, target_unit, properties[0])
+        return convert(row.value_as_number, source, target, 'Len')
     except ValueError:
         return None
 
