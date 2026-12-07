@@ -3,9 +3,8 @@
 It compared the raw ``value_as_number``: 8.1 mmol/L hemoglobin (about 13 g/dL)
 looked like anemia, and 2.9 mmol/L calcium (about 11.6 mg/dL) looked normal.
 Both had to be read across the whole history, so one old result set CRAB for
-good. Since #2480 the refresh takes the verdict from the record's canonical
-``hemoglobin_g_dl`` / ``serum_calcium_mg_dl`` (see
-test_meets_crab_single_rule.py), so these cases run through the refresh.
+good. The IMWG fallback reads the newest dated raw result (dev #3079; #3101),
+so these cases run through the refresh.
 """
 from datetime import date
 
@@ -85,21 +84,18 @@ def test_a_unitless_molar_hemoglobin_is_not_anemia():
     assert _crab(person) is None
 
 
-def test_the_molar_hemoglobin_code_is_not_read_until_it_is_routed():
-    """59260-0 is not routed to ``hemoglobin_g_dl``, so CRAB no longer reads
-    it either, even with a g/dL unit: the verdict follows the canonical field
-    (#2480). Routing the molar codes is a separate change (#2467)."""
+def test_the_molar_hemoglobin_code_is_read_with_its_unit():
+    """The IMWG fallback reads 59260-0 when the row carries a unit (#3101)."""
     person = PersonFactory()
     _measure(person, '59260-0', 8.5, 'g/dL')
-    assert _crab(person) is None
+    assert _crab(person) is True
 
 
-def test_a_molar_hemoglobin_in_mmol_per_litre_is_no_evidence_yet():
-    """hemoglobin_units has no reviewed mmol/L factor: 5 mmol/L (about 8 g/dL)
-    is not read, rather than read as 5 g/dL."""
+def test_a_molar_hemoglobin_in_mmol_per_litre_is_converted():
+    """5 mmol/L is about 8.06 g/dL, below the 10 g/dL floor (#3101)."""
     person = PersonFactory()
     _measure(person, '59260-0', 5.0, 'mmol/L')
-    assert _crab(person) is None
+    assert _crab(person) is True
 
 
 def test_a_unitless_row_under_the_second_calcium_code_is_not_evidence():

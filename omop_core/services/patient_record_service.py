@@ -5388,7 +5388,7 @@ def _meets_flc_criterion(
 #: next OMOP refresh.
 MEETS_CRAB_INPUT_FIELDS = frozenset({
     'hemoglobin_g_dl', 'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-    'serum_creatinine_mg_dl', 'bone_lesions',
+    'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'bone_lesions',
 })
 #: The two SLiM criteria, each with the record fields that carry its evidence.
 #: A pending edit moves only the criterion its own inputs belong to; the other
@@ -5448,14 +5448,13 @@ def derive_meets_crab(patient_info: PatientRecord):
     but not yet by an edit (#2520). The thresholds are the SME's (CancerBot
     #3593, MM_Disease_Activity slides 5 and 12): 0 < hemoglobin < 10 g/dL,
     calcium > 11 mg/dL, 0 < clearance < 40 mL/min, serum creatinine > 2 mg/dL.
-    The renal arm reads creatinine only when no usable clearance is recorded,
-    as it did before; the SME slides state "creatinine > 2 or CrCl < 40",
-    and whether to apply it as an OR is open (#2521). eGFR is not a
-    clearance there and is not read. A positive component
-    establishes CRAB; a negative answer requires every component to be
-    evaluated, otherwise the result stays unknown rather than asserting a
-    defining event that was never assessed ("not enough data" is Unknown,
-    slide 15). The bone arm reads the count bucket first and the derived
+    The renal arm reads measured clearance, else eGFR, and a creatinine > 2
+    establishes it too: the IMWG renal criterion is an OR (#3101, dev rule).
+    A positive component establishes CRAB; a negative answer requires every
+    component to be evaluated, otherwise the result stays unknown rather than
+    asserting a defining event that was never assessed ("not enough data" is
+    Unknown, slide 15).
+    The bone arm reads the count bucket first and the derived
     ``bone_lesion_presence`` when the bucket is empty, so a presence-only fact
     that says "no lesions seen" still answers "not met" (#3076).
     """
@@ -5466,13 +5465,17 @@ def derive_meets_crab(patient_info: PatientRecord):
         # 0 mL/min fits the column but is an ETL placeholder, as a 0 g/dL
         # hemoglobin is; an anuric patient's creatinine still decides (#2485).
         clearance = None
+    egfr = _decimal_or_none(patient_info.egfr_ml_min_173m2)
+    if egfr is not None and egfr <= 0:
+        egfr = None
     creatinine = _decimal_or_none(patient_info.serum_creatinine_mg_dl)
-    if clearance is not None:
-        renal = clearance < Decimal('40')
-    elif creatinine is not None:
-        renal = creatinine > Decimal('2')
-    else:
-        renal = None
+    filtration = clearance if clearance is not None else egfr
+    renal = filtration < Decimal('40') if filtration is not None else None
+    if creatinine is not None:
+        # The renal arm is an OR: a normal filtration does not cancel a
+        # creatinine above 2 (#3101).
+        renal = True if creatinine > Decimal('2') else (
+            False if renal is None else renal)
     bone = _bone_lesions_component(patient_info.bone_lesions)
     pending_presence = (
         'bone_lesion_presence' in (patient_info.user_edited_fields or ())
@@ -5996,6 +5999,11 @@ def _crab_result(measurement, analyte, code) -> _CrabResult | None:
         # The canonical column is Decimal(5, 2); a larger value is not a
         # readable creatinine result (#2430).
         return None
+    if analyte == 'serum_calcium_mg_dl':
+        # 30 mg/dL (7.5 mmol/L) is beyond any analyser's calcium result; a
+        # stored 1200 mg/dL is a unit/entry error, not hypercalcaemia (#3098).
+        if converted > (Decimal('30') if family == 'mass' else Decimal('7.5')):
+            return None
     return _CrabResult(family, converted,
                        _limit(measurement.range_low), _limit(measurement.range_high))
 

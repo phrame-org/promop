@@ -54,8 +54,8 @@ SCENARIOS = {
                    _measure(p, '2164-2', 90, 'mL/min')), None),
     'coded EHR clearance below 40': (
         lambda p: _coded(p, '2164-2', 'Creatinine clearance', 30, 'mL/min'), True),
-    'eGFR below 40 is not a clearance': (
-        lambda p: _measure(p, '33914-3', 30, 'mL/min/1.73m2'), None),
+    'eGFR below 40 is a clearance': (
+        lambda p: _measure(p, '33914-3', 30, 'mL/min/1.73m2'), True),
     'negative clearance is not evidence': (
         lambda p: _measure(p, '2164-2', -5, 'mL/min'), None),
     'zero clearance is a placeholder': (
