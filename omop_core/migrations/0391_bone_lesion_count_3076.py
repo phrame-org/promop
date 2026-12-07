@@ -12,6 +12,7 @@ carries only presence (no number or bucket). A count for another site cannot
 populate it: it is a different concept.
 """
 from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from django.db import migrations
 from django.db.models import Max
@@ -169,9 +170,12 @@ def seed_bone_lesion_count(apps, schema_editor):
             bucket = 'more than 2'
         else:
             try:
-                number = int(text)
-            except ValueError:
+                number = Decimal(text)
+            except (InvalidOperation, TypeError, ValueError):
                 continue
+            if not number.is_finite() or number != number.to_integral_value():
+                continue
+            number = int(number)
             if number in (1, 2):
                 bucket = str(number)
             elif number > 2:

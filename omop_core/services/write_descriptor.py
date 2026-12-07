@@ -1591,10 +1591,11 @@ def build_writable_field_descriptor():
         }
     # A curator-managed answer set applies to every field that stores one, not
     # only to the unmapped KIND_NEEDS_CONCEPT branch above. `bone_lesions` is
-    # mapped to SNOMED 363817008 and still needs its Yes/No/Unknown choices: a
-    # shared editor that renders from the descriptor (and ignores a tab's local
-    # options) otherwise shows an empty picker (#5603). An existing entry's
-    # options win, so curated concept-valued sets are never replaced here.
+    # mapped to a local count concept since #3076 and still needs its curated
+    # answers: a shared editor that renders from the descriptor (and ignores a
+    # tab's local options) otherwise shows an empty picker (#5603). An existing
+    # entry's options win, so curated concept-valued sets are never replaced
+    # here.
     #
     # `stage` and `tumor_grade` are excluded where the set is built, because
     # their vocabulary is a property of the disease and the tab names it. Host

@@ -81,7 +81,7 @@ def test_a_legacy_count_is_normalised_and_counts_as_presence():
     assert record.bone_lesion_presence is True
 
 
-@pytest.mark.parametrize('legacy', ['More than 2', '>2', '3'])
+@pytest.mark.parametrize('legacy', ['More than 2', '>2', '3', '3.0'])
 def test_a_recognised_count_spelling_is_not_cleared(legacy):
     from omop_core.models import PatientRecord
 
@@ -237,7 +237,7 @@ def test_a_full_refresh_keeps_a_negative_presence_fact_for_crab():
 
 def test_a_coded_presence_answer_is_read():
     person = PersonFactory()
-    absent = ConceptFactory(concept_name='Absent')
+    absent = ConceptFactory(concept_name='Negative')
     MeasurementFactory(
         person=person, measurement_source_value='24646-7',
         value_as_concept=absent,
@@ -282,7 +282,53 @@ def test_a_greater_than_one_count_is_presence_without_a_bucket():
     assert data['bone_lesion_presence'] is True
 
 
-def test_clearing_a_count_drops_the_presence_it_implied():
+@pytest.mark.parametrize('operator,number,expected', [
+    ('>', 0, True),
+    ('<', 1, False),
+    ('<=', 0, False),
+])
+def test_an_operator_row_states_presence_without_a_bucket(
+        operator, number, expected):
+    person = PersonFactory()
+    concept = ConceptFactory(concept_code=operator)
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        operator_concept=concept, value_as_number=number,
+    )
+
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert data['bone_lesion_presence'] is expected
+
+
+def test_a_newer_zero_count_is_terminal():
+    """An exact 0 is the newest answer; an older bucket must not resurrect."""
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=1,
+        measurement_date='2026-01-01',
+    )
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT, value_as_number=0,
+        measurement_date='2026-02-01',
+    )
+
+    data = _get_mm_specific_data(person)
+    assert 'bone_lesions' not in data
+    assert data['bone_lesion_presence'] is False
+
+
+def test_a_string_zero_count_is_absence():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value=BONE_COUNT,
+        value_as_string='0',
+    )
+
+    assert _get_mm_specific_data(person)['bone_lesion_presence'] is False
+
+
+def test_a_genuine_count_edit_owns_the_presence():
     from omop_core.models import PatientRecord
     from omop_core.services.patient_record_service import (
         recompute_patient_record_fields,
@@ -294,14 +340,39 @@ def test_clearing_a_count_drops_the_presence_it_implied():
         hemoglobin_g_dl=12, serum_calcium_mg_dl=9,
         creatinine_clearance_ml_min=60,
     )
-    recompute_patient_record_fields(record, changed_fields={'bone_lesions'})
+    recompute_patient_record_fields(
+        record, changed_fields={'bone_lesions'},
+        presence_trigger_fields={'bone_lesions'})
     assert record.bone_lesion_presence is True
     assert record.meets_crab is True
 
     record.bone_lesions = None
-    recompute_patient_record_fields(record, changed_fields={'bone_lesions'})
+    recompute_patient_record_fields(
+        record, changed_fields={'bone_lesions'},
+        presence_trigger_fields={'bone_lesions'})
     assert record.bone_lesion_presence is None
     assert record.meets_crab is None
+    assert 'bone_lesions' not in (record.user_edited_fields or [])
+    assert 'bone_lesion_presence' not in (record.user_edited_fields or [])
+
+
+def test_an_echoed_count_does_not_replace_a_migrated_presence():
+    """The shared form echoes every value; only a genuine edit may move it."""
+    from omop_core.models import PatientRecord
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+
+    person = PersonFactory()
+    record = PatientRecord.objects.create(
+        person=person, bone_lesions=None, bone_lesion_presence=False,
+        user_edited_fields=['bone_lesion_presence'],
+    )
+    recompute_patient_record_fields(
+        record, changed_fields={'bone_lesions'}, presence_trigger_fields=set())
+
+    assert record.bone_lesion_presence is False
+    assert record.user_edited_fields == ['bone_lesion_presence']
 
 
 def test_a_pending_presence_edit_keeps_its_marker_through_the_migration():

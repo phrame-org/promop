@@ -1955,7 +1955,8 @@ def combine_b_symptoms(values) -> bool | None:
 def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fields=(),
                                     pair_derived=(), derive_crab=False,
                                     slim_components=None,
-                                    slim_trigger_fields=None) -> PatientRecord:
+                                    slim_trigger_fields=None,
+                                    presence_trigger_fields=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
@@ -1972,6 +1973,10 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     caller's ``changed_fields`` describes a broader write event. A shared-form
     autosave echoes every value; an unchanged SLiM echo is a written value, not
     an edit, and must not re-open the verdict.
+
+    ``presence_trigger_fields`` does the same for the bone-presence column: a
+    count write that did not change the value is an echo, and must not replace
+    a migrated or fact-derived presence answer.
     """
     from omop_core.services.pre_existing_conditions import (
         contradicts_no_pre_existing_conditions,
@@ -2246,13 +2251,21 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     # MM defining events are computed, but their source facts are ordinary
     # editable inputs. A direct edit to one of those inputs must move the verdict
     # now rather than leaving a stale result from the last OMOP refresh.
-    if 'bone_lesions' in dependency_changed:
-        # A direct count edit is the newest bone evidence: a count is a lesion,
-        # and clearing it drops a presence that may have come from the count, so
-        # the old answer cannot keep CRAB met. The next refresh restores
-        # presence from the facts; a presence-only fact is independent evidence.
-        has_count = bool((patient_info.bone_lesions or '').strip())
-        patient_info.bone_lesion_presence = True if has_count else None
+    if 'bone_lesions' in (
+            dependency_changed if presence_trigger_fields is None
+            else set(presence_trigger_fields)):
+        # A genuine count edit owns the answer now: presence follows a
+        # recognised count answer, an unknown or cleared value states no
+        # presence, and a migrated marker on the count does not survive it. The
+        # presence marker is dropped so the next refresh can restore
+        # fact-derived evidence instead of preserving this edit's None.
+        component = _bone_lesions_component(patient_info.bone_lesions)
+        patient_info.bone_lesion_presence = component
+        pending = set(patient_info.user_edited_fields or ())
+        pending.discard('bone_lesion_presence')
+        if component is None:
+            pending.discard('bone_lesions')
+        patient_info.user_edited_fields = sorted(pending)
     if derive_crab or MEETS_CRAB_INPUT_FIELDS.intersection(dependency_changed):
         # A source-pair edit changes the canonical g/dL read-model without
         # being an explicit canonical write, so the verdict must follow it too.
@@ -5288,7 +5301,9 @@ def derive_meets_crab(patient_info: PatientRecord):
     establishes CRAB; a negative answer requires every component to be
     evaluated, otherwise the result stays unknown rather than asserting a
     defining event that was never assessed ("not enough data" is Unknown,
-    slide 15).
+    slide 15). The bone arm reads the count bucket first and the derived
+    ``bone_lesion_presence`` when the bucket is empty, so a presence-only fact
+    that says "no lesions seen" still answers "not met" (#3076).
     """
     hgb = _decimal_or_none(patient_info.hemoglobin_g_dl)
     calcium = _decimal_or_none(patient_info.serum_calcium_mg_dl)
@@ -5708,9 +5723,9 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
             return bool(number_value)
         if string_value:
             normalized = string_value.strip().lower()
-            if normalized in ('true', '1', 'yes', 'present'):
+            if normalized in ('true', '1', 'yes', 'present', 'positive'):
                 return True
-            if normalized in ('false', '0', 'no', 'absent'):
+            if normalized in ('false', '0', 'no', 'absent', 'none', 'negative'):
                 return False
         return None
 
@@ -5731,21 +5746,36 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     def _count_presence(row):
         """Presence established by a count row that may not fill a bucket.
 
-        An exact 0 is "none seen"; a ``>``/``>=`` of at least one is "at
-        least one". A ceiling (``<``/``<=``) states nothing unless it excludes
-        every lesion. A fractional number is not a count.
+        An exact 0 is "none seen"; a ``>``/``>=`` that admits a positive count
+        is "at least one"; a ``<``/``<=`` that excludes every positive count is
+        "none". A ceiling that admits one lesion, and a fractional number, state
+        nothing. A string count is read when the row carries no number.
         """
         number = getattr(row, 'value_as_number', None)
         operator = getattr(
             getattr(row, 'operator_concept', None), 'concept_code', None)
         if number is None:
+            text = (getattr(row, 'value_as_string', None) or '').strip()
+            try:
+                number = Decimal(text)
+            except (InvalidOperation, TypeError, ValueError):
+                return None
+            if not number.is_finite():
+                return None
+            operator = None
+        if number != int(number):
             return None
-        if operator in ('>', '>='):
+        number = int(number)
+        if operator == '>':
+            return True if number >= 0 else None
+        if operator == '>=':
             return True if number >= 1 else None
-        if operator in ('<', '<='):
+        if operator == '<':
+            return False if number <= 1 else None
+        if operator == '<=':
             return False if number <= 0 else None
         if operator in ('=', '==') or not operator:
-            if number != int(number) or number < 0:
+            if number < 0:
                 return None
             return number >= 1
         return None
@@ -5838,12 +5868,16 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     count_rows.sort(key=_fact_recency_key, reverse=True)
     count_presence = None
     for row in count_rows:
-        if count_presence is None:
-            count_presence = _count_presence(row)
         count = _bone_lesion_count(row)
         if count is not None:
             data['bone_lesions'] = count
             count_presence = True
+            break
+        # A newer row that states an answer without a bucket (an exact 0, or a
+        # ">0") is still the newest answer: an older count must not override it.
+        row_presence = _count_presence(row)
+        if row_presence is not None:
+            count_presence = row_presence
             break
 
     # The presence fact is evidence on its own: "no lesions seen" is what lets
