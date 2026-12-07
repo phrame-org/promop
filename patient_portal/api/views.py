@@ -129,6 +129,7 @@ from omop_core.mapping.therapy import (
     validate_hemonc_regimen,
 )
 from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept_by_loinc as _cc_by_loinc, concept_by_name_ilike as _cc_by_name, concept_by_vocab as _cc_by_vocab
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 from omop_core.services.access import (
     MAPPING_WRITE_ROLES, PROFESSIONAL_ROLES, get_visible_orgs, build_trusting_map, get_admin_orgs,
     has_org_admin_access, has_explicit_org_admin_access, has_mapping_read_access,
@@ -4299,10 +4300,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         # fall back to name-based, then generic lab concept.
                         measurement_concept = None
                         obs_loinc = None
+                        obs_local = None
                         for _c in obs_code.get('coding', []):
                             if _c.get('system') == 'http://loinc.org':
                                 obs_loinc = _c.get('code')
-                                break
+                            elif _c.get('system') == LOCAL_CODE_SYSTEM:
+                                obs_local = _c.get('code')
 
                         demo_code = next((c.get('code') for c in obs_code.get('coding', [])
                                           if c.get('system') == demo_system
@@ -4351,6 +4354,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             # panel row itself using measurement_source_value='85354-9' as
                             # a fallback so the observation is not silently discarded.
 
+                        if obs_local:
+                            measurement_concept = _cc_by_vocab('HK-Observation', obs_local)
                         if obs_loinc:
                             measurement_concept = _cc_by_loinc(obs_loinc)
                         if not measurement_concept and obs_name:
@@ -4368,7 +4373,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
                             # Use LOINC code as source_value when available — it's short,
                             # unique, and avoids collisions from truncating long display names.
-                            source_value = demo_code or obs_loinc or obs_name[:50]
+                            source_value = demo_code or obs_loinc or obs_local or obs_name[:50]
                             # LOINC 21889-1 is officially Size Tumor.  A
                             # legacy lymph-node feed may reuse that code, but
                             # only its explicit text/context can authorize the

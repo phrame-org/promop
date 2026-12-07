@@ -360,13 +360,28 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         description="Plasma cell leukemia by LOINC 47082-2",
     ),
     "bone_lesions": FieldProvenance(
-        omop_table="Measurement,Observation",
-        lookup_strategy="loinc",
-        concept_codes=["24646-7"],
-        source_values=["24646-7"],
+        omop_table="Observation",
+        lookup_strategy="source_value",
+        concept_codes=["hko:number-of-bone-lesions"],
+        source_values=["hko:number-of-bone-lesions"],
         extractor="_get_mm_specific_data",
         selection_rule="latest",
-        description="Bone lesions by LOINC 24646-7",
+        description=(
+            "Bone-lesion count bucket (1/2/more than 2) from the local count "
+            "concept. A presence-only fact does not populate it (#3076)."
+        ),
+    ),
+    "bone_lesion_presence": FieldProvenance(
+        omop_table="Measurement,Observation",
+        lookup_strategy="source_value",
+        concept_codes=["24646-7", "hko:number-of-bone-lesions"],
+        source_values=["24646-7", "hko:number-of-bone-lesions"],
+        extractor="_get_mm_specific_data",
+        selection_rule="latest",
+        description=(
+            "Whether a bone lesion is present: a count fact when one answers "
+            "(see bone_lesions), otherwise a presence-only 24646-7 fact (#3076)."
+        ),
     ),
 
     # --- Lymphoma-specific fields ---
@@ -560,7 +575,8 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         ),
         constituent_fields=[
             "serum_calcium_mg_dl", "creatinine_clearance_ml_min",
-            "serum_creatinine_mg_dl", "hemoglobin_g_dl", "bone_lesions",
+            "serum_creatinine_mg_dl", "hemoglobin_g_dl",
+            "bone_lesions", "bone_lesion_presence",
         ],
     ),
     "meets_slim": FieldProvenance(

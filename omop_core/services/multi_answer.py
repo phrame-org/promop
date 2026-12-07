@@ -14,7 +14,7 @@ FIELDS = frozenset({'protein_expressions', 'breast_tumor_location'})
 #: The single-answer fields whose value must be one curated choice. They are
 #: not list fields: a stored value is already the answer, and a comma-joined
 #: pair such as "Left, Right" is not the "Bilateral" answer.
-SINGLE_FIELDS = frozenset({'breast_tumor_laterality'})
+SINGLE_FIELDS = frozenset({'breast_tumor_laterality', 'bone_lesions'})
 
 #: Spellings older clients and the seeded ProteinExpression vocabulary still
 #: serve, folded into the curated FieldChoice displays.
@@ -91,7 +91,9 @@ def normalise_single(value, *, options=(), stored=''):
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError(str(value))
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(str(value))
+        value = str(value)
     text = value.strip()
     if not text:
         return None

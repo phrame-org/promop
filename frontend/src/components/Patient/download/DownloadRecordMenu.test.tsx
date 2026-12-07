@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import DownloadRecordMenu from './DownloadRecordMenu';
+import { __resetWritableFieldsCache } from '@/hooks/useWritableFields';
 
 const get = vi.fn();
 vi.mock('@/api/clinicalTransport', () => ({
@@ -13,6 +14,9 @@ let saved: { blob: Blob; name: string }[] = [];
 beforeEach(() => {
   saved = [];
   get.mockReset();
+  // The writable-field descriptor is cached per person for the page; a test
+  // must not inherit the previous one's answer.
+  __resetWritableFieldsCache();
   let current: Blob | null = null;
   vi.stubGlobal('URL', Object.assign(URL, {
     createObjectURL: vi.fn((blob: Blob) => { current = blob; return 'blob:x'; }),
@@ -85,6 +89,37 @@ describe('DownloadRecordMenu', () => {
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0].name).toBe('my-health-record.pdf');
     expect(await saved[0].blob.text()).toContain('(Penicillin) Tj');
+  });
+
+  it('prints the reviewed boolean wording the form shows (#2640)', async () => {
+    get.mockImplementation((url: string) => Promise.resolve({
+      data: url.includes('writable-fields')
+        ? {
+            hiv_status: {
+              kind: 'direct', writable: true, target: 'patient_record',
+              value_kind: 'boolean', answer_labels: { true: 'HIV Positive', false: 'No HIV' },
+            },
+          }
+        : [],
+    }));
+    render(<DownloadRecordMenu personId={42} patientMode={false}
+      record={{ hiv_status: true }} name="Ada Lovelace" diseaseType="other" />);
+    await choose(/PDF report/);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const text = await saved[0].blob.text();
+    expect(text).toContain('(HIV Positive) Tj');
+    expect(text).not.toContain('(Yes) Tj');
+  });
+
+  it('still writes the PDF, with Yes/No, when the descriptor cannot be read (#2640)', async () => {
+    get.mockImplementation((url: string) => url.includes('writable-fields')
+      ? Promise.reject(new Error('503'))
+      : Promise.resolve({ data: [] }));
+    render(<DownloadRecordMenu personId={42} patientMode={false}
+      record={{ hiv_status: true }} name="Ada Lovelace" diseaseType="other" />);
+    await choose(/PDF report/);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(await saved[0].blob.text()).toContain('(Yes) Tj');
   });
 
   it('reports a failed download', async () => {

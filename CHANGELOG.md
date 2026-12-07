@@ -8,6 +8,11 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **“No answer yet.” follows the saved pre-existing-conditions answer** —
+  unselecting the last recorded category before Save no longer claims the answer
+  was cleared. The widget reports the draft as an unsaved change and keeps the
+  saved answer named, including after a failed Save; the note returns only once a
+  clear reaches the host (#3061).
 - **Pre-existing conditions: one checklist and one Save** — the category list
   is a plain checklist, "No pre-existing conditions" is one exclusive answer
   saved in one action (`set_none`), and the technical buttons and messages are
@@ -666,6 +671,12 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **The patient report asks a boolean the way the form does (#2640)** — the
+  downloadable record printed every boolean as "Yes"/"No", even where the form
+  offers reviewed wording ("HIV Positive" / "No HIV", #2608). The download now
+  reads the descriptor's `answer_labels` for each row, so the paper copy asks
+  the same question as the screen; a boolean without reviewed wording keeps
+  Yes/No.
 - **A direct SLiM-input save reads the scan's evidence (#2885)** — a PATCH of
   `clonal_plasma_cells`, `kappa_flc`, `lambda_flc` or `kappa_lambda_ratio` wrote
   PatientRecord and derived both SLiM criteria from the record's own columns, so

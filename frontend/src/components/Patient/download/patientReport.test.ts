@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildPatientReport, formatValue, ageFrom, type ReportExtras } from './patientReport';
+import { answerLabelsFrom, buildPatientReport, formatValue, ageFrom, type ReportExtras } from './patientReport';
 import { renderReportPdf } from './renderReportPdf';
 import { textWidth, toWinAnsi, wrapText } from './pdfWriter';
 import { formatShortDate } from '@/lib/format';
@@ -29,6 +29,15 @@ describe('formatValue', () => {
     expect(formatValue('2024-03-05')).toBe(formatShortDate('2024-03-05'));
   });
 
+  it('prints the reviewed answer wording a boolean carries (#2640)', () => {
+    const labels = { true: 'HIV Positive', false: 'No HIV' };
+    expect(formatValue(true, labels)).toBe('HIV Positive');
+    expect(formatValue(false, labels)).toBe('No HIV');
+    // One side reviewed, the other still generic.
+    expect(formatValue(true, { false: 'No HIV' })).toBe('Yes');
+    expect(formatValue(false, { false: 'No HIV' })).toBe('No HIV');
+  });
+
   it('computes age on the report date', () => {
     expect(ageFrom('1980-10-22', new Date('2026-10-21T00:00:00Z'))).toBe(45);
     expect(ageFrom('1980-10-21', new Date('2026-10-21T00:00:00Z'))).toBe(46);
@@ -37,6 +46,29 @@ describe('formatValue', () => {
 });
 
 describe('buildPatientReport', () => {
+  it('uses the descriptor answer labels for a boolean, and Yes/No without them (#2640)', () => {
+    const reviewed = build(
+      { hiv_status: true },
+      { answerLabels: { hiv_status: { true: 'HIV Positive', false: 'No HIV' } } },
+    );
+    expect(section(reviewed, 'General', 'Infection Status')?.fields).toEqual([
+      { label: 'HIV status', value: 'HIV Positive' },
+    ]);
+
+    const negative = build({ hiv_status: false });
+    expect(section(negative, 'General', 'Infection Status')?.fields).toEqual([
+      { label: 'HIV status', value: 'No' },
+    ]);
+  });
+
+  it('collects only the fields that carry reviewed answer wording', () => {
+    expect(answerLabelsFrom({
+      hiv_status: { answer_labels: { true: 'HIV Positive', false: 'No HIV' } },
+      weight: { answer_labels: undefined },
+      bmi: {},
+    })).toEqual({ hiv_status: { true: 'HIV Positive', false: 'No HIV' } });
+  });
+
   it('uses the tab labels and sections, and leaves out empty fields', () => {
     const report = build({ date_of_birth: '1980-01-02', weight: 61.5, hemoglobin_g_dl: 12.1, smoking_status: '' });
     expect(report.tabs.map((t) => t.title)).toEqual(['General', 'Treatment', 'Labs', 'Genomics', 'Behavior', 'Wearables']);

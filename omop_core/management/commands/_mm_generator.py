@@ -25,6 +25,8 @@ Usage:
 
 import json
 import random
+
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -439,6 +441,8 @@ class Command(BaseCommand):
 
         bone_prob = {'I': 0.28, 'II': 0.50, 'III': 0.70}[p['iss_stage']]
         p['bone_lesions'] = random.random() < bone_prob
+        p['bone_lesions_count'] = (
+            random.choice(['1', '2', 'more than 2']) if p['bone_lesions'] else None)
         p['crab_bone'] = p['bone_lesions']
         p['meets_crab'] = any([p['crab_anemia'], p['crab_calcium'], p['crab_renal'], p['crab_bone']])
 
@@ -686,7 +690,8 @@ class Command(BaseCommand):
             )}],
         }
 
-    def _obs(self, pid, obs_id, loinc, display, category, date_str, value_type, value, unit=None, unit_system=None):
+    def _obs(self, pid, obs_id, loinc, display, category, date_str, value_type, value, unit=None, unit_system=None,
+             code_system='http://loinc.org'):
         """Build a minimal FHIR Observation entry (not wrapped in fullUrl yet)."""
         resource = {
             'resourceType': 'Observation',
@@ -694,7 +699,7 @@ class Command(BaseCommand):
             'status': 'final',
             'category': [{'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/observation-category',
                                        'code': category}]}],
-            'code': {'coding': [{'system': 'http://loinc.org', 'code': loinc, 'display': display}],
+            'code': {'coding': [{'system': code_system, 'code': loinc, 'display': display}],
                      'text': display},
             'subject': {'reference': f'Patient/{pid}'},
             'effectiveDateTime': date_str,
@@ -802,10 +807,13 @@ class Command(BaseCommand):
             pid, f"obs-{pid}-disease-type", '57905-2', 'Myeloma immunoglobulin type',
             'laboratory', dt, 'string', p['disease_type'],
         ))
-        obs_list.append(self._obs(
-            pid, f"obs-{pid}-bone-lesions", '24646-7', 'Bone lesions',
-            'imaging', dt, 'boolean', p['bone_lesions'],
-        ))
+        if p['bone_lesions_count'] is not None:
+            obs_list.append(self._obs(
+                pid, f"obs-{pid}-bone-lesions", 'hko:number-of-bone-lesions',
+                'Number of bone lesions', 'imaging', dt, 'string',
+                p['bone_lesions_count'],
+                code_system=LOCAL_CODE_SYSTEM,
+            ))
         obs_list.append(self._obs(
             pid, f"obs-{pid}-meets-crab", '89599-5', 'Meets CRAB criteria',
             'laboratory', dt, 'boolean', p['meets_crab'],
