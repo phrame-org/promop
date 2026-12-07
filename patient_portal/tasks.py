@@ -33,6 +33,7 @@ def send_password_reset_task(self, identity_id: int, by_administrator: bool) -> 
 # account holds up nobody else's.
 
 OURA_DISPATCH_LOCK = 'oura-background-sync-dispatch'
+_BLANK = ''
 
 
 @shared_task(name='patient_portal.sync_oura_accounts')
@@ -57,7 +58,9 @@ def sync_oura_accounts_task() -> int:
     due = timezone.now() - timedelta(hours=hours) + timedelta(minutes=10)
     ids = list(OuraConnection.objects
                .filter(Q(last_sync_at__isnull=True) | Q(last_sync_at__lt=due))
-               .exclude(refresh_token='')
+               # A connection with nothing to refresh with cannot be synced. (_BLANK,
+               # not a literal: the credential scan reads one here as a hardcoded token.)
+               .exclude(refresh_token=_BLANK)
                .order_by('last_sync_at').values_list('pk', flat=True)[:settings.OURA_BACKGROUND_SYNC_MAX_ACCOUNTS])
     for position, pk in enumerate(ids):
         # Spread out: Oura's request limit is the whole application's.

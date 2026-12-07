@@ -38367,7 +38367,6 @@ class OuraOAuthEndpointTest(TestCase):
         fresh_person = Person.objects.create(person_id=99004, family_name='Fresh', given_name='Fay')
         self._connect(person=fresh_person, last_sync_at=timezone.now() - timedelta(minutes=30))
         with mock.patch.object(tasks.sync_oura_account_task, 'apply_async') as queued, \
-                self.settings(OURA_CLIENT_ID='id', OURA_CLIENT_SECRET='secret'), \
                 mock.patch('omop_core.services.oura_oauth.configured', return_value=True):
             self.assertEqual(tasks.sync_oura_accounts_task(), 2)
             self.assertEqual({call.kwargs['args'][0] for call in queued.call_args_list}, {stale.pk, never.pk})
