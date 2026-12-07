@@ -4355,7 +4355,9 @@ request.
 
 - **The import is slow and uneven on a fresh instance**: 22 s at the median, 197 to 242 s on
   3 of 101 instances in a week, against about 1 s on a developer machine. It waits on file
-  reads, not CPU. Before #3135 requests sent in that time waited in gunicorn's listen backlog
+  reads: the instance uses about 2% of its CPU and receives nothing from the network while
+  it runs. Those figures are from two workers importing at once after the bind; the single
+  import in front of it has not been measured on Cloud Run. Before #3135 requests sent in that time waited in gunicorn's listen backlog
   (a four-minute stall after the 2026-12-07 rollout).
 - **Both deploy workflows give the startup probe 600 s** (`--startup-probe`, 120 attempts 5 s
   apart), Cloud Run's maximum. Keep it with the preload: the default probe gives up at 240 s
@@ -4364,8 +4366,19 @@ request.
   workers are forked from the master and would share the connection; a thread exists in none
   of them. `tests/test_gunicorn_cloud_run.py` holds the import to that, and the image and the
   workflows to the two rules above.
-- Render is unaffected: `start.sh` runs gunicorn without the file, and Render's health check
-  is an HTTP request.
+- **A request with no loaded instance waits in Cloud Run, not in gunicorn.** On a service
+  scaled to zero the first request still waits for the import. Cloud Run holds a request
+  that has no instance for a limited time (its documented rule: 10 s, or 3.5 times the
+  usual startup time if that is longer, about 77 s at a 22 s import) and then fails it,
+  where the request used to wait however long the import took. So on the rare very slow
+  start a caller gets an error and must retry. A minimum of one instance removes the wait.
+- **Sentry is initialised in the gunicorn master** as well as the workers, since settings
+  are imported there, and reports what the master logs (`WORKER TIMEOUT`). The config's
+  `pre_fork` hook flushes it before each fork so a worker never inherits a half-sent event.
+- **A service that sets its own `command`/`args` replaces the image's `CMD`** and must pass
+  `--config ops/gunicorn_cloud_run.py` itself, as `docs/terraform/promop.tf` does. The two
+  HealthTree services set neither.
+- Render is not changed by this: `start.sh` runs gunicorn without the file.
 
 <a id="render-api-access"></a>
 ### Render API access (staging and production)

@@ -23,21 +23,58 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / 'ops' / 'gunicorn_cloud_run.py'
 WORKFLOWS = ['deploy-prod.yml', 'deploy-staging.yml']
 
-# What the master holds after loading, printed by a fresh interpreter. The
-# database is one that cannot be reached, so a load that tried would fail here
-# and not connect to whatever DATABASE_URL the test run was given.
+# What the master holds after loading, printed by a fresh interpreter. Attempts
+# to connect are recorded, not only connections left open: one made inside a
+# try/except would fail quietly against the unreachable database used here and
+# succeed in production.
 _LOAD = """
-import importlib.util, json, sys, threading
+import importlib.util, json, os, stat, sys, threading
+from django.db.backends.base.base import BaseDatabaseWrapper
+
+attempts = []
+connect = BaseDatabaseWrapper.connect
+def recording_connect(self):
+    attempts.append(self.alias)
+    return connect(self)
+BaseDatabaseWrapper.connect = recording_connect
+
+def sockets():
+    found = []
+    for fd in range(256):
+        try:
+            if stat.S_ISSOCK(os.fstat(fd).st_mode):
+                found.append(fd)
+        except OSError:
+            pass
+    return found
+
+before = sockets()
 spec = importlib.util.spec_from_file_location('gunicorn_cloud_run', sys.argv[1])
 config = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(config)
 config.on_starting(None)
-from django.db import connections
+config.pre_fork(None, None)
+from django.conf import settings
+# Python threads, and on Linux every thread of the process.
+tasks = '/proc/self/task'
 print(json.dumps({
+    'os_threads': len(os.listdir(tasks)) if os.path.isdir(tasks) else None,
     'views': 'patient_portal.api.views' in sys.modules,
+    'sentry': settings.SENTRY_ENABLED,
     'threads': [t.name for t in threading.enumerate()],
-    'open_connections': [a for a in connections if connections[a].connection is not None],
+    'connection_attempts': attempts,
+    'new_sockets': [fd for fd in sockets() if fd not in before],
 }))
+
+# Once the master has reported something, its sender thread is running and
+# pre_fork has to wait for it.
+import sentry_sdk
+flushes = []
+flush = sentry_sdk.flush
+sentry_sdk.flush = lambda *args, **kwargs: (flushes.append(kwargs), flush(*args, **kwargs))[1]
+sentry_sdk.capture_message('a worker was killed')
+config.pre_fork(None, None)
+print(json.dumps({'flushes': len(flushes)}))
 """
 
 
@@ -49,18 +86,22 @@ def _config():
 
 
 def test_image_starts_gunicorn_with_the_config():
-    text = (ROOT / 'Dockerfile.gcp').read_text()
+    lines = (ROOT / 'Dockerfile.gcp').read_text().splitlines()
+    text = '\n'.join(line for line in lines if not line.lstrip().startswith('#'))
     command = text[text.rindex('CMD ['):]
-    assert re.search(r'"--config",\s*"ops/gunicorn_cloud_run\.py"', command), (
+    # One config, and this one: a second --config later in the CMD would win.
+    assert re.findall(r'"--config",\s*"([^"]+)"', command) == ['ops/gunicorn_cloud_run.py'], (
         'Dockerfile.gcp no longer starts gunicorn with ops/gunicorn_cloud_run.py: '
         'the port would open before the application is loaded'
     )
 
 
-def test_config_loads_the_application_before_the_bind():
+def test_config_preloads_and_hooks_on_starting():
     config = _config()
-    # preload_app imports the application in the master before it creates the
-    # listening socket; on_starting runs after that import and before the bind.
+    # The order is gunicorn's: with preload_app the master imports the
+    # application in Arbiter.setup(), then calls on_starting, then creates the
+    # listening socket. Read and run against the pinned 23.0.0; check it again
+    # when the pin moves.
     assert config.preload_app is True
     assert callable(config.on_starting)
 
@@ -68,22 +109,35 @@ def test_config_loads_the_application_before_the_bind():
 def test_load_imports_the_views_and_is_safe_to_fork_from():
     env = dict(os.environ)
     env.update({
+        # Unreachable, so nothing here can touch the database the test run uses.
         'DATABASE_URL': 'postgresql://nobody@127.0.0.1:1/unreachable',
         'DEBUG': 'True',
         'PYTHONPATH': str(ROOT),
+        # Sentry is on in the deployed service; nothing is sent to this address.
+        'SENTRY_DSN': 'http://key@127.0.0.1:1/1',
+        # A developer's .env must not decide the outcome.
+        'PYTHON_DOTENV_DISABLED': '1',
     })
     done = subprocess.run(
         [sys.executable, '-c', _LOAD, str(CONFIG)],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=120,
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    state = json.loads(done.stdout.strip().splitlines()[-1])
+    lines = done.stdout.strip().splitlines()
+    state, later = json.loads(lines[-2]), json.loads(lines[-1])
     # The URLconf, and so every view module, is imported before the fork.
     assert state['views'] is True
-    # The workers are forked from this process: a connection opened here would
-    # be shared by all of them, and a thread started here exists in none.
-    assert state['open_connections'] == []
+    assert state['sentry'] is True
+    # The workers are forked from this process: a connection or socket opened
+    # here would be shared by all of them, and a thread started here exists in
+    # none.
+    assert state['connection_attempts'] == []
+    assert state['new_sockets'] == []
     assert state['threads'] == ['MainThread']
+    assert state['os_threads'] in (None, 1)
+    # pre_fork ran once before that state was read, with nothing to send, and
+    # left the process single-threaded; with an event in flight it flushes.
+    assert later['flushes'] == 1
 
 
 @pytest.mark.parametrize('workflow', WORKFLOWS)
@@ -100,3 +154,17 @@ def test_deploy_gives_the_load_longer_than_the_default_probe(workflow):
     # the most Cloud Run allows.
     assert 240 < window <= 600
     assert int(probe['timeoutSeconds']) <= int(probe['periodSeconds'])
+
+
+def test_terraform_example_starts_the_same_way():
+    # A service that sets its own args replaces the image's CMD, so the example
+    # has to pass the config and the probe itself.
+    text = (ROOT / 'docs' / 'terraform' / 'promop.tf').read_text()
+    service = text[text.index('resource "google_cloud_run_v2_service" "promop"'):]
+    service = service[:service.index('resource "google_cloud_run_v2_service_iam_member"')]
+    assert re.search(r'"--config",\s*"ops/gunicorn_cloud_run\.py"', service)
+    probe = re.search(r'startup_probe\s*\{(.*?)\n      \}', service, re.DOTALL)
+    assert probe, 'the example service sets no startup probe'
+    period = int(re.search(r'period_seconds\s*=\s*(\d+)', probe.group(1)).group(1))
+    threshold = int(re.search(r'failure_threshold\s*=\s*(\d+)', probe.group(1)).group(1))
+    assert 240 < period * threshold <= 600

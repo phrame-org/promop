@@ -21,6 +21,7 @@ Nothing the import does may open a database connection or start a thread: the
 workers are forked from this process and would share it.
 ``tests/test_gunicorn_cloud_run.py`` holds the import to that.
 """
+import sys
 
 preload_app = True
 
@@ -37,3 +38,26 @@ def on_starting(server):
     from django.urls import get_resolver
 
     get_resolver().url_patterns
+
+
+def pre_fork(server, worker):
+    """Let Sentry finish sending before a worker is forked.
+
+    Settings are now imported in the master, so Sentry is initialised there
+    and reports what the master logs: a worker it killed, for one. The
+    replacement is forked a moment later. Forked while Sentry's sender thread
+    is mid-send, the child would inherit its queue and could send the event a
+    second time.
+
+    Only when that thread is already running: ``flush`` starts it otherwise,
+    and the first workers must be forked from a process with one thread. The
+    thread is reached through the SDK's internals, so an SDK that moves them
+    means no flush here, never an error.
+    """
+    sentry_sdk = sys.modules.get('sentry_sdk')
+    if sentry_sdk is None:
+        return
+    transport = getattr(sentry_sdk.get_client(), 'transport', None)
+    sender = getattr(transport, '_worker', None)
+    if getattr(sender, 'is_alive', False) is True:
+        sentry_sdk.flush(timeout=2)
