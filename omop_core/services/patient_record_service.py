@@ -226,7 +226,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 40
+DERIVATION_VERSION = 41
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1629,12 +1629,27 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
     """
     from omop_core.services.omop_projection import curated_values_from_snapshot
     values = {}
+    mapped_dates = {}
     for field, value in curated_values_from_snapshot(
         snapshot, confirmed_clinical_fields=confirmed_inputs,
         ecog_reference=ecog_reference, pair_ecog=pair_ecog,
+        dates_out=mapped_dates,
     ).items():
         if seen is not None:
             seen.add(field)
+        if field == 'toxicity_grade' and seen is not None:
+            # The extractor reads the newest toxicity observation across
+            # source keys. An older mapped grade must not hide a newer
+            # imported answer or a newer empty one (#3104). A same-day mapping
+            # edit wins: the projector updates its own row in place, so its id
+            # no longer says which write came later.
+            tox_row = _latest_toxicity_observation(snapshot)
+            if tox_row is not None:
+                mapped = mapped_dates.get(field)
+                mapped_date = (mapped[0] or date.min) if mapped else None
+                extractor_date = tox_row.observation_date or date.min
+                if mapped_date is None or mapped_date < extractor_date:
+                    continue
         if field == 'bone_lesions':
             # The MM extractor owns this field now: it normalizes a count to
             # the 1/2/more than 2 bucket. Letting the generic mapping reader
@@ -4742,6 +4757,28 @@ def _get_staging_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     return data
 
 
+def _latest_toxicity_observation(snapshot):
+    """The newest observation ``_get_bc_clinical_data`` reads for toxicity_grade.
+
+    The snapshot is newest first, so the first name match is the answer, even
+    when it carries no value (an empty answer is still the latest one).
+    """
+    tox_obs = next(
+        (o for o in snapshot.observations
+         if o.observation_concept and o.observation_concept.concept_name
+         and 'toxicity grade' in o.observation_concept.concept_name.lower()),
+        None,
+    )
+    if tox_obs is None:
+        tox_obs = next(
+            (o for o in snapshot.observations
+             if o.observation_concept and o.observation_concept.concept_name
+             and 'adverse event' in o.observation_concept.concept_name.lower()),
+            None,
+        )
+    return tox_obs
+
+
 def _get_bc_clinical_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     """Derive breast-cancer clinical assessment fields from OMOP Observation rows.
 
@@ -4761,19 +4798,7 @@ def _get_bc_clinical_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         data['peripheral_neuropathy_grade'] = int(pn_obs.value_as_number)
 
     # Toxicity grade — CTCAE adverse event grade
-    tox_obs = next(
-        (o for o in snapshot.observations
-         if o.observation_concept and o.observation_concept.concept_name
-         and 'toxicity grade' in o.observation_concept.concept_name.lower()),
-        None,
-    )
-    if not tox_obs:
-        tox_obs = next(
-            (o for o in snapshot.observations
-             if o.observation_concept and o.observation_concept.concept_name
-             and 'adverse event' in o.observation_concept.concept_name.lower()),
-            None,
-        )
+    tox_obs = _latest_toxicity_observation(snapshot)
     if tox_obs and tox_obs.value_as_number is not None:
         data['toxicity_grade'] = int(tox_obs.value_as_number)
 

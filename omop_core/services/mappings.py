@@ -647,7 +647,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'cytogenetic_abnormalities':     ('409709004', 'SNOMED'),
     # Other
     'peripheral_neuropathy_grade':   ('302226006', 'SNOMED'),
-    'toxicity_grade':                ('246112005', 'SNOMED'),
+    'toxicity_grade':                ('446401000124104', 'SNOMED'),
 
     # ── Additional fields to cover all PatientRecord mappable fields ──
 

@@ -8,6 +8,19 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **Treatment-related toxicity grade names the CTCAE grade finding** — the
+  field's mapping moves from SNOMED 246112005 "Severity" (OMOP 4077563, an
+  attribute with no scale) to SNOMED 446401000124104 / OMOP 763789, "National
+  Cancer Institute common terminology criteria for adverse event grade
+  finding", an Observation and standard. Answers stay the numeric grades in
+  `value_as_number` and keep their patient-reported type. Migration 0395
+  re-points a proposed mapping only; an approved mapping keys its projected
+  answers and clears to the old concept, so it is left for a curator who can
+  review that transition, and no clinical fact is relabelled (#3104).
+  Derivation 41 orders the mapping's exact-key answer against the CTCAE
+  reader's newest row by date, so a newer imported grade is not overwritten
+  by an older mapped one and a same-day edit wins. The highest historical
+  versus current unresolved meaning is CancerBot #6126, not a change here.
 - **“No answer yet.” follows the saved pre-existing-conditions answer** —
   unselecting the last recorded category before Save no longer claims the answer
   was cleared. The widget reports the draft as an unsaved change and keeps the
