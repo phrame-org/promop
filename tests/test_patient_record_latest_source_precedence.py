@@ -605,11 +605,8 @@ def test_lymphoma_newer_empty_flipi_does_not_erase_older():
     ('source_value', 'field', 'expected'),
     [
         ('95210003', 'plasma_cell_leukemia', False),
-        ('47082-2', 'plasma_cell_leukemia', False),
         ('hko:meets-crab-criteria', 'meets_crab', False),
-        ('89599-5', 'meets_crab', False),
         ('hko:bone-lesions', 'bone_lesions', 'Absent'),
-        ('24646-7', 'bone_lesions', 'Absent'),
     ],
 )
 def test_mm_latest_within_each_table(source_value, field, expected):
@@ -634,11 +631,8 @@ def test_mm_latest_within_each_table(source_value, field, expected):
     ('source_value', 'field', 'expected'),
     [
         ('95210003', 'plasma_cell_leukemia', False),
-        ('47082-2', 'plasma_cell_leukemia', False),
         ('hko:meets-crab-criteria', 'meets_crab', False),
-        ('89599-5', 'meets_crab', False),
         ('hko:bone-lesions', 'bone_lesions', 'Absent'),
-        ('24646-7', 'bone_lesions', 'Absent'),
     ],
 )
 @pytest.mark.parametrize('older_table', ['measurement', 'observation'])

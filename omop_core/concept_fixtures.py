@@ -575,7 +575,7 @@ _CONCEPTS = [
     # Bone-lesion count bucket (#3076). Duplicated from migration 0391 so a
     # test database has it; the mapping is what makes the field writable.
     _c(2_100_007_901, 'Number of bone lesions', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:number-of-bone-lesions',
+       'phrame-observation', 'Clinical Observation', None, 'hko:number-of-bone-lesions',
        source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are

@@ -6014,15 +6014,11 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
     # The generator's old codes (47082-2, 24646-7 — not LOINC codes — and
     # 89599-5, a Toxoplasma culture) were recoded by migration 0385.
     # `bone_lesions` is a count bucket when a count fact exists, and a
-    # presence answer otherwise (#3076, dev). Both spellings are read so an
-    # installation that has not run the dev recode keeps its rows.
+    # presence answer otherwise (#3076, dev).
     MM_LOINC_CODES = {
         '95210003': 'plasma_cell_leukemia',            # SNOMED Plasma cell leukemia (boolean)
-        '47082-2': 'plasma_cell_leukemia',             # legacy plasma-cell status
         'hko:bone-lesions': 'bone_lesions',            # bone-lesion presence
-        '24646-7': 'bone_lesions',                     # legacy presence code
         'hko:meets-crab-criteria': 'meets_crab',       # CRAB criteria met (boolean)
-        '89599-5': 'meets_crab',                       # legacy stated verdict
     }
     BONE_LESION_COUNT_CODE = 'hko:number-of-bone-lesions'
 
@@ -6532,6 +6528,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 data[HEMOGLOBIN_UNIT] = None
                 continue
             data[HEMOGLOBIN_CANONICAL] = canonical_value
+            _trace(snapshot, HEMOGLOBIN_CANONICAL, measurement)
             selected_dates[HEMOGLOBIN_CANONICAL] = measurement.measurement_date
             if dates_out is not None:
                 dates_out[HEMOGLOBIN_CANONICAL] = measurement.measurement_date
@@ -6584,6 +6581,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 data[CREATININE_UNIT] = None
                 continue
             data[CREATININE_CANONICAL] = canonical_value
+            _trace(snapshot, CREATININE_CANONICAL, measurement)
             data[CREATININE_PAIR] = Decimal(str(measurement.value_as_number))
             data[CREATININE_UNIT] = unit_code
             _trace(snapshot, CREATININE_CANONICAL, measurement)

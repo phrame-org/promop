@@ -411,11 +411,11 @@
     },
     {
       "field_name": "bone_lesions",
-      "concept_vocabulary_id": "HK-Observation",
+      "concept_vocabulary_id": "phrame-observation",
       "concept_code_resolved": "hko:number-of-bone-lesions",
       "concept_id": 2100007901,
       "provenance": "curator",
-      "vocabulary_id": "HK-Observation",
+      "vocabulary_id": "phrame-observation",
       "concept_code": "hko:number-of-bone-lesions",
       "unit": "",
       "omop_table": "observation",
@@ -426,7 +426,7 @@
       "multiple": false,
       "status": "approved",
       "reviewed_at": null,
-      "notes": "Local mint (#3076): count bucket, not presence and not an all-site count. The dev presence concept hko:bone-lesions is still read for CRAB but does not populate this field."
+      "notes": "Local mint (#3076): count bucket, not presence and not an all-site count."
     },
     {
       "field_name": "bone_marrow_involvement",

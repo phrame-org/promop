@@ -79,7 +79,7 @@ def set_values(w, **values):
 def test_sections_match_the_tab():
     """Every field of a section on the tab is in SECTIONS, in the tab's order."""
     source = TAB.read_text()
-    blocks = re.findall(r'<SortableMetricGrid section="([^"]+)">(.*?)</SortableMetricGrid>', source, re.S)
+    blocks = re.findall(r'<SortableMetricGrid section="([^"]+)"[^>]*>(.*?)</SortableMetricGrid>', source, re.S)
     on_tab = {key: tuple(re.findall(r'\bname="([a-z0-9_]+)"', body)) for key, body in blocks}
     assert on_tab == {key: fields for key, (_title, fields) in summary.SECTIONS.items()}
     for _title, fields in summary.SECTIONS.values():

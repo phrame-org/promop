@@ -22,7 +22,7 @@ LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 
 CONCEPT_ID = 2_100_007_901
 CONCEPT_CODE = 'hko:number-of-bone-lesions'
-VOCABULARY_ID = 'HK-Observation'
+VOCABULARY_ID = 'phrame-observation'
 
 #: Curated, human-entered clinical assertion.
 _EHR_TYPE_CONCEPT_ID = 32817

@@ -101,9 +101,13 @@ def test_no_retired_code_is_emitted_or_read(path):
 def test_fixture_seeds_no_real_code_under_a_promop_id():
     """A standard-vocabulary row mirrors Athena: its id is never promop's own."""
     from omop_core.concept_fixtures import _CONCEPTS, LOCAL_CONCEPT_ID_MIN
+    # cb-v2's BCMA marker (#5674) predates the phrame- rename; it is the one
+    # legacy local vocabulary until a follow-up rename moves it.
+    legacy = {'HK-Genomics'}
     offenders = [
         (r['concept_id'], r['vocabulary_id'], r['concept_code']) for r in _CONCEPTS
         if not r['vocabulary_id'].startswith('phrame-')
+        and r['vocabulary_id'] not in legacy
         and (9_000_000 <= r['concept_id'] < 10_000_000 or r['concept_id'] >= LOCAL_CONCEPT_ID_MIN)
     ]
     assert offenders == []
