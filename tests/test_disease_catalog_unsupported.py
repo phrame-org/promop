@@ -133,6 +133,19 @@ def test_other_and_an_absent_disease_keep_the_default_outcomes():
     assert {row['code'] for row in outcomes_for_disease(None)} == all_codes
 
 
+def test_an_outcome_only_catalog_counts_as_supported():
+    """A Phase 2 row may ship outcomes before its regimens."""
+    from omop_core.services.treatment_catalog import catalog_code
+    smm = Disease.objects.create(code='C7149', title='Smoldering Multiple Myeloma')
+    outcome = TherapyOutcome.objects.create(
+        code='PR', title='Partial Response', value='Partial Response')
+    outcome.diseases.add(smm)
+
+    assert catalog_code('Smoldering Multiple Myeloma') == 'C7149'
+    assert 'PR' in {
+        row['code'] for row in outcomes_for_disease('Smoldering Multiple Myeloma')}
+
+
 def test_the_patient_read_serves_the_server_resolved_catalog_code():
     from patient_portal.api.serializers import PatientRecordSerializer
     DiseaseCategoryMapping.objects.create(

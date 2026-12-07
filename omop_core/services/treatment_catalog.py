@@ -137,8 +137,9 @@ def catalog_code(value):
     row = disease_row(value)
     if row is None:
         return None
-    from omop_core.models import DiseaseTherapyRegimen
-    if DiseaseTherapyRegimen.objects.filter(disease=row).exists():
+    from omop_core.models import DiseaseTherapyRegimen, TherapyOutcome
+    if (DiseaseTherapyRegimen.objects.filter(disease=row).exists()
+            or TherapyOutcome.objects.filter(diseases=row).exists()):
         return code
     return None
 
