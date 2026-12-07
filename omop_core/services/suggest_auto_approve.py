@@ -18,6 +18,11 @@ it writes it. The rules that shape this:
   analyst may run Suggest and never causes an approval; the setting is ignored for
   them and the page does not offer it. A service credential is a machine and never
   auto-approves.
+* **Only on a confidence.** The cross-encoder reranker's score says how alike two texts
+  are, not how likely the mapping is right, so a proposal whose stored score is the
+  reranker's is never approved (#3118): a run ranked by the reranker alone approves
+  nothing and says so, and under Both a pick the reranker made because Jev declined or
+  could not be reached stays proposed.
 * **Only where a worker does the re-point.** An approval queues a re-point of every
   stored row of the code; under the inline dispatcher (no ``CELERY_BROKER_URL``) that
   would run inside the request, so auto-approval is disabled there and the run says so.
@@ -60,7 +65,15 @@ REASON_NOT_APPROVER = 'not_approver'
 REASON_NO_WORKER = 'no_worker'
 REASON_DRY_RUN = 'dry_run'
 REASON_NEEDS_BOTH = 'needs_both'
+REASON_RERANKER_ONLY = 'reranker_only'
+#: Rankers whose score is not a probability that the pick is right. A proposal scored by
+#: one is never auto-approved (#3118).
+RELEVANCE_ONLY_RANKERS = frozenset({'reranker'})
 REASON_TEXT = {
+    REASON_RERANKER_ONLY: (
+        "The reranker's score is a relevance score, not a confidence, so a run ranked by "
+        'it alone approves nothing.'
+    ),
     REASON_NEEDS_BOTH: 'Auto-approve on agreement needs the Both ranker.',
     REASON_NOT_APPROVER: 'Only staff and organization admins can auto-approve.',
     REASON_NO_WORKER: (
@@ -158,14 +171,16 @@ def remember(user, value) -> None:
     user.save(update_fields=fields)
 
 
-def plan(user, raw, *, dry_run=False, on_agreement=False) -> dict:
+def plan(user, raw, *, dry_run=False, on_agreement=False, ranking_model=None) -> dict:
     """What a run started by *user* does about auto-approval.
 
     Returns ``{'state': 'on'|'off'|'disabled', 'threshold': int|None, 'reason': str}``.
     *raw* is what the request sent (already validated by :func:`parse_threshold`, so a bad
     value fails on any account). For an account that may not approve, the setting is
     ignored and nothing is stored. For an approver, a value that was sent is remembered;
-    none sent uses what they last set (the default, 100, if they never did).
+    none sent uses what they last set (the default, 100, if they never did). A run ranked
+    only by a model in :data:`RELEVANCE_ONLY_RANKERS` is ``disabled``: the value sent is
+    still remembered, since it is the curator's and not this run's.
     """
     sent = parse_threshold(raw)
     if not eligible(user):
@@ -188,6 +203,8 @@ def plan(user, raw, *, dry_run=False, on_agreement=False) -> dict:
         return {'state': 'off', 'threshold': None, 'reason': ''}
     if not available():
         return {'state': 'disabled', 'threshold': None, 'reason': REASON_NO_WORKER}
+    if ranking_model in RELEVANCE_ONLY_RANKERS:
+        return {'state': 'disabled', 'threshold': None, 'reason': REASON_RERANKER_ONLY}
     return {'state': 'on', 'threshold': sent if isinstance(sent, int) else saved_threshold(user), 'reason': ''}
 
 
@@ -223,7 +240,7 @@ def percent_text(score) -> str:
     return '?' if percent is None else format(percent.normalize(), 'f')
 
 
-def qualifies(mapping, threshold, *, concept, agreement=None) -> bool:
+def qualifies(mapping, threshold, *, concept, agreement=None, scored_by=None) -> bool:
     """Whether the proposal just written on *mapping* is one to approve.
 
     Needs a destination, a score a ranker stood behind (the first retrieval hit written
@@ -231,8 +248,15 @@ def qualifies(mapping, threshold, *, concept, agreement=None) -> bool:
     nothing ranked) and a score whose percent is at or above the threshold as it is: no
     rounding, so 100 means exactly 1.0. A score that is not a finite number from 0 to 1
     does not qualify; it never fails the run.
+
+    *scored_by* is the ranker the stored score came from
+    (:func:`omop_core.mapping.suggestions.chosen_ranker`). A relevance score is not a
+    confidence, whatever its size, so one from :data:`RELEVANCE_ONLY_RANKERS` never
+    qualifies (#3118).
     """
     if concept is None or mapping.suggestion_fallback:
+        return False
+    if scored_by in RELEVANCE_ONLY_RANKERS:
         return False
     percent = _score_percent(mapping.suggestion_confidence)
     if threshold == ON_AGREEMENT:

@@ -16715,7 +16715,7 @@ def code_mapping_suggest(request):
     # and so does a deployment with no worker to do the re-point an approval queues.
     auto_approve = suggest_auto_approve.plan(
         request.user, request.data.get('auto_approve_threshold'), dry_run=dry_run,
-        on_agreement=on_agreement)
+        on_agreement=on_agreement, ranking_model=ranking_model)
 
     from omop_core.services.suggest_jobs import selection_summary
     params = {

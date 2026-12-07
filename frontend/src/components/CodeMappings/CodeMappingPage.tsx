@@ -141,6 +141,10 @@ const suggestProgressCount = (run: SuggestRunProgress) => {
   return run.done > 0 ? run.done : run.retrieved;
 };
 
+/** Why a run ranked by the reranker alone approves nothing (#3118). */
+const RERANKER_NOT_A_CONFIDENCE =
+  "the reranker's score is a relevance score, not a confidence, so nothing is approved on it.";
+
 /** What the run approved on its own, when it did (#1532); empty otherwise. */
 const autoApprovedNote = (run: SuggestRunProgress) =>
   (run.auto_approved
@@ -153,6 +157,9 @@ const autoApprovedNote = (run: SuggestRunProgress) =>
     : "")
   + (run.auto_approve?.state === "disabled" && run.auto_approve.reason === "no_worker"
     ? " Auto-approval did not run: this deployment has no worker queue."
+    : "")
+  + (run.auto_approve?.state === "disabled" && run.auto_approve.reason === "reranker_only"
+    ? ` Auto-approval did not run: ${RERANKER_NOT_A_CONFIDENCE}`
     : "");
 
 const describeSuggestRun = (run: SuggestRunProgress) => {
@@ -573,7 +580,12 @@ export default function CodeMappingPage() {
             + "and re-points patient data. Disagreements stay proposed and are flagged for review."
         : autoApproveOff
           ? "Auto-approval off: every suggestion stays proposed for review."
-          : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
+          : rankingModel === "reranker"
+            ? `No auto-approval with this ranker: ${RERANKER_NOT_A_CONFIDENCE}`
+            : rankingModel === "both"
+              ? `Auto-approves at ${autoApproveThreshold}% or above on Jev's confidence and re-points patient data. `
+                + "A pick only the reranker made stays proposed."
+              : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
   const [inlineMappingId, setInlineMappingId] = useState<number | null>(null);
   const [dialogMode, setDialogMode] = useState<"new" | "edit" | null>(null);
   const [selectedRow, setSelectedRow] = useState<CodeMappingRow | null>(null);

@@ -177,6 +177,103 @@ def test_the_reranker_alone_is_a_ranking_model(monkeypatch):
     assert 'reranker' in suggestions.RANKING_MODELS
 
 
+# --- a relevance score is not a confidence (#3118) -----------------------------------
+
+def test_the_stored_score_names_the_ranker_it_came_from(monkeypatch):
+    chosen, _note, alternatives, _t = both(monkeypatch, DECLINE, verdict(2, 0.95, 'reranker'))
+    assert suggestions.chosen_ranker(chosen, alternatives) == 'reranker'
+    chosen, _note, alternatives, _t = both(
+        monkeypatch, verdict(1, 0.9, 'jev'), verdict(1, 0.99, 'reranker'))
+    assert suggestions.chosen_ranker(chosen, alternatives) == 'jev', 'the score stored is Jev\'s'
+    assert suggestions.chosen_ranker(chosen, [{'concept_id': 1, 'confidence': 0.9}]) is None
+    assert suggestions.chosen_ranker(None, alternatives) is None
+    assert suggestions.chosen_ranker(chosen, None) is None
+
+
+def threshold_run(monkeypatch, concept, user, *, model, jev, rerank_score, threshold=90):
+    """A real dispatch through *model* at a percent threshold: only the two rankers are stubbed."""
+    candidate = as_candidate(concept)
+    monkeypatch.setattr(suggestions, 'umls_candidates', lambda *a: ([candidate], 'C1'))
+    scored = lambda score, ranker: (candidate, f'{ranker} ranked', [  # noqa: E731
+        {'concept_id': candidate['concept_id'], 'concept_name': candidate['concept_name'],
+         'confidence': score, 'ranker': ranker}])
+    jev_verdict = {
+        'declines': (None, 'No suitable concept: nothing fits', []),
+        'unavailable': (candidate, 'Best-match fallback. Ranking model unavailable. Details: x', None),
+    }.get(jev) or scored(jev, 'jev')
+    stub_rankers(monkeypatch, jev_verdict, scored(rerank_score, 'reranker'))
+    return suggestions.suggest_mappings(
+        'condition', strategies=['umls'], min_occurrences=1,
+        auto_approve_threshold=threshold, approve_as=user, ranking_model=model)
+
+
+@pytest.mark.parametrize('model, jev, threshold', [
+    ('both', 'declines', 90),       # Jev found nothing suitable; the reranker's pick wins
+    ('both', 'unavailable', 90),    # Jev could not be reached; the reranker answers alone
+    ('reranker', 'declines', 90),   # Jev is not asked
+    ('reranker', 'declines', 100),  # not even a score of exactly 1.0
+])
+def test_a_reranker_score_never_clears_a_percent_threshold(monkeypatch, pick, staff, model, jev, threshold):
+    row = queue_row()
+
+    [entry] = threshold_run(monkeypatch, pick, staff, model=model, jev=jev, rerank_score=1.0,
+                            threshold=threshold)
+
+    row.refresh_from_db()
+    assert row.target_concept_id == pick.pk and row.status == 'proposed', 'written, for a person to decide'
+    assert row.suggestion_confidence == 1.0, 'the score is still shown; it is only not approved on'
+    assert not entry.get('auto_approved') and not row.suggestion_auto_approved
+    assert row.origin_system == suggestions.SUGGESTION_PROVENANCE
+
+
+def test_jevs_confidence_still_clears_the_threshold_under_both(monkeypatch, pick, staff):
+    row = queue_row()
+
+    [entry] = threshold_run(monkeypatch, pick, staff, model='both', jev=0.95, rerank_score=0.4)
+
+    row.refresh_from_db()
+    assert entry['auto_approved'] is True and row.status == 'approved'
+    assert row.suggestion_confidence == 0.95 and row.auto_approved_confidence == 0.95
+
+
+def test_a_score_that_names_no_ranker_qualifies_as_before(pick):
+    row = queue_row(suggestion_confidence=0.95, target_concept=pick)
+    assert suggest_auto_approve.qualifies(row, 90, concept=pick)
+    assert suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by='jev')
+    assert not suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by='reranker')
+    assert not suggest_auto_approve.qualifies(
+        row, suggest_auto_approve.ON_AGREEMENT, concept=pick, agreement='agree', scored_by='reranker')
+
+
+def test_a_reranker_only_run_is_told_before_it_starts(pick, staff):
+    queue_row()
+    response, dispatcher = post(staff, ranking_model='reranker', auto_approve_threshold=95)
+    assert response.status_code == 202, response.data
+    [(_run, params)] = dispatcher.calls
+    assert params['auto_approve_threshold'] is None and params['auto_approve_reason'] == 'reranker_only'
+    assert response.data['auto_approve'] == {
+        'state': 'disabled', 'threshold': None, 'mode': 'threshold', 'reason': 'reranker_only'}
+    staff.refresh_from_db()
+    assert staff.suggest_auto_approve_threshold == 95, 'the value is the curator\'s, and is still kept'
+
+
+def test_the_worker_holds_to_it_whatever_the_params_say(monkeypatch, pick, staff):
+    """Params outlive the request; one that pairs a threshold with the reranker approves nothing."""
+    row = queue_row()
+    candidate = as_candidate(pick)
+    monkeypatch.setattr(suggestions, 'umls_candidates', lambda *a: ([candidate], 'C1'))
+    monkeypatch.setattr(suggestions, 'rank_candidates_reranker', lambda *a, **k: (candidate, 'ranked', [
+        {'concept_id': candidate['concept_id'], 'concept_name': 'x', 'confidence': 0.99, 'ranker': 'reranker'}]))
+
+    run = execute(staff, ranking_model='reranker', auto_approve_threshold=90)
+
+    row.refresh_from_db()
+    assert row.status == 'proposed' and row.target_concept_id == pick.pk
+    assert run.selection['auto_approve_state'] == 'disabled'
+    assert run.selection['auto_approve_reason'] == suggest_auto_approve.REASON_RERANKER_ONLY
+    assert run.selection['auto_approved'] == 0
+
+
 # --- Auto-approve on agreement -------------------------------------------------------
 
 def rank_with(monkeypatch, concept, confidence, agreement):

@@ -125,6 +125,10 @@ def _run_auto_approval(run, params):
             return None, None, 'disabled', 'invalid'
         if not isinstance(threshold, int):
             return None, None, 'off', ''
+        if params.get('ranking_model') in suggest_auto_approve.RELEVANCE_ONLY_RANKERS:
+            # Its score is not a confidence (#3118); the request said so, the worker
+            # holds to it whatever the params now say.
+            return None, None, 'disabled', suggest_auto_approve.REASON_RERANKER_ONLY
     if params.get('dry_run'):
         return None, None, 'disabled', suggest_auto_approve.REASON_DRY_RUN
     # Read again, not from an object loaded when the run was queued: a curator who has
