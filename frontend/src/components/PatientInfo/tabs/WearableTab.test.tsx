@@ -105,7 +105,7 @@ describe('WearableTab — settings gear', () => {
     expect(screen.queryByRole('heading', { name: 'Phone health app' })).not.toBeInTheDocument();
     // Last sync and coverage are settings, not data: they open with the panels.
     expect(screen.getByTestId('section-Data Coverage')).not.toBeVisible();
-    expect(screen.getByTestId('section-Activity (30-Day)')).toBeVisible();
+    expect(screen.getByTestId('section-Activity & Energy (30-Day)')).toBeVisible();
 
     fireEvent.click(gear);
     expect(gear).toHaveAttribute('aria-expanded', 'true');

@@ -45,10 +45,11 @@ MIN_DAYS_TO_COMPARE = 3
 # section key -> (title, fields). The fields are the tab's, in its order;
 # tests/test_wearable_section_summary.py holds this to WearableTab.tsx.
 SECTIONS = {
-    'cardiovascular': ('Cardiovascular', (
-        'resting_heart_rate_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d',
-        'heart_rate_mean_avg_30d', 'systolic_bp_avg_30d', 'diastolic_bp_avg_30d',
-        'hrv_rmssd_avg_30d', 'hrv_sdnn_avg_30d',
+    'activity': ('Activity & Energy', (
+        'median_daily_steps_30d', 'active_minutes_per_day_30d', 'activity_minutes_per_day_30d',
+        'workout_minutes_per_day_30d', 'activity_trend_30d', 'distance_km_per_day_30d',
+        'flights_climbed_per_day_30d', 'active_energy_per_day_30d', 'basal_energy_per_day_30d',
+        'sedentary_hours_per_day_30d',
     )),
     'sleep': ('Sleep', (
         'sleep_duration_hours_avg_30d', 'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d',
@@ -59,17 +60,11 @@ SECTIONS = {
         'body_mass_avg_30d', 'body_height_cm_avg_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d',
         'body_water_pct_avg_30d', 'muscle_mass_kg_avg_30d', 'bone_mass_kg_avg_30d',
     )),
-    'activity': ('Activity', (
-        'median_daily_steps_30d', 'active_minutes_per_day_30d', 'activity_minutes_per_day_30d',
-        'workout_minutes_per_day_30d', 'activity_trend_30d', 'distance_km_per_day_30d',
-        'flights_climbed_per_day_30d',
-    )),
-    'energy': ('Energy', (
-        'active_energy_per_day_30d', 'basal_energy_per_day_30d', 'sedentary_hours_per_day_30d',
-        'vo2_max_avg_30d',
-    )),
-    'respiratory': ('Respiratory', (
-        'oxygen_saturation_min_30d', 'oxygen_saturation_avg_30d', 'respiratory_rate_avg_30d',
+    'cardiovascular': ('Heart & Breathing', (
+        'resting_heart_rate_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d',
+        'heart_rate_mean_avg_30d', 'systolic_bp_avg_30d', 'diastolic_bp_avg_30d',
+        'hrv_rmssd_avg_30d', 'hrv_sdnn_avg_30d', 'oxygen_saturation_min_30d',
+        'oxygen_saturation_avg_30d', 'respiratory_rate_avg_30d', 'vo2_max_avg_30d',
     )),
     'gait-mobility': ('Gait & Mobility', (
         'walking_speed_avg_30d', 'walking_step_length_avg_30d',
