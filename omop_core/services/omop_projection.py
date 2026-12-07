@@ -55,6 +55,11 @@ def _is_empty(value):
     return value is None or value == '' or value == [] or value == {}
 
 
+def _is_length_unit(unit):
+    from omop_core.services.canonical_units import UNIT_GROUPS, unit_code
+    return unit_code(unit or '') in UNIT_GROUPS['Len']
+
+
 def _measurement_value_in_unit(row, target_unit):
     """The snapshot row's number in *target_unit*.
 
@@ -83,7 +88,9 @@ def _measurement_value_in_unit(row, target_unit):
         # the recognised UCUM concept is the ETL's other proof.
         concept_unit = (
             row.unit_concept.concept_code
-            if row.unit_concept_id and row.unit_concept is not None else ''
+            if (row.unit_concept_id and row.unit_concept is not None
+                and row.unit_concept.vocabulary_id == 'UCUM')
+            else ''
         )
         source = unit_code(concept_unit) if concept_unit else ''
     if not source or not is_known_unit(source):
@@ -174,12 +181,17 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     }
 
     indexed = {}
+    by_concept = {}
     for target, rows in (('measurement', snapshot.measurements), ('observation', snapshot.observations)):
         _, _, concept_field, _, _, source_field, _, _ = _TARGET_CONFIG[target]
         by_key = {}
+        concept_rows = {}
         for row in rows:
-            by_key.setdefault((getattr(row, concept_field), getattr(row, source_field)), row)
+            concept = getattr(row, concept_field)
+            by_key.setdefault((concept, getattr(row, source_field)), row)
+            concept_rows.setdefault(concept, row)
         indexed[target] = by_key
+        by_concept[target] = concept_rows
     from omop_core.services.clinical_input_contract import (
         NEW_INPUT_FIELDS, select_sct_source, values_from_snapshot,
     )
@@ -210,6 +222,15 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
         'value_kind', 'unit',
     )
+    # A concept only one reviewed field claims can answer that field from any
+    # source code: an ETL row keeps the hospital's code while its concept is
+    # the destination. A concept shared by several fields keeps exact keys.
+    concept_owners = {}
+    for mapping in mappings:
+        target = mapping_target_for(mapping['omop_table'])
+        if target in indexed and mapping['concept_id']:
+            concept_owners.setdefault(
+                (target, mapping['concept_id']), set()).add(mapping['field_name'])
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
     ecog_mapped_score = False   # an approved mapping's row answered the score
@@ -228,6 +249,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         if target not in indexed:
             continue
         row = indexed[target].get((mapping['concept_id'], source_value))
+        if row is None and not mapping['source_value']:
+            if len(concept_owners.get((target, mapping['concept_id']), ())) == 1:
+                row = by_concept[target].get(mapping['concept_id'])
         if row is None:
             continue
         row_date = (getattr(row, 'measurement_date', None)
@@ -271,14 +295,17 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
         if (target == 'measurement' and mapping['unit']
-                and row.value_as_number is not None):
+                and _is_length_unit(mapping['unit'])):
             # A curated unit is the field's display unit, not the unit the row
-            # happens to be stored in (#2249). Convert a proven source unit
-            # before a length is shown as cm.
-            converted = _measurement_value_in_unit(row, mapping['unit'])
-            if converted is None:
-                continue
-            value = converted
+            # happens to be stored in (#2249). Convert a proven numeric length
+            # before it is shown as cm; a string is not a proven measurement.
+            if row.value_as_number is None:
+                value = None
+            else:
+                converted = _measurement_value_in_unit(row, mapping['unit'])
+                if converted is None:
+                    continue
+                value = converted
         if value is None and mapping['value_kind'] == 'concept' and row.value_as_concept_id:
             # A fact that carries the answer as a concept and no text (the
             # ETL's, #1224) reads as the answer that concept stands for, by the

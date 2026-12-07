@@ -434,6 +434,14 @@ def test_descriptor_builds_the_reviewed_projections(concepts, settings):
         omop_table='Observation', source_value=PFT_CODE, status='approved',
     )
     assert FieldConceptMappingSerializer(computed).data['makes_field_writable'] is False
+    # An FK-only mapping falls back to the linked concept's code, as the
+    # descriptor does, even when the text columns are blank.
+    fk_only = FieldConceptMapping.objects.create(
+        field_name='bone_imaging_result', concept=concepts['pft'],
+        vocabulary_id='', concept_code='', omop_table='Observation',
+        source_value='', status='approved',
+    )
+    assert FieldConceptMappingSerializer(fk_only).data['makes_field_writable'] is True
 
 
 # ── Both write paths ───────────────────────────────────────────────────────
@@ -525,6 +533,54 @@ def test_a_no_reads_back_as_false(concepts, settings):
     refreshed = refresh_patient_record(record.person)
 
     assert refreshed.pulmonary_function_test_result is False
+
+
+def test_an_imported_fact_with_a_local_source_code_is_read(concepts, settings):
+    """The reviewed concept answers the field whatever the hospital's code is."""
+    _correct(concepts, settings=settings)
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(),
+        measurement_source_value='HOSP-SPLEEN', value_as_number=10.0,
+        unit_source_value='cm', unit_concept=Concept.objects.get(pk=CM_CONCEPT_ID),
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size == 10.0
+
+
+def test_a_numeric_string_is_not_a_proven_length(concepts, settings):
+    """A string result cannot bypass the unit proof and become centimetres."""
+    _correct(concepts, settings=settings)
+    millimetre = _ensure_concept(8588, 'mm', 'UCUM', 'millimeter', domain_id='Unit')
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
+        value_as_string='30', unit_source_value='mm', unit_concept=millimetre,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size is None
+
+
+def test_a_non_ucum_unit_concept_does_not_prove_a_unit(concepts, settings):
+    _correct(concepts, settings=settings)
+    local = _ensure_concept(9997, 'mm', 'LOCAL', 'local millimeter',
+                            domain_id='Unit')
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
+        value_as_number=30, unit_source_value='millimeters', unit_concept=local,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size is None
 
 
 def test_an_unproven_unit_is_not_shown(concepts, settings):
