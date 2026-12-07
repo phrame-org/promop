@@ -3065,12 +3065,17 @@ class WearableConceptMappingTest(TestCase):
     def test_local_mints_are_quarantined(self):
         """source='HealthKey' <-> phrame-* vocabulary <-> concept_id >= 2e9."""
         from omop_core.concept_fixtures import (
-            _assert_local_mint_convention, LOCAL_CONCEPT_ID_MIN,
+            _assert_local_mint_convention, LEGACY_LOCAL_VOCABULARIES,
+            LOCAL_CONCEPT_ID_MIN,
         )
         _assert_local_mint_convention()  # raises CommandError on violation
 
         for row in self._seed_rows():
-            if row['vocabulary_id'].startswith('phrame-'):
+            is_local_vocab = (
+                row['vocabulary_id'].startswith('phrame-')
+                or row['vocabulary_id'] in LEGACY_LOCAL_VOCABULARIES
+            )
+            if is_local_vocab:
                 self.assertEqual(
                     row.get('source'), 'HealthKey',
                     f"{row['concept_code']} is phrame-* but not tagged as a HealthKey mint")
