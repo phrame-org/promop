@@ -61,7 +61,7 @@ never a parent's catalog and never the unscoped defaults by accident.
 | Outcomes (both mounts) | `GET /api/v1/therapy-outcomes/?disease=…` and `/federation/v1/therapy-outcomes/` | `200 []`; no global defaults for a named unsupported diagnosis |
 | Supportive therapy write | `POST /api/v1/supportive-therapies/` | `400` with `"Select an available supportive therapy for this disease."` (the existing wording) |
 | Relevance | `GET /api/v1/relevance/?disease=…`, the writable-fields read, and the signal write | no disease set; the signal write is `400 "Unsupported disease …"` |
-| Trial matching | the trial row's `disease` | the record's own string; `Smoldering Multiple Myeloma` does not match the `multiple myeloma` trial string. No trial key exists for the 19 new diseases until Phase 5/6. |
+| Trial matching | the trial row's `disease` | the record's own string. A record whose `disease` names the subtype does not match the parent trial string. A record already flattened to `Multiple Myeloma` by derivation still matches MM; see the Phase 7 caveat above. No trial key exists for the 19 new diseases until Phase 5/6. |
 
 An absent disease (`''`/`null`) is not a diagnosis: outcomes keep the default
 catalog because a line can be authored before the record names one, and the
@@ -72,10 +72,12 @@ the manual route, not render a blank picker.
 
 ## The two UI surfaces
 
-Both ask with the exact diagnosis, through
-`frontend/src/api/therapyContext.ts::diseaseToDiseaseCode`; a named diagnosis
-resolves exactly or not at all, and the category tab (`diseaseType`) is used
-only when no diagnosis is named.
+Both ask with the exact diagnosis. The patient-record read carries
+`disease_catalog_code`, the code the server's own resolver returned (null when
+unsupported), and `frontend/src/api/therapyContext.ts::diseaseToDiseaseCode`
+takes it first. Without that field (an older host payload), the helper resolves
+the six exact spellings; a named diagnosis not resolved is unsupported, and the
+category tab (`diseaseType`) is used only when no diagnosis is named.
 
 - **Standalone Treatment tab / dialog** — with no disease code the planned
   picker is disabled, the dialog says "No disease-specific regimens are

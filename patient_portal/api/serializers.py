@@ -561,6 +561,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
     later_therapy_display = serializers.SerializerMethodField()
     lines_of_therapy = serializers.SerializerMethodField()
     therapy_release_id = serializers.SerializerMethodField()
+    disease_catalog_code = serializers.SerializerMethodField()
 
     class Meta:
         model = PatientRecord
@@ -572,7 +573,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         read_only_fields = (
             'organization', 'person', 'created_at', 'updated_at',
             'first_line_therapy_display', 'second_line_therapy_display', 'later_therapy_display',
-            'lines_of_therapy', 'therapy_release_id',
+            'lines_of_therapy', 'therapy_release_id', 'disease_catalog_code',
             # Derivation versioning — set only by refresh_patient_record, never by client.
             'derivation_version', 'derived_at',
             # Tracks fields with direct user edits not yet backed by OMOP facts;
@@ -581,6 +582,18 @@ class PatientRecordSerializer(serializers.ModelSerializer):
             # Every cancer on the record; derived, never edited (#2182).
             'disease_slugs',
         )
+
+    def get_disease_catalog_code(self, obj):
+        """The exact catalog code the record's disease resolves to (#3098).
+
+        The server owns disease identity, so the standalone and federated
+        therapy surfaces ask with this code instead of duplicating the legacy
+        spelling table. ``None`` means the record names no supported diagnosis.
+        """
+        if self.context.get('skip_disease_catalog'):
+            return None
+        from omop_core.services.treatment_catalog import catalog_code
+        return catalog_code(obj.disease)
 
     def to_internal_value(self, data):
         """Accept the historical misspelling on writes during API migration."""

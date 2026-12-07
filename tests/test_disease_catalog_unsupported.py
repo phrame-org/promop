@@ -133,6 +133,17 @@ def test_other_and_an_absent_disease_keep_the_default_outcomes():
     assert {row['code'] for row in outcomes_for_disease(None)} == all_codes
 
 
+def test_the_patient_read_serves_the_server_resolved_catalog_code():
+    from patient_portal.api.serializers import PatientRecordSerializer
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Carcinoma of breast', category='BC')
+
+    bc = PatientRecordFactory(disease='Carcinoma of breast')
+    assert PatientRecordSerializer(bc).data['disease_catalog_code'] == 'C9335'
+    smm = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    assert PatientRecordSerializer(smm).data['disease_catalog_code'] is None
+
+
 def test_relevance_does_not_promote_a_subtype(monkeypatch):
     import omop_core.services.disease_episodes as episodes
     record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')

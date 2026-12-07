@@ -25,6 +25,16 @@ describe('diseaseToDiseaseCode', () => {
     }
   });
 
+  it('takes the server-resolved catalog code first', () => {
+    expect(diseaseToDiseaseCode('Carcinoma of breast', 'other', 'C9335'))
+      .toBe('C9335');
+    expect(diseaseToDiseaseCode('Smoldering Multiple Myeloma', 'myeloma', null))
+      .toBeUndefined();
+    // An absent server value still resolves the six exact spellings.
+    expect(diseaseToDiseaseCode('Multiple Myeloma', 'other', null))
+      .toBe('C3242');
+  });
+
   it('uses the disease type only when no diagnosis is named', () => {
     expect(diseaseToDiseaseCode(undefined, 'myeloma')).toBe('C3242');
     expect(diseaseToDiseaseCode('', 'cll')).toBe('C2987');

@@ -115,6 +115,26 @@ describe('planned-therapy options from a host catalog', () => {
       .toBe(false);
   });
 
+  it('asks with the server-resolved code for a legacy breast name', async () => {
+    const get = vi.fn(async (url: string) => {
+      if (url.includes('writable-fields')) return { data: {
+        planned_therapies: { writable: true, target: 'patient_record', multiple: true,
+          options_source: 'therapy_regimens' } } };
+      if (url.includes('therapy-regimens')) return { data: [{ title: 'AC' }] };
+      return { data: { patient_info: { person_id: 12,
+        disease: 'Carcinoma of breast', disease_catalog_code: 'C9335',
+        therapy_lines_count: '1' }, write_enabled: true } };
+    });
+    const store = new PatientFormStore({ get, patch: vi.fn() } as unknown as AxiosInstance, '/api');
+
+    await store.load();
+
+    expect(get).toHaveBeenCalledWith('/api/v1/therapy-regimens/', {
+      params: { disease: 'C9335', round: 'second_line_therapy' } });
+    expect(store.getSnapshot().fields.planned_therapies.options)
+      .toEqual([{ value: 'AC', label: 'AC' }]);
+  });
+
   it('offers a retry when the catalog request fails', async () => {
     const get = vi.fn(async (url: string) => {
       if (url.includes('writable-fields')) return { data: {

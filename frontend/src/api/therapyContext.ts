@@ -33,7 +33,13 @@ const CATEGORY_CODES = new Map<string, string>([
   ['breast', 'C9335'],
 ]);
 
-export function diseaseToDiseaseCode(disease: unknown, diseaseType = 'other'): string | undefined {
+export function diseaseToDiseaseCode(
+  disease: unknown,
+  diseaseType = 'other',
+  catalogCode?: string | null,
+): string | undefined {
+  // The server owns disease identity: its exact code wins when it sent one.
+  if (typeof catalogCode === 'string' && catalogCode.trim()) return catalogCode.trim();
   if (typeof disease === 'string') {
     const text = disease.trim().toLowerCase().replace(/\s+/g, ' ');
     // A named diagnosis resolves exactly or not at all; the category tab is

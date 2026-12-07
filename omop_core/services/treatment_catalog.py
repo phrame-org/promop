@@ -4,8 +4,8 @@ The migration seeds TherapyOutcome; defaults also make newly provisioned/test
 installations usable before the vocabulary data has been loaded.
 
 A disease is resolved exactly (#3098): by a legacy category/title spelling the
-five catalog-backed diseases have always used, or by a ``Disease`` row's code or
-title. There is no substring match and no promotion of a subtype through the
+six catalog-backed diseases have always used, by a safe legacy category
+spelling (BC/MCL/DLBCL), or by a ``Disease`` row's code or title. There is no substring match and no promotion of a subtype through the
 legacy ``DiseaseCategoryMapping`` category. ``Smoldering Multiple Myeloma``,
 ``Follicular Large B-Cell Lymphoma`` and ``Plasma Cell Leukemia`` are their own
 diagnoses; they must not inherit the MM or FL catalog, outcomes or trial key.
@@ -60,7 +60,7 @@ _ALIASES = {
     'chronic lymphocytic leukaemia': 'C2987',
     'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
     'dlbcl': 'DLBCL', 'diffuse large b-cell lymphoma': 'DLBCL',
-    'other': 'other',
+    'other': 'Other',
 }
 
 
@@ -100,9 +100,10 @@ def disease_code(value):
     if row is not None:
         return row.code
     # A legacy spelling the DiseaseCategoryMapping files under a category that
-    # is still one disease (BC, MCL, DLBCL, an installation's own category)
-    # resolves through that category. MM/FL/CLL now hold subtypes, so a name
-    # mapped there must not inherit the parent (#3098).
+    # is still one disease (BC, MCL, DLBCL) resolves through that category.
+    # MM/FL/CLL now hold subtypes, so a name mapped there must not inherit the
+    # parent (#3098). An installation's own category has no catalog code here
+    # yet; it stays unsupported until Phase 2/5 gives it one.
     try:
         from omop_core.models import DiseaseCategoryMapping
         category = (
@@ -120,21 +121,38 @@ def disease_code(value):
     return value or ''
 
 
-def catalog_supported(value):
-    """Whether the value names a diagnosis with a therapy/outcome catalog.
+def catalog_code(value):
+    """The catalog code the value names, or ``None`` (#3098).
 
     The six legacy diseases are supported by contract. Every other ``Disease``
     row is supported once a ``DiseaseTherapyRegimen`` link exists; a row with no
     link is an explicitly unsupported diagnosis, not a parent's catalog.
+    ``Other`` and an absent disease have no code.
     """
+    if _normalise(value) in ('', 'other'):
+        return None
     code = disease_code(value)
     if code in SUPPORTED_DISEASE_CODES:
-        return True
+        return code
     row = disease_row(value)
     if row is None:
-        return False
+        return None
     from omop_core.models import DiseaseTherapyRegimen
-    return DiseaseTherapyRegimen.objects.filter(disease=row).exists()
+    if DiseaseTherapyRegimen.objects.filter(disease=row).exists():
+        return code
+    return None
+
+
+def catalog_supported(value):
+    """Whether the value names a diagnosis with a therapy/outcome catalog."""
+    return catalog_code(value) is not None
+
+
+def _filter_for_code(code, relation):
+    query = Q(**{relation + '__code__iexact': code})
+    if code in DISEASE_TITLES:
+        query |= Q(**{relation + '__title__iexact': DISEASE_TITLES[code]})
+    return query
 
 
 def disease_filter(value, relation='disease'):
@@ -143,15 +161,7 @@ def disease_filter(value, relation='disease'):
     ``DiseaseCategoryMapping`` is deliberately not consulted: it maps a subtype
     to a category, and using it here made SMM/PCL/FLBCL inherit MM/FL (#3098).
     """
-    code = disease_code(value)
-    query = Q(**{relation + '__code__iexact': code})
-    if code in DISEASE_TITLES:
-        query |= Q(**{relation + '__title__iexact': DISEASE_TITLES[code]})
-    if code not in DISEASE_TITLES:
-        row = disease_row(value)
-        if row is not None:
-            query |= Q(**{relation + '__pk': row.pk})
-    return query
+    return _filter_for_code(disease_code(value), relation)
 
 
 def outcomes_for_disease(value):
@@ -163,12 +173,14 @@ def outcomes_for_disease(value):
     its rows yet, and for an absent disease (a line may be authored before the
     record names one).
     """
-    if _normalise(value) not in ('', 'other') and not catalog_supported(value):
+    normalised = _normalise(value)
+    code = catalog_code(value)
+    if code is None and normalised not in ('', 'other'):
         return []
     from omop_core.models import TherapyOutcome
-    code = disease_code(value)
     rows = TherapyOutcome.objects.filter(
-        disease_filter(code, 'diseases') | Q(diseases__isnull=True),
+        _filter_for_code(code or disease_code(value), 'diseases')
+        | Q(diseases__isnull=True),
     ).distinct()
     if rows.exists():
         return [{'code': row.code, 'value': row.value, 'label': row.title} for row in rows]

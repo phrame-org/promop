@@ -116,7 +116,9 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
     : [];
 
   // Planned therapy regimen picker: load regimens for the patient's disease + next line.
-  const diseaseCode = diseaseToDiseaseCode(formData?.disease, diseaseType);
+  const diseaseCode = diseaseToDiseaseCode(
+    formData?.disease, diseaseType,
+    formData?.disease_catalog_code as string | null | undefined);
   // A named diagnosis with no catalog is not "no disease": it is unsupported.
   // Blank and the `Other` sentinel name no diagnosis.
   const namedDisease = typeof formData?.disease === 'string'
