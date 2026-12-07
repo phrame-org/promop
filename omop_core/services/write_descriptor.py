@@ -810,7 +810,7 @@ _WRITE_RECIPE_INCOMPLETE = {
 }
 
 def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mappings=None,
-                    genetic_recipes=None):
+                    genetic_recipes=None, set_mappings=None):
     """Editable entries built from reviewer-approved concept mappings.
 
     The curation interface records a decision per field; this is what acts on
@@ -849,6 +849,12 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
             {r.field_name: r for r in fetched if r.field_name == 'genetic_mutations.status'})
     if clinical_mappings is not None:
         clinical_mappings.update({r.field_name: r for r in fetched if r.field_name in CLINICAL_INPUT_FIELDS})
+    if set_mappings is not None:
+        # A comma-joined field's approved row is the per-answer recipe's gate
+        # (#3103); hand the row to that builder rather than read it twice.
+        set_mappings.update(
+            {r.field_name: r for r in fetched
+             if r.status == 'approved' and r.field_name in _DIRECT_MULTI_FIELDS})
     rows = [r for r in fetched if r.status == 'approved']
     # One read per distinct answer vocabulary, not one per field that uses it.
     # Four eligibility fields sharing a set is one query, the same shape the
@@ -945,12 +951,21 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
     ]
     if concept_fields:
         # The approved answer-to-concept decisions (#1224); a choice nobody has
-        # decided yet keeps the concept of its primary code, as before.
+        # decided yet keeps the concept of its primary code, as before. The
+        # breast tumor attributes are the exception (#3103): their issue asks
+        # for a reviewed destination per answer, so a primary code alone must
+        # not make an unreviewed answer project.
+        from omop_core.services.answer_set_projection import DECISION_ONLY_FIELDS
         from omop_core.services.field_value_mappings import answer_concept_ids
-        for fn, concepts in answer_concept_ids(concept_fields).items():
+        decision_only = [fn for fn in concept_fields if fn in DECISION_ONLY_FIELDS]
+        concepts = answer_concept_ids(
+            [fn for fn in concept_fields if fn not in DECISION_ONLY_FIELDS])
+        if decision_only:
+            concepts.update(answer_concept_ids(decision_only, decisions_only=True))
+        for fn, field_concepts in concepts.items():
             proj = entries[fn].get('projection')
-            if proj is not None and concepts:
-                proj['value_concept_map'] = concepts
+            if proj is not None and field_concepts:
+                proj['value_concept_map'] = field_concepts
     return entries
 
 
@@ -1097,8 +1112,10 @@ def build_writable_field_descriptor():
     genomics_recipes = {}
     genetic_recipes = {}
     clinical_mappings = {}
+    set_mappings = {}
     curated = _curated_writes(
-        choice_options, genomics_recipes, clinical_mappings, genetic_recipes)
+        choice_options, genomics_recipes, clinical_mappings, genetic_recipes,
+        set_mappings)
 
     descriptor = {}
     line_options = None
@@ -1366,7 +1383,14 @@ def build_writable_field_descriptor():
         if field in _DIRECT_MULTI_FIELDS:
             # Explicit, before the curated rows: a surviving or newly approved
             # mapping must not restore the single-string Observation projection
-            # this field no longer has (#2574).
+            # this field no longer has (#2574). A field with a reviewed
+            # per-answer recipe projects one fact per answer instead (#3103).
+            from omop_core.services.answer_set_projection import descriptor_entry
+            set_entry = descriptor_entry(
+                field, choice_options.get(field, []), set_mappings.get(field))
+            if set_entry is not None:
+                descriptor[field] = set_entry
+                continue
             entry = {
                 'kind': KIND_DIRECT,
                 'writable': True,
