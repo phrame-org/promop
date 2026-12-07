@@ -675,7 +675,9 @@ All notable changes to PRomop are documented here.
   (#2612)** — the Lab Results table and the Observations table printed the
   stored float directly (`96.71499999999999`); both now use the shared
   `fmtNum` (two decimals, trailing zeros dropped), so History and the Labs
-  cards agree on how a measurement reads.
+  cards agree on how a measurement reads. A nonzero result that two decimals
+  would erase (the free-light-chain ratio `0.004`) keeps up to the five
+  decimals a fact column stores, so it never reads as zero.
 - **Latitude and longitude stop rendering as empty boxes (#2616)** — a record
   without a point showed two empty number inputs, which read as a broken
   control; the postal-code lookup fills city and region, not the point. A

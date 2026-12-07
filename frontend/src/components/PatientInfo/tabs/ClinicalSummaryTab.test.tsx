@@ -209,6 +209,23 @@ describe("ClinicalSummaryTab — lab results (measurements)", () => {
     expect(screen.queryByText("96.71499999999999")).not.toBeInTheDocument();
   });
 
+  it("does not round a small nonzero result to zero (#2612)", () => {
+    // A free-light-chain ratio of 0.004 is a result; the formatter must keep
+    // it visible rather than printing "0".
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Kappa/Lambda ratio", measurement_date: "2024-01-01", value_as_number: 0.004, unit_source_value: null, range_low: null, range_high: null, measurement_concept: 11, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "Kappa/Lambda ratio", measurement_date: "2024-02-01", value_as_number: 0.0042, unit_source_value: null, range_low: null, range_high: null, measurement_concept: 11, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("0.004")).toBeInTheDocument();
+    expect(screen.getByText("0.0042")).toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+
   it("does not show trend chart for groups with <3 readings", () => {
     const measurements = [
       { measurement_id: 1, person: 100, measurement_source_value: "Hemoglobin", measurement_date: "2024-01-01", value_as_number: 14.0, unit_source_value: "g/dL", range_low: 12, range_high: 17, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
@@ -270,6 +287,30 @@ describe("ClinicalSummaryTab — observations section", () => {
     renderTab({ person_id: 100 });
     expect(screen.getByText("96.71")).toBeInTheDocument();
     expect(screen.queryByText("96.71499999999999")).not.toBeInTheDocument();
+  });
+
+  it("does not round a small nonzero observation to zero (#2612)", () => {
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "observations") {
+        return queryWith("observations", [
+          {
+            observation_id: 3,
+            person: 100,
+            observation_source_value: "Kappa/Lambda ratio",
+            observation_date: "2024-05-01",
+            value_as_number: 0.004,
+            value_as_string: null,
+            value_source_value: null,
+            observation_concept: 323,
+            is_erroneous: false,
+          },
+        ]);
+      }
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("0.004")).toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 });
 
