@@ -25,7 +25,7 @@ const status = (over: Record<string, unknown> = {}) => ({
 });
 /** Connected, and synced an hour ago, so nothing is read when the tab opens. */
 const connected = (over: Record<string, unknown> = {}) => status({
-  connected: true, connected_at: '2026-11-20T10:00:00+00:00', last_sync_at: hoursAgo(1),
+  connected: true, connected_at: '2026-11-20T10:00:00+00:00', last_sync_at: hoursAgo(0.5),
   synced_through: '2026-11-26', ...over,
 });
 const synced = (over: Record<string, unknown> = {}) => ({
