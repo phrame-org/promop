@@ -329,7 +329,7 @@ function CLLSection({ formData, onChange }: Pick<Props, 'formData' | 'onChange'>
           <ClinicalField label="Clonal Bone Marrow B-Lymphocytes (%)" labelIncludesUnit name="clonal_bone_marrow_b_lymphocytes" descriptor={descriptors.clonal_bone_marrow_b_lymphocytes} type="number" value={formData?.clonal_bone_marrow_b_lymphocytes} onChange={onChange} />
           <ClinicalField label="QTcF Value (ms)" labelIncludesUnit name="qtcf_value" descriptor={descriptors.qtcf_value} type="number" value={formData?.qtcf_value} onChange={onChange} />
           <ClinicalField label="Largest Lymph Node Size (cm)" labelIncludesUnit name="largest_lymph_node_size" descriptor={descriptors.largest_lymph_node_size} type="number" value={formData?.largest_lymph_node_size} onChange={onChange} />
-          <ClinicalField label="Spleen Size (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
+          <ClinicalField label="Spleen Tip Distance (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
         </div>
       </Section>
 
@@ -368,7 +368,7 @@ function MCLSection({ formData, onChange }: Pick<Props, 'formData' | 'onChange'>
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <ClinicalField label="Lymphadenopathy" name="lymphadenopathy" descriptor={descriptors.lymphadenopathy} type="boolean" value={formData?.lymphadenopathy} onChange={onChange} />
           <ClinicalField label="Splenomegaly" name="splenomegaly" descriptor={descriptors.splenomegaly} type="boolean" value={formData?.splenomegaly} onChange={onChange} />
-          <ClinicalField label="Spleen Size (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
+          <ClinicalField label="Spleen Tip Distance (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
           <ClinicalField label="Hepatomegaly" name="hepatomegaly" descriptor={descriptors.hepatomegaly} type="boolean" value={formData?.hepatomegaly} onChange={onChange} />
           <ClinicalField label="Largest Lymph Node Size (cm)" labelIncludesUnit name="largest_lymph_node_size" descriptor={descriptors.largest_lymph_node_size} type="number" value={formData?.largest_lymph_node_size} onChange={onChange} />
         </div>

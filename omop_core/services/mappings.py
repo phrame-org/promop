@@ -568,6 +568,17 @@ DERIVED_FIELD_TO_CODE = {
 # UI but are NOT used by the derivation or write-through pipelines. Codes may
 # be shared across fields (no uniqueness constraint).
 #
+# A suggestion normally inherits its table from the field's provenance and
+# offers no unit. These fields have a reviewed destination shape the provenance
+# cannot supply: a `propose_all_mappings` run must propose the right table and
+# unit, not the Observation/None default (#3126).
+#
+# field → (omop_table, unit)
+SUGGESTED_FIELD_SHAPES: dict[str, tuple[str, str | None]] = {
+    'pulmonary_function_test_result': ('Observation', None),
+    'spleen_size': ('Measurement', 'cm'),
+}
+
 # field → (concept_code, vocabulary_id)
 SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     # Myeloma labs / markers

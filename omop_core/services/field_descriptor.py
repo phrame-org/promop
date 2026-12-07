@@ -18,6 +18,7 @@ from omop_core.services.mappings import (
     STANDARD_UNIT_CHOICES,
     physical_unit,
     SUGGESTED_FIELD_CODES,
+    SUGGESTED_FIELD_SHAPES,
 )
 from omop_core.services.patient_record_service import (
     LAB_FIELDS,
@@ -544,11 +545,16 @@ def _build_suggestion(name: str, prov_dict: dict | None) -> dict | None:
     # Curator-oriented suggestions — not used by derivation/write-through.
     if name in SUGGESTED_FIELD_CODES:
         code, vocab = SUGGESTED_FIELD_CODES[name]
-        omop_table = prov_dict.get('omop_table', 'Observation') if prov_dict else 'Observation'
+        reviewed_shape = SUGGESTED_FIELD_SHAPES.get(name)
+        if reviewed_shape is not None:
+            omop_table, unit = reviewed_shape
+        else:
+            omop_table = prov_dict.get('omop_table', 'Observation') if prov_dict else 'Observation'
+            unit = None
         return {
             'concept_code': code,
             'vocabulary_id': vocab,
-            'unit': None,
+            'unit': unit,
             'omop_table': omop_table,
             'common_units': common_units,
         }

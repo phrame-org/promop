@@ -55,6 +55,41 @@ def _is_empty(value):
     return value is None or value == '' or value == [] or value == {}
 
 
+def _measurement_value_in_unit(row, target_unit):
+    """The snapshot row's number in *target_unit*.
+
+    ``_build_snapshot`` rewrites a Measurement's ``value_as_number`` to the
+    unit named by ``unit_source_value`` (or the unit concept when it has no
+    source spelling), so that is the unit to convert from (#2249). A row with
+    no unit keeps the historical behaviour: the number is used as stored.
+    ``None`` means a known unit that cannot be converted to the field's unit,
+    and the caller must not present the number.
+    """
+    from omop_core.services.canonical_units import (
+        UNIT_GROUPS, convert, is_known_unit, unit_code,
+    )
+    source = (row.unit_source_value or '').strip()
+    if not source and row.unit_concept_id and row.unit_concept is not None:
+        source = row.unit_concept.concept_code
+    source = unit_code(source) if source else ''
+    if not source or not is_known_unit(source):
+        # An unrecognised spelling is unknown, not a reason to hide a number
+        # that was readable before the field had a curated unit.
+        return row.value_as_number
+    if source == target_unit:
+        return row.value_as_number
+    properties = [
+        name for name, units in UNIT_GROUPS.items()
+        if source in units and target_unit in units
+    ]
+    if len(properties) != 1:
+        return None
+    try:
+        return convert(row.value_as_number, source, target_unit, properties[0])
+    except ValueError:
+        return None
+
+
 def projection_for_descriptor(entry):
     """Use the same recipe and value/unit semantics the editor advertises.
 
@@ -163,7 +198,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         status='approved', field_name__in=readable_fields,
     ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name__in=_DIRECT_MULTI_FIELDS).values(
         'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
-        'value_kind',
+        'value_kind', 'unit',
     )
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
@@ -225,6 +260,15 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             values.update(blood_count_projection(count_field, row))
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
+        if (target == 'measurement' and mapping['unit']
+                and row.value_as_number is not None):
+            # A curated unit is the field's display unit, not the unit the row
+            # happens to be stored in (#2249). Convert a proven source unit
+            # before a length is shown as cm.
+            converted = _measurement_value_in_unit(row, mapping['unit'])
+            if converted is None:
+                continue
+            value = converted
         if value is None and mapping['value_kind'] == 'concept' and row.value_as_concept_id:
             # A fact that carries the answer as a concept and no text (the
             # ETL's, #1224) reads as the answer that concept stands for, by the

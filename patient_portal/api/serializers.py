@@ -2132,7 +2132,10 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
             obj.status == 'approved'
             and obj.concept_id
             and mapping_table_is_writable(obj.omop_table)
-            and obj.source_value
+            # The write descriptor falls back to the concept code for a blank
+            # source value (the convention for LOINC/SNOMED rows); reporting
+            # false here told a client the opposite of what the write path did.
+            and (obj.source_value or obj.concept_code)
         )
 
     class Meta:

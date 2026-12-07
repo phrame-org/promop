@@ -13,13 +13,14 @@ data migration and the two write paths to the corrected recipes:
 """
 import importlib
 import json
+from types import SimpleNamespace
 
 import pytest
+from django.db import connection
 from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
-from rest_framework.test import APIClient
-
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from omop_core.models import (
     Concept, FieldConceptMapping, Measurement, Observation, PatientRecord,
@@ -33,7 +34,6 @@ from tests.factories import (
     ConceptFactory, DomainFactory, MeasurementFactory, PatientRecordFactory,
     PersonFactory, VocabularyFactory,
 )
-from tests.migration_utils import run_data_migration
 
 pytestmark = pytest.mark.django_db
 
@@ -120,11 +120,25 @@ def _stale_mappings(concepts):
     )
 
 
+def _run_migration():
+    """Run the RunPython as ``migrate`` does: against historical models.
+
+    The live model registry would fire the approval signal and project pending
+    edits, which production's ``migrate`` never does. Historical apps keep the
+    test honest about what the migration itself touches.
+    """
+    with override_settings(MIGRATION_MODULES={}):
+        state = MigrationLoader(connection).project_state(
+            [('omop_core', MIGRATION)])
+    module = importlib.import_module(f'omop_core.migrations.{MIGRATION}')
+    getattr(module, FUNCTION)(state.apps, SimpleNamespace(connection=connection))
+
+
 def _correct(concepts, *, settings=None):
     if settings is not None:
         settings.CELERY_BROKER_URL = ''
     _stale_mappings(concepts)
-    run_data_migration(MIGRATION, FUNCTION)
+    _run_migration()
 
 
 def _staff_client():
@@ -171,7 +185,7 @@ def test_migration_repoints_both_fields_by_natural_key(concepts, settings):
 def test_migration_is_idempotent(concepts, settings):
     _correct(concepts, settings=settings)
 
-    run_data_migration(MIGRATION, FUNCTION)
+    _run_migration()
 
     assert FieldConceptMapping.objects.filter(field_name__in=[PFT_FIELD, SPLEEN_FIELD]).count() == 2
     assert FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD).concept_id == SPLEEN_CONCEPT_ID
@@ -184,6 +198,7 @@ def test_migration_leaves_a_divergent_curator_mapping_alone(concepts, settings):
         999999, '999999', 'SNOMED', 'Another spleen measurement',
         domain_id='Measurement',
     )
+    # Text and FK agree on the curator's concept.
     FieldConceptMapping.objects.create(
         field_name=SPLEEN_FIELD, concept=other,
         vocabulary_id='SNOMED', concept_code='999999',
@@ -197,12 +212,116 @@ def test_migration_leaves_a_divergent_curator_mapping_alone(concepts, settings):
         status='proposed', provenance='system_generated',
     )
 
-    run_data_migration(MIGRATION, FUNCTION)
+    _run_migration()
 
     spleen = FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD)
     assert (spleen.concept_id, spleen.concept_code, spleen.notes) == (
         999999, '999999', 'Local clinical decision.')
     assert FieldConceptMapping.objects.get(field_name=PFT_FIELD).concept_id == PFT_CONCEPT_ID
+
+
+def test_migration_checks_the_concept_fk_not_only_the_stale_text(concepts, settings):
+    """A curator can PATCH the FK while the text pair keeps the old code."""
+    settings.CELERY_BROKER_URL = ''
+    other = _ensure_concept(
+        999998, '999998', 'SNOMED', 'A curator replacement',
+        domain_id='Measurement',
+    )
+    FieldConceptMapping.objects.create(
+        field_name=SPLEEN_FIELD, concept=other,
+        vocabulary_id='SNOMED', concept_code=SPLEEN_OLD_CODE,
+        unit='cm', omop_table='Measurement', value_kind='number',
+        status='approved', provenance='curator', notes='Local decision.',
+    )
+    FieldConceptMapping.objects.create(
+        field_name=PFT_FIELD, concept=None,
+        vocabulary_id='LOINC', concept_code=PFT_OLD_CODE,
+        unit='', omop_table='Observation', source_value='', value_kind='',
+        status='proposed', provenance='system_generated',
+    )
+
+    _run_migration()
+
+    spleen = FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD)
+    assert (spleen.concept_id, spleen.concept_code, spleen.notes) == (
+        999998, SPLEEN_OLD_CODE, 'Local decision.')
+
+
+def test_migration_creates_a_row_an_older_instance_never_seeded(concepts, settings):
+    """0240 is one-shot and these fixture rows were added after it shipped."""
+    settings.CELERY_BROKER_URL = ''
+
+    _run_migration()
+
+    pft = FieldConceptMapping.objects.get(field_name=PFT_FIELD)
+    spleen = FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD)
+    assert (pft.concept_id, pft.concept_code, pft.status) == (
+        PFT_CONCEPT_ID, PFT_CODE, 'approved')
+    assert (spleen.concept_id, spleen.concept_code, spleen.unit, spleen.status) == (
+        SPLEEN_CONCEPT_ID, SPLEEN_CODE, 'cm', 'approved')
+
+
+def test_a_rejected_stale_row_is_not_corrected(concepts, settings):
+    settings.CELERY_BROKER_URL = ''
+    FieldConceptMapping.objects.create(
+        field_name=PFT_FIELD, concept=concepts['old_loinc'],
+        vocabulary_id='LOINC', concept_code=PFT_OLD_CODE,
+        unit='', omop_table='Observation', source_value='', value_kind='',
+        status='rejected', provenance='curator', notes='Do not write this field.',
+    )
+
+    _run_migration()
+
+    pft = FieldConceptMapping.objects.get(field_name=PFT_FIELD)
+    assert (pft.status, pft.vocabulary_id, pft.concept_code, pft.notes) == (
+        'rejected', 'LOINC', PFT_OLD_CODE, 'Do not write this field.')
+
+
+def test_a_rejected_target_is_not_re_approved(concepts, settings):
+    """A curator's rejection of the reviewed concept is a decision, not a seed."""
+    settings.CELERY_BROKER_URL = ''
+    FieldConceptMapping.objects.create(
+        field_name=SPLEEN_FIELD, concept=concepts['spleen'],
+        vocabulary_id='LOINC', concept_code=SPLEEN_CODE,
+        unit='cm', omop_table='Measurement', value_kind='number',
+        status='rejected', provenance='curator', notes='Not for this cohort.',
+    )
+    FieldConceptMapping.objects.create(
+        field_name=PFT_FIELD, concept=None,
+        vocabulary_id='LOINC', concept_code=PFT_OLD_CODE,
+        unit='', omop_table='Observation', source_value='', value_kind='',
+        status='proposed', provenance='system_generated',
+    )
+
+    _run_migration()
+
+    spleen = FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD)
+    assert (spleen.status, spleen.notes) == ('rejected', 'Not for this cohort.')
+
+
+def test_an_already_target_row_keeps_its_source_key_and_note(concepts, settings):
+    settings.CELERY_BROKER_URL = ''
+    FieldConceptMapping.objects.create(
+        field_name=SPLEEN_FIELD, concept=concepts['spleen'],
+        vocabulary_id='LOINC', concept_code=SPLEEN_CODE,
+        unit='mm', omop_table='Observation', source_value='HOSP-SPLEEN',
+        value_kind='string', status='approved', provenance='curator',
+        notes='Curator note.',
+    )
+    FieldConceptMapping.objects.create(
+        field_name=PFT_FIELD, concept=None,
+        vocabulary_id='LOINC', concept_code=PFT_OLD_CODE,
+        unit='', omop_table='Observation', source_value='', value_kind='',
+        status='proposed', provenance='system_generated',
+    )
+
+    _run_migration()
+
+    spleen = FieldConceptMapping.objects.get(field_name=SPLEEN_FIELD)
+    assert (spleen.source_value, spleen.notes, spleen.provenance) == (
+        'HOSP-SPLEEN', 'Curator note.', 'curator')
+    assert (spleen.unit, spleen.omop_table, spleen.value_kind) == (
+        'cm', 'Measurement', 'number')
 
 
 def test_migration_keeps_the_text_and_resolves_when_the_vocabulary_loads(settings):
@@ -216,7 +335,7 @@ def test_migration_keeps_the_text_and_resolves_when_the_vocabulary_loads(setting
             SPLEEN_OLD_CONCEPT_ID, SPLEEN_OLD_CODE, 'SNOMED', 'Splenomegaly',
             domain_id='Condition'),
     })
-    run_data_migration(MIGRATION, FUNCTION)
+    _run_migration()
 
     pft = FieldConceptMapping.objects.get(field_name=PFT_FIELD)
     assert (pft.vocabulary_id, pft.concept_code, pft.concept_id) == (
@@ -279,6 +398,35 @@ def test_descriptor_builds_the_reviewed_projections(concepts, settings):
     assert spleen['projection']['concept_id'] == SPLEEN_CONCEPT_ID
     assert spleen['projection']['unit'] == 'cm'
     assert spleen['projection']['unit_concept_id'] == CM_CONCEPT_ID
+
+    # A re-proposal from the curation page must offer the reviewed table and
+    # unit, not the Observation/None default.
+    from omop_core.services.field_descriptor import get_all_field_descriptors
+    curation = {row['field_name']: row for row in get_all_field_descriptors()}
+    pft_suggestion = curation[PFT_FIELD]['suggestion']
+    assert (pft_suggestion['concept_code'], pft_suggestion['vocabulary_id']) == (
+        PFT_CODE, 'SNOMED')
+    assert (pft_suggestion['omop_table'], pft_suggestion['unit']) == ('Observation', None)
+    spleen_suggestion = curation[SPLEEN_FIELD]['suggestion']
+    assert (spleen_suggestion['concept_code'], spleen_suggestion['vocabulary_id']) == (
+        SPLEEN_CODE, 'LOINC')
+    assert (spleen_suggestion['omop_table'], spleen_suggestion['unit']) == (
+        'Measurement', 'cm')
+
+    # Shared-form clients get the same reviewed questions, not a generic
+    # "result" or "size" label.
+    from omop_core.services.patient_form import patient_form_descriptors
+    shared = patient_form_descriptors(descriptor)
+    assert shared[PFT_FIELD]['label'] == 'Pulmonary function test done'
+    assert shared[SPLEEN_FIELD]['label'] == 'Spleen tip distance'
+    assert shared[SPLEEN_FIELD]['unit'] == 'cm'
+
+    # The mapping API must agree with the descriptor: the blank source value
+    # falls back to the code, so these rows do make their fields writable.
+    from patient_portal.api.serializers import FieldConceptMappingSerializer
+    for field_name in (PFT_FIELD, SPLEEN_FIELD):
+        row = FieldConceptMapping.objects.get(field_name=field_name)
+        assert FieldConceptMappingSerializer(row).data['makes_field_writable'] is True
 
 
 # ── Both write paths ───────────────────────────────────────────────────────
@@ -372,6 +520,68 @@ def test_a_no_reads_back_as_false(concepts, settings):
     assert refreshed.pulmonary_function_test_result is False
 
 
+def test_an_unknown_unit_spelling_keeps_the_stored_number(concepts, settings):
+    """An unrecognised spelling is unknown, not a conversion failure."""
+    _correct(concepts, settings=settings)
+    bogus = _ensure_concept(9999, 'bogus', 'UCUM', 'unrecognised unit',
+                            domain_id='Unit')
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
+        value_as_number=14.5, unit_source_value='bogus', unit_concept=bogus,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size == 14.5
+
+
+def test_an_unconvertible_unit_is_not_shown(concepts, settings):
+    _correct(concepts, settings=settings)
+    kilogram = _ensure_concept(9529, 'kg', 'UCUM', 'kilogram', domain_id='Unit')
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
+        value_as_number=14.5, unit_source_value='kg', unit_concept=kilogram,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size is None
+
+
+def test_an_imported_millimetre_result_reads_as_centimetres(concepts, settings):
+    """The mapping's unit is the field's; an imported row is in its own unit."""
+    _correct(concepts, settings=settings)
+    millimetre = _ensure_concept(8588, 'mm', 'UCUM', 'millimeter', domain_id='Unit')
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
+        value_as_number=30, unit_source_value='mm', unit_concept=millimetre,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.spleen_size == 3.0
+
+
+def _diameter_measurement(person, value=14.5):
+    """A legacy LOINC 44996-6 ultrasound diameter, not the reviewed field."""
+    diameter = _ensure_concept(
+        449966, '44996-6', 'LOINC', 'Spleen diameter by US',
+        domain_id='Measurement',
+    )
+    return MeasurementFactory(
+        person=person, measurement_concept=diameter,
+        measurement_date=timezone.localdate(), measurement_source_value='44996-6',
+        value_as_number=value, unit_source_value='cm',
+        unit_concept=Concept.objects.get(pk=CM_CONCEPT_ID),
+    )
+
+
 def test_the_corrected_mapping_wins_over_the_legacy_diameter_reader(concepts, settings):
     """44996-6 is a legacy ultrasound diameter; 32489-7 is the field's meaning.
 
@@ -380,26 +590,36 @@ def test_the_corrected_mapping_wins_over_the_legacy_diameter_reader(concepts, se
     interchanged without a test noticing.
     """
     _correct(concepts, settings=settings)
-    diameter = _ensure_concept(
-        449966, '44996-6', 'LOINC', 'Spleen diameter by US',
-        domain_id='Measurement',
-    )
     person = PersonFactory()
-    today = timezone.localdate()
-    for concept, code, value in (
-        (diameter, '44996-6', 14.5),
-        (concepts['spleen'], SPLEEN_CODE, 10.0),
-    ):
-        MeasurementFactory(
-            person=person, measurement_concept=concept,
-            measurement_date=today, measurement_source_value=code,
-            value_as_number=value, unit_source_value='cm',
-            unit_concept=Concept.objects.get(pk=CM_CONCEPT_ID),
-        )
+    _diameter_measurement(person)
+    MeasurementFactory(
+        person=person, measurement_concept=concepts['spleen'],
+        measurement_date=timezone.localdate(), measurement_source_value=SPLEEN_CODE,
+        value_as_number=10.0, unit_source_value='cm',
+        unit_concept=Concept.objects.get(pk=CM_CONCEPT_ID),
+    )
 
     refreshed = refresh_patient_record(person)
 
     assert refreshed.spleen_size == 10.0
+
+
+def test_clearing_the_tip_distance_falls_back_to_the_legacy_diameter(concepts, settings):
+    """Documents the known limit: the two measurements share one column.
+
+    A cleared 32489-7 fact is suppressed by ``without_cleared_history``, and
+    the legacy 44996-6 diameter is the only remaining answer. Separating the
+    measurements is a follow-up schema decision, not this mapping change.
+    """
+    _correct(concepts, settings=settings)
+    record = PatientRecordFactory(spleen_size=10.0)
+    _diameter_measurement(record.person)
+
+    response = _patch(_staff_client(), record, {SPLEEN_FIELD: None})
+    assert response.status_code == 200, response.data
+    refreshed = refresh_patient_record(record.person)
+
+    assert refreshed.spleen_size == 14.5
 
 
 def test_an_existing_answer_is_not_rewritten_by_the_correction(concepts, settings):
@@ -410,11 +630,18 @@ def test_an_existing_answer_is_not_rewritten_by_the_correction(concepts, setting
     )
     _stale_mappings(concepts)
 
-    run_data_migration(MIGRATION, FUNCTION)
+    _run_migration()
 
     record.refresh_from_db()
     assert record.pulmonary_function_test_result is True
     assert record.spleen_size == 12.0
+    # Historical-model saves fire no approval signal: neither answer is
+    # projected, and the record keeps its pending markers.
+    assert set(record.user_edited_fields or []) == {PFT_FIELD, SPLEEN_FIELD}
+    assert not Observation.objects.filter(
+        observation_concept_id=PFT_CONCEPT_ID).exists()
+    assert not Measurement.objects.filter(
+        measurement_concept_id=SPLEEN_CONCEPT_ID).exists()
 
 
 # ── Migration graph ────────────────────────────────────────────────────────
