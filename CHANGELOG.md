@@ -675,9 +675,11 @@ All notable changes to PRomop are documented here.
   without a point showed two empty number inputs, which read as a broken
   control; the postal-code lookup fills city and region, not the point. A
   record with a point still shows both (read-only when the caller may not
-  edit), a record without one says "Not recorded.", and a host that withholds
-  precise location passes `showCoordinates={false}` and sees neither — so
-  withheld and unrecorded no longer look the same.
+  edit, and kept mounted while a correction is typed), a record without one
+  says "Not recorded.", a non-owner reading a record whose patient suppresses
+  demographics says "Withheld.", and a host that withholds precise location
+  passes `showCoordinates={false}` and sees neither — the four states never
+  read the same.
 - **The patient report asks a boolean the way the form does (#2640)** — the
   downloadable record printed every boolean as "Yes"/"No", even where the form
   offers reviewed wording ("HIV Positive" / "No HIV", #2608). The download now

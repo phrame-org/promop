@@ -519,6 +519,36 @@ describe('GeneralTab — coordinates', () => {
     expect(screen.getByDisplayValue('-71.06')).toBeDisabled();
   });
 
+  it('says the point is withheld when demographics are redacted (#2616)', async () => {
+    // The serializer nulls the pair for a non-owner while suppression is on;
+    // that is consent-withheld, not "not recorded".
+    await renderTab({ city: null, demographics_redacted: true, person_id: 997 });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Withheld.')).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('keeps the editor open while a recorded point is corrected (#2616)', async () => {
+    // Clearing the only recorded side makes both values null; unmounting the
+    // pair there would take the focus and autosave the deletion.
+    const props = {
+      onChange: vi.fn(), editedName: 'Alishia Howell', onNameChange: vi.fn(),
+      onZipcodeChange: vi.fn(), showCoordinates: true, patientMode: false,
+    };
+    let view: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<GeneralTab {...props} formData={{ latitude: 42.36, person_id: 996 }} />);
+    });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    await act(async () => {
+      view.rerender(<GeneralTab {...props} formData={{ person_id: 996 }} />);
+    });
+    expect(screen.getByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
   it('hides precise coordinates when the host withholds them', async () => {
     // A federated host that does not send latitude/longitude must not offer a
     // field whose save it would refuse, and must not borrow the "not recorded"

@@ -99,6 +99,13 @@ export default function GeneralTab({
   // means there is something to show and correct (#2616).
   const hasCoordinate = (value: unknown) => value !== null && value !== undefined && value !== '';
   const hasCoordinates = hasCoordinate(formData?.latitude) || hasCoordinate(formData?.longitude);
+  // Opened once, never closed on a keystroke: clearing the only recorded side
+  // empties both inputs, and unmounting the pair there would take the focus
+  // and autosave the deletion before the replacement is typed (#2616 review).
+  const [coordinateEditorOpen, setCoordinateEditorOpen] = useState(hasCoordinates);
+  useEffect(() => {
+    if (hasCoordinates) setCoordinateEditorOpen(true);
+  }, [hasCoordinates]);
 
   /**
    * A measurement is an event, so it needs a date; a Person attribute is not, so
@@ -277,7 +284,14 @@ export default function GeneralTab({
               the point. A host that withholds precise location passes
               showCoordinates={false} and gets neither, so "not recorded" and
               "withheld" never read the same (#2616). */}
-          {showCoordinates && (hasCoordinates ? (
+          {showCoordinates && (formData?.demographics_redacted ? (
+            // The serializer nulls the point for a non-owner when the patient
+            // suppresses demographics; that is withheld, not unrecorded.
+            <div className="space-y-1.5 sm:col-span-2">
+              <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
+              <p className="text-sm text-muted-foreground">Withheld.</p>
+            </div>
+          ) : coordinateEditorOpen ? (
             <>
               {field('Latitude', 'latitude', 'number')}
               {field('Longitude', 'longitude', 'number')}
