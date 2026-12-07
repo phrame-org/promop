@@ -2417,8 +2417,9 @@ tests stub `_get_model`, an autouse fixture in `conftest.py`). It scores each
 for every candidate, as Jev does. Its scores are relevance scores, not
 calibrated probabilities, so under **both** it is a *vote*: Jev's pick and
 Jev's probability are the winner and the stored confidence whenever Jev
-answered, and the reranker's own pick wins only when Jev did not answer. A best
-score under 0.30 is a decline. When the model cannot load or score, it returns
+chose a concept and scored it, and the reranker's own pick wins only when Jev
+chose none (it declined, or did not answer); the reranker's score is then
+stored and shown, and is never auto-approved on (#3118). A best score under 0.30 is a decline. When the model cannot load or score, it returns
 the usual "Ranking model unavailable" retrieval fallback, never a verdict.
 Under **both**, `ranking_timings['agreement']` says whether the rankers
 `'agree'` (both answered and chose one concept), `'disagree'` (both answered
@@ -2754,12 +2755,22 @@ them and `suggest_jobs.execute_run` drives them.
   A score that is not a finite number from 0 to 1 (NaN, infinity, a bool, a
   probability outside the range) does not qualify and never fails the run.
   Below the threshold the row is written as proposed, as before.
-- **Which proposals can qualify.** One a ranker scored: the Anthropic ranker
-  scores its qualitative labels 0.85 / 0.55 / 0.25 (`ANTHROPIC_CONFIDENCE_MAP`),
-  so on its own it never reaches 90 and nothing is auto-approved; Jev's
-  probabilities and "Both" (the higher of the two) can. A UMLS single-concept
-  shortcut and a retrieval fallback carry no ranker score and are never
-  approved. A declined code, a dry run and a row whose approval is refused (a
+- **Which proposals can qualify.** One a ranker scored with a confidence: the
+  Anthropic ranker scores its qualitative labels 0.85 / 0.55 / 0.25
+  (`ANTHROPIC_CONFIDENCE_MAP`), so on its own it never reaches 90 and nothing is
+  auto-approved; Jev's probabilities can, alone or under "Both". **The
+  reranker's score never can** (#3118): it says how alike two texts are, not how
+  likely the mapping is right, so a proposal whose stored score is the
+  reranker's stays proposed whatever the number. The gate fails closed:
+  `qualifies` approves only a score whose ranker (`suggestions.chosen_ranker`)
+  is in `CONFIDENCE_RANKERS` (Jev, Anthropic), so a new ranker approves nothing
+  until it is added there, and a test stub of `rank_candidates_dispatch` must
+  name a ranker on its alternatives. So a run ranked by the reranker alone is
+  `disabled` with reason `reranker_only` (the value sent is still remembered as
+  the curator's), and under "Both" a pick the reranker made because Jev
+  declined or could not be reached is written as a proposal. The score is
+  still stored and shown. A UMLS single-concept shortcut and a retrieval
+  fallback carry no ranker score and are never approved. A declined code, a dry run and a row whose approval is refused (a
   destination concept another curator has locked, an Athena duplicate, the
   approver being the row's proposer under the two-person rule) stay proposed.
   An unexpected failure of one row's approval is rolled back, leaves that row
@@ -2788,7 +2799,7 @@ them and `suggest_jobs.execute_run` drives them.
   disabled there. The run payload says so: `auto_approve: {state: 'disabled',
   reason: 'no_worker'}`, and `reference.suggest_auto_approve.available` is false.
   The states are `on` (with the threshold), `off`, and `disabled` with a reason
-  (`not_approver`, `no_worker`, `dry_run`, `invalid`).
+  (`not_approver`, `no_worker`, `dry_run`, `invalid`, `needs_both`, `reranker_only`).
 - **The run records what it did, as it goes.** `SuggestRun.selection` holds
   `auto_approve_state`, `auto_approve_threshold`, `auto_approve_reason`,
   `auto_approved` and `auto_approve_errors`, and the counts are written as each
