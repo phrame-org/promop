@@ -1,6 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useVocabulary } from '@/hooks/useVocabulary';
 import { useCategoryObjects, useAllDiseaseMappings } from '@/hooks/useDiseaseCategories';
+import { useAuth } from '@/hooks/useAuth';
+import api from '@/api/axios';
+import { isStaffOrOrgAdmin } from '@/utils/roles';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import ClinicalField from '../ClinicalField';
 import TreatingInstitutionField from '../TreatingInstitutionField';
@@ -24,6 +27,8 @@ interface Props {
    *  host that withholds them must not be offered inputs whose save it refuses. */
   showCoordinates?: boolean;
 }
+
+interface OrgChoice { id: number; slug: string; name: string }
 
 /**
  * Demographics, diagnosis summary and vitals, rendered against the descriptor.
@@ -58,7 +63,9 @@ export default function GeneralTab({
   const { source: karnofskySource }   = useVocabulary('karnofsky-score', 'code');
   const { source: ethnicitySource }   = useVocabulary('ethnicity', 'title');
   const { categories }               = useCategoryObjects();
-  const { categoryForDisease, diseasesByCategory } = useAllDiseaseMappings();
+  const { categoryForDisease, diseasesByCategory, saveDiseaseMapping } = useAllDiseaseMappings();
+  const { currentUser } = useAuth();
+  const canMapDiseases = !patientMode && isStaffOrOrgAdmin(currentUser);
 
   // Derive the selected category from the current disease value.
   const currentDisease = (formData?.disease as string) ?? '';
@@ -79,6 +86,32 @@ export default function GeneralTab({
     () => (selectedCategory ? diseasesByCategory[selectedCategory] ?? [] : []),
     [selectedCategory, diseasesByCategory],
   );
+
+  // Organization assignment: an immediate action, not part of the autosaved form.
+  const [orgChoices, setOrgChoices] = useState<OrgChoice[]>([]);
+  const [orgSlug, setOrgSlug] = useState('');
+  const [orgError, setOrgError] = useState<string | null>(null);
+  const showOrg = !patientMode && personId != null;
+  useEffect(() => {
+    if (!showOrg) return;
+    let cancelled = false;
+    api.get(`/v1/patient-records/${personId}/organization/`).then(({ data }) => {
+      if (cancelled) return;
+      setOrgChoices(data.options ?? []);
+      setOrgSlug(data.organization?.slug ?? '');
+    }).catch(() => { /* not offered to a reader who may not assign */ });
+    return () => { cancelled = true; };
+  }, [showOrg, personId]);
+  const changeOrg = async (slug: string) => {
+    if (!slug || slug === orgSlug) return;
+    setOrgError(null);
+    try {
+      const { data } = await api.patch(`/v1/patient-records/${personId}/organization/`, { organization: slug });
+      setOrgSlug(data.organization?.slug ?? slug);
+    } catch {
+      setOrgError('Could not assign the organization.');
+    }
+  };
 
   const age = formData?.date_of_birth
     ? calculateAge(formData.date_of_birth as string)
@@ -134,6 +167,25 @@ export default function GeneralTab({
             <Input value={editedName} onChange={(e) => onNameChange(e.target.value)} />
           </div>
 
+          {showOrg && (
+            <div className="space-y-1.5">
+              <label htmlFor="patient-organization" className="text-sm font-medium text-portal-text-primary">Organization</label>
+              <select
+                id="patient-organization"
+                value={orgSlug}
+                disabled={orgChoices.length === 0}
+                onChange={(e) => changeOrg(e.target.value)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              >
+                {!orgSlug && <option value="">No organization</option>}
+                {orgChoices.map((o) => <option key={o.slug} value={o.slug}>{o.name}</option>)}
+              </select>
+              {orgError && <p role="alert" className="text-xs text-destructive">{orgError}</p>}
+            </div>
+          )}
+
+          {field('Date of Birth', 'date_of_birth', 'date')}
+
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-portal-text-primary">Date Precision</label>
             <SelectControl
@@ -163,7 +215,6 @@ export default function GeneralTab({
             />
           </div>
 
-          {field('Date of Birth', 'date_of_birth', 'date')}
 
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-portal-text-primary">Age</label>
@@ -189,7 +240,12 @@ export default function GeneralTab({
                 if (cat && currentDisease) {
                   const newDiseases = diseasesByCategory[cat] ?? [];
                   if (!newDiseases.some((d: string) => d.toLowerCase() === currentDisease.toLowerCase())) {
-                    onChange('disease', null);
+                    if (canMapDiseases && !derivedCategory) {
+                      // A disease with no category yet: picking one maps it (#3034).
+                      saveDiseaseMapping(currentDisease, cat).catch(() => onChange('disease', null));
+                    } else {
+                      onChange('disease', null);
+                    }
                   }
                 }
                 if (!cat) {

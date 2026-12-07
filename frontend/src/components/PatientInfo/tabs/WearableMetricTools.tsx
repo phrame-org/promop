@@ -1,12 +1,15 @@
-import { useContext, useEffect, useId, useRef, useState, type ComponentProps } from 'react';
-import { ChartLine, Database } from 'lucide-react';
+import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import { ChartLine, ListTree } from 'lucide-react';
 import {
   CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import api from '@/api/axios';
+import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import ClinicalField from '../ClinicalField';
+import ProvisionalBadge from '../ProvisionalBadge';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import { MetricContext } from './wearableMetricContext';
+import metricKeys from './wearableMetricKeys.json';
+import { wearableMetricMappingsUrl } from '@/components/CodeMappings/mappingLinks';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui-labs/dialog';
@@ -29,6 +32,15 @@ interface MetricDay {
   counted: boolean;
 }
 
+/** One device's own series of a metric two or more devices feed. */
+interface SourceSeries {
+  source: string;
+  label: string;
+  /** The device's own 30-day number, computed as the stored field is. */
+  value: number | null;
+  days: MetricDay[];
+}
+
 interface MetricGroup extends OmopFocus {
   rows: number;
   concept_name?: string | null;
@@ -43,6 +55,8 @@ interface MetricSeries {
   aggregate: string;
   window: { start: string; end: string } | null;
   days: MetricDay[];
+  /** One series per device that feeds this metric; empty when no device does. */
+  sources?: SourceSeries[];
   /** The derivation reads no reading older than this day, when any wearable reading is newer. */
   recency_cutoff: string | null;
   truncated: boolean;
@@ -61,7 +75,24 @@ function groupName(group: MetricGroup) {
     : (group.concept_name || `Concept ${group.concept_id}`);
 }
 
-function useMetricSeries(personId: number | undefined, field: string, enabled: boolean) {
+// A field's chart and its Key Health Metrics thumbnail ask for the same series
+// in the same render; they share the one request while it is in flight.
+const inFlight = new Map<string, Promise<MetricSeries>>();
+
+function fetchSeries(personId: number, field: string, refreshKey?: string): Promise<MetricSeries> {
+  const key = `${personId}|${field}|${refreshKey ?? ''}`;
+  let pending = inFlight.get(key);
+  if (!pending) {
+    pending = clinicalClient()
+      .get(clinicalUrl(`/v1/patient-records/${personId}/wearable-metric/`), { params: { field } })
+      .then((res: { data: MetricSeries }) => res.data)
+      .finally(() => { inFlight.delete(key); });
+    inFlight.set(key, pending);
+  }
+  return pending;
+}
+
+function useMetricSeries(personId: number | undefined, field: string, enabled: boolean, refreshKey?: string) {
   const [series, setSeries] = useState<MetricSeries | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
   useEffect(() => {
@@ -70,9 +101,9 @@ function useMetricSeries(personId: number | undefined, field: string, enabled: b
     (async () => {
       setState('loading');
       try {
-        const res = await api.get(`/v1/patient-records/${personId}/wearable-metric/`, { params: { field } });
+        const data = await fetchSeries(personId, field, refreshKey);
         if (!cancelled) {
-          setSeries(res.data);
+          setSeries(data);
           setState('idle');
         }
       } catch {
@@ -82,7 +113,7 @@ function useMetricSeries(personId: number | undefined, field: string, enabled: b
     return () => {
       cancelled = true;
     };
-  }, [enabled, personId, field]);
+  }, [enabled, personId, field, refreshKey]);
   return { series, state };
 }
 
@@ -96,7 +127,9 @@ function dayLabel(iso: string) {
     : parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-function Chart({ series }: { series: MetricSeries }) {
+function Chart({ series, compact = false, bare = false, lineColor = '#64748b' }: {
+  series: MetricSeries; compact?: boolean; bare?: boolean; lineColor?: string;
+}) {
   const { days, window } = series;
   // A time axis, so a gap in syncing is a gap on the chart and the 30-day band is 30 days wide.
   const points = days.map((d) => ({ ...d, time: toTime(d.date) }));
@@ -107,6 +140,7 @@ function Chart({ series }: { series: MetricSeries }) {
     <div>
       {/* A chart is a picture of numbers; the same numbers as a table are what a
           screen reader (and a test) can read. */}
+      {!compact && (
       <table className="sr-only">
         <caption>{series.label} by day</caption>
         <thead><tr><th>Date</th><th>Value</th><th>Rows</th><th>Status</th><th>In the aggregate</th></tr></thead>
@@ -119,7 +153,8 @@ function Chart({ series }: { series: MetricSeries }) {
           ))}
         </tbody>
       </table>
-      <div className="h-64 w-full" aria-hidden="true">
+      )}
+      <div className={bare ? 'h-12 w-full' : compact ? 'h-28 w-full' : 'h-64 w-full'} aria-hidden="true">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={points} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -131,8 +166,9 @@ function Chart({ series }: { series: MetricSeries }) {
               tickFormatter={(time) => dayLabel(new Date(Number(time)).toISOString().slice(0, 10))}
               tick={{ fontSize: 11 }}
               minTickGap={24}
+              hide={compact}
             />
-            <YAxis tick={{ fontSize: 11 }} width={48} domain={['auto', 'auto']} />
+            <YAxis tick={{ fontSize: 11 }} width={48} domain={['auto', 'auto']} hide={compact} />
             {window && (
               <ReferenceArea
                 x1={toTime(window.start)}
@@ -149,7 +185,7 @@ function Chart({ series }: { series: MetricSeries }) {
             <Line
               type="linear"
               dataKey="value"
-              stroke="#64748b"
+              stroke={lineColor}
               strokeWidth={1.5}
               isAnimationActive={false}
               dot={(props: { cx?: number; cy?: number; payload?: MetricDay; index?: number }) => {
@@ -174,6 +210,7 @@ function Chart({ series }: { series: MetricSeries }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
+      {!bare && (
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1">
           <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLOR.accepted }} />
@@ -181,7 +218,7 @@ function Chart({ series }: { series: MetricSeries }) {
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLOR.provisional }} />
-          Provisional (no accepted reading that day)
+          Provisional (no approved metric to OMOP mapping)
         </span>
         {uncounted > 0 && (
           <span className="inline-flex items-center gap-1">
@@ -196,12 +233,199 @@ function Chart({ series }: { series: MetricSeries }) {
           </span>
         )}
       </div>
-      {uncounted > 0 && (
+      )}
+      {!bare && uncounted > 0 && (
         <p role="note" className="mt-1 text-xs text-muted-foreground">
           {series.recency_cutoff && `Readings before ${dayLabel(series.recency_cutoff)} are not read while newer ones exist. `}
           A day that has only provisional readings is not in the value while accepted readings are.
         </p>
       )}
+    </div>
+  );
+}
+
+// A device keeps its colour on every chart, whichever others are beside it:
+// Garmin green, Oura purple, WHOOP red. A source not listed here takes a spare colour.
+const DEVICE_COLORS: Record<string, string> = {
+  Garmin: '#0f766e', Oura: '#7c3aed', Whoop: '#b91c1c', Apple: '#c2410c', HealthConnect: '#0369a1', other: '#64748b',
+};
+const SPARE_COLORS = ['#be185d', '#a16207', '#4d7c0f'];
+
+function sourceColor(source: string, index: number) {
+  return DEVICE_COLORS[source] ?? SPARE_COLORS[index % SPARE_COLORS.length];
+}
+
+function formatValue(value: number | null) {
+  return value == null ? 'no value' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+/** Every device's days on one chart: a line each, so the devices can be read against each other. */
+function MultiChart({ series, sources, compact = false, bare = false }: {
+  series: MetricSeries; sources: SourceSeries[]; compact?: boolean; bare?: boolean;
+}) {
+  const { window } = series;
+  const times = [...new Set(sources.flatMap((s) => s.days.map((d) => toTime(d.date))))].sort((a, b) => a - b);
+  const points = times.map((time) => {
+    const point: Record<string, number> = { time };
+    sources.forEach((s, i) => {
+      const day = s.days.find((d) => toTime(d.date) === time);
+      if (day) point[`v${i}`] = day.value;
+    });
+    return point;
+  });
+  const low = Math.min(times[0], window ? toTime(window.start) : Infinity);
+  const high = Math.max(times[times.length - 1], window ? toTime(window.end) : -Infinity);
+  return (
+    <div>
+      {!compact && (
+      <ul aria-label={`${series.label} by device`} className="mb-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        {sources.map((s, i) => (
+          <li key={s.source} className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full"
+              style={{ background: sourceColor(s.source, i) }} aria-hidden="true" />
+            <span className="font-medium">{s.label}</span>
+            <span className="text-muted-foreground">{formatValue(s.value)}</span>
+          </li>
+        ))}
+      </ul>
+      )}
+      {!compact && (
+      <table className="sr-only">
+        <caption>{series.label} by day and device</caption>
+        <thead>
+          <tr><th>Date</th>{sources.map((s) => <th key={s.source}>{s.label}</th>)}</tr>
+        </thead>
+        <tbody>
+          {times.map((time) => {
+            const iso = new Date(time).toISOString().slice(0, 10);
+            return (
+              <tr key={time}>
+                <td>{iso}</td>
+                {sources.map((s) => {
+                  const day = s.days.find((d) => d.date === iso);
+                  return <td key={s.source}>{day ? `${day.value} (${STATUS_LABEL[day.status]})` : ''}</td>;
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      )}
+      <div className={bare ? 'h-12 w-full' : compact ? 'h-28 w-full' : 'h-64 w-full'} aria-hidden="true">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={points} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey="time"
+              type="number"
+              scale="time"
+              domain={[low - DAY_MS, high + DAY_MS]}
+              tickFormatter={(time) => dayLabel(new Date(Number(time)).toISOString().slice(0, 10))}
+              tick={{ fontSize: 11 }}
+              minTickGap={24}
+              hide={compact}
+            />
+            <YAxis tick={{ fontSize: 11 }} width={48} domain={['auto', 'auto']} hide={compact} />
+            {window && (
+              <ReferenceArea x1={toTime(window.start)} x2={toTime(window.end)}
+                fill="#0f766e" fillOpacity={0.08} ifOverflow="extendDomain" />
+            )}
+            <Tooltip
+              labelFormatter={(time) => dayLabel(new Date(Number(time)).toISOString().slice(0, 10))}
+              formatter={(value, name) => [String(value), String(name)]}
+            />
+            {sources.map((s, i) => {
+              const color = sourceColor(s.source, i);
+              return (
+                <Line
+                  key={s.source}
+                  name={s.label}
+                  type="linear"
+                  dataKey={`v${i}`}
+                  stroke={color}
+                  strokeWidth={1.75}
+                  connectNulls
+                  isAnimationActive={false}
+                  dot={{ r: 3, fill: color, stroke: color }}
+                />
+              );
+            })}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A metric's chart, shown with the value rather than behind a button: the
+ * 30-day number sits over the top-left of the chart, and each device that
+ * feeds it sits under it with its own value, in its line's colour. One device
+ * is named too, so a value says whose it is.
+ */
+function InlineChart({ personId, field, label, value, refreshKey }: {
+  personId: number; field: string; label: string; value: ComponentProps<typeof ClinicalField>['value'];
+  refreshKey?: string;
+}) {
+  const { series } = useMetricSeries(personId, field, true, refreshKey);
+  if (!series?.days?.length) return null;
+  // Every device that feeds the metric is a line in its own colour with its
+  // name beside it, one device included; only several show their own values.
+  const named = series.sources ?? [];
+  const several = named.length > 1;
+  return (
+    <div className="relative mt-2 overflow-hidden rounded-md border border-border bg-muted/20"
+      role="group" aria-label={`${label} over time`}>
+      <div className="pointer-events-none absolute left-3 top-2 z-10">
+        <div className="text-2xl font-semibold leading-none text-foreground/80">{String(value)}</div>
+        {named.length > 0 && (
+          <ul className="mt-1 space-y-0.5 text-[11px]">
+            {named.map((s, i) => (
+              <li key={s.source} className="flex items-center gap-1">
+                <span className="inline-block h-2 w-2 rounded-full"
+                  style={{ background: sourceColor(s.source, i) }} aria-hidden="true" />
+                <span className="text-muted-foreground">{s.label}</span>
+                {/* One device's value is the number above it; only several are told apart. */}
+                {several && <span className="font-medium">{formatValue(s.value)}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {named.length > 0
+        ? <MultiChart series={series} sources={named} compact />
+        : <Chart series={series} compact />}
+    </div>
+  );
+}
+
+/**
+ * A metric small enough for the Key Health Metrics strip: its label, its
+ * 30-day value and its chart without axes. *children* is given the label, for
+ * the button that takes the thumbnail off.
+ */
+export function MetricThumbnail({ field, value, label: given, children }: {
+  field: string; value: unknown; label?: string; children?: (label: string) => ReactNode;
+}) {
+  const { personId, refreshKey } = useContext(MetricContext);
+  const { series } = useMetricSeries(personId, field, true, refreshKey);
+  // The tab's own label where the strip knows it, so a metric has one name.
+  const label = given ?? series?.label ?? field.replace(/_/g, ' ');
+  const hasValue = value !== undefined && value !== null && value !== '';
+  const named = series?.sources ?? [];
+  return (
+    <div role="group" aria-label={label}>
+      <p className="truncate pr-4 text-[11px] text-muted-foreground" title={label}>{label}</p>
+      <p className="flex items-center gap-1 text-lg font-semibold leading-tight text-foreground/80">
+        {hasValue ? String(value) : 'No value'}
+        <ProvisionalBadge name={field} fromDevice />
+      </p>
+      {series && series.days.length > 0 && (
+        named.length > 0
+          ? <MultiChart series={series} sources={named} compact bare />
+          : <Chart series={series} compact bare />
+      )}
+      {children?.(label)}
     </div>
   );
 }
@@ -235,7 +459,17 @@ function ChartDialog({
         {series && series.days.length === 0 && (
           <p className="text-sm text-muted-foreground">No readings are stored for this metric yet.</p>
         )}
-        {series && series.days.length > 0 && <Chart series={series} />}
+        {series && series.days.length > 0 && series.sources?.length === 1 && (
+          <p className="flex items-center gap-1.5 text-sm" aria-label={`${label} by device`}>
+            <span className="inline-block h-2.5 w-2.5 rounded-full"
+              style={{ background: sourceColor(series.sources[0].source, 0) }} aria-hidden="true" />
+            <span className="font-medium">{series.sources[0].label}</span>
+          </p>
+        )}
+        {series && series.days.length > 0 && (series.sources && series.sources.length > 1
+          ? <MultiChart series={series} sources={series.sources} />
+          : <Chart series={series}
+              lineColor={series.sources?.length === 1 ? sourceColor(series.sources[0].source, 0) : undefined} />)}
         {series?.truncated && (
           <p role="note" className="text-xs text-muted-foreground">Only the 365 most recent days with readings are shown.</p>
         )}
@@ -271,63 +505,26 @@ function ChartDialog({
   );
 }
 
-/** The two buttons beside a 30-day value. */
+/** The buttons beside a 30-day value. The OMOP rows behind it are reached from the chart dialog. */
 function MetricTools({ field, label, hasValue }: { field: string; label: string; hasValue: boolean }) {
-  const { personId, onOpenOmopRows } = useContext(MetricContext);
+  const { personId, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
+  const metricKey = (metricKeys as Record<string, string>)[field];
   const [chartOpen, setChartOpen] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const noteId = useId();
-  // A lookup that answers after the reader has left the tab must not move them.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
   if (!hasValue || personId == null) return null;
-
-  // The rows are found when asked: a page of eighteen metrics reads none until
-  // one is clicked, and a metric's groups are what the OMOP tab opens.
-  const openRows = async () => {
-    if (!onOpenOmopRows) return;
-    setOpening(true);
-    setFailed(false);
-    try {
-      const res = await api.get(`/v1/patient-records/${personId}/wearable-metric/`, { params: { field } });
-      if (!mounted.current) return;
-      const groups: MetricGroup[] = res.data?.groups ?? [];
-      if (groups.length === 0) {
-        setFailed(true);
-      } else if (groups.length === 1) {
-        onOpenOmopRows(groups[0]);
-      } else {
-        // Several groups hold rows of one metric: the chart's list names each.
-        setChartOpen(true);
-      }
-    } catch {
-      if (mounted.current) setFailed(true);
-    } finally {
-      if (mounted.current) setOpening(false);
-    }
-  };
 
   return (
     <div className="flex shrink-0 items-center gap-1 pt-7">
-      {onOpenOmopRows && (
-        <button
-          type="button"
-          onClick={openRows}
-          disabled={opening}
-          aria-label={`Show the OMOP rows behind ${label}`}
-          aria-describedby={failed ? noteId : undefined}
-          title="Show the OMOP rows this value was computed from"
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-50"
+      {canOpenMappings && metricKey && (
+        <a
+          href={wearableMetricMappingsUrl(metricKey)}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Open the code mappings for ${label}`}
+          title="Open the code mappings for this metric's source codes (opens in a new tab)"
+          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
         >
-          <Database aria-hidden="true" size={16} />
-        </button>
+          <ListTree aria-hidden="true" size={16} />
+        </a>
       )}
       <button
         type="button"
@@ -338,11 +535,6 @@ function MetricTools({ field, label, hasValue }: { field: string; label: string;
       >
         <ChartLine aria-hidden="true" size={16} />
       </button>
-      {failed && (
-        <span id={noteId} role="status" className="ml-1 whitespace-nowrap text-[11px] text-red-700">
-          No OMOP rows found.
-        </span>
-      )}
       {chartOpen && (
         <ChartDialog
           open={chartOpen}
@@ -363,10 +555,14 @@ type ClinicalFieldProps = ComponentProps<typeof ClinicalField>;
 export function MetricField(props: ClinicalFieldProps) {
   const { value } = props;
   const hasValue = value !== undefined && value !== null && value !== '';
+  const { personId, inlineCharts, refreshKey } = useContext(MetricContext);
   return (
     <div className="flex items-start gap-1">
       <div className="min-w-0 flex-1">
         <ClinicalField {...props} />
+        {inlineCharts && hasValue && personId != null && (
+          <InlineChart personId={personId} field={props.name} label={props.label} value={value} refreshKey={refreshKey} />
+        )}
       </div>
       <MetricTools field={props.name} label={props.label} hasValue={hasValue} />
     </div>

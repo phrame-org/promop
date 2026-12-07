@@ -72,6 +72,14 @@ from omop_core.models import (
 
 logger = logging.getLogger(__name__)
 
+
+def _failure(person_id, exc):
+    """A swallowed failure by type, place and SQLSTATE: never its message or
+    traceback, which for a constraint violation quote the patient's row (#2954)."""
+    from omop_core.services.rederivation_preview import describe_failure, failure_detail
+    return failure_detail(describe_failure(person_id, exc))
+
+
 # Finding which source codes decide a field re-reads the provisional rows once
 # per code group. A person with more groups than this gets the lowest
 # confidence among all of them on every provisional field instead: never an
@@ -512,8 +520,9 @@ def composite_proposals(person, record, snapshot, blocked=(), taken=(), shared=N
         try:
             with transaction.atomic():
                 found, marks = reader()
-        except Exception:  # noqa: BLE001 -- one reader must not cost the person's other proposals
-            logger.exception('Provisional composite reader failed for person_id=%s.', person.person_id)
+        except Exception as exc:  # noqa: BLE001 -- one reader must not cost the person's other proposals
+            logger.error('Provisional composite reader failed for person_id=%s (%s).',
+                         person.person_id, _failure(person.person_id, exc))
             continue
         for field, value in found.items():
             if (field in names and field not in blocked and field not in values and field not in taken
@@ -695,9 +704,9 @@ def list_proposals(person, record, snapshot, blocked=(), shared=None) -> tuple[d
         try:
             with transaction.atomic():
                 candidates = reader(person, snapshot, blocked, shared)
-        except Exception:  # noqa: BLE001 -- one reader must not cost the person's other proposals
-            logger.exception('Provisional list reader %s failed for person_id=%s.',
-                             reader.__name__, person.person_id)
+        except Exception as exc:  # noqa: BLE001 -- one reader must not cost the person's other proposals
+            logger.error('Provisional list reader %s failed for person_id=%s (%s).',
+                         reader.__name__, person.person_id, _failure(person.person_id, exc))
             continue
         for field, found in candidates.items():
             if field not in names or field in blocked or field in values:
@@ -934,15 +943,17 @@ def _provisional_values(person, record, snapshot, user_edited=(), origins=None,
             created, created_marks = custom_proposals(
                 person, record, snapshot, blocked, measurements, observations,
                 rejections=rejections, origins=origins)
-    except Exception:  # noqa: BLE001 -- the created fields must not cost the person's other proposals
-        logger.exception('Provisional created-field reader failed for person_id=%s.', person.person_id)
+    except Exception as exc:  # noqa: BLE001 -- the created fields must not cost the person's other proposals
+        logger.error('Provisional created-field reader failed for person_id=%s (%s).',
+                     person.person_id, _failure(person.person_id, exc))
         created, created_marks = {}, {}
     if not (kept or composite or listed or created):
         return {}, {}
     try:
         computed, computed_marks = computed_proposals(record, kept, confidences, blocked)
-    except Exception:  # noqa: BLE001 -- a calculation must not cost the person's other proposals
-        logger.exception('Provisional calculation failed for person_id=%s.', person.person_id)
+    except Exception as exc:  # noqa: BLE001 -- a calculation must not cost the person's other proposals
+        logger.error('Provisional calculation failed for person_id=%s (%s).',
+                     person.person_id, _failure(person.person_id, exc))
         computed, computed_marks = {}, {}
     return ({**kept, **composite, **computed, **listed, **created},
             {**confidences, **composite_marks, **computed_marks, **listed_marks, **created_marks})
@@ -982,9 +993,9 @@ def write_provisional_pair(person, snapshot, record, user_edited=()) -> None:
             for model, fields in ((PatientRecordProvisional, row), (PatientRecordConfidence, marks)):
                 if not model.objects.filter(person=person).update(**fields):
                     model.objects.create(person=person, **fields)
-    except Exception:  # noqa: BLE001 -- never let the provisional pass lose the real refresh
-        logger.exception('Provisional pass failed for person_id=%s; the approved record is saved.',
-                         person.person_id)
+    except Exception as exc:  # noqa: BLE001 -- never let the provisional pass lose the real refresh
+        logger.error('Provisional pass failed for person_id=%s (%s); the approved record is saved.',
+                     person.person_id, _failure(person.person_id, exc))
 
 
 def mirror_user_edit(record, edited_fields) -> None:
@@ -1037,14 +1048,15 @@ def mirror_user_edit(record, edited_fields) -> None:
                 try:
                     with transaction.atomic():
                         cleared += _settle_computed(record, provisional, confidence, edited)
-                except Exception:  # noqa: BLE001 -- a calculation must not cost the edit's own mirror
-                    logger.exception('Provisional recalculation failed for person_id=%s.',
-                                     record.person_id)
+                except Exception as exc:  # noqa: BLE001 -- a calculation must not cost the edit's own mirror
+                    logger.error('Provisional recalculation failed for person_id=%s (%s).',
+                                 record.person_id, _failure(record.person_id, exc))
             provisional.save()
             if cleared:
                 confidence.save(update_fields=cleared)
-    except Exception:  # noqa: BLE001 -- the user's edit is already saved; this is the side picture
-        logger.exception('Provisional mirror failed for person_id=%s; the edit is saved.', record.person_id)
+    except Exception as exc:  # noqa: BLE001 -- the user's edit is already saved; this is the side picture
+        logger.error('Provisional mirror failed for person_id=%s (%s); the edit is saved.',
+                     record.person_id, _failure(record.person_id, exc))
 
 
 def _mirror_created_fields(record, provisional, confidence, name, edited) -> bool:
@@ -1091,6 +1103,29 @@ RECORDED_EMPTY_FIELDS = frozenset({'gelf_criteria_options', 'flipi_score_options
 
 def _is_rejection(field, value) -> bool:
     return value is None if field in RECORDED_EMPTY_FIELDS else _is_blank(value)
+
+
+def rejectable(fields) -> list[str]:
+    """Of *fields*, in order, those whose shown proposal a person can reject.
+
+    The rule of ``proposal_clears`` and ``created_proposal_clears`` before the record
+    is read: a calculated field, a list field and a unit never are; a created field
+    (``custom_fields.<name>``) is when it is defined, approved and editable, as a field
+    a patient can write; any other column is. A reader uses it to offer the control
+    only where the PATCH would act (#137).
+    """
+    prefix = custom_field_values.PENDING_PREFIX
+    created = [name[len(prefix):] for name in fields if name.startswith(prefix)]
+    defined = custom_field_values.definitions(created) if created else {}
+    out = []
+    for name in fields:
+        if name.startswith(prefix):
+            definition = defined.get(name[len(prefix):])
+            if definition is not None and custom_field_values.is_editable(definition):
+                out.append(name)
+        elif name not in COMPUTED_INPUTS and name not in PROVISIONAL_JSON_FIELDS and not name.endswith('_units'):
+            out.append(name)
+    return out
 
 
 def proposal_clears(record, patch_data, declared) -> list[str]:

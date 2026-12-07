@@ -63,6 +63,10 @@ SYSTEM: frozenset[str] = frozenset({
     'omop_core.GarminConnection',
     # A patient's saved Garmin Connect Personal API key, encrypted (#2834).
     'omop_core.GarminPersonalKey',
+    # A patient's link to this deployment's Oura app registration (#2900).
+    'omop_core.OuraConnection',
+    # A patient's link to this deployment's WHOOP app registration.
+    'omop_core.WhoopConnection',
     # A patient's phones signed in to this deployment's Open Wearables SDK
     # routes, and the running day totals of what they sent (#2810).
     'omop_core.OpenWearablesConnection', 'omop_core.OpenWearablesDevice',
@@ -147,7 +151,8 @@ _REFERENCE_COPIED_EXPLICIT: frozenset[str] = frozenset({
     'omop_core.FieldChoice', 'omop_core.FieldChoiceAlias',
     'omop_core.FieldChoiceCode', 'omop_core.FieldChoiceDisease',
     'omop_core.FieldValueConceptMapping',
-    'omop_core.FieldConceptMapping', 'omop_core.FieldDiseaseMembership',
+    'omop_core.FieldConceptMapping', 'omop_core.FieldConceptMappingConcept',
+    'omop_core.FieldDiseaseMembership',
     'omop_core.FieldFormula', 'omop_core.FieldSynonym',
     'omop_core.MappingDestinationCandidate',
     'omop_core.SourceCodeAxisVariant',

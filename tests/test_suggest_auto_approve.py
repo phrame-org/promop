@@ -77,7 +77,8 @@ def rank_as(monkeypatch, concept, confidence):
                             lambda *a, **kw: (None, 'no match', [], {}))
     else:
         monkeypatch.setattr(suggestions, 'rank_candidates_dispatch', lambda *a, **kw: (
-            candidate, 'ranked', [{'concept_id': concept.concept_id, 'confidence': confidence}], {}))
+            candidate, 'ranked',
+            [{'concept_id': concept.concept_id, 'confidence': confidence, 'ranker': 'jev'}], {}))
 
 
 def run(user, threshold, **kwargs):
@@ -151,7 +152,7 @@ def test_a_proposal_is_approved_at_or_above_the_threshold(monkeypatch, pick, sta
 @pytest.mark.parametrize('score', [float('nan'), float('inf'), float('-inf'), 'x', True, 1.5, -0.1, None])
 def test_a_score_that_is_not_a_probability_never_qualifies_and_never_raises(pick, score):
     mapping = SimpleNamespace(suggestion_fallback=False, suggestion_confidence=score)
-    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick) is False
+    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick, scored_by='jev') is False
     assert suggest_auto_approve.percent_text(score) == '?'
 
 
@@ -223,7 +224,7 @@ def test_a_proposal_nothing_ranked_is_never_approved(monkeypatch, pick, staff):
     assert row.target_concept_id == pick.pk and row.suggestion_confidence is None
     assert row.status == 'proposed'
     row.suggestion_confidence, row.suggestion_fallback = 1.0, True
-    assert suggest_auto_approve.qualifies(row, 90, concept=pick) is False
+    assert suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by='jev') is False
 
 
 def test_no_threshold_or_no_approver_approves_nothing(monkeypatch, pick, staff):
@@ -359,7 +360,7 @@ def test_a_valid_threshold_reaches_the_run_and_is_remembered(staff, value, store
     assert params['auto_approve_threshold'] == stored
     selection = SuggestRun.objects.get(pk=run_id).selection
     assert (selection['auto_approve_state'], selection['auto_approve_threshold']) == ('on', stored)
-    assert response.data['auto_approve'] == {'state': 'on', 'threshold': stored, 'reason': ''}
+    assert response.data['auto_approve'] == {'state': 'on', 'threshold': stored, 'mode': 'threshold', 'reason': ''}
     staff.refresh_from_db()
     assert staff.suggest_auto_approve_threshold == stored and staff.suggest_auto_approve_off is False
 
@@ -373,7 +374,8 @@ def test_the_threshold_is_sticky_between_runs(staff):
     with use_dispatcher(FakeDispatcher()):      # a deployment with a worker queue
         reference = client.get(REFERENCE).data['suggest_auto_approve']
     assert reference == {'allowed': True, 'available': True, 'unavailable_reason': '', 'threshold': 92,
-                         'off': False, 'min': 90, 'max': 100, 'anthropic_max_percent': 85}
+                         'off': False, 'min': 90, 'max': 100, 'anthropic_max_percent': 85,
+                         'agreement_min_percent': 50}
     # It is this curator's, not the deployment's.
     other = Identity.objects.create_user(email='other@example.test', is_staff=True)
     assert client_for(other).get(REFERENCE).data['suggest_auto_approve']['threshold'] == 100
@@ -424,7 +426,7 @@ def test_a_dry_run_carries_no_threshold(staff):
             SUGGEST, {'source_vocabulary_id': 'ICD10', 'auto_approve_threshold': 93, 'dry_run': True},
             format='json')
     assert dispatcher.calls[0][1]['auto_approve_threshold'] is None
-    assert response.data['auto_approve'] == {'state': 'disabled', 'threshold': None, 'reason': 'dry_run'}
+    assert response.data['auto_approve'] == {'state': 'disabled', 'threshold': None, 'mode': 'threshold', 'reason': 'dry_run'}
 
 
 def test_the_inline_dispatcher_approves_nothing_and_says_why(monkeypatch, pick, staff):
@@ -438,7 +440,7 @@ def test_the_inline_dispatcher_approves_nothing_and_says_why(monkeypatch, pick, 
         }, format='json')
         reference = client.get(REFERENCE).data['suggest_auto_approve']
     assert started.status_code == 202, started.data
-    assert started.data['auto_approve'] == {'state': 'disabled', 'threshold': None, 'reason': 'no_worker'}
+    assert started.data['auto_approve'] == {'state': 'disabled', 'threshold': None, 'mode': 'threshold', 'reason': 'no_worker'}
     assert started.data['auto_approved'] == 0
     row.refresh_from_db()
     assert row.status == 'proposed' and row.target_concept_id == pick.pk
@@ -525,7 +527,7 @@ def test_a_run_records_its_threshold_and_what_it_approved(monkeypatch, pick, sta
     assert run_row.selection['auto_approved'] == 2
     polled = client.get(f'/api/v1/code-mappings/suggest-runs/{run_row.pk}/').data
     assert (polled['auto_approve_threshold'], polled['auto_approved']) == (90, 2)
-    assert polled['auto_approve'] == {'state': 'on', 'threshold': 90, 'reason': ''}
+    assert polled['auto_approve'] == {'state': 'on', 'threshold': 90, 'mode': 'threshold', 'reason': ''}
     assert SourceCodeConceptMapping.objects.filter(status='approved').count() == 2
 
 

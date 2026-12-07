@@ -1026,7 +1026,7 @@ export const TAB_LAYOUT: TabLayout = {
   ],
   "WearableTab": [
     {
-      "title": "Activity (30-Day)",
+      "title": "Activity & Energy (30-Day)",
       "component": "WearableTab",
       "fields": [
         [
@@ -1034,17 +1034,113 @@ export const TAB_LAYOUT: TabLayout = {
           "median_daily_steps_30d"
         ],
         [
-          "Active Minutes / Day",
+          "Exercise (Intensity) Minutes / Day",
           "active_minutes_per_day_30d"
+        ],
+        [
+          "Activity Time, Medium + High (min/day)",
+          "activity_minutes_per_day_30d"
+        ],
+        [
+          "Workout Minutes (per workout day)",
+          "workout_minutes_per_day_30d"
         ],
         [
           "Activity Trend",
           "activity_trend_30d"
+        ],
+        [
+          "Distance (km/day)",
+          "distance_km_per_day_30d"
+        ],
+        [
+          "Flights Climbed / Day",
+          "flights_climbed_per_day_30d"
+        ],
+        [
+          "Active Energy (kcal/day)",
+          "active_energy_per_day_30d"
+        ],
+        [
+          "Basal Energy (kcal/day)",
+          "basal_energy_per_day_30d"
+        ],
+        [
+          "Sedentary Time (hours/day)",
+          "sedentary_hours_per_day_30d"
         ]
       ]
     },
     {
-      "title": "Cardiovascular (30-Day)",
+      "title": "Sleep (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Avg Sleep Duration (hours)",
+          "sleep_duration_hours_avg_30d"
+        ],
+        [
+          "Avg Deep Sleep (hours)",
+          "deep_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg Light Sleep (hours)",
+          "light_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg REM Sleep (hours)",
+          "rem_sleep_hours_avg_30d"
+        ],
+        [
+          "Avg Time Awake at Night (hours)",
+          "awake_hours_avg_30d"
+        ],
+        [
+          "Avg Time to Fall Asleep (min)",
+          "sleep_latency_min_avg_30d"
+        ],
+        [
+          "Avg Time in Bed (hours)",
+          "time_in_bed_hours_avg_30d"
+        ]
+      ]
+    },
+    {
+      "title": "Body (30-Day)",
+      "component": "WearableTab",
+      "fields": [
+        [
+          "Body Mass (kg)",
+          "body_mass_avg_30d"
+        ],
+        [
+          "Height (cm)",
+          "body_height_cm_avg_30d"
+        ],
+        [
+          "Body Mass Index (kg/m²)",
+          "body_bmi_avg_30d"
+        ],
+        [
+          "Body Fat (%)",
+          "body_fat_pct_avg_30d"
+        ],
+        [
+          "Body Water (%)",
+          "body_water_pct_avg_30d"
+        ],
+        [
+          "Muscle Mass (kg)",
+          "muscle_mass_kg_avg_30d"
+        ],
+        [
+          "Bone Mass (kg)",
+          "bone_mass_kg_avg_30d"
+        ]
+      ]
+    },
+    {
+      "title": "Heart & Breathing (30-Day)",
       "component": "WearableTab",
       "fields": [
         [
@@ -1052,19 +1148,33 @@ export const TAB_LAYOUT: TabLayout = {
           "resting_heart_rate_avg_30d"
         ],
         [
-          "HRV SDNN (ms)",
-          "hrv_sdnn_avg_30d"
+          "Avg Daily Max Heart Rate (bpm)",
+          "heart_rate_max_avg_30d"
+        ],
+        [
+          "Avg Daily Min Heart Rate (bpm)",
+          "heart_rate_min_avg_30d"
+        ],
+        [
+          "Avg Daily Heart Rate (bpm)",
+          "heart_rate_mean_avg_30d"
+        ],
+        [
+          "Avg Systolic Blood Pressure (mmHg)",
+          "systolic_bp_avg_30d"
+        ],
+        [
+          "Avg Diastolic Blood Pressure (mmHg)",
+          "diastolic_bp_avg_30d"
         ],
         [
           "HRV RMSSD (ms)",
           "hrv_rmssd_avg_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Respiratory (30-Day)",
-      "component": "WearableTab",
-      "fields": [
+        ],
+        [
+          "HRV SDNN (ms)",
+          "hrv_sdnn_avg_30d"
+        ],
         [
           "Min SpO₂ (%)",
           "oxygen_saturation_min_30d"
@@ -1076,34 +1186,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Respiratory Rate (breaths/min)",
           "respiratory_rate_avg_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Sleep (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Avg Sleep Duration (hours)",
-          "sleep_duration_hours_avg_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Fitness (30-Day)",
-      "component": "WearableTab",
-      "fields": [
+        ],
         [
           "VO₂ Max (mL/kg/min)",
           "vo2_max_avg_30d"
-        ],
-        [
-          "Distance (km/day)",
-          "distance_km_per_day_30d"
-        ],
-        [
-          "Flights Climbed / Day",
-          "flights_climbed_per_day_30d"
         ]
       ]
     },
@@ -1126,24 +1212,6 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Walking Heart Rate (bpm)",
           "walking_hr_avg_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Energy & Body (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Active Energy (kcal/day)",
-          "active_energy_per_day_30d"
-        ],
-        [
-          "Basal Energy (kcal/day)",
-          "basal_energy_per_day_30d"
-        ],
-        [
-          "Body Mass (kg)",
-          "body_mass_avg_30d"
         ]
       ]
     }

@@ -7,7 +7,7 @@ from .loinc_axes import (
 )
 from .relevance import disease_relevance_view, relevance_signal_review, relevance_signals
 from .version import version_view
-from . import garmin_oauth, open_wearables
+from . import garmin_oauth, open_wearables, oura_oauth, whoop_oauth
 from . import mapping_votes
 from .concept_to_code import (
     concept_to_code_list, concept_to_code_detail, concept_to_code_suggest,
@@ -48,6 +48,7 @@ from .views import (
     disease_therapy_regimen_list, disease_therapy_regimen_detail,
     disease_category_list, disease_category_detail,
     disease_category_mapping_list, disease_category_mapping_detail,
+    chronic_condition_list, chronic_condition_frequency,
     chronic_condition_override_list, chronic_condition_override_detail,
     concept_ancestors, concept_descendants, concept_detail, concept_graph_batch,
     concept_synonyms, concept_synonym_search, concept_replacement,
@@ -55,7 +56,8 @@ from .views import (
     VocabSnapshotView,
     org_disease_stats,
     InterchangeAgreementViewSet,
-    field_mapping_list, field_mapping_detail, field_mapping_export, field_scope, propose_all_mappings,
+    field_mapping_list, field_mapping_detail, field_mapping_additional_concepts,
+    field_mapping_additional_concept_detail, field_mapping_export, field_scope, propose_all_mappings,
     wearable_mapping_export,
     code_mapping_list, code_mapping_detail, code_mapping_lock, code_mapping_upload,
     code_mapping_vocabularies,
@@ -72,6 +74,8 @@ from .views import (
     code_mapping_accuracy_analytics,
     code_mapping_unit_search,
     custom_patient_field_list,
+    custom_patient_field_detail,
+    custom_patient_field_restore,
     field_synonyms, field_synonym_detail, field_synonyms_batch,
     field_choice_list, field_choice_detail, field_choice_codes,
     field_choice_value_mappings, field_choice_value_mapping_decide,
@@ -254,11 +258,24 @@ urlpatterns = [
     # the other spelling with the app's page.
     re_path(r'^garmin/oauth/callback/?$', garmin_oauth.oauth_callback, name='v1-garmin-oauth-callback'),
     re_path(r'^garmin/webhooks/(?P<secret>[^/]+)/?$', garmin_oauth.webhook, name='v1-garmin-webhook'),
+    # An Oura account linked by OAuth, read on demand (#2900). The callback
+    # answers with or without the final slash, as Oura is registered with one.
+    path('oura/connection/', oura_oauth.connection, name='v1-oura-connection'),
+    path('oura/oauth/start/', oura_oauth.oauth_start, name='v1-oura-oauth-start'),
+    re_path(r'^oura/oauth/callback/?$', oura_oauth.oauth_callback, name='v1-oura-oauth-callback'),
+    path('oura/sync/', oura_oauth.sync, name='v1-oura-sync'),
+    # A WHOOP account linked by OAuth, read on demand, as Oura's is.
+    path('whoop/connection/', whoop_oauth.connection, name='v1-whoop-connection'),
+    path('whoop/oauth/start/', whoop_oauth.oauth_start, name='v1-whoop-oauth-start'),
+    re_path(r'^whoop/oauth/callback/?$', whoop_oauth.oauth_callback, name='v1-whoop-oauth-callback'),
+    path('whoop/sync/', whoop_oauth.sync, name='v1-whoop-sync'),
     # A phone app built on the Open Wearables SDK (#2810). The first two are
     # the signed-in patient's. The rest are the paths the SDK itself calls
     # under {host}/api/v1/, with no final slash, so both spellings answer: a
     # POST cannot follow the redirect that would add one.
     path('open-wearables/connection/', open_wearables.connection, name='v1-open-wearables-connection'),
+    path('open-wearables/unrecognized-types/', open_wearables.unrecognized_types,
+         name='v1-open-wearables-unrecognized-types'),
     path('open-wearables/invitation-code/', open_wearables.invitation_code,
          name='v1-open-wearables-invitation-code'),
     re_path(r'^invitation-code/redeem/?$', open_wearables.redeem, name='v1-open-wearables-redeem'),
@@ -267,6 +284,8 @@ urlpatterns = [
             name='v1-open-wearables-sync'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/sync/status/?$', open_wearables.sync_status,
             name='v1-open-wearables-sync-status'),
+    re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/wearable-summary/?$', open_wearables.wearable_summary,
+            name='v1-open-wearables-summary'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/logs/?$', open_wearables.logs,
             name='v1-open-wearables-logs'),
     re_path(r'^users/(?P<user_id>[0-9a-fA-F-]{36})/connections/(?P<provider>[A-Za-z_]{1,32})/?$',
@@ -290,9 +309,15 @@ urlpatterns = [
     path('code-mappings/<int:mapping_id>/snomed-attributes/', code_mapping_snomed_attributes, name='v1-code-mapping-snomed-attributes'),
     path('loinc/axis-values/', loinc_axis_values, name='v1-loinc-axis-values'),
     path('custom-patient-fields/', custom_patient_field_list, name='v1-custom-patient-field-list'),
+    path('custom-patient-fields/<str:field_name>/', custom_patient_field_detail, name='v1-custom-patient-field-detail'),
+    path('custom-patient-fields/<str:field_name>/restore/', custom_patient_field_restore, name='v1-custom-patient-field-restore'),
     path('field-mappings/propose-all/', propose_all_mappings, name='v1-field-mapping-propose-all'),
     path('field-mappings/export/', field_mapping_export, name='v1-field-mapping-export'),
     path('field-mappings/<int:pk>/', field_mapping_detail, name='v1-field-mapping-detail'),
+    path('field-mappings/<int:pk>/additional-concepts/', field_mapping_additional_concepts,
+         name='v1-field-mapping-additional-concepts'),
+    path('field-mappings/<int:pk>/additional-concepts/<int:extra_id>/',
+         field_mapping_additional_concept_detail, name='v1-field-mapping-additional-concept'),
     path('field-mappings/<str:field_name>/synonyms/', field_synonyms, name='v1-field-synonyms'),
     path('field-mappings/<str:field_name>/diseases/', field_scope, name='v1-field-scope'),
     path('field-synonyms/<int:pk>/', field_synonym_detail, name='v1-field-synonym-detail'),
@@ -332,6 +357,8 @@ urlpatterns = [
     path('disease-categories/<str:code>/', disease_category_detail, name='v1-disease-category-detail'),
     path('disease-category-mappings/', disease_category_mapping_list, name='v1-disease-category-mapping-list'),
     path('disease-category-mappings/<int:pk>/', disease_category_mapping_detail, name='v1-disease-category-mapping-detail'),
+    path('chronic-conditions/', chronic_condition_list, name='v1-chronic-condition-list'),
+    path('chronic-conditions/frequency/', chronic_condition_frequency, name='v1-chronic-condition-frequency'),
     path('chronic-condition-overrides/', chronic_condition_override_list, name='v1-chronic-condition-override-list'),
     path('chronic-condition-overrides/<int:pk>/', chronic_condition_override_detail, name='v1-chronic-condition-override-detail'),
 ]

@@ -871,7 +871,7 @@ def test_a_created_row_is_named_from_athena_like_the_enqueue_command_names_it(wo
 
 
 def test_an_hk_source_system_gets_no_queue_row_and_is_counted(world):
-    person = _person(code='MINT-1', vocabulary='HK-Labs')
+    person = _person(code='MINT-1', vocabulary='phrame-labs')
 
     summary = fill_provisional.run(person.person_id, strategies=['umls'], log=lambda m: None)
 

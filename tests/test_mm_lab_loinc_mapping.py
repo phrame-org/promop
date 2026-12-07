@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from omop_core.models import Concept, Measurement, Person
+from omop_core.models import Concept, Measurement, PatientRecord, Person
 from omop_core.services.patient_record_service import (
     _get_laboratory_data,
     _get_mm_specific_data,
@@ -331,7 +331,7 @@ def test_flc_pair_uses_collection_time_not_row_order():
 def test_refresh_does_not_pair_flc_from_different_events():
     person = PersonFactory()
     _measure(person, '33358-3', 0.1)
-    _measure(person, '32730-5', 50.0)
+    _measure(person, '42482-0', 50.0)
     _measure(person, '36916-5', 150.0, date='2023-01-01', unit='mg/L')
     _measure(person, '33944-0', 75.0, date='2024-06-01', unit='mg/L')
 
@@ -343,7 +343,7 @@ def test_refresh_does_not_pair_flc_from_different_events():
 def test_refresh_uses_a_same_event_flc_pair():
     person = PersonFactory()
     _measure(person, '33358-3', 0.1)
-    _measure(person, '32730-5', 50.0)
+    _measure(person, '42482-0', 50.0)
     _measure(person, '36916-5', 150.0, date='2024-06-01', unit='mg/L')
     _measure(person, '33944-0', 75.0, date='2024-06-01', unit='mg/L')
 
@@ -389,11 +389,11 @@ def test_slim_sixty_criterion_fires_on_ehr_coded_marrow_result():
     assert _get_mm_specific_data(person)['meets_slim'] is True
 
 
-def test_slim_sixty_criterion_does_not_fire_below_threshold():
+def test_slim_is_unknown_when_only_marrow_is_assessed_and_below_threshold():
     person = PersonFactory()
     _measure(person, '11118-7', 12.0)
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_slim_light_chain_criterion_needs_both_halves():
@@ -413,7 +413,7 @@ def test_slim_does_not_fire_on_a_high_ratio_with_a_low_involved_chain():
     _measure(person, '36916-5', 30.0, unit='mg/L')
     _measure(person, '33944-0', 0.2, unit='mg/L')
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_slim_converts_mg_dl_before_applying_the_threshold():
@@ -431,7 +431,7 @@ def test_slim_is_unproven_when_the_involved_chain_unit_is_unknown():
     _measure(person, '36916-5', 300.0, unit=None)
     _measure(person, '33944-0', 2.0, unit=None)
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_slim_is_unproven_on_a_bare_ratio_with_no_chain_results():
@@ -439,7 +439,7 @@ def test_slim_is_unproven_on_a_bare_ratio_with_no_chain_results():
     person = PersonFactory()
     _measure(person, '48378-4', 140.0)
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_slim_fires_on_an_inverse_ratio_when_lambda_is_involved():
@@ -457,7 +457,7 @@ def test_slim_does_not_fire_on_a_normal_ratio():
     _measure(person, '36916-5', 300.0, unit='mg/L')
     _measure(person, '33944-0', 250.0, unit='mg/L')
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_slim_falls_back_to_dividing_two_separate_results():
@@ -484,7 +484,7 @@ def test_slim_preserves_a_reported_ratio_from_the_same_event():
     _measure(person, '33944-0', 1.5, date='2024-06-01', unit='mg/L')
     _measure(person, '48378-4', 99.9, date='2024-06-01', unit=None)
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_flc_pair_does_not_cross_unrelated_event_domains():
@@ -516,7 +516,7 @@ def test_slim_does_not_combine_flc_from_different_lab_events():
     _measure(person, '36916-5', 300.0, date='2023-01-01', unit='mg/L')
     _measure(person, '33944-0', 1.0, date='2024-06-01', unit='mg/L')
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_slim_uses_the_latest_flc_pair_not_an_arbitrary_row():
@@ -526,7 +526,7 @@ def test_slim_uses_the_latest_flc_pair_not_an_arbitrary_row():
     _measure(person, '36916-5', 2.0, date='2024-06-01', unit='mg/L')
     _measure(person, '33944-0', 1.5, date='2024-06-01', unit='mg/L')
 
-    assert _get_mm_specific_data(person)['meets_slim'] is False
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_slim_still_reads_generator_display_names():
@@ -540,6 +540,42 @@ def test_slim_still_reads_generator_display_names():
     )
 
     assert _get_mm_specific_data(person)['meets_slim'] is True
+
+
+def test_slim_is_unknown_without_any_evidence():
+    """A patient with no marrow or light-chain result is not a negative."""
+    person = PersonFactory()
+    _measure(person, '718-7', 13.0, source_value='Hemoglobin')
+
+    data = _get_mm_specific_data(person)
+    assert 'meets_slim' in data
+    assert data['meets_slim'] is None
+
+
+def test_slim_is_false_only_when_both_criteria_are_assessed_and_unmet():
+    person = PersonFactory()
+    _measure(person, '11118-7', 12.0)
+    _measure(person, '36916-5', 300.0, unit='mg/L')
+    _measure(person, '33944-0', 250.0, unit='mg/L')
+
+    assert _get_mm_specific_data(person)['meets_slim'] is False
+
+
+def test_slim_impossible_marrow_value_is_not_evidence():
+    person = PersonFactory()
+    _measure(person, '11118-7', -1.0)
+    _measure(person, '36916-5', 300.0, unit='mg/L')
+    _measure(person, '33944-0', 250.0, unit='mg/L')
+
+    assert _get_mm_specific_data(person)['meets_slim'] is None
+
+
+def test_refresh_replaces_a_stored_false_with_unknown():
+    person = PersonFactory()
+    record = refresh_patient_record(person)
+    PatientRecord.objects.filter(pk=record.pk).update(meets_slim=False)
+
+    assert refresh_patient_record(person).meets_slim is None
 
 
 def test_mm_measurement_lookups_use_shared_prefetch():

@@ -10,22 +10,22 @@
 | Field | Value |
 |---|---|
 | Product | **promop** (oncology PHR / patient portal) |
-| Vendor / attesting entity | **HealthKey.ai** |
+| Vendor / attesting entity | **PHRAME** |
 | Product version | `dev` @ `9ad972d` (2026-07-27) |
 | Attestation type | **Self-Attestation** |
 | Attestation date | **2026-07-27** |
-| Authorized representative | **Adam Blum** — adam@healthkey.ai |
+| Authorized representative | **Adam Blum** — adam@phrame.org |
 
 ## 2. Standard & basis
 - **Standard:** HL7 Personal Health Record System Functional Model, **Release 2 (PHR-S FM R2)**.
-- **Basis:** a **function-level claim** scoped to the **HealthKey Oncology Patient PHR Functional
+- **Basis:** a **function-level claim** scoped to the **PHRAME Oncology Patient PHR Functional
   Profile** ([`phrs-fm-onco-profile.md`](phrs-fm-onco-profile.md)) — a vendor-defined, oncology /
   account-holder-focused selection. Per Ch. 5 a function is claimed conformant only when **all its
   mandatory (SHALL) criteria** are met (SHOULD/MAY optional); per Ch. 7 this claim does not itself
   create an HL7 Functional Profile.
 
 ## 3. Attestation statement
-> HealthKey.ai attests that promop, as identified in §1, satisfies the mandatory (SHALL)
+> PHRAME attests that promop, as identified in §1, satisfies the mandatory (SHALL)
 > conformance criteria of each PHR-S FM R2 function listed in §5, as verified by criterion-level
 > source-code review on 2026-07-27. Functions evaluated but not fully satisfying their SHALL
 > criteria are disclosed in §6 and are **not** claimed. The limitations in §7 are disclosed.
@@ -83,7 +83,7 @@ that the evidence for **PH.2.1 / PH.3.1.1 is in transition** and awaits re-verif
 replacement survey model (§7.8).
 
 ## 7. Limitations & caveats (disclosed)
-1. **Scoped, function-level claim** against the HealthKey Oncology Patient PHR Profile — not a claim
+1. **Scoped, function-level claim** against the PHRAME Oncology Patient PHR Profile — not a claim
    of full-model conformance. The profile's **entire Essential set is fully conformant** (as of #318),
    with PH.2.1 / PH.3.1.1 pending re-verification (§7.8); the only remaining PARTIAL functions are
    Optional (§6).
@@ -126,7 +126,7 @@ replacement survey model (§7.8).
 ## 8. Signatory
 | | |
 |---|---|
-| Name / title | Adam Blum, HealthKey.ai |
+| Name / title | Adam Blum, PHRAME |
 | Signature | *__________________________* |
 | Date | 2026-07-27 |
 

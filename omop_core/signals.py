@@ -23,7 +23,7 @@ import threading
 from contextlib import contextmanager
 
 from django.conf import settings
-from django.db.models.signals import post_save, post_delete, pre_save
+from django.db.models.signals import post_init, post_save, post_delete, pre_save
 from django.dispatch import receiver
 
 from .models import (
@@ -72,12 +72,16 @@ def _refresh_for_instance(instance):
         from omop_core.services.patient_record_service import refresh_patient_record
         refresh_patient_record(person)
     except Exception as exc:
-        # Signals must not raise — log and continue
+        # Signals must not raise — log and continue. By type, place and
+        # SQLSTATE, never the message: a constraint violation's message quotes
+        # the patient's whole row (#2954).
+        from omop_core.services.rederivation_preview import describe_failure, failure_detail
+        person_id = getattr(instance, 'person_id', '?')
         logger.warning(
             "PatientRecord refresh failed for person_id=%s after %s save: %s",
-            getattr(instance, 'person_id', '?'),
+            person_id,
             type(instance).__name__,
-            exc,
+            failure_detail(describe_failure(person_id, exc)),
         )
 
 
@@ -207,6 +211,23 @@ def field_concept_mapping_saved(sender, instance, **kwargs):
         txn.on_commit(lambda pk=mapping_pk: _dispatch_projection(pk))
     else:
         _project_field_sync(mapping_pk)
+
+
+@receiver(post_init, sender=FieldConceptMapping)
+def field_concept_mapping_loaded(sender, instance, **kwargs):
+    """Remember what a created field's mapping said when it was loaded (#2941)."""
+    from omop_core.services.custom_field_rederive import mapping_post_init
+    mapping_post_init(sender, instance, **kwargs)
+
+
+@receiver(post_save, sender=FieldConceptMapping)
+def field_concept_mapping_rederive(sender, instance, **kwargs):
+    """A created field whose mapping now points at a concept: derive the records with facts there (#2941).
+
+    Off the request and only with a broker; see ``services/custom_field_rederive.py``.
+    """
+    from omop_core.services.custom_field_rederive import mapping_saved
+    mapping_saved(sender, instance, **kwargs)
 
 
 def _dispatch_projection(mapping_pk):

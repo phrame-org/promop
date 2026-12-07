@@ -2,13 +2,19 @@ services:
   - type: web
     name: promop
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: main
     autoDeploy: true
     # This shared Blueprint can advance on dev while production stays on an
     # older main revision. Validate catalog payloads when that revision ships
     # the verifier; a verifier failure must still stop the build.
-    buildCommand: "if [ -f scripts/verify_source_catalog_snapshots.py ]; then python scripts/verify_source_catalog_snapshots.py; fi && pip install -r requirements.txt && cd frontend && npm install && npm run build && cd .. && python manage.py collectstatic --noinput"
+    #
+    # CPU-only torch through scripts/install-python-deps.sh when the revision being
+    # built has it (#2937): the default wheel ships ~3 GB of CUDA libraries a
+    # GPU-less Render instance never loads. Guarded like the verifier above because
+    # this shared Blueprint can reach production before main has the script; without
+    # it the build is the plain `pip install` it always was.
+    buildCommand: "if [ -f scripts/verify_source_catalog_snapshots.py ]; then python scripts/verify_source_catalog_snapshots.py; fi && if [ -f scripts/install-python-deps.sh ]; then bash scripts/install-python-deps.sh; else pip install -r requirements.txt; fi && cd frontend && npm install && npm run build && cd .. && python manage.py collectstatic --noinput"
     # No preDeployCommand here yet. A Blueprint sync applies settings to every
     # service it declares, whatever branch each one deploys code from -- so
     # adding it alongside staging's pointed production at
@@ -55,7 +61,7 @@ services:
       # archive but inserts only those concepts) and on every deploy to queue
       # the freshness check the worker performs.
       - key: ATHENA_VOCABULARY_LFS_URL
-        value: https://github.com/healthkey-ai/omop-vocabularies
+        value: https://github.com/phrame-org/omop-vocabularies
       - key: ATHENA_VOCABULARY_GDRIVE_URL
         sync: false
 
@@ -90,7 +96,7 @@ services:
       # PHR_AUDIENCE is a shared constant, not a secret: phr stamps it as the
       # token's `aud` and PROMOP requires the match. Both sides must agree, so
       # it is pinned here rather than left to a dashboard entry. An unset value
-      # fails CLOSED and rejects every PHR token — see healthkey-ai/phr#65,
+      # fails CLOSED and rejects every PHR token — see phrame-org/phr#65,
       # which must land before this does anything but reject.
       - key: PHR_AUDIENCE
         value: promop-api
@@ -106,15 +112,16 @@ services:
   - type: worker
     name: promop-worker
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: main
     autoDeploy: true
     # No frontend build: the worker serves nothing.
-    buildCommand: "if [ -f scripts/verify_source_catalog_snapshots.py ]; then python scripts/verify_source_catalog_snapshots.py; fi && pip install -r requirements.txt"
+    # CPU-only torch when the revision has the script: see the web service (#2937).
+    buildCommand: "if [ -f scripts/verify_source_catalog_snapshots.py ]; then python scripts/verify_source_catalog_snapshots.py; fi && if [ -f scripts/install-python-deps.sh ]; then bash scripts/install-python-deps.sh; else pip install -r requirements.txt; fi"
     # Safe to apply before the corresponding main release: an older worker can
     # listen to an empty queue, while only the new web code publishes Athena
     # jobs. This keeps the production worker ready when async sync reaches main.
-    startCommand: "celery -A promop worker --loglevel=info --queues=celery,athena,suggest"
+    startCommand: "celery -A promop worker --loglevel=info --queues=celery,athena,suggest --beat --schedule=/tmp/celerybeat-schedule"
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.0
@@ -131,7 +138,7 @@ services:
       # The queued Athena sync runs here and resolves its own sources: the LFS
       # repository from the receipt, the Drive fallback from this environment.
       - key: ATHENA_VOCABULARY_LFS_URL
-        value: https://github.com/healthkey-ai/omop-vocabularies
+        value: https://github.com/phrame-org/omop-vocabularies
       - key: ATHENA_VOCABULARY_GDRIVE_URL
         fromService:
           name: promop
@@ -193,14 +200,18 @@ services:
   - type: web
     name: promop-staging
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: dev
     autoDeploy: true
     # The federation remote goes under build/ the way the Dockerfile does it:
     # WhiteNoise serves build/ at the root, so phr loads /remote/remoteEntry.js.
     # Moved, not copied: with no WHITENOISE_ROOT, a frontend/dist/remote left
     # behind would become the served root (promop/frontend_paths.py).
-    buildCommand: python scripts/verify_source_catalog_snapshots.py && pip install -r requirements.txt && cd frontend && npm install && npm run build && npm run build:remote
+    #
+    # Python dependencies go through scripts/install-python-deps.sh, which puts
+    # CPU-only torch in first: the default wheel ships ~3 GB of CUDA libraries
+    # that a GPU-less Render instance only ever carries around (#2937).
+    buildCommand: python scripts/verify_source_catalog_snapshots.py && bash scripts/install-python-deps.sh && cd frontend && npm install && npm run build && npm run build:remote
       && mv dist/remote build/remote && cd .. && python manage.py collectstatic --noinput
     # Prepare once per deploy, not once per instance boot. A failure here
     # stops the deploy and leaves the running version serving, where the
@@ -212,6 +223,10 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.0
+      # preDeployCommand has just prepared the deployment, so start.sh does not
+      # run the same sequence again on boot (about 25 s of every deploy).
+      - key: SKIP_PREPARE_ON_BOOT
+        value: "true"
       - key: LOINC_USER
         sync: false
       - key: LOINC_PASSWORD
@@ -272,7 +287,7 @@ services:
         value: promop-api,exact-api,soc-api,labs-api
       # phr's sign-up org, kept in place by every deploy (ensure_signup_orgs).
       - key: FAMILY_AUTH_SIGNUP_ORGS
-        value: "phr:HealthKey PHR"
+        value: "phr:PHRAME"
       # Where phr's patients verify their email: the phr installation itself.
       - key: FAMILY_AUTH_APP_URLS
         value: "phr=https://phr-7kf7.onrender.com"
@@ -293,12 +308,13 @@ services:
   - type: worker
     name: promop-staging-worker
     runtime: python
-    repo: https://github.com/healthkey-ai/promop
+    repo: https://github.com/phrame-org/promop
     branch: dev
     region: oregon
     autoDeploy: true
     plan: 1c-2g
-    buildCommand: python scripts/verify_source_catalog_snapshots.py && pip install -r requirements.txt
+    # CPU-only torch: see the staging web service's build command (#2937).
+    buildCommand: python scripts/verify_source_catalog_snapshots.py && bash scripts/install-python-deps.sh
     startCommand: bash start-worker.sh
     envVars:
       - key: SECRET_KEY
@@ -329,7 +345,7 @@ services:
       # The queued Athena sync runs here and resolves its own sources: the LFS
       # repository from the receipt, the Drive fallback from this environment.
       - key: ATHENA_VOCABULARY_LFS_URL
-        value: https://github.com/healthkey-ai/omop-vocabularies
+        value: https://github.com/phrame-org/omop-vocabularies
       - key: ATHENA_VOCABULARY_GDRIVE_URL
         fromService:
           name: promop-staging

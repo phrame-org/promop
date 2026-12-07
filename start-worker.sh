@@ -13,4 +13,6 @@ export CELERY_WORKER_PREFETCH_MULTIPLIER="${CELERY_WORKER_PREFETCH_MULTIPLIER:-1
 # The separate queue is a rollout boundary as well as an operational label:
 # workers from before #1674 consume only Celery's default queue, so they cannot
 # discard the newly introduced task as unregistered while services roll.
-exec celery -A promop worker --loglevel=info --queues=celery,athena,suggest
+# --beat runs the schedule (CELERY_BEAT_SCHEDULE: the background Oura sync) inside
+# this worker; its state file goes where the instance can write.
+exec celery -A promop worker --loglevel=info --queues=celery,athena,suggest --beat --schedule=/tmp/celerybeat-schedule

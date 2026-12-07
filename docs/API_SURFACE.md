@@ -98,7 +98,7 @@ Grant type: `client_credentials` via `POST /o/token/`
 
 `PatientRecord` is the 286-column denormalized projection that is the core of PRomop.
 Mapped clinical data enters through OMOP tables or FHIR ingest and is re-derived
-automatically. Profile/admin values enter through HealthKey extension columns on
+automatically. Profile/admin values enter through PHRAME extension columns on
 `Person` and are copied into PatientRecord for compatibility.
 
 Base path: `/api/v1/patient-records/`
@@ -680,7 +680,7 @@ Three write paths, all with the same replace semantics:
 **A request carrying `preferences` replaces the whole object; it does not merge into it.**
 The method is PATCH and the action is called `upsert`, so the opposite is the natural
 reading, and a client built on that reading lost saved filters to it
-(healthkey-ai/exact#444). In full:
+(phrame-org/exact#444). In full:
 
 - A key **absent** from the body is **removed**. That is the only way to remove one:
   a null *inside* the object is stored as the value `null`, not treated as a delete.
@@ -819,10 +819,12 @@ Query params:
 | `include_non_standard` | no | `true` to also return non-standard concepts |
 | `page` | no | 1-based page number |
 | `page_size` | no | Defaults to 25; capped at 100 |
+| `prefer_domain_id` | no | Ranks concepts of this domain ahead of others that match equally well; a tie-break, never a filter. The Assign Concept dialog sends its table's domain, and an answer's search sends `Meas Value` (#2923) |
+| `limit` | no | An alias of `page_size` on this endpoint only (the dialogs send it); `page_size` wins when both are sent; an unusable value is ignored (#2923) |
 
 **Default scope (changed in #1465).** Only concepts usable as a mapping destination are
 returned: active (`invalid_reason` empty), and either standard (`standard_concept = 'S'`) or
-authored on this instance (`source = 'HealthKey'`, the `HK-*` vocabularies). Previously every
+authored on this instance (`source = 'HealthKey'`, the `phrame-*` vocabularies). Previously every
 concept in the vocabulary was returned — for SNOMED that is two-thirds retired. A client that
 needs the old behaviour passes `include_retired=true&include_non_standard=true`. The listing
 endpoint `GET /api/v1/concepts/` is unscoped, as before.
@@ -830,10 +832,55 @@ endpoint `GET /api/v1/concepts/` is unscoped, as before.
 `q` also matches an exact `concept_code` (case-insensitive) and, when numeric, an OMOP
 `concept_id`.
 
-Results are ordered by match quality, best first: exact code or id, exact name, name starting
-with `q`, any other match; within each, standard concepts first, then shorter names, then
-`concept_id`. (Before #1466 the order was `concept_id`.) The order is stable, so paging is
-safe. A client that pages the whole vocabulary should use `GET /api/v1/concepts/`, which stays
+Results are ordered by match quality, best first (#1466, #2923). The order is a sort key, in
+this precedence, and is stable, so paging is safe:
+
+1. **Match tier**: exact code or OMOP id; exact name or an exactly equal synonym; name or
+   synonym starting with `q`; with an optional word, a name containing the typed phrase; a
+   close match of `q` without its optional word (below); any other match.
+2. Standard concepts before non-standard.
+3. **`prefer_domain_id`**, when sent: concepts of that domain first.
+4. **Use**: a concept an approved field mapping uses or a curator ranked on the Concept to
+   Code tab, then one an approved code mapping reaches, then the rest. This reorders only
+   concepts that match equally well; it never lifts a worse name match over a better one.
+5. **The usual specimen**: a name containing `Serum or Plasma` before one that does not,
+   skipped when `q` names a specimen itself (serum, urine, blood, CSF, ... see
+   `SPECIMEN_WORDS`), since typing one is a choice.
+6. Shorter name, shorter code (in LOINC and SNOMED the older, more general concept; this
+   breaks a tie between names of equal length such as `[Measurement]` and `[Mass/volume]`),
+   then `concept_id`.
+
+**Optional word.** LOINC's unqualified name is the usual case: `Testosterone [Mass/volume] in
+Serum or Plasma` is the total testosterone, and only the exceptions say "Free". When `q` has
+the word `total` (`OPTIONAL_WORDS`) and something else of three or more characters, the text
+without it is searched too, and the concepts whose name equals or starts with that text rank
+behind a name that has the typed phrase and ahead of a looser match (the two words apart).
+
+**Answers to their question.** `Gleason grade group` is in no name of LOINC 94734-1, only in
+those of its answers (`ISUP Grade (Grade Group) 3 (Gleason score 4+3=7)`), which the vocabulary
+links with `Answer of`. One more statement finds up to 50 questions (lowest id first) of the LOINC
+answers whose name matches `q` and adds them to the list; they rank as any other match of the text, so
+`prefer_domain_id=Measurement` lifts them. Skipped for text with no token of three characters, and when `vocabulary_id`, `domain_id`
+(other than Measurement or Observation) or `standard_concept` exclude LOINC tests.
+
+**Synonyms.** LOINC names say "Ag" and "Ab" where a curator types "antigen" and "antibody",
+so a name match alone never reached them. The search also matches the synonyms in
+`suggest_synonym_term`, whose per-domain partial trigram indexes keep it fast (#1467), for the
+`Measurement` and `Observation` domains, or for the one domain the request filters on when it
+is a domain Suggest keeps synonyms for. One extra statement, at most 400 synonym rows, best
+synonym match first, taken after the request's `vocabulary_id` and `concept_class_id`; it is
+skipped for text with no token of three characters (a trigram index cannot serve it) and when
+`standard_concept` is not `S`; a synonym match joins the name matches in the same list, once per
+concept. Only standard, active concepts have synonyms there, so `include_retired` and
+`include_non_standard` add nothing to the synonym side. The embedder's drug and regimen
+search (`omop_core.api.concepts.search_queryset`) and the value-concept search keep the
+name-only match and the original ordering.
+
+The `ETag` combines the vocabulary release with a stamp of what the ranking reads (approved
+field and code mappings, ranked concepts, `RANKING_VERSION`), so a curator's approval or a
+deploy that changes the order is not answered with a `304` over the old one.
+
+A client that pages the whole vocabulary should use `GET /api/v1/concepts/`, which stays
 ordered by `concept_id`.
 
 **Request**
@@ -1136,7 +1183,7 @@ heartrate                          8867-4     /min            Heart rate
 # single LOINC for the free light chains, and both must project.
 monoclonal_protein_serum           51435-6    g/dL            M-protein band 1 [Mass/volume] in Serum by Electrophoresis
 monoclonal_protein_serum           33358-3    g/dL            Protein.monoclonal [Mass/volume] in Serum by Electrophoresis
-monoclonal_protein_urine           32730-5    mg/24h          Protein.monoclonal [Mass/time] in 24 hour Urine
+monoclonal_protein_urine           42482-0    mg/24h          Protein.monoclonal [Mass/time] in 24 hour Urine
 kappa_flc                          36916-5    mg/dL           Kappa light chains.free [Mass/volume] in Serum
 kappa_flc                          80515-0    mg/dL           Kappa light chains.free [Mass/volume] in Serum by nephelometry
 lambda_flc                         33944-0    mg/dL           Lambda light chains.free [Mass/volume] in Serum
@@ -1227,7 +1274,7 @@ OMOP table save / delete
                     _get_assessment_data     ← Observation (RECIST)
                     _get_laboratory_data     ← Measurement (see below)
                     _get_performance_data    ← Observation (ECOG, Karnofsky)
-                    _get_genetic_mutations   ← Measurement, LOINC 21636-6/21637-4/21667-1/…
+                    _get_genetic_mutations   ← Measurement, LOINC 21636-6/79208-5/103680-5/…
                     _get_cll_data            ← Measurement + Observation + ConditionOccurrence
                     _get_lymphoma_data       ← Observation + Measurement
                     _get_prior_procedures    ← ProcedureOccurrence

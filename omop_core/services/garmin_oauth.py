@@ -450,6 +450,10 @@ def _entry_day(entry):
         except ValueError:
             return None
     start, offset = _number(entry.get('startTimeInSeconds')), _number(entry.get('startTimeOffsetInSeconds'))
+    if start is None:
+        # Body composition and blood pressure are one measurement at a moment.
+        start = _number(entry.get('measurementTimeInSeconds'))
+        offset = _number(entry.get('measurementTimeOffsetInSeconds'))
     if start is None or not 0 < start < 4102444800:   # before 2100
         return None
     if offset is None or abs(offset) > 16 * 3600:
@@ -489,6 +493,12 @@ def _daily(entry, keep, _average):
         keep('active_energy', entry.get('activeKilocalories'))
     keep('basal_energy', entry.get('bmrKilocalories'))
     keep('resting_hr', _positive(entry.get('restingHeartRateInBeatsPerMinute')))
+    # The day's own range and mean: LOINC 24-hour heart rate.
+    keep('hr_24h_min', _positive(entry.get('minHeartRateInBeatsPerMinute')))
+    keep('hr_24h_max', _positive(entry.get('maxHeartRateInBeatsPerMinute')))
+    keep('hr_24h_mean', _positive(entry.get('averageHeartRateInBeatsPerMinute')))
+    if _positive(entry.get('steps')) is not None:
+        keep('flights_climbed', entry.get('floorsClimbed'))
 
 
 def _sleep(entry, keep, _average):
@@ -499,6 +509,12 @@ def _sleep(entry, keep, _average):
     else:
         seconds = _number(entry.get('durationInSeconds')) or 0.0
     keep('sleep_duration', seconds / 3600.0 if seconds > 0 else None)
+    for metric, key in (('sleep_deep_duration', 'deepSleepDurationInSeconds'),
+                        ('sleep_light_duration', 'lightSleepDurationInSeconds'),
+                        ('sleep_rem_duration', 'remSleepInSeconds'),
+                        ('sleep_awake', 'awakeDurationInSeconds')):
+        stage = _positive(entry.get(key))
+        keep(metric, None if stage is None else stage / 3600.0)
 
 
 def _hrv(entry, keep, _average):
@@ -521,8 +537,44 @@ def _user_metrics(entry, keep, _average):
     keep('vo2_max', _positive(entry.get('vo2Max')))
 
 
+def _body_comp(entry, keep, _average):
+    grams = _positive(entry.get('weightInGrams'))
+    keep('body_mass', None if grams is None else grams / 1000.0)
+    keep('body_bmi', _positive(entry.get('bodyMassIndex')))
+    keep('body_fat_pct', _positive(entry.get('bodyFatInPercent')))
+    # What a body-composition scale adds (#3048), in the units their LOINC codes take.
+    keep('body_water_pct', _positive(entry.get('bodyWaterInPercent')))
+    for metric, key in (('body_muscle_mass', 'muscleMassInGrams'), ('body_bone_mass', 'boneMassInGrams')):
+        grams = _positive(entry.get(key))
+        keep(metric, None if grams is None else grams / 1000.0)
+
+
+def _blood_pressure(entry, keep, _average):
+    keep('bp_systolic', _positive(entry.get('systolic')))
+    keep('bp_diastolic', _positive(entry.get('diastolic')))
+
+
+def _activity(entry, _keep, average):
+    # One activity is one summary of its day; the day's workout minutes are the
+    # sum of them across pushes (SUMMED_READINGS), so it is held as a reading.
+    seconds = _positive(entry.get('durationInSeconds'))
+    if seconds is not None and seconds <= 12 * 3600:
+        average('workout_minutes', {'0': seconds / 60.0})
+
+
+def _health_snapshot(entry, _keep, average):
+    # A two-minute reading the wearer starts. Its ``sdrr_hrv`` summary is the
+    # standard deviation of the R-R intervals, which is SDNN (#438); the
+    # ``rmssd_hrv`` beside it is left to the overnight HRV summary. A day's
+    # snapshots are averaged.
+    summaries = entry.get('summaries')
+    for summary in summaries if isinstance(summaries, list) else ():
+        if isinstance(summary, dict) and summary.get('summaryType') == 'sdrr_hrv':
+            average('hrv_sdnn', {'0': summary.get('avgValue')})
+
+
 # Push type -> how one of its entries is read. A type not listed here (stress,
-# epochs, activities...) is accepted and ignored: no approved Garmin mapping
+# epochs...) is accepted and ignored: no approved Garmin mapping
 # would store it.
 _READERS = {
     'dailies': _daily,
@@ -532,7 +584,14 @@ _READERS = {
     'allDayRespiration': _respiration,
     'respiration': _respiration,
     'userMetrics': _user_metrics,
+    'bodyComps': _body_comp,
+    'bloodPressures': _blood_pressure,
+    'activities': _activity,
+    'healthSnapshot': _health_snapshot,
 }
+
+# Readings whose day value is the sum of the day's summaries, not their mean.
+SUMMED_READINGS = frozenset({'workout_minutes'})
 
 
 def read_push(payload, today=None):
@@ -540,7 +599,8 @@ def read_push(payload, today=None):
 
     Never raises on the body's shape: Garmin sends again whatever is not
     answered 200, so a body with nothing this can read is read as nothing.
-    A user's day keeps the last value a body gives for a metric. Pulse ox and
+    A user's day keeps the last value a body gives for a metric, or for a
+    measurement taken at a moment (a weigh-in) the latest one. Pulse ox and
     respiration are different: they arrive as readings in several summaries
     across a day, over several pushes, so they are returned as each summary's
     ``(sum, count)`` for the caller to add to what earlier pushes held
@@ -556,6 +616,7 @@ def read_push(payload, today=None):
     earliest, latest = today - MAX_PUSH_DAY_AGE, today + timedelta(days=1)
 
     found = defaultdict(dict)        # user id -> {(metric, day): value}
+    taken = defaultdict(dict)        # user id -> {(metric, day): when it was measured}
     readings = defaultdict(lambda: defaultdict(dict))   # user id -> {(metric, day): {summary: (sum, count)}}
 
     def entries(kind):
@@ -571,10 +632,22 @@ def read_push(payload, today=None):
             if day is None or not earliest <= day <= latest:
                 continue
 
-            def keep(metric_key, value, user_id=user_id, day=day):
+            # A measurement taken at a moment (a weigh-in, a blood pressure):
+            # two of one day are both in the body, in no promised order, and
+            # the day's value is the later one, not whichever is listed last.
+            moment = _number(entry.get('measurementTimeInSeconds'))
+
+            def keep(metric_key, value, user_id=user_id, day=day, moment=moment):
                 value = _number(value)
-                if value is not None:
-                    found[user_id][(metric_key, day)] = round(value, 2)
+                if value is None:
+                    return
+                key = (metric_key, day)
+                held = taken[user_id].get(key)
+                if moment is not None and held is not None and moment < held:
+                    return
+                found[user_id][key] = round(value, 2)
+                if moment is not None:
+                    taken[user_id][key] = moment
 
             def average(metric_key, values, user_id=user_id, day=day, entry=entry):
                 total, count = _total(values)
@@ -610,7 +683,12 @@ def merge_readings(stored, incoming, today=None):
               for day, metrics in (stored if isinstance(stored, dict) else {}).items()
               if isinstance(metrics, dict)}
     samples = []
+    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
     for (metric_key, day), summaries in incoming.items():
+        if metric_key in SUMMED_READINGS and day.isoformat() < cutoff:
+            # The day's other summaries are no longer held, so this one alone
+            # would replace the day's total with a part of it.
+            continue
         held = stored.setdefault(day.isoformat(), {}).setdefault(metric_key, {})
         for summary, (total, count) in summaries.items():
             held[summary] = [round(total, 4), count]
@@ -620,8 +698,8 @@ def merge_readings(stored, incoming, today=None):
         if readings:
             samples.append(WearableSample(
                 metric_key=metric_key, date=day,
-                value=round(sum(pair[0] for pair in totals) / readings, 2)))
-    cutoff = ((today or timezone.now().date()) - timedelta(days=READINGS_KEPT_DAYS)).isoformat()
+                value=round(sum(pair[0] for pair in totals)
+                            / (1 if metric_key in SUMMED_READINGS else readings), 2)))
     stored = {day: metrics for day, metrics in stored.items() if day >= cutoff}
     return stored, samples
 

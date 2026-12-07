@@ -29,7 +29,7 @@ import MappingAccuracyAnalyticsPage from "@/components/CodeMappings/MappingAccur
 import MappingHubPage from "@/components/MappingHub/MappingHubPage";
 import { canViewMappings, isAnalystOnly, isStaffOrOrgAdmin, ownPersonId } from "@/utils/roles";
 import DiseaseCategoryPage from "@/components/MappingHub/DiseaseCategoryPage";
-import ChronicConditionOverridesPage from "@/components/MappingHub/ChronicConditionOverridesPage";
+import ChronicConditionsPage from "@/components/MappingHub/ChronicConditionsPage";
 import TherapyMappingPage from "@/components/TherapyMappings/TherapyMappingPage";
 import OrgLogin from "@/components/Auth/OrgLogin";
 import OrgSignup from "@/components/Auth/OrgSignup";
@@ -105,12 +105,13 @@ function AppRoutes() {
   // An analyst-only account sees no patient data (#2416): its home is the
   // Code Mapping page, and the patient pages send it there.
   const analystOnly = isAnalystOnly(currentUser);
-  // Garmin's consent page returns to "/?garmin=<outcome>" (#2802). A patient's
+  // Garmin's, Oura's and WHOOP's consent pages return to "/?garmin=<outcome>"
+  // (#2802), "/?oura=<outcome>" (#2900) and "/?whoop=<outcome>". A patient's
   // home is their record; an account that is also staff or a professional has
   // the patient list there, so it is taken on to its own record, where the
   // Wearables tab shows the outcome (#2816).
   const ownRecordId = ownPersonId(currentUser);
-  const garminReturn = ownRecordId != null && new URLSearchParams(location.search).has("garmin")
+  const garminReturn = ownRecordId != null && ["garmin", "oura", "whoop"].some((name) => new URLSearchParams(location.search).has(name))
     ? `/patient/${ownRecordId}${location.search}`
     : null;
 
@@ -201,7 +202,8 @@ function AppRoutes() {
       <Route path="/therapy-mappings" element={mappingRoute(<TherapyMappingPage />)} />
       <Route path="/relevance-signals" element={mappingRoute(<RelevanceSignalsPage />)} />
       <Route path="/disease-category-mappings" element={mappingRoute(<DiseaseCategoryPage />)} />
-      <Route path="/chronic-condition-overrides" element={mappingRoute(<ChronicConditionOverridesPage />)} />
+      <Route path="/chronic-conditions" element={mappingRoute(<ChronicConditionsPage />)} />
+      <Route path="/chronic-condition-overrides" element={<Navigate to="/chronic-conditions?tab=overrides" replace />} />
       <Route
         path="/profile"
         element={

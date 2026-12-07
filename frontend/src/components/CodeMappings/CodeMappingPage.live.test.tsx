@@ -109,7 +109,7 @@ describeLive("CodeMappingPage against a live backend", () => {
     expect(values[0]).toBe("");                       // uncoded is a real answer
     expect(values).toContain("LOINC");                // Measurement domain
     expect(values).not.toContain("NDC");              // that is a Drug system
-    expect(values.some((v) => v.startsWith("HK-"))).toBe(false);
+    expect(values.some((v) => v.startsWith("phrame-"))).toBe(false);
 
     // Switching domain re-scopes the list against the live catalogue.
     fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "Drug" } });

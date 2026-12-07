@@ -87,6 +87,8 @@ def _stub_ranker(monkeypatch, pick, confidence=None, note='high confidence: fits
                  'confidence': confidence, 'ranker': 'anthropic'}] if alternatives else None
         return chosen, note, alts
     monkeypatch.setattr('omop_core.mapping.suggestions.rank_candidates', rank)
+    # In Both mode the second ranker is the reranker; this stands in for whichever runs.
+    monkeypatch.setattr('omop_core.mapping.suggestions.rank_candidates_reranker', rank)
     return seen
 
 

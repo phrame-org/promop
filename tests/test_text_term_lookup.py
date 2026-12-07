@@ -121,7 +121,7 @@ def test_an_unknown_term_is_queued_with_its_context_and_axis_filtered_candidates
     assert row.source_unit_evidence == [{'code': 'mmol/L', 'display': 'mmol/L', 'count': 1}]
     assert row.domain_id == 'Measurement' and row.omop_table == 'measurement'
     # No placeholder concept for a document phrasing.
-    assert not Concept.objects.filter(vocabulary_id='HK-Labs').exists()
+    assert not Concept.objects.filter(vocabulary_id='phrame-labs').exists()
 
 
 def test_a_second_sighting_counts_and_does_not_ask_the_ranker_again(client, glucose):

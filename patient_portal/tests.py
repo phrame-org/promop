@@ -507,8 +507,9 @@ class FhirUploadStringLabValueTest(FhirUploadBase):
                     'category': [{'coding': [{
                         'system': 'http://terminology.hl7.org/CodeSystem/observation-category',
                         'code': 'laboratory'}]}],
-                    'code': {'coding': [{'system': 'http://loinc.org', 'code': '21908-9-riss',
-                                         'display': 'R-ISS stage'}], 'text': 'R-ISS stage'},
+                    'code': {'coding': [{'system': 'https://healthkey.ai/fhir/CodeSystem/hk-observation',
+                                         'code': 'hko:r-iss-stage', 'display': 'R-ISS stage'}],
+                             'text': 'R-ISS stage'},
                     'valueString': 'R-ISS III',
                 }},
             ],
@@ -578,7 +579,7 @@ class FhirUploadStringLabValueTest(FhirUploadBase):
                     ],
                 }},
                 _obs('21908-9', 'ISS stage', 'ISS II'),
-                _obs('21908-9-riss', 'R-ISS stage', 'R-ISS III'),
+                _obs('hko:r-iss-stage', 'R-ISS stage', 'R-ISS III'),
             ],
         }
         bundle_bytes = json.dumps(bundle).encode('utf-8')
@@ -685,7 +686,7 @@ def _make_fl_bundle():
                 'id': 'cond-fl-001',
                 'subject': {'reference': f'Patient/{patient_id}'},
                 'code': {'text': 'Follicular Lymphoma', 'coding': [
-                    {'system': 'http://snomed.info/sct', 'code': '413448000',
+                    {'system': 'http://snomed.info/sct', 'code': '308121000',
                      'display': 'Follicular non-Hodgkin lymphoma'},
                 ]},
                 'onsetDateTime': '2020-06-01',
@@ -1182,7 +1183,7 @@ class FhirUploadComponentIdsTest(FhirUploadBase):
 # ---------------------------------------------------------------------------
 
 class FhirUploadRegimenHygieneTest(FhirUploadBase):
-    """Unmatched regimen names are quarantined under HK-Regimen (never minted
+    """Unmatched regimen names are quarantined under phrame-regimen (never minted
     under HemOnc), real HemOnc name matches win, and invalid inbound HemOnc
     concept_ids are rejected rather than persisted."""
 
@@ -1257,7 +1258,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
             'FHIR upload minted a fake HemOnc concept',
         )
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Regimen', concept_code='hkr:ac-t',
+            vocabulary_id='phrame-regimen', concept_code='hkr:ac-t',
         )
         self.assertIsNone(quarantine.standard_concept)
         self.assertEqual(quarantine.source, 'HealthKey')
@@ -1278,7 +1279,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         de = DrugExposure.objects.get(drug_source_value='AC-T')
         self.assertEqual(de.drug_concept_id, matched.concept_id)
         self.assertFalse(Concept.objects.filter(
-            vocabulary_id='HK-Regimen', concept_code='hkr:ac-t',
+            vocabulary_id='phrame-regimen', concept_code='hkr:ac-t',
         ).exists())
         self.assertFalse(RegimenMappingGap.objects.filter(
             normalized_name='ac-t',
@@ -1344,7 +1345,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
     def test_supplemental_rxnav_miss_quarantined_not_crash(self):
         """RxNav returning nothing for a supplemental MedicationRequest must
         not crash the upload (drug_concept is NOT NULL) — the name is
-        quarantined under HK-Drug instead."""
+        quarantined under phrame-drug instead."""
         def mutate(bundle):
             self._add_medication_request(bundle, {
                 'coding': [{
@@ -1358,7 +1359,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         self.assertIn(resp.status_code, [200, 201], msg=getattr(resp, 'data', ''))
 
         de = DrugExposure.objects.get(drug_source_value='99999999')
-        self.assertEqual(de.drug_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(de.drug_concept.vocabulary_id, 'phrame-drug')
         self.assertIsNone(de.drug_concept.standard_concept)
         self.assertFalse(
             Concept.objects.filter(
@@ -1446,7 +1447,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         self.assertIn(resp.status_code, [200, 201], msg=getattr(resp, 'data', ''))
 
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Observation', concept_code='hko:loinc-99999-9',
+            vocabulary_id='phrame-observation', concept_code='hko:loinc-99999-9',
         )
         self.assertIsNone(quarantine.standard_concept)
         self.assertEqual(quarantine.source, 'HealthKey')
@@ -1462,7 +1463,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
 
     def test_procedure_unknown_snomed_quarantined_under_hk_procedure(self):
         """The default bundle's breast-biopsy procedure (SNOMED 387713003, not
-        loaded locally) must quarantine under HK-Procedure — never mint under
+        loaded locally) must quarantine under phrame-procedure — never mint under
         SNOMED, never fall back to an arbitrary Procedure concept."""
         from omop_core.models import ProcedureOccurrence, RegimenMappingGap
         resp = self._upload()
@@ -1475,7 +1476,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
             'FHIR upload minted a concept under SNOMED',
         )
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Procedure', concept_code='hkp:snomed-387713003',
+            vocabulary_id='phrame-procedure', concept_code='hkp:snomed-387713003',
         )
         self.assertIsNone(quarantine.standard_concept)
         self.assertEqual(quarantine.source, 'HealthKey')
@@ -1508,7 +1509,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
 
     def test_mixed_case_regimen_acronym_quarantined_as_regimen(self):
         """Short mixed-case acronyms (VRd, KRd) are regimen names, not generic
-        drugs — they quarantine under HK-Regimen, not HK-Drug."""
+        drugs — they quarantine under phrame-regimen, not phrame-drug."""
         def mutate(bundle):
             for entry in bundle['entry']:
                 resource = entry['resource']
@@ -1518,7 +1519,7 @@ class FhirUploadRegimenHygieneTest(FhirUploadBase):
         resp = self._upload(mutate)
         self.assertIn(resp.status_code, [200, 201], msg=getattr(resp, 'data', ''))
         quarantine = Concept.objects.get(
-            vocabulary_id='HK-Regimen', concept_code='hkr:vrd',
+            vocabulary_id='phrame-regimen', concept_code='hkr:vrd',
         )
         de = DrugExposure.objects.get(drug_source_value='VRd')
         self.assertEqual(de.drug_concept_id, quarantine.concept_id)
@@ -7298,6 +7299,7 @@ class ConceptSearchTest(_ConceptFixtureBase):
             'concept_class_id': 'Clinical Finding',
             'standard_concept': 'S',
             'invalid_reason': None,
+            'is_code_mapping_target': False,
         })
 
     def test_search_result_carries_vocabulary_version(self):
@@ -7430,8 +7432,8 @@ class ConceptSearchTest(_ConceptFixtureBase):
                 870005,  # exact code
                 870004,  # exact name
                 870003,  # prefix, standard
+                870001,  # contains, standard: every standard concept before a non-standard one
                 870002,  # prefix, non-standard
-                870001,  # contains
             ],
         )
 
@@ -9153,8 +9155,8 @@ class OrgVocabularyUsageAPITest(TestCase):
             9800001, 'Breast cancer', '254837009', 'SNOMED', 'Condition',
         )
         self.hk = self._concept(
-            2000000101, 'HealthKey wearable stride', 'HK-WEAR-STRIDE',
-            'HK-Wearable', 'Measurement', source='HealthKey',
+            2000000101, 'HealthKey wearable stride', 'phrame-wear-stride',
+            'phrame-wearable', 'Measurement', source='HealthKey',
         )
         self.fhir = self._concept(
             9800003, 'FHIR-coded legacy row', 'FHIR-LEGACY', 'FHIR', 'Observation',
@@ -16729,7 +16731,7 @@ class UserlessOAuthTokenDetailTest(TestCase):
     """An OAuth2 client_credentials token has no resource owner
     (AccessToken.user is None), so request.user is None on the patient-record
     detail/write handlers. They must fail *closed* (per-patient denial -> 404),
-    never 500. Regression for healthkey-ai/promop#330.
+    never 500. Regression for phrame-org/promop#330.
     """
 
     @classmethod
@@ -18513,7 +18515,7 @@ class WearableHrvStatisticTest(TestCase):
         # SDNN keeps the genuine LOINC; RMSSD has none and is locally minted.
         self.assertEqual(WEARABLE_CONCEPT_CODE['hrv_sdnn'], '80404-7')
         self.assertEqual(WEARABLE_CONCEPT_VOCAB['hrv_sdnn'], 'LOINC')
-        self.assertEqual(WEARABLE_CONCEPT_VOCAB['hrv_rmssd'], 'HK-Wearable')
+        self.assertEqual(WEARABLE_CONCEPT_VOCAB['hrv_rmssd'], 'phrame-wearable')
 
     def test_rmssd_is_not_mapped_to_a_loinc_code(self):
         """Guards the specific regression: aliasing RMSSD onto an SDNN code."""
@@ -18524,7 +18526,7 @@ class WearableHrvStatisticTest(TestCase):
             WEARABLE_CONCEPT_VOCAB['hrv_rmssd'], 'LOINC',
             'RMSSD has no LOINC concept — verified against a full Athena load. '
             'Mapping it to any LOINC code misstates the statistic.')
-        self.assertTrue(WEARABLE_CONCEPT_CODE['hrv_rmssd'].startswith('HK-'))
+        self.assertTrue(WEARABLE_CONCEPT_CODE['hrv_rmssd'].startswith('phrame-'))
 
     def _parse_fit_with_messages(self, messages):
         """Run parse_garmin_fit against synthetic FIT messages.
@@ -18718,7 +18720,7 @@ class WearableUploadEndpointTest(TestCase):
 
         # Create concepts for wearable metrics in the vocabulary and domain each
         # metric actually uses — most are LOINC, four are locally-minted
-        # HK-Wearable, and four are Observation-domain. upload_wearable resolves
+        # phrame-wearable, and four are Observation-domain. upload_wearable resolves
         # by (vocabulary_id, concept_code) and routes on concept.domain_id, so a
         # fixture that flattens either would not exercise the real behaviour.
         from omop_core.services.mappings import (
@@ -18782,7 +18784,7 @@ class WearableUploadEndpointTest(TestCase):
         # fixture cannot vouch for a mapping Athena would reject.
         # The vocabulary must be the genuine 'Type Concept', not a TEST stub:
         # upload_wearable rejects a 32865 row from any other vocabulary, because
-        # lab_results.sync can mint a shadow row at that id under HK-Labs.
+        # lab_results.sync can mint a shadow row at that id under phrame-labs.
         type_domain = Domain.objects.get(domain_id='Type Concept')
         type_vocab, _ = Vocabulary.objects.get_or_create(
             vocabulary_id='Type Concept',
@@ -18884,10 +18886,10 @@ class WearableUploadEndpointTest(TestCase):
                 person=self.person, observation_concept=rhr_concept).exists())
 
     def test_locally_minted_metric_resolves_in_hk_vocabulary(self):
-        """HK-Wearable metrics resolve by (vocabulary_id, concept_code).
+        """phrame-wearable metrics resolve by (vocabulary_id, concept_code).
 
         walking_step_length has no LOINC equivalent, so it is minted under
-        HK-Wearable. A LOINC-scoped lookup would miss it and drop the sample.
+        phrame-wearable. A LOINC-scoped lookup would miss it and drop the sample.
         """
         from omop_core.models import Measurement
 
@@ -18997,7 +18999,7 @@ class WearableUploadEndpointTest(TestCase):
     def test_shadow_type_concept_is_rejected(self):
         """A locally-minted row at 32865 must not be used as provenance.
 
-        lab_results.sync._ensure_concept mints concept_id 32865 into HK-Labs
+        lab_results.sync._ensure_concept mints concept_id 32865 into phrame-labs
         when Athena is absent. Accepting it would type every wearable row with
         a HealthKey concept squatting a genuine Athena id (#415).
         """
@@ -19007,11 +19009,11 @@ class WearableUploadEndpointTest(TestCase):
 
         before = Measurement.objects.filter(person=self.person).count()
         Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
-            defaults={'vocabulary_name': 'HK-Labs', 'vocabulary_concept_id': 0},
+            vocabulary_id='phrame-labs',
+            defaults={'vocabulary_name': 'phrame-labs', 'vocabulary_concept_id': 0},
         )
         Concept.objects.filter(concept_id=WEARABLE_TYPE_CONCEPT_ID).update(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             concept_code='hkl:fallback-32865',
             source='HealthKey',
         )
@@ -19202,9 +19204,10 @@ class WearableUploadEndpointTest(TestCase):
             person=self.person, observation_source_value='oura_steps', value_as_number=8200).exists())
         self.assertTrue(Measurement.objects.filter(
             person=self.person, measurement_source_value='oura_hrv_rmssd', value_as_number=52).exists())
-        # No Oura mapping is approved, so each code is queued for a curator.
-        self.assertFalse(SourceCodeConceptMapping.objects.filter(
-            source_vocabulary_id='Oura', status='approved').exists())
+        # Of these codes only activity time is seeded approved (#3048); the rest wait for a curator.
+        self.assertEqual(set(SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Oura', status='approved', source_code__in=held,
+        ).values_list('source_code', flat=True)) - {'oura_active_minutes'}, set())
         self.assertTrue(SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Oura', source_code='oura_steps').exists())
 
@@ -19538,6 +19541,11 @@ class GarminSyncEndpointTest(TestCase):
 
     def test_a_metric_with_no_garmin_mapping_is_kept_unresolved_and_queued(self):
         from omop_core.models import Measurement, SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966, so this is an instance where
+        # seed_wearable_device_mappings has not run since the code was added:
+        # no row for it at all.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         resp, _ = self._sync([self._sample('body_mass', 70.0), self._sample('steps', 9200.0)])
         self.assertEqual(resp.data['samples_created'], 2)
         self.assertEqual(resp.data['unmapped_samples'], 0)
@@ -19777,6 +19785,73 @@ class GarminSyncEndpointTest(TestCase):
         resp, _ = self._sync([self._sample('steps', 9300.0)])
         self.assertEqual(resp.data['replaced'], 0)
         self.assertEqual(self._values('steps'), [9200.0, 9300.0])
+
+    # -- another device's reading of the same metric (#3053) ----------------------
+
+    def _another_devices_row(self, metric_key, value, code, vocabulary='Oura'):
+        """A reading another device stored for the day: its own code, and the
+        inventory entry that says whose code it is."""
+        from omop_core.models import Measurement, PatientSourceCode
+        from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+        from omop_core.services.pk import next_pk_batch
+        from omop_core.signals import suppress_patient_record_refresh
+        pk = next_pk_batch(Measurement, 'measurement_id', 1)[0]
+        with suppress_patient_record_refresh():
+            Measurement.objects.create(
+                measurement_id=pk, person=self.person,
+                measurement_concept=self.wearable_concepts[metric_key], measurement_date=self.day,
+                measurement_type_concept_id=WEARABLE_TYPE_CONCEPT_ID, value_as_number=value,
+                measurement_source_value=code)
+        PatientSourceCode.objects.get_or_create(
+            person=self.person, source_value=code, source_vocabulary_id=vocabulary,
+            omop_table='measurement')
+        return pk
+
+    def test_a_value_another_device_stored_for_the_day_is_not_a_duplicate(self):
+        """Oura said 52 for the night and so does Garmin: both readings are kept."""
+        from omop_core.models import Measurement
+        theirs = self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        resp, _ = self._sync([self._sample('resting_hr', 52.0)])
+        self.assertEqual(resp.data['samples_created'], 1)
+        self.assertEqual(resp.data['duplicates_skipped'], 0)
+        self.assertEqual(self._values('resting_hr'), [52.0, 52.0])
+        self.assertEqual(
+            sorted(Measurement.objects.filter(
+                person=self.person, measurement_date=self.day,
+                measurement_concept=self.wearable_concepts['resting_hr'],
+            ).values_list('measurement_source_value', flat=True)),
+            ['oura_resting_hr', 'resting_hr'])
+        self.assertTrue(Measurement.objects.filter(pk=theirs).exists())
+
+    def test_a_repeat_beside_another_devices_equal_value_keeps_both_rows(self):
+        """The same sync again: Garmin's own row is the duplicate, and neither
+        it nor Oura's equal row is removed."""
+        from omop_core.models import Measurement
+        theirs = self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        self._sync([self._sample('resting_hr', 52.0)])
+        resp, _ = self._sync([self._sample('resting_hr', 52.0)])
+        self.assertEqual(resp.data['samples_created'], 0)
+        self.assertEqual(resp.data['duplicates_skipped'], 1)
+        self.assertEqual(self._values('resting_hr'), [52.0, 52.0])
+        self.assertTrue(Measurement.objects.filter(pk=theirs).exists())
+
+    def test_a_new_value_replaces_this_devices_row_and_leaves_the_other_devices(self):
+        from omop_core.models import Measurement
+        theirs = self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        self._sync([self._sample('resting_hr', 52.0)])
+        self._sync([self._sample('resting_hr', 54.0)])
+        self.assertEqual(self._values('resting_hr'), [52.0, 54.0])
+        self.assertEqual(Measurement.objects.get(pk=theirs).value_as_number, 52)
+
+    def test_a_row_under_a_code_no_device_holds_is_still_already_stored(self):
+        """Without an inventory entry naming another device, a row at the
+        concept is read as before: the value is already there."""
+        from omop_core.models import PatientSourceCode
+        self._another_devices_row('resting_hr', 52.0, 'oura_resting_hr')
+        PatientSourceCode.objects.filter(person=self.person).delete()
+        resp, _ = self._sync([self._sample('resting_hr', 52.0)])
+        self.assertEqual(resp.data['duplicates_skipped'], 1)
+        self.assertEqual(self._values('resting_hr'), [52.0])
 
     # -- history ----------------------------------------------------------------
 
@@ -21519,7 +21594,7 @@ class PartialPatchValueColumnTest(TestCase):
 
     def test_row_level_patch_still_coerces_a_boolean_assertion(self):
         """The stored source value supplies the context a partial write omits."""
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             f'/api/v1/measurements/{m.measurement_id}/',
             {'value_as_string': 'yes'}, format='json')
@@ -21529,7 +21604,7 @@ class PartialPatchValueColumnTest(TestCase):
         self.assertEqual(m.value_as_number, 1)
 
     def test_row_level_patch_still_rejects_a_bad_assertion_value(self):
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             f'/api/v1/measurements/{m.measurement_id}/',
             {'value_as_string': 'sort of'}, format='json')
@@ -21539,7 +21614,7 @@ class PartialPatchValueColumnTest(TestCase):
 
     def test_bulk_update_coerces_a_boolean_assertion_the_same_way(self):
         """Parity with the row level path, which reads it off the instance."""
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id, 'value_as_string': 'yes'}],
@@ -21550,7 +21625,7 @@ class PartialPatchValueColumnTest(TestCase):
         self.assertEqual(m.value_as_number, 1)
 
     def test_bulk_update_rejects_a_bad_assertion_value(self):
-        m = self._measurement(measurement_source_value='8659-8')
+        m = self._measurement(measurement_source_value='13197004')
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id, 'value_as_string': 'sort of'}],
@@ -21566,7 +21641,7 @@ class PartialPatchValueColumnTest(TestCase):
             'measurement_concept': self.m_concept.concept_id,
             'measurement_date': '2024-02-02',
             'measurement_type_concept': self.type_concept.concept_id,
-            'measurement_source_value': '8659-8',
+            'measurement_source_value': '13197004',
             'value_as_string': 'yes',
         }, format='json')
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
@@ -21577,7 +21652,7 @@ class PartialPatchValueColumnTest(TestCase):
     def test_an_explicit_number_wins_over_the_stored_string(self):
         """Patching an assertion from 1 to 0 must not stay true."""
         m = self._measurement(
-            measurement_source_value='8659-8', value_as_number=1,
+            measurement_source_value='13197004', value_as_number=1,
             value_as_string='True')
         resp = self.client.patch(
             f'/api/v1/measurements/{m.measurement_id}/',
@@ -21589,7 +21664,7 @@ class PartialPatchValueColumnTest(TestCase):
 
     def test_bulk_update_explicit_number_wins_too(self):
         m = self._measurement(
-            measurement_source_value='8659-8', value_as_number=1,
+            measurement_source_value='13197004', value_as_number=1,
             value_as_string='True')
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
@@ -21607,7 +21682,7 @@ class PartialPatchValueColumnTest(TestCase):
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id,
-              'measurement_source_value': '8659-8'}],
+              'measurement_source_value': '13197004'}],
             format='json')
         self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
         m.refresh_from_db()
@@ -21620,7 +21695,7 @@ class PartialPatchValueColumnTest(TestCase):
         resp = self.client.patch(
             '/api/v1/measurements/bulk_update/',
             [{'measurement_id': m.measurement_id,
-              'measurement_source_value': '8659-8'}],
+              'measurement_source_value': '13197004'}],
             format='json')
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, resp.data)
         m.refresh_from_db()
@@ -23525,9 +23600,9 @@ class CodeMappingApiTest(TestCase):
     """Tests for the /api/v1/code-mappings/ endpoints.
 
     Fixtures deliberately put an *external* code system on the source side and
-    a different concept on the destination. The suite used to map HK-Wearable
+    a different concept on the destination. The suite used to map phrame-wearable
     codes to the very concepts carrying them, which encoded the direction bug
-    of #834 -- an HK-* vocabulary is where destinations are minted, never a
+    of #834 -- an phrame-* vocabulary is where destinations are minted, never a
     system codes arrive in.
     """
 
@@ -23554,7 +23629,7 @@ class CodeMappingApiTest(TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         cls.labs_vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={
                 'vocabulary_name': 'HealthKey Labs',
                 'vocabulary_reference': 'HealthKey local vocabulary',
@@ -23612,19 +23687,19 @@ class CodeMappingApiTest(TestCase):
             source_code='M-PROTEIN, SERUM',
             source_code_description='M-protein, serum',
             target_concept=cls.minted,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
-            origin_system='hk-labs',
+            origin_system='phrame-labs',
             occurrence_count=14,
         )
 
     def setUp(self):
-        # Migration 0201 seeds production HK-Labs mappings. These endpoint
+        # Migration 0201 seeds production phrame-labs mappings. These endpoint
         # tests use a deliberately tiny mapping fixture and assert its counts,
         # so keep the production seed rows out of this isolated fixture.
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
         self.client = APIClient()
 
     def test_hospital_system_context_is_display_only_in_list_and_detail(self):
@@ -23687,18 +23762,18 @@ class CodeMappingApiTest(TestCase):
         """A mapping with no source code system must not borrow its destination's.
 
         The old serializer fell back to the destination concept's vocabulary,
-        which is how HK-Wearable came to be displayed as a source code system.
+        which is how phrame-wearable came to be displayed as a source code system.
         """
         self.client.force_authenticate(user=self.staff)
         resp = self.client.get('/api/v1/code-mappings/')
         row = next(r for r in resp.data if r['source_code'] == 'M-PROTEIN, SERUM')
         self.assertEqual(row['source_vocabulary_id'], '')
-        self.assertEqual(row['destination_vocabulary_id'], 'HK-Labs')
+        self.assertEqual(row['destination_vocabulary_id'], 'phrame-labs')
 
     def test_hk_vocabulary_rejected_as_source_code_system(self):
         self.client.force_authenticate(user=self.staff)
         resp = self.client.post('/api/v1/code-mappings/', {
-            'source_vocabulary_id': 'HK-Labs',
+            'source_vocabulary_id': 'phrame-labs',
             'source_code': 'SOMETHING',
             'destination_concept_id': self.standard.concept_id,
             'omop_table': 'measurement',
@@ -23708,8 +23783,8 @@ class CodeMappingApiTest(TestCase):
 
     def test_model_rejects_hk_source_vocabulary(self):
         mapping = SourceCodeConceptMapping(
-            source_vocabulary_id='HK-Wearable',
-            source_code='HK-WEAR-STEP-LENGTH',
+            source_vocabulary_id='phrame-wearable',
+            source_code='phrame-wear-step-length',
             target_concept=self.minted,
         )
         with self.assertRaises(DjangoValidationError):
@@ -24160,7 +24235,7 @@ class CodeMappingApiTest(TestCase):
             omop_table='measurement',
         )
         # Scoped to the two codes at issue -- setUp's 'M-PROTEIN, SERUM' and the
-        # one above. The HK-Labs seed migration (#972) puts ~147 blank-vocabulary
+        # one above. The phrame-labs seed migration (#972) puts ~147 blank-vocabulary
         # rows in every test database, and this test is about whether two uncoded
         # codes collide, not about the size of the table.
         self.assertEqual(
@@ -24332,7 +24407,7 @@ class CodeMappingApiTest(TestCase):
         self.assertEqual(response.data, {'found': False})
 
     def _mint_payload(self):
-        return {'vocabulary_id': 'HK-Labs', 'concept_name': 'Protein test custom',
+        return {'vocabulary_id': 'phrame-labs', 'concept_name': 'Protein test custom',
                 'concept_code': 'mint-test', 'domain_id': 'Measurement'}
 
     def test_mint_requires_review_and_confirmation(self):
@@ -24352,7 +24427,7 @@ class CodeMappingApiTest(TestCase):
         self.assertGreaterEqual(concept.pk, 2_000_000_000)
         self.assertEqual(concept.source, 'HealthKey')
         self.assertIsNone(concept.standard_concept)
-        self.assertEqual(concept.vocabulary_id, 'HK-Labs')
+        self.assertEqual(concept.vocabulary_id, 'phrame-labs')
         self.assertFalse(SourceCodeConceptMapping.objects.filter(target_concept=concept).exists())
         self.assertEqual(self.client.post(url, {**mint, 'none_match': True}, format='json').status_code, 409)
 
@@ -24510,10 +24585,10 @@ class CodeMappingApiTest(TestCase):
             # lab has no code system and that is normal, not an omission.
             self.assertEqual(systems[0]['vocabulary_id'], '', domain_id)
             self.assertTrue(systems[0]['label'], domain_id)
-            # HK-* is where destinations are minted, never a system codes
+            # phrame-* is where destinations are minted, never a system codes
             # arrive in -- the whole of #834.
             self.assertFalse(
-                any(v['vocabulary_id'].startswith('HK-') for v in systems), domain_id,
+                any(v['vocabulary_id'].startswith('phrame-') for v in systems), domain_id,
             )
         # Scoped, not one flat list: an NDC is a drug code, not a lab code.
         self.assertIn('NDC', {v['vocabulary_id'] for v in by_domain['Drug']})
@@ -24528,8 +24603,8 @@ class CodeMappingApiTest(TestCase):
         dest_ids = {v['vocabulary_id'] for v in dest}
         # A curator re-points into standard vocabularies, so those need tabs.
         self.assertIn('LOINC', dest_ids)
-        self.assertIn('HK-Labs', dest_ids)
-        self.assertTrue(next(v for v in dest if v['vocabulary_id'] == 'HK-Labs')['is_local'])
+        self.assertIn('phrame-labs', dest_ids)
+        self.assertTrue(next(v for v in dest if v['vocabulary_id'] == 'phrame-labs')['is_local'])
         self.assertFalse(next(v for v in dest if v['vocabulary_id'] == 'LOINC')['is_local'])
 
     def test_reference_does_not_offer_icd10cm_as_a_destination_scope(self):
@@ -24696,13 +24771,13 @@ class CodeMappingServiceTokenReadTest(TestCase):
             source_vocabulary_id='urn:oid:2.340.1', source_code='MPROT',
             source_code_description='M protein, serum', target_concept=cls.concept,
             destination_vocabulary_id='LOINC', omop_table='measurement',
-            status='approved', origin='import', origin_system='hk-labs',
+            status='approved', origin='import', origin_system='phrame-labs',
         )
         cls.proposed = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='urn:oid:2.340.1', source_code='MPROT2',
             source_code_description='M protein, serum (old)', target_concept=cls.concept,
             destination_vocabulary_id='LOINC', omop_table='measurement',
-            status='proposed', origin='import', origin_system='hk-labs',
+            status='proposed', origin='import', origin_system='phrame-labs',
         )
         # One patient's result behind the approved code: what a curator sees as
         # a sample, and what a machine reader must not.
@@ -24718,7 +24793,7 @@ class CodeMappingServiceTokenReadTest(TestCase):
         )
 
     def setUp(self):
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
 
     @staticmethod
     def _bearer(secret):
@@ -24892,7 +24967,7 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
     """Approving a re-pointed mapping must rewrite the rows already stored.
 
     Without this, approval only changes what the *next* import produces, so a
-    patient whose bundle is never re-sent keeps the minted HK-* concept forever
+    patient whose bundle is never re-sent keeps the minted phrame-* concept forever
     and the curator's decision never reaches the data.
     """
 
@@ -24910,7 +24985,7 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         cls.labs_vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={'vocabulary_name': 'HealthKey Labs', 'vocabulary_reference': 'local',
                       'vocabulary_version': 'local', 'vocabulary_concept_id': 0},
         )
@@ -24956,11 +25031,11 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
             source_vocabulary_id='',
             source_code='M-PROTEIN, SERUM',
             target_concept=self.minted,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
-            origin_system='hk-labs',
+            origin_system='phrame-labs',
             occurrence_count=14,
         )
         self.row = self._measurement(
@@ -25012,8 +25087,8 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
         """A code ingest wrote as observations, mapped under Observation."""
         mapping = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='', source_code='FOLATE', target_concept=self.minted,
-            destination_vocabulary_id='HK-Labs', domain_id='Observation', omop_table='observation',
-            status='approved', origin='import', origin_system='hk-labs',
+            destination_vocabulary_id='phrame-labs', domain_id='Observation', omop_table='observation',
+            status='approved', origin='import', origin_system='phrame-labs',
         )
         row = self._observation(7781001, self.person, self.minted.concept_id, date(2026, 8, 12), Decimal('12.5'))
         provenance = ProvenanceRecord.objects.create(
@@ -25128,7 +25203,7 @@ class CodeMappingRepointTest(RunsRepointJobsMixin, TestCase):
         )
         mapping = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='', source_code='History of Alcohol Use', target_concept=self.minted,
-            domain_id='Condition', omop_table='condition', status='proposed', origin='import', origin_system='hk-labs',
+            domain_id='Condition', omop_table='condition', status='proposed', origin='import', origin_system='phrame-labs',
         )
         row = self._measurement(8892102, 0, date(2026, 8, 12), None, source_value='History of Alcohol Use')
         resp = self.client.patch(f'/api/v1/code-mappings/{mapping.id}/', {
@@ -25444,8 +25519,8 @@ class CodeMappingResolutionTest(TestCase):
 
     def setUp(self):
         # These rule tests assert exact mapping counts for their own inputs;
-        # omit the unrelated deploy-time HK-Labs seed rows from migration 0201.
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        # omit the unrelated deploy-time phrame-labs seed rows from migration 0201.
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
 
     def test_loinc_source_direct_fallback_is_materialized_in_sccm(self):
         """A direct hit populates the effective SCCM cache for later callers."""
@@ -25478,8 +25553,9 @@ class CodeMappingResolutionTest(TestCase):
         self.assertEqual(concept.concept_id, target.concept_id)
         self.assertEqual(mapping.status, 'approved')
 
-    def test_unresolvable_code_mints_and_proposes(self):
-        """Minting is the final fallback, after the suggestion service declines."""
+    def test_unresolvable_lab_code_is_queued_with_no_destination_and_nothing_is_minted(self):
+        """No phrame-labs concept is created (#2922): the code waits in the queue for a
+        curator to pick a standard concept or mint one through the mint endpoint."""
         from unittest.mock import patch
 
         with patch(
@@ -25488,20 +25564,18 @@ class CodeMappingResolutionTest(TestCase):
         ):
             concept, mapping = resolve_source_code(
                 source_code='MPS', source_vocabulary_id='', source_text='M-PROTEIN, SERUM',
-                omop_table='measurement', source_system='hk-labs',
+                omop_table='measurement', source_system='phrame-labs',
             )
         self.assertIsNone(concept)
-        self.assertEqual(mapping.target_concept.vocabulary_id, 'HK-Labs')
-        self.assertEqual(mapping.target_concept.source, 'HealthKey')
-        self.assertIsNone(mapping.target_concept.standard_concept)
-        self.assertGreaterEqual(mapping.target_concept.concept_id, 2_000_000_000)
+        self.assertIsNone(mapping.target_concept_id)
+        self.assertFalse(Concept.objects.filter(vocabulary_id='phrame-labs').exists())
 
         self.assertEqual(mapping.status, 'proposed')
         self.assertEqual(mapping.origin, 'import')
-        self.assertEqual(mapping.origin_system, 'hk-labs')
+        self.assertEqual(mapping.origin_system, 'phrame-labs')
         self.assertEqual(mapping.occurrence_count, 1)
 
-    def test_repeat_sighting_mints_once_and_counts(self):
+    def test_repeat_sighting_mints_nothing_and_counts(self):
         from unittest.mock import patch
 
         with patch(
@@ -25511,13 +25585,13 @@ class CodeMappingResolutionTest(TestCase):
             for _ in range(3):
                 resolve_source_code(
                     source_code='MPS', source_text='M-PROTEIN, SERUM',
-                    omop_table='measurement', source_system='hk-labs',
+                    omop_table='measurement', source_system='phrame-labs',
                 )
         self.assertEqual(SourceCodeConceptMapping.objects.filter(source_code='MPS').count(), 1)
         self.assertEqual(
             SourceCodeConceptMapping.objects.get(source_code='MPS').occurrence_count, 3,
         )
-        self.assertEqual(Concept.objects.filter(vocabulary_id='HK-Labs').count(), 1)
+        self.assertFalse(Concept.objects.filter(vocabulary_id='phrame-labs').exists())
 
     def test_approved_mapping_overrides_a_direct_concept_hit(self):
         """Rule 2: overriding a wrong automatic resolution is what an approved
@@ -25601,7 +25675,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
             )
 
     def setUp(self):
-        SourceCodeConceptMapping.objects.filter(origin_system='hk-labs-seed').delete()
+        SourceCodeConceptMapping.objects.filter(origin_system='phrame-labs-seed').delete()
 
     def _concept(self, concept_id, code, vocabulary, domain, class_id, standard):
         return Concept.objects.create(
@@ -25654,7 +25728,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
     def test_minted_placeholder_yields_to_a_standard_concept_loaded_later(self):
         concept, queued = self._resolve_before_load('1807630', 'RxNorm', 'drug_exposure')
         self.assertIsNone(concept)
-        self.assertEqual(queued.target_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(queued.target_concept.vocabulary_id, 'phrame-drug')
         loaded = self._concept(
             40_000_101, '1807630', self.rxnorm, self.drug_domain, 'Quant Clinical Drug', 'S',
         )
@@ -25681,7 +25755,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
         self.assertIsNone(concept)
         self.assertEqual(mapping.pk, queued.pk)
         self.assertEqual(mapping.status, 'proposed')
-        self.assertEqual(mapping.target_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(mapping.target_concept.vocabulary_id, 'phrame-drug')
 
     def _hcpcs_j_code(self, code='J9041', concept_id=40_000_201):
         hcpcs, _ = Vocabulary.objects.get_or_create(
@@ -25800,7 +25874,7 @@ class CodeMappingLoadedSinceProposalTest(TestCase):
 
         self.assertIsNone(concept)
         self.assertEqual(mapping.status, 'rejected')
-        self.assertEqual(mapping.target_concept.vocabulary_id, 'HK-Drug')
+        self.assertEqual(mapping.target_concept.vocabulary_id, 'phrame-drug')
 
     def test_curator_edit_during_promotion_is_kept(self):
         from unittest.mock import patch
@@ -27559,7 +27633,7 @@ class CodeMappingRepointSafetyTest(RunsRepointJobsMixin, TestCase):
         )
         self.mapping = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='', source_code='GLUCOSE',
-            target_concept=self.minted, destination_vocabulary_id='HK-Labs',
+            target_concept=self.minted, destination_vocabulary_id='phrame-labs',
             omop_table='measurement', status='proposed', origin='import',
         )
 
@@ -27720,7 +27794,7 @@ class CodeMappingRepointSafetyTest(RunsRepointJobsMixin, TestCase):
             source_vocabulary_id='',
             source_code='SFLC-K',                              # what the mapping is keyed on
             source_code_description='SERUM FREE LIGHT CHAIN KAPPA',
-            target_concept=self.minted, destination_vocabulary_id='HK-Labs',
+            target_concept=self.minted, destination_vocabulary_id='phrame-labs',
             omop_table='measurement', status='proposed', origin='import',
         )
         resp = self.client.patch(f'/api/v1/code-mappings/{mapping.id}/', {
@@ -27780,7 +27854,7 @@ class CodeMappingRepointSafetyTest(RunsRepointJobsMixin, TestCase):
             organization=org_a,
             source_vocabulary_id='http://open.epic.com/FHIR/StructureDefinition/observation-flowsheet-id',
             source_code='10627', target_concept=self.minted,
-            destination_vocabulary_id='HK-Labs', omop_table='measurement',
+            destination_vocabulary_id='phrame-labs', omop_table='measurement',
             status='proposed', origin='import',
         )
 
@@ -28616,7 +28690,7 @@ class MappingApprovalRoleTest(TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         cls.vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={
                 'vocabulary_name': 'HealthKey Labs',
                 'vocabulary_reference': 'HealthKey local vocabulary',
@@ -28656,7 +28730,7 @@ class MappingApprovalRoleTest(TestCase):
         self.client.force_authenticate(user=self.doctor)
         self.assertEqual(self.client.get('/api/v1/code-mappings/').status_code, status.HTTP_200_OK)
         resp = self.client.post('/api/v1/code-mappings/', {
-            'source_vocabulary_id': 'HK-Labs', 'source_code': 'doc-1',
+            'source_vocabulary_id': 'phrame-labs', 'source_code': 'doc-1',
             'source_code_description': 'Doctor tries', 'target_concept': self.concept.concept_id,
         }, format='json')
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
@@ -28794,7 +28868,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-CODE',
             source_code_description='Test code for approval',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
@@ -28817,7 +28891,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-UNAPPROVE',
             source_code_description='Test un-approve',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='approved',
             origin='import',
@@ -28840,7 +28914,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-DEL',
             source_code_description='Test delete approved',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='approved',
             origin='import',
@@ -28885,7 +28959,7 @@ class MappingApprovalRoleTest(TestCase):
         def row(code, row_status):
             return SourceCodeConceptMapping.objects.create(
                 source_vocabulary_id='', source_code=code, source_code_description='x',
-                target_concept=self.concept, destination_vocabulary_id='HK-Labs',
+                target_concept=self.concept, destination_vocabulary_id='phrame-labs',
                 omop_table='measurement', status=row_status, origin='import',
             )
         proposed = row('ANALYST-APPROVE', 'proposed')
@@ -28927,7 +29001,7 @@ class MappingApprovalRoleTest(TestCase):
             source_code='APPROVAL-TEST-ADMIN',
             source_code_description='Test admin approve',
             target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs',
+            destination_vocabulary_id='phrame-labs',
             omop_table='measurement',
             status='proposed',
             origin='import',
@@ -32450,7 +32524,7 @@ class CodeMappingLockTest(TestCase):
             defaults={'concept_class_name': 'Lab Test', 'concept_class_concept_id': 0},
         )
         labs_vocab, _ = Vocabulary.objects.get_or_create(
-            vocabulary_id='HK-Labs',
+            vocabulary_id='phrame-labs',
             defaults={
                 'vocabulary_name': 'HealthKey Labs',
                 'vocabulary_reference': 'HealthKey local vocabulary',
@@ -34281,7 +34355,7 @@ class BulkOmopProvenanceOrganizationTest(TestCase):
             organization=org,
             source_vocabulary_id='http://open.epic.com/FHIR/StructureDefinition/observation-flowsheet-id',
             source_code='10627', target_concept=self.concept,
-            destination_vocabulary_id='HK-Labs', omop_table='measurement',
+            destination_vocabulary_id='phrame-labs', omop_table='measurement',
             status='proposed', origin='import',
         )
 
@@ -35170,7 +35244,7 @@ class AnalystRoleScopeTest(TestCase):
                       [r['person_id'] for r in self._rows(self.client.get('/api/patient-info/'))])
         # Reading is the whole of it: no mapping, synonym, choice, Suggest or lock.
         self.assertEqual(self.client.post('/api/v1/code-mappings/', {
-            'source_vocabulary_id': 'HK-Labs', 'source_code': 'doc-2', 'source_code_description': 'x',
+            'source_vocabulary_id': 'phrame-labs', 'source_code': 'doc-2', 'source_code_description': 'x',
         }, format='json').status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(self.client.post('/api/v1/code-mappings/suggest/', {}, format='json').status_code,
                          status.HTTP_403_FORBIDDEN)
@@ -36458,6 +36532,34 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertIsNone(after['code_expires_at'])
         self.assertIsNotNone(after['last_connected_at'])
 
+    def test_summary_gives_a_phone_its_own_aggregates_and_daily_series(self):
+        tokens = self._connect()
+        self._sync(tokens, self._steps_records(4000, 6000))
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        PatientRecord.objects.filter(person=self.person).update(median_daily_steps_30d=7000)
+        answer = APIClient().get(url, **auth)
+        self.assertEqual(answer.status_code, 200, answer.content)
+        body = answer.json()
+        self.assertEqual(set(body), {'last_sync_at', 'coverage_ratio', 'metrics'})
+        by_field = {m['field']: m for m in body['metrics']}
+        steps = by_field['median_daily_steps_30d']
+        self.assertEqual(steps['value'], 7000)
+        self.assertEqual(set(steps), {'field', 'label', 'metric', 'statistic', 'aggregate', 'value',
+                                      'window', 'days', 'sources'})
+        self.assertTrue(any(d['value'] == 10000 for d in steps['days']))
+        self.assertIsNone(by_field['vo2_max_avg_30d']['value'])
+        self.assertEqual(answer['Cache-Control'], 'no-store')
+
+    def test_summary_needs_the_phones_own_token(self):
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
+        self.assertEqual(APIClient().get(url).status_code, 401)
+        import uuid
+        other = f'/api/v1/sdk/users/{uuid.uuid4()}/wearable-summary/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        self.assertEqual(APIClient().get(other, **auth).status_code, 403)
+
     def test_a_code_is_eight_characters_shown_once_and_stored_as_a_digest(self):
         from omop_core.models import OpenWearablesConnection
         made = self._as(self.identity).post(self.CODE, {'time_zone': 'Europe/Warsaw'}, format='json')
@@ -36679,7 +36781,7 @@ class OpenWearablesEndpointTest(TestCase):
         response, _ = self._sync(tokens, [
             *self._steps_records(1000),
             self._record('HKQuantityTypeIdentifierDistanceWalkingRunning', 2, at, 'furlong', record_id='bad-unit'),
-            self._record('HKQuantityTypeIdentifierHeartRate', 71, at, 'bpm', record_id='general-hr'),
+            self._record('HKQuantityTypeIdentifierBloodGlucose', 99, at, 'mg/dL', record_id='glucose'),
             self._record('HKQuantityTypeIdentifierStepCount', 'many', at, record_id='bad-value'),
             self._record('HKQuantityTypeIdentifierStepCount', 5, 'yesterday', record_id='bad-time'),
             'not a record',
@@ -36688,7 +36790,7 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(data['stored'], 1)
         self.assertEqual(data['rejected'], 4)
-        self.assertEqual(data['unrecognized'], ['HKQuantityTypeIdentifierHeartRate'])
+        self.assertEqual(data['unrecognized'], ['HKQuantityTypeIdentifierBloodGlucose'])
         self.assertEqual(self._values('steps'), [1000.0])
         self.assertEqual(self._values('distance'), [])
 
@@ -37110,6 +37212,91 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertIn('Closed 1 day total(s).', out.getvalue())
         self.assertEqual(OpenWearablesDay.objects.get().seen, {})
 
+    # -- Apple Watch types (#2963) --
+
+    def _sync_body(self, tokens, records=(), workouts=(), sleep=()):
+        from omop_core.services.derivation_jobs import FakeDispatcher, use_dispatcher
+        body = {'provider': 'apple', 'sdkVersion': '1.0.0', 'syncTimestamp': '2026-11-23T10:00:00Z',
+                'data': {'records': list(records), 'sleep': list(sleep), 'workouts': list(workouts)}}
+        with use_dispatcher(FakeDispatcher()):
+            return self._post(f'/api/v1/sdk/users/{tokens["user_id"]}/sync', body,
+                              token=tokens['access_token'])
+
+    def test_watch_types_are_stored_under_their_apple_codes_and_wait_for_a_mapping(self):
+        from omop_core.models import Measurement, SourceCodeConceptMapping
+        tokens = self._connect()
+        day = self.day.isoformat()
+        hr = lambda value, hour, rid: self._record(
+            'HKQuantityTypeIdentifierHeartRate', value, f'{day}T{hour}:00:00Z', 'bpm', record_id=rid)
+        response = self._sync_body(
+            tokens,
+            records=[hr(60, 17, 'h1'), hr(120, 18, 'h2'), hr(90, 19, 'h3'),
+                     self._record('HKCategoryTypeIdentifierMindfulSession', 0, f'{day}T18:00:00Z',
+                                  None, end=f'{day}T18:10:00Z', record_id='m1')],
+            workouts=[{'id': 'w1', 'type': 'running', 'startDate': f'{day}T17:00:00Z',
+                       'endDate': f'{day}T17:30:00Z', 'values': []}],
+            sleep=[{'id': 'r1', 'stage': 'rem', 'startDate': f'{day}T07:00:00Z', 'endDate': f'{day}T08:30:00Z'}])
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()['unrecognized'], [])
+        stored = {m.measurement_source_value: m.value_as_number
+                  for m in Measurement.objects.filter(person=self.person, measurement_date=self.day)}
+        base = 'HKQuantityTypeIdentifierHeartRate'
+        self.assertEqual(stored[base], 90.0)
+        self.assertEqual(stored[base + '#min'], 60.0)
+        self.assertEqual(stored[base + '#max'], 120.0)
+        self.assertEqual(stored['HKCategoryTypeIdentifierMindfulSession'], 10.0)
+        self.assertEqual(stored['HKWorkoutType#minutes'], 30.0)
+        self.assertEqual(stored['HKWorkoutType#count'], 1.0)
+        # Each is a code in the Apple queue, proposed, for a curator.
+        queued = SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Apple', source_code__startswith='HKWorkoutType')
+        self.assertEqual({row.status for row in queued}, {'proposed'})
+        # Unresolved rows, since nothing approved them.
+        self.assertTrue(all(m.measurement_concept_id == 0 for m in Measurement.objects.filter(
+            person=self.person, measurement_source_value__in=[base, base + '#min', base + '#max'])))
+
+    def test_a_second_batch_moves_the_stored_highest_heart_rate(self):
+        from omop_core.models import Measurement
+        tokens = self._connect()
+        day = self.day.isoformat()
+        for value, rid in ((100, 'a'), (140, 'b'), (130, 'c')):
+            self._sync_body(tokens, records=[self._record(
+                'HKQuantityTypeIdentifierHeartRate', value, f'{day}T18:00:00Z', 'bpm', record_id=rid)])
+        rows = Measurement.objects.filter(
+            person=self.person, measurement_source_value='HKQuantityTypeIdentifierHeartRate#max')
+        self.assertEqual([m.value_as_number for m in rows], [140.0])
+
+    def test_unrecognized_types_are_counted_per_connection_and_an_administrator_reads_them(self):
+        tokens = self._connect()
+        at = f'{self.day.isoformat()}T18:00:00Z'
+        for rid in ('a', 'b'):
+            self._sync_body(tokens, records=[
+                self._record('HKQuantityTypeIdentifierBloodGlucose', 99, at, 'mg/dL', record_id=rid)])
+        url = '/api/v1/open-wearables/unrecognized-types/'
+        admin = Identity.objects.create_user(email='ow-staff@test.com', password='pw')
+        admin.is_staff = True
+        admin.save()
+        data = self._as(admin).get(url).json()
+        self.assertEqual(data['connections'], 1)
+        self.assertEqual(len(data['types']), 1)
+        row = data['types'][0]
+        self.assertEqual((row['type'], row['records'], row['phones']),
+                         ('HKQuantityTypeIdentifierBloodGlucose', 2, 1))
+        # Counts and dates only, never a reading. Checked by the keys returned:
+        # searching the text for the value (99) also matches a timestamp's
+        # microseconds, which failed about one run in ten.
+        self.assertEqual(set(data), {'types', 'connections'})
+        self.assertEqual(set(row), {'type', 'records', 'phones', 'first_seen', 'last_seen'})
+        narrowed = self._as(admin).get(url, {'person_id': self.other_person.person_id}).json()
+        self.assertEqual(narrowed, {'types': [], 'connections': 0})
+        self.assertEqual(self._as(admin).get(url, {'person_id': 'x'}).status_code, 400)
+
+    def test_only_an_administrator_reads_what_phones_send_unread(self):
+        url = '/api/v1/open-wearables/unrecognized-types/'
+        self.assertIn(APIClient().get(url).status_code, (401, 403))
+        self.assertEqual(self._as(self.identity).get(url).status_code, 403)
+        self.assertEqual(self._as(self.provider).get(url).status_code, 403)
+
 
 @override_settings(PROVISIONAL_DATA_ENABLED=True, PROVISIONAL_CONFIDENCE_FLOOR=70)
 class WearableSourceCodesTest(RunsRepointJobsMixin, TestCase):
@@ -37130,7 +37317,7 @@ class WearableSourceCodesTest(RunsRepointJobsMixin, TestCase):
         cls.admin = Identity.objects.create_user(
             email='wearable-codes-admin@test.com', password='pw', is_staff=True)
         # As Athena ships them: the LOINC concepts are standard, the local
-        # wearable ones (HK-Wearable) are not. A proposal's destination has to
+        # wearable ones (phrame-wearable) are not. A proposal's destination has to
         # be one or the other for a row to be written from it.
         Concept.objects.filter(
             concept_id__in=[c.concept_id for c in cls.wearable_concepts.values()],
@@ -37221,7 +37408,7 @@ class WearableSourceCodesTest(RunsRepointJobsMixin, TestCase):
 
     def test_a_proposal_to_a_local_wearable_concept_qualifies(self):
         """RMSSD has no LOINC: its concept is local and not standard, and still a destination."""
-        self.assertEqual(self.wearable_concepts['hrv_rmssd'].vocabulary_id, 'HK-Wearable')
+        self.assertEqual(self.wearable_concepts['hrv_rmssd'].vocabulary_id, 'phrame-wearable')
         self._propose('hrv_rmssd')
         self._sync([self._sample('hrv_rmssd', 48.0)])
 
@@ -37727,6 +37914,10 @@ class WearableCodesBesideOtherCodesTest(RunsRepointJobsMixin, TestCase):
 
     def test_a_queued_device_code_is_not_an_import_row_whose_description_is_a_row_key(self):
         from omop_core.models import SourceCodeConceptMapping
+        # Garmin's weight is seeded since #2966; without its row the sync has
+        # to queue the code itself, which is the row this test is about.
+        SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', source_code='body_mass').delete()
         self._sync([self._sample('body_mass', 70.0)])
         queued = SourceCodeConceptMapping.objects.get(source_vocabulary_id='Garmin', source_code='body_mass')
         self.assertNotEqual(queued.origin, 'import')
@@ -37828,3 +38019,1080 @@ class WearableCodesBesideOtherCodesTest(RunsRepointJobsMixin, TestCase):
         record = self._record()
         self.assertIn(record['activity_trend_30d'], ('improving', 'stable', 'declining'))
         self.assertEqual(record['provisional_fields'].get('activity_trend_30d'), 85)
+
+
+@override_settings(
+    OURA_CLIENT_ID='oura-client-id', OURA_CLIENT_SECRET='oura-secret-NOT-REAL', OURA_REDIRECT_URI='',
+    GARMIN_TOKEN_KEY=_GARMIN_TOKEN_KEY, GARMIN_TOKEN_KEY_FALLBACKS=[],
+    APP_BASE_URL='https://promop.example.test',
+)
+class OuraOAuthEndpointTest(TestCase):
+    """An Oura account linked by OAuth, and the sync from Oura's API (#2900).
+
+    Oura's own endpoints are patched: tests/test_oura_oauth.py covers what is
+    sent to them. These cover who may connect, what a callback stores, what a
+    sync writes and to whom, and disconnecting.
+    """
+
+    STATUS = '/api/v1/oura/connection/'
+    START = '/api/v1/oura/oauth/start/'
+    CALLBACK = '/api/v1/oura/oauth/callback/'
+    SYNC = '/api/v1/oura/sync/'
+
+    @classmethod
+    def setUpTestData(cls):
+        from patient_portal.models import PatientUser
+
+        WearableUploadEndpointTest.setUpTestData.__func__(cls)
+        cls.day = timezone.now().date() - timedelta(days=2)
+        cls.other_person = Person.objects.create(person_id=99003, family_name='Other', given_name='Ola')
+        PatientRecord.objects.create(person=cls.other_person)
+        cls.other_identity = Identity.objects.create_user(email='ola-other@test.com', password='pw')
+        PatientUser.objects.create(identity=cls.other_identity, person=cls.other_person)
+        cls.provider = Identity.objects.create_user(email='oura-provider@test.com', password='pw')
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def _as(self, identity):
+        c = APIClient()
+        c.force_login(identity)
+        return c
+
+    def _tokens(self, access='oura-access-AAAA', refresh='oura-refresh-RRRR', hours=24):
+        from omop_core.services.oura_oauth import Tokens
+        return Tokens(access_token=access, refresh_token=refresh,
+                      access_expires_at=timezone.now() + timedelta(hours=hours))
+
+    def _start(self, client):
+        from urllib.parse import parse_qs, urlsplit
+        response = client.post(self.START)
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        return parse_qs(urlsplit(response.data['authorize_url']).query)['state'][0]
+
+    def _return(self, client, **query):
+        from unittest import mock
+        with mock.patch('omop_core.services.oura_oauth.exchange_code', return_value=self._tokens()) as exchange:
+            response = client.get(self.CALLBACK, query)
+        return response, exchange
+
+    def _consent(self, identity=None):
+        client = self._as(identity or self.identity)
+        return self._return(client, code='the-code', state=self._start(client))
+
+    def _connect(self, person=None, **fields):
+        from omop_core.models import OuraConnection
+        from omop_core.services import oura_oauth
+        row = OuraConnection(person=person or self.person)
+        oura_oauth.store_tokens(row, self._tokens())
+        for name, value in fields.items():
+            setattr(row, name, value)
+        row.save()
+        return row
+
+    def _days(self, steps=8200, sleep=True):
+        day = self.day.isoformat()
+        documents = {'activity': [{'day': day, 'steps': steps, 'high_activity_time': 600,
+                                   'medium_activity_time': 1200, 'active_calories': 410}],
+                     'sleep': [], 'spo2': [], 'vo2': []}
+        if sleep:
+            documents['sleep'] = [{'day': day, 'type': 'long_sleep', 'total_sleep_duration': 25200,
+                                   'average_hrv': 52, 'lowest_heart_rate': 48, 'average_breath': 14.5}]
+        return documents
+
+    def _sync(self, documents=None, identity=None, body=None, **fetched):
+        from unittest import mock
+        from omop_core.services import oura_oauth
+        result = oura_oauth.Fetched(documents=documents if documents is not None else self._days(), **fetched)
+        with mock.patch('omop_core.services.oura_oauth.fetch_days', return_value=result) as fetch:
+            response = self._as(identity or self.identity).post(self.SYNC, body or {}, format='json')
+        return response, fetch
+
+    def _steps(self):
+        from omop_core.models import Observation
+        return sorted(float(v) for v in Observation.objects.filter(
+            person=self.person, observation_source_value='oura_steps').values_list('value_as_number', flat=True))
+
+    def test_sync_reports_how_many_documents_oura_sent_and_how_many_values_were_read(self):
+        self._connect()
+        response, _ = self._sync()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['documents_returned'], {'activity': 1, 'sleep': 1, 'spo2': 0, 'vo2': 0})
+        self.assertGreater(response.data['samples_read'], 0)
+
+    def test_an_empty_answer_from_oura_is_told_apart_from_documents_that_held_nothing_readable(self):
+        self._connect()
+        empty = {'activity': [], 'sleep': [], 'spo2': [], 'vo2': []}
+        response, _ = self._sync(documents=empty)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['documents_returned'], {'activity': 0, 'sleep': 0, 'spo2': 0, 'vo2': 0})
+        self.assertEqual((response.data['samples_read'], response.data['samples_created']), (0, 0))
+
+        # Documents arrived, but none has a field the reader knows.
+        odd = dict(empty, activity=[{'day': self.day.isoformat(), 'unknown_field': 1}])
+        from omop_core.models import OuraConnection
+        OuraConnection.objects.filter(person=self.person).update(last_sync_at=None)
+        response, _ = self._sync(documents=odd)
+        self.assertEqual(response.data['documents_returned']['activity'], 1)
+        self.assertEqual((response.data['samples_read'], response.data['samples_created']), (0, 0))
+
+    # ── Status and start ────────────────────────────────────────────────────
+
+    def test_status_says_whether_it_is_set_up_and_whether_the_patient_is_connected(self):
+        response = self._as(self.identity).get(self.STATUS)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {'configured': True, 'connected': False, 'connected_at': None,
+                                         'last_sync_at': None, 'synced_through': None})
+        self._connect()
+        data = self._as(self.identity).get(self.STATUS).data
+        self.assertTrue(data['connected'])
+        # Never a token.
+        self.assertEqual(set(data), {'configured', 'connected', 'connected_at', 'last_sync_at', 'synced_through'})
+        with override_settings(OURA_CLIENT_SECRET=''):
+            self.assertFalse(self._as(self.identity).get(self.STATUS).data['configured'])
+            self.assertEqual(self._as(self.identity).post(self.START).status_code, 503)
+        with override_settings(GARMIN_TOKEN_KEY=''):
+            self.assertFalse(self._as(self.identity).get(self.STATUS).data['configured'])
+
+    def test_start_returns_ouras_consent_page_and_leaves_its_nonce_in_the_session(self):
+        from urllib.parse import parse_qs, urlsplit
+        from omop_core.services import oura_oauth
+        client = self._as(self.identity)
+        response = client.post(self.START)
+        self.assertEqual(response.status_code, 200, response.data)
+        url = urlsplit(response.data['authorize_url'])
+        self.assertEqual((url.netloc, url.path), ('cloud.ouraring.com', '/oauth/authorize'))
+        params = {key: values[0] for key, values in parse_qs(url.query).items()}
+        self.assertEqual(params['client_id'], 'oura-client-id')
+        self.assertEqual(params['redirect_uri'], 'https://promop.example.test/api/v1/oura/oauth/callback/')
+        read = oura_oauth.read_state(params['state'])
+        self.assertEqual((read.person_id, read.identity_id), (self.person.person_id, self.identity.pk))
+        self.assertEqual(client.session['oura_oauth_nonce'], read.nonce)
+        self.assertNotIn('oura-secret-NOT-REAL', response.data['authorize_url'])
+
+    def test_only_a_signed_in_patient_may_start_read_end_or_sync(self):
+        for method, url in (('get', self.STATUS), ('delete', self.STATUS), ('post', self.START),
+                            ('post', self.SYNC)):
+            self.assertIn(getattr(APIClient(), method)(url).status_code, (401, 403), (method, url))
+            self.assertEqual(getattr(self._as(self.provider), method)(url).status_code, 403, (method, url))
+            delegated = APIClient()
+            delegated.force_authenticate(user=self.identity)
+            self.assertEqual(getattr(delegated, method)(url).status_code, 403, (method, url))
+
+    def test_start_is_refused_when_the_record_is_off(self):
+        from unittest import mock
+        with mock.patch('patient_portal.api.oura_oauth.record_permitted', return_value=False):
+            self.assertEqual(self._as(self.identity).post(self.START).status_code, 403)
+
+    # ── Callback ────────────────────────────────────────────────────────────
+
+    def test_the_callback_stores_the_connection_with_encrypted_tokens(self):
+        from omop_core.models import OuraConnection
+        from omop_core.services import garmin_oauth, oura_oauth
+        client = self._as(self.identity)
+        state = self._start(client)
+        response, exchange = self._return(client, code='the-code', state=state)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], '/?oura=connected')
+        self.assertEqual(response['Referrer-Policy'], 'no-referrer')
+        exchange.assert_called_once_with('the-code', oura_oauth.read_state(state).verifier)
+        row = OuraConnection.objects.get(person=self.person)
+        self.assertEqual(row.connected_by_id, self.identity.pk)
+        self.assertNotIn('oura-access-AAAA', row.access_token)
+        self.assertEqual(garmin_oauth.decrypt(row.access_token), 'oura-access-AAAA')
+        self.assertEqual(garmin_oauth.decrypt(row.refresh_token), 'oura-refresh-RRRR')
+        self.assertIsNone(row.last_sync_at)
+        # The nonce is spent: the same state is good once.
+        again, _ = self._return(client, code='the-code', state=state)
+        self.assertEqual(again['Location'], '/?oura=error')
+
+    def test_the_callback_finishes_only_for_the_browser_that_started(self):
+        from omop_core.models import OuraConnection
+        state = self._start(self._as(self.identity))
+        # Another browser, signed in as the same account but holding no nonce.
+        other_browser, exchange = self._return(self._as(self.identity), code='c', state=state)
+        self.assertEqual(other_browser['Location'], '/?oura=error')
+        # Another account, whatever it holds.
+        client = self._as(self.other_identity)
+        self._start(client)
+        other_account, exchange = self._return(client, code='c', state=state)
+        self.assertEqual(other_account['Location'], '/?oura=error')
+        # Signed out.
+        out, _ = self._return(APIClient(), code='c', state=state)
+        self.assertEqual(out['Location'], '/?oura=error')
+        exchange.assert_not_called()
+        self.assertFalse(OuraConnection.objects.exists())
+
+    def test_a_state_for_another_record_is_refused(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        from omop_core.services import oura_oauth
+        client = self._as(self.identity)
+        self._start(client)
+        # A genuine nonce, but a state naming somebody else's record.
+        nonce = client.session['oura_oauth_nonce']
+        forged = oura_oauth.new_state(self.other_person.person_id, self.identity.pk)
+        with mock.patch('omop_core.services.oura_oauth.new_state', return_value=forged):
+            session = client.session
+            session['oura_oauth_nonce'] = oura_oauth.read_state(forged).nonce
+            session.save()
+        with mock.patch('omop_core.services.oura_oauth.revoke') as revoke:
+            response, _ = self._return(client, code='c', state=forged)
+        self.assertEqual(response['Location'], '/?oura=error')
+        self.assertNotEqual(nonce, '')
+        revoke.assert_called_once_with('oura-access-AAAA')
+        self.assertFalse(OuraConnection.objects.exists())
+
+    def test_declining_on_ourcs_page_is_reported_and_stores_nothing(self):
+        from omop_core.models import OuraConnection
+        client = self._as(self.identity)
+        response, exchange = self._return(client, state=self._start(client), error='access_denied')
+        self.assertEqual(response['Location'], '/?oura=denied')
+        exchange.assert_not_called()
+        self.assertFalse(OuraConnection.objects.exists())
+
+    def test_a_failed_exchange_is_an_error_and_stores_nothing(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        from omop_core.services import oura_oauth
+        client = self._as(self.identity)
+        state = self._start(client)
+        with mock.patch('omop_core.services.oura_oauth.exchange_code',
+                        side_effect=oura_oauth.OuraOAuthError(oura_oauth.DENIED, 400)):
+            response = client.get(self.CALLBACK, {'code': 'c', 'state': state})
+        self.assertEqual(response['Location'], '/?oura=error')
+        self.assertFalse(OuraConnection.objects.exists())
+
+    def test_a_record_switched_off_while_on_ouras_page_is_not_connected_and_the_token_is_revoked(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        client = self._as(self.identity)
+        state = self._start(client)
+        with mock.patch('patient_portal.api.oura_oauth.record_permitted', return_value=False), \
+                mock.patch('omop_core.services.oura_oauth.revoke') as revoke:
+            response, _ = self._return(client, code='c', state=state)
+        self.assertEqual(response['Location'], '/?oura=error')
+        revoke.assert_called_once_with('oura-access-AAAA')
+        self.assertFalse(OuraConnection.objects.exists())
+
+    def test_connecting_again_revokes_the_earlier_token_and_starts_the_reading_afresh(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        self._connect(last_sync_at=timezone.now(), synced_through=self.day)
+        with mock.patch('omop_core.services.oura_oauth.revoke') as revoke:
+            response, _ = self._consent()
+        self.assertEqual(response['Location'], '/?oura=connected')
+        revoke.assert_called_once_with('oura-access-AAAA')
+        row = OuraConnection.objects.get()
+        self.assertIsNone(row.last_sync_at)
+        self.assertIsNone(row.synced_through)
+
+    # ── Sync ────────────────────────────────────────────────────────────────
+
+    def test_a_sync_stores_the_days_under_ouras_own_codes(self):
+        from omop_core.models import Measurement, OuraConnection, WearableUpload
+        self._connect()
+        response, fetch = self._sync()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertGreater(response.data['samples_created'], 0)
+        self.assertEqual(self._steps(), [8200.0])
+        self.assertTrue(Measurement.objects.filter(
+            person=self.person, measurement_source_value='oura_hrv_rmssd', value_as_number=52).exists())
+        upload = WearableUpload.objects.get(person=self.person)
+        self.assertEqual(upload.device_type, 'oura')
+        self.assertTrue(upload.filename.startswith('Oura Ring sync '))
+        # The first sync reads ninety days; what it read is remembered.
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 90)
+        self.assertEqual(response.data['start_date'], start.isoformat())
+        row = OuraConnection.objects.get()
+        self.assertEqual(row.synced_through, end)
+        self.assertIsNotNone(row.last_sync_at)
+        self.assertEqual((response.data['unavailable'], response.data['incomplete']), ([], False))
+
+    # ── The background sync ────────────────────────────────────────────────
+
+    def _background(self, connection_id, documents=None, **fetched):
+        from unittest import mock
+        from omop_core.services import oura_oauth
+        from patient_portal.tasks import OURA_BACKGROUND_BUDGET_SECONDS, sync_oura_account_task
+        result = oura_oauth.Fetched(documents=documents if documents is not None else self._days(), **fetched)
+        with mock.patch('omop_core.services.oura_oauth.fetch_days', return_value=result) as fetch, \
+                mock.patch('patient_portal.api.oura_oauth.time.monotonic', return_value=1000.0):
+            outcome = sync_oura_account_task(connection_id)
+        if fetch.called:
+            # A worker's time, not a web request's.
+            self.assertEqual(fetch.call_args.kwargs['deadline'], 1000.0 + OURA_BACKGROUND_BUDGET_SECONDS)
+        return outcome, fetch
+
+    def test_the_background_sync_stores_an_accounts_days_with_nobody_signed_in(self):
+        from omop_core.models import OuraConnection, WearableUpload
+        row = self._connect(connected_by=self.identity)
+        outcome, _ = self._background(row.pk)
+        self.assertEqual(outcome, 'synced')
+        self.assertEqual(self._steps(), [8200.0])
+        self.assertIsNotNone(OuraConnection.objects.get().last_sync_at)
+        # The same monthly history row a patient's own sync writes to, in their name.
+        upload = WearableUpload.objects.get(person=self.person, device_type='oura')
+        self.assertEqual(upload.uploaded_by_id, self.identity.pk)
+        # A later round replaces the day, as the patient's own sync does.
+        OuraConnection.objects.update(last_sync_at=timezone.now() - timedelta(hours=4))
+        self._background(row.pk, self._days(steps=9100))
+        self.assertEqual(self._steps(), [9100.0])
+        self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='oura').count(), 1)
+        # Right after a sync there is nothing to read again.
+        outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'recent')
+        fetch.assert_not_called()
+
+    def test_the_background_sync_is_only_for_the_account_that_is_still_the_records_patient(self):
+        from patient_portal.models import PatientUser
+        # Nobody recorded as having connected it.
+        row = self._connect()
+        outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'unlinked')
+        fetch.assert_not_called()
+        # Connected by an account that is not this record's patient (any more).
+        type(row).objects.filter(pk=row.pk).update(connected_by=self.other_identity)
+        self.assertEqual(self._background(row.pk)[0], 'unlinked')
+        # The patient's account, deactivated.
+        type(row).objects.filter(pk=row.pk).update(connected_by=self.identity)
+        type(self.identity).objects.filter(pk=self.identity.pk).update(is_active=False)
+        self.assertEqual(self._background(row.pk)[0], 'unlinked')
+        type(self.identity).objects.filter(pk=self.identity.pk).update(is_active=True)
+        self.assertTrue(PatientUser.objects.filter(identity=self.identity, person=self.person).exists())
+        self.assertEqual(self._background(row.pk)[0], 'synced')
+
+    def test_the_background_sync_writes_nothing_for_a_record_that_is_off_or_a_dead_connection(self):
+        from unittest import mock
+        from omop_core.services import oura_oauth
+        from patient_portal.tasks import sync_oura_account_task
+        row = self._connect(connected_by=self.identity)
+        with mock.patch('patient_portal.api.oura_oauth.record_permitted', return_value=False):
+            outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'refused-403')
+        fetch.assert_not_called()
+        # Oura no longer accepts the tokens: left for the patient to reconnect,
+        # and Oura is not asked again every round.
+        refused = oura_oauth.OuraOAuthError(oura_oauth.RECONNECT, status=409)
+        with mock.patch('omop_core.services.oura_oauth.fresh_access_token', side_effect=refused) as asked:
+            self.assertEqual(sync_oura_account_task(row.pk), 'reconnect')
+            self.assertEqual(sync_oura_account_task(row.pk), 'reconnect-wait')
+            self.assertEqual(asked.call_count, 1)
+        self.assertEqual(self._steps(), [])
+        self.assertTrue(type(row).objects.filter(pk=row.pk).exists())
+        # Connecting again ends the wait.
+        type(row).objects.filter(pk=row.pk).update(connected_at=timezone.now())
+        self.assertEqual(self._background(row.pk)[0], 'synced')
+        # A connection removed since it was queued.
+        self.assertEqual(sync_oura_account_task(row.pk + 1000), 'gone')
+
+    def test_the_round_queues_only_accounts_not_read_lately_never_read_first_and_only_once(self):
+        from unittest import mock
+        from django.core.cache import cache
+        from patient_portal import tasks
+        stale = self._connect(last_sync_at=timezone.now() - timedelta(hours=5))
+        never = self._connect(person=self.other_person)
+        fresh_person = Person.objects.create(person_id=99004, family_name='Fresh', given_name='Fay')
+        self._connect(person=fresh_person, last_sync_at=timezone.now() - timedelta(minutes=30))
+        with mock.patch.object(tasks.sync_oura_account_task, 'apply_async') as queued, \
+                mock.patch('omop_core.services.oura_oauth.configured', return_value=True):
+            self.assertEqual(tasks.sync_oura_accounts_task(), 2)
+            self.assertEqual([call.kwargs['args'][0] for call in queued.call_args_list], [never.pk, stale.pk])
+            self.assertEqual([call.kwargs['countdown'] for call in queued.call_args_list], [0, 2])
+            # A second scheduler in the same minutes queues nothing.
+            self.assertEqual(tasks.sync_oura_accounts_task(), 0)
+            self.assertEqual(queued.call_count, 2)
+            # No more than the round's cap.
+            cache.clear()
+            with self.settings(OURA_BACKGROUND_SYNC_MAX_ACCOUNTS=1):
+                self.assertEqual(tasks.sync_oura_accounts_task(), 1)
+
+    def test_the_schedule_names_a_task_the_worker_knows(self):
+        from django.conf import settings
+        from promop.celery import app
+        from patient_portal import tasks
+        entry = settings.CELERY_BEAT_SCHEDULE['oura-background-sync']
+        self.assertEqual(entry['task'], tasks.sync_oura_accounts_task.name)
+        self.assertEqual(app.conf.beat_schedule['oura-background-sync']['task'], entry['task'])
+        # Asked more often than the dispatch lock lasts, or a round would be lost to it.
+        self.assertGreater(entry['schedule'], tasks.OURA_DISPATCH_LOCK_SECONDS)
+
+    def test_the_round_is_off_when_switched_off_or_not_configured(self):
+        from unittest import mock
+        from patient_portal import tasks
+        self._connect()
+        with mock.patch.object(tasks.sync_oura_account_task, 'apply_async') as queued:
+            with mock.patch('omop_core.services.oura_oauth.configured', return_value=False):
+                self.assertEqual(tasks.sync_oura_accounts_task(), 0)
+            with mock.patch('omop_core.services.oura_oauth.configured', return_value=True), \
+                    self.settings(OURA_BACKGROUND_SYNC_HOURS=0):
+                self.assertEqual(tasks.sync_oura_accounts_task(), 0)
+        queued.assert_not_called()
+
+    def test_a_later_sync_replaces_the_day_and_reads_from_a_few_days_back(self):
+        from omop_core.models import OuraConnection, WearableUpload
+        self._connect()
+        self._sync()
+        OuraConnection.objects.update(last_sync_at=timezone.now() - timedelta(hours=1))
+        response, fetch = self._sync(self._days(steps=9100))
+        self.assertEqual(response.status_code, 200, response.data)
+        # The corrected total replaces the first; it never stacks.
+        self.assertEqual(self._steps(), [9100.0])
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 7)
+        # One history row per month, not one per press.
+        self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='oura').count(), 1)
+
+    def test_an_api_sync_replaces_the_days_an_export_wrote(self):
+        from omop_core.models import Observation
+        self._connect()
+        Observation.objects.all().delete()
+        self._sync(self._days(steps=7000))
+        self.assertEqual(self._steps(), [7000.0])
+
+    def test_a_second_sync_within_minutes_reads_nothing(self):
+        self._connect()
+        self._sync()
+        response, fetch = self._sync()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['skipped'], 'recent')
+        fetch.assert_not_called()
+
+    def test_a_full_sync_rereads_ninety_days_even_right_after_another(self):
+        self._connect()
+        self._sync()
+        response, fetch = self._sync(body={'full': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn('skipped', response.data)
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 90)
+
+    def test_a_sync_that_ran_out_of_time_does_not_move_the_days_it_has_read_to(self):
+        from omop_core.models import OuraConnection
+        self._connect()
+        response, _ = self._sync(incomplete=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['incomplete'])
+        row = OuraConnection.objects.get()
+        self.assertIsNone(row.synced_through)
+        # Not a finished sync: the next press reads again, not "up to date".
+        self.assertIsNone(row.last_sync_at)
+        again, fetch = self._sync()
+        self.assertNotIn('skipped', again.data)
+        fetch.assert_called_once()
+
+    def test_what_ouras_scopes_withheld_is_said_and_those_days_stay_to_be_read(self):
+        from omop_core.models import OuraConnection
+        self._connect()
+        response, _ = self._sync(self._days(sleep=False), unavailable=['spo2', 'vo2'])
+        self.assertEqual(response.data['unavailable'], ['spo2', 'vo2'])
+        self.assertEqual(self._steps(), [8200.0])
+        row = OuraConnection.objects.get()
+        self.assertIsNotNone(row.last_sync_at)
+        self.assertIsNone(row.synced_through)
+
+    def test_a_sync_whose_connection_ended_while_oura_was_read_writes_nothing(self):
+        """The patient disconnected between the read and the write."""
+        from unittest import mock
+        from omop_core.models import OuraConnection, WearableUpload
+        from omop_core.services import oura_oauth
+        self._connect()
+
+        def disconnect_meanwhile(*args, **kwargs):
+            OuraConnection.objects.all().delete()
+            return oura_oauth.Fetched(documents=self._days())
+
+        with mock.patch('omop_core.services.oura_oauth.fetch_days', side_effect=disconnect_meanwhile):
+            response = self._as(self.identity).post(self.SYNC, {}, format='json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['error'], oura_oauth.CHANGED)
+        self.assertFalse(response.data['reconnect'])
+        self.assertEqual(self._steps(), [])
+        self.assertFalse(WearableUpload.objects.filter(person=self.person).exists())
+
+    def test_a_sync_whose_account_was_replaced_while_oura_was_read_does_not_mark_the_new_one(self):
+        """A reconnect reuses the row: the pk is the same, the connection is not."""
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        from omop_core.services import oura_oauth
+        self._connect()
+
+        def reconnect_meanwhile(*args, **kwargs):
+            OuraConnection.objects.update(connected_at=timezone.now() + timedelta(seconds=5),
+                                          last_sync_at=None, synced_through=None)
+            return oura_oauth.Fetched(documents=self._days())
+
+        with mock.patch('omop_core.services.oura_oauth.fetch_days', side_effect=reconnect_meanwhile):
+            response = self._as(self.identity).post(self.SYNC, {}, format='json')
+        self.assertEqual(response.status_code, 409)
+        row = OuraConnection.objects.get()
+        # The new account's first read is still to come.
+        self.assertIsNone(row.synced_through)
+        self.assertIsNone(row.last_sync_at)
+        self.assertEqual(self._steps(), [])
+
+    def test_the_refresh_and_the_read_share_one_deadline(self):
+        from omop_core.models import OuraConnection
+        self._connect()
+        response, fetch = self._sync()
+        self.assertEqual(response.status_code, 200)
+        self.assertIsInstance(fetch.call_args.kwargs['deadline'], float)
+        OuraConnection.objects.update(last_sync_at=None)
+
+    def test_a_sync_with_no_connection_says_so(self):
+        response, fetch = self._sync()
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(response.data['connected'])
+        fetch.assert_not_called()
+
+    def test_a_sync_started_from_another_record_is_refused(self):
+        self._connect()
+        response, fetch = self._sync(body={'person_id': str(self.other_person.person_id)})
+        self.assertEqual(response.status_code, 403)
+        fetch.assert_not_called()
+        ok, _ = self._sync(body={'person_id': str(self.person.person_id)})
+        self.assertEqual(ok.status_code, 200)
+
+    def test_a_sync_never_writes_to_anyone_elses_record(self):
+        from omop_core.models import Observation
+        self._connect()
+        self._connect(person=self.other_person)
+        self._sync()
+        self.assertEqual(Observation.objects.filter(
+            person=self.other_person, observation_source_value='oura_steps').count(), 0)
+
+    def test_a_sync_is_refused_while_the_record_is_off(self):
+        from unittest import mock
+        self._connect()
+        with mock.patch('patient_portal.api.oura_oauth.record_permitted', return_value=False):
+            response, fetch = self._sync()
+        self.assertEqual(response.status_code, 403)
+        fetch.assert_not_called()
+
+    def test_a_token_oura_no_longer_accepts_means_connecting_again(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        from omop_core.services import oura_oauth
+        self._connect()
+        with mock.patch('omop_core.services.oura_oauth.fetch_days',
+                        side_effect=oura_oauth.OuraOAuthError(oura_oauth.RECONNECT, 409, 401)):
+            response = self._as(self.identity).post(self.SYNC, {}, format='json')
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(response.data['reconnect'])
+        self.assertEqual(response.data['error'], oura_oauth.RECONNECT)
+        # Kept: the patient disconnects or connects again; nothing is deleted behind them.
+        self.assertTrue(OuraConnection.objects.exists())
+
+    def test_oura_being_down_or_limiting_is_reported_in_fixed_words(self):
+        from unittest import mock
+        from omop_core.services import oura_oauth
+        self._connect()
+        for status_code, message in ((502, oura_oauth.UNREACHABLE), (429, oura_oauth.RATE_LIMITED)):
+            with mock.patch('omop_core.services.oura_oauth.fetch_days',
+                            side_effect=oura_oauth.OuraOAuthError(message, status_code)):
+                response = self._as(self.identity).post(self.SYNC, {}, format='json')
+            self.assertEqual((response.status_code, response.data['error']), (status_code, message))
+            self.assertFalse(response.data['reconnect'])
+
+    def test_an_expired_access_token_is_refreshed_before_the_read_and_saved(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        from omop_core.services import garmin_oauth
+        self._connect(access_expires_at=timezone.now() - timedelta(minutes=1))
+        fresh = self._tokens(access='oura-access-NEW', refresh='oura-refresh-NEW')
+        with mock.patch('omop_core.services.oura_oauth.refresh_tokens', return_value=fresh) as refresh:
+            response, fetch = self._sync()
+        self.assertEqual(response.status_code, 200, response.data)
+        refresh.assert_called_once()
+        self.assertEqual(refresh.call_args.args[0], 'oura-refresh-RRRR')
+        self.assertEqual(fetch.call_args.args[0], 'oura-access-NEW')
+        row = OuraConnection.objects.get()
+        self.assertEqual(garmin_oauth.decrypt(row.refresh_token), 'oura-refresh-NEW')
+
+    # ── Disconnect ──────────────────────────────────────────────────────────
+
+    def test_disconnecting_revokes_the_token_and_removes_the_connection(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        self._connect()
+        with mock.patch('omop_core.services.oura_oauth.revoke') as revoke:
+            response = self._as(self.identity).delete(self.STATUS)
+        self.assertEqual(response.data, {'disconnected': True, 'oura_notified': True})
+        revoke.assert_called_once_with('oura-access-AAAA')
+        self.assertFalse(OuraConnection.objects.exists())
+        with mock.patch('omop_core.services.oura_oauth.revoke') as revoke:
+            again = self._as(self.identity).delete(self.STATUS)
+        self.assertEqual(again.data, {'disconnected': True, 'oura_notified': False})
+        revoke.assert_not_called()
+
+    def test_disconnecting_happens_here_even_when_oura_cannot_be_told(self):
+        from unittest import mock
+        from omop_core.models import OuraConnection
+        from omop_core.services import oura_oauth
+        self._connect()
+        self._connect(person=self.other_person)
+        with mock.patch('omop_core.services.oura_oauth.revoke',
+                        side_effect=oura_oauth.OuraOAuthError(oura_oauth.UNREACHABLE)):
+            response = self._as(self.identity).delete(self.STATUS)
+        self.assertEqual(response.data, {'disconnected': True, 'oura_notified': False})
+        # Only the caller's own.
+        self.assertEqual(list(OuraConnection.objects.values_list('person_id', flat=True)),
+                         [self.other_person.pk])
+
+    def test_erasing_a_record_revokes_the_token_first_and_never_fails_for_it(self):
+        from unittest import mock
+        from omop_core.services import oura_oauth
+        self._connect()
+        with mock.patch('omop_core.services.oura_oauth.revoke') as revoke:
+            oura_oauth.forget(self.person)
+        revoke.assert_called_once_with('oura-access-AAAA')
+        for failure in (oura_oauth.OuraOAuthError(oura_oauth.UNREACHABLE), RuntimeError('boom')):
+            with mock.patch('omop_core.services.oura_oauth.revoke', side_effect=failure):
+                oura_oauth.forget(self.person)          # logged, not raised
+        with mock.patch('omop_core.services.oura_oauth.revoke') as revoke:
+            oura_oauth.forget(self.other_person)        # no connection: nothing to tell
+        revoke.assert_not_called()
+        import inspect
+        from patient_portal import erasure
+        for path in (erasure.close_account, erasure.erase_record):
+            self.assertIn('_forget_oura(person)', inspect.getsource(path), path.__name__)
+
+    def test_copy_patient_replace_refuses_a_person_with_an_oura_connection(self):
+        from omop_core.models import OuraConnection
+        from omop_core.services import patient_transfer
+        self.assertIn((OuraConnection, 'person_id'), patient_transfer._SYSTEM_LINKS)
+
+
+@override_settings(
+    WHOOP_CLIENT_ID='whoop-client-id', WHOOP_CLIENT_SECRET='whoop-secret-NOT-REAL', WHOOP_REDIRECT_URI='',
+    GARMIN_TOKEN_KEY=_GARMIN_TOKEN_KEY, GARMIN_TOKEN_KEY_FALLBACKS=[],
+    APP_BASE_URL='https://promop.example.test',
+)
+class WhoopOAuthEndpointTest(TestCase):
+    """A WHOOP account linked by OAuth, and the sync from WHOOP's API.
+
+    WHOOP's own endpoints are patched: tests/test_whoop_oauth.py covers what
+    is sent to them and tests/test_whoop_parser.py what is read from them.
+    These cover who may connect, what a callback stores, what a sync writes
+    and to whom, and disconnecting, as OuraOAuthEndpointTest does for Oura.
+    """
+
+    STATUS = '/api/v1/whoop/connection/'
+    START = '/api/v1/whoop/oauth/start/'
+    CALLBACK = '/api/v1/whoop/oauth/callback/'
+    SYNC = '/api/v1/whoop/sync/'
+
+    @classmethod
+    def setUpTestData(cls):
+        from patient_portal.models import PatientUser
+
+        WearableUploadEndpointTest.setUpTestData.__func__(cls)
+        cls.day = timezone.now().date() - timedelta(days=2)
+        cls.other_person = Person.objects.create(person_id=99013, family_name='Other', given_name='Wim')
+        PatientRecord.objects.create(person=cls.other_person)
+        cls.other_identity = Identity.objects.create_user(email='wim-other@test.com', password='pw')
+        PatientUser.objects.create(identity=cls.other_identity, person=cls.other_person)
+        cls.provider = Identity.objects.create_user(email='whoop-provider@test.com', password='pw')
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def _as(self, identity):
+        c = APIClient()
+        c.force_login(identity)
+        return c
+
+    def _tokens(self, access='whoop-access-AAAA', refresh='whoop-refresh-RRRR', hours=1):
+        from omop_core.services.whoop_oauth import Tokens
+        return Tokens(access_token=access, refresh_token=refresh,
+                      access_expires_at=timezone.now() + timedelta(hours=hours))
+
+    def _start(self, client):
+        from urllib.parse import parse_qs, urlsplit
+        response = client.post(self.START)
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        return parse_qs(urlsplit(response.data['authorize_url']).query)['state'][0]
+
+    def _return(self, client, **query):
+        from unittest import mock
+        with mock.patch('omop_core.services.whoop_oauth.exchange_code', return_value=self._tokens()) as exchange:
+            response = client.get(self.CALLBACK, query)
+        return response, exchange
+
+    def _connect(self, person=None, **fields):
+        from omop_core.models import WhoopConnection
+        from omop_core.services import whoop_oauth
+        row = WhoopConnection(person=person or self.person)
+        whoop_oauth.store_tokens(row, self._tokens())
+        for name, value in fields.items():
+            setattr(row, name, value)
+        row.save()
+        return row
+
+    def _days(self, resting=52, day=None):
+        """One scored day as WHOOP's four collections return it (UTC offsets)."""
+        day = day or self.day
+        before = (day - timedelta(days=1)).isoformat()
+        day = day.isoformat()
+        hour = 3_600_000
+        return {
+            'cycle': [{'id': 7, 'start': f'{before}T22:00:00.000Z', 'end': f'{day}T22:30:00.000Z',
+                       'timezone_offset': '+00:00', 'score_state': 'SCORED',
+                       'score': {'strain': 8.2, 'kilojoule': 7000, 'average_heart_rate': 66,
+                                 'max_heart_rate': 148}}],
+            'recovery': [{'cycle_id': 7, 'sleep_id': 's', 'created_at': f'{day}T06:30:00.000Z',
+                          'score_state': 'SCORED',
+                          'score': {'recovery_score': 70, 'resting_heart_rate': resting,
+                                    'hrv_rmssd_milli': 48.5, 'spo2_percentage': 96.0,
+                                    'skin_temp_celsius': 33.1}}],
+            'sleep': [{'id': 's', 'start': f'{before}T22:00:00.000Z', 'end': f'{day}T06:00:00.000Z',
+                       'timezone_offset': '+00:00', 'nap': False, 'score_state': 'SCORED',
+                       'score': {'respiratory_rate': 15.0, 'stage_summary': {
+                           'total_in_bed_time_milli': 8 * hour, 'total_awake_time_milli': hour // 2,
+                           'total_light_sleep_time_milli': 4 * hour,
+                           'total_slow_wave_sleep_time_milli': 2 * hour,
+                           'total_rem_sleep_time_milli': hour + hour // 2}}}],
+            'workout': [{'start': f'{day}T17:00:00.000Z', 'end': f'{day}T17:40:00.000Z',
+                         'timezone_offset': '+00:00', 'sport_name': 'running', 'score_state': 'SCORED'}],
+        }
+
+    def _sync(self, documents=None, identity=None, body=None, **fetched):
+        from unittest import mock
+        from omop_core.services import whoop_oauth
+        result = whoop_oauth.Fetched(documents=documents if documents is not None else self._days(), **fetched)
+        with mock.patch('omop_core.services.whoop_oauth.fetch_days', return_value=result) as fetch:
+            response = self._as(identity or self.identity).post(self.SYNC, body or {}, format='json')
+        return response, fetch
+
+    def _resting(self, person=None):
+        from omop_core.models import Measurement
+        return sorted(float(v) for v in Measurement.objects.filter(
+            person=person or self.person, measurement_source_value='whoop_resting_hr',
+        ).values_list('value_as_number', flat=True))
+
+    # ── Status and start ────────────────────────────────────────────────────
+
+    def test_status_says_whether_it_is_set_up_and_whether_the_patient_is_connected(self):
+        response = self._as(self.identity).get(self.STATUS)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {'configured': True, 'connected': False, 'connected_at': None,
+                                         'last_sync_at': None, 'synced_through': None})
+        self._connect()
+        data = self._as(self.identity).get(self.STATUS).data
+        self.assertTrue(data['connected'])
+        # Never a token.
+        self.assertEqual(set(data), {'configured', 'connected', 'connected_at', 'last_sync_at', 'synced_through'})
+        with override_settings(WHOOP_CLIENT_SECRET=''):
+            self.assertFalse(self._as(self.identity).get(self.STATUS).data['configured'])
+            self.assertEqual(self._as(self.identity).post(self.START).status_code, 503)
+
+    def test_start_returns_whoops_consent_page_and_leaves_its_nonce_in_the_session(self):
+        from urllib.parse import parse_qs, urlsplit
+        from omop_core.services import whoop_oauth
+        client = self._as(self.identity)
+        response = client.post(self.START)
+        self.assertEqual(response.status_code, 200, response.data)
+        url = urlsplit(response.data['authorize_url'])
+        self.assertEqual((url.netloc, url.path), ('api.prod.whoop.com', '/oauth/oauth2/auth'))
+        params = {key: values[0] for key, values in parse_qs(url.query).items()}
+        self.assertEqual(params['client_id'], 'whoop-client-id')
+        self.assertEqual(params['redirect_uri'], 'https://promop.example.test/api/v1/whoop/oauth/callback/')
+        self.assertNotIn('code_challenge', params)
+        read = whoop_oauth.read_state(params['state'])
+        self.assertEqual((read.person_id, read.identity_id), (self.person.person_id, self.identity.pk))
+        self.assertEqual(client.session['whoop_oauth_nonce'], read.nonce)
+        self.assertNotIn('whoop-secret-NOT-REAL', response.data['authorize_url'])
+
+    def test_only_a_signed_in_patient_may_start_read_end_or_sync(self):
+        for method, url in (('get', self.STATUS), ('delete', self.STATUS), ('post', self.START),
+                            ('post', self.SYNC)):
+            self.assertIn(getattr(APIClient(), method)(url).status_code, (401, 403), (method, url))
+            self.assertEqual(getattr(self._as(self.provider), method)(url).status_code, 403, (method, url))
+            delegated = APIClient()
+            delegated.force_authenticate(user=self.identity)
+            self.assertEqual(getattr(delegated, method)(url).status_code, 403, (method, url))
+
+    # ── Callback ────────────────────────────────────────────────────────────
+
+    def test_the_callback_stores_the_connection_with_encrypted_tokens(self):
+        from omop_core.models import WhoopConnection
+        from omop_core.services import garmin_oauth
+        client = self._as(self.identity)
+        state = self._start(client)
+        response, exchange = self._return(client, code='the-code', state=state)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], '/?whoop=connected')
+        self.assertEqual(response['Referrer-Policy'], 'no-referrer')
+        # The code alone: there is no PKCE verifier.
+        exchange.assert_called_once_with('the-code')
+        row = WhoopConnection.objects.get(person=self.person)
+        self.assertEqual(row.connected_by_id, self.identity.pk)
+        self.assertNotIn('whoop-access-AAAA', row.access_token)
+        self.assertEqual(garmin_oauth.decrypt(row.access_token), 'whoop-access-AAAA')
+        self.assertEqual(garmin_oauth.decrypt(row.refresh_token), 'whoop-refresh-RRRR')
+        self.assertIsNone(row.last_sync_at)
+        # The nonce is spent: the same state is good once.
+        again, _ = self._return(client, code='the-code', state=state)
+        self.assertEqual(again['Location'], '/?whoop=error')
+
+    def test_the_callback_finishes_only_for_the_browser_that_started(self):
+        from omop_core.models import WhoopConnection
+        state = self._start(self._as(self.identity))
+        # Another browser, signed in as the same account but holding no nonce.
+        other_browser, exchange = self._return(self._as(self.identity), code='c', state=state)
+        self.assertEqual(other_browser['Location'], '/?whoop=error')
+        # Another account, whatever it holds.
+        client = self._as(self.other_identity)
+        self._start(client)
+        other_account, exchange = self._return(client, code='c', state=state)
+        self.assertEqual(other_account['Location'], '/?whoop=error')
+        # Signed out.
+        out, _ = self._return(APIClient(), code='c', state=state)
+        self.assertEqual(out['Location'], '/?whoop=error')
+        exchange.assert_not_called()
+        self.assertFalse(WhoopConnection.objects.exists())
+
+    def test_an_oura_state_and_nonce_do_not_finish_a_whoop_connection(self):
+        from omop_core.models import WhoopConnection
+        from omop_core.services import oura_oauth
+        client = self._as(self.identity)
+        self._start(client)
+        foreign = oura_oauth.new_state(self.person.person_id, self.identity.pk)
+        response, exchange = self._return(client, code='c', state=foreign)
+        self.assertEqual(response['Location'], '/?whoop=error')
+        exchange.assert_not_called()
+        self.assertFalse(WhoopConnection.objects.exists())
+
+    def test_declining_on_whoops_page_is_reported_and_stores_nothing(self):
+        from omop_core.models import WhoopConnection
+        client = self._as(self.identity)
+        response, exchange = self._return(client, state=self._start(client), error='access_denied')
+        self.assertEqual(response['Location'], '/?whoop=denied')
+        exchange.assert_not_called()
+        self.assertFalse(WhoopConnection.objects.exists())
+
+    def test_connecting_again_revokes_nothing(self):
+        """WHOOP's revoke ends the whole grant, the token just issued included."""
+        from unittest import mock
+        from omop_core.models import WhoopConnection
+        client = self._as(self.identity)
+        self._return(client, code='first', state=self._start(client))
+        with mock.patch('omop_core.services.whoop_oauth.revoke') as revoke:
+            response, _ = self._return(client, code='second', state=self._start(client))
+        self.assertEqual(response['Location'], '/?whoop=connected')
+        revoke.assert_not_called()
+        self.assertEqual(WhoopConnection.objects.filter(person=self.person).count(), 1)
+
+    def test_a_record_switched_off_while_on_whoops_page_is_not_connected_and_the_token_is_revoked(self):
+        from unittest import mock
+        from omop_core.models import WhoopConnection
+        client = self._as(self.identity)
+        state = self._start(client)
+        with mock.patch('patient_portal.api.whoop_oauth.record_permitted', return_value=False), \
+                mock.patch('omop_core.services.whoop_oauth.revoke') as revoke:
+            response, _ = self._return(client, code='c', state=state)
+        self.assertEqual(response['Location'], '/?whoop=error')
+        revoke.assert_called_once_with('whoop-access-AAAA')
+        self.assertFalse(WhoopConnection.objects.exists())
+
+    # ── Sync ────────────────────────────────────────────────────────────────
+
+    def test_a_sync_stores_the_days_under_whoops_own_codes(self):
+        from omop_core.models import Measurement, Observation, PatientSourceCode, WearableUpload, WhoopConnection
+        self._connect()
+        response, fetch = self._sync()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['documents_returned'],
+                         {'cycle': 1, 'recovery': 1, 'sleep': 1, 'workout': 1})
+        self.assertEqual(response.data['samples_read'], 13)
+        self.assertGreater(response.data['samples_created'], 0)
+        self.assertEqual(self._resting(), [52.0])
+        stored = set(Measurement.objects.filter(person=self.person).values_list(
+            'measurement_source_value', flat=True)) | set(Observation.objects.filter(
+                person=self.person).values_list('observation_source_value', flat=True))
+        self.assertEqual(stored, {
+            'whoop_resting_hr', 'whoop_hrv_rmssd', 'whoop_spo2', 'whoop_hr_24h_mean', 'whoop_hr_24h_max',
+            'whoop_sleep_duration', 'whoop_sleep_light_duration', 'whoop_sleep_deep_duration',
+            'whoop_sleep_rem_duration', 'whoop_sleep_awake', 'whoop_sleep_time_in_bed',
+            'whoop_respiratory_rate', 'whoop_workout_minutes'})
+        # Filed in the patient's inventory under WHOOP's own vocabulary.
+        self.assertEqual(set(PatientSourceCode.objects.filter(person=self.person).values_list(
+            'source_vocabulary_id', flat=True)), {'Whoop'})
+        upload = WearableUpload.objects.get(person=self.person)
+        self.assertEqual(upload.device_type, 'whoop')
+        self.assertEqual(upload.filename, f'WHOOP sync {timezone.now().date():%Y-%m}')
+        # The first sync reads ninety days; what it read is remembered.
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 30)
+        self.assertIsInstance(fetch.call_args.kwargs['deadline'], float)
+        row = WhoopConnection.objects.get()
+        self.assertEqual(row.synced_through, end)
+        self.assertIsNotNone(row.last_sync_at)
+        self.assertEqual((response.data['unavailable'], response.data['incomplete']), ([], False))
+
+    def test_a_later_sync_replaces_the_day_and_reads_from_a_few_days_back(self):
+        from omop_core.models import WearableUpload, WhoopConnection
+        self._connect()
+        self._sync()
+        WhoopConnection.objects.update(last_sync_at=timezone.now() - timedelta(hours=1))
+        response, fetch = self._sync(self._days(resting=49))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._resting(), [49.0])
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 7)
+        # One history row per month, not one per press.
+        self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='whoop').count(), 1)
+
+    def test_a_day_outside_the_window_asked_for_is_not_written(self):
+        """WHOOP is asked for a wider span of instants; a part of a day must not replace it."""
+        self._connect(last_sync_at=timezone.now() - timedelta(hours=1), synced_through=timezone.now().date())
+        response, _ = self._sync(self._days(day=timezone.now().date() - timedelta(days=8)))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual((response.data['samples_read'], response.data['samples_created']), (0, 0))
+        self.assertEqual(self._resting(), [])
+
+    def test_a_second_sync_within_minutes_reads_nothing_and_a_full_one_rereads_ninety_days(self):
+        self._connect()
+        self._sync()
+        response, fetch = self._sync()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['skipped'], 'recent')
+        fetch.assert_not_called()
+        response, fetch = self._sync(body={'full': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn('skipped', response.data)
+        start, end = fetch.call_args.args[1:3]
+        self.assertEqual((end - start).days, 30)
+
+    def test_an_incomplete_sync_is_not_counted_and_a_refused_kind_holds_the_window(self):
+        from omop_core.models import WhoopConnection
+        self._connect()
+        response, _ = self._sync(incomplete=True)
+        self.assertTrue(response.data['incomplete'])
+        row = WhoopConnection.objects.get()
+        self.assertIsNone(row.synced_through)
+        self.assertIsNone(row.last_sync_at)
+        response, fetch = self._sync(unavailable=['workout'])
+        fetch.assert_called_once()
+        self.assertEqual(response.data['unavailable'], ['workout'])
+        row = WhoopConnection.objects.get()
+        self.assertIsNotNone(row.last_sync_at)
+        self.assertIsNone(row.synced_through)
+
+    def test_a_sync_whose_connection_ended_while_whoop_was_read_writes_nothing(self):
+        from unittest import mock
+        from omop_core.models import WearableUpload, WhoopConnection
+        from omop_core.services import whoop_oauth
+        self._connect()
+
+        def disconnect_meanwhile(*args, **kwargs):
+            WhoopConnection.objects.all().delete()
+            return whoop_oauth.Fetched(documents=self._days())
+
+        with mock.patch('omop_core.services.whoop_oauth.fetch_days', side_effect=disconnect_meanwhile):
+            response = self._as(self.identity).post(self.SYNC, {}, format='json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data['error'], whoop_oauth.CHANGED)
+        self.assertFalse(response.data['reconnect'])
+        self.assertEqual(self._resting(), [])
+        self.assertFalse(WearableUpload.objects.filter(person=self.person).exists())
+
+    def test_a_sync_with_no_connection_or_from_another_record_is_refused(self):
+        response, fetch = self._sync()
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(response.data['connected'])
+        fetch.assert_not_called()
+        self._connect()
+        self._connect(person=self.other_person)
+        response, fetch = self._sync(body={'person_id': str(self.other_person.person_id)})
+        self.assertEqual(response.status_code, 403)
+        fetch.assert_not_called()
+        ok, _ = self._sync(body={'person_id': str(self.person.person_id)})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(self._resting(self.other_person), [])
+
+    def test_a_token_whoop_no_longer_accepts_means_connecting_again(self):
+        from unittest import mock
+        from omop_core.models import WhoopConnection
+        from omop_core.services import whoop_oauth
+        self._connect()
+        with mock.patch('omop_core.services.whoop_oauth.fetch_days',
+                        side_effect=whoop_oauth.WhoopOAuthError(whoop_oauth.RECONNECT, 409, 401)):
+            response = self._as(self.identity).post(self.SYNC, {}, format='json')
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(response.data['reconnect'])
+        # Kept: the patient disconnects or connects again; nothing is deleted behind them.
+        self.assertTrue(WhoopConnection.objects.exists())
+        # A refresh WHOOP refuses is the same answer.
+        WhoopConnection.objects.update(access_expires_at=timezone.now() - timedelta(minutes=1))
+        with mock.patch('omop_core.services.whoop_oauth.refresh_tokens',
+                        side_effect=whoop_oauth.WhoopOAuthError(whoop_oauth.DENIED, 400, 400)):
+            response, fetch = self._sync()
+        self.assertEqual((response.status_code, response.data['reconnect']), (409, True))
+        fetch.assert_not_called()
+        self.assertTrue(WhoopConnection.objects.exists())
+
+    def test_an_expired_access_token_is_refreshed_before_the_read_and_both_tokens_saved(self):
+        from unittest import mock
+        from omop_core.models import WhoopConnection
+        from omop_core.services import garmin_oauth
+        self._connect(access_expires_at=timezone.now() - timedelta(minutes=1))
+        fresh = self._tokens(access='whoop-access-NEW', refresh='whoop-refresh-NEW')
+        with mock.patch('omop_core.services.whoop_oauth.refresh_tokens', return_value=fresh) as refresh:
+            response, fetch = self._sync()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(refresh.call_args.args[0], 'whoop-refresh-RRRR')
+        self.assertEqual(fetch.call_args.args[0], 'whoop-access-NEW')
+        row = WhoopConnection.objects.get()
+        self.assertEqual(garmin_oauth.decrypt(row.refresh_token), 'whoop-refresh-NEW')
+
+    # ── Disconnect, erasure and copies ──────────────────────────────────────
+
+    def test_disconnecting_revokes_at_whoop_and_removes_only_the_callers_connection(self):
+        from unittest import mock
+        from omop_core.models import WhoopConnection
+        from omop_core.services import whoop_oauth
+        self._connect()
+        self._connect(person=self.other_person)
+        with mock.patch('omop_core.services.whoop_oauth.revoke') as revoke:
+            response = self._as(self.identity).delete(self.STATUS)
+        self.assertEqual(response.data, {'disconnected': True, 'whoop_notified': True})
+        revoke.assert_called_once_with('whoop-access-AAAA')
+        self.assertEqual(list(WhoopConnection.objects.values_list('person_id', flat=True)),
+                         [self.other_person.pk])
+        with mock.patch('omop_core.services.whoop_oauth.revoke') as revoke:
+            again = self._as(self.identity).delete(self.STATUS)
+        self.assertEqual(again.data, {'disconnected': True, 'whoop_notified': False})
+        revoke.assert_not_called()
+        # It ends here even when WHOOP cannot be told.
+        with mock.patch('omop_core.services.whoop_oauth.revoke',
+                        side_effect=whoop_oauth.WhoopOAuthError(whoop_oauth.UNREACHABLE)):
+            response = self._as(self.other_identity).delete(self.STATUS)
+        self.assertEqual(response.data, {'disconnected': True, 'whoop_notified': False})
+        self.assertFalse(WhoopConnection.objects.exists())
+
+    def test_erasing_a_record_revokes_first_and_never_fails_for_it(self):
+        from unittest import mock
+        from omop_core.services import whoop_oauth
+        self._connect()
+        with mock.patch('omop_core.services.whoop_oauth.revoke') as revoke:
+            whoop_oauth.forget(self.person)
+        revoke.assert_called_once_with('whoop-access-AAAA')
+        for failure in (whoop_oauth.WhoopOAuthError(whoop_oauth.UNREACHABLE), RuntimeError('boom')):
+            with mock.patch('omop_core.services.whoop_oauth.revoke', side_effect=failure):
+                whoop_oauth.forget(self.person)          # logged, not raised
+        with mock.patch('omop_core.services.whoop_oauth.revoke') as revoke:
+            whoop_oauth.forget(self.other_person)        # no connection: nothing to tell
+        revoke.assert_not_called()
+        import inspect
+        from patient_portal import erasure
+        for path in (erasure.close_account, erasure.erase_record):
+            self.assertIn('_forget_whoop(person)', inspect.getsource(path), path.__name__)
+
+    def test_copy_patient_replace_refuses_a_person_with_a_whoop_connection(self):
+        from omop_core.models import WhoopConnection
+        from omop_core.services import patient_transfer
+        self.assertIn((WhoopConnection, 'person_id'), patient_transfer._SYSTEM_LINKS)

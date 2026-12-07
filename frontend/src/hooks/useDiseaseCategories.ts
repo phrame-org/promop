@@ -22,11 +22,11 @@ export const useDiseaseCategories = (): { options: string[]; loading: boolean } 
   const client = ctx?.apiClient ?? api;
 
   useEffect(() => {
-    if (labelCache !== null) return;
-
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount
-    setLoading(true);
+    if (labelCache === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount
+      setLoading(true);
+    }
 
     client
       .get("/v1/disease-categories/")
@@ -67,11 +67,11 @@ export const useCategoryObjects = (): {
   const client = ctx?.apiClient ?? api;
 
   useEffect(() => {
-    if (objectCache !== null) return;
-
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount
-    setLoading(true);
+    if (objectCache === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount
+      setLoading(true);
+    }
 
     client
       .get("/v1/disease-categories/")
@@ -145,6 +145,7 @@ export const useDiseasesByCategory = (
 };
 
 interface MappingEntry {
+  id?: number;
   disease_name: string;
   category: string;
 }
@@ -158,6 +159,8 @@ let allMappingsCache: MappingEntry[] | null = null;
 export const useAllDiseaseMappings = (): {
   categoryForDisease: (disease: string) => string | null;
   diseasesByCategory: Record<string, string[]>;
+  /** Create or re-point the disease's category mapping (needs mapping admin). */
+  saveDiseaseMapping: (disease: string, category: string) => Promise<void>;
   loading: boolean;
 } => {
   const [mappings, setMappings] = useState<MappingEntry[]>(
@@ -168,11 +171,11 @@ export const useAllDiseaseMappings = (): {
   const client = ctx?.apiClient ?? api;
 
   useEffect(() => {
-    if (allMappingsCache !== null) return;
-
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount
-    setLoading(true);
+    if (allMappingsCache === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount
+      setLoading(true);
+    }
 
     client
       .get("/v1/disease-category-mappings/")
@@ -218,7 +221,26 @@ export const useAllDiseaseMappings = (): {
     return grouped;
   }, [mappings]);
 
-  return { categoryForDisease, diseasesByCategory, loading };
+  const saveDiseaseMapping = useCallback(
+    async (disease: string, category: string): Promise<void> => {
+      const name = disease.trim();
+      const key = name.toLowerCase();
+      const existing = mappings.find((m) => m.disease_name.trim().toLowerCase() === key);
+      const res = existing?.id != null
+        ? await client.patch(`/v1/disease-category-mappings/${existing.id}/`, { category })
+        : await client.post("/v1/disease-category-mappings/", { disease_name: name, category });
+      const saved = res.data as MappingEntry;
+      const next = [
+        ...mappings.filter((m) => m.disease_name.trim().toLowerCase() !== key),
+        saved,
+      ];
+      allMappingsCache = next;
+      setMappings(next);
+    },
+    [client, mappings],
+  );
+
+  return { categoryForDisease, diseasesByCategory, saveDiseaseMapping, loading };
 };
 
 /** Reset all module-level caches — for tests only. */

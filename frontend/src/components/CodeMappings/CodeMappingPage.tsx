@@ -10,14 +10,14 @@ import EditMappingDialog from "./EditMappingDialog";
 import ConceptInputDetails from "@/components/UI/ConceptInputDetails";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { linkedMappingId } from "./mappingLinks";
+import { linkedMappingId, linkedMetricKey } from "./mappingLinks";
 import { ArrowLeft, ChevronDown, ChevronRight, Download, Pencil, Plus, Search, Sparkles, Upload } from "lucide-react";
 import api from "@/api/axios";
 import { useAuth } from "@/hooks/useAuth";
 import { CuratorNoteMark } from "./CuratorNoteMark";
 import { saveBlob } from "@/utils/download";
 import { AxisVariantFlag, AxisVariantList } from "./LoincAxisChips";
-import WearableMappingsDownload from "./WearableMappingsDownload";
+import WearableSourceSystemSelect from "./WearableSourceSystemSelect";
 import WearableVoteShare from "./WearableVoteShare";
 import VoteTally from "./VoteTally";
 import {
@@ -41,7 +41,7 @@ import {
  * The direction never reverses. A source code is something that arrived - a
  * LOINC or ICD code from a FHIR bundle, a lab's in-house test name off a PDF, a
  * phrase from a note. The destination is the OMOP concept it means, either an
- * existing Athena concept or one minted locally under an HK-* vocabulary.
+ * existing Athena concept or one minted locally under an phrame-* vocabulary.
  *
  * Tabs are **source vocabularies** (ICD-10-CM, CPT4, RxNorm, etc.) — what
  * arrived, not where it landed. Each tab has three sections:
@@ -141,16 +141,25 @@ const suggestProgressCount = (run: SuggestRunProgress) => {
   return run.done > 0 ? run.done : run.retrieved;
 };
 
+/** Why a run ranked by the reranker alone approves nothing (#3118). */
+const RERANKER_NOT_A_CONFIDENCE =
+  "the reranker's score is a relevance score, not a confidence, so nothing is approved on it.";
+
 /** What the run approved on its own, when it did (#1532); empty otherwise. */
 const autoApprovedNote = (run: SuggestRunProgress) =>
   (run.auto_approved
-    ? ` ${run.auto_approved} of them approved automatically (confidence ${run.auto_approve_threshold}% or more).`
+    ? ` ${run.auto_approved} of them approved automatically (${run.auto_approve?.mode === "agreement"
+      ? "Jev and the reranker agreed"
+      : `confidence ${run.auto_approve_threshold}% or more`}).`
     : "")
   + (run.auto_approve_errors
     ? ` ${run.auto_approve_errors} approval(s) failed and were left proposed.`
     : "")
   + (run.auto_approve?.state === "disabled" && run.auto_approve.reason === "no_worker"
     ? " Auto-approval did not run: this deployment has no worker queue."
+    : "")
+  + (run.auto_approve?.state === "disabled" && run.auto_approve.reason === "reranker_only"
+    ? ` Auto-approval did not run: ${RERANKER_NOT_A_CONFIDENCE}`
     : "");
 
 const describeSuggestRun = (run: SuggestRunProgress) => {
@@ -178,7 +187,7 @@ const describeSuggestRun = (run: SuggestRunProgress) => {
 /**
  * Which tab a row belongs to — keyed by source vocabulary.
  * Blank source_vocabulary_id ("") means uncoded/free text.
- * Apple, Garmin, HL7-PHR, HealthConnect and CDISC-BC rows are consolidated under the
+ * Apple, Garmin, Oura, Whoop, HL7-PHR, HealthConnect and CDISC-BC rows are consolidated under the
  * Wearables tab.
  * ICD10CM rows are merged into the ICD-10 tab (#1028).
  * FHIR OID URIs are merged into their canonical OMOP vocabulary.
@@ -187,6 +196,7 @@ const VOCABULARY_ALIASES: Record<string, string> = {
   Apple: "OpenWearables",
   Garmin: "OpenWearables",
   Oura: "OpenWearables",
+  Whoop: "OpenWearables",
   "HL7-PHR": "OpenWearables",
   HealthConnect: "OpenWearables",
   "CDISC-BC": "OpenWearables",
@@ -238,19 +248,20 @@ function mappingRowId(row: MappingIdentity): string {
 type MappingSection = "Unmapped" | "Proposed" | "Approved";
 type SortColumn = "origin_system" | "source_code" | "occurrence_count" | "source_code_description"
   | "destination_concept_name" | "destination_concept_id" | "destination_count" | "status"
-  | "category" | "metric_key";
+  | "category" | "metric_key" | "source_system";
 /** The columns a grouped queue can sort by as well as a flat one. */
 const GROUP_SORT_COLUMNS: SortColumn[] = ["occurrence_count", "source_code_description", "category", "metric_key"];
 /** The columns only the Wearables tab has. */
-const WEARABLE_SORT_COLUMNS: SortColumn[] = ["category", "metric_key"];
+const WEARABLE_SORT_COLUMNS: SortColumn[] = ["category", "metric_key", "source_system"];
 type SectionSort = { column: SortColumn; descending: boolean };
 
 
 function sortMappingRows(rows: CodeMappingRow[], sort?: SectionSort): CodeMappingRow[] {
   if (!sort) return rows;
   return [...rows].sort((a, b) => {
-    const left = a[sort.column];
-    const right = b[sort.column];
+    const key = sort.column === "source_system" ? "source_vocabulary_id" : sort.column;
+    const left = a[key];
+    const right = b[key];
     // Unknown values stay last in either direction.
     if (left == null && right != null) return 1;
     if (right == null && left != null) return -1;
@@ -287,8 +298,21 @@ type BrowseResponse = {
   organizations: { organization_id: number | null; slug: string; name: string; count: number }[];
   selected_organization: string;
   groups: Partial<Record<MappingSection, GroupEntry[]>>;
+  /** A section sorted by source system comes back as one entry per system. */
+  system_groups?: Partial<Record<MappingSection, SystemGroupEntry[]>>;
   rollup: boolean;
 };
+
+/** One source code system's rows in a section, collapsed until opened. */
+type SystemGroupEntry = {
+  source_vocabulary_id: string;
+  label: string;
+  members: number;
+  seen: number;
+  proposed: number;
+};
+const systemExpansionKey = (entry: SystemGroupEntry, section: MappingSection) =>
+  `${section}|system:${entry.source_vocabulary_id}`;
 
 /** One review row standing for every vendor code sharing a label. */
 type GroupEntry = {
@@ -439,13 +463,17 @@ export default function CodeMappingPage() {
   // Evidence (#2702): open that mapping's Edit Mapping dialog. Held in state
   // and cleared once handled, like the linked concept.
   const [linkedMapping, setLinkedMapping] = useState<number | undefined>(() => linkedMappingId(searchParams));
+  // ?metric=<key>, from a 30-day value on a patient's Wearables tab: open the
+  // Wearables tab on that metric's source codes, every device's. Only the
+  // starting point: the search box is the curator's from then on.
+  const [linkedMetric] = useState(() => linkedMetricKey(searchParams));
   const [direction, setDirection] = useState<'forward' | 'reverse'>(
-    searchParams.get('direction') === 'forward' || linkedMapping !== undefined ? 'forward' : 'reverse');
+    searchParams.get('direction') === 'forward' || linkedMapping !== undefined || linkedMetric ? 'forward' : 'reverse');
   const [reverseWriting, setReverseWriting] = useState(false);
   const [browse, setBrowse] = useState<BrowseResponse | null>(null);
   const [pages, setPages] = useState<Partial<Record<MappingSection, number>>>({});
   const loadSequence = useRef(0);
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState(linkedMetric ? `metric:${linkedMetric}` : "");
   const [rows, setRows] = useState<CodeMappingRow[]>([]);
   const [reference, setReference] = useState<Reference>(emptyReference);
   const referenceCache = useRef<Reference | null>(null);
@@ -461,10 +489,10 @@ export default function CodeMappingPage() {
   const [loading, setLoading] = useState(true);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [error, setError] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(linkedMetric ? `metric:${linkedMetric}` : "");
   // `null` means no choice has been made, so use the work-prioritized default.
   // The empty string is a real vocabulary ID: it represents the Uncoded tab.
-  const [activeVocabulary, setActiveVocabulary] = useState<string | null>(null);
+  const [activeVocabulary, setActiveVocabulary] = useState<string | null>(linkedMetric ? WEARABLES_TAB : null);
   const [unmappedCollapsed, setUnmappedCollapsed] = useState(false);
   const [approvedCollapsed, setApprovedCollapsed] = useState(true);
   const [proposedCollapsed, setProposedCollapsed] = useState(false);
@@ -495,6 +523,13 @@ export default function CodeMappingPage() {
   const [withNotes, setWithNotes] = useState(false);
   // Only the codes a Suggest run approved by itself (#1532).
   const [autoApprovedOnly, setAutoApprovedOnly] = useState(false);
+  // The Wearables tab has no such filter: a tick made on another tab does not
+  // narrow it, where nothing would show that it is on.
+  const autoApprovedFilter = autoApprovedOnly && !onWearablesTab;
+  const [disagreementsOnly, setDisagreementsOnly] = useState(false);
+  const disagreementsFilter = disagreementsOnly && !onWearablesTab;
+  // The source code systems the Wearables tab is limited to; none is every one.
+  const [sourceSystems, setSourceSystems] = useState<string[]>([]);
   // key -> members, or null while the fetch is in flight.
   const [expandedGroups, setExpandedGroups] = useState<Record<string, CodeMappingRow[] | null>>({});
   const [groupRunning, setGroupRunning] = useState<string | null>(null);
@@ -508,7 +543,7 @@ export default function CodeMappingPage() {
   const [strategies, setStrategies] = useState({
     umls: true, lexical: true, vectors: true,
   });
-  const [rankingModel, setRankingModel] = useState<"anthropic" | "jev" | "both">("jev");
+  const [rankingModel, setRankingModel] = useState<"anthropic" | "jev" | "reranker" | "both">("jev");
   // The confidence at or above which a run approves what it writes (#1532). Offered
   // only to an account that may approve; the server prefills what that curator last
   // set (100 until they set one) and remembers whatever the next run sends.
@@ -517,6 +552,10 @@ export default function CodeMappingPage() {
   // Off is the curator's own choice, stricter than any threshold; the number is kept
   // while it is off and returns when they turn it on again.
   const [autoApproveOff, setAutoApproveOff] = useState(false);
+  // "Auto-approve on agreement" (#2950): approve what Jev and the reranker both chose. Only with
+  // the Both ranker, and for this run only (it is not remembered).
+  const [autoApproveOnAgreement, setAutoApproveOnAgreement] = useState(false);
+  const onAgreement = autoApproveOnAgreement && rankingModel === "both";
   // Set once the curator touches either control, so a reference that arrives after
   // they started typing cannot put the saved value back over theirs.
   const autoApproveTouched = useRef(false);
@@ -526,9 +565,12 @@ export default function CodeMappingPage() {
   const showAutoApprove = referenceReady ? !!autoApprove?.allowed : canApprove;
   const autoApproveMin = autoApprove?.min ?? 90;
   const autoApproveMax = autoApprove?.max ?? 100;
-  const validAutoApprove = !showAutoApprove || autoApproveOff || (
-    autoApproveThreshold !== "" && Number.isInteger(autoApproveThreshold)
-    && autoApproveThreshold >= autoApproveMin && autoApproveThreshold <= autoApproveMax);
+  const thresholdInRange = autoApproveThreshold !== "" && Number.isInteger(autoApproveThreshold)
+    && autoApproveThreshold >= autoApproveMin && autoApproveThreshold <= autoApproveMax;
+  // The reranker alone approves nothing (#3118), so its run never waits on the number.
+  const rerankerOnly = rankingModel === "reranker";
+  const validAutoApprove = !showAutoApprove || autoApproveOff || onAgreement || rerankerOnly
+    || thresholdInRange;
   // The line under the Suggest controls, always shown to an approver: what this run will do.
   const autoApproveLine = !referenceReady
     ? "Loading your auto-approval setting…"
@@ -536,12 +578,17 @@ export default function CodeMappingPage() {
       ? `Choose an auto-approval confidence between ${autoApproveMin} and ${autoApproveMax}, or turn it off.`
       : !autoApprove?.available
         ? `Auto-approval is unavailable here: ${autoApprove?.unavailable_reason ?? ""}`
+        : onAgreement
+          ? `Auto-approves when Jev and the reranker choose the same concept (Jev ${autoApprove?.agreement_min_percent ?? 50}% or more) `
+            + "and re-points patient data. Disagreements stay proposed and are flagged for review."
         : autoApproveOff
           ? "Auto-approval off: every suggestion stays proposed for review."
-          : rankingModel === "anthropic" && (autoApprove.anthropic_max_percent ?? 85) < Number(autoApproveThreshold)
-            ? `Auto-approval is on at ${autoApproveThreshold}%, but the Anthropic ranker scores at most `
-              + `${autoApprove.anthropic_max_percent ?? 85}%, so this run will approve nothing. Choose Jev or Both to use it.`
-            : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
+          : rerankerOnly
+            ? `No auto-approval with this ranker: ${RERANKER_NOT_A_CONFIDENCE}`
+            : rankingModel === "both"
+              ? `Auto-approves at ${autoApproveThreshold}% or above on Jev's confidence and re-points patient data. `
+                + "A pick only the reranker made stays proposed."
+              : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
   const [inlineMappingId, setInlineMappingId] = useState<number | null>(null);
   const [dialogMode, setDialogMode] = useState<"new" | "edit" | null>(null);
   const [selectedRow, setSelectedRow] = useState<CodeMappingRow | null>(null);
@@ -590,7 +637,9 @@ export default function CodeMappingPage() {
     if (organizationFilter) params.organization = organizationFilter;
     if (rollup) params.rollup = 1;
     if (withNotes) params.with_notes = "1";
-    if (autoApprovedOnly) params.auto_approved = "1";
+    if (autoApprovedFilter) params.auto_approved = "1";
+    if (disagreementsFilter) params.disagreements = "1";
+    if (onWearablesTab && sourceSystems.length) params.source_systems = sourceSystems.join(",");
     // Grouping can start without a click, when the tab the server opens on
     // changes, and a grouped queue refuses any other sort with a 400.
     const sorts = rollup ? sortsAcrossGrouping(effectiveSorts) : effectiveSorts;
@@ -627,7 +676,7 @@ export default function CodeMappingPage() {
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [activeVocabulary, debouncedSearch, pages, effectiveSorts, provenanceFilter, organizationFilter, rollup, seenOnly, withNotes, autoApprovedOnly, direction,
+  }, [activeVocabulary, debouncedSearch, pages, effectiveSorts, provenanceFilter, organizationFilter, rollup, seenOnly, withNotes, autoApprovedFilter, disagreementsFilter, onWearablesTab, sourceSystems, direction,
     unmappedCollapsed, proposedCollapsed, approvedCollapsed]);
 
   const refreshCurrent = useRef(fetchAll);
@@ -836,6 +885,9 @@ export default function CodeMappingPage() {
     () => new Map(vocabularyTabs.map((tab) => [tab.vocabulary_id, tab.label])),
     [vocabularyTabs],
   );
+  // The Wearables tab's Source System column: the name the dropdown lists.
+  const wearableSystemLabel = (vocabulary: string) =>
+    reference.wearable_source_systems?.find((system) => system.id === vocabulary)?.label || vocabulary || "—";
   const systemLabel = (row: CodeMappingRow) =>
     tabLabels.get(tabForRow(row)) ?? (row.source_vocabulary_id || "Uncoded");
   const foreignHits = useMemo(
@@ -851,8 +903,9 @@ export default function CodeMappingPage() {
   const organizationOptions = browse?.organizations ?? [];
   const provenanceValue = (origin: string) => origin || BLANK_PROVENANCE;
 
-  const loadGroup = useCallback(async (entry: GroupEntry, section: MappingSection) => {
-    const cacheKey = expansionKey(entry, section);
+  // `scope` is one label's codes, or one source code system's (a section
+  // sorted by source system).
+  const loadMembers = useCallback(async (cacheKey: string, section: MappingSection, scope: { label: string } | { group_system: string }) => {
     setExpandedGroups((current) => ({ ...current, [cacheKey]: null }));
     // A tab switch clears the cache; without this, a fetch already in flight
     // resolves afterwards and re-inserts the previous tab's rows.
@@ -860,10 +913,12 @@ export default function CodeMappingPage() {
     try {
       const { data } = await api.get<{ results: CodeMappingRow[] }>("/v1/code-mappings/group/", {
         params: {
-          label: groupKey(entry), section, queue_sections: "1",
+          ...scope, section, queue_sections: "1",
           seen_only: seenOnly ? "1" : "0",
           ...(withNotes ? { with_notes: "1" } : {}),
-          ...(autoApprovedOnly ? { auto_approved: "1" } : {}),
+          ...(autoApprovedFilter ? { auto_approved: "1" } : {}),
+          ...(disagreementsFilter ? { disagreements: "1" } : {}),
+          ...(onWearablesTab && sourceSystems.length ? { source_systems: sourceSystems.join(",") } : {}),
           // The server picks the default tab until one is clicked, so sending
           // activeVocabulary would fetch across every vocabulary on first load.
           ...(selectedVocabulary !== null ? { source: selectedVocabulary } : {}),
@@ -881,16 +936,19 @@ export default function CodeMappingPage() {
       setExpandedGroups(({ [cacheKey]: _failed, ...rest }) => rest);
       setError("Could not load the codes in that group.");
     }
-  }, [selectedVocabulary, debouncedSearch, provenanceFilter, organizationFilter, seenOnly, withNotes, autoApprovedOnly]);
+  }, [selectedVocabulary, debouncedSearch, provenanceFilter, organizationFilter, seenOnly, withNotes, autoApprovedFilter, disagreementsFilter, onWearablesTab, sourceSystems]);
 
-  const toggleGroup = useCallback((entry: GroupEntry, section: MappingSection) => {
-    const cacheKey = expansionKey(entry, section);
+  const toggleMembers = useCallback((cacheKey: string, section: MappingSection, scope: { label: string } | { group_system: string }) => {
     if (cacheKey in expandedGroups) {
       setExpandedGroups(({ [cacheKey]: _removed, ...rest }) => rest);
       return;
     }
-    void loadGroup(entry, section);
-  }, [expandedGroups, loadGroup]);
+    void loadMembers(cacheKey, section, scope);
+  }, [expandedGroups, loadMembers]);
+  const toggleGroup = (entry: GroupEntry, section: MappingSection) =>
+    toggleMembers(expansionKey(entry, section), section, { label: groupKey(entry) });
+  const toggleSystem = (entry: SystemGroupEntry, section: MappingSection) =>
+    toggleMembers(systemExpansionKey(entry, section), section, { group_system: entry.source_vocabulary_id });
 
   const runGroupJob = async (entry: GroupEntry, action: "suggest" | "approve" | "reject", section: MappingSection) => {
     const key = expansionKey(entry, section);
@@ -906,7 +964,9 @@ export default function CodeMappingPage() {
         section, queue_sections: "1",
         seen_only: seenOnly ? "1" : "0",
         ...(withNotes ? { with_notes: "1" } : {}),
-        ...(autoApprovedOnly ? { auto_approved: "1" } : {}),
+        ...(autoApprovedFilter ? { auto_approved: "1" } : {}),
+        ...(disagreementsFilter ? { disagreements: "1" } : {}),
+        ...(onWearablesTab && sourceSystems.length ? { source_systems: sourceSystems.join(",") } : {}),
         ...(provenanceFilter ? { provenance: provenanceFilter } : {}),
         ...(organizationFilter ? { organization: organizationFilter } : {}),
         ...(action === "suggest" ? {
@@ -1055,7 +1115,7 @@ export default function CodeMappingPage() {
   /**
    * Fill this tab's queue from source codes nobody has mapped.
    *
-   * Only on the HK-* tabs: those hold locally minted destinations, and the
+   * Only on the phrame-* tabs: those hold locally minted destinations, and the
    * unmapped codes are what they are minted for. A standard vocabulary is
    * somewhere a curator re-points *into* — enumerating SNOMED's 1.09M concepts
    * would not be a queue.
@@ -1105,7 +1165,12 @@ export default function CodeMappingPage() {
           include_activity: true,
           // Only an approver is offered it; the server ignores it for anyone else.
           ...(showAutoApprove
-            ? { auto_approve_threshold: autoApproveOff ? "off" : autoApproveThreshold }
+            ? (onAgreement
+              ? { auto_approve_on_agreement: true }
+              // With the reranker the number is not used; one that is out of range is
+              // left out, since the server refuses it and would otherwise keep the old one.
+              : autoApproveOff ? { auto_approve_threshold: "off" }
+                : thresholdInRange ? { auto_approve_threshold: autoApproveThreshold } : {})
             : {}),
         },
       );
@@ -1190,7 +1255,7 @@ export default function CodeMappingPage() {
   const announceSuggestRun = (run: SuggestRunProgress) => {
     // Say which tabs the new rows are in. A ranked suggestion's destination
     // is a standard concept, so its mapping belongs to the LOINC or SNOMED
-    // tab rather than the HK-* one the button is on — correct, and baffling
+    // tab rather than the phrame-* one the button is on — correct, and baffling
     // if the curator is left to discover it.
     const where = Object.entries(run.landed_in || {})
       .sort((a, b) => b[1] - a[1])
@@ -1276,11 +1341,14 @@ export default function CodeMappingPage() {
     // Category (with the measure class under it) and Metric lead the
     // Wearables tab only; every other tab keeps its eight columns.
     const showMetricColumns = selectedVocabulary === WEARABLES_TAB;
-    const colCount = showMetricColumns ? 10 : 8;
+    const colCount = showMetricColumns ? 11 : 8;
     const sort = effectiveSorts[section];
     // Present only when the server grouped this response; otherwise the flat
     // queue renders exactly as before.
     const groupEntries = browse?.rollup ? browse.groups[section] ?? [] : null;
+    // Sorted by source system, the section is its systems, collapsed until opened.
+    const systemEntries = !browse?.rollup && sort?.column === "source_system" && showMetricColumns
+      ? browse?.system_groups?.[section] ?? [] : null;
     const pagination = browse?.pages[section];
     const header = (label: string, column: SortColumn) => {
       const sortable = groupEntries === null || GROUP_SORT_COLUMNS.includes(column);
@@ -1301,12 +1369,19 @@ export default function CodeMappingPage() {
             onChange={(event) => { setPages({}); setExpandedGroups({}); setWithNotes(event.target.checked); }} />
           with notes
         </label>}
-        {column === "source_code" && <label className="mb-1 flex items-center gap-1 whitespace-nowrap text-xs font-normal normal-case tracking-normal">
+        {column === "source_code" && !showMetricColumns && <label className="mb-1 flex items-center gap-1 whitespace-nowrap text-xs font-normal normal-case tracking-normal">
           <input type="checkbox" checked={autoApprovedOnly}
             aria-label={`${section}: only codes Suggest approved by itself`}
             title="Filter all source tabs and sections to codes a Suggest run approved by itself (auto-approved)"
             onChange={(event) => { setPages({}); setExpandedGroups({}); setAutoApprovedOnly(event.target.checked); }} />
           auto-approved (Suggest)
+        </label>}
+        {column === "source_code" && !showMetricColumns && <label className="mb-1 flex items-center gap-1 whitespace-nowrap text-xs font-normal normal-case tracking-normal">
+          <input type="checkbox" checked={disagreementsOnly}
+            aria-label={`${section}: only proposals where the rankers disagree`}
+            title="Filter all source tabs and sections to proposals where Jev and the reranker chose different concepts"
+            onChange={(event) => { setPages({}); setExpandedGroups({}); setDisagreementsOnly(event.target.checked); }} />
+          rankers disagree
         </label>}
         {sortable ? (
           <button type="button" title={`Sort ${section} by ${label}`} className="inline-flex items-center gap-1 hover:underline focus:outline-2"
@@ -1344,13 +1419,17 @@ export default function CodeMappingPage() {
             }`}
           >
             {showMetricColumns && <>
+              <td className="px-4 py-3 text-xs text-slate-700" data-testid="source-system">{wearableSystemLabel(row.source_vocabulary_id)}</td>
               <CategoryCell category={row.category} measureClass={row.measure_class} />
               <MetricKeyCell metricKey={row.metric_key} />
             </>}
             <td className="px-4 py-3">
               {row.locked_by_username && <span title={`Locked by ${row.locked_by_username}`} className="mr-1 text-amber-500">&#128274;</span>}
               <div className="font-mono text-xs text-slate-900"><span data-testid="source-code">{row.source_code}</span><AxisVariantFlag count={row.axis_variant_count} />
-                {row.has_curator_note && <CuratorNoteMark note={row.notes} />}</div>
+                {row.has_curator_note && <CuratorNoteMark note={row.notes} />}
+                {row.rankers_disagree && <span data-testid="rankers-disagree" role="img" aria-label="Rankers disagree"
+                  title="Jev and the reranker chose different concepts. Review this suggestion before approving it."
+                  className="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">&#9888; rankers disagree</span>}</div>
               {row.source_code_description && <div className="text-xs text-slate-700">{row.source_code_description}</div>}
               {row.source_vocabulary_id && <div className="text-xs text-slate-500">{systemLabel(row)}</div>}
             </td>
@@ -1424,6 +1503,7 @@ export default function CodeMappingPage() {
       <table aria-label={`${section} mappings`} className="w-full border-collapse text-left text-sm">
         <thead className="bg-slate-100 text-xs uppercase text-slate-600">
           <tr>
+            {showMetricColumns && header("Source System", "source_system")}
             {showMetricColumns && header("Category", "category")}
             {showMetricColumns && header("Metric", "metric_key")}
             {header("Source", "source_code")}
@@ -1437,7 +1517,36 @@ export default function CodeMappingPage() {
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {groupEntries
+          {systemEntries
+            ? systemEntries.map((entry) => {
+              const cacheKey = systemExpansionKey(entry, section);
+              const open = cacheKey in expandedGroups;
+              const members = expandedGroups[cacheKey];
+              return (
+                <Fragment key={cacheKey}>
+                  <tr className="bg-slate-50/60">
+                    <td colSpan={colCount} className="px-4 py-3">
+                      <button type="button"
+                        aria-expanded={open}
+                        aria-label={`${open ? "Collapse" : "Expand"} ${entry.label}`}
+                        onClick={() => toggleSystem(entry, section)}
+                        className="inline-flex items-center gap-2 text-left font-medium text-slate-900 hover:underline">
+                        <span aria-hidden="true" className="inline-block w-3">{open ? "▾" : "▸"}</span>
+                        <span className="text-xs font-semibold uppercase tracking-wide">{entry.label}</span>
+                        <span className="font-mono text-xs font-normal text-slate-600">
+                          {entry.members === 1 ? "1 code" : `${entry.members.toLocaleString()} codes`}
+                        </span>
+                      </button>
+                    </td>
+                  </tr>
+                  {open && members === null && (
+                    <tr><td colSpan={colCount} className="px-4 py-3 text-center text-xs text-slate-500" role="status">Loading codes…</td></tr>
+                  )}
+                  {open && members && members.map(renderRow)}
+                </Fragment>
+              );
+            })
+            : groupEntries
             ? groupEntries.map((entry) => {
               const cacheKey = expansionKey(entry, section);
               const open = cacheKey in expandedGroups;
@@ -1446,6 +1555,7 @@ export default function CodeMappingPage() {
                 <Fragment key={cacheKey}>
                   <tr className="bg-slate-50/60">
                     {showMetricColumns && <>
+                      <td className="px-4 py-3" />
                       <CategoryCell category={entry.category} measureClass={entry.measure_class} />
                       <MetricKeyCell metricKey={entry.metric_key} />
                     </>}
@@ -1515,7 +1625,7 @@ export default function CodeMappingPage() {
               );
             })
             : (browse ? sectionRows : sortMappingRows(sectionRows, sort)).map(renderRow)}
-          {(groupEntries ? groupEntries.length === 0 : sectionRows.length === 0) && (
+          {(systemEntries ? systemEntries.length === 0 : groupEntries ? groupEntries.length === 0 : sectionRows.length === 0) && (
             <tr>
               <td colSpan={colCount} className="px-4 py-8 text-center text-sm text-slate-500">{loading ? "Loading rows…" : emptyText}</td>
             </tr>
@@ -1812,11 +1922,11 @@ export default function CodeMappingPage() {
             Ranker
             <select
               value={rankingModel}
-              onChange={(e) => setRankingModel(e.target.value as "anthropic" | "jev" | "both")}
+              onChange={(e) => setRankingModel(e.target.value as "anthropic" | "jev" | "reranker" | "both")}
               className="h-7 rounded-md border border-slate-300 px-1.5 text-xs"
             >
-              <option value="anthropic">Anthropic</option>
               <option value="jev">Jev</option>
+              <option value="reranker">Reranker</option>
               <option value="both">Both</option>
             </select>
           </label>
@@ -1837,7 +1947,7 @@ export default function CodeMappingPage() {
                 min={autoApproveMin}
                 max={autoApproveMax}
                 value={autoApproveThreshold}
-                disabled={autoApproveOff}
+                disabled={autoApproveOff || onAgreement || rerankerOnly}
                 onChange={(event) => {
                   autoApproveTouched.current = true;
                   setAutoApproveThreshold(event.target.value === "" ? "" : Number(event.target.value));
@@ -1850,6 +1960,19 @@ export default function CodeMappingPage() {
               %
             </label>
           )}
+          {showAutoApprove && rankingModel === "both" && (
+            <label className="inline-flex items-center gap-1 text-xs text-slate-600"
+              title="Approve a suggestion when Jev and the reranker both choose the same concept. Where they disagree the suggestion stays proposed and is flagged for review. For this run only.">
+              <input
+                type="checkbox"
+                aria-label="Auto-approve on agreement"
+                checked={autoApproveOnAgreement}
+                onChange={(event) => setAutoApproveOnAgreement(event.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300"
+              />
+              Auto-approve on agreement
+            </label>
+          )}
           {showAutoApprove && (
             <label className="inline-flex items-center gap-1 text-xs text-slate-600"
               title="Turn auto-approval off: every suggestion stays proposed for review. Remembered for your next run.">
@@ -1857,6 +1980,7 @@ export default function CodeMappingPage() {
                 type="checkbox"
                 aria-label="Auto-approval off"
                 checked={autoApproveOff}
+                disabled={onAgreement}
                 onChange={(event) => { autoApproveTouched.current = true; setAutoApproveOff(event.target.checked); }}
                 className="h-3.5 w-3.5 rounded border-slate-300"
               />
@@ -1875,7 +1999,8 @@ export default function CodeMappingPage() {
             className={
               "mb-2 text-xs "
               + (referenceReady && !validAutoApprove ? "text-rose-700"
-                : referenceReady && autoApprove?.available && !autoApproveOff ? "font-medium text-amber-800"
+                : referenceReady && autoApprove?.available && !autoApproveOff
+                  && !rerankerOnly ? "font-medium text-amber-800"
                   : "text-slate-600")
             }
           >
@@ -1992,10 +2117,17 @@ export default function CodeMappingPage() {
         <div className="mb-4 flex items-center">
           <span className="text-sm font-semibold uppercase tracking-wide text-slate-700">All</span>
           <span className="ml-1 text-sm font-normal text-slate-500" data-testid="all-mappings-count">({allCount})</span>
-          <DownloadMenu rows={visibleRows} section={`All-${selectedVocabulary}`} />
-          {browse && <span className="ml-3 text-xs text-slate-500">Downloads include loaded rows only.</span>}
-          {/* The whole tab, built by the server, where the menus write loaded rows. */}
-          {selectedVocabulary === WEARABLES_TAB && <WearableMappingsDownload systems={reference.wearable_source_systems} />}
+          {selectedVocabulary === WEARABLES_TAB ? (
+            // The Wearables tab limits what it lists to the systems ticked; the
+            // whole-tab download and the loaded-rows menu are not offered here.
+            <span className="ml-3">
+              <WearableSourceSystemSelect systems={reference.wearable_source_systems ?? []} value={sourceSystems}
+                onChange={(next) => { setPages({}); setExpandedGroups({}); setSourceSystems(next); }} />
+            </span>
+          ) : <>
+            <DownloadMenu rows={visibleRows} section={`All-${selectedVocabulary}`} />
+            {browse && <span className="ml-3 text-xs text-slate-500">Downloads include loaded rows only.</span>}
+          </>}
           {/* Sharing the proposals for a public vote sends mail from this
               deployment and gathers voters' addresses: for those who approve
               mappings, staff and org admins (#2678). */}
@@ -2016,7 +2148,7 @@ export default function CodeMappingPage() {
             <DownloadMenu rows={sectionRows} section={section} />
             {!collapsed && renderTable(sectionRows, withNotes
               ? `No ${section.toLowerCase()} mappings with a curator note here. Uncheck "with notes" to see every code.`
-              : autoApprovedOnly
+              : autoApprovedFilter
                 ? `No ${section.toLowerCase()} mappings were auto-approved by Suggest here. Uncheck "auto-approved (Suggest)" to see every code.`
                 : `No ${section.toLowerCase()} mappings in this vocabulary.`, section)}
           </section>;

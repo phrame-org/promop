@@ -242,7 +242,7 @@ def test_render_requires_the_athena_source_for_the_web_service():
     # The LFS repository is public and the same for every deployment, so the
     # blueprint carries its value; the Drive fallback stays dashboard-managed.
     assert '- key: ATHENA_VOCABULARY_LFS_URL' in web_service
-    assert 'value: https://github.com/healthkey-ai/omop-vocabularies' in web_service
+    assert 'value: https://github.com/phrame-org/omop-vocabularies' in web_service
     # The queued sync runs on the workers, which hold their own copy of the
     # environment: both sources must reach them too, or an LFS outage on the
     # worker has no configured fallback.

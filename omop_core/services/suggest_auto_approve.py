@@ -18,6 +18,12 @@ it writes it. The rules that shape this:
   analyst may run Suggest and never causes an approval; the setting is ignored for
   them and the page does not offer it. A service credential is a machine and never
   auto-approves.
+* **Only on a confidence.** The cross-encoder reranker's score says how alike two texts
+  are, not how likely the mapping is right, so a proposal whose stored score is the
+  reranker's, or names no ranker known to give one, is never approved (#3118): a run
+  ranked by the reranker alone approves
+  nothing and says so, and under Both a pick the reranker made because Jev declined or
+  could not be reached stays proposed.
 * **Only where a worker does the re-point.** An approval queues a re-point of every
   stored row of the code; under the inline dispatcher (no ``CELERY_BROKER_URL``) that
   would run inside the request, so auto-approval is disabled there and the run says so.
@@ -40,6 +46,8 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from rest_framework.exceptions import APIException
 
+from omop_core.mapping.reranker import RANKER_ID as RERANKER_ID
+
 logger = logging.getLogger(__name__)
 
 MIN_THRESHOLD = 90
@@ -47,6 +55,11 @@ MAX_THRESHOLD = 100
 DEFAULT_THRESHOLD = 100
 #: What a request sends to turn auto-approval off.
 OFF = 'off'
+#: "Auto-approve on agreement" (#2950): the run's ``threshold`` while approving by agreement
+#: of the two rankers instead of by a confidence. Needs the Both ranker.
+ON_AGREEMENT = 'agreement'
+#: The least confidence (Jev's, the one a mapping stores) an agreement is approved at.
+AGREEMENT_MIN_CONFIDENCE = 0.5
 
 THRESHOLD_MESSAGE = f'Must be a whole number from {MIN_THRESHOLD} to {MAX_THRESHOLD}, or "{OFF}".'
 
@@ -54,7 +67,21 @@ THRESHOLD_MESSAGE = f'Must be a whole number from {MIN_THRESHOLD} to {MAX_THRESH
 REASON_NOT_APPROVER = 'not_approver'
 REASON_NO_WORKER = 'no_worker'
 REASON_DRY_RUN = 'dry_run'
+REASON_NEEDS_BOTH = 'needs_both'
+REASON_RERANKER_ONLY = 'reranker_only'
+#: Rankers whose score is a confidence that the pick is right. Only a proposal whose
+#: stored score came from one of these is auto-approved (#3118): a ranker not named
+#: here, or a score that names none, approves nothing.
+CONFIDENCE_RANKERS = frozenset({'jev', 'anthropic'})
+#: Rankers whose score is not one: a run ranked by one of these alone approves nothing,
+#: and is told so before it starts.
+RELEVANCE_ONLY_RANKERS = frozenset({RERANKER_ID})
 REASON_TEXT = {
+    REASON_RERANKER_ONLY: (
+        "The reranker's score is a relevance score, not a confidence, so a run ranked by "
+        'it alone approves nothing.'
+    ),
+    REASON_NEEDS_BOTH: 'Auto-approve on agreement needs the Both ranker.',
     REASON_NOT_APPROVER: 'Only staff and organization admins can auto-approve.',
     REASON_NO_WORKER: (
         'Auto-approval is off because this deployment has no worker queue: an approval '
@@ -129,6 +156,7 @@ def reference_for(user) -> dict:
         # The most the Anthropic ranker can score (its "high" label): below every threshold,
         # so a run ranked by it alone approves nothing, and the controls say so.
         'anthropic_max_percent': _anthropic_max_percent(),
+        'agreement_min_percent': round(AGREEMENT_MIN_CONFIDENCE * 100),
     }
 
 
@@ -150,18 +178,30 @@ def remember(user, value) -> None:
     user.save(update_fields=fields)
 
 
-def plan(user, raw, *, dry_run=False) -> dict:
+def plan(user, raw, *, dry_run=False, on_agreement=False, ranking_model=None) -> dict:
     """What a run started by *user* does about auto-approval.
 
     Returns ``{'state': 'on'|'off'|'disabled', 'threshold': int|None, 'reason': str}``.
     *raw* is what the request sent (already validated by :func:`parse_threshold`, so a bad
     value fails on any account). For an account that may not approve, the setting is
     ignored and nothing is stored. For an approver, a value that was sent is remembered;
-    none sent uses what they last set (the default, 100, if they never did).
+    none sent uses what they last set (the default, 100, if they never did). A run ranked
+    only by a model in :data:`RELEVANCE_ONLY_RANKERS` is ``disabled``: the value sent is
+    still remembered, since it is the curator's and not this run's.
     """
     sent = parse_threshold(raw)
     if not eligible(user):
         return {'state': 'disabled', 'threshold': None, 'reason': REASON_NOT_APPROVER}
+    if on_agreement:
+        # Chosen for this run only: it neither reads nor replaces the curator's saved
+        # threshold, and an "off" they saved still wins (their last word).
+        if dry_run:
+            return {'state': 'disabled', 'threshold': None, 'reason': REASON_DRY_RUN}
+        if is_off(user) and sent is None or sent == OFF:
+            return {'state': 'off', 'threshold': None, 'reason': ''}
+        if not available():
+            return {'state': 'disabled', 'threshold': None, 'reason': REASON_NO_WORKER}
+        return {'state': 'on', 'threshold': ON_AGREEMENT, 'reason': ''}
     if sent is not None:
         remember(user, sent)
     if dry_run:
@@ -170,6 +210,8 @@ def plan(user, raw, *, dry_run=False) -> dict:
         return {'state': 'off', 'threshold': None, 'reason': ''}
     if not available():
         return {'state': 'disabled', 'threshold': None, 'reason': REASON_NO_WORKER}
+    if ranking_model in RELEVANCE_ONLY_RANKERS:
+        return {'state': 'disabled', 'threshold': None, 'reason': REASON_RERANKER_ONLY}
     return {'state': 'on', 'threshold': sent if isinstance(sent, int) else saved_threshold(user), 'reason': ''}
 
 
@@ -177,7 +219,8 @@ def approved_origin(threshold) -> str:
     """The provenance an auto-approved row carries (begins ``suggest``, so it reads as the run's)."""
     from omop_core.mapping.suggestions import SUGGESTION_PROVENANCE
 
-    return f'{SUGGESTION_PROVENANCE} {AUTO_APPROVED_MARK} {threshold}%'[:50]
+    detail = ON_AGREEMENT if threshold == ON_AGREEMENT else f'{threshold}%'
+    return f'{SUGGESTION_PROVENANCE} {AUTO_APPROVED_MARK} {detail}'[:50]
 
 
 #: What ``approved_origin`` carries and the list filter looks for.
@@ -204,7 +247,7 @@ def percent_text(score) -> str:
     return '?' if percent is None else format(percent.normalize(), 'f')
 
 
-def qualifies(mapping, threshold, *, concept) -> bool:
+def qualifies(mapping, threshold, *, concept, scored_by, agreement=None) -> bool:
     """Whether the proposal just written on *mapping* is one to approve.
 
     Needs a destination, a score a ranker stood behind (the first retrieval hit written
@@ -212,10 +255,22 @@ def qualifies(mapping, threshold, *, concept) -> bool:
     nothing ranked) and a score whose percent is at or above the threshold as it is: no
     rounding, so 100 means exactly 1.0. A score that is not a finite number from 0 to 1
     does not qualify; it never fails the run.
+
+    *scored_by* is the ranker the stored score came from
+    (:func:`omop_core.mapping.suggestions.chosen_ranker`), and must be one of
+    :data:`CONFIDENCE_RANKERS`. The reranker's relevance score is not a confidence,
+    whatever its size, and neither is a score nobody can attribute (#3118).
     """
     if concept is None or mapping.suggestion_fallback:
         return False
+    if scored_by not in CONFIDENCE_RANKERS:
+        return False
     percent = _score_percent(mapping.suggestion_confidence)
+    if threshold == ON_AGREEMENT:
+        # Both rankers answered and chose this concept (#2950); the stored confidence is
+        # Jev's, and an agreement it is not at least moderately sure of waits for a person.
+        return (agreement == 'agree' and percent is not None
+                and percent >= Decimal(str(AGREEMENT_MIN_CONFIDENCE)) * 100)
     return percent is not None and percent >= threshold
 
 
@@ -257,10 +312,10 @@ def approve(mapping, user, threshold, *, note_written=False) -> str:
             # The first *curator* disposition of a suggestion: nobody has made one.
             mapping.suggestion_outcome = ''
             if note_written:
-                mapping.notes = (
-                    f'{mapping.notes} Auto-approved by Suggest: {percent_text(mapping.suggestion_confidence)}% '
-                    f'confidence, threshold {threshold}%.'
-                ).strip()
+                why = (f'Jev and the reranker agreed, Jev {percent_text(mapping.suggestion_confidence)}% confidence.'
+                       if threshold == ON_AGREEMENT else
+                       f'{percent_text(mapping.suggestion_confidence)}% confidence, threshold {threshold}%.')
+                mapping.notes = f'{mapping.notes} Auto-approved by Suggest: {why}'.strip()
                 fields.append('notes')
             mapping.save(update_fields=fields)
     except APIException as exc:

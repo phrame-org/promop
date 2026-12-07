@@ -94,6 +94,7 @@ from omop_core.models import (
 )
 
 from omop_core.mapping.search_expansion import generate_search_query
+from omop_core.mapping.reranker import rank_candidates_reranker
 from omop_core.mapping.source_text import narrowing_text
 from omop_core.mapping import axis_variants, loinc_axes, snomed_attributes, source_metadata
 from omop_core.mapping.suggestion_context import (
@@ -189,7 +190,10 @@ DEFAULT_STRATEGIES = [STRATEGY_UMLS, STRATEGY_LEXICAL, STRATEGY_VECTORS]
 ALL_STRATEGIES = [*DEFAULT_STRATEGIES, STRATEGY_SEMANTIC]
 RANKING_MODEL_ANTHROPIC = 'claude-opus-5'
 RANKING_MODEL_JEV = 'jev'
-RANKING_MODELS = {'anthropic', 'jev', 'both'}
+RANKING_MODEL_RERANKER = 'reranker'
+#: ``'anthropic'`` stays selectable alone for existing clients and stored runs; "Both" is
+#: Jev and the reranker (#2950).
+RANKING_MODELS = {'anthropic', 'jev', 'reranker', 'both'}
 
 # Map Anthropic's qualitative confidence labels to numeric values for comparison
 # with Jev's probabilistic scores.
@@ -1102,9 +1106,27 @@ def chosen_confidence(chosen, alternatives):
     Display-only, so anything malformed reads as unscored rather than failing
     the write that records it.
     """
+    entry = _chosen_entry(chosen, alternatives)
+    return None if entry is None else entry['confidence']
+
+
+def chosen_ranker(chosen, alternatives):
+    """Which ranker :func:`chosen_confidence` is the score of (``'jev'``, ``'reranker'``,
+    ``'anthropic'``), or None when nothing scored *chosen* or the entry names no ranker.
+
+    Not every score is a confidence: the reranker's is a relevance score, and a run must
+    not approve on it (#3118).
+    """
+    entry = _chosen_entry(chosen, alternatives)
+    ranker = None if entry is None else entry.get('ranker')
+    return ranker if isinstance(ranker, str) else None
+
+
+def _chosen_entry(chosen, alternatives):
+    """The first scored entry for *chosen* in *alternatives*, or None."""
     if not isinstance(chosen, dict) or not isinstance(alternatives, (list, tuple)):
         return None
-    return next((a['confidence'] for a in alternatives
+    return next((a for a in alternatives
                  if isinstance(a, dict) and a.get('concept_id') == chosen.get('concept_id')
                  and isinstance(a.get('confidence'), (int, float))), None)
 
@@ -1434,6 +1456,12 @@ def _rank_dispatch(source_value, candidates, source_description, *, source_conte
         )
         ms = round((_time.monotonic() - t0) * 1000)
         return (*result, {'jev_ms': ms})
+    if ranking_model == RANKING_MODEL_RERANKER:
+        result = rank_candidates_reranker(
+            source_value, candidates, source_description, **kwargs,
+        )
+        ms = round((_time.monotonic() - t0) * 1000)
+        return (*result, {'reranker_ms': ms})
     # Default: Anthropic.
     result = rank_candidates(
         source_value, candidates, source_description, **kwargs,
@@ -1443,25 +1471,31 @@ def _rank_dispatch(source_value, candidates, source_description, *, source_conte
 
 
 def _rank_both(source_value, candidates, source_description, **kwargs):
-    """Run Anthropic and Jev concurrently, pick the higher-confidence winner."""
+    """Run Jev and the reranker concurrently and combine them (#2950).
+
+    Jev's probability is the confidence a mapping keeps: the reranker's score is a
+    relevance score, so its choice counts as a vote and Jev's pick wins whenever Jev
+    answered. The timings dict carries ``agreement``: ``'agree'`` when both rankers
+    answered and chose the same concept, ``'disagree'`` when both answered and chose
+    differently or one declined where the other chose, and ``None`` when a ranker did
+    not answer or both declined (nothing to compare). "Auto-approve on agreement"
+    reads it.
+    """
     import time as _time
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    def run_anthropic():
-        t0 = _time.monotonic()
-        chosen, note, alts = rank_candidates(source_value, candidates, source_description, **kwargs)
-        return chosen, note, alts, round((_time.monotonic() - t0) * 1000)
-
-    def run_jev():
-        t0 = _time.monotonic()
-        chosen, note, alts = rank_candidates_jev(source_value, candidates, source_description, **kwargs)
-        return chosen, note, alts, round((_time.monotonic() - t0) * 1000)
+    def timed(fn):
+        def run():
+            t0 = _time.monotonic()
+            chosen, note, alts = fn(source_value, candidates, source_description, **kwargs)
+            return chosen, note, alts, round((_time.monotonic() - t0) * 1000)
+        return run
 
     results = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {
-            pool.submit(run_anthropic): 'anthropic',
-            pool.submit(run_jev): 'jev',
+            pool.submit(timed(rank_candidates_jev)): 'jev',
+            pool.submit(timed(rank_candidates_reranker)): 'reranker',
         }
         for future in as_completed(futures):
             ranker = futures[future]
@@ -1471,59 +1505,68 @@ def _rank_both(source_value, candidates, source_description, **kwargs):
                 logger.warning('Dual-ranker %s failed.', ranker, exc_info=True)
                 results[ranker] = (None, f'{ranker} ranking failed.', None, 0)
 
-    a_chosen, a_note, a_alts, a_ms = results.get('anthropic', (None, '', None, 0))
     j_chosen, j_note, j_alts, j_ms = results.get('jev', (None, '', None, 0))
+    r_chosen, r_note, r_alts, r_ms = results.get('reranker', (None, '', None, 0))
 
     # A ranker that could not run hands back the first retrieval hit as a
     # "best-match fallback". That is not a verdict, and beside a ranker that
-    # did run it must not stand in for one: on HealthTree a rejected Anthropic
-    # key made the dialog show a visual-acuity finding for "M Spike 1" while
-    # Jev had declined every candidate (#2355). The side that answered decides;
+    # did run it must not stand in for one (#2355). The side that answered decides;
     # the fallback is used only when neither did.
-    a_fell_back = _is_retrieval_fallback(a_chosen, a_note)
     j_fell_back = _is_retrieval_fallback(j_chosen, j_note)
-    if a_fell_back and _ranker_answered(j_chosen, j_note):
-        a_chosen = None
-    elif j_fell_back and _ranker_answered(a_chosen, a_note):
+    r_fell_back = _is_retrieval_fallback(r_chosen, r_note)
+    if j_fell_back and _ranker_answered(r_chosen, r_note):
         j_chosen = None
+    elif r_fell_back and _ranker_answered(j_chosen, j_note):
+        r_chosen = None
 
-    # Merge alternatives from both rankers.
-    combined_alts = list(a_alts or []) + list(j_alts or [])
-
-    def _best_confidence(chosen, alternatives):
-        """Return the numeric confidence for the chosen concept, or 0."""
-        if chosen is None or not alternatives:
-            return 0.0
-        cid = chosen['concept_id']
-        for a in alternatives:
-            if a['concept_id'] == cid:
-                return a.get('confidence', 0.0)
-        return 0.0
-
-    a_conf = _best_confidence(a_chosen, a_alts)
-    j_conf = _best_confidence(j_chosen, j_alts)
-    a_status = _anthropic_status(a_chosen, a_note, a_alts, a_conf)
-
-    if j_chosen is not None and j_conf > a_conf:
-        winner, note = j_chosen, f'Jev wins ({j_conf:.0%} vs Anthropic {a_status}). {j_note}'
-    elif a_chosen is not None:
-        note_suffix = f' (Anthropic {a_conf:.0%} vs Jev {j_conf:.0%})' if j_chosen else ''
-        winner, note = a_chosen, f'{a_note}{note_suffix}'
-    elif j_chosen is not None:
-        winner, note = j_chosen, f'{j_note} (Anthropic {a_status})'
-    elif a_fell_back and a_chosen is None:
-        winner, note = None, f'{j_note} (Anthropic {a_status})'
-    elif j_fell_back and j_chosen is None:
-        winner, note = None, f'{a_note} (Jev {_unavailable_status(j_note)})'
+    j_answered = _ranker_answered(j_chosen, j_note)
+    r_answered = _ranker_answered(r_chosen, r_note)
+    if j_answered and r_answered and not (j_chosen is None and r_chosen is None):
+        agree = (j_chosen is not None and r_chosen is not None
+                 and j_chosen['concept_id'] == r_chosen['concept_id'])
+        agreement = 'agree' if agree else 'disagree'
     else:
-        winner, note = None, f'Both rankers declined. Anthropic: {a_note} | Jev: {j_note}'
-    # The winner's own ranker first: chosen_confidence reads the first score
-    # for the chosen concept, and a declining Jev still scores every candidate.
-    if winner is not None and winner is j_chosen:
-        combined_alts = list(j_alts or []) + list(a_alts or [])
+        agreement = None
 
-    ranking_timings = {'anthropic_ms': a_ms, 'jev_ms': j_ms}
+    j_status = _anthropic_status(j_chosen, j_note, j_alts, _confidence_of(j_chosen, j_alts))
+    r_status = _anthropic_status(r_chosen, r_note, r_alts, _confidence_of(r_chosen, r_alts))
+
+    if j_chosen is not None:
+        winner = j_chosen
+        note = j_note
+        if r_chosen is not None and agreement == 'agree':
+            note += f' (reranker agrees, {r_status})'
+        elif r_chosen is not None and not r_fell_back:
+            note += (f' (reranker disagrees: {r_chosen.get("concept_name", "another concept")} '
+                     f'({r_chosen["concept_id"]}), {r_status})')
+        else:
+            note += f' (reranker {r_status})'
+    elif r_chosen is not None:
+        winner = r_chosen
+        note = f'{r_note} (Jev {j_status})'
+    elif r_fell_back:
+        winner, note = None, f'{j_note} (reranker {r_status})'
+    elif j_fell_back:
+        winner, note = None, f'{r_note} (Jev {j_status})'
+    else:
+        winner, note = None, f'Both rankers declined. Jev: {j_note} | Reranker: {r_note}'
+    # The winner's own ranker first: chosen_confidence reads the first score for the
+    # chosen concept, and a declining Jev still scores every candidate.
+    if winner is not None and winner is r_chosen and winner is not j_chosen:
+        combined_alts = list(r_alts or []) + list(j_alts or [])
+    else:
+        combined_alts = list(j_alts or []) + list(r_alts or [])
+
+    ranking_timings = {'jev_ms': j_ms, 'reranker_ms': r_ms, 'agreement': agreement}
     return winner, note, combined_alts, ranking_timings
+
+
+def _confidence_of(chosen, alternatives):
+    """The numeric confidence for *chosen* in *alternatives*, or 0."""
+    if chosen is None or not alternatives:
+        return 0.0
+    return next((a.get('confidence', 0.0) for a in alternatives
+                 if a['concept_id'] == chosen['concept_id']), 0.0)
 
 
 def _without_no_match(hits):
@@ -2067,7 +2110,7 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
     tab whose provenance is empty or begins with ``suggest``.  Nothing is
     created: ingest created these rows, and Suggest fills in the destination
     they are missing.  Where no candidate is convincing the row keeps no
-    destination, because minting an HK-* concept named after the source code
+    destination, because minting an phrame-* concept named after the source code
     would create a fake destination with no clinical meaning.
 
     *omop_table* may be one clinical table, several, or None for all of them.
@@ -2445,6 +2488,10 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
                 # replaces it takes the mark off.
                 mapping.suggestion_fallback = _is_retrieval_fallback(chosen, note)
                 mapping.suggestion_confidence = chosen_confidence(chosen, job.get('alternatives'))
+                # Both rankers answered and did not choose the same concept: a curator
+                # reviews it, and agreement approval never touches it (#2950).
+                mapping.rankers_disagree = (
+                    (job.get('ranking_timings') or {}).get('agreement') == 'disagree')
                 # A destination the machine moved is its own, not whoever proposed
                 # the one it replaced; one it re-confirms stays its proposer's
                 # (#2726).
@@ -2454,7 +2501,7 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
                     'target_concept', 'suggested_target_concept',
                     'destination_vocabulary_id', 'origin_system',
                     'suggestion_model_version', 'suggestion_fallback',
-                    'suggestion_confidence', 'proposed_by',
+                    'suggestion_confidence', 'proposed_by', 'rankers_disagree',
                 ]
             # Notes is a free-text field a curator writes in, and the row we are
             # writing to may not be one a Suggest run created -- the candidate set is
@@ -2501,7 +2548,10 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
             if (auto_approve_threshold is not None and approve_as is not None
                     and concept is not None and not athena_duplicate):
                 from omop_core.services import suggest_auto_approve
-                if suggest_auto_approve.qualifies(mapping, auto_approve_threshold, concept=concept):
+                if suggest_auto_approve.qualifies(
+                        mapping, auto_approve_threshold, concept=concept,
+                        agreement=(job.get('ranking_timings') or {}).get('agreement'),
+                        scored_by=chosen_ranker(chosen, job.get('alternatives'))):
                     outcome = suggest_auto_approve.approve(
                         mapping, approve_as, auto_approve_threshold, note_written=note_written)
                     if outcome == 'approved':
@@ -2555,8 +2605,9 @@ def _rank_for_score(job, ranking_model):
     """
     if not job['candidates']:
         return {}
-    wanted = ['anthropic', 'jev'] if ranking_model == 'both' else [ranking_model]
-    runners = {'anthropic': rank_candidates, 'jev': rank_candidates_jev}
+    wanted = ['jev', RANKING_MODEL_RERANKER] if ranking_model == 'both' else [ranking_model]
+    runners = {'anthropic': rank_candidates, 'jev': rank_candidates_jev,
+               RANKING_MODEL_RERANKER: rank_candidates_reranker}
 
     def run(ranker):
         try:

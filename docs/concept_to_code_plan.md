@@ -1,6 +1,6 @@
 # Concept to source code plan
 
-Tracking issue: [#1341](https://github.com/healthkey-ai/promop/issues/1341).
+Tracking issue: [#1341](https://github.com/phrame-org/promop/issues/1341).
 
 The table-based workflow is described in the
 [implemented architecture](concept_to_code_architecture.md). Its delivery

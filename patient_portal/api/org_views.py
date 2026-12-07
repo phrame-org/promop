@@ -39,6 +39,13 @@ class InvitationEmailError(Exception):
     """Raised when an invitation email cannot be handed to the email backend."""
 
 
+def _sender_domain() -> str:
+    """Mailgun's sending domain for the failure logs, when Mailgun is the backend."""
+    if settings.EMAIL_BACKEND == 'anymail.backends.mailgun.EmailBackend':
+        return settings.ANYMAIL.get('MAILGUN_SENDER_DOMAIN', '')
+    return ''
+
+
 def _send_invitation_email(invitation) -> None:
     # Bare /accept-invite path — matches the SPA route (App.tsx) and the emailed-link
     # convention used by /reset-password and /accept-patient-invite. An org-scoped
@@ -55,7 +62,7 @@ def _send_invitation_email(invitation) -> None:
         f"This link expires in 7 days. If you don't have a PROMOP account yet, "
         f"please contact your administrator — account creation requires admin approval.\n\n"
         f"If you weren't expecting this invitation, you can ignore this email.\n\n"
-        f"— The HealthKey team"
+        f"— The PROMOP team"
     )
     if settings.DEBUG:
         logger.info(
@@ -72,7 +79,7 @@ def _send_invitation_email(invitation) -> None:
             "Failed to send invitation email to %s via %s domain=%s from=%s: %s",
             invitation.email,
             settings.EMAIL_BACKEND,
-            settings.ANYMAIL.get('MAILGUN_SENDER_DOMAIN', ''),
+            _sender_domain(),
             settings.DEFAULT_FROM_EMAIL,
             exc,
         )
@@ -83,7 +90,7 @@ def _send_invitation_email(invitation) -> None:
             sent_count,
             invitation.email,
             settings.EMAIL_BACKEND,
-            settings.ANYMAIL.get('MAILGUN_SENDER_DOMAIN', ''),
+            _sender_domain(),
             settings.DEFAULT_FROM_EMAIL,
         )
         raise InvitationEmailError
@@ -190,8 +197,8 @@ VOCABULARY_USAGE_SOURCES = (
 def _vocabulary_group(vocabulary_id, source):
     if vocabulary_id in NONCONFORMING_VOCABULARIES:
         return 'nonconforming', 2, 'Non-conforming'
-    if (vocabulary_id or '').startswith('HK-') or source == 'HealthKey':
-        return 'healthkey', 1, f'HealthKey: {vocabulary_id}'
+    if (vocabulary_id or '').startswith('phrame-') or source == 'HealthKey':
+        return 'healthkey', 1, f'PHRAME: {vocabulary_id}'
     return 'athena', 0, 'Athena / external'
 
 
@@ -1071,7 +1078,10 @@ class OrgPatientSignupView(APIView):
 
         # Outside the transaction: a mail failure must not undo the account.
         from patient_portal.api.email_verification import send_verification_email
-        verification_sent = send_verification_email(identity)
+        from patient_portal.api.email_verification import _truthy
+        verification_sent = send_verification_email(
+            identity, own_app=_truthy(request.data.get('own_app')),
+        )
 
         # Do NOT auto-login: the account must verify its email first.
         # The frontend shows a "check your email" message.

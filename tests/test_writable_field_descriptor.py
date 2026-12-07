@@ -226,8 +226,9 @@ class TestCost:
         # codes), plus the approved-mapping table and one read per *distinct*
         # answer vocabulary those mappings name — four fields sharing a set cost
         # one query, not four. Constant in the number of fields either way; the
-        # bound guards the shape, not the exact number.
-        assert len(ctx) <= 6, [q['sql'][:80] for q in ctx]
+        # bound guards the shape, not the exact number. One more reads the fields
+        # a curator set read-only.
+        assert len(ctx) <= 7, [q['sql'][:80] for q in ctx]
 
 
 class TestEndpoint:
@@ -465,8 +466,13 @@ class TestWearableAggregates:
             'spo2', 'respiratory_rate', 'sleep_duration', 'vo2_max', 'distance',
             'walking_speed', 'walking_step_length', 'walking_double_support_pct',
             'walking_hr_avg', 'flights_climbed', 'active_energy', 'basal_energy', 'body_mass',
+            'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake',
+            'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'sedentary_time', 'body_bmi',
+            'body_fat_pct', 'bp_systolic', 'bp_diastolic',
+            'sleep_latency', 'sleep_time_in_bed', 'body_water_pct', 'body_muscle_mass',
+            'body_bone_mass', 'height', 'workout_minutes', 'activity_time',
         }
-        assert len(entry['inputs']) == 18
+        assert len(entry['inputs']) == 38
         assert 'counting each day once' in entry['reason']
 
     def test_no_thirty_day_aggregate_is_reported_unmapped(self):
@@ -490,10 +496,10 @@ class TestWearableAggregates:
 
     def test_every_wearable_metric_named_is_a_real_one(self):
         """A metric name that does not exist would be an unresolvable instruction."""
-        from omop_core.services.mappings import WEARABLE_CONCEPT_CODE
+        from omop_core.services.mappings import WEARABLE_FIELD_CODES
         from omop_core.services.write_descriptor import _WEARABLE_METRIC
 
-        unknown = set(_WEARABLE_METRIC.values()) - set(WEARABLE_CONCEPT_CODE)
+        unknown = set(_WEARABLE_METRIC.values()) - set(WEARABLE_FIELD_CODES)
         assert not unknown, unknown
 
 

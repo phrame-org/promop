@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Settings } from 'lucide-react';
 import { useWritableFields } from '@/hooks/useWritableFields';
 import { MetricField } from './WearableMetricTools';
 import { WearableMetricProvider } from './wearableMetricContext';
 import type { OmopFocus } from '@/components/Patient/omopRows';
 import ProvisionalBadge from '../ProvisionalBadge';
 import Section from '../Section';
+import KeyMetricsStrip, { KeyMetricsProvider } from './KeyMetricsStrip';
+import SectionSummary, { SectionSummaryProvider } from './SectionSummary';
+import SortableMetricGrid from './SortableMetricGrid';
 import GarminAccountLink from './GarminAccountLink';
 import GarminConnectSync from './GarminConnectSync';
 import OpenWearablesLink from './OpenWearablesLink';
+import OuraAccountLink from './OuraAccountLink';
 import OuraUpload from './OuraUpload';
+import WhoopAccountLink from './WhoopAccountLink';
 import UploadsList, { type UploadRecord } from './UploadsList';
 import { pendingClause } from './wearableResult';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
@@ -35,6 +41,12 @@ interface Props {
    */
   onOpenOmopRows?: (focus: OmopFocus) => void;
   /**
+   * True for a reader who may open the mapping pages (staff, org admins and
+   * professional grants, outside patient mode): each 30-day value then links to
+   * the Code Mapping page's rows for the metric's source codes.
+   */
+  canOpenMappings?: boolean;
+  /**
    * True when the page is the signed-in person's own record. A file upload,
    * the upload history and its deletes all act on the caller's own record,
    * wherever they are used from, so they are offered nowhere else (#2819):
@@ -46,7 +58,7 @@ interface Props {
 
 const METRIC_LABELS: Record<string, string> = {
   steps: 'Steps',
-  active_minutes: 'Active Minutes',
+  active_minutes: 'Exercise (Intensity) Minutes',
   resting_hr: 'Resting Heart Rate',
   hrv_sdnn: 'HRV SDNN',
   hrv_rmssd: 'HRV RMSSD',
@@ -63,6 +75,26 @@ const METRIC_LABELS: Record<string, string> = {
   active_energy: 'Active Energy',
   basal_energy: 'Basal Energy',
   body_mass: 'Body Mass',
+  sleep_deep_duration: 'Deep Sleep',
+  sleep_light_duration: 'Light Sleep',
+  sleep_rem_duration: 'REM Sleep',
+  sleep_awake: 'Time Awake',
+  hr_24h_mean: 'Daily Mean Heart Rate',
+  hr_24h_max: 'Daily Max Heart Rate',
+  hr_24h_min: 'Daily Min Heart Rate',
+  sedentary_time: 'Sedentary Time',
+  body_bmi: 'BMI',
+  body_fat_pct: 'Body Fat',
+  bp_systolic: 'Systolic Blood Pressure',
+  bp_diastolic: 'Diastolic Blood Pressure',
+  sleep_latency: 'Time to Fall Asleep',
+  sleep_time_in_bed: 'Time in Bed',
+  body_water_pct: 'Body Water',
+  body_muscle_mass: 'Muscle Mass',
+  body_bone_mass: 'Bone Mass',
+  height: 'Height',
+  workout_minutes: 'Workout Minutes',
+  activity_time: 'Activity Time',
 };
 
 /** What the upload history calls the device an upload came from. */
@@ -71,6 +103,7 @@ const DEVICE_LABELS: Record<string, string> = {
   apple: 'Apple',
   android: 'Android',
   oura: 'Oura',
+  whoop: 'WHOOP',
 };
 
 /** A device type the list does not name is shown as the server sent it. */
@@ -85,14 +118,6 @@ function formatSyncDate(raw: unknown): string {
   } catch {
     return String(raw);
   }
-}
-
-/** Infer device type from file extension. Returns null for unsupported extensions. */
-function detectDeviceType(name: string): 'garmin' | 'apple' | null {
-  const lower = name.toLowerCase();
-  if (lower.endsWith('.fit')) return 'garmin';
-  if (lower.endsWith('.zip')) return 'apple';
-  return null;
 }
 
 function formatMetricValue(metric: string, value: number): string {
@@ -114,28 +139,56 @@ function formatMetricValue(metric: string, value: number): string {
   if (metric === 'active_energy') return `${value.toFixed(0)} kcal`;
   if (metric === 'basal_energy') return `${value.toFixed(0)} kcal`;
   if (metric === 'body_mass') return `${value.toFixed(1)} kg`;
+  if (metric === 'sleep_deep_duration') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sleep_light_duration') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sleep_rem_duration') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sleep_awake') return `${value.toFixed(1)} hrs`;
+  if (metric === 'sedentary_time') return `${value.toFixed(1)} hrs`;
+  if (metric === 'hr_24h_mean') return `${value.toFixed(1)} bpm`;
+  if (metric === 'hr_24h_max') return `${value.toFixed(1)} bpm`;
+  if (metric === 'hr_24h_min') return `${value.toFixed(1)} bpm`;
+  if (metric === 'body_bmi') return `${value.toFixed(1)} kg/m\u00b2`;
+  if (metric === 'body_fat_pct') return `${value.toFixed(1)}%`;
+  if (metric === 'bp_systolic') return `${value.toFixed(1)} mmHg`;
+  if (metric === 'bp_diastolic') return `${value.toFixed(1)} mmHg`;
   return String(value);
 }
 
-export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows }: Props) {
+/** How long after a sync the record is read again: its derivation is queued, not done in the sync. */
+const DERIVATION_WAIT_MS = 8000;
+
+export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false }: Props) {
   // Ask about *this* patient: whether a field may be edited depends on who is
   // asking and whose record it is, not only on whether the field is mapped.
   const personId = (formData?.person_id ?? formData?.person) as number | undefined;
   const { descriptors } = useWritableFields(personId);
   const noData = !formData?.wearable_last_sync_at;
   const garminHeadingId = useId();
+  const setupId = useId();
+  // Changes when the record's readings do, so the charts drawn in place read again.
+  const lastSync = formData?.wearable_last_sync_at as string | undefined;
+  // The device setup panels (phone app, Garmin, Oura, WHOOP) stay out of sight
+  // until the gear is pressed, so the page opens on the patient's data. They
+  // open by themselves when the browser comes back from a Garmin, Oura or WHOOP
+  // consent page, whose outcome they report and, for Oura and WHOOP, act on.
+  const [showSetup, setShowSetup] = useState(
+    () => ['garmin', 'oura', 'whoop'].some(name => new URLSearchParams(window.location.search).has(name)),
+  );
   const [uploading, setUploading] = useState(false);
   // A Garmin Connect sync in flight: uploads and deletes wait for it, as it
   // waits for them.
-  const [syncing, setSyncing] = useState(false);
+  // A count, not a flag: the Garmin sync and the Oura and WHOOP accounts' syncs can run
+  // together, and the first to finish must not unlock what the other holds.
+  const [syncCount, setSyncCount] = useState(0);
+  const syncing = syncCount > 0;
+  const setSyncing = useCallback((busy: boolean) => {
+    setSyncCount(count => Math.max(0, count + (busy ? 1 : -1)));
+  }, []);
   const [uploadResult, setUploadResult] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Which section's upload the result and error above belong to, so each is
   // shown beside the button that was used.
   const [messageAt, setMessageAt] = useState<'top' | 'oura'>('top');
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragOver, setDragOver] = useState(false);
-  const dragCounter = useRef(0);
 
   // Upload history
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
@@ -263,114 +316,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     }
   }, [onRefresh, fetchUploads, personId]);
 
-  const handleUploadClick = () => {
-    if (fileInputRef.current) {
-      fileInputRef.current.click();
-    }
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const fileList = Array.from(files);
-
-    // Auto-detect device type from file extensions
-    const types = new Set(fileList.map(f => detectDeviceType(f.name)));
-    if (types.has(null)) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Unsupported file type. Please select .fit (Garmin) or .zip (Apple Health) files.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-    if (types.size > 1) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Please upload one type at a time (.fit or .zip).');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-
-    const deviceType = [...types][0]!;
-    await uploadFiles(fileList, deviceType);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  // ── Drag-and-drop handlers ──────────────────────────────────────────────
-
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current += 1;
-    if (ownRecord && e.dataTransfer.types.includes('Files')) {
-      setDragOver(true);
-    }
-  }, [ownRecord]);
-
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current -= 1;
-    if (dragCounter.current === 0) {
-      setDragOver(false);
-    }
-  }, []);
-
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  }, []);
-
-  const handleDrop = useCallback(async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter.current = 0;
-    setDragOver(false);
-
-    if (!ownRecord || uploading || syncing) return;
-
-    const files = Array.from(e.dataTransfer.files);
-
-    if (files.length === 0) {
-      // MTP file managers (MacDroid, OpenMTP) provide URI/HTML references
-      // instead of File objects — the browser can't access MTP files directly.
-      const uriList = e.dataTransfer.getData('text/uri-list');
-      const html = e.dataTransfer.getData('text/html');
-
-      if (uriList || html) {
-        setMessageAt('top');
-        setUploadResult(null);
-        setUploadError(
-          'Files dragged from the Garmin MTP device cannot be read directly by the browser. ' +
-          'Please copy the files to a local folder first (e.g. Desktop), then drag them from there.'
-        );
-      }
-      return;
-    }
-
-    // Detect device type from extensions — all files must be the same type
-    const types = new Set(files.map(f => detectDeviceType(f.name)));
-
-    if (types.has(null)) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Unsupported file type. Please drop .fit (Garmin) or .zip (Apple Health) files.');
-      return;
-    }
-
-    if (types.size > 1) {
-      setMessageAt('top');
-      setUploadResult(null);
-      setUploadError('Please drop files of one type at a time (.fit or .zip, not both).');
-      return;
-    }
-
-    const deviceType = types.values().next().value as string;
-    await uploadFiles(files, deviceType);
-  }, [ownRecord, uploading, syncing, uploadFiles]);
-
   // Each upload sits in the section of its device (#2861): Garmin's in the
   // Garmin section, Apple Health's and Android's in the phone-app section.
   // One that has no such section on this page is not lost: it goes to a
@@ -382,7 +327,10 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     : [];
   // Oura's sit in the Oura section, which is offered wherever an upload is.
   const ouraUploads = ownRecord ? uploads.filter(u => u.device_type === 'oura') : [];
-  const placed = new Set([...garminUploads, ...phoneUploads, ...ouraUploads].map(u => u.id));
+  // WHOOP's sync history sits in the WHOOP section, offered where its account is.
+  const whoopUploads = canSyncOwnDevice ? uploads.filter(u => u.device_type === 'whoop') : [];
+  const placed = new Set(
+    [...garminUploads, ...phoneUploads, ...ouraUploads, ...whoopUploads].map(u => u.id));
   // The phone uploads wait while the panel has not said whether it is there,
   // rather than show here for a moment and then move.
   const waiting = canSyncOwnDevice && phonePanelShown === null;
@@ -399,148 +347,9 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
     busy: syncing,
   };
 
-  return (
-    <WearableMetricProvider value={{ personId, onOpenOmopRows }}>
-    <div
-      onDragEnter={handleDragEnter}
-      onDragLeave={handleDragLeave}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
-      className="relative"
-    >
-      {/* Drop zone overlay */}
-      {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-portal-brand bg-portal-brand/5">
-          <div className="flex flex-col items-center gap-2 text-portal-brand">
-            <svg className="h-10 w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12" />
-            </svg>
-            <span className="text-sm font-medium">Drop .fit or .zip files to upload</span>
-          </div>
-        </div>
-      )}
-
-      {/* Upload controls */}
-      {ownRecord && <div className="mb-4 flex items-center gap-3">
-        <button
-          type="button"
-          onClick={handleUploadClick}
-          disabled={uploading || syncing}
-          className="inline-flex items-center gap-2 rounded-md bg-portal-brand px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-portal-brand/90 disabled:opacity-50"
-        >
-          {uploading ? (
-            <>
-              <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              Uploading...
-            </>
-          ) : (
-            <>
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12" />
-              </svg>
-              Upload
-            </>
-          )}
-        </button>
-
-        <span className="text-xs text-gray-400">or drag &amp; drop files here</span>
-
-        {messageAt === 'top' && uploadResult && (
-          <span className="text-sm text-green-600">{uploadResult}</span>
-        )}
-        {messageAt === 'top' && uploadError && (
-          <span className="text-sm text-red-600">{uploadError}</span>
-        )}
-      </div>}
-
-      {/* Hidden file input — accepts both .fit and .zip; device type auto-detected */}
-      {ownRecord && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".fit,.zip"
-          multiple
-          className="hidden"
-          onChange={handleFileChange}
-        />
-      )}
-
-      {/* Somebody else's record: nothing here can add to it. */}
-      {!ownRecord && (
-        <p className="mb-4 text-sm text-gray-500">
-          Wearable data is added by the patient, from their own record.
-        </p>
-      )}
-
-      {/* Garmin, in one place (#2832): the account linked once, where this
-          deployment has a Garmin app, after which Garmin sends each day by
-          itself (#2802); and under it the sync by Personal API key, which
-          reads past days through Garmin's API when asked (#2794). */}
-      {canSyncOwnDevice && (
-        <section aria-labelledby={garminHeadingId} className="mb-4 rounded-md border border-gray-200 px-4 pt-3 pb-2">
-          <h3 id={garminHeadingId} className="text-sm font-medium text-portal-text-primary">Garmin</h3>
-          <div className="divide-y divide-gray-200">
-            <GarminAccountLink disabled={uploading || syncing || deletingId !== null} />
-            <GarminConnectSync
-              personId={personId}
-              disabled={uploading || deletingId !== null}
-              metricLabels={METRIC_LABELS}
-              onBusyChange={setSyncing}
-              onSynced={(changed) => {
-                fetchUploads();
-                if (changed && onRefresh) onRefresh();
-              }}
-            />
-            {!uploadsLoading && <UploadsList {...uploadsProps} uploads={garminUploads} name="garmin" />}
-          </div>
-        </section>
-      )}
-
-      {/* An Oura Ring export (#2889): the file Oura's Membership Hub sends. */}
-      {ownRecord && (
-        <OuraUpload
-          disabled={uploading || syncing || deletingId !== null}
-          uploading={uploading && messageAt === 'oura'}
-          result={messageAt === 'oura' ? uploadResult : null}
-          error={messageAt === 'oura' ? uploadError : null}
-          onFiles={(files) => void uploadFiles(files, 'oura', 'oura')}
-        >
-          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={ouraUploads} name="oura" />}
-        </OuraUpload>
-      )}
-
-      {/* A phone app built on Open Wearables, connected with a one-time code:
-          it then sends what it reads from Apple Health or Health Connect. */}
-      {canSyncOwnDevice && (
-        <OpenWearablesLink
-          disabled={uploading || syncing || deletingId !== null}
-          onShownChange={setPhonePanelShown}
-        >
-          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={phoneUploads} name="phone" />}
-        </OpenWearablesLink>
-      )}
-
-      {/* Uploads with no section above to sit in (#2861): a device whose panel
-          is not offered on this page, as on the embedded page. Collapsed, and
-          still reachable, so no upload is hidden. */}
-      {ownRecord && !uploadsLoading && leftoverUploads.length > 0 && (
-        <div className="mb-4 rounded-md border border-gray-200 px-4">
-          <UploadsList {...uploadsProps} uploads={leftoverUploads} name="other" />
-        </div>
-      )}
-
-      {noData && !uploadsLoading && uploads.length === 0 && (
-        <p className="mb-4 text-sm text-gray-500 italic">
-          {ownRecord
-            ? <>No wearable data synced yet. Upload or drag &amp; drop wearable data files to contribute to your record.</>
-            : 'No wearable data synced yet.'}
-        </p>
-      )}
-
-      <Section title="Data Coverage">
+  // Last sync and coverage: part of the settings view on the person's own record.
+  const dataCoverage = (
+    <Section title="Data Coverage">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5">
@@ -567,22 +376,176 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             </p>
           </div>
         </div>
-      </Section>
+    </Section>
+  );
+
+  const hasGait = [
+    formData?.walking_speed_avg_30d, formData?.walking_step_length_avg_30d,
+    formData?.walking_double_support_pct_avg_30d, formData?.walking_hr_avg_30d,
+  ].some((value) => value != null && value !== '');
+
+  // A sync that stored something: the charts read their rows again at once (the
+  // record's last-sync day does not move for a second sync of one day), and the
+  // record is read now and once more when its derivation, which runs behind the
+  // sync on a worker, has had time to finish.
+  const [syncs, setSyncs] = useState(0);
+  const lateRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(lateRefresh.current), []);
+  const afterSync = (changed: boolean) => {
+    fetchUploads();
+    if (!changed) return;
+    setSyncs((n) => n + 1);
+    onRefresh?.();
+    clearTimeout(lateRefresh.current);
+    lateRefresh.current = setTimeout(() => onRefresh?.(), DERIVATION_WAIT_MS);
+  };
+
+  return (
+    <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: `${lastSync ?? ''}|${syncs}` }}>
+    <SectionSummaryProvider personId={personId} refreshKey={lastSync}>
+    <KeyMetricsProvider>
+    <div className="relative">
+      {/* A refusal to delete an upload is told here; the Oura section tells its own. */}
+      {ownRecord && messageAt === 'top' && uploadError && (
+        <p className="mb-4 text-sm text-red-600">{uploadError}</p>
+      )}
+
+      {ownRecord && (
+        <div className="mb-3 flex justify-end">
+          <button
+            type="button"
+            aria-label="Wearable settings"
+            title="Wearable settings"
+            aria-expanded={showSetup}
+            aria-controls={setupId}
+            onClick={() => setShowSetup(open => !open)}
+            className={`rounded-md p-1.5 hover:bg-gray-100 ${showSetup ? 'bg-gray-100 text-portal-brand' : 'text-gray-500'}`}
+          >
+            <Settings className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Somebody else's record: nothing here can add to it. */}
+      {!ownRecord && (
+        <p className="mb-4 text-sm text-gray-500">
+          Wearable data is added by the patient, from their own record.
+        </p>
+      )}
+
+      {/* Hidden, not unmounted: a sync in flight and the return from a consent
+          page keep working with the panels closed. */}
+      {ownRecord && (
+        <div id={setupId} hidden={!showSetup}>
+          {dataCoverage}
+      {/* A phone app built on Open Wearables, connected with a one-time code:
+          it then sends what it reads from Apple Health or Health Connect. */}
+      {canSyncOwnDevice && (
+        <OpenWearablesLink
+          disabled={uploading || syncing || deletingId !== null}
+          onShownChange={setPhonePanelShown}
+        >
+          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={phoneUploads} name="phone" />}
+        </OpenWearablesLink>
+      )}
+
+      {/* Garmin, in one place (#2832): the account linked once, where this
+          deployment has a Garmin app, after which Garmin sends each day by
+          itself (#2802); and under it the sync by Personal API key, which
+          reads past days through Garmin's API when asked (#2794). */}
+      {canSyncOwnDevice && (
+        <section aria-labelledby={garminHeadingId} className="mb-4 rounded-md border border-gray-200 px-4 pt-3 pb-2">
+          <h3 id={garminHeadingId} className="text-sm font-medium text-portal-text-primary">Garmin</h3>
+          <div className="divide-y divide-gray-200">
+            <GarminAccountLink disabled={uploading || syncing || deletingId !== null} />
+            <GarminConnectSync
+              personId={personId}
+              disabled={uploading || deletingId !== null}
+              metricLabels={METRIC_LABELS}
+              onBusyChange={setSyncing}
+              onSynced={afterSync}
+            />
+            {!uploadsLoading && <UploadsList {...uploadsProps} uploads={garminUploads} name="garmin" />}
+          </div>
+        </section>
+      )}
+
+      {/* Oura Ring: the account linked once (#2900), whose days this site reads,
+          and under it the export file Oura's Membership Hub sends (#2889). */}
+      {ownRecord && (
+        <OuraUpload
+          disabled={uploading || syncing || deletingId !== null}
+          uploading={uploading && messageAt === 'oura'}
+          result={messageAt === 'oura' ? uploadResult : null}
+          error={messageAt === 'oura' ? uploadError : null}
+          onFiles={(files) => void uploadFiles(files, 'oura', 'oura')}
+          account={canSyncOwnDevice ? (
+            <OuraAccountLink
+              personId={personId}
+              disabled={uploading || deletingId !== null}
+              onBusyChange={setSyncing}
+              onSynced={afterSync}
+            />
+          ) : null}
+        >
+          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={ouraUploads} name="oura" />}
+        </OuraUpload>
+      )}
+
+      {/* WHOOP: the account linked once, whose days this site reads, as Oura's
+          are. It has no file upload, so the section is its account alone. */}
+      {canSyncOwnDevice && (
+        <WhoopAccountLink
+          personId={personId}
+          disabled={uploading || deletingId !== null}
+          onBusyChange={setSyncing}
+          onSynced={afterSync}
+          hasUploads={!uploadsLoading && whoopUploads.length > 0}
+        >
+          {!uploadsLoading && <UploadsList {...uploadsProps} uploads={whoopUploads} name="whoop" />}
+        </WhoopAccountLink>
+      )}
+
+      {/* Uploads with no section above to sit in (#2861): a device whose panel
+          is not offered on this page, as on the embedded page. Collapsed, and
+          still reachable, so no upload is hidden. */}
+      {ownRecord && !uploadsLoading && leftoverUploads.length > 0 && (
+        <div className="mb-4 rounded-md border border-gray-200 px-4">
+          <UploadsList {...uploadsProps} uploads={leftoverUploads} name="other" />
+        </div>
+      )}
+        </div>
+      )}
+
+      {noData && !uploadsLoading && uploads.length === 0 && (
+        <p className="mb-4 text-sm text-gray-500 italic">
+          {ownRecord
+            ? <>No wearable data synced yet. Use the settings icon above to connect a device or your phone.</>
+            : 'No wearable data synced yet.'}
+        </p>
+      )}
+
+      {/* Where the record has no settings (somebody else's), coverage stays on the page. */}
+      {!ownRecord && dataCoverage}
 
       <div className="mb-5 rounded-md border border-border bg-muted/40 px-4 py-3">
         <p className="text-xs text-muted-foreground">
           Every value below is a 30-day aggregate over device readings, so none of
           them is typed in: a clinician does not enter a median.{' '}
           {ownRecord
-            ? 'Upload device data above and these follow.'
+            ? 'Use the settings icon above to connect a device, and these follow.'
             : 'They follow from the device data the patient adds.'}
           {' '}Each value is marked Accepted or Provisional. Provisional means the
           readings behind it have been stored and are not yet confirmed.
         </p>
       </div>
 
-      <Section title="Activity (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+      <KeyMetricsStrip values={formData as Record<string, unknown> | undefined} />
+
+      {/* What a person can act on first: movement and sleep, then body, then
+          heart and breathing. */}
+      <Section title="Activity & Energy (30-Day)" aside={<SectionSummary section="activity" />}>
+        <SortableMetricGrid section="activity">
           <MetricField
             label="Median Daily Steps"
             name="median_daily_steps_30d"
@@ -594,7 +557,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
-            label="Active Minutes / Day"
+            label="Exercise (Intensity) Minutes / Day"
             name="active_minutes_per_day_30d"
             descriptor={descriptors.active_minutes_per_day_30d}
             showReason={false}
@@ -603,6 +566,27 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.active_minutes_per_day_30d}
             onChange={() => {}}
           />
+          <MetricField
+            label="Activity Time, Medium + High (min/day)"
+            name="activity_minutes_per_day_30d"
+            descriptor={descriptors.activity_minutes_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.activity_minutes_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Workout Minutes (per workout day)"
+            name="workout_minutes_per_day_30d"
+            descriptor={descriptors.workout_minutes_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.workout_minutes_per_day_30d}
+            onChange={() => {}}
+          />
+          <div className="sm:col-span-2">
           <MetricField
             label="Activity Trend"
             name="activity_trend_30d"
@@ -615,11 +599,215 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             options={ACTIVITY_TREND_OPTIONS}
             onChange={() => {}}
           />
-        </div>
+          </div>
+          <MetricField
+            label="Distance (km/day)"
+            name="distance_km_per_day_30d"
+            descriptor={descriptors.distance_km_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.distance_km_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Flights Climbed / Day"
+            name="flights_climbed_per_day_30d"
+            descriptor={descriptors.flights_climbed_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.flights_climbed_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Active Energy (kcal/day)"
+            name="active_energy_per_day_30d"
+            descriptor={descriptors.active_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.active_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Basal Energy (kcal/day)"
+            name="basal_energy_per_day_30d"
+            descriptor={descriptors.basal_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.basal_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Sedentary Time (hours/day)"
+            name="sedentary_hours_per_day_30d"
+            descriptor={descriptors.sedentary_hours_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sedentary_hours_per_day_30d}
+            onChange={() => {}}
+          />
+        </SortableMetricGrid>
       </Section>
 
-      <Section title="Cardiovascular (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+      <Section title="Sleep (30-Day)" aside={<SectionSummary section="sleep" />}>
+        <SortableMetricGrid section="sleep">
+          <MetricField
+            label="Avg Sleep Duration (hours)"
+            name="sleep_duration_hours_avg_30d"
+            descriptor={descriptors.sleep_duration_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sleep_duration_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Deep Sleep (hours)"
+            name="deep_sleep_hours_avg_30d"
+            descriptor={descriptors.deep_sleep_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.deep_sleep_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Light Sleep (hours)"
+            name="light_sleep_hours_avg_30d"
+            descriptor={descriptors.light_sleep_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.light_sleep_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg REM Sleep (hours)"
+            name="rem_sleep_hours_avg_30d"
+            descriptor={descriptors.rem_sleep_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.rem_sleep_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Time Awake at Night (hours)"
+            name="awake_hours_avg_30d"
+            descriptor={descriptors.awake_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.awake_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Time to Fall Asleep (min)"
+            name="sleep_latency_min_avg_30d"
+            descriptor={descriptors.sleep_latency_min_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sleep_latency_min_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Time in Bed (hours)"
+            name="time_in_bed_hours_avg_30d"
+            descriptor={descriptors.time_in_bed_hours_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.time_in_bed_hours_avg_30d}
+            onChange={() => {}}
+          />
+        </SortableMetricGrid>
+      </Section>
+
+      <Section title="Body (30-Day)" aside={<SectionSummary section="body" />}>
+        <SortableMetricGrid section="body">
+          <MetricField
+            label="Body Mass (kg)"
+            name="body_mass_avg_30d"
+            descriptor={descriptors.body_mass_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_mass_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Height (cm)"
+            name="body_height_cm_avg_30d"
+            descriptor={descriptors.body_height_cm_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_height_cm_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Mass Index (kg/m&#178;)"
+            name="body_bmi_avg_30d"
+            descriptor={descriptors.body_bmi_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_bmi_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Fat (%)"
+            name="body_fat_pct_avg_30d"
+            descriptor={descriptors.body_fat_pct_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_fat_pct_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Body Water (%)"
+            name="body_water_pct_avg_30d"
+            descriptor={descriptors.body_water_pct_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.body_water_pct_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Muscle Mass (kg)"
+            name="muscle_mass_kg_avg_30d"
+            descriptor={descriptors.muscle_mass_kg_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.muscle_mass_kg_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Bone Mass (kg)"
+            name="bone_mass_kg_avg_30d"
+            descriptor={descriptors.bone_mass_kg_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.bone_mass_kg_avg_30d}
+            onChange={() => {}}
+          />
+        </SortableMetricGrid>
+      </Section>
+
+      <Section title="Heart & Breathing (30-Day)" aside={<SectionSummary section="cardiovascular" />}>
+        {/* Two to a line: resting and max heart rate, min and mean heart rate,
+            systolic and diastolic pressure, then both HRV methods, then breathing:
+            oxygen saturation, respiratory rate and VO2 max. */}
+        <SortableMetricGrid section="cardiovascular">
           <MetricField
             label="Resting Heart Rate (bpm)"
             name="resting_heart_rate_avg_30d"
@@ -630,19 +818,59 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.resting_heart_rate_avg_30d}
             onChange={() => {}}
           />
-          {/* SDNN and RMSSD are distinct statistics and are shown as
-              distinct fields. A patient normally has one or the other
-              depending on their device, not both. */}
           <MetricField
-            label="HRV SDNN (ms)"
-            name="hrv_sdnn_avg_30d"
-            descriptor={descriptors.hrv_sdnn_avg_30d}
+            label="Avg Daily Max Heart Rate (bpm)"
+            name="heart_rate_max_avg_30d"
+            descriptor={descriptors.heart_rate_max_avg_30d}
             showReason={false}
             showAccepted
             type="number"
-            value={formData?.hrv_sdnn_avg_30d}
+            value={formData?.heart_rate_max_avg_30d}
             onChange={() => {}}
           />
+          <MetricField
+            label="Avg Daily Min Heart Rate (bpm)"
+            name="heart_rate_min_avg_30d"
+            descriptor={descriptors.heart_rate_min_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_min_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Daily Heart Rate (bpm)"
+            name="heart_rate_mean_avg_30d"
+            descriptor={descriptors.heart_rate_mean_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.heart_rate_mean_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Systolic Blood Pressure (mmHg)"
+            name="systolic_bp_avg_30d"
+            descriptor={descriptors.systolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.systolic_bp_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Diastolic Blood Pressure (mmHg)"
+            name="diastolic_bp_avg_30d"
+            descriptor={descriptors.diastolic_bp_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.diastolic_bp_avg_30d}
+            onChange={() => {}}
+          />
+          {/* SDNN and RMSSD are distinct statistics and are shown as
+              distinct fields. A patient normally has one or the other
+              depending on their device, not both. */}
           <MetricField
             label="HRV RMSSD (ms)"
             name="hrv_rmssd_avg_30d"
@@ -653,11 +881,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.hrv_rmssd_avg_30d}
             onChange={() => {}}
           />
-        </div>
-      </Section>
-
-      <Section title="Respiratory (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+          <MetricField
+            label="HRV SDNN (ms)"
+            name="hrv_sdnn_avg_30d"
+            descriptor={descriptors.hrv_sdnn_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.hrv_sdnn_avg_30d}
+            onChange={() => {}}
+          />
           <MetricField
             label="Min SpO&#8322; (%)"
             name="oxygen_saturation_min_30d"
@@ -688,26 +921,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.respiratory_rate_avg_30d}
             onChange={() => {}}
           />
-        </div>
-      </Section>
-
-      <Section title="Sleep (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <MetricField
-            label="Avg Sleep Duration (hours)"
-            name="sleep_duration_hours_avg_30d"
-            descriptor={descriptors.sleep_duration_hours_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.sleep_duration_hours_avg_30d}
-            onChange={() => {}}
-          />
-        </div>
-      </Section>
-
-      <Section title="Fitness (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <MetricField
             label="VO&#8322; Max (mL/kg/min)"
             name="vo2_max_avg_30d"
@@ -718,31 +931,17 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.vo2_max_avg_30d}
             onChange={() => {}}
           />
-          <MetricField
-            label="Distance (km/day)"
-            name="distance_km_per_day_30d"
-            descriptor={descriptors.distance_km_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.distance_km_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Flights Climbed / Day"
-            name="flights_climbed_per_day_30d"
-            descriptor={descriptors.flights_climbed_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.flights_climbed_per_day_30d}
-            onChange={() => {}}
-          />
-        </div>
+        </SortableMetricGrid>
       </Section>
 
-      <Section title="Gait & Mobility (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+      {/* Only an iPhone or Apple Watch reports these, so the section is shown
+          only to a patient who has a value in it. */}
+      {hasGait && (
+      <Section title="Gait & Mobility (30-Day)" aside={<SectionSummary section="gait-mobility" />}>
+        <p className="mb-3 text-xs text-portal-text-secondary">
+          Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
+        </p>
+        <SortableMetricGrid section="gait-mobility">
           <MetricField
             label="Walking Speed (km/hr)"
             name="walking_speed_avg_30d"
@@ -783,44 +982,12 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.walking_hr_avg_30d}
             onChange={() => {}}
           />
-        </div>
+        </SortableMetricGrid>
       </Section>
-
-      <Section title="Energy & Body (30-Day)">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          <MetricField
-            label="Active Energy (kcal/day)"
-            name="active_energy_per_day_30d"
-            descriptor={descriptors.active_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.active_energy_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Basal Energy (kcal/day)"
-            name="basal_energy_per_day_30d"
-            descriptor={descriptors.basal_energy_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.basal_energy_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Body Mass (kg)"
-            name="body_mass_avg_30d"
-            descriptor={descriptors.body_mass_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.body_mass_avg_30d}
-            onChange={() => {}}
-          />
-        </div>
-      </Section>
+      )}
     </div>
+    </KeyMetricsProvider>
+    </SectionSummaryProvider>
     </WearableMetricProvider>
   );
 }

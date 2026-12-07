@@ -81,7 +81,7 @@ If-None-Match: "<your-cached-etag>"
   },
   "status": "published",
   "published_at": "2026-07-28T12:00:00+00:00",
-  "notes": "Monthly Athena refresh + HealthKey custom concepts"
+  "notes": "Monthly Athena refresh + PHRAME custom concepts"
 }
 ```
 
@@ -278,7 +278,7 @@ newly published release; do not accept the changed bytes under the old manifest.
 
 - **Production:** Poll `GET /api/v1/vocab-releases/latest/` every **6 hours**.
   Vocabulary updates are infrequent (typically monthly Athena refreshes +
-  ad-hoc HealthKey concept additions).
+  ad-hoc PHRAME concept additions).
 - **Staging/dev:** Poll every **1 hour** or on-demand.
 
 ### Algorithm

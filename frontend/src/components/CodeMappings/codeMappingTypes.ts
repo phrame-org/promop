@@ -46,6 +46,8 @@ export interface CodeMappingRow {
   notes: string;
   /** A curator wrote the note; Suggest's rationale in the same field is not one. */
   has_curator_note?: boolean;
+  /** Jev and the reranker both answered and did not choose the same concept; the row is still proposed (#2950). */
+  rankers_disagree?: boolean;
   origin: string;
   origin_system: string;
   /** The surface of the last curator save and the ranker's confidence in its destination (#2382). */
@@ -58,6 +60,10 @@ export interface CodeMappingRow {
   umls_cui: string;
   created_by: string;
   reviewer?: string;
+  /** Email of the account that approved the mapping; '' when none. */
+  reviewer_email?: string;
+  /** Email of the curator who proposed the destination; '' for a machine proposal. */
+  proposer_email?: string;
   reviewed_at?: string | null;
   /** Who proposed the destination, while the two-person rule is on (#2726); null otherwise. */
   proposed_by_id?: number | null;
@@ -179,6 +185,8 @@ export interface Reference {
     off: boolean;
     min: number;
     max: number;
+    /** The least Jev confidence an agreement of the two rankers is approved at (#2950). */
+    agreement_min_percent?: number;
     /** The most the Anthropic ranker can score; below every threshold, so it alone approves nothing. */
     anthropic_max_percent?: number;
   };
@@ -364,11 +372,11 @@ export const TIP = {
   destination_concept_id:
     "The OMOP concept this source code means. Type an id directly or pick one from the search above.",
   destination_concept_name:
-    "Name of the destination concept. Editable only for a HealthKey-minted concept; Athena concepts are named by Athena.",
+    "Name of the destination concept. Editable only for a PHRAME-minted concept; Athena concepts are named by Athena.",
   destination_concept_code:
     "The destination concept's own code in its vocabulary, e.g. 33358-3.",
   destination_vocabulary_id:
-    "Vocabulary the destination concept belongs to -- SNOMED, LOINC, or an HK-* vocabulary when we minted it.",
+    "Vocabulary the destination concept belongs to -- SNOMED, LOINC, or an phrame-* vocabulary when we minted it.",
   destination_concept_class:
     "The concept's class within its vocabulary, e.g. Clinical Finding, Lab Test.",
   standard_concept:
@@ -380,9 +388,9 @@ export const TIP = {
   search_include_retired:
     "Retired concepts are hidden because they should not be new destinations. Turn this on only to find the retired concept a mapping already points at.",
   search_include_non_standard:
-    "Only standard concepts (and HealthKey's own HK-* concepts) are offered, since OMOP analytics read standard concepts. Turn this on to see non-standard ones, such as ICD-10 or source-vocabulary codes.",
+    "Only standard concepts (and PHRAME's own phrame-* concepts) are offered, since OMOP analytics read standard concepts. Turn this on to see non-standard ones, such as ICD-10 or source-vocabulary codes.",
   search_vocabulary:
-    "Which vocabulary the search looks in. Defaults to the destination's own vocabulary; widen it to re-point a minted HK-* mapping at a standard concept.",
+    "Which vocabulary the search looks in. Defaults to the destination's own vocabulary; widen it to re-point a minted phrame-* mapping at a standard concept.",
   status:
     "Proposed is awaiting review. Approving also re-points the clinical rows already stored. Rejected hides the row behind a filter. Only org admins and staff can approve mappings -- doctors and analysts may propose mappings for review.",
   status_new:
@@ -411,8 +419,9 @@ export function retirementDetail(row: CodeMappingRow | null): string {
  */
 export function approvalNote(row: CodeMappingRow): string {
   if (row.status !== "approved") return "";
-  if (!row.reviewer && !row.reviewed_at) return "";
-  const who = row.reviewer ? ` by ${row.reviewer}` : "";
+  if (!row.reviewer && !row.reviewer_email && !row.reviewed_at) return "";
+  const approver = row.reviewer_email || row.reviewer;
+  const who = approver ? ` by ${approver}` : "";
   const when = row.reviewed_at
     ? ` on ${new Date(row.reviewed_at).toLocaleDateString()}`
     : "";
@@ -511,7 +520,7 @@ export type SuggestRunProgress = {
   /** Approvals that failed unexpectedly and were left proposed. */
   auto_approve_errors?: number;
   /** What the run did about auto-approval: on (with a threshold), off, or disabled with a reason. */
-  auto_approve?: { state: "on" | "off" | "disabled"; threshold: number | null; reason: string };
+  auto_approve?: { state: "on" | "off" | "disabled"; threshold: number | null; mode?: "threshold" | "agreement"; reason: string };
 };
 
 /**

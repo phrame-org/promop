@@ -25,7 +25,7 @@ vi.mock("@/api/axios", () => ({
 
 /**
  * Fixtures put an *external* code system (or none) on the source side and a
- * different concept on the destination. The previous suite mapped HK-Wearable
+ * different concept on the destination. The previous suite mapped phrame-wearable
  * codes to the concepts carrying them, which encoded the direction bug of #834.
  */
 const proposedRow = {
@@ -38,7 +38,7 @@ const proposedRow = {
   destination_concept_id: 2039000101,
   destination_concept_name: "M-PROTEIN, SERUM",
   destination_concept_code: "hkl:m-protein-serum",
-  destination_vocabulary_id: "HK-Labs",
+  destination_vocabulary_id: "phrame-labs",
   destination_concept_class_id: "Lab Test",
   destination_omop_table: "measurement",
   destination_domain_id: "Measurement",
@@ -46,7 +46,7 @@ const proposedRow = {
   status: "proposed" as const,
   notes: "",
   origin: "import",
-  origin_system: "hk-labs",
+  origin_system: "phrame-labs",
   created_by: "",
   reviewer: "",              // never approved: the queue row this dialog exists for
   reviewed_at: null,
@@ -63,7 +63,7 @@ const approvedRow = {
   destination_concept_id: 3046299,
   destination_concept_name: "Protein.monoclonal [Mass/volume] in Serum",
   destination_concept_code: "33358-3",
-  destination_vocabulary_id: "HK-Labs",
+  destination_vocabulary_id: "phrame-labs",
   destination_concept_class_id: "Lab Test",
   status: "approved" as const,
   origin: "curator",
@@ -117,7 +117,7 @@ const reference = {
   destination_vocabularies: [
     { vocabulary_id: "SNOMED", vocabulary_name: "SNOMED", is_local: false },
     { vocabulary_id: "LOINC", vocabulary_name: "LOINC", is_local: false },
-    { vocabulary_id: "HK-Labs", vocabulary_name: "HealthKey Labs", is_local: true },
+    { vocabulary_id: "phrame-labs", vocabulary_name: "HealthKey Labs", is_local: true },
   ],
   omop_tables: {
     Condition: "condition",
@@ -328,18 +328,59 @@ describe("CodeMappingPage", () => {
       expect(warning).toHaveTextContent("Choose an auto-approval confidence between 90 and 100, or turn it off.");
     });
 
-    it("says so when the ranker chosen cannot reach the threshold, so nothing will be approved", async () => {
+    it("says a threshold approves on Jev's confidence, and on nothing with the reranker alone (#3118)", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2,
+        auto_approve: { state: "disabled", threshold: null, mode: "threshold", reason: "reranker_only" },
+      }) });
       await prefilled();
       const warning = screen.getByTestId("auto-approve-warning");
-      // Jev is the default ranker and can reach the threshold.
-      expect(warning).toHaveTextContent("Auto-approves at 95% or above");
 
-      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "anthropic" } });
-      expect(warning).toHaveTextContent("the Anthropic ranker scores at most 85%, so this run will approve nothing");
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "both" } });
+      expect(warning).toHaveTextContent(
+        "Auto-approves at 95% or above on Jev's confidence and re-points patient data. "
+        + "A pick only the reranker made stays proposed.");
 
-      useJev();
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "reranker" } });
+      expect(warning).toHaveTextContent(
+        "No auto-approval with this ranker: the reranker's score is a relevance score, not a confidence");
+      // The number is not used, so the box is closed and a run never waits on it.
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Suggest" })).toBeEnabled();
 
-      expect(warning).toHaveTextContent("Auto-approves at 95% or above");
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+      expect((await screen.findAllByText(/Auto-approval did not run: the reranker's score is a relevance score/)).length)
+        .toBeGreaterThan(0);
+    });
+
+    it("offers Auto-approve on agreement only with the Both ranker, and sends it instead of a threshold (#2950)", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2, auto_approved: 1,
+        auto_approve: { state: "on", threshold: null, mode: "agreement", reason: "" },
+      }) });
+      await prefilled();
+      expect(screen.queryByRole("checkbox", { name: "Auto-approve on agreement" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: "Anthropic" })).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "both" } });
+      const agreement = screen.getByRole("checkbox", { name: "Auto-approve on agreement" });
+      fireEvent.click(agreement);
+
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByTestId("auto-approve-warning")).toHaveTextContent(
+        "Auto-approves when Jev and the reranker choose the same concept");
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+
+      await waitFor(() => expect(mockPost).toHaveBeenCalled());
+      const [, body] = mockPost.mock.calls.find(([url]) => url === "/v1/code-mappings/suggest/")!;
+      expect(body).toMatchObject({ ranking_model: "both", auto_approve_on_agreement: true });
+      expect(body).not.toHaveProperty("auto_approve_threshold");
+      expect((await screen.findAllByText(/1 of them approved automatically \(Jev and the reranker agreed\)/)).length).toBeGreaterThan(0);
+
+      // Leaving Both drops the mode: the threshold is back in charge.
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "jev" } });
+      expect(screen.queryByRole("checkbox", { name: "Auto-approve on agreement" })).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeEnabled();
     });
 
     it("can be turned off, and says so, sending off with the run", async () => {
@@ -530,6 +571,23 @@ describe("CodeMappingPage", () => {
       mockUseAuth.mockReturnValue({ currentUser: ANALYST_USER });
       localStorage.removeItem(`promop-concept-to-code:${ANALYST_USER.id}`);
     }
+  });
+
+  describe("a link to a wearable metric's source codes", () => {
+    it("opens the Wearables tab searching that metric", async () => {
+      renderPage().unmount();
+      mockGet.mockClear();
+      render(<MemoryRouter initialEntries={["/code-mappings?direction=forward&metric=steps"]}><CodeMappingPage /></MemoryRouter>);
+
+      expect(await screen.findByDisplayValue("metric:steps")).toBeInTheDocument();
+      await waitFor(() => {
+        const browse = mockGet.mock.calls.filter(([url]) => url === "/v1/code-mappings/");
+        expect(browse.length).toBeGreaterThan(0);
+        for (const [, config] of browse) {
+          expect(config?.params).toMatchObject({ source: "OpenWearables", search: "metric:steps" });
+        }
+      });
+    });
   });
 
   describe("a link to one mapping (#2702)", () => {
@@ -961,7 +1019,7 @@ describe("CodeMappingPage", () => {
   });
 
   it("lands on the tab that has review work, not the first tab", async () => {
-    // SNOMED sorts first; the proposals are in HK-Labs. Defaulting to SNOMED
+    // SNOMED sorts first; the proposals are in phrame-labs. Defaulting to SNOMED
     // would make the queue look empty when it is not.
     renderPage();
     expect(await screen.findByText("M-PROTEIN, SERUM", { selector: '[data-testid=source-code]' })).toBeInTheDocument();
@@ -1754,7 +1812,7 @@ describe("CodeMappingPage", () => {
       const values = Array.from(select.options).map((o) => o.value);
       expect(values[0]).toBe("");             // uncoded is a real answer, and first
       expect(values).toContain("LOINC");
-      expect(values.some((v) => v.startsWith("HK-"))).toBe(false);
+      expect(values.some((v) => v.startsWith("phrame-"))).toBe(false);
     });
 
     it("re-scopes the source code systems and the destination table when Domain changes", async () => {
@@ -1955,7 +2013,7 @@ describe("CodeMappingPage", () => {
 
     it("shows Standard Concept as S for an Athena concept and blank for a mint", async () => {
       await openDialog();
-      // The row's destination is an HK-Labs mint: not standard.
+      // The row's destination is an phrame-labs mint: not standard.
       expect(screen.getByTestId("standard-concept")).toHaveValue("");
 
       fireEvent.change(screen.getByLabelText("Search destination concepts"), {
@@ -2018,7 +2076,7 @@ describe("CodeMappingPage", () => {
       mockPost.mockResolvedValue({ data: { candidates: [loincHit], review_token: "checked" } });
       fireEvent.click(screen.getByRole("button", { name: "Mint new concept" }));
       const mint = within(screen.getByRole("dialog", { name: "Mint new concept" }));
-      fireEvent.change(mint.getByLabelText("Custom vocabulary group"), { target: { value: "HK-Labs" } });
+      fireEvent.change(mint.getByLabelText("Custom vocabulary group"), { target: { value: "phrame-labs" } });
       fireEvent.change(mint.getByLabelText("Concept code"), { target: { value: "custom-protein" } });
       fireEvent.click(mint.getByText("Check existing destinations"));
       fireEvent.click(await mint.findByRole("button", { name: /Protein.monoclonal/ }));
@@ -2037,7 +2095,7 @@ describe("CodeMappingPage", () => {
       });
       await waitFor(() => {
         const call = mockGet.mock.calls.find((c) => c[0] === "/v1/concepts/search/");
-        expect(call?.[1]?.params?.vocabulary_id).toBe("HK-Labs");
+        expect(call?.[1]?.params?.vocabulary_id).toBe("phrame-labs");
       });
     });
 
@@ -2128,7 +2186,7 @@ describe("CodeMappingPage", () => {
 
     it("shows import provenance so an SME knows what they are reviewing", async () => {
       await openDialog();
-      expect(screen.getByText(/Proposed by import/)).toHaveTextContent("hk-labs");
+      expect(screen.getByText(/Proposed by import/)).toHaveTextContent("phrame-labs");
       // The occurrence count moved out of the provenance line and onto its own
       // badge in #1080, alongside the new Seen column. The text is split across
       // elements, so match the badge that contains it.
@@ -2300,7 +2358,7 @@ describe("CodeMappingPage", () => {
     });
 
     it("shows a source system the domain's catalogue does not list", async () => {
-      // An ICD-10-CM-coded row minted into HK-Labs has domain Measurement,
+      // An ICD-10-CM-coded row minted into phrame-labs has domain Measurement,
       // whose catalogue has no ICD10CM. Falling back to the first option
       // rendered it as "uncoded" — the defect this page exists to remove.
       renderPage([{ ...proposedRow, source_vocabulary_id: "ICD10CM", domain_id: "Measurement" }]);
@@ -2355,7 +2413,7 @@ describe("CodeMappingPage", () => {
       await screen.findByText("Edit Mapping");
 
       const provenance = screen.getByTestId("mapping-provenance");
-      expect(provenance).toHaveTextContent("Provenance hk-labs");
+      expect(provenance).toHaveTextContent("Provenance phrame-labs");
       // Provenance, then Status, then the actions: left, middle, right.
       const footer = provenance.parentElement!;
       expect(footer.children[0]).toBe(provenance);
@@ -2920,6 +2978,32 @@ describe("server mapping pages", () => {
     expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ auto_approved: "1", page_0: 1 }) });
   });
 
+  it("flags a proposal the rankers disagreed on and filters to them (#2950)", async () => {
+    mockGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url !== "/v1/code-mappings/") return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+      const disputed = { ...proposedRow, source_code: "DISPUTED CODE", rankers_disagree: true };
+      const other = { ...proposedRow, mapping_id: 9903, source_code: "AGREED CODE" };
+      const results = config?.params?.disagreements === "1" ? [disputed] : [disputed, other];
+      return Promise.resolve({ data: browseData({
+        results, total: results.length,
+        pages: { ...browseData().pages, Unmapped: { page: 1, page_size: 100, total: results.length } },
+      }) });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("AGREED CODE");
+    const marks = screen.getAllByTestId("rankers-disagree");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].closest("tr")).toHaveTextContent("DISPUTED CODE");
+    const filter = screen.getByRole("checkbox", { name: "Unmapped: only proposals where the rankers disagree" });
+    expect(filter).not.toBeChecked();
+    expect(mockGet).not.toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ disagreements: "1" }) });
+
+    fireEvent.click(filter);
+
+    await waitFor(() => expect(screen.queryByText("AGREED CODE")).not.toBeInTheDocument());
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/", { params: expect.objectContaining({ disagreements: "1", page_0: 1 }) });
+  });
+
   it("shows and filters hospital organization on vendor tabs", async () => {
     const epicRow = {
       ...proposedRow,
@@ -3197,7 +3281,7 @@ describe("server mapping pages", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Wearables/ }));
     await waitFor(() => expect(browseCalls("OpenWearables")).not.toHaveLength(0));
     const table = await screen.findByRole("table", { name: "Proposed mappings" });
-    fireEvent.click(within(table).getByRole("button", { name: /^Source/ }));
+    fireEvent.click(within(table).getByRole("button", { name: /^Source$/ }));
     await waitFor(() => expect(browseCalls("OpenWearables").at(-1)?.order_1).toMatch(/source_code$/));
 
     mockGet.mockClear();
@@ -3226,7 +3310,7 @@ describe("server mapping pages", () => {
 
     selected = "EPIC";
     const table = await screen.findByRole("table", { name: "Proposed mappings" });
-    fireEvent.click(within(table).getByRole("button", { name: /^Source/ }));
+    fireEvent.click(within(table).getByRole("button", { name: /^Source$/ }));
     await waitFor(() => expect(lastBrowse()).toHaveProperty("rollup", 1));
     expect(lastBrowse().order_1).toBe("-occurrence_count");
   });
@@ -3413,27 +3497,29 @@ describe("server mapping pages", () => {
     const columnsSpanned = (row: Element) => Array.from(row.querySelectorAll("td"))
       .reduce((total, cell) => total + (cell as HTMLTableCellElement).colSpan, 0);
 
-    it("leads the Wearables tab with Category, then Metric", async () => {
+    it("leads the Wearables tab with Source System, then Category, then Metric", async () => {
       onWearables();
       const table = await screen.findByRole("table", { name: "Proposed mappings" });
-      await waitFor(() => expect(headerNames(table).slice(0, 3)).toEqual(["Category", "Metric", "Source"]));
-      expect(headerNames(table)).toHaveLength(10);
+      await waitFor(() => expect(headerNames(table).slice(0, 4)).toEqual(["Source System", "Category", "Metric", "Source"]));
+      expect(headerNames(table)).toHaveLength(11);
 
       const row = within(table).getByText("resting_heart_rate", { selector: "[data-testid=source-code]" }).closest("tr")!;
       const cells = within(row).getAllByRole("cell");
-      expect(columnsSpanned(row)).toBe(10);
-      // First cell: the category, and the measure class as its muted second line.
-      expect(cells[0]).toHaveAttribute("data-testid", "category");
-      expect(within(cells[0]).getByText("Heart & Cardiovascular")).toBeInTheDocument();
-      const measureClass = within(cells[0]).getByTestId("measure-class");
+      expect(columnsSpanned(row)).toBe(11);
+      // First cell: the source code system the row's code belongs to.
+      expect(cells[0]).toHaveAttribute("data-testid", "source-system");
+      // Second cell: the category, and the measure class as its muted second line.
+      expect(cells[1]).toHaveAttribute("data-testid", "category");
+      expect(within(cells[1]).getByText("Heart & Cardiovascular")).toBeInTheDocument();
+      const measureClass = within(cells[1]).getByTestId("measure-class");
       expect(measureClass).toHaveTextContent(/^Aggregate over interval$/);
       expect(measureClass.className).toMatch(/text-slate-500/);
-      expect(cells[0].firstElementChild).toHaveTextContent(/^Heart & Cardiovascular$/);
-      expect(cells[0].lastElementChild).toBe(measureClass);
-      // Second cell: the key, in the mono style the source code uses.
-      expect(cells[1]).toHaveAttribute("data-testid", "metric-key");
-      expect(cells[1]).toHaveTextContent(/^resting_hr$/);
-      expect(within(cells[1]).getByText("resting_hr").className).toMatch(/font-mono/);
+      expect(cells[1].firstElementChild).toHaveTextContent(/^Heart & Cardiovascular$/);
+      expect(cells[1].lastElementChild).toBe(measureClass);
+      // Third cell: the key, in the mono style the source code uses.
+      expect(cells[2]).toHaveAttribute("data-testid", "metric-key");
+      expect(cells[2]).toHaveTextContent(/^resting_hr$/);
+      expect(within(cells[2]).getByText("resting_hr").className).toMatch(/font-mono/);
       // The source code is still where it was, one column further along.
       expect(cellUnder(row, "Source")).toHaveTextContent("resting_heart_rate");
       // Measure Class has no column of its own.
@@ -3472,11 +3558,11 @@ describe("server mapping pages", () => {
       expect(empty).toHaveAttribute("colspan", "8");
     });
 
-    it("spans both extra columns in an empty section on the Wearables tab", async () => {
+    it("spans every column in an empty section on the Wearables tab", async () => {
       onWearables();
       await screen.findByTestId("category");
       const empty = within(screen.getByRole("table", { name: "Unmapped mappings" })).getByRole("cell");
-      expect(empty).toHaveAttribute("colspan", "10");
+      expect(empty).toHaveAttribute("colspan", "11");
     });
 
     it("sorts by Category and by Metric, and drops the sort on leaving the tab", async () => {
@@ -3599,12 +3685,12 @@ describe("server mapping pages", () => {
       fireEvent.click(screen.getByRole("button", { name: "Expand Resting heart rate" }));
       const member = (await screen.findByText("MEMBER-1", { selector: "[data-testid=source-code]" })).closest("tr")!;
       const group = screen.getByRole("button", { name: "Collapse Resting heart rate" }).closest("tr")!;
-      expect(columnsSpanned(member)).toBe(10);
-      expect(columnsSpanned(group)).toBe(10);
+      expect(columnsSpanned(member)).toBe(11);
+      expect(columnsSpanned(group)).toBe(11);
       expect(member.querySelectorAll("td")).toHaveLength(group.querySelectorAll("td").length);
       expect(within(member).getByTestId("category")).toHaveTextContent("Heart & CardiovascularAggregate over interval");
       expect(within(member).getByTestId("metric-key")).toHaveTextContent(/^resting_hr$/);
-      expect(member.querySelector("td")).toHaveAttribute("data-testid", "category");
+      expect(member.querySelector("td")).toHaveAttribute("data-testid", "source-system");
     });
 
     it("opens the dialog with the row's three fields and saves a changed category", async () => {

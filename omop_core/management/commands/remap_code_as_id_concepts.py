@@ -25,7 +25,7 @@ On staging all 24 candidates have zero, confirming every one is local.
 
 Resolution is by ``(vocabulary_id, concept_code)`` — OMOP's natural key — never
 by ``concept_name``. Rows with no genuine counterpart are reported and left
-alone: they may be legitimate local content that needs moving to an ``HK-*``
+alone: they may be legitimate local content that needs moving to an ``phrame-*``
 vocabulary rather than deleting.
 
 Run the writers fix (#453) first. Cleaning up before the producers stop just
@@ -105,7 +105,7 @@ class Command(BaseCommand):
                     self.stdout.write('')
                     self.stdout.write(self.style.WARNING(
                         f'{len(unresolved)} concept(s) have no genuine counterpart and were '
-                        f'left alone — they may be local content needing an HK-* home:'))
+                        f'left alone — they may be local content needing an phrame-* home:'))
                     for mint in unresolved:
                         self.stdout.write(
                             f'  {mint.concept_id} {mint.vocabulary_id} '

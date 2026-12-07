@@ -38,6 +38,8 @@ from omop_core.models import (
     FhirConnection,
     GarminConnection,
     GarminPersonalKey,
+    OuraConnection,
+    WhoopConnection,
     OpenWearablesConnection,
     Location,
     Measurement,
@@ -212,7 +214,8 @@ _EVENT_REFS: dict[type[Model], tuple[str, str]] = {
 _SYSTEM_LINKS: tuple[tuple[type[Model], str], ...] = (
     (PatientUser, 'person_id'), (PersonExternalKey, 'person_id'),
     (FhirConnection, 'person_id'), (GarminConnection, 'person_id'),
-    (GarminPersonalKey, 'person_id'),
+    (GarminPersonalKey, 'person_id'), (OuraConnection, 'person_id'),
+    (WhoopConnection, 'person_id'),
     (OpenWearablesConnection, 'person_id'),
     (PatientInvitation, 'person_id'), (OrgInvitation, 'person_id'),
     (SurveyInvitation, 'participant_id'), (PersonalRepresentative, 'person_id'),

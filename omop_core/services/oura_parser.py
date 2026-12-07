@@ -9,7 +9,9 @@ never guessed at.
 What is read:
 
 * ``dailyactivity``: steps, active minutes (high and medium activity time) and
-  active energy (``active_calories``);
+  active energy (``active_calories``) and basal energy (``total_calories``
+  less ``active_calories``) and distance (``equivalent_walking_distance``, an
+  estimate);
 * ``sleepmodel``: sleep duration (the day's sessions added) and, from the
   day's longest session, average HRV (RMSSD, stored as such and never as
   SDNN), lowest heart rate (the resting heart rate Oura reports) and average
@@ -18,7 +20,8 @@ What is read:
 
 Not read: Oura's scores (sleep, readiness), temperature, stress and the
 heart-rate series. Its "equivalent walking distance" is an estimate from
-activity, not a distance walked, so it is not stored as ``distance``.
+activity, not a distance walked: it is stored as ``distance`` (km) under
+Oura's own code, whose mapping is classed an algorithmic estimate.
 """
 import csv
 import io
@@ -95,18 +98,27 @@ def _number(raw) -> float | None:
 
 
 def _day(raw) -> date | None:
+    if not isinstance(raw, str):
+        return None
     try:
-        return datetime.strptime((raw or '')[:10], '%Y-%m-%d').date()
+        return datetime.strptime(raw[:10], '%Y-%m-%d').date()
     except ValueError:
         return None
 
 
 def _spo2(raw) -> float | None:
     """A day's average SpO2: a plain number, or the ``average`` of the object
-    API V2 nests it in (``spo2_percentage``)."""
+    API V2 nests it in (``spo2_percentage``), as JSON from the API or as text
+    in a CSV cell."""
+    if isinstance(raw, dict):
+        raw = raw.get('average')
+    if isinstance(raw, bool):
+        return None
     number = _number(raw)
     if number is not None:
         return number
+    if not isinstance(raw, str):
+        return None
     match = re.search(r'average["\']?\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)', raw or '')
     return float(match.group(1)) if match else None
 
@@ -125,18 +137,35 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             # is no reading: stored as 0 it would pull every average down.
             if not any(value for value in (steps, minutes, calories)):
                 continue
+            # Oura's total_calories is the day's whole expenditure, active
+            # energy included, so what is left is the basal part.
+            total = _number(row.get('total_calories'))
+            if total and calories is not None and total > calories:
+                daily['basal_energy'][day] = [total - calories]
+            meters = _number(row.get('equivalent_walking_distance'))
+            if meters:
+                daily['distance'][day] = [meters / 1000.0]
+            sedentary = _number(row.get('sedentary_time'))
+            if sedentary:
+                daily['sedentary_time'][day] = [sedentary / 3600.0]
             # One row per day: a repeated day is the later row, not a second total.
             for metric, value in (('steps', steps), ('active_minutes', minutes), ('active_energy', calories)):
                 if value is not None:
                     daily[metric][day] = [value]
         elif kind == 'sleep':
-            if row.get('type', '').lower() in NOT_SLEEP:
+            if str(row.get('type') or '').lower() in NOT_SLEEP:
                 continue
             sleep_sessions[day].append({
                 'seconds': _number(row.get('total_sleep_duration')),
                 'hrv': _number(row.get('average_hrv')),
                 'heart_rate': _number(row.get('lowest_heart_rate')),
                 'breath': _number(row.get('average_breath')),
+                'deep': _number(row.get('deep_sleep_duration')),
+                'light': _number(row.get('light_sleep_duration')),
+                'rem': _number(row.get('rem_sleep_duration')),
+                'awake': _number(row.get('awake_time')),
+                'latency': _number(row.get('latency')),
+                'in_bed': _number(row.get('time_in_bed')),
             })
         elif kind == 'spo2':
             value = _spo2(row.get('spo2_percentage') or row.get('spo2_percentage.average'))
@@ -146,6 +175,64 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             value = _number(row.get('vo2_max'))
             if value is not None:
                 daily['vo2_max'][day] = [value]
+
+
+# A day's heart-rate series must have at least this many 5-minute samples to
+# stand for the day (a full day is about 288): a short part of a day has no
+# honest mean, lowest or highest. Today counts once it has that many, as a
+# Garmin daily does; the next sync reads the day again (oura_oauth's
+# ``synced_through``) and replaces it with its fuller figures. Days are UTC days.
+MIN_HEARTRATE_SAMPLES = 100
+
+
+def _collect_heartrate(items, today, daily) -> None:
+    """Daily mean, lowest and highest heart rate from API samples
+    (``{"bpm", "timestamp"}``). Only days up to ``today`` with enough samples."""
+    by_day: dict[date, list[float]] = defaultdict(list)
+    for item in items:
+        bpm, day = _number(item.get('bpm')), _day(item.get('timestamp'))
+        if bpm and bpm > 0 and day is not None and (today is None or day <= today):
+            by_day[day].append(bpm)
+    for day, values in by_day.items():
+        if len(values) >= MIN_HEARTRATE_SAMPLES:
+            daily['hr_24h_mean'][day] = [sum(values) / len(values)]
+            daily['hr_24h_min'][day] = [min(values)]
+            daily['hr_24h_max'][day] = [max(values)]
+
+
+def _moment(raw) -> datetime | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+
+
+# A workout longer than this is a session nobody ended, not exercise.
+MAX_WORKOUT_MINUTES = 12 * 60.0
+
+
+def _collect_workouts(items, daily) -> None:
+    """A day's workout minutes from the API's ``workout`` documents: each one's
+    ``start_datetime`` to ``end_datetime``, added over the day it is filed on."""
+    for item in items:
+        day = _day(item.get('day'))
+        start, end = _moment(item.get('start_datetime')), _moment(item.get('end_datetime'))
+        if day is None or start is None or end is None or (start.tzinfo is None) != (end.tzinfo is None):
+            continue
+        minutes = (end - start).total_seconds() / 60.0
+        if 0 < minutes <= MAX_WORKOUT_MINUTES:
+            daily['workout_minutes'][day].append(minutes)
+
+
+def _collect_height(items, today, daily) -> None:
+    """The height on the Oura profile (``personal_info``, metres), as a reading
+    of the day it was read: the profile carries no date of its own."""
+    for item in items:
+        metres = _number(item.get('height'))
+        if today is not None and metres and 0.5 <= metres <= 2.5:
+            daily['height'][today] = [metres * 100.0]
 
 
 def _members(file_bytes: bytes, filename: str) -> list[tuple[str, bytes]]:
@@ -175,6 +262,60 @@ def _members(file_bytes: bytes, filename: str) -> list[tuple[str, bytes]]:
     return members
 
 
+def _samples(daily, sleep_sessions) -> list[WearableSample]:
+    """The day values of what :func:`_collect` gathered: the sleep sessions of a
+    day added up, the HRV, resting heart rate and breathing rate of its longest,
+    and every other metric as one value per day. Shared by the export and the
+    API, so a day reads the same whichever way it arrived."""
+    for day, sessions in sleep_sessions.items():
+        timed = [s for s in sessions if s['seconds'] and s['seconds'] > 0]
+        if not timed:
+            continue
+        daily['sleep_duration'][day].append(sum(s['seconds'] for s in timed) / 3600.0)
+        # Time in each stage, added over the day's sessions like the duration.
+        for metric, key in (('sleep_deep_duration', 'deep'), ('sleep_light_duration', 'light'),
+                            ('sleep_rem_duration', 'rem'), ('sleep_awake', 'awake')):
+            seconds = sum(s[key] for s in timed if s.get(key))
+            if seconds > 0:
+                daily[metric][day].append(seconds / 3600.0)
+        in_bed = sum(s['in_bed'] for s in timed if s.get('in_bed'))
+        if in_bed > 0:
+            daily['sleep_time_in_bed'][day].append(in_bed / 3600.0)
+        main = max(timed, key=lambda s: s['seconds'])
+        # How long the main sleep took to begin, in minutes. Oura writes 0 where
+        # it has no figure, so a 0 is not stored as falling asleep at once.
+        if main.get('latency'):
+            daily['sleep_latency'][day].append(main['latency'] / 60.0)
+        # Oura writes 0 where it has no figure.
+        for metric, key in (('hrv_rmssd', 'hrv'), ('resting_hr', 'heart_rate'),
+                            ('respiratory_rate', 'breath')):
+            if main[key]:
+                daily[metric][day].append(main[key])
+    return [
+        WearableSample(metric_key=metric, date=d,
+                       value=round(sum(values) if metric in CUMULATIVE_METRICS
+                                   else sum(values) / len(values), 2))
+        for metric, by_day in daily.items() for d, values in by_day.items()
+    ]
+
+
+def samples_from_documents(documents: dict[str, list], today: date | None = None) -> list[WearableSample]:
+    """Daily samples from what Oura's API returned, by document kind
+    (``activity``, ``sleep``, ``spo2``, ``vo2``): the JSON objects of
+    ``daily_activity``, ``sleep``, ``daily_spo2`` and ``vO2_max``. They are
+    read as the export's rows are, since the export follows the same data
+    models. A document that is not an object is skipped."""
+    daily: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
+    sleep_sessions: dict[date, list[dict]] = defaultdict(list)
+    for kind, items in documents.items():
+        if kind in ('activity', 'sleep', 'spo2', 'vo2'):
+            _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions)
+    _collect_heartrate([i for i in documents.get('heartrate') or () if isinstance(i, dict)], today, daily)
+    _collect_workouts([i for i in documents.get('workout') or () if isinstance(i, dict)], daily)
+    _collect_height([i for i in documents.get('personal') or () if isinstance(i, dict)], today, daily)
+    return _samples(daily, sleep_sessions)
+
+
 def parse_oura_export(file_bytes: bytes, filename: str = '') -> list[WearableSample]:
     """Daily samples from an Oura export: the zip, or one of its CSV files.
 
@@ -198,23 +339,6 @@ def parse_oura_export(file_bytes: bytes, filename: str = '') -> list[WearableSam
     if not found:
         raise OuraExportRefused('no_files')
 
-    for day, sessions in sleep_sessions.items():
-        timed = [s for s in sessions if s['seconds'] and s['seconds'] > 0]
-        if not timed:
-            continue
-        daily['sleep_duration'][day].append(sum(s['seconds'] for s in timed) / 3600.0)
-        main = max(timed, key=lambda s: s['seconds'])
-        # Oura writes 0 where it has no figure.
-        for metric, key in (('hrv_rmssd', 'hrv'), ('resting_hr', 'heart_rate'),
-                            ('respiratory_rate', 'breath')):
-            if main[key]:
-                daily[metric][day].append(main[key])
-
-    samples = [
-        WearableSample(metric_key=metric, date=d,
-                       value=round(sum(values) if metric in CUMULATIVE_METRICS
-                                   else sum(values) / len(values), 2))
-        for metric, by_day in daily.items() for d, values in by_day.items()
-    ]
+    samples = _samples(daily, sleep_sessions)
     logger.info('oura_parsed samples=%d metrics=%s', len(samples), sorted(daily))
     return samples

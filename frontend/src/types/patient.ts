@@ -7,6 +7,14 @@ export interface User {
   is_staff?: boolean;
 }
 
+/** One answer of a dropdown: `value` is what a save stores, `label` what a person reads (only when it
+ *  differs), `code` the code of the answer's concept, when it has one. */
+export interface AnswerOption {
+  value: string;
+  code?: string | null;
+  label?: string;
+}
+
 export interface PatientInfo {
   id?: number;
   person?: number;
@@ -16,6 +24,12 @@ export interface PatientInfo {
   /** Fields shown from a proposed (unapproved) mapping, with the confidence percentage.
    *  Absent or empty when everything shown is approved. */
   provisional_fields?: Record<string, number>;
+  /** Fields whose value is the patient's own entry (#3009): marked with a small "P".
+   *  Names only; `custom_fields.<name>` for an added field. From the record read. */
+  patient_contributed_fields?: string[];
+  /** The values of the fields added through Add Field, by field name. A dropdown holds the stored
+   *  value of its answer; they are saved under `custom_fields` and tracked as `custom_fields.<name>`. */
+  custom_fields?: Record<string, unknown>;
   /** Of a list field holding approved and proposed items, the proposed ones. */
   provisional_items?: Record<string, unknown[]>;
   /** For a professional who may confirm the proposals (#2870), from the v1 record read only:
@@ -333,6 +347,26 @@ export interface PatientInfo {
   walking_double_support_pct_avg_30d?: string | number;
   walking_hr_avg_30d?: number;
   flights_climbed_per_day_30d?: string | number;
+  deep_sleep_hours_avg_30d?: string | number;
+  light_sleep_hours_avg_30d?: string | number;
+  rem_sleep_hours_avg_30d?: string | number;
+  awake_hours_avg_30d?: string | number;
+  heart_rate_mean_avg_30d?: string | number;
+  heart_rate_max_avg_30d?: string | number;
+  heart_rate_min_avg_30d?: string | number;
+  sedentary_hours_per_day_30d?: string | number;
+  body_bmi_avg_30d?: string | number;
+  body_fat_pct_avg_30d?: string | number;
+  systolic_bp_avg_30d?: string | number;
+  diastolic_bp_avg_30d?: string | number;
+  activity_minutes_per_day_30d?: string | number;
+  sleep_latency_min_avg_30d?: string | number;
+  time_in_bed_hours_avg_30d?: string | number;
+  body_water_pct_avg_30d?: string | number;
+  muscle_mass_kg_avg_30d?: string | number;
+  bone_mass_kg_avg_30d?: string | number;
+  body_height_cm_avg_30d?: string | number;
+  workout_minutes_per_day_30d?: string | number;
   active_energy_per_day_30d?: string | number;
   basal_energy_per_day_30d?: string | number;
   body_mass_avg_30d?: string | number;

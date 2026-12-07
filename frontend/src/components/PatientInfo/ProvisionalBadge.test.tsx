@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import ProvisionalBadge, { AcceptedBadge, MarkedControl } from './ProvisionalBadge';
+import ProvisionalBadge, { AcceptedBadge, MarkedControl, PatientContributedBadge } from './ProvisionalBadge';
 import { ProvisionalContext, type ProvisionalValue } from './ProvisionalContext';
 
 /** The confirm part of the context a professional's page provides (#2870). */
@@ -236,5 +236,33 @@ describe('the Confirm control (#2870)', () => {
       </ProvisionalContext.Provider>,
     );
     expect(screen.getByRole('button', { name: 'Confirm GELF criteria' })).toBeInTheDocument();
+  });
+});
+
+describe('PatientContributedBadge', () => {
+  it('shows a P beside a value the patient contributed', () => {
+    render(
+      <ProvisionalContext.Provider value={{ marks: {}, patientMode: false, patientFields: new Set(['city']) }}>
+        <PatientContributedBadge name="city" />
+      </ProvisionalContext.Provider>,
+    );
+    const badge = screen.getByTestId('patient-contributed-city');
+    expect(badge).toHaveTextContent('P');
+    expect(badge.title).toMatch(/patient/);
+  });
+
+  it('shows nothing for any other field, or with no list', () => {
+    const { rerender } = render(
+      <ProvisionalContext.Provider value={{ marks: {}, patientMode: false, patientFields: new Set(['city']) }}>
+        <PatientContributedBadge name="region" />
+      </ProvisionalContext.Provider>,
+    );
+    expect(screen.queryByTestId('patient-contributed-region')).toBeNull();
+    rerender(
+      <ProvisionalContext.Provider value={{ marks: {}, patientMode: false }}>
+        <PatientContributedBadge name="city" />
+      </ProvisionalContext.Provider>,
+    );
+    expect(screen.queryByTestId('patient-contributed-city')).toBeNull();
   });
 });

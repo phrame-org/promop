@@ -55,6 +55,7 @@ SOURCE_LABELS = {
     'HealthConnect': 'Health Connect',
     'Garmin': 'Garmin',
     'Oura': 'Oura Ring',
+    'Whoop': 'WHOOP',
     'OpenWearables': 'OpenWearables',
     'HL7-PHR': 'HL7 PHR',
     CDISC_BC_VOCABULARY: 'CDISC BC',
