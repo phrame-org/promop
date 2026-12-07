@@ -1016,6 +1016,19 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 # How long a caller can still poll a finished task id.
 CELERY_RESULT_EXPIRES = int(os.environ.get('CELERY_RESULT_EXPIRES', '86400'))
 
+# Reading connected Oura accounts in the background, so a patient's days arrive
+# without the Wearables tab being opened. Run by Celery beat, which the worker
+# starts with --beat; 0 hours switches it off. A deployment with no worker has
+# no beat, and the tab's own sync on opening is what it gets.
+OURA_BACKGROUND_SYNC_HOURS = float(os.environ.get('OURA_BACKGROUND_SYNC_HOURS', '3'))
+OURA_BACKGROUND_SYNC_MAX_ACCOUNTS = int(os.environ.get('OURA_BACKGROUND_SYNC_MAX_ACCOUNTS', '500'))
+CELERY_BEAT_SCHEDULE = {}
+if OURA_BACKGROUND_SYNC_HOURS > 0:
+    CELERY_BEAT_SCHEDULE['oura-background-sync'] = {
+        'task': 'patient_portal.sync_oura_accounts',
+        'schedule': OURA_BACKGROUND_SYNC_HOURS * 3600,
+    }
+
 
 # ── Firebase Admin SDK ────────────────────────────────────────────────────
 def _init_firebase_admin():

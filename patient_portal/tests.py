@@ -38311,6 +38311,82 @@ class OuraOAuthEndpointTest(TestCase):
         self.assertIsNotNone(row.last_sync_at)
         self.assertEqual((response.data['unavailable'], response.data['incomplete']), ([], False))
 
+    # ── The background sync ────────────────────────────────────────────────
+
+    def _background(self, connection_id, documents=None, **fetched):
+        from unittest import mock
+        from omop_core.services import oura_oauth
+        from patient_portal.tasks import OURA_BACKGROUND_BUDGET_SECONDS, sync_oura_account_task
+        result = oura_oauth.Fetched(documents=documents if documents is not None else self._days(), **fetched)
+        with mock.patch('omop_core.services.oura_oauth.fetch_days', return_value=result) as fetch, \
+                mock.patch('patient_portal.api.oura_oauth.time.monotonic', return_value=1000.0):
+            outcome = sync_oura_account_task(connection_id)
+        if fetch.called:
+            # A worker's time, not a web request's.
+            self.assertEqual(fetch.call_args.kwargs['deadline'], 1000.0 + OURA_BACKGROUND_BUDGET_SECONDS)
+        return outcome, fetch
+
+    def test_the_background_sync_stores_an_accounts_days_with_nobody_signed_in(self):
+        from omop_core.models import OuraConnection, WearableUpload
+        row = self._connect()
+        outcome, _ = self._background(row.pk)
+        self.assertEqual(outcome, 'synced')
+        self.assertEqual(self._steps(), [8200.0])
+        self.assertIsNotNone(OuraConnection.objects.get().last_sync_at)
+        # The same monthly history row a patient's own sync writes to.
+        self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='oura').count(), 1)
+        # A later round replaces the day, as the patient's own sync does.
+        OuraConnection.objects.update(last_sync_at=timezone.now() - timedelta(hours=4))
+        self._background(row.pk, self._days(steps=9100))
+        self.assertEqual(self._steps(), [9100.0])
+        self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='oura').count(), 1)
+
+    def test_the_background_sync_writes_nothing_for_a_record_that_is_off_or_a_dead_connection(self):
+        from unittest import mock
+        from omop_core.services import oura_oauth
+        from patient_portal.tasks import sync_oura_account_task
+        row = self._connect()
+        with mock.patch('patient_portal.api.oura_oauth.record_permitted', return_value=False):
+            outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'refused-403')
+        fetch.assert_not_called()
+        # Oura no longer accepts the tokens: left for the patient to reconnect.
+        refused = oura_oauth.OuraOAuthError(oura_oauth.RECONNECT, status=409)
+        with mock.patch('omop_core.services.oura_oauth.fresh_access_token', side_effect=refused):
+            self.assertEqual(sync_oura_account_task(row.pk), 'reconnect')
+        self.assertEqual(self._steps(), [])
+        self.assertTrue(type(row).objects.filter(pk=row.pk).exists())
+        # A connection removed since it was queued.
+        self.assertEqual(sync_oura_account_task(row.pk + 1000), 'gone')
+
+    def test_the_round_queues_only_accounts_not_read_lately_and_only_once(self):
+        from unittest import mock
+        from patient_portal import tasks
+        stale = self._connect(last_sync_at=timezone.now() - timedelta(hours=5))
+        never = self._connect(person=self.other_person)
+        fresh_person = Person.objects.create(person_id=99004, family_name='Fresh', given_name='Fay')
+        self._connect(person=fresh_person, last_sync_at=timezone.now() - timedelta(minutes=30))
+        with mock.patch.object(tasks.sync_oura_account_task, 'apply_async') as queued, \
+                self.settings(OURA_CLIENT_ID='id', OURA_CLIENT_SECRET='secret'), \
+                mock.patch('omop_core.services.oura_oauth.configured', return_value=True):
+            self.assertEqual(tasks.sync_oura_accounts_task(), 2)
+            self.assertEqual({call.kwargs['args'][0] for call in queued.call_args_list}, {stale.pk, never.pk})
+            # A second scheduler in the same quarter hour queues nothing.
+            self.assertEqual(tasks.sync_oura_accounts_task(), 0)
+            self.assertEqual(queued.call_count, 2)
+
+    def test_the_round_is_off_when_switched_off_or_not_configured(self):
+        from unittest import mock
+        from patient_portal import tasks
+        self._connect()
+        with mock.patch.object(tasks.sync_oura_account_task, 'apply_async') as queued:
+            with mock.patch('omop_core.services.oura_oauth.configured', return_value=False):
+                self.assertEqual(tasks.sync_oura_accounts_task(), 0)
+            with mock.patch('omop_core.services.oura_oauth.configured', return_value=True), \
+                    self.settings(OURA_BACKGROUND_SYNC_HOURS=0):
+                self.assertEqual(tasks.sync_oura_accounts_task(), 0)
+        queued.assert_not_called()
+
     def test_a_later_sync_replaces_the_day_and_reads_from_a_few_days_back(self):
         from omop_core.models import OuraConnection, WearableUpload
         self._connect()
