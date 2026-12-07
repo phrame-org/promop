@@ -25,7 +25,9 @@ What is proposed:
 
 The seed is additive and safe to replay: an existing field mapping, an answer
 decision of any status, an alias, or a curator's relabelled choice is left
-exactly as it is.
+exactly as it is. It has **no reverse**, as migration 0390's seed has none: a
+proposal a curator edited, approved or rejected is reference data, and a
+rollback that deleted it would destroy review work.
 """
 from django.db import migrations
 
@@ -268,34 +270,6 @@ def seed(apps, schema_editor):
     _seed_answer_candidates(apps, ANSWER_CANDIDATES)
 
 
-def reverse(apps, schema_editor):
-    """Withdraw only what this migration wrote and nobody has acted on.
-
-    A proposal a curator edited, approved or rejected is left alone: the seed
-    is a starting point, not the owner of a review decision.
-    """
-    FieldChoiceAlias = apps.get_model('omop_core', 'FieldChoiceAlias')
-    FieldConceptMapping = apps.get_model('omop_core', 'FieldConceptMapping')
-    Mapping = apps.get_model('omop_core', 'FieldValueConceptMapping')
-    Revision = apps.get_model('omop_core', 'FieldValueConceptMappingRevision')
-
-    proposals = Mapping.objects.filter(provenance=PROVENANCE, status='proposed', revision=1)
-    Revision.objects.filter(mapping__in=proposals).delete()
-    proposals.delete()
-    FieldConceptMapping.objects.filter(
-        provenance=PROVENANCE, status='proposed', concept__isnull=True).delete()
-    aliases = {
-        (field_name, _fold(alias))
-        for field_name, by_code in LEGACY_ALIASES.items()
-        for spellings in by_code.values()
-        for alias in spellings
-    }
-    for field_name, alias_key in sorted(aliases):
-        FieldChoiceAlias.objects.filter(
-            field_name=field_name, alias_key=alias_key, source='migration',
-        ).delete()
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -303,5 +277,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(seed, reverse),
+        migrations.RunPython(seed, migrations.RunPython.noop),
     ]

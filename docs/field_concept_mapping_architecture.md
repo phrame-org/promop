@@ -605,11 +605,14 @@ value of every row.
 
 Readback reads the field's own rows before the cleared-history filter (so a
 clear is seen) and returns them in the field's canonical answer order; a row
-that carries only a `value_as_concept_id` reads through
-`answer_values_by_concept`. While the mapping is proposed, `write_descriptor`
-keeps the record-only entry (#2574) and nothing is written or read. A legacy
-spelling a `FieldChoiceAlias` names resolves to the reviewed answer and keeps
-its own text on the fact. Laterality needs no new engine: an approved mapping
+that carries only a `value_as_concept_id` is compared with the keyed choice's
+own approved concept. An empty set is returned as an explicit empty value, so
+a final clear removes the last site from the record. While the mapping is
+proposed, `write_descriptor` keeps the record-only entry (#2574) and nothing is
+written or read. A legacy spelling a `FieldChoiceAlias` names resolves to the
+reviewed answer and keeps its own text on the fact; a retired answer never
+speaks over the live one that replaced it, and a deselected site is cleared at
+the key its own row has. Laterality needs no new engine: an approved mapping
 of `value_kind = concept` uses the scalar recipe below, with one fact and the
 answer as `value_as_concept_id`.
 

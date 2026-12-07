@@ -212,6 +212,8 @@ def test_the_native_patch_writes_the_coded_laterality_and_reads_it_back(laterali
     assert row.observation_source_value == 'breast-laterality'
     assert row.value_as_string == 'Right'
     assert row.value_as_concept_id == sides['right'].pk
+    entry = build_writable_field_descriptor()[LATERALITY]
+    assert entry['projection']['value_concept_map']['Right'] == sides['right'].pk
     record_row.refresh_from_db()
     assert LATERALITY not in record_row.user_edited_fields
     assert refresh_patient_record(record_row.person).breast_tumor_laterality == 'Right'
@@ -266,6 +268,9 @@ def test_the_native_patch_writes_one_fact_per_site_and_reads_the_set_back(locati
     assert rows[SOURCE_PREFIX + 'uoq'].observation_concept_id == sites['uoq'].pk
     assert rows[SOURCE_PREFIX + 'uoq'].value_as_string == 'Upper Outer Quadrant (UOQ)'
     assert rows[SOURCE_PREFIX + 'uiq'].observation_concept_id == sites['uiq'].pk
+    entry = build_writable_field_descriptor()[LOCATION]
+    assert entry['multiple'] is True
+    assert set(entry['projection']['choice_projections']) == {'uoq', 'uiq', 'loq'}
     record_row.refresh_from_db()
     assert LOCATION not in record_row.user_edited_fields
     assert refresh_patient_record(record_row.person).breast_tumor_location == (
@@ -362,29 +367,264 @@ def test_an_unlisted_site_writes_nothing(location_recipe):
     assert not _observations(record_row.person).exists()
 
 
+# ── Authorship, decisions and clears ──────────────────────────────────────
+
+def test_a_patient_answer_keeps_its_self_report_type_on_every_site(location_recipe):
+    from omop_core.models import ProvenanceRecord
+    from omop_core.services.omop_projection import project_single_value, projection_for_descriptor
+
+    ConceptFactory(concept_id=32865, vocabulary_id='Type Concept', concept_code='32865',
+                   concept_name='Patient self-report')
+    record_row = record()
+    projection = projection_for_descriptor(build_writable_field_descriptor()[LOCATION])
+    assert project_single_value(
+        record_row.person, LOCATION, 'Lower Outer Quadrant (LOQ)', projection,
+        acknowledge_existing=True, type_concept_id=32865,
+        patient_user_id='issuer|subject')
+
+    row = _sites(record_row.person)[SOURCE_PREFIX + 'loq']
+    assert row.observation_type_concept_id == 32865
+    assert ProvenanceRecord.objects.filter(
+        object_id=row.pk, source='PATIENT_SELF', source_user_id='issuer|subject').exists()
+
+
+def test_a_withdrawn_answer_decision_still_clears_the_written_site(location_recipe):
+    record_row = record()
+    api = client()
+    api.patch(f'/api/v1/patient-records/{record_row.person_id}/',
+              {LOCATION: ['Upper Outer Quadrant (UOQ)', 'Lower Outer Quadrant (LOQ)']},
+              format='json')
+
+    decision = FieldValueConceptMapping.objects.get(
+        choice__field_name=LOCATION, choice__code='uoq', status='approved')
+    fvm.reject(decision, rationale='withdrawn in the test')
+
+    response = api.patch(f'/api/v1/patient-records/{record_row.person_id}/',
+                         {LOCATION: ['Lower Outer Quadrant (LOQ)']}, format='json')
+    assert response.status_code == 200, response.data
+
+    cleared = _observations(record_row.person).filter(
+        observation_source_value=SOURCE_PREFIX + 'uoq').order_by('-observation_id').first()
+    assert cleared.value_source_value == CLEAR_VALUE
+    assert refresh_patient_record(record_row.person).breast_tumor_location == (
+        'Lower Outer Quadrant (LOQ)')
+
+
+def test_a_final_imported_clear_empties_the_record(location_recipe):
+    _question, sites = location_recipe
+    record_row = record()
+    client().patch(f'/api/v1/patient-records/{record_row.person_id}/',
+                   {LOCATION: ['Upper Outer Quadrant (UOQ)']}, format='json')
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=sites['uoq'],
+            observation_date=timezone.localdate(),
+            observation_source_value=SOURCE_PREFIX + 'uoq',
+            value_source_value=CLEAR_VALUE)
+
+    assert refresh_patient_record(record_row.person).breast_tumor_location == ''
+
+
+def test_a_primary_code_alone_does_not_authorize_an_answer(location_recipe):
+    from omop_core.models import FieldChoiceCode
+
+    central = concept('49058007', name='Central portion of breast')
+    choice = FieldChoice.objects.get(field_name=LOCATION, code='central')
+    FieldChoiceCode.objects.create(
+        choice=choice, vocabulary_id='SNOMED', code='49058007',
+        display='Central portion of breast', is_primary=True)
+    record_row = record()
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Central Portion of Breast']}, format='json')
+
+    assert response.status_code == 200, response.data
+    assert not _observations(record_row.person).exists()
+    record_row.refresh_from_db()
+    assert LOCATION in record_row.user_edited_fields
+    assert FieldValueConceptMapping.objects.filter(
+        choice=choice, status='approved').exists() is False
+
+
+def test_the_table_spelling_saved_by_the_editor_is_normalised(location_recipe):
+    FieldConceptMapping.objects.filter(field_name=LOCATION).update(omop_table='Observation')
+    record_row = record()
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Lower Outer Quadrant (LOQ)']}, format='json')
+
+    assert response.status_code == 200, response.data
+    assert set(_sites(record_row.person)) == {SOURCE_PREFIX + 'loq'}
+
+
+def test_two_answers_sharing_a_concept_read_by_their_own_key(location_recipe):
+    _question, sites = location_recipe
+    uiq = FieldChoice.objects.get(field_name=LOCATION, code='uiq')
+    fvm.approve(fvm.propose(uiq, concept_id=sites['uoq'].pk))
+    record_row = record()
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=sites['uoq'],
+            observation_source_value=SOURCE_PREFIX + 'uiq', value_as_concept=sites['uoq'])
+
+    assert refresh_patient_record(record_row.person).breast_tumor_location == (
+        'Upper Inner Quadrant (UIQ)')
+
+
+def test_an_answer_approved_after_the_field_mapping_projects_the_pending_edit(location_recipe):
+    central = concept('49058007', name='Central portion of breast')
+    record_row = record()
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Central Portion of Breast']}, format='json')
+    assert response.status_code == 200, response.data
+    assert not _observations(record_row.person).exists()
+
+    choice = FieldChoice.objects.get(field_name=LOCATION, code='central')
+    fvm.approve(fvm.propose(choice, concept_id=central.pk))
+
+    assert set(_sites(record_row.person)) == {SOURCE_PREFIX + 'central'}
+    record_row.refresh_from_db()
+    assert LOCATION not in record_row.user_edited_fields
+
+
+def test_only_an_approved_mapping_switches_the_reader_on(location_recipe):
+    _question, sites = location_recipe
+    FieldConceptMapping.objects.filter(field_name=LOCATION).update(status='proposed')
+    record_row = record()
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=sites['uoq'],
+            observation_source_value=SOURCE_PREFIX + 'uoq',
+            value_as_string='Upper Outer Quadrant (UOQ)')
+
+    assert refresh_patient_record(record_row.person).breast_tumor_location is None
+
+    mapping = FieldConceptMapping.objects.get(field_name=LOCATION)
+    mapping.status = 'approved'
+    mapping.save()
+
+    assert refresh_patient_record(record_row.person).breast_tumor_location == (
+        'Upper Outer Quadrant (UOQ)')
+
+
+def test_a_retired_answer_does_not_shadow_the_one_that_replaced_it(location_recipe):
+    _question, sites = location_recipe
+    from omop_core.services import field_choices
+
+    retired = FieldChoice.objects.get(field_name=LOCATION, code='uoq')
+    field_choices.rename(retired, 'Upper Outer Quadrant, retired')
+    field_choices.set_retired(retired, True)
+    replacement = FieldChoice.objects.create(
+        field_name=LOCATION, display='Upper Outer Quadrant (UOQ)',
+        code='uoq_replacement', sort_order=0)
+    decide(LOCATION, {'uoq_replacement': sites['uoq']})
+
+    record_row = record()
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Upper Outer Quadrant (UOQ)']}, format='json')
+
+    assert response.status_code == 200, response.data
+    assert set(_sites(record_row.person)) == {SOURCE_PREFIX + 'uoq_replacement'}
+
+    # Retiring the answer afterwards must not strand the written fact: a
+    # deselect still clears the row it is, and readback sees the clear.
+    field_choices.set_retired(replacement, True)
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/', {LOCATION: []}, format='json')
+    assert response.status_code == 200, response.data
+    assert _sites(record_row.person)[SOURCE_PREFIX + 'uoq_replacement'].value_source_value == (
+        CLEAR_VALUE)
+    assert refresh_patient_record(record_row.person).breast_tumor_location == ''
+
+
+def test_a_retired_answers_concept_never_authorizes_the_live_answer(location_recipe):
+    _question, _answer_concepts = location_recipe
+    from omop_core.services import field_choices
+
+    retired = FieldChoice.objects.get(field_name=LOCATION, code='uoq')
+    field_choices.rename(retired, 'Upper Outer Quadrant, retired')
+    field_choices.set_retired(retired, True)
+    live = FieldChoice.objects.create(
+        field_name=LOCATION, display='Upper Outer Quadrant (UOQ)',
+        code='uoq_live', sort_order=0)
+
+    record_row = record()
+    api = client()
+    response = api.patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Upper Outer Quadrant (UOQ)']}, format='json')
+    assert response.status_code == 200, response.data
+    assert not _observations(record_row.person).exists()
+    record_row.refresh_from_db()
+    assert LOCATION in record_row.user_edited_fields
+
+    live_concept = concept('1111111', name='Live upper outer quadrant')
+    fvm.approve(fvm.propose(live, concept_id=live_concept.pk))
+
+    row = _sites(record_row.person)[SOURCE_PREFIX + 'uoq_live']
+    assert row.observation_concept_id == live_concept.pk
+    record_row.refresh_from_db()
+    assert LOCATION not in record_row.user_edited_fields
+
+
+def test_an_approved_row_without_a_concept_or_a_set_stays_record_only(location_recipe):
+    record_row = record()
+    api = client()
+    FieldConceptMapping.objects.filter(field_name=LOCATION).update(concept=None)
+    assert 'projection' not in build_writable_field_descriptor()[LOCATION]
+    response = api.patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Upper Outer Quadrant (UOQ)']}, format='json')
+    assert response.status_code == 200, response.data
+    assert not _observations(record_row.person).exists()
+    record_row.refresh_from_db()
+    assert LOCATION in record_row.user_edited_fields
+
+    question = concept('21855-2', name='Primary site Cancer')
+    FieldConceptMapping.objects.filter(field_name=LOCATION).update(
+        concept=question, multiple=False)
+    assert 'projection' not in build_writable_field_descriptor()[LOCATION]
+    response = api.patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Upper Inner Quadrant (UIQ)']}, format='json')
+    assert response.status_code == 200, response.data
+    assert set(_sites(record_row.person)) == set()
+
+
+def test_two_sites_with_the_same_sort_order_both_read_back(location_recipe):
+    _question, sites = location_recipe
+    decide(LOCATION, {'liq': concept('19100000', name='Lower inner quadrant of breast')})
+    FieldChoice.objects.filter(field_name=LOCATION, code='liq').update(sort_order=0)
+    record_row = record()
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {LOCATION: ['Upper Outer Quadrant (UOQ)', 'Lower Inner Quadrant (LIQ)']},
+        format='json')
+
+    assert response.status_code == 200, response.data
+    value = refresh_patient_record(record_row.person).breast_tumor_location
+    assert set(value.split(', ')) == {
+        'Upper Outer Quadrant (UOQ)', 'Lower Inner Quadrant (LIQ)'}
+
+
 # ── The seed ───────────────────────────────────────────────────────────────
 
-def test_the_seed_is_additive_and_withdraws_only_its_own_proposals():
+def test_the_seed_is_additive_and_replay_changes_nothing():
     concept('7771000', name='Left')
     run_data_migration('0392_propose_breast_tumor_mappings', 'seed')
     counts = (
         FieldConceptMapping.objects.count(), FieldValueConceptMapping.objects.count(),
         FieldChoiceAlias.objects.count())
-    run_data_migration('0392_propose_breast_tumor_mappings', 'seed')
-    assert (FieldConceptMapping.objects.count(), FieldValueConceptMapping.objects.count(),
-            FieldChoiceAlias.objects.count()) == counts
 
-    # A curator's approval is a decision, not this seed's proposal.
+    # A curator decides on a proposal; the seed must not touch the decision.
     approved = FieldValueConceptMapping.objects.get(
         choice__field_name=LATERALITY, choice__code='left')
     fvm.approve(approved)
+    run_data_migration('0392_propose_breast_tumor_mappings', 'seed')
 
-    run_data_migration('0392_propose_breast_tumor_mappings', 'reverse')
-
-    assert FieldConceptMapping.objects.filter(field_name__in=(LATERALITY, LOCATION)).count() == 0
-    assert FieldChoiceAlias.objects.filter(
-        field_name__in=(LATERALITY, LOCATION), source='migration').count() == 0
+    assert (FieldConceptMapping.objects.count(), FieldValueConceptMapping.objects.count(),
+            FieldChoiceAlias.objects.count()) == counts
     assert FieldValueConceptMapping.objects.get(
         choice__field_name=LATERALITY, choice__code='left').status == 'approved'
-    # The untouched proposals are withdrawn; the approved one stays.
-    assert not FieldValueConceptMapping.objects.filter(status='proposed').exists()

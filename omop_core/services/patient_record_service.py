@@ -293,9 +293,10 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # no PET/CT or marrow result to compute it from. Listed for descriptor
     # coverage (and because every concrete data column must be classified).
     'meets_lugano',
-    # Breast tumor attributes (#2969). User-entered, never derived: the entry
-    # that once encoded them in the disease name is consolidated under Breast
-    # Cancer and these columns carry the laterality and the site(s).
+    # Breast tumor attributes (#2969). User-entered: a refresh never clears one
+    # to re-derive it. A reviewed mapping (#3103) reads its facts back only
+    # when a fact exists, and a per-site clear is that answer's explicit empty
+    # set, so the record's value is changed only by data written for it.
     'breast_tumor_laterality', 'breast_tumor_location',
     # Qualitative organ-function answers (#5986). User-entered, never derived:
     # imported labs must not become a Yes/No. Listed for descriptor coverage,
@@ -1419,7 +1420,13 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     clinical_sources = {recipe[0] for recipe in RECIPES.values()}
     clinical_input_observations = [o for o in observations if o.observation_source_value in clinical_sources]
     # The answer-set reader needs a clear row, which the filter below removes.
-    answer_set_observations = list(observations)
+    # Only the field's own keyed rows are kept: every other observation is of
+    # no use to it and would be a second reference to the whole table.
+    from omop_core.services.answer_set_projection import SOURCE_PREFIX as ANSWER_SET_PREFIX
+    answer_set_observations = [
+        o for o in observations
+        if (o.observation_source_value or '').startswith(ANSWER_SET_PREFIX)
+    ]
     cancer_detail_rows = measurements + observations
     measurements = without_cleared_history(measurements, 'measurement')
     observations = without_cleared_history(observations, 'observation')
@@ -1530,8 +1537,8 @@ def _derived_value_matches(field_name, derived_value, saved_value):
     """Compare at the PatientRecord column's precision, including float extractors."""
     if _is_empty(derived_value) or _is_empty(saved_value):
         return _is_empty(derived_value) and _is_empty(saved_value)
-    from omop_core.services import multi_answer
-    if field_name in multi_answer.FIELDS:
+    from omop_core.services.answer_set_projection import FIELDS as ANSWER_SET_FIELDS
+    if field_name in ANSWER_SET_FIELDS:
         # A comma-joined set is answers, not a string: its order is the order
         # the reader checked them in, and a derivation returns the field's
         # canonical order (#3103). The same members are the same answer.

@@ -33,11 +33,15 @@ per-answer recipe because one text under one concept cannot say *which* sites
 were selected.
 
 The answer concepts come from the approved `value_as_concept` decisions
-(`field_value_mappings.answer_concept_ids`), so the answers, the answer editor
-and the projection cannot disagree. The legacy spellings #2968 Phase 8 may
-backfill (`left breast`, `upper inner quadrant of breast`, ...) are
-`FieldChoiceAlias` rows, which the projector resolves through
-`field_choices.resolve`; an unknown spelling is refused rather than guessed.
+(`field_value_mappings.answer_concept_ids(..., decisions_only=True)`), so the
+answers, the answer editor and the projection cannot disagree. A primary
+`FieldChoiceCode` alone is deliberately not accepted for these two fields: the
+issue asks for a reviewed destination per answer. A spelling is resolved
+against the field's own answer set, scope included (a Breast Cancer-scoped
+answer still projects for a breast record), and an unknown spelling is refused
+rather than guessed. A patient's save keeps its self-report type and
+provenance on every site row, and its clears are written by the same author; a
+laterality save keeps them because it uses the scalar writer.
 
 ## Candidate representations (curator + SME decision)
 
@@ -87,10 +91,12 @@ values are not intended to be stored per row. A one-fact structured value is
 rejected: it would put the list in `value_as_string` and make every site
 lookup a text match.
 
-Row shape: `observation_source_value = breast-location:<choice code>`,
-`value_as_string` = the answer as the record holds it, `value_as_concept_id` =
-the answer's concept. A deselected site is cleared by a dated row that keeps
-the earlier facts as history.
+Row shape: `observation_concept_id` = the site's reviewed concept,
+`observation_source_value = breast-location:<choice code>`, `value_as_string` =
+the answer as the record holds it. `value_as_concept_id` is not written: the
+site concept is the row's concept, and a second copy as the "value" would
+suggest the fact records a coded answer about something else. A deselected
+site is cleared by a dated row that keeps the earlier facts as history.
 
 ### "Unknown" and "Other Specified Site"
 
@@ -123,7 +129,8 @@ mapped to a nearby site.
 2. **Curator + SME.** Fill the two field-level concepts, review every answer
    candidate (or record `no_equivalent`), and approve. Approval is the switch:
    `write_descriptor` only builds a projection from an approved, resolved
-   mapping.
+   mapping. An answer approved after the field's mapping re-runs the field's
+   pending projection, so either order works.
 3. **Staging verification, after approval.** On Render staging:
    - `manage.py resolve_field_value_mappings --dry-run` and
      `manage.py resolve_field_concept_mappings --dry-run` report no unresolved
