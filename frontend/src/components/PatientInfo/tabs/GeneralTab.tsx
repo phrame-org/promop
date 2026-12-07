@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useVocabulary } from '@/hooks/useVocabulary';
 import { useCategoryObjects, useAllDiseaseMappings } from '@/hooks/useDiseaseCategories';
-import { useWritableFields } from '@/hooks/useWritableFields';
+import { editableWithoutFormStore, useWritableFields } from '@/hooks/useWritableFields';
 import ClinicalField from '../ClinicalField';
 import TreatingInstitutionField from '../TreatingInstitutionField';
 import Section from '../Section';
@@ -94,6 +94,37 @@ export default function GeneralTab({
   const age = formData?.date_of_birth
     ? calculateAge(formData.date_of_birth as string)
     : null;
+
+  // The API keeps both coordinates or neither; the OR covers the moment a
+  // correction has cleared one side, which must not close the pair mid-edit
+  // (#2616).
+  const hasCoordinate = (value: unknown) => value !== null && value !== undefined && value !== '';
+  const hasCoordinates = hasCoordinate(formData?.latitude) || hasCoordinate(formData?.longitude);
+  // Opened once, never closed on a keystroke: clearing the only recorded side
+  // empties both inputs, and unmounting the pair there would take the focus
+  // and autosave the deletion before the replacement is typed (#2616 review).
+  const [coordinateEditorOpen, setCoordinateEditorOpen] = useState(hasCoordinates);
+  useEffect(() => {
+    if (hasCoordinates) setCoordinateEditorOpen(true);
+  }, [hasCoordinates]);
+  // A first point stays reachable from the empty state, but only through an
+  // explicit action: the row must not look like two broken boxes, and must not
+  // offer a write the caller cannot make (#2616 review).
+  // The write is the pair: offering the action with one side refused would open
+  // a form that can never be completed (#2616 review).
+  const canAddCoordinates = !locked
+    && editableWithoutFormStore(descriptors.latitude)
+    && editableWithoutFormStore(descriptors.longitude);
+  // The action replaces the row that holds the button, so the revealed control
+  // must take the focus; otherwise a keyboard reader lands on <body> (#2616
+  // review).
+  const latitudeWrap = useRef<HTMLDivElement>(null);
+  const [focusCoordinate, setFocusCoordinate] = useState(false);
+  useEffect(() => {
+    if (!focusCoordinate || !coordinateEditorOpen) return;
+    latitudeWrap.current?.querySelector('input')?.focus();
+    setFocusCoordinate(false);
+  }, [focusCoordinate, coordinateEditorOpen]);
 
   /**
    * A measurement is an event, so it needs a date; a Person attribute is not, so
@@ -265,12 +296,53 @@ export default function GeneralTab({
             ? field('State', 'region', 'select', { options: US_STATES })
             : field('Region/State', 'region', 'text')}
 
-          {/* Normally filled in by the zip lookup above, but writable: trial
-              matching measures distance to sites from these, so a wrong pair is
-              worth being able to correct by hand. A federated host that does not
-              send precise location passes showCoordinates={false}. */}
-          {showCoordinates && field('Latitude', 'latitude', 'number')}
-          {showCoordinates && field('Longitude', 'longitude', 'number')}
+          {/* A point that exists is worth being able to correct by hand (the
+              matcher measures distance to sites from it). A record without one
+              says so instead of offering two empty boxes a reader takes for a
+              broken control; the postal-code lookup fills city and region, not
+              the point, and a first point is added through an explicit action.
+              A host mounted through the federation adapter gets neither (the
+              `showCoordinates={false}` mount), so withheld and unrecorded never
+              read the same (#2616). */}
+          {showCoordinates && (formData?.demographics_redacted ? (
+            // The serializer nulls the point for a non-owner when the patient
+            // suppresses demographics. It cannot say whether a point exists, so
+            // the row must not claim either way.
+            <div className="space-y-1.5 sm:col-span-2">
+              <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
+              <p className="text-sm text-muted-foreground">Withheld or not recorded.</p>
+            </div>
+          ) : coordinateEditorOpen ? (
+            <div ref={latitudeWrap} className="contents">
+              {field('Latitude', 'latitude', 'number')}
+              {field('Longitude', 'longitude', 'number')}
+              {!hasCoordinates && (
+                <div className="sm:col-span-2">
+                  <button type="button"
+                    className="text-sm text-muted-foreground underline"
+                    onClick={() => setCoordinateEditorOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5 sm:col-span-2">
+              <div className="text-sm font-medium text-portal-text-primary">Coordinates</div>
+              <p className="text-sm text-muted-foreground">
+                Not recorded.
+                {canAddCoordinates && (
+                  <>
+                    {' '}
+                    <button type="button" className="font-medium underline"
+                      onClick={() => { setCoordinateEditorOpen(true); setFocusCoordinate(true); }}>
+                      Add coordinates
+                    </button>
+                  </>
+                )}
+              </p>
+            </div>
+          ))}
         </div>
       </Section>
 
