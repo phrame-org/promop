@@ -212,8 +212,10 @@ def test_fixture_names_the_same_recipes_as_the_migration():
         if row['field_name'] in (PFT_FIELD, SPLEEN_FIELD)
     }
 
+    concept_ids = {PFT_FIELD: PFT_CONCEPT_ID, SPLEEN_FIELD: SPLEEN_CONCEPT_ID}
     for field_name, spec in migration.FIELD_MAPPINGS.items():
         row = fixture[field_name]
+        assert row['concept_id'] == concept_ids[field_name]
         assert (row['concept_vocabulary_id'], row['concept_code_resolved']) == (
             spec['vocabulary_id'], spec['concept_code'])
         assert row['vocabulary_id'] == spec['vocabulary_id']
@@ -323,6 +325,20 @@ def test_the_projected_values_read_back_into_the_record(concepts, settings):
 
     assert refreshed.pulmonary_function_test_result is True
     assert refreshed.spleen_size == 14.5
+
+
+def test_a_no_reads_back_as_false(concepts, settings):
+    """0.0 is a real answer, not an absent fact, and must not read as NULL."""
+    _correct(concepts, settings=settings)
+    record = PatientRecordFactory()
+
+    response = _patch(_staff_client(), record, {PFT_FIELD: False})
+    assert response.status_code == 200, response.data
+
+    PatientRecord.objects.filter(pk=record.pk).update(pulmonary_function_test_result=None)
+    refreshed = refresh_patient_record(record.person)
+
+    assert refreshed.pulmonary_function_test_result is False
 
 
 def test_an_existing_answer_is_not_rewritten_by_the_correction(concepts, settings):
