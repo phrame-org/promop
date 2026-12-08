@@ -405,6 +405,16 @@ class TestConceptResolution:
 
         assert Measurement.objects.get().measurement_concept_id == 0
 
+    def test_a_created_concept_takes_a_new_id_when_its_exported_id_is_taken(self, tmp_path):
+        path, concept = self._exported_hemoglobin(tmp_path)
+        Concept.objects.filter(pk=concept.concept_id).update(concept_code='2345-7', concept_name='Glucose')
+
+        _import(path, create_missing_concepts=True)
+
+        created = Measurement.objects.get().measurement_concept
+        assert created.concept_code == '718-7' and created.concept_id != concept.concept_id
+        assert Concept.objects.get(pk=concept.concept_id).concept_code == '2345-7'
+
     def test_an_export_without_definitions_is_resolved_by_id_as_before(self, tmp_path):
         path, concept = self._exported_hemoglobin(tmp_path)
         payload = json.loads(path.read_text())
