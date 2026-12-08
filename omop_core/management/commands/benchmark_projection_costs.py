@@ -26,8 +26,9 @@ read. benchmark_trial_eligibility times the read; this command times the rest:
        projection has repaid its write.
 
 The command WRITES: it re-derives every record in the cohort and creates, then
-drops, a materialized view. It refuses a database that is not on this machine
-unless --allow-remote is given.
+drops, a materialized view. It refuses a database that is not on this machine,
+or whose name does not contain "bench" or "test", unless --allow-remote is
+given: a deployment reached through a proxy answers on localhost too.
 
 Usage:
     python manage.py benchmark_projection_costs --org-slugs synthea-bc --repeat 5 --output costs.json
@@ -46,6 +47,7 @@ from omop_core.management.commands.benchmark_trial_eligibility import (
     _fetch_patient_record_trial_row,
     _speedup,
     _stats,
+    is_benchmark_database,
     environment,
     omop_trial_queryset,
 )
@@ -53,7 +55,6 @@ from omop_core.models import PatientRecord, Person
 from omop_core.services.patient_record_service import refresh_patient_record
 
 VIEW_NAME = 'promop_bench_trial_eligibility_mv'
-LOCAL_HOSTS = {'', 'localhost', '127.0.0.1', '::1'}
 OMOP_CLINICAL_TABLES = (
     'person', 'condition_occurrence', 'drug_exposure', 'measurement', 'observation',
     'procedure_occurrence', 'episode', 'episode_event',
@@ -61,8 +62,8 @@ OMOP_CLINICAL_TABLES = (
 
 
 def _is_local_database():
-    host = (connection.settings_dict.get('HOST') or '').strip()
-    return host in LOCAL_HOSTS or host.startswith('/')
+    """A benchmark or test database on this machine (see ``is_benchmark_database``)."""
+    return is_benchmark_database()
 
 
 def _projection_sql():
@@ -71,7 +72,7 @@ def _projection_sql():
         for name in TRIAL_ELIGIBILITY_FIELDS
     )
     table = connection.ops.quote_name(PatientRecord._meta.db_table)
-    return f'SELECT {columns} FROM {table} WHERE person_id = %s'
+    return f'SELECT {columns} FROM {table} WHERE person_id = %s'  # nosec B608
 
 
 def _read_sql(sql):
@@ -111,14 +112,14 @@ class Command(BaseCommand):
         parser.add_argument('--skip-rederive', action='store_true',
                             help='Do not time refresh_patient_record (no record is written).')
         parser.add_argument('--allow-remote', action='store_true',
-                            help='Run against a database that is not on this machine.')
+                            help='Run against a database that is not a local benchmark or test database.')
         parser.add_argument('--output', default='', help='Write the results as JSON to this path.')
 
     def handle(self, *args, **options):
         if not _is_local_database() and not options['allow_remote']:
             raise CommandError(
-                'This command re-derives records and creates a materialized view. The configured '
-                'database is not on this machine; pass --allow-remote if that is intended.'
+                'This command re-derives records and creates a materialized view. The configured database '
+                'is not a benchmark or test database on this machine; pass --allow-remote if that is intended.'
             )
         org_slugs = [s.strip() for s in options['org_slugs'].split(',') if s.strip()]
         person_ids = _cohort_person_ids(org_slugs, options['person_ids'], options['limit'])
@@ -235,7 +236,7 @@ class Command(BaseCommand):
         paths = {
             'projection_orm': _fetch_patient_record_trial_row,
             'projection_sql': _read_sql(_projection_sql()),
-            'materialized_view_sql': _read_sql(f'SELECT * FROM {view} WHERE person_id = %s'),
+            'materialized_view_sql': _read_sql(f'SELECT * FROM {view} WHERE person_id = %s'),  # nosec B608
             'raw_omop_orm': _fetch_omop_trial_row,
         }
         missing = (PatientRecord.DoesNotExist, Person.DoesNotExist)

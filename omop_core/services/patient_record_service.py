@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 32
+DERIVATION_VERSION = 33
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -3202,8 +3202,11 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # A row is found by its concept code, else by a LOINC source value: an
     # import into an instance whose vocabulary lacks the concept stores it at
     # concept 0 with the code in measurement_source_value (_measurement_code).
+    # Both are read and the newest wins, so an older row that resolved its
+    # concept does not hide a newer one that did not.
     def _latest_coded(code):
-        return _first_by_code(snapshot, code) or _first_by_source(snapshot, code)
+        rows = _union_by_code_and_source(snapshot, [code])
+        return max(rows, key=_fact_recency_key) if rows else None
 
     pdl1_test = _latest_coded('83052-1')
     if pdl1_test:

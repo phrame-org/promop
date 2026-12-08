@@ -11,10 +11,16 @@ matching cares about most:
     raw OMOP tables -> one patient eligibility row
     PatientRecord    -> the same row from a flat projection
 
-Both paths return the same 20 named fields under the same rules (age from the
-full date of birth, disease through the shared disease-title rule, blood counts
-only with a readable unit), and the command reports, per field, how many
-patients each path returned a value for and how many values agree.
+Both paths return the same 20 named fields. The raw path applies the
+derivation's rules for age (from the full date of birth), disease (the shared
+disease-title rule) and blood counts (only with a readable unit); it is not a
+second implementation of the whole derivation, so the command does not assume
+the two agree: it reports, per field, how many patients each path returned a
+value for and how many values agree.
+
+The JSON written by --output lists the cohort's person ids and, for a field
+whose values differ, up to three example pairs of values. Keep it to
+synthetic cohorts.
 
 The two paths are timed interleaved: each pass visits the patients in a new
 random order, and for each patient a coin decides which path runs first, so
@@ -559,6 +565,22 @@ def _memory_gb():
         return round(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 1024 ** 3, 1)
     except (ValueError, OSError, AttributeError):
         return None
+
+
+LOCAL_HOSTS = {'', 'localhost', '127.0.0.1', '::1'}
+
+
+def is_benchmark_database():
+    """True for a database on this machine whose name says benchmark or test.
+
+    The host alone does not say so: a deployment reached through a proxy or a
+    tunnel answers on localhost. The benchmark commands that write, or that
+    load a whole cohort, refuse anything else unless told otherwise.
+    """
+    settings_dict = connection.settings_dict
+    host = (settings_dict.get('HOST') or '').strip()
+    name = str(settings_dict.get('NAME') or '').lower()
+    return (host in LOCAL_HOSTS or host.startswith('/')) and ('bench' in name or 'test' in name)
 
 
 def environment():

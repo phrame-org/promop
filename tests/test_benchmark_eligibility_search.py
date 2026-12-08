@@ -45,7 +45,7 @@ def _concept(code, name=None, concept_id=None):
     return ConceptFactory(concept_code=code, concept_name=name or code, **extra)
 
 
-def _seed_patient(*, hemoglobin=10.2, transplant=True):
+def _seed_patient(*, hemoglobin=10.2, ast=31, transplant=True):
     """A patient who meets all 20 criteria unless an argument says otherwise."""
     person = PersonFactory(year_of_birth=1960)
     PatientRecordFactory(person=person)
@@ -53,7 +53,7 @@ def _seed_patient(*, hemoglobin=10.2, transplant=True):
         person=person, condition_concept=_concept('MM-1', 'Multiple myeloma'),
         condition_source_value='Multiple Myeloma',
     )
-    for code, value in {**_LABS, '718-7': hemoglobin}.items():
+    for code, value in {**_LABS, '718-7': hemoglobin, '1920-8': ast}.items():
         MeasurementFactory(person=person, measurement_concept=_concept(code),
                            measurement_source_value=code, value_as_number=value)
     for code, value in (('777-3', 142.0), ('6690-2', 5.1)):
@@ -76,11 +76,11 @@ def _seed_patient(*, hemoglobin=10.2, transplant=True):
         episode_id=episode.episode_id, event_id=exposure.drug_exposure_id,
         episode_event_field_concept=_concept('DE-FIELD', 'drug_exposure_id', bench.DRUG_EXPOSURE_FIELD),
     )
+    asct = _concept('ASCT', 'Autologous transplant', bench.AUTOLOGOUS_TRANSPLANT)
     if transplant:
         ProcedureOccurrence.objects.create(
             procedure_occurrence_id=person.person_id, person=person, procedure_date='2023-09-01',
-            procedure_concept=_concept('ASCT', 'Autologous transplant', bench.AUTOLOGOUS_TRANSPLANT),
-            procedure_type_concept=_concept('TYPE-PROC'),
+            procedure_concept=asct, procedure_type_concept=_concept('TYPE-PROC'),
         )
     return person
 
@@ -131,6 +131,38 @@ class TestBenchmarkEligibilitySearch:
         _project(person)   # the projection says a transplant the OMOP rows do not hold
 
         with pytest.raises(CommandError, match='same patients'):
+            call_command('benchmark_eligibility_search', repeat=1)
+
+    def test_a_cohort_nobody_matches_in_is_an_error(self):
+        """Three statements that return nobody agree without having been compared."""
+        anemic = _seed_patient(hemoglobin=6.4)
+        _project(anemic, hemoglobin_g_dl=6.4)
+
+        with pytest.raises(CommandError, match='No patient meets'):
+            call_command('benchmark_eligibility_search', repeat=1)
+
+    def test_a_database_without_the_named_concepts_is_an_error(self):
+        _project(_seed_patient())
+        ProcedureOccurrence.objects.all().delete()
+        Concept.objects.filter(concept_id=bench.AUTOLOGOUS_TRANSPLANT).delete()
+
+        with pytest.raises(CommandError, match='not in this database'):
+            call_command('benchmark_eligibility_search', repeat=1)
+
+    def test_a_whole_number_lab_is_cut_as_the_projection_cuts_it(self, tmp_path):
+        """The projection stores AST with int(): 100.7 is 100 and passes "at most 100"."""
+        person = _seed_patient(ast=100.7)
+        _project(person, ast_u_l=100)
+        out = tmp_path / 'search.json'
+
+        call_command('benchmark_eligibility_search', repeat=1, output=str(out))
+
+        report = json.loads(out.read_text())
+        assert report['matching_patients'] == 1 and report['same_patients'] is True
+
+    def test_a_database_that_is_not_a_benchmark_one_is_refused(self, monkeypatch):
+        monkeypatch.setattr(bench, 'is_benchmark_database', lambda: False)
+        with pytest.raises(CommandError, match='allow-remote'):
             call_command('benchmark_eligibility_search', repeat=1)
 
     def test_one_raw_statement_can_be_left_out(self, capsys):

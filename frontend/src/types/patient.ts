@@ -72,7 +72,7 @@ export interface PatientInfo {
   care_setting?: string | null;
   no_other_active_malignancies?: boolean;
   no_active_infection_status?: boolean;
-  preexisting_conditions?: string[];
+  preexisting_conditions?: string[] | null;
   peripheral_neuropathy_grade?: number;
   
   // Follicular Lymphoma specific
@@ -228,7 +228,7 @@ export interface PatientInfo {
   has_caregiver?: boolean;
   using_contraceptive?: boolean;
   is_pregnant?: boolean;
-  pregnancy_test_result?: string;
+  pregnancy_test_result?: string | null;
   is_lactating?: boolean;
   tobacco_use_status?: string;
   recreational_drug_use?: string;

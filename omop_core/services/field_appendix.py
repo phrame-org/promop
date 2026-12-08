@@ -31,11 +31,15 @@ registry, where the kind is the category's default and wants a reviewer.
 """
 import ast
 import json
+import logging
 import subprocess
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from django.conf import settings
+from django.db import DatabaseError
+
+logger = logging.getLogger(__name__)
 
 DIRECT = 'Direct'
 LATEST = 'Selected (latest)'
@@ -396,7 +400,11 @@ def build_entries():
 
     try:
         registry = provenance_registry.get_registry()
-    except Exception:  # no database: the static entries still classify most columns
+    except DatabaseError as exc:
+        # No database: the static entries still classify most columns, but the
+        # lab entries read from the mapping tables are missing, so say so.
+        logger.warning('Field appendix built without the mapping tables (%s); lab sources come from '
+                       'the static registry only', type(exc).__name__)
         registry = dict(provenance_registry._MANUAL_ENTRIES)
     approved, formulas = _curation()
     context = {

@@ -142,6 +142,22 @@ def test_receptor_results_are_read_by_loinc_source_value_at_concept_zero():
     assert record.tnbc_status is False
 
 
+def test_a_newer_unresolved_receptor_row_beats_an_older_resolved_one():
+    """Rows at the code's concept and rows filed under the code are read
+    together; the newest decides, whichever kind it is."""
+    person = PersonFactory()
+    unmapped = ConceptFactory(concept_id=0, concept_name='No matching concept', concept_code='0')
+    MeasurementFactory(
+        person=person, measurement_concept=ConceptFactory(concept_code='16112-5'),
+        measurement_date=date(2024, 1, 5), value_as_string='Negative',
+    )
+    MeasurementFactory(
+        person=person, measurement_concept=unmapped, measurement_source_value='16112-5',
+        measurement_date=date(2025, 3, 9), value_as_string='Positive',
+    )
+    assert refresh_patient_record(person).estrogen_receptor_status == 'Positive'
+
+
 def test_impact_report_counts_exposure_without_writes():
     person = PersonFactory()
     record = PatientRecordFactory(person=person)

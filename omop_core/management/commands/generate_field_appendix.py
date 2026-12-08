@@ -79,7 +79,7 @@ class Command(BaseCommand):
 
         if options['compare']:
             with open(options['compare']) as handle:
-                report = field_appendix.compare(field_appendix.build_entries(), json.load(handle))
+                report = field_appendix.compare(entries, json.load(handle))
             self.stdout.write(
                 f'\nAppendix lists {report["listed"]} fields in {len(report["sections"])} sections; '
                 f'the model has {report["in_model"]}.'

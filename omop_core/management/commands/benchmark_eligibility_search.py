@@ -31,6 +31,19 @@ reports and exits non-zero on. Conditions and procedures are read whether or
 not they are flagged entered in error, as the derivation reads them; rows a
 proposed mapping produced (a confidence on the row) are read by neither path.
 
+Three more places where the raw statements are simpler than the derivation:
+ECOG and Karnofsky are read from observation alone (the derivation also reads
+a measurement row); a blood count's unit is read from unit_source_value, not
+from a UCUM unit_concept; and age is computed from current_date, where the
+projection holds the age as of its last derivation, so a birthday since then
+moves a patient at the limit.
+
+The command stops with an error, and prints no figure, when the statements
+disagree, when no patient meets the criteria (statements that return nobody
+agree without being compared), or when the database lacks the two concept ids
+the prior-treatment criteria name. It refuses a database that is not a
+benchmark or test database on this machine unless --allow-remote is given.
+
 Timing is of execute plus fetch, through one database cursor, with the three
 statements in a new random order on every pass and one untimed pass first.
 Nothing is written.
@@ -48,7 +61,7 @@ import time
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from omop_core.management.commands.benchmark_trial_eligibility import environment
+from omop_core.management.commands.benchmark_trial_eligibility import environment, is_benchmark_database
 
 # Concepts the criteria name.
 DARATUMUMAB = 35605744            # RxNorm ingredient
@@ -84,14 +97,17 @@ CRITERIA = [
     ('crab', 'CRAB criteria met', 'pr.meets_crab', ['observation', 'measurement', 'concept']),
 ]
 
+# Every statement below is assembled from this module's own constants (codes,
+# concept ids, column names); no value comes from a caller. Hence `nosec B608`.
 PROJECTION_SQL = (
     'SELECT pr.person_id\nFROM patient_record pr\nWHERE '
-    + '\n  AND '.join(predicate for _name, _text, predicate, _tables in CRITERIA)
+    + '\n  AND '.join(predicate for _name, _text, predicate, _tables in CRITERIA)  # nosec B608
     + '\nORDER BY pr.person_id'
 )
 
 # code -> (short name, decimal places the projection column keeps). A numeric
-# lab is the newest row with a number; the projection stores it rounded.
+# lab is the newest row with a number; the projection stores it rounded, or
+# for a whole-number column (0 places: AST, ALT) cut with int().
 _LABS = {
     'hgb': (('718-7',), 1),
     'creat': (('2160-0', '38483-4'), 2),
@@ -130,7 +146,7 @@ _LINE = f"""e.episode_concept_id <> {DISEASE_EPISODE}
           AND e.episode_number IS NOT NULL
           AND e.episode_parent_id IS NULL
           AND NOT EXISTS (SELECT 1 FROM therapy_line_assertion a
-                          WHERE a.episode_id = e.episode_id AND a.state = 'retracted')"""
+                          WHERE a.episode_id = e.episode_id AND a.state = 'retracted')"""  # nosec B608
 _LINE_EXPOSURE = f"""ee.episode_event_field_concept_id = {DRUG_EXPOSURE_FIELD}
               AND de.is_erroneous = FALSE AND de.confidence IS NULL"""
 # The drug itself and every concept that maps to it or has it as ingredient, in
@@ -145,7 +161,7 @@ _DARATUMUMAB_IDS = f"""daratumumab_ids AS MATERIALIZED (
   JOIN concept_relationship r2 ON r2.concept_id_1 = r.concept_id_2
    AND r2.relationship_id = 'Has ingredient' AND r2.concept_id_2 = {DARATUMUMAB}
   WHERE r.relationship_id IN ('Maps to', 'Has ingredient')
-)"""
+)"""  # nosec B608
 _IS_DARATUMUMAB = 'de.drug_concept_id IN (SELECT concept_id FROM daratumumab_ids)'
 
 
@@ -163,12 +179,17 @@ def _latest(table, codes, value, extra=''):
        WHERE {t}.person_id = p.person_id AND {t}.is_erroneous = FALSE AND {t}.confidence IS NULL
          AND (c.concept_code IN ({_codes(codes)}) OR {t}.{table}_source_value IN ({_codes(codes)})){extra}
        ORDER BY {t}.{table}_date DESC, {t}.{table}_id DESC
-       LIMIT 1)"""
+       LIMIT 1)"""  # nosec B608
+
+
+def _kept(expression, decimals):
+    """``expression`` as the projection column keeps it: int() cuts, the rest round."""
+    return f'trunc({expression})' if decimals == 0 else f'round({expression}, {decimals})'
 
 
 def _latest_number(table, codes, decimals):
     t = 'm' if table == 'measurement' else 'o'
-    return _latest(table, codes, f'round({{t}}.value_as_number, {decimals})', f'\n         AND {t}.value_as_number IS NOT NULL')
+    return _latest(table, codes, _kept('{t}.value_as_number', decimals), f'\n         AND {t}.value_as_number IS NOT NULL')
 
 
 def _latest_text(table, codes):
@@ -200,13 +221,13 @@ def _correlated_sql():
                       JOIN drug_exposure de ON de.drug_exposure_id = ee.event_id
                       WHERE ee.episode_id = e.episode_id AND de.person_id = p.person_id AND {_LINE_EXPOSURE})
               OR EXISTS (SELECT 1 FROM therapy_line_assertion a
-                         WHERE a.episode_id = e.episode_id AND a.state = 'asserted')))"""
+                         WHERE a.episode_id = e.episode_id AND a.state = 'asserted')))"""  # nosec B608
     daratumumab = f"""EXISTS (SELECT 1 FROM episode e
        JOIN episode_event ee ON ee.episode_id = e.episode_id
        JOIN drug_exposure de ON de.drug_exposure_id = ee.event_id
        WHERE e.person_id = p.person_id AND de.person_id = p.person_id AND {_LINE}
          AND {_LINE_EXPOSURE}
-         AND {_IS_DARATUMUMAB})"""
+         AND {_IS_DARATUMUMAB})"""  # nosec B608
     predicates = [
         # Completed years from the birth components; a placeholder year has no age.
         "p.year_of_birth NOT IN (0, 1900) AND date_part('year', age(current_date, "
@@ -234,11 +255,11 @@ def _correlated_sql():
         daratumumab,
         "EXISTS (SELECT 1 FROM procedure_occurrence po\n"
         f"       WHERE po.person_id = p.person_id AND po.procedure_concept_id = {AUTOLOGOUS_TRANSPLANT}\n"
-        "         AND po.confidence IS NULL)",
+        "         AND po.confidence IS NULL)",  # nosec B608
         f"{crab}",
     ]
     assert len(predicates) == len(CRITERIA)
-    return (f'WITH {_DARATUMUMAB_IDS}\nSELECT p.person_id\nFROM person p\nWHERE '
+    return (f'WITH {_DARATUMUMAB_IDS}\nSELECT p.person_id\nFROM person p\nWHERE '  # nosec B608
             + '\n  AND '.join(predicates) + '\nORDER BY p.person_id')
 
 
@@ -258,7 +279,7 @@ def _set_based_sql():
 {prefix}ids AS MATERIALIZED (
   SELECT c.concept_id, k.item FROM concept c
   JOIN {prefix}codes k ON upper(c.concept_code) = upper(k.code) AND c.concept_code = k.code
-)"""
+)"""  # nosec B608
 
     def newest(table, prefix, numeric_only):
         """The patient's newest accepted row per item, matched by concept or by source value."""
@@ -282,7 +303,7 @@ def _set_based_sql():
     LEFT JOIN concept vc ON vc.concept_id = x.value_as_concept_id
     WHERE (x.item NOT IN ({needs_number}) OR x.value_as_number IS NOT NULL)
       AND (x.item NOT IN ('riss', 'iss') OR {_TEXT_VALUE.format(t='x')} IS NOT NULL)
-    ORDER BY x.person_id, x.item, x.on_date DESC, x.row_id DESC"""
+    ORDER BY x.person_id, x.item, x.on_date DESC, x.row_id DESC"""  # nosec B608
 
     def pick(column, item, source='x'):
         return f"max({source}.{column}) FILTER (WHERE {source}.item = '{item}')"
@@ -290,7 +311,7 @@ def _set_based_sql():
     count = lambda item: _COUNT_VALUE.format(  # noqa: E731
         u=f"max({_COUNT_UNIT.format(unit='x.unit')}) FILTER (WHERE x.item = '{item}')", value=pick('num', item))
     lab_columns = ',\n         '.join(
-        f"round({pick('num', name)}, {decimals}) AS {name}" for name, (_codes_, decimals) in _LABS.items())
+        f"{_kept(pick('num', name), decimals)} AS {name}" for name, (_codes_, decimals) in _LABS.items())
     return f"""WITH {_DARATUMUMAB_IDS},
 {code_lists('m', lab_codes)},
 {code_lists('o', obs_codes)},
@@ -306,7 +327,7 @@ m AS (
 ), o AS (
     {newest('observation', 'o', ['ecog', 'karnofsky'])}
 ), obs AS (
-  SELECT x.person_id, round({pick('num', 'ecog')}, 0) AS ecog, round({pick('num', 'karnofsky')}, 0) AS karnofsky,
+  SELECT x.person_id, {_kept(pick('num', 'ecog'), 0)} AS ecog, {_kept(pick('num', 'karnofsky'), 0)} AS karnofsky,
          {pick('txt', 'riss')} AS riss, {pick('txt', 'iss')} AS iss, bool_or(x.flag) FILTER (WHERE x.item = 'crab') AS crab
   FROM o x GROUP BY x.person_id
 ), lines AS (
@@ -353,7 +374,7 @@ WHERE p.year_of_birth NOT IN (0, 1900)
   AND labs.bili <= 1.5 AND labs.ast <= 100 AND labs.alt <= 100 AND labs.albumin >= 3.0
   AND lines.n BETWEEN 1 AND 3 AND lines.daratumumab
   AND coalesce(labs.crab, obs.crab)
-ORDER BY p.person_id"""
+ORDER BY p.person_id"""  # nosec B608
 
 
 STATEMENTS = {
@@ -436,12 +457,19 @@ class Command(BaseCommand):
         parser.add_argument('--explain', action='store_true', help='Add planner and executor figures per statement.')
         parser.add_argument('--print-sql', action='store_true', help='Print the three statements and stop.')
         parser.add_argument('--output', default=None, help='Write the results as JSON to this path.')
+        parser.add_argument('--allow-remote', action='store_true',
+                            help='Run against a database that is not a local benchmark or test database.')
 
     def handle(self, *args, **options):
         if options['print_sql']:
             for name, sql in STATEMENTS.items():
                 self.stdout.write(f'-- {name}\n{sql};\n\n')
             return
+        if not is_benchmark_database() and not options.get('allow_remote'):
+            raise CommandError(
+                'This command runs whole-cohort statements many times over. The configured database is '
+                'not a benchmark or test database on this machine; pass --allow-remote if that is intended.'
+            )
         if options['repeat'] < 1:
             raise CommandError('--repeat must be at least 1')
         skip = {name.strip() for name in options['skip'].split(',') if name.strip()}
@@ -462,6 +490,15 @@ class Command(BaseCommand):
                 settings_applied[name.strip()] = value.strip()
             cursor.execute('SELECT (SELECT count(*) FROM person), (SELECT count(*) FROM patient_record)')
             persons, records = cursor.fetchone()
+            cursor.execute('SELECT concept_id FROM concept WHERE concept_id = ANY(%s)',
+                           [[DARATUMUMAB, AUTOLOGOUS_TRANSPLANT]])
+            absent = {DARATUMUMAB, AUTOLOGOUS_TRANSPLANT} - {row[0] for row in cursor.fetchall()}
+            if absent:
+                raise CommandError(
+                    f'Concept id(s) {sorted(absent)} are not in this database. The prior-treatment criteria '
+                    'name daratumumab and the cohort\'s autologous transplant by concept id, so no patient '
+                    'here can meet them.'
+                )
 
             results = {name: _run(cursor, STATEMENTS[name])[1] for name in names}   # untimed pass
             samples = {name: [] for name in names}
@@ -474,6 +511,13 @@ class Command(BaseCommand):
             plans = {name: _plan_summary(cursor, STATEMENTS[name]) for name in names} if options['explain'] else {}
 
         projection = set(results['projection'])
+        if not projection:
+            raise CommandError(
+                f'No patient meets all {len(CRITERIA)} criteria, so the comparison shows nothing: three '
+                'statements that return nobody agree without having been compared. Use a cohort with '
+                'lines of therapy, daratumumab exposures and transplants under the concept ids this '
+                'command names.'
+            )
         report = {
             'patients': persons,
             'patient_records': records,
