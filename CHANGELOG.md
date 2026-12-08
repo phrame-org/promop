@@ -712,6 +712,14 @@ All notable changes to PRomop are documented here.
   reads the descriptor's `answer_labels` for each row, so the paper copy asks
   the same question as the screen; a boolean without reviewed wording keeps
   Yes/No.
+- **The native tab and the report carry every reviewed boolean pair (#3112)** —
+  the plain writable descriptor attached `answer_labels` only to the three
+  negated viral-status columns, so pregnancy, lactation, concomitant medication
+  and plasma cell leukemia printed Yes/No on every surface that reads it alone
+  (the native tab and the downloadable report) while the shared form used the
+  reviewed words. Every pair in `BOOLEAN_ANSWERS` now travels with its own
+  canonical column; a negated view still carries none, because its value is the
+  canonical answer, inverted.
 - **A direct SLiM-input save reads the scan's evidence (#2885)** — a PATCH of
   `clonal_plasma_cells`, `kappa_flc`, `lambda_flc` or `kappa_lambda_ratio` wrote
   PatientRecord and derived both SLiM criteria from the record's own columns, so

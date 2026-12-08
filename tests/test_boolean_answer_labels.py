@@ -9,6 +9,7 @@ while the shared form printed the reviewed answers.
 import pytest
 from rest_framework.test import APIClient
 
+from omop_core.services.boolean_answers import BOOLEAN_ANSWERS
 from omop_core.services.write_descriptor import (
     KIND_NEGATED,
     build_writable_field_descriptor,
@@ -34,6 +35,12 @@ PAIRS = {
 NEGATED = ('no_hiv_status', 'no_hepatitis_b_status', 'no_hepatitis_c_status')
 
 WRITABLE_FIELDS = '/api/v1/patient-records/writable-fields/'
+
+
+def test_the_pinned_table_is_the_reviewed_table():
+    """The frozen wording above is a contract; this catches a pair added to the
+    table later, which the parametrisation alone could not."""
+    assert set(PAIRS) == set(BOOLEAN_ANSWERS)
 
 
 @pytest.mark.parametrize(('field', 'labels'), sorted(PAIRS.items()))
