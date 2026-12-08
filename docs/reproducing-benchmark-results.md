@@ -440,6 +440,73 @@ Two comparisons in it are easy to misread:
 
 ---
 
+## Step 3c — A 20-criterion eligibility search (`benchmark_eligibility_search`)
+
+Step 3 fetches 20 fields for one patient at a time. This command times the other use: one
+statement that finds every patient who meets 20 eligibility criteria, the search the paper's
+join-count table describes. It reads only, and it runs over every patient in the database, so
+point it at a database that holds one cohort.
+
+The criteria: age, sex, disease, stage, ECOG, Karnofsky, ten laboratory limits (hemoglobin,
+platelets, white cells, creatinine, creatinine clearance, calcium, bilirubin, AST, ALT,
+albumin), one to three prior lines of therapy, prior daratumumab, prior autologous stem cell
+transplant, and CRAB criteria met. Sixteen are fields Step 3 fetches; the other four reach
+`episode`, `episode_event`, `drug_exposure` and `procedure_occurrence`.
+
+It needs a cohort whose patients have lines of therapy, drug exposures and procedures. The
+published breast cancer cohort has none of them, so no patient there meets the criteria; use a
+multiple myeloma cohort (`generate_fhir_bundle --disease mm`).
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_mm" SECRET_KEY=dev-only-secret \
+  python manage.py benchmark_eligibility_search \
+    --repeat 15 \
+    --explain \
+    --output eligibility-search-results.json
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--repeat N` | 5 | Timed passes; each pass runs every statement once, in random order, after one untimed pass |
+| `--seed N` | new each run | Seed for the order; recorded in the output |
+| `--skip NAMES` | — | Leave out `raw_correlated`, `raw_set_based` or both (comma-separated) |
+| `--pg-set NAME=VALUE` | — | A PostgreSQL setting for the session (`work_mem=256MB`, `jit=off`); repeatable, recorded in the output |
+| `--explain` | off | Add each statement's plan figures: buffers, scan nodes, rows read, planning and execution time |
+| `--print-sql` | off | Print the three statements and stop |
+| `--output FILE` | — | Write the results as JSON to this path |
+
+Three statements are timed, all as bare SQL through one connection:
+
+| Statement | What it is |
+|-----------|------------|
+| `projection` | `SELECT person_id FROM patient_record WHERE` the 20 predicates |
+| `raw_correlated` | The same search over the OMOP tables, one correlated subquery per criterion: the shape a criterion-by-criterion translation produces |
+| `raw_set_based` | The same search rewritten by hand to read each OMOP table once: codes resolved to concept ids once, the newest row per patient and item taken in one pass, then joined |
+
+The raw statements follow the derivation's rules for the rows they read: accepted rows only,
+the newest result per laboratory item by concept code or source value, counts only in a unit
+the projection reads, R-ISS before ISS, lines of therapy backed by an accepted drug exposure,
+and daratumumab matched through its ingredient. They leave out what this cohort never
+exercises: the choice among several cancers, the IMWG fallback for CRAB, a regimen named only
+by concept, and lines under a second cancer. **The command fails unless all three statements
+return the same patients**, so a figure is only printed for searches that agree.
+
+The speedup printed beside each raw statement is its median over the projection's median. Cite
+the lower of the two: the set-based form is the faster at 1,000 patients, the correlated form
+at 10,000 under PostgreSQL's default memory settings.
+
+**Example output.** From a run on an Apple M1 Max Mac Studio (32 GB, macOS 26.4.1,
+PostgreSQL 18.4 with default settings) over 1,000 synthetic multiple myeloma patients:
+
+```
+1000 patients, 35 meet all 20 criteria
+  projection      median      1.317 ms  (min 1.230, max 1.448)  returned 35  tables named 1
+  raw_correlated  median    144.952 ms  (min 143.220, max 180.491)  returned 35  tables named 71  110.1x
+  raw_set_based   median     76.786 ms  (min 75.334, max 80.977)  returned 35  tables named 21  58.3x
+```
+
+---
+
 ## Step 4 — Full PatientRecord benchmark
 
 ```bash
