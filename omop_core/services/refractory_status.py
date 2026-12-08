@@ -1,0 +1,67 @@
+"""Overall treatment-refractory status from the three therapy-line slots.
+
+Aligned with CancerBot's formula (cancerbot-org/cancerbot#5650; CB
+``trials/services/patient_info/treatment_refractory_status.py``), which the
+clinical owner confirmed on 2026-12-08
+(https://github.com/cancerbot-org/cancerbot/issues/5650#issuecomment-7533571247):
+
+- An explicit "no prior therapy" (``therapy_lines_count == 0``) is
+  Not Refractory: a treatment-naive patient must not match a trial requiring
+  refractory disease.
+- A line the patient received whose outcome is not entered makes the overall
+  status Unknown ("1L CR, 2L outcome not entered" and "1L PD, 2L outcome not
+  entered" are both Unknown). A line counts as received when the line count
+  covers its slot, or when the slot records a therapy or an outcome.
+- MRD negativity is not a conventional response: any MRD line makes the
+  status Unknown.
+- Otherwise lines with Stable or Progressive Disease are counted: 0 → Not
+  Refractory, 1 → Primary, 2 → Secondary, 3 → Multi-Refractory. The
+  disease-specific per-line rules (#5650, #5684) are not decided yet.
+
+Outcomes are matched in all three catalog spellings (code, value, label;
+``treatment_catalog.OUTCOMES``).
+"""
+
+UNKNOWN = 'Unknown'
+LEVELS = ('Not Refractory', 'Primary Refractory', 'Secondary Refractory', 'Multi-Refractory')
+
+REFRACTORY_OUTCOMES = frozenset({
+    'SD', 'Stable Disease', 'Stable Disease (SD)',
+    'PD', 'Progressive Disease', 'Progressive Disease (PD)',
+})
+NO_RESPONSE_OUTCOMES = frozenset({
+    'MRD', 'Minimal Residual Disease Negativity', 'Minimal Residual Disease (MRD) Negativity',
+})
+
+#: Line slots on PatientRecord: first, second, and "later" (third and beyond).
+SLOTS = 3
+
+
+def _is_blank(value):
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def refractory_status_from_lines(lines_count, slots):
+    """``slots`` is three ``(therapy, outcome)`` pairs: first, second, later.
+
+    ``lines_count`` is the record's line count (``None`` when unknown).
+    """
+    slots = tuple(slots)
+    if len(slots) != SLOTS:
+        raise ValueError(f'expected {SLOTS} line slots, got {len(slots)}')
+    if lines_count == 0:
+        return LEVELS[0]
+
+    covered = min(lines_count or 0, SLOTS)
+    received = [
+        index < covered or not _is_blank(therapy) or not _is_blank(outcome)
+        for index, (therapy, outcome) in enumerate(slots)
+    ]
+    if not any(received):
+        return UNKNOWN
+    outcomes = [outcome for line_received, (_, outcome) in zip(received, slots) if line_received]
+    if any(_is_blank(outcome) for outcome in outcomes):
+        return UNKNOWN
+    if any(outcome in NO_RESPONSE_OUTCOMES for outcome in outcomes):
+        return UNKNOWN
+    return LEVELS[min(sum(1 for outcome in outcomes if outcome in REFRACTORY_OUTCOMES), SLOTS)]
