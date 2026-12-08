@@ -4268,7 +4268,7 @@ class PatientRecord(models.Model):
     #: strings for JSON. Internal evidence for CRAB's IMWG relative arms: it is
     #: carried on the record so a direct edit can reproduce the verdict without
     #: reading OMOP history, and it is never displayed or client-written.
-    crab_reference_bounds = models.JSONField(default=dict, blank=True)
+    crab_reference_bounds = models.JSONField(default=dict, blank=True, null=True)
     meets_crab = models.BooleanField(blank=True, null=True)
     estimated_glomerular_filtration_rate = models.IntegerField(blank=True, null=True)
     renal_adequacy_status = models.BooleanField(blank=True, null=True)
