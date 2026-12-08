@@ -351,6 +351,10 @@ FORM_LABELS = {
     'walking_hr_avg_30d': ('Walking HR', 'bpm'),
     'ecog_performance_status': ('ECOG performance status', None),
     'ecog_assessment_date': ('ECOG assessment date', None),
+    # #3126: the reviewed fields ask completion and tip distance, not a
+    # normal/abnormal result or an organ diameter.
+    'pulmonary_function_test_result': ('Pulmonary function test done', None),
+    'spleen_size': ('Spleen tip distance', 'cm'),
     'ki67_proliferation_index': ('Ki-67 proliferation index', '%'),
     'mipi_risk': ('MIPI Risk', None),
     'mipi_c_risk': ('MIPI-C Risk', None),

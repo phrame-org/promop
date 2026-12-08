@@ -588,7 +588,7 @@ export const TAB_LAYOUT: TabLayout = {
           "largest_lymph_node_size"
         ],
         [
-          "Spleen Size (cm)",
+          "Spleen Tip Distance (cm)",
           "spleen_size"
         ]
       ]
@@ -662,7 +662,7 @@ export const TAB_LAYOUT: TabLayout = {
           "splenomegaly"
         ],
         [
-          "Spleen Size (cm)",
+          "Spleen Tip Distance (cm)",
           "spleen_size"
         ],
         [
@@ -950,7 +950,7 @@ export const TAB_LAYOUT: TabLayout = {
       "component": "LabsTab",
       "fields": [
         [
-          "Pulmonary Function Test Normal",
+          "Pulmonary Function Test Done",
           "pulmonary_function_test_result"
         ],
         [

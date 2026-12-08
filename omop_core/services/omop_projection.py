@@ -55,6 +55,58 @@ def _is_empty(value):
     return value is None or value == '' or value == [] or value == {}
 
 
+def _is_length_unit(unit):
+    from omop_core.services.canonical_units import UNIT_GROUPS, unit_code
+    return unit_code(unit or '') in UNIT_GROUPS['Len']
+
+
+def _measurement_value_in_unit(row, target_unit):
+    """The snapshot row's number in *target_unit*.
+
+    ``_build_snapshot`` rewrites a Measurement's ``value_as_number`` to the
+    unit named by ``unit_source_value`` (or the unit concept when it has no
+    source spelling), so that is the unit to convert from (#2249). Only a
+    length mapping is converted (the reviewed spleen field, #3126); every other
+    curated unit keeps its historical behaviour. ``None`` means the unit is not
+    proven (neither the source spelling nor the UCUM concept is recognised), or
+    a known length unit cannot be converted to the field's unit; the caller
+    must not present the number.
+    """
+    from omop_core.services.canonical_units import (
+        UNIT_GROUPS, convert, is_known_unit, unit_code,
+    )
+    target = unit_code(target_unit)
+    lengths = UNIT_GROUPS['Len']
+    if target not in lengths:
+        # This PR reviews a length field. Other curated units keep their
+        # historical read behaviour rather than gain a new conversion rule.
+        return row.value_as_number
+    source = (row.unit_source_value or '').strip()
+    source = unit_code(source) if source else ''
+    if not source or not is_known_unit(source):
+        # The text spelling may be a hospital's own wording ("millimeters");
+        # the recognised UCUM concept is the ETL's other proof.
+        concept_unit = (
+            row.unit_concept.concept_code
+            if (row.unit_concept_id and row.unit_concept is not None
+                and row.unit_concept.vocabulary_id == 'UCUM')
+            else ''
+        )
+        source = unit_code(concept_unit) if concept_unit else ''
+    if not source or not is_known_unit(source):
+        # Neither spelling proves the unit; a length must not be presented as
+        # centimetres without one (#2249).
+        return None
+    if source == target:
+        return row.value_as_number
+    if source not in lengths:
+        return None
+    try:
+        return convert(row.value_as_number, source, target, 'Len')
+    except ValueError:
+        return None
+
+
 def projection_for_descriptor(entry):
     """Use the same recipe and value/unit semantics the editor advertises.
 
@@ -163,7 +215,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         status='approved', field_name__in=readable_fields,
     ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name__in=_DIRECT_MULTI_FIELDS).values(
         'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
-        'value_kind',
+        'value_kind', 'unit',
     )
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
@@ -225,6 +277,18 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             values.update(blood_count_projection(count_field, row))
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
+        if (target == 'measurement' and mapping['unit']
+                and _is_length_unit(mapping['unit'])):
+            # A curated unit is the field's display unit, not the unit the row
+            # happens to be stored in (#2249). Convert a proven numeric length
+            # before it is shown as cm; a string is not a proven measurement.
+            if row.value_as_number is None:
+                value = None
+            else:
+                converted = _measurement_value_in_unit(row, mapping['unit'])
+                if converted is None:
+                    continue
+                value = converted
         if value is None and mapping['value_kind'] == 'concept' and row.value_as_concept_id:
             # A fact that carries the answer as a concept and no text (the
             # ETL's, #1224) reads as the answer that concept stands for, by the

@@ -568,6 +568,17 @@ DERIVED_FIELD_TO_CODE = {
 # UI but are NOT used by the derivation or write-through pipelines. Codes may
 # be shared across fields (no uniqueness constraint).
 #
+# A suggestion normally inherits its table from the field's provenance and
+# offers no unit. These fields have a reviewed destination shape the provenance
+# cannot supply: a `propose_all_mappings` run must propose the right table and
+# unit, not the Observation/None default (#3126).
+#
+# field → (omop_table, unit)
+SUGGESTED_FIELD_SHAPES: dict[str, tuple[str, str | None]] = {
+    'pulmonary_function_test_result': ('Observation', None),
+    'spleen_size': ('Measurement', 'cm'),
+}
+
 # field → (concept_code, vocabulary_id)
 SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     # Myeloma labs / markers
@@ -661,7 +672,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'serum_creatinine_level':        ('2160-0',    'LOINC'),   # Creatinine [Mass/volume] in Serum
     'serum_beta2_microglobulin_level': ('32731-2', 'LOINC'),   # Beta-2-Microglobulin [Mass/volume]
     'bone_imaging_result':           ('24646-7',   'LOINC'),   # Bone XR study
-    'pulmonary_function_test_result': ('19858-0',  'LOINC'),   # Spirometry panel
+    'pulmonary_function_test_result': ('165016006', 'SNOMED'),  # Lung function testing done (#3126)
     'metastatic_status':             ('399584008', 'SNOMED'),  # Metastasis status
     'renal_adequacy_status':         ('723188008', 'SNOMED'),  # Renal impairment
 
@@ -707,7 +718,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'dlbcl_transformation_date':     ('91860004',  'SNOMED'),  # Richter / transformation
     'transformed_to_dlbcl':          ('91860004',  'SNOMED'),  # Richter / transformation
     'plasma_cell_leukemia':          ('47082-2',   'LOINC'),   # Plasma cells in bone marrow
-    'spleen_size':                   ('16294009',  'SNOMED'),  # Splenomegaly
+    'spleen_size':                   ('32489-7',   'LOINC'),   # Spleen tip distance below costal margin (#3126)
     'flipi_score_options':           ('444723004', 'SNOMED'),  # FLIPI
 
     # Genomics / molecular

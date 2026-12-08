@@ -238,6 +238,7 @@
     "smoking_status",
     "social_support",
     "sodium_meq_l",
+    "spleen_size",
     "splenomegaly",
     "stage",
     "staging_modalities",
@@ -526,6 +527,7 @@
       "lymphocyte_doubling_time",
       "qtcf_value",
       "serum_beta2_microglobulin_level",
+      "spleen_size",
       "splenomegaly",
       "tumor_burden"
     ],
@@ -534,6 +536,7 @@
       "ki67_proliferation_index",
       "largest_lymph_node_size",
       "lymphadenopathy",
+      "spleen_size",
       "splenomegaly",
       "stage"
     ]

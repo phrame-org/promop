@@ -110,7 +110,7 @@ const CARDIAC: Array<[string, string]> = [
 ];
 
 const DIAGNOSTIC: Array<[string, string]> = [
-  ['Pulmonary Function Test Normal', 'pulmonary_function_test_result'],
+  ['Pulmonary Function Test Done', 'pulmonary_function_test_result'],
   ['Bone Imaging Normal', 'bone_imaging_result'],
 ];
 
