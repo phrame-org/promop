@@ -11482,7 +11482,7 @@ class MeasurementViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _Provenan
 class ObservationViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = ObservationSerializer
     permission_classes = [EtlPatientCrudPermission, PatientSelfScopePermission]
-    queryset = Observation.objects.select_related('observation_concept').all()
+    queryset = Observation.objects.select_related('observation_concept', 'unit_concept').all()
     clinical_filter_fields = {
         'concept_param': 'observation_concept_id',
         'concept_field': 'observation_concept_id',

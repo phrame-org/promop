@@ -23,6 +23,7 @@ from django.utils.timezone import localdate
 from django.utils import timezone
 from omop_core.services.access import get_admin_access_paths, has_org_admin_access, has_explicit_org_admin_access
 from omop_core.services.patient_record_service import PATIENT_RECORD_OMOP_MAPPED_FIELDS
+from omop_core.services.canonical_units import measurement_stored_unit
 from omop_core.services.hemoglobin_units import (
     CANONICAL_FIELD, DEFAULT_UNIT, PAIR_FIELD, UNIT_FIELD,
     canonical_from_pair, canonical_in_range, normalize_unit,
@@ -1549,6 +1550,11 @@ def _validate_source_record_key(value):
 class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'measurement_concept'
     concept_name = serializers.SerializerMethodField()
+    concept_code = serializers.SerializerMethodField()
+    # The unit a reader may label value_as_number with, proven the #2249 way,
+    # or None when it cannot be (#3140). Never the raw unit_source_value: a
+    # converted row keeps the unit it was sent in there.
+    stored_unit = serializers.SerializerMethodField()
     normalized = serializers.SerializerMethodField()
     source_record_key = _source_record_key_field()
 
@@ -1563,7 +1569,7 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         model = Measurement
         fields = [
             'measurement_id', 'person', 'measurement_concept', 'normalized',
-            'concept_name',
+            'concept_name', 'concept_code', 'stored_unit',
             'measurement_date', 'measurement_datetime',
             'measurement_type_concept', 'operator_concept',
             'value_as_number', 'value_as_string', 'value_as_concept',
@@ -1586,6 +1592,16 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         if concept and getattr(concept, 'concept_name', None):
             return concept.concept_name
         return None
+
+    def get_concept_code(self, obj):
+        # Concept 0 is OMOP's "No matching concept", not a code to show (#2481).
+        if not obj.measurement_concept_id:
+            return None
+        concept = getattr(obj, 'measurement_concept', None)
+        return concept.concept_code if concept and concept.concept_code else None
+
+    def get_stored_unit(self, obj):
+        return measurement_stored_unit(obj) or None
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)
@@ -1623,13 +1639,16 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
 class ObservationSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'observation_concept'
     concept_name = serializers.SerializerMethodField()
+    concept_code = serializers.SerializerMethodField()
+    # Proven the #2249 way, as on MeasurementSerializer (#3140).
+    stored_unit = serializers.SerializerMethodField()
     source_record_key = _source_record_key_field()
 
     class Meta:
         model = Observation
         fields = [
             'observation_id', 'person', 'observation_concept',
-            'concept_name',
+            'concept_name', 'concept_code', 'stored_unit',
             'observation_date', 'observation_datetime',
             'observation_type_concept',
             'value_as_number', 'value_as_string', 'value_as_concept',
@@ -1652,6 +1671,16 @@ class ObservationSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         if concept and getattr(concept, 'concept_name', None):
             return concept.concept_name
         return None
+
+    def get_concept_code(self, obj):
+        # As on MeasurementSerializer: concept 0 is not a code (#2481).
+        if not obj.observation_concept_id:
+            return None
+        concept = getattr(obj, 'observation_concept', None)
+        return concept.concept_code if concept and concept.concept_code else None
+
+    def get_stored_unit(self, obj):
+        return measurement_stored_unit(obj) or None
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)

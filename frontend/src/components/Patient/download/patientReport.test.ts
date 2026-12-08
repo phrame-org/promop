@@ -91,6 +91,13 @@ describe('buildPatientReport', () => {
     ]);
   });
 
+  it('keeps a heart-rate label’s bpm for the shared /min code (#3140)', () => {
+    const report = build({ heartrate: 72, heartrate_units: '/min' });
+    expect(section(report, 'General', 'Physical Measurements')?.fields).toContainEqual(
+      { label: 'Heart Rate (bpm)', value: '72' },
+    );
+  });
+
   it('prints only the disease sections the Disease tab shows for that disease', () => {
     const record = { disease: 'Multiple Myeloma', myeloma_type: 'IgG', stage: 'II', histologic_type: 'Ductal', cytogenetic_markers: 't(4;14)' };
     const report = build(record, { diseaseType: 'myeloma', diseaseLabel: 'Multiple Myeloma' });

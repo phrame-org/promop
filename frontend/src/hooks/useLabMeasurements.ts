@@ -21,7 +21,8 @@ function measurementToLabValue(m: MeasurementRow): LabResultValue {
     measurement_id: m.measurement_id,
     value: m.value_as_number,
     value_string: m.value_as_string,
-    unit: m.unit_source_value,
+    // The proven unit (#2249), not the source one a converted row keeps (#3140).
+    unit: m.stored_unit ?? null,
     status: deriveStatus(m.value_as_number, m.range_low, m.range_high),
     measured_at: m.measurement_date ?? m.measurement_datetime ?? "",
     range_low: m.range_low,
@@ -35,6 +36,8 @@ function measurementToLabValue(m: MeasurementRow): LabResultValue {
 export interface LabMeasurementGroup {
   sourceValue: string;
   unit: string;
+  /** What the group measures, so only a heart rate's `/min` reads bpm (#3140). */
+  conceptCode: string | null;
   values: LabResultValue[];
 }
 
@@ -61,7 +64,8 @@ export function useLabMeasurements(personId: number | undefined) {
     for (const [key, items] of map) {
       result.set(key, {
         sourceValue: key,
-        unit: items[0].normalized?.unit ?? items[0].unit_source_value ?? "",
+        unit: items[0].normalized?.unit ?? items[0].stored_unit ?? "",
+        conceptCode: items[0].concept_code ?? null,
         values: items.map(measurementToLabValue),
       });
     }

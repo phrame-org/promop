@@ -8,6 +8,17 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **History and the Labs views label a number with its verified unit, and `/min`
+  reads bpm only for a heart rate** — the measurement and observation reads
+  carry `stored_unit` (the unit `canonical_units.stored_unit` proves for
+  `value_as_number`, `null` when none can be shown) and `concept_code`, so
+  History no longer prints a converted value's source unit (10 g/L read as
+  "10 g/dL") and a raw UCUM code reaches a reader only through
+  `displayUnitLabel`. The seeds file breaths/min, steps/min and beats/min under
+  the one `/min` code, so that code now reads `/min` unless the concept is a
+  heart rate (LOINC 8867-4, 40443-4, HK-WEAR-WALK-HR), which keeps bpm. The
+  write fields, including `unit_source_value`, are unchanged (#3140).
+
 - **Treatment-related toxicity grade names the CTCAE grade finding** — the
   field's mapping moves from SNOMED 246112005 "Severity" (OMOP 4077563, an
   attribute with no scale) to SNOMED 446401000124104 / OMOP 763789, "National

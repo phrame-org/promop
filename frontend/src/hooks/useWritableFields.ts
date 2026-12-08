@@ -80,6 +80,11 @@ export interface FieldDescriptor {
     omop_table?: string;
     endpoint?: string;
     concept_id?: number;
+    /** The concept's code, e.g. LOINC 8867-4, so a `/min` unit can read bpm
+     *  only for a heart rate (#3140). */
+    code?: string;
+    vocabulary?: string;
+    display?: string;
     type_concept_id?: number;
     source_value?: string;
     unit?: string | null;

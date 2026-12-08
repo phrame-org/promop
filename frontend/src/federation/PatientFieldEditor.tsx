@@ -332,7 +332,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       })
     : undefined;
   const storedUnitLabel = matchedUnit
-    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value)
+    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value, field.projection?.code)
     : undefined;
   const authoritativeUnit = matchedUnit?.value
     ?? (storedUnit || unitOptions[0]?.value || '');
@@ -348,6 +348,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       : (unitOptions.length
         ? (unitOptions[0].label ?? unitOptions[0].value)
         : field.unit ?? field.projection?.unit),
+    field.projection?.code,
   );
   const chosenUnit = dated
     ? (unitDraft ?? authoritativeUnit)
@@ -618,7 +619,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
             className="h-9 rounded-md border border-input px-2 text-sm">
             {unitOptions.map((option) => (
               <option key={option.value} value={option.value}>
-                {displayUnitLabel(option.label ?? option.value)}
+                {displayUnitLabel(option.label ?? option.value, field.projection?.code)}
               </option>
             ))}
           </select>

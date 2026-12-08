@@ -5,6 +5,7 @@ import { useInfiniteOmopQuery } from "@/hooks/useInfiniteOmopQuery";
 import { InfiniteScrollSentinel } from "@/components/UI/InfiniteScrollSentinel";
 import { LabTrendChart } from "@/components/labs/LabTrendChart";
 import { formatShortDate, hasNumericValue, labValueText } from "@/lib/format";
+import { displayUnitLabel } from "@/federation/unitPresentation";
 import type {
   ConditionRow,
   DrugExposureRow,
@@ -97,7 +98,9 @@ function measurementToLabValue(m: MeasurementRow): LabResultValue {
     measurement_id: m.measurement_id,
     value: m.value_as_number,
     value_string: m.value_as_string,
-    unit: m.unit_source_value,
+    // The proven unit, never the source one: a converted row's number is in
+    // unit_concept's unit while unit_source_value keeps what was sent (#3140).
+    unit: m.stored_unit ?? null,
     status: deriveStatus(m.value_as_number, m.range_low, m.range_high),
     measured_at: m.measurement_date ?? m.measurement_datetime ?? "",
     range_low: m.range_low,
@@ -112,6 +115,8 @@ interface MeasurementGroup {
   key: string;
   label: string;
   unit: string;
+  /** What the group measures, so a heart rate's `/min` reads bpm (#3140). */
+  conceptCode: string | null;
   values: LabResultValue[];
 }
 
@@ -132,7 +137,8 @@ function groupMeasurements(rows: MeasurementRow[]): MeasurementGroup[] {
         first.concept_name ||
         first.measurement_source_value ||
         `Concept ${first.measurement_concept}`,
-      unit: first.unit_source_value ?? "",
+      unit: first.stored_unit ?? "",
+      conceptCode: first.concept_code ?? null,
       values: items.map(measurementToLabValue),
     });
   }
@@ -380,7 +386,11 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                 <h4 className="mb-2 text-sm font-semibold text-foreground">{group.label}</h4>
                 {group.values.length >= 3
                   && group.values.every((v) => hasNumericValue(v.value)) ? (
-                  <LabTrendChart values={group.values} unit={group.unit} />
+                  <LabTrendChart
+                    values={group.values}
+                    unit={group.unit}
+                    conceptCode={group.conceptCode}
+                  />
                 ) : (
                   <DataTable headers={["Date", "Value", "Unit"]}>
                     {group.values.map((v) => (
@@ -389,7 +399,9 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                         <td className="px-3 py-2 text-foreground">
                           {labValueText(v.value, v.value_string)}
                         </td>
-                        <td className="px-3 py-2 text-muted-foreground">{v.unit ?? "\u2014"}</td>
+                        <td className="px-3 py-2 text-muted-foreground">
+                          {displayUnitLabel(v.unit, group.conceptCode) ?? "\u2014"}
+                        </td>
                       </tr>
                     ))}
                   </DataTable>
@@ -412,7 +424,7 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
           <EmptySection label="observations" />
         ) : (
           <>
-            <DataTable headers={["Observation", "Date", "Value"]}>
+            <DataTable headers={["Observation", "Date", "Value", "Unit"]}>
               {observations.allResults.map((o) => (
                 <tr key={o.observation_id}>
                   <td className="px-3 py-2 text-foreground">
@@ -421,6 +433,9 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                   <td className="px-3 py-2 text-muted-foreground">{fmtDate(o.observation_date)}</td>
                   <td className="px-3 py-2 text-foreground">
                     {labValueText(o.value_as_number, o.value_as_string ?? o.value_source_value)}
+                  </td>
+                  <td className="px-3 py-2 text-muted-foreground">
+                    {displayUnitLabel(o.stored_unit, o.concept_code) ?? "\u2014"}
                   </td>
                 </tr>
               ))}

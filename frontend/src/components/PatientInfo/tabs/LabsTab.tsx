@@ -13,6 +13,7 @@ import {
   DialogDescription,
 } from '@/components/ui-labs/dialog';
 import { today } from '@/api/clinicalFacts';
+import { displayUnitLabel } from '@/federation/unitPresentation';
 import type { FieldDescriptor } from '@/hooks/useWritableFields';
 import type { LabMeasurementGroup } from '@/hooks/useLabMeasurements';
 
@@ -215,7 +216,7 @@ export default function LabsTab({ formData, onChange }: Props) {
                     <ChartIconButton
                       label={label}
                       group={group}
-                      onClick={() => setChartDialog({ label: group.values[0]?.normalized ? `${label.split(" (")[0]} (${group.unit})` : label, group })}
+                      onClick={() => setChartDialog({ label: group.values[0]?.normalized ? `${label.split(" (")[0]} (${displayUnitLabel(group.unit, group.conceptCode) ?? group.unit})` : label, group })}
                     />
                   </div>
                 )}
@@ -261,7 +262,11 @@ export default function LabsTab({ formData, onChange }: Props) {
             </DialogDescription>
           </DialogHeader>
           {chartDialog && (
-            <LabTrendChart values={chartDialog.group.values} unit={chartDialog.group.unit} />
+            <LabTrendChart
+              values={chartDialog.group.values}
+              unit={chartDialog.group.unit}
+              conceptCode={chartDialog.group.conceptCode}
+            />
           )}
         </DialogContent>
       </Dialog>

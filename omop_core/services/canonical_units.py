@@ -481,7 +481,7 @@ def stored_unit(**reading):
 
 
 def measurement_stored_unit(measurement):
-    """stored_unit() for a Measurement instance."""
+    """stored_unit() for a Measurement or Observation instance (their columns match)."""
     return stored_unit(**_reading_args(measurement))
 
 
