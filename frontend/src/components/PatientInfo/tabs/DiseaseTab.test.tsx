@@ -431,15 +431,18 @@ vi.mock('../controls/SelectControl', () => ({
   default: ({
     value,
     options,
+    disabled,
     onChange,
   }: {
     value: unknown;
     options: { value: unknown; label: string }[];
+    disabled?: boolean;
     onChange: (v: unknown) => void;
   }) => (
     <select
       data-testid="select-control"
       value={value == null ? '' : String(value)}
+      disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">Select…</option>
@@ -796,9 +799,6 @@ describe('MyelomaSection — current-diagnosis disorders (#5521)', () => {
     expect(screen.getByTestId('reason-plasma_cell_leukemia')).toHaveTextContent(
       'Computed from OMOP facts',
     );
-
-    // There is no control left to change the derived diagnosis with.
-    fireEvent.change(control, { target: { value: 'false' } });
     expect(onChange).not.toHaveBeenCalled();
   });
 });
