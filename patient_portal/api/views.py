@@ -7521,26 +7521,19 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
                     upload_id, person.person_id, deleted,
                 )
 
-        # A code that now arrives in two units may imply two LOINC tests; the
-        # queue flags it. Evidence only, so a failure here never fails the upload.
+        # The rows are committed, and the response does not wait for what
+        # follows from them (#3149): the codes' axis-variant flags (a code that
+        # now arrives in two units may imply two LOINC tests) and their Seen
+        # counts, which become what the per-patient rows now say (#2123). Both
+        # read every patient's rows for these codes, so a job runs them: a
+        # worker where there is one, here after commit otherwise. Evidence
+        # only, so a failure never fails the upload.
         keys = {(svid, sv) for sv, svid, _ot in request_keys}
         try:
-            from omop_core.mapping.axis_variants import refresh_multi_unit_codes
-            refresh_multi_unit_codes(keys)
+            from omop_core.services import source_code_upload_jobs
+            source_code_upload_jobs.queue_passes(keys, removed_keys)
         except Exception:  # noqa: BLE001
-            logger.warning('Axis variant refresh after source-code upload failed.', exc_info=True)
-        # The codes' Seen counts become what their per-patient rows now say,
-        # replacing the provisional count a lookup kept while no rows existed
-        # (#2123); a mapping stored under a vocabulary's canonical id is
-        # reached through it as well.
-        try:
-            from omop_core.mapping.axis_variants import rebuild_seen_counts
-            from omop_core.services.source_vocabularies import canonical_source_vocabulary
-            touched = keys | removed_keys
-            touched |= {(canonical_source_vocabulary(svid), sv) for svid, sv in touched}
-            rebuild_seen_counts(touched)
-        except Exception:  # noqa: BLE001
-            logger.warning('Seen count rebuild after source-code upload failed.', exc_info=True)
+            logger.warning('Could not queue the passes after a source-code upload.', exc_info=True)
 
         result: dict = {'created': created, 'updated': updated}
         if replace or final:
