@@ -4,7 +4,7 @@ import { Line, LineChart, ResponsiveContainer, Tooltip } from "recharts";
 
 import { DataSourceBadge } from "@/components/labs/DataSourceBadge";
 import { ValueStatusBadge } from "@/components/labs/ValueStatusBadge";
-import { fmtNum, formatShortDate } from "@/lib/format";
+import { fmtNum, formatShortDate, labValueText } from "@/lib/format";
 import { Card, CardContent } from "@/components/ui-labs/card";
 import type { LabResultCard, LabResultValue } from "@/federation/types";
 import { displayUnitLabel } from "@/federation/unitPresentation";
@@ -104,8 +104,7 @@ function formatRange(min: number | null, max: number | null, unit: string): stri
 }
 
 function formatValue(r: LabResultValue): string {
-  if (r.value != null) return String(Number(Number(r.value).toFixed(2)));
-  return r.value_string || "—";
+  return labValueText(r.value, r.value_string);
 }
 
 function TrendBadge({
@@ -245,7 +244,7 @@ function SparkTooltip({
   return (
     <div className="pointer-events-none whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-[11px] shadow-md">
       <div className="font-mono font-semibold text-foreground">
-        {String(Number(value.toFixed(2)))}{" "}
+        {fmtNum(value)}{" "}
         <span className="text-muted-foreground">{unit}</span>
       </div>
       <div className="text-muted-foreground">{formatShortDate(measured_at)}</div>

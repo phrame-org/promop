@@ -1,4 +1,4 @@
-import { fmtNum, formatShortDate } from "@/lib/format";
+import { fmtNum, formatAxisTick, formatShortDate, hasNumericValue } from "@/lib/format";
 import {
   Area,
   AreaChart,
@@ -32,7 +32,7 @@ export function LabTrendChart({ values, unit }: Props) {
   // `latest?.unit ?? ""`, while a unitless value (respiratory rate from an EHR
   // import) carries null, so a strict comparison dropped every point.
   const numeric = values.filter(
-    (r) => r.value != null && (r.unit ?? "") === (unit ?? ""),
+    (r) => hasNumericValue(r.value) && (r.unit ?? "") === (unit ?? ""),
   ) as Array<LabResultValue & { value: number }>;
   if (numeric.length === 0) {
     return (
@@ -118,12 +118,15 @@ export function LabTrendChart({ values, unit }: Props) {
               tickMargin={6}
               padding={{ left: 8, right: 8 }}
             />
+            {/* Recharts derives its own ticks; on a tight domain they can be
+                raw floats such as 96.71499999999999 (#2612). */}
             <YAxis
               domain={[yMin, yMax]}
               stroke="var(--color-muted-foreground)"
               fontSize={11}
               width={40}
               tickMargin={2}
+              tickFormatter={formatAxisTick}
             />
 
             {refMin != null && (

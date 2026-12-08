@@ -194,6 +194,71 @@ describe("ClinicalSummaryTab — lab results (measurements)", () => {
     expect(screen.getByText(/3 values/)).toBeInTheDocument();
   });
 
+  it("prints a table value with the shared number formatter (#2612)", () => {
+    // The API sends a DecimalField as a string with all five stored places.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Kappa/Lambda ratio", measurement_date: "2024-01-01", value_as_number: "52.38500", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "Kappa/Lambda ratio", measurement_date: "2024-02-01", value_as_number: "96.71500", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("96.72")).toBeInTheDocument();
+    expect(screen.getByText("52.38")).toBeInTheDocument();
+    expect(screen.queryByText("96.71500")).not.toBeInTheDocument();
+  });
+
+  it("shows a string answer instead of a fabricated zero (#2612)", () => {
+    // A null Decimal arrives as "": it is absent, not 0.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-01-01", value_as_number: "", unit_source_value: "mm[Hg]", range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "normal", measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("normal")).toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+
+  it("keeps a qualitative reading in a table when the group grows (#2612)", () => {
+    // The chart plots numeric values; a blank decimal would have been plotted
+    // as 0 and the text answer would disappear with a third reading.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-01-01", value_as_number: "", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "normal", measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-02-01", value_as_number: "", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "high", measurement_datetime: null },
+      { measurement_id: 3, person: 100, measurement_source_value: "Blood pressure", measurement_date: "2024-03-01", value_as_number: "", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 12, is_erroneous: false, value_as_string: "low", measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.queryByTestId("lab-trend-chart")).not.toBeInTheDocument();
+    expect(screen.getByText("normal")).toBeInTheDocument();
+    expect(screen.getByText("high")).toBeInTheDocument();
+  });
+
+  it("does not round a small nonzero result to zero (#2612)", () => {
+    // A free-light-chain ratio of 0.004 is a result; the formatter must keep
+    // it visible rather than printing "0".
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Kappa/Lambda ratio", measurement_date: "2024-01-01", value_as_number: "0.00400", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 11, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "Kappa/Lambda ratio", measurement_date: "2024-02-01", value_as_number: "0.00420", unit_source_value: null, range_low: null, range_high: null, measurement_concept: 11, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("0.004")).toBeInTheDocument();
+    expect(screen.getByText("0.0042")).toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+
   it("does not show trend chart for groups with <3 readings", () => {
     const measurements = [
       { measurement_id: 1, person: 100, measurement_source_value: "Hemoglobin", measurement_date: "2024-01-01", value_as_number: 14.0, unit_source_value: "g/dL", range_low: 12, range_high: 17, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
@@ -231,6 +296,81 @@ describe("ClinicalSummaryTab — observations section", () => {
     renderTab({ person_id: 100 });
     expect(screen.getByText("Smoking status")).toBeInTheDocument();
     expect(screen.getByText("Never smoker")).toBeInTheDocument();
+  });
+
+  it("prints an observation value with the shared number formatter (#2612)", () => {
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "observations") {
+        return queryWith("observations", [
+          {
+            observation_id: 2,
+            person: 100,
+            observation_source_value: "Some ratio",
+            observation_date: "2024-05-01",
+            value_as_number: "96.71500",
+            value_as_string: null,
+            value_source_value: null,
+            unit_source_value: "10*3/uL",
+            observation_concept: 322,
+            is_erroneous: false,
+          },
+        ]);
+      }
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("96.72")).toBeInTheDocument();
+    expect(screen.queryByText("96.71500")).not.toBeInTheDocument();
+  });
+
+  it("keeps a qualitative answer when the decimal is blank (#2612)", () => {
+    // DRF sends a null Decimal as "": it must not win over value_as_string.
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "observations") {
+        return queryWith("observations", [
+          {
+            observation_id: 4,
+            person: 100,
+            observation_source_value: "Smoking status",
+            observation_date: "2024-05-01",
+            value_as_number: "",
+            value_as_string: "Never smoker",
+            value_source_value: null,
+            unit_source_value: null,
+            observation_concept: 324,
+            is_erroneous: false,
+          },
+        ]);
+      }
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("Never smoker")).toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+
+  it("does not round a small nonzero observation to zero (#2612)", () => {
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "observations") {
+        return queryWith("observations", [
+          {
+            observation_id: 3,
+            person: 100,
+            observation_source_value: "Kappa/Lambda ratio",
+            observation_date: "2024-05-01",
+            value_as_number: "0.00400",
+            value_as_string: null,
+            value_source_value: null,
+            observation_concept: 323,
+            is_erroneous: false,
+          },
+        ]);
+      }
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("0.004")).toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 });
 
