@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0394_correct_pft_spleen_mappings'),
+        ('omop_core', '0396_correct_pft_spleen_mappings'),
     ]
 
     operations = [
