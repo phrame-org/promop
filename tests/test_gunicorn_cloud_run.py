@@ -156,6 +156,18 @@ def test_deploy_gives_the_load_longer_than_the_default_probe(workflow):
     assert int(probe['timeoutSeconds']) <= int(probe['periodSeconds'])
 
 
+def test_production_keeps_one_instance():
+    # With the load in front of the bind, a request that arrives at a service
+    # scaled to zero waits in Cloud Run, which fails it after a limited time.
+    # Production keeps one loaded instance so that wait does not happen.
+    text = (ROOT / '.github' / 'workflows' / 'deploy-prod.yml').read_text()
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith('#')]
+    # The service's minimum (--min), not a revision's (--min-instances): the
+    # two are not meant to be combined.
+    assert re.findall(r'--min[ =](\S+)', '\n'.join(lines)) == ['1']
+    assert '--min-instances' not in '\n'.join(lines)
+
+
 def test_terraform_example_starts_the_same_way():
     # A service that sets its own args replaces the image's CMD, so the example
     # has to pass the config and the probe itself.

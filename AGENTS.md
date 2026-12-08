@@ -4372,6 +4372,12 @@ request.
   usual startup time if that is longer, about 77 s at a 22 s import) and then fails it,
   where the request used to wait however long the import took. So on the rare very slow
   start a caller gets an error and must retry. A minimum of one instance removes the wait.
+- **Production keeps one instance** (`--min 1` in `deploy-prod.yml`), for that reason; staging
+  scales to zero and still has the wait. It is the service's minimum, not a revision's: it is
+  shared by the revisions that have traffic, changes without a new revision, and is billed
+  at the idle rate while nothing is being served. Cloud Run treats it as a target, not a
+  guarantee (an instance can be restarted), and whether a rollout starts the new revision's
+  instance before it moves traffic is not documented, so a deploy can still meet one load.
 - **Sentry is initialised in the gunicorn master** as well as the workers, since settings
   are imported there, and reports what the master logs (`WORKER TIMEOUT`). The config's
   `pre_fork` hook flushes it before each fork so a worker never inherits a half-sent event.
