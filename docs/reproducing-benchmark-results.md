@@ -69,9 +69,10 @@ psql -p 5433 -U postgres -d postgres \
   -c "CREATE DATABASE promop_bench OWNER postgres;"
 ```
 
-Use a database of its own for the benchmark. `benchmark_projection_costs` re-derives every
-record of the cohort and creates (then drops) a materialized view, and refuses a database
-that is not on this machine unless `--allow-remote` is passed.
+Use a database of its own for the benchmark, and keep `bench` in its name.
+`benchmark_projection_costs` re-derives every record of the cohort and creates (then drops) a
+materialized view; it and `benchmark_eligibility_search` refuse a database that is not on this
+machine, or whose name contains neither `bench` nor `test`, unless `--allow-remote` is passed.
 
 ### 3. Apply migrations
 
@@ -128,6 +129,8 @@ used by default. Pass `--org <slug> --create-org` to load it somewhere else.
   every other write in the system uses
 - Concept FKs absent from the local `Concept` table are remapped to `concept_id=0`; the
   `*_source_value` fields the benchmarks use as their LOINC fallback are always preserved
+- Episodes and their events, when the file has them, are imported under new ids, each event
+  following its episode and its drug exposure (or other row) to theirs
 
 **Options:**
 
@@ -137,6 +140,7 @@ used by default. Pass `--org <slug> --create-org` to load it somewhere else.
 | `--replace` | Delete and reimport patients whose `person_id` already exists |
 | `--dry-run` | Parse and validate without writing |
 | `--snapshot-patient-record` | Write the exported projection verbatim instead of deriving it |
+| `--create-missing-concepts` | Create a concept this database lacks from the definition the export carries, instead of remapping its rows to `concept_id=0`. The breast cancer file predates concept definitions and does not take it; the myeloma file of Step 3c needs it |
 
 Use `--snapshot-patient-record` only if you need a field that derivation cannot reconstruct —
 one enriched at export time with no OMOP row behind it. Everything the two benchmarks read
@@ -391,8 +395,12 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-
 | `--repeat N` | 5 | Timed read passes over the cohort, and timed refreshes of the view |
 | `--seed N` | new each run | Seed for the interleaved read order; recorded in the output |
 | `--skip-rederive` | off | Do not time `refresh_patient_record` (then no record is written) |
-| `--allow-remote` | off | Run against a database that is not on this machine |
+| `--allow-remote` | off | Run against a database that is not a local benchmark or test database (see below) |
 | `--output FILE` | — | Write the results as JSON to this path |
+
+The command refuses to run unless the database is on this machine **and** its name contains
+`bench` or `test`. The host alone is not enough: a deployment reached through a proxy or a
+tunnel answers on `localhost` too. `benchmark_eligibility_search` (Step 3c) applies the same rule.
 
 What it measures:
 
@@ -454,8 +462,65 @@ transplant, and CRAB criteria met. Sixteen are fields Step 3 fetches; the other 
 `episode`, `episode_event`, `drug_exposure` and `procedure_occurrence`.
 
 It needs a cohort whose patients have lines of therapy, drug exposures and procedures. The
-published breast cancer cohort has none of them, so no patient there meets the criteria; use a
-multiple myeloma cohort (`generate_fhir_bundle --disease mm`).
+published breast cancer cohort has none of them, so no patient there meets the criteria (the
+command stops and says so). Use a multiple myeloma cohort.
+
+### The cohort behind the figures
+
+The figures below come from 1,000 synthetic multiple myeloma patients. `synthea_mm_1000.json`
+(about 270 MB) is that cohort as `export_org_patients` writes it: 1,000 patients, about
+224,000 OMOP rows, among them 2,345 episodes (lines of therapy) and the 9,028 episode events
+that tie them to drug exposures. The paper's data availability statement says where the file
+is published. Load it into a database of its own:
+
+```bash
+psql -p 5433 -U postgres -d postgres -c "CREATE DATABASE promop_bench_mm OWNER postgres;"
+
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_mm" SECRET_KEY=dev-only-secret \
+  python manage.py migrate --noinput
+
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_mm" SECRET_KEY=dev-only-secret \
+  python manage.py import_org_patients --input synthea_mm_1000.json --create-missing-concepts
+
+psql -p 5433 -U postgres -d promop_bench_mm \
+  -c "VACUUM (FULL, ANALYZE) patient_record" -c "ANALYZE"
+```
+
+Three things in those lines matter:
+
+- **`--create-missing-concepts`.** The file defines the 128 concepts its rows name
+  (vocabulary, code, name, domain, class). A concept your database has under the same id, or
+  under another id with the same vocabulary and code, is used as it is; one it lacks is
+  created from the file. The search needs this: the cohort's transplant procedure sits on a
+  concept its source instance created itself (SNOMED 58336002, under that number as its id),
+  which no vocabulary download supplies and which the command names by id. Without the option
+  those rows go to `concept_id=0` and the command stops, naming the missing concept.
+- **The `VACUUM`.** The import writes each `PatientRecord` and then re-derives it, which
+  leaves the table at nearly twice its size; PostgreSQL then reads all of it for the
+  projection's statement (about 1.6 ms here instead of 1.3). The figures were measured on a
+  compact table, which is also what a database in steady use has.
+- **The vocabulary.** The figures were measured with the OHDSI Athena vocabulary loaded
+  (4.4 million concepts, 38 million relationships; see
+  [concept-mapping.md](concept-mapping.md) for `load_athena_vocabularies`). The raw statements
+  join `concept` and `concept_relationship`, so their plans and times depend on those tables.
+  Load it before the import to reproduce the timings. Without it the import still works and
+  all three statements return the same 35 patients, but the raw statements take different
+  times, as the table below shows.
+
+What the same file gave on the machine of the example below, 15 passes each:
+
+| Database | `projection` | `raw_correlated` | `raw_set_based` | Patients found |
+|----------|-------------:|-----------------:|----------------:|---------------:|
+| The cohort's own database (two runs) | 1.31 to 1.32 ms | 142 ms (108×) | 76 ms (57× to 58×) | 35 |
+| Imported from the file, vocabulary loaded | 1.29 ms | 140 ms (109×) | 75 ms (58×) | the same 35 |
+| Imported from the file, no vocabulary | 1.27 ms | 111 ms (88×) | 231 ms (182×) | the same 35 |
+
+A cohort generated locally (`generate_fhir_bundle --disease mm`) has other patients, so other
+counts and times. The command finds the transplant by concept id 58336002, the generator's
+SNOMED code, so it runs only where the generated procedures are filed under a concept of that
+id; where they are not, it stops and names the concept.
+
+### Running it
 
 ```bash
 DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_mm" SECRET_KEY=dev-only-secret \
@@ -473,6 +538,7 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_mm" SECRET_KEY=d
 | `--pg-set NAME=VALUE` | — | A PostgreSQL setting for the session (`work_mem=256MB`, `jit=off`); repeatable, recorded in the output |
 | `--explain` | off | Add each statement's plan figures: buffers, scan nodes, rows read, planning and execution time |
 | `--print-sql` | off | Print the three statements and stop |
+| `--allow-remote` | off | Run against a database that is not a local benchmark or test database (the rule of Step 3b) |
 | `--output FILE` | — | Write the results as JSON to this path |
 
 Three statements are timed, all as bare SQL through one connection:
@@ -488,15 +554,27 @@ the newest result per laboratory item by concept code or source value, counts on
 the projection reads, R-ISS before ISS, lines of therapy backed by an accepted drug exposure,
 and daratumumab matched through its ingredient. They leave out what this cohort never
 exercises: the choice among several cancers, the IMWG fallback for CRAB, a regimen named only
-by concept, and lines under a second cancer. **The command fails unless all three statements
-return the same patients**, so a figure is only printed for searches that agree.
+by concept, and lines under a second cancer. They are also simpler than the derivation in
+three places: ECOG and Karnofsky are read from `observation` alone, a blood count's unit is
+read from `unit_source_value` and not from a UCUM `unit_concept`, and age is computed from
+`current_date`, where the projection holds the age as of its last derivation (re-derive
+before a run so a birthday since then does not move a patient at the limit). A whole-number
+column (AST, ALT, ECOG, Karnofsky) is cut with `trunc()`, as the projection cuts it with
+`int()`.
+
+**The command fails unless all three statements return the same patients**, so a figure is
+only printed for searches that agree. It also fails when no patient meets the criteria,
+because statements that return nobody agree without having been compared, and when the
+database lacks the two concepts the prior-treatment criteria name by id (daratumumab,
+35605744, and the cohort's autologous transplant, 58336002).
 
 The speedup printed beside each raw statement is its median over the projection's median. Cite
 the lower of the two: the set-based form is the faster at 1,000 patients, the correlated form
 at 10,000 under PostgreSQL's default memory settings.
 
 **Example output.** From a run on an Apple M1 Max Mac Studio (32 GB, macOS 26.4.1,
-PostgreSQL 18.4 with default settings) over 1,000 synthetic multiple myeloma patients:
+PostgreSQL 18.4 with default settings) over 1,000 synthetic multiple myeloma patients. Later
+runs on the same database gave 107× to 109× and 56× to 58×:
 
 ```
 1000 patients, 35 meet all 20 criteria

@@ -13,16 +13,20 @@ import pytest
 from django.core.management import call_command, CommandError
 
 from omop_core.models import (
+    Concept,
     ConditionOccurrence,
+    DrugExposure,
     Measurement,
     Observation,
     Organization,
     PatientRecord,
     Person,
 )
+from omop_oncology.models import Episode, EpisodeEvent
 from tests.factories import (
     ConceptFactory,
     ConditionOccurrenceFactory,
+    DrugExposureFactory,
     MeasurementFactory,
     ObservationFactory,
     OrganizationFactory,
@@ -265,3 +269,159 @@ class TestOrgResolution:
             call_command(
                 'import_org_patients', str(path), org='nope', stdout=StringIO(),
             )
+
+
+def _import(path, **options):
+    out = StringIO()
+    call_command('import_org_patients', str(path), org='dest-org', create_org=True, stdout=out, **options)
+    return out.getvalue()
+
+
+def _line_of_therapy(org):
+    """One patient with a drug exposure tied to a treatment episode."""
+    person = PersonFactory(year_of_birth=1958)
+    PatientRecordFactory(person=person, organization=org)
+    exposure = DrugExposureFactory(
+        person=person, drug_concept=ConceptFactory(concept_name='daratumumab', concept_code='1721947'),
+        drug_source_value='1721947',
+    )
+    episode = Episode.objects.create(
+        episode_id=7001, person=person, episode_number=1, episode_start_date='2023-01-01',
+        episode_concept=ConceptFactory(concept_name='Treatment Regimen', concept_code='OMOP4822037'),
+        episode_object_concept=ConceptFactory(concept_name='Dara-Rd', concept_code='REGIMEN-1'),
+        episode_type_concept=ConceptFactory(concept_name='EHR', concept_code='OMOP4976890'),
+    )
+    EpisodeEvent.objects.create(
+        episode_id=episode.episode_id, event_id=exposure.drug_exposure_id,
+        episode_event_field_concept=ConceptFactory(
+            concept_name='drug_exposure.drug_exposure_id', concept_code='CDM150'),
+    )
+    return person
+
+
+class TestEpisodes:
+    """Lines of therapy live in episode and episode_event; the search benchmark reads them."""
+
+    def test_an_episode_and_its_event_follow_their_rows_to_new_ids(self, tmp_path):
+        org = OrganizationFactory(slug='src-org')
+        _line_of_therapy(org)
+        path = _export(tmp_path)
+        EpisodeEvent.objects.all().delete()
+        _wipe_source(org)
+        # Another patient's rows hold the exported ids, so the import cannot reuse them.
+        other = PersonFactory()
+        DrugExposureFactory(person=other, drug_exposure_id=DrugExposure.objects.count() + 500_000)
+        Episode.objects.create(
+            episode_id=7001, person=other, episode_start_date='2020-01-01',
+            episode_concept=ConceptFactory(concept_code='OMOP4822037'),
+            episode_object_concept=ConceptFactory(concept_code='REGIMEN-1'),
+            episode_type_concept=ConceptFactory(concept_code='OMOP4976890'),
+        )
+
+        _import(path)
+
+        imported = PatientRecord.objects.get(organization__slug='dest-org').person
+        episode = Episode.objects.get(person=imported)
+        exposure = DrugExposure.objects.get(person=imported)
+        assert episode.episode_id != 7001
+        event = EpisodeEvent.objects.get()
+        assert (event.episode_id, event.event_id) == (episode.episode_id, exposure.drug_exposure_id)
+        assert event.episode_event_field_concept.concept_name == 'drug_exposure.drug_exposure_id'
+
+    def test_an_event_whose_row_is_not_in_the_export_is_left_out_and_counted(self, tmp_path):
+        org = OrganizationFactory(slug='src-org')
+        _line_of_therapy(org)
+        path = _export(tmp_path)
+        EpisodeEvent.objects.all().delete()
+        _wipe_source(org)
+        payload = json.loads(path.read_text())
+        payload['patients'][0]['omop']['episode_events'][0]['event_id'] = 987654321
+        path.write_text(json.dumps(payload))
+
+        printed = _import(path)
+
+        assert Episode.objects.count() == 1 and EpisodeEvent.objects.count() == 0
+        assert 'Episode events left out: 1' in printed
+
+    def test_replacing_a_patient_removes_the_events_of_the_episodes_it_replaces(self, tmp_path):
+        org = OrganizationFactory(slug='src-org')
+        _line_of_therapy(org)
+        path = _export(tmp_path)
+
+        _import(path, replace=True)
+
+        assert Episode.objects.count() == 1 and EpisodeEvent.objects.count() == 1
+        assert EpisodeEvent.objects.get().episode_id == Episode.objects.get().episode_id
+
+
+class TestConceptResolution:
+    """Concept ids differ between instances; an export says which concept each id was."""
+
+    def _exported_hemoglobin(self, tmp_path):
+        org = _build_cohort(n=1)
+        concept = Concept.objects.get(concept_code='718-7')
+        path = _export(tmp_path)
+        _wipe_source(org)
+        return path, concept
+
+    def test_the_export_defines_every_concept_its_rows_name(self, tmp_path):
+        path, concept = self._exported_hemoglobin(tmp_path)
+
+        definition = json.loads(path.read_text())['concepts'][str(concept.concept_id)]
+
+        assert definition['concept_code'] == '718-7'
+        assert definition['vocabulary_id'] == concept.vocabulary_id
+        assert definition['concept_name'] == 'Hemoglobin'
+
+    def test_a_concept_held_here_under_another_id_is_followed(self, tmp_path):
+        path, concept = self._exported_hemoglobin(tmp_path)
+        exported_id = concept.concept_id
+        Concept.objects.filter(pk=exported_id).update(concept_id=exported_id + 70_000)
+
+        printed = _import(path)
+
+        assert Measurement.objects.get().measurement_concept_id == exported_id + 70_000
+        assert 'held here under another id' in printed
+
+    def test_a_concept_this_database_lacks_goes_to_zero_unless_asked_for(self, tmp_path):
+        path, concept = self._exported_hemoglobin(tmp_path)
+        exported_id, vocabulary = concept.concept_id, concept.vocabulary_id
+        concept.delete()
+
+        printed = _import(path)
+        assert Measurement.objects.get().measurement_concept_id == 0
+        assert '--create-missing-concepts' in printed
+
+        _import(path, replace=True, create_missing_concepts=True)
+        created = Measurement.objects.get().measurement_concept
+        assert (created.concept_id, created.vocabulary_id, created.concept_code) == (exported_id, vocabulary, '718-7')
+        assert created.source == 'HealthKey'
+
+    def test_an_id_that_names_another_concept_here_is_not_trusted(self, tmp_path):
+        path, concept = self._exported_hemoglobin(tmp_path)
+        Concept.objects.filter(pk=concept.concept_id).update(concept_code='2345-7', concept_name='Glucose')
+
+        _import(path)
+
+        assert Measurement.objects.get().measurement_concept_id == 0
+
+    def test_an_export_without_definitions_is_resolved_by_id_as_before(self, tmp_path):
+        path, concept = self._exported_hemoglobin(tmp_path)
+        payload = json.loads(path.read_text())
+        del payload['concepts']
+        path.write_text(json.dumps(payload))
+
+        _import(path)
+        assert Measurement.objects.get().measurement_concept_id == concept.concept_id
+
+        with pytest.raises(CommandError, match='carries concept definitions'):
+            _import(path, replace=True, create_missing_concepts=True)
+
+    def test_a_dry_run_creates_no_concept(self, tmp_path):
+        path, concept = self._exported_hemoglobin(tmp_path)
+        concept.delete()
+
+        printed = _import(path, dry_run=True, create_missing_concepts=True)
+
+        assert 'would be created' in printed
+        assert not Concept.objects.filter(concept_code='718-7').exists()
