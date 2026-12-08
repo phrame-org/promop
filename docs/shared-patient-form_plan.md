@@ -99,9 +99,11 @@ for promotion to `dev`, and no ancestry or security check is disabled.
 - Editing a CRAB/SLiM source fact re-derives that verdict from the record's own
   canonical inputs in the same request (`derive_meets_crab`,
   `derive_meets_slim`), so the value read back is the current one rather than a
-  stale result from the last OMOP refresh. The existing thresholds and the
-  involved-chain burden guard are unchanged; unknown inputs stay unknown instead
-  of asserting "not met".
+  stale result from the last OMOP refresh. CRAB follows IMWG 2014 (#3101): a
+  renal OR of clearance/eGFR < 40 or creatinine > 2, plus the relative arms
+  when the winning result carries its own LLN/ULN. An arm with no evidence stays
+  unknown instead of asserting "not met", and the involved-chain burden guard
+  is unchanged.
 - Full parity with Trial Details remains a clinical decision, not a coding gap:
   CB's SLiM adds the MRI-lesion criterion, and CB derives CRAB/SLiM with its own
   three-valued rule. PROMOP does not invent `bone_lesions` MRI semantics from a

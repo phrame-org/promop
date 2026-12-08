@@ -260,7 +260,8 @@ FORM_INPUTS = {
     # from `bone_lesions`.
     'meets_slim': ['clonal_plasma_cells', 'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio'],
     'meets_crab': ['serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-                   'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions'],
+                   'egfr_ml_min_173m2', 'serum_creatinine_mg_dl',
+                   'hemoglobin_g_dl', 'bone_lesions'],
     'tnbc_status': ['estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status'],
     'hr_status': ['estrogen_receptor_status', 'progesterone_receptor_status'],
     # Navigate to existing source controls; never expose a host-withheld age
