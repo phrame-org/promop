@@ -6,6 +6,7 @@ import { InfiniteScrollSentinel } from "@/components/UI/InfiniteScrollSentinel";
 import { LabTrendChart } from "@/components/labs/LabTrendChart";
 import { formatShortDate, hasNumericValue, labValueText } from "@/lib/format";
 import { displayUnitLabel } from "@/federation/unitPresentation";
+import { measurementToLabValue } from "@/hooks/useLabMeasurements";
 import type {
   ConditionRow,
   DrugExposureRow,
@@ -13,7 +14,7 @@ import type {
   ObservationRow,
   ProcedureRow,
 } from "@/types/omop";
-import type { LabResultValue, LabValueStatus } from "@/federation/types";
+import type { LabResultValue } from "@/federation/types";
 
 interface Props {
   formData: Record<string, unknown>;
@@ -82,35 +83,6 @@ function fmtDate(d: string | null | undefined): string {
   return formatShortDate(d);
 }
 
-function deriveStatus(
-  value: number | null,
-  rangeLow: number | null,
-  rangeHigh: number | null,
-): LabValueStatus {
-  if (value == null || (rangeLow == null && rangeHigh == null)) return "unknown";
-  if (rangeLow != null && value < rangeLow) return "below";
-  if (rangeHigh != null && value > rangeHigh) return "above";
-  return "in_range";
-}
-
-function measurementToLabValue(m: MeasurementRow): LabResultValue {
-  return {
-    measurement_id: m.measurement_id,
-    value: m.value_as_number,
-    value_string: m.value_as_string,
-    // The proven unit, never the source one: a converted row's number is in
-    // unit_concept's unit while unit_source_value keeps what was sent (#3140).
-    unit: m.stored_unit ?? null,
-    status: deriveStatus(m.value_as_number, m.range_low, m.range_high),
-    measured_at: m.measurement_date ?? m.measurement_datetime ?? "",
-    range_low: m.range_low,
-    range_high: m.range_high,
-    source: m.measurement_source_value,
-    lab_name: null,
-    report_filename: null,
-  };
-}
-
 interface MeasurementGroup {
   key: string;
   label: string;
@@ -130,21 +102,32 @@ function groupMeasurements(rows: MeasurementRow[]): MeasurementGroup[] {
   }
   const groups: MeasurementGroup[] = [];
   for (const [key, items] of map) {
-    const first = items[0];
+    // A group's chart unit is the first proven one: an unproven row's `null`
+    // would otherwise become "", the very unit the chart's filter keeps, and
+    // the proven rows would drop out of the trend (#3140).
+    const withUnit = items.find((m) => m.stored_unit) ?? items[0];
     groups.push({
       key,
       label:
-        first.concept_name ||
-        first.measurement_source_value ||
-        `Concept ${first.measurement_concept}`,
-      unit: first.stored_unit ?? "",
-      conceptCode: first.concept_code ?? null,
-      values: items.map(measurementToLabValue),
+        items[0].concept_name ||
+        items[0].measurement_source_value ||
+        `Concept ${items[0].measurement_concept}`,
+      unit: withUnit.stored_unit ?? "",
+      conceptCode: withUnit.concept_code ?? null,
+      values: items.map((m) => measurementToLabValue(m)),
     });
   }
   // Sort groups with most readings first
   groups.sort((a, b) => b.values.length - a.values.length);
   return groups;
+}
+
+/** A trend plots one unit: a group holding several stays a table, so no row
+ *  is dropped from the section by the chart's unit filter (#3140). */
+function isChartable(group: MeasurementGroup): boolean {
+  return group.values.length >= 3
+    && group.values.every((v) => hasNumericValue(v.value))
+    && new Set(group.values.map((v) => v.unit ?? "")).size === 1;
 }
 
 function hasWearableData(formData: Record<string, unknown>): boolean {
@@ -384,8 +367,7 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
             {measGroups.map((group) => (
               <div key={group.key} className="mb-6 last:mb-0">
                 <h4 className="mb-2 text-sm font-semibold text-foreground">{group.label}</h4>
-                {group.values.length >= 3
-                  && group.values.every((v) => hasNumericValue(v.value)) ? (
+                {isChartable(group) ? (
                   <LabTrendChart
                     values={group.values}
                     unit={group.unit}
@@ -400,7 +382,7 @@ export default function ClinicalSummaryTab({ formData, onNavigateToLabs }: Props
                           {labValueText(v.value, v.value_string)}
                         </td>
                         <td className="px-3 py-2 text-muted-foreground">
-                          {displayUnitLabel(v.unit, group.conceptCode) ?? "\u2014"}
+                          {displayUnitLabel(v.unit, v.conceptCode ?? group.conceptCode) ?? "\u2014"}
                         </td>
                       </tr>
                     ))}

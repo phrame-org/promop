@@ -34,6 +34,12 @@ describe('unit presentation (#2610)', () => {
     expect(displayUnitLabel('bpm', '9279-1')).toBe('bpm');
   });
 
+  it('spells the patient-form heart-rate unit as bpm (#3140)', () => {
+    // A hand-entered heart rate is stored with this non-UCUM spelling.
+    expect(displayUnitLabel('{beats}/min')).toBe('bpm');
+    expect(displayUnitLabel('{beats}/min', '8867-4')).toBe('bpm');
+  });
+
   it('has nothing to show for a placeholder or an empty unit', () => {
     expect(displayUnitLabel('{score}')).toBeNull();
     expect(displayUnitLabel('')).toBeNull();
@@ -53,6 +59,7 @@ describe('unit presentation (#2610)', () => {
     ['Heart Rate (bpm)', '/min', true],
     ['Respiratory Rate (breaths/min)', '/min', true],
     ['Steps', '/min', false],
+    ['Heart Rate (bpm)', '{beats}/min', true],
   ])('label %s with unit %s names it: %s', (label, unit, expected) => {
     expect(labelNamesUnit(label, unit)).toBe(expected);
   });

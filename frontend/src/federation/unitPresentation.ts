@@ -5,7 +5,7 @@
  * The seeds file breaths/min, steps/min and beats/min under one `/min` code
  * (`seed_openwearables_mappings.py`), so the code alone cannot say bpm (#3140).
  * LOINC 8867-4 heart rate, 40443-4 heart rate --resting, and the wearable's
- * own walking-heart-rate code (the same set provisional recording allows).
+ * own walking-heart-rate code.
  */
 const HEART_RATE_CONCEPTS = new Set(['8867-4', '40443-4', 'HK-WEAR-WALK-HR']);
 
@@ -13,6 +13,8 @@ const HEART_RATE_CONCEPTS = new Set(['8867-4', '40443-4', 'HK-WEAR-WALK-HR']);
 const UNIT_DISPLAY: Record<string, string> = {
   'mm[Hg]': 'mmHg',
   'bpm': 'bpm',
+  // The patient-form heart rate writes this non-UCUM spelling (#3140).
+  '{beats}/min': 'bpm',
   '10*3/uL': '10³/µL',
   '10*6/uL': '10⁶/µL',
   '10*9/L': '10⁹/L',

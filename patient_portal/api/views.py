@@ -10550,7 +10550,12 @@ class _OmopBulkCreateMixin:
                 exc, 'row',
                 ('single %s upsert for person %s failed on a database value', model_name, person.person_id))
 
-        obj = model_cls.objects.get(**{pk_field: row_id})
+        # The response carries the same read-only `stored_unit` / `concept_code`
+        # as a list row, so resolve the joins here rather than per field (#3140).
+        related = [_UPSERT_KEYS[model_name][2]]
+        if model_name in ('Measurement', 'Observation'):
+            related.append('unit_concept')
+        obj = model_cls.objects.select_related(*related).get(**{pk_field: row_id})
         response_serializer = self.get_serializer(obj)
         http_status = status.HTTP_201_CREATED if new_ids else status.HTTP_200_OK
         data = response_serializer.data
@@ -11463,7 +11468,8 @@ class DrugExposureViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _Provena
 class MeasurementViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = MeasurementSerializer
     permission_classes = [EtlPatientCrudPermission, PatientSelfScopePermission]
-    queryset = Measurement.objects.select_related('measurement_concept', 'unit_concept').all()
+    queryset = Measurement.objects.select_related(
+        'measurement_concept', 'measurement_source_concept', 'unit_concept').all()
     clinical_filter_fields = {
         'concept_param': 'measurement_concept_id',
         'concept_field': 'measurement_concept_id',
@@ -11482,7 +11488,8 @@ class MeasurementViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _Provenan
 class ObservationViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = ObservationSerializer
     permission_classes = [EtlPatientCrudPermission, PatientSelfScopePermission]
-    queryset = Observation.objects.select_related('observation_concept', 'unit_concept').all()
+    queryset = Observation.objects.select_related(
+        'observation_concept', 'observation_source_concept', 'unit_concept').all()
     clinical_filter_fields = {
         'concept_param': 'observation_concept_id',
         'concept_field': 'observation_concept_id',

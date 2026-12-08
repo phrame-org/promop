@@ -187,7 +187,10 @@ export default function LabsTab({ formData, onChange }: Props) {
       <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
         {fields.map(([label, name]) => {
           const group = getGroup(name);
-          const hasChart = !!group && group.values.length >= MIN_CHART_POINTS;
+          // A trend plots one unit; a group holding several stays without a
+          // chart rather than dropping rows from it (#3140).
+          const hasChart = !!group && group.values.length >= MIN_CHART_POINTS
+            && new Set(group.values.map((v) => v.unit ?? "")).size === 1;
           // Only a descriptor the server marks `dated` accepts a result date;
           // sending an envelope for any other field is a 400.
           const dated = descriptors[name]?.dated === true;

@@ -16,8 +16,10 @@ All notable changes to PRomop are documented here.
   "10 g/dL") and a raw UCUM code reaches a reader only through
   `displayUnitLabel`. The seeds file breaths/min, steps/min and beats/min under
   the one `/min` code, so that code now reads `/min` unless the concept is a
-  heart rate (LOINC 8867-4, 40443-4, HK-WEAR-WALK-HR), which keeps bpm. The
-  write fields, including `unit_source_value`, are unchanged (#3140).
+  heart rate (LOINC 8867-4, 40443-4, HK-WEAR-WALK-HR) or the row carries the
+  patient form's `{beats}/min`, which read bpm; an unresolved row takes its code
+  from the source concept, as the PHR read model does. The write fields,
+  including `unit_source_value`, are unchanged (#3140).
 
 - **Treatment-related toxicity grade names the CTCAE grade finding** — the
   field's mapping moves from SNOMED 246112005 "Severity" (OMOP 4077563, an

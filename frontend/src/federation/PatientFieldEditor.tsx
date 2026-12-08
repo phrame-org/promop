@@ -226,6 +226,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   // let that generated value replace it. Neither label may repeat one of the
   // row's answers: the row asks the question, the answers name the fact (#2608).
   const label = (callerLabel ?? '').trim() || field.label || canonical;
+  // A curated mapping publishes its concept as `concept_code`; the built-in
+  // recipes use `code`. Both name what the row measures (#3140).
+  const conceptCode = field.projection?.code ?? field.projection?.concept_code;
   // A negated descriptor asks the trial's question over a record that stores the
   // positive answer ("No HIV" over `hiv_status`). The edit lands on the positive
   // column with the value inverted; writing the negated name itself would store
@@ -332,7 +335,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       })
     : undefined;
   const storedUnitLabel = matchedUnit
-    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value, field.projection?.code)
+    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value, conceptCode)
     : undefined;
   const authoritativeUnit = matchedUnit?.value
     ?? (storedUnit || unitOptions[0]?.value || '');
@@ -348,7 +351,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       : (unitOptions.length
         ? (unitOptions[0].label ?? unitOptions[0].value)
         : field.unit ?? field.projection?.unit),
-    field.projection?.code,
+    conceptCode,
   );
   const chosenUnit = dated
     ? (unitDraft ?? authoritativeUnit)
@@ -619,7 +622,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
             className="h-9 rounded-md border border-input px-2 text-sm">
             {unitOptions.map((option) => (
               <option key={option.value} value={option.value}>
-                {displayUnitLabel(option.label ?? option.value, field.projection?.code)}
+                {displayUnitLabel(option.label ?? option.value, conceptCode)}
               </option>
             ))}
           </select>

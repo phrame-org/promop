@@ -327,6 +327,49 @@ describe("ClinicalSummaryTab — lab results (measurements)", () => {
     expect(screen.queryByText("g/dL")).not.toBeInTheDocument();
     expect(screen.getByText("\u2014")).toBeInTheDocument();
   });
+
+  it("keeps a mixed-unit group in the table instead of charting one unit (#3140)", () => {
+    // The newest row is unproven; the chart filters on one unit string, so a
+    // chart here would drop the proven readings. The table shows all of them.
+    const measurement = (id: number, date: string, stored: string | null, value: string) => ({
+      measurement_id: id, person: 100, measurement_source_value: "Albumin",
+      concept_name: "Albumin", concept_code: "1751-7", measurement_date: date,
+      value_as_number: value, stored_unit: stored, unit_source_value: "g/dL",
+      range_low: null, range_high: null, measurement_concept: 10,
+      is_erroneous: false, value_as_string: null, measurement_datetime: null,
+    });
+    const measurements = [
+      measurement(4, "2024-04-01", null, "41.00000"),
+      measurement(3, "2024-03-01", "g/L", "40.00000"),
+      measurement(2, "2024-02-01", "g/L", "39.00000"),
+      measurement(1, "2024-01-01", "g/L", "38.00000"),
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.queryByTestId("lab-trend-chart")).not.toBeInTheDocument();
+    expect(screen.getAllByText("g/L")).toHaveLength(3);
+    // The unproven row keeps a blank unit and its value is still listed.
+    expect(screen.getByText("41")).toBeInTheDocument();
+  });
+
+  it("spells each row's per-minute unit by its own concept (#3140)", () => {
+    // Two feeds can share one source code text; the row, not the group,
+    // decides whether its `/min` is beats or breaths.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "rate", concept_name: "Heart rate", concept_code: "8867-4", measurement_date: "2024-01-02", value_as_number: 72, stored_unit: "/min", unit_source_value: "/min", range_low: null, range_high: null, measurement_concept: 21, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "rate", concept_name: "Respiratory rate", concept_code: "9279-1", measurement_date: "2024-01-01", value_as_number: 16, stored_unit: "/min", unit_source_value: "/min", range_low: null, range_high: null, measurement_concept: 20, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("bpm")).toBeInTheDocument();
+    expect(screen.getByText("/min")).toBeInTheDocument();
+  });
 });
 
 describe("ClinicalSummaryTab — observations section", () => {

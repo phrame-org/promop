@@ -53,7 +53,7 @@ export function LabTrendChart({ values, unit, conceptCode }: Props) {
       value: Number(r.value),
       status: r.status,
       // The tooltip is a print site; the filter above stays on stored units.
-      unit: displayUnitLabel(r.unit ?? unit, conceptCode) ?? "",
+      unit: displayUnitLabel(r.unit ?? unit, r.conceptCode ?? conceptCode) ?? "",
     }));
 
   const latest = numeric[0];
@@ -96,7 +96,7 @@ export function LabTrendChart({ values, unit, conceptCode }: Props) {
                 : refMax != null
                   ? `< ${fmtNum(refMax)}`
                   : `> ${fmtNum(refMin!)}`}{" "}
-              {unit}
+              {displayUnitLabel(unit, conceptCode) ?? ""}
             </span>
           </span>
         </div>

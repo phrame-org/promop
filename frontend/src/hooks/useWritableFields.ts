@@ -81,8 +81,10 @@ export interface FieldDescriptor {
     endpoint?: string;
     concept_id?: number;
     /** The concept's code, e.g. LOINC 8867-4, so a `/min` unit can read bpm
-     *  only for a heart rate (#3140). */
+     *  only for a heart rate (#3140). A curated mapping row emits it as
+     *  `concept_code`; the built-in recipes use `code`. */
     code?: string;
+    concept_code?: string;
     vocabulary?: string;
     display?: string;
     type_concept_id?: number;

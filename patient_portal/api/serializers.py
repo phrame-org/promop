@@ -1547,7 +1547,37 @@ def _validate_source_record_key(value):
 # (#2484).
 
 
-class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
+class ProvenUnitFieldsMixin:
+    """Read-only unit and concept identity of a fact (#3140).
+
+    ``stored_unit`` is the unit proven for ``value_as_number`` the #2249 way, or
+    None when none can be shown; it is never the raw ``unit_source_value`` a
+    converted row keeps. ``concept_code`` lets a client tell a heart rate's
+    ``/min`` from a respiratory rate's. Each serializer declares ``concept_field``.
+    """
+
+    def _fact_concept(self, obj):
+        if not getattr(obj, f'{self.concept_field}_id'):
+            # An unresolved row (concept 0) still names what it was imported as,
+            # as the PHR read model reads it.
+            source_field = self.concept_field.replace('_concept', '_source_concept')
+            if not getattr(obj, f'{source_field}_id'):
+                return None
+            return getattr(obj, source_field, None)
+        return getattr(obj, self.concept_field, None)
+
+    def get_concept_code(self, obj):
+        concept = self._fact_concept(obj)
+        return concept.concept_code if concept and concept.concept_code else None
+
+    def get_stored_unit(self, obj):
+        # A text or coded answer has no number to prove a unit for (#3140).
+        if obj.value_as_number is None:
+            return None
+        return measurement_stored_unit(obj) or None
+
+
+class MeasurementSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'measurement_concept'
     concept_name = serializers.SerializerMethodField()
     concept_code = serializers.SerializerMethodField()
@@ -1593,16 +1623,6 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
             return concept.concept_name
         return None
 
-    def get_concept_code(self, obj):
-        # Concept 0 is OMOP's "No matching concept", not a code to show (#2481).
-        if not obj.measurement_concept_id:
-            return None
-        concept = getattr(obj, 'measurement_concept', None)
-        return concept.concept_code if concept and concept.concept_code else None
-
-    def get_stored_unit(self, obj):
-        return measurement_stored_unit(obj) or None
-
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)
         from omop_core.services.field_write_service import (
@@ -1636,7 +1656,7 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         return attrs
 
 
-class ObservationSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
+class ObservationSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'observation_concept'
     concept_name = serializers.SerializerMethodField()
     concept_code = serializers.SerializerMethodField()
@@ -1671,16 +1691,6 @@ class ObservationSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         if concept and getattr(concept, 'concept_name', None):
             return concept.concept_name
         return None
-
-    def get_concept_code(self, obj):
-        # As on MeasurementSerializer: concept 0 is not a code (#2481).
-        if not obj.observation_concept_id:
-            return None
-        concept = getattr(obj, 'observation_concept', None)
-        return concept.concept_code if concept and concept.concept_code else None
-
-    def get_stored_unit(self, obj):
-        return measurement_stored_unit(obj) or None
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)

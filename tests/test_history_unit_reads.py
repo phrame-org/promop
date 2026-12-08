@@ -92,6 +92,63 @@ def test_an_unresolved_row_reads_no_concept_code(setup_units):
     assert (read['concept_code'], read['stored_unit']) == (None, None)
 
 
+def test_an_unresolved_row_names_its_source_concept_code(setup_units):
+    """Concept 0 with a LOINC source concept still says it is a heart rate."""
+    client, _, _, _ = setup_units
+    person = PersonFactory()
+    source = ConceptFactory(concept_code='8867-4', concept_name='Heart rate')
+    row = MeasurementFactory(
+        person=person, measurement_concept_id=0, measurement_source_concept=source,
+        measurement_source_value='8867-4', value_as_number=Decimal('72'),
+        unit_source_value='/min')
+
+    read = _get(client, 'measurements', person)[row.pk]
+
+    assert read['concept_code'] == '8867-4'
+
+
+def test_the_new_read_fields_cannot_be_written():
+    """`stored_unit` and `concept_code` are read-only, so a write echo is ignored."""
+    from patient_portal.api.serializers import MeasurementSerializer, ObservationSerializer
+
+    for serializer in (MeasurementSerializer, ObservationSerializer):
+        fields = serializer().fields
+        assert fields['stored_unit'].read_only
+        assert fields['concept_code'].read_only
+
+
+def test_the_history_list_does_not_query_per_row(setup_units):
+    """One page of rows costs the same whether it holds one row or five."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    client, _, concept, _ = setup_units
+    person = PersonFactory()
+    _measurement('g/dL', 'g/L', '10', '1', person=person, measurement_concept=concept)
+
+    with CaptureQueriesContext(connection) as one:
+        _get(client, 'measurements', person)
+    for _ in range(4):
+        _measurement('g/dL', 'g/L', '10', '1', person=person, measurement_concept=concept)
+    with CaptureQueriesContext(connection) as five:
+        _get(client, 'measurements', person)
+
+    assert len(five) == len(one)
+
+
+def test_a_text_answer_has_no_unit(setup_units):
+    """Nothing proves a unit for a value that is not a number (#3140)."""
+    client, _, concept, _ = setup_units
+    person = PersonFactory()
+    row = MeasurementFactory(
+        person=person, measurement_concept=concept, value_as_number=None,
+        value_as_string='positive', unit_source_value='mg/L')
+
+    read = _get(client, 'measurements', person)[row.pk]
+
+    assert (read['value_as_string'], read['stored_unit']) == ('positive', None)
+
+
 def test_an_observation_reads_its_stored_unit_and_code(setup_units):
     client, _, concept, _ = setup_units
     person = PersonFactory()
