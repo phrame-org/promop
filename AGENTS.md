@@ -4442,6 +4442,23 @@ request.
   `--config ops/gunicorn_cloud_run.py` itself, as `docs/terraform/promop.tf` does. The two
   HealthTree services set neither.
 - Render is not changed by this: `start.sh` runs gunicorn without the file.
+- **Startup imports only what a request needs (#3150).** The master loads about 1,930
+  modules before the bind; it was 3,641 while the Sentry SDK enabled an integration for every
+  installed library and imported `anthropic`, `httpx`, `huggingface_hub` and `redis` to patch
+  them. `promop/sentry.py` names its integrations (Django, Celery, logging) and passes
+  `auto_enabling_integrations=False`; [docs/sentry.md](docs/sentry.md#integrations) says what
+  the others reported (every Redis key, for one). `on_starting` imports `redis` itself, since
+  every request uses it. A library one feature needs (`anthropic`, `sentence_transformers`,
+  `docx`) is imported inside the function that uses it, never at module level, and the first
+  call in a process pays for the import: about 1,460 modules for `anthropic`.
+  `tests/test_startup_imports.py` fails when one is loaded at startup, or when the load
+  passes 2,300 modules.
+- **The image is compiled to bytecode when it is built** (`compileall` in `Dockerfile.gcp`,
+  twice). A CI checkout holds no bytecode and the official Python image deletes the standard
+  library's, so without the steps each fresh instance compiled 169 of the 204 project modules
+  and the 260 standard-library modules it loads, and kept the result in memory. The bytecode
+  is `unchecked-hash`: it is used without being compared to its source, so compiling `/app`
+  is the last command of its stage and nothing after it may change a `.py` there.
 
 <a id="render-api-access"></a>
 ### Render API access (staging and production)
