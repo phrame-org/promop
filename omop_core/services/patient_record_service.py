@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 43
+DERIVATION_VERSION = 44
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -2701,6 +2701,13 @@ _DISEASE_ALIASES = {
     'myeloma (disorder)': 'Multiple Myeloma',
     'multiple myeloma': 'Multiple Myeloma',
     'multiple myeloma (disorder)': 'Multiple Myeloma',
+    # Plasma cell leukemia is an MM-category disease (#2739). The category
+    # table maps the SNOMED names; these aliases cover the source-only spellings
+    # the PCL matcher accepts, so the record still names the MM disease.
+    'plasma cell leukemia': 'Multiple Myeloma',
+    'plasma cell leukaemia': 'Multiple Myeloma',
+    'plasma cell leukemia in remission': 'Multiple Myeloma',
+    'plasma cell leukaemia in remission': 'Multiple Myeloma',
     'follicular lymphoma': 'Follicular Lymphoma',
     'follicular lymphoma (disorder)': 'Follicular Lymphoma',
     'chronic lymphocytic leukemia': 'Chronic Lymphocytic Leukemia',
@@ -2997,9 +3004,27 @@ NOT_CANCER_NAME = re.compile(
 # diagnosis name before any category canonicalization. Both spellings occur in
 # imported source text; SNOMED's concept name uses the American one.
 PLASMA_CELL_LEUKEMIA_NAME = re.compile(
-    r'\bplasma\s+cell\s+leu[ck]a?emia\b',
+    r'\bplasma[\s-]+cell\s+leu[ck]a?emia\b|\bplasmacytic\s+leu[ck]a?emia\b',
     re.IGNORECASE,
 )
+# The same diagnosis is not one when the name only raises or excludes it.
+# Deliberately narrower than NOT_CANCER_NAME: "secondary to" and "due to" are
+# how a genuine secondary PCL is spelled, and the SME decision counts it.
+PLASMA_CELL_LEUKEMIA_NOT_A_DIAGNOSIS = re.compile(
+    r'\bhistory of\b|\bh/o\b|\bsuspected\b|\bscreening\b|'
+    r'\brule[ds]? out\b|\brefuted\b|\bnot diagnosed\b',
+    re.IGNORECASE,
+)
+# ICD-10-CM plasma cell leukemia: C90.1 and its remission/relapse children.
+PLASMA_CELL_LEUKEMIA_ICD_CODES = frozenset({'C90.1', 'C90.10', 'C90.11', 'C90.12'})
+# SNOMED CT "Plasma cell leukemia". A source-only row can carry just the code:
+# the bulk FHIR import stores ``text or code``, and a vocabulary without the
+# concept leaves ``condition_concept_id`` at 0.
+PLASMA_CELL_LEUKEMIA_CONCEPT_CODE = '95210003'
+# A problem-list row that says the diagnosis is only being considered is not a
+# recorded diagnosis. Remission, resolved and "history of" still count: the
+# SME decision is that a past PCL stays PCL (#2739).
+PLASMA_CELL_LEUKEMIA_RULED_OUT = ('rule out', 'ruled out', 'refuted')
 
 # A cancer that has spread to a site, naming the site and not the cancer
 # (#2181). Metastatic melanoma or lung cancer name their cancer and are not
@@ -3027,9 +3052,13 @@ def _is_oncologic(cond):
         return False
     if NOT_CANCER_NAME.search(cname) or NOT_CANCER_NAME.search(src):
         return False
+    # Both spellings occur in imported free text: a source-only row must be a
+    # cancer for the PCL False branch (#2739) every bit as much as for the
+    # primary selector, so the British forms are part of the vocabulary.
     return any(word in cname or word in src for word in (
-        'cancer', 'neoplasm', 'malignant', 'lymphoma', 'leukemia',
-        'myeloma', 'carcinoma', 'sarcoma', 'tumor',
+        'cancer', 'neoplasm', 'malignant', 'lymphoma', 'lymphomata',
+        'leukemia', 'leukaemia', 'myeloma', 'carcinoma', 'sarcoma',
+        'tumor', 'tumour',
     ))
 
 
@@ -3048,14 +3077,30 @@ def _is_plasma_cell_leukemia(condition) -> bool:
 
     A PCL row is a cancer even where `_is_oncologic` misses it (British
     "leukaemia" in an imported source spelling), so the match reads the names
-    directly. It still honours the shared exclusions: an erroneous row, a
-    pinned current-state answer, and a name that says the diagnosis is
-    historical or only suspected are not the diagnosis.
+    directly. A row known only by the SNOMED code counts too: an unresolved
+    import keeps the code in the source value and leaves the concept at 0. It
+    still honours the shared exclusions: an erroneous row, a pinned
+    current-state answer, a ruled-out/refuted problem-list entry, and a name
+    that says the diagnosis is historical or only suspected are not the
+    diagnosis. A resolved or in-remission PCL does count.
     """
     if condition.is_erroneous or _is_current_state_answer(condition):
         return False
+    status = (condition_clinical_status(condition) or '').casefold()
+    if any(marker in status for marker in PLASMA_CELL_LEUKEMIA_RULED_OUT):
+        return False
+    concept = condition.condition_concept if condition.condition_concept_id else None
+    source_value = (condition.condition_source_value or '').strip()
+    if (
+        (getattr(concept, 'concept_code', '') or '').strip() == PLASMA_CELL_LEUKEMIA_CONCEPT_CODE
+        or source_value == PLASMA_CELL_LEUKEMIA_CONCEPT_CODE
+        or source_value.upper() in PLASMA_CELL_LEUKEMIA_ICD_CODES
+    ):
+        return True
     for name in _condition_names(condition):
-        if not name or _is_context_only_disease(name) or NOT_CANCER_NAME.search(name):
+        if not name or _is_context_only_disease(name):
+            continue
+        if PLASMA_CELL_LEUKEMIA_NOT_A_DIAGNOSIS.search(name):
             continue
         if PLASMA_CELL_LEUKEMIA_NAME.search(name):
             return True

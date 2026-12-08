@@ -58,9 +58,14 @@ const DESCRIPTORS: Record<string, unknown> = {
   igm_multiple_myeloma: triStateBoolean('IgM-MM'),
   al_amyloidosis: triStateBoolean('23132008'),
   poems_syndrome: triStateBoolean('79268002'),
+  // Derived from the recorded diagnosis (#2739): the server marks it computed
+  // and read-only, so the tab must not offer it as an answer.
   plasma_cell_leukemia: {
-    ...triStateBoolean('PCL'),
-    answer_labels: { true: 'Present', false: 'Not present' },
+    kind: 'computed',
+    writable: false,
+    target: 'patient_record',
+    inputs: [],
+    reason: 'Computed from OMOP facts; there is no record field to edit.',
   },
   cytogenetic_markers: {
     ...observation('mm-cytogenetic-markers', 'string', true),
@@ -782,21 +787,18 @@ describe('MyelomaSection — current-diagnosis disorders (#5521)', () => {
     expect(onChange).toHaveBeenCalledWith('mgus', null);
   });
 
-  it('keeps the disease polarity of a plasma-cell-leukemia answer', () => {
+  it('shows a plasma-cell-leukemia diagnosis read-only', () => {
     const onChange = vi.fn();
     renderMyeloma({ plasma_cell_leukemia: true }, onChange);
 
     const control = controlFor('Plasma Cell Leukemia');
-    const labels = [...control.options].map((o) => o.label);
-    expect(labels).toContain('Present');
-    expect(labels).toContain('Not present');
-    expect(labels).not.toContain('Yes');
-    expect(control.value).toBe('true');
+    expect(control).toBeDisabled();
+    expect(screen.getByTestId('reason-plasma_cell_leukemia')).toHaveTextContent(
+      'Computed from OMOP facts',
+    );
 
+    // There is no control left to change the derived diagnosis with.
     fireEvent.change(control, { target: { value: 'false' } });
-
-    // Not inverted: the column records the disease, even when a trial asks
-    // the opposite question.
-    expect(onChange).toHaveBeenCalledWith('plasma_cell_leukemia', false);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

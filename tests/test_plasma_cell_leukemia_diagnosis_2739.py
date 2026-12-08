@@ -5,8 +5,14 @@ PCL both set the flag; another recorded cancer with no PCL diagnosis answers
 No; no recorded cancer leaves it Unknown. LOINC 47082-2 is a marrow
 plasma-cell count and never answers it.
 """
-import pytest
+import importlib
+from types import SimpleNamespace
 
+import pytest
+from django.apps import apps
+from django.db import connection
+
+from omop_core.models import PatientRecord, RecordRevision
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.write_descriptor import (
     KIND_COMPUTED,
@@ -26,21 +32,19 @@ pytestmark = pytest.mark.django_db
 MYELOMA = 'Multiple myeloma'
 
 
-def _diagnosis(person, *, concept_name=None, source_value=''):
+def _diagnosis(person, *, concept_name=None, source_value='', status=None,
+               start='2023-01-01'):
     """One recorded condition, mapped or a source-only free-text row."""
+    kwargs = {
+        'person': person,
+        'condition_source_value': source_value,
+        'condition_start_date': start,
+        'condition_status_source_value': status,
+    }
     if concept_name:
         return ConditionOccurrenceFactory(
-            person=person,
-            condition_concept=ConceptFactory(concept_name=concept_name),
-            condition_source_value=source_value,
-            condition_start_date='2023-01-01',
-        )
-    return ConditionOccurrenceFactory(
-        person=person,
-        condition_concept_id=0,
-        condition_source_value=source_value,
-        condition_start_date='2023-01-01',
-    )
+            condition_concept=ConceptFactory(concept_name=concept_name), **kwargs)
+    return ConditionOccurrenceFactory(condition_concept_id=0, **kwargs)
 
 
 def _record(*diagnoses, measurements=()):
@@ -57,12 +61,31 @@ def _record(*diagnoses, measurements=()):
 @pytest.mark.parametrize('name', [
     'Plasma cell leukemia',
     'Plasma cell leukemia in remission',
-    # The British spelling some imported source text uses: `_is_oncologic`
-    # does not know it, so the PCL match must not depend on that keyword.
+    # The British spelling some imported source text uses.
     'Plasma cell leukaemia',
+    'Plasma cell leukaemia in remission',
+    # Real-world spellings of the same diagnosis.
+    'Plasma-cell leukemia',
+    'Plasmacytic leukemia',
 ])
 def test_a_pcl_diagnosis_sets_the_flag(name):
     record = _record({'concept_name': name})
+
+    assert record.plasma_cell_leukemia is True
+
+
+def test_a_secondary_pcl_name_is_a_pcl_diagnosis():
+    """The SME decision counts secondary PCL; "secondary to" must not exclude it."""
+    record = _record(
+        {'concept_name': MYELOMA},
+        {'concept_name': 'Plasma cell leukemia secondary to multiple myeloma'},
+    )
+
+    assert record.plasma_cell_leukemia is True
+
+
+def test_a_pcl_row_known_only_by_its_icd_code_is_a_pcl_diagnosis():
+    record = _record({'source_value': 'C90.10'})
 
     assert record.plasma_cell_leukemia is True
 
@@ -83,8 +106,22 @@ def test_an_unmapped_british_source_value_is_still_a_pcl_diagnosis():
     assert record.plasma_cell_leukemia is True
 
 
+def test_a_row_known_only_by_its_snomed_code_is_a_pcl_diagnosis():
+    """An unresolved import keeps the code and leaves the concept at 0."""
+    record = _record({'source_value': '95210003'})
+
+    assert record.plasma_cell_leukemia is True
+
+
 def test_another_cancer_without_pcl_answers_no():
     record = _record({'concept_name': MYELOMA})
+
+    assert record.plasma_cell_leukemia is False
+
+
+def test_a_british_non_pcl_cancer_still_answers_no():
+    """The False branch has to read the same spellings as the True branch."""
+    record = _record({'source_value': 'Chronic lymphocytic leukaemia'})
 
     assert record.plasma_cell_leukemia is False
 
@@ -115,11 +152,116 @@ def test_a_marrow_plasma_cell_count_does_not_answer_the_flag(diagnoses):
 @pytest.mark.parametrize('name', [
     'History of plasma cell leukemia',
     'Suspected plasma cell leukemia',
+    'Family history of plasma cell leukemia',
+    'Screening for plasma cell leukemia',
 ])
 def test_a_historical_or_suspected_name_is_not_a_diagnosis(name):
     record = _record({'concept_name': name})
 
     assert record.plasma_cell_leukemia is None
+
+
+@pytest.mark.parametrize('status', ['rule out', 'ruled out', 'refuted'])
+def test_a_ruled_out_pcl_is_not_a_diagnosis(status):
+    record = _record({'concept_name': 'Plasma cell leukemia', 'status': status})
+
+    assert record.plasma_cell_leukemia is False
+
+
+def test_a_ruled_out_pcl_name_is_not_a_diagnosis():
+    record = _record({'concept_name': 'Plasma cell leukemia ruled out'})
+
+    assert record.plasma_cell_leukemia is False
+
+
+def test_an_erroneous_pcl_row_is_not_a_diagnosis():
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        PatientRecordFactory(person=person)
+        ConditionOccurrenceFactory(
+            person=person, condition_concept=ConceptFactory(
+                concept_name='Plasma cell leukemia'),
+            condition_source_value='', condition_start_date='2023-01-01',
+            is_erroneous=True,
+        )
+    record = refresh_patient_record(person)
+
+    assert record.plasma_cell_leukemia is None
+
+
+def test_a_pinned_current_state_answer_is_not_a_diagnosis():
+    """A checkbox answer is not a recorded diagnosis, even under a PCL concept."""
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        PatientRecordFactory(person=person)
+        ConditionOccurrenceFactory(
+            person=person, condition_concept=ConceptFactory(
+                concept_name='Plasma cell leukemia'),
+            condition_source_value=pinned_projection_source_value('mgus'),
+            condition_start_date='2023-01-01',
+        )
+    record = refresh_patient_record(person)
+
+    assert record.plasma_cell_leukemia is None
+
+
+def test_pcl_in_remission_does_not_become_the_primary_cancer():
+    """A synthetic secondary PCL must not turn an MM record into a PCL one."""
+    record = _record(
+        {'concept_name': MYELOMA, 'status': 'active', 'start': '2023-01-01'},
+        {'concept_name': 'Plasma cell leukemia', 'status': 'remission',
+         'start': '2024-06-01'},
+    )
+
+    assert record.plasma_cell_leukemia is True
+    assert record.disease == 'Multiple Myeloma'
+    assert str(record.diagnosis_date) == '2023-01-01'
+
+
+def test_the_retirement_migration_clears_a_pinned_answer():
+    """A typed answer was pinned in `user_edited_fields` and cannot be corrected.
+
+    The field is now computed with no projection, so the pin would override the
+    diagnosis for ever while the UI shows it read-only. 0399 has to drop it and
+    keep the old answer in field history.
+    """
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        PatientRecordFactory(
+            person=person, plasma_cell_leukemia=True,
+            user_edited_fields=['plasma_cell_leukemia'],
+        )
+        _diagnosis(person, concept_name=MYELOMA)
+    record = PatientRecord.objects.get(person=person)
+
+    migration = importlib.import_module(
+        'omop_core.migrations.0399_retire_plasma_cell_leukemia_mapping')
+    migration.retire(apps, SimpleNamespace(connection=connection))
+
+    record.refresh_from_db()
+    assert record.plasma_cell_leukemia is None
+    assert 'plasma_cell_leukemia' not in (record.user_edited_fields or [])
+    assert RecordRevision.objects.filter(
+        patient_record_id=record.pk, field='plasma_cell_leukemia',
+    ).exists()
+
+
+def test_provenance_lists_only_the_pcl_diagnosis():
+    """The flag comes from one diagnosis, not from every problem on the list."""
+    from omop_core.services.provenance_registry import get_registry
+    from omop_core.services.provenance_service import _lookup_condition
+
+    record = _record(
+        {'concept_name': MYELOMA},
+        {'concept_name': 'Plasma cell leukemia'},
+    )
+
+    rows = _lookup_condition(
+        record.person, get_registry()['plasma_cell_leukemia'])
+
+    assert [row['concept_name'] for row in rows] == ['Plasma cell leukemia']
 
 
 def test_the_field_is_computed_and_not_writable():
@@ -128,3 +270,6 @@ def test_the_field_is_computed_and_not_writable():
     assert entry['kind'] == KIND_COMPUTED
     assert entry['writable'] is False
     assert entry['inputs'] == []
+    # No recorded cancer is Unknown, not No, so the read-only surface keeps
+    # the third state.
+    assert entry['tri_state'] is True

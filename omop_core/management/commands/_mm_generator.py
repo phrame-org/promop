@@ -699,6 +699,12 @@ class Command(BaseCommand):
         carries a diagnosis instead of the retired boolean observation on
         LOINC 47082-2 (a marrow plasma-cell count). PCL most often develops
         from existing myeloma, so its onset follows the myeloma diagnosis.
+
+        The synthetic PCL is recorded in remission: a second, newer *active*
+        cancer would outrank the myeloma as the record's primary cancer and
+        move ``diagnosis_date`` to the PCL onset, turning an MM patient into a
+        PCL patient. Remission still sets the flag (the SME decision), while
+        the myeloma stays primary.
         """
         onset = diag_date + timedelta(days=random.randint(30, 365))
         date_str = onset.strftime('%Y-%m-%d')
@@ -706,7 +712,7 @@ class Command(BaseCommand):
             'resourceType': 'Condition',
             'id': f"cond-pcl-{p['id']}",
             'clinicalStatus': {'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-clinical',
-                                           'code': 'active'}]},
+                                           'code': 'remission'}]},
             'verificationStatus': {'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-ver-status',
                                                'code': 'confirmed'}]},
             'category': [{'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-category',
@@ -723,7 +729,8 @@ class Command(BaseCommand):
             'subject': {'reference': f"Patient/{p['id']}"},
             'onsetDateTime': date_str,
             'recordedDate': date_str,
-            'note': [{'text': 'Secondary plasma cell leukemia arising from multiple myeloma.'}],
+            'note': [{'text': ('Secondary plasma cell leukemia arising from multiple '
+                               'myeloma, treated and in remission.')}],
         }
 
     def _obs(self, pid, obs_id, loinc, display, category, date_str, value_type, value, unit=None, unit_system=None,

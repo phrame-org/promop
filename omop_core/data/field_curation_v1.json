@@ -4301,7 +4301,7 @@
       "value_vocabulary": "",
       "multiple": false,
       "status": "rejected",
-      "reviewed_at": "2026-09-04 10:58:41.201464+00:00",
+      "reviewed_at": null,
       "notes": "Retired in #2739: plasma_cell_leukemia is derived from a recorded plasma cell leukemia diagnosis (ConditionOccurrence, SNOMED 95210003), not written as a fact. The seeded omop_table \"Measurement,Observation\" was not writable."
     },
     {
