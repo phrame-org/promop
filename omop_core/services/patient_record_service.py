@@ -1215,7 +1215,7 @@ def _clear_derived_fields(patient_info: PatientRecord) -> None:
                 'later_therapy_type_ids', 'therapy_type_ids',
                 'stem_cell_transplant_history', 'sct_eligibility', 'disease_slugs',
             ) or field in _genomic_patient_fields() else None
-            if field == 'medication_contexts':
+            if field in ('medication_contexts', 'crab_reference_bounds'):
                 default = {}
             setattr(patient_info, field, default)
 
@@ -1838,6 +1838,11 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 setattr(patient_info, field, value)
                 derived_fields.add(field)
 
+        # The reference bounds of the results that decided hemoglobin and
+        # calcium travel on the record (#3101), so a direct edit can reproduce
+        # CRAB's relative arms without reading OMOP history.
+        patient_info.crab_reference_bounds = _crab_bounds_json(lab_ranges)
+
         # The scan's per-criterion evidence is handed to the final recompute
         # explicitly, never left as a transient attribute on the instance a
         # caller happens to hold (#2885). `_get_mm_specific_data` already asked
@@ -2403,10 +2408,17 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     if derive_crab or crab_triggers.intersection(triggers):
         # A source-pair edit changes the canonical g/dL read-model without
         # being an explicit canonical write, so the verdict must follow it too.
-        if crab_reference_ranges is None:
-            crab_reference_ranges = _crab_reference_ranges(patient_info)
-        patient_info.meets_crab = derive_meets_crab(
-            patient_info, crab_reference_ranges)
+        bounds = _crab_bounds_from_record(patient_info)
+        if crab_reference_ranges is not None:
+            bounds = crab_reference_ranges
+        # A typed value carries no reference range: drop the old result's
+        # bound rather than let an equal number adopt it later.
+        cleared = (set(changed_fields) | _pending_crab_fields(patient_info))
+        if cleared.intersection(bounds):
+            bounds = {field: entry for field, entry in bounds.items()
+                      if field not in cleared}
+            patient_info.crab_reference_bounds = _crab_bounds_json(bounds)
+        patient_info.meets_crab = derive_meets_crab(patient_info, bounds)
     slim_inputs = MEETS_SLIM_INPUT_FIELDS.intersection(
         changed_fields if slim_trigger_fields is None else slim_trigger_fields
     )
@@ -5479,53 +5491,38 @@ def _crab_relative_bounds(reference_ranges, field, value, pending_fields=frozens
     return low, high
 
 
-def _crab_bounds_of(field, measurement):
-    """``(value, low, high)`` of one result in *field*'s canonical unit."""
-    if measurement is None or measurement.value_as_number is None:
-        return None, None, None
-    if field == HEMOGLOBIN_CANONICAL:
-        _reported, unit_code = _resolve_reported_unit(
-            measurement, normalize_hemoglobin_unit, HEMOGLOBIN_DEFAULT_UNIT)
-        recognised, value = hemoglobin_canonical_from_pair(
-            measurement.value_as_number, unit_code)
-    else:
-        spec = _CHEMISTRY_PAIRS[field]
-        _reported, unit_code = _resolve_reported_unit(
-            measurement, lambda unit: normalize_chemistry_unit(field, unit),
-            spec['canonical_unit'])
-        recognised, value = chemistry_canonical_from_pair(
-            field, measurement.value_as_number, unit_code)
-    if unit_code is None or not recognised:
-        return None, None, None
-    if _operator_is_bounded(measurement):
-        # A stated comparison is a bound, not a result: its range cannot be
-        # paired with a number the record does not hold.
-        return value, None, None
-    return (
-        value,
-        _crab_bound(field, measurement.range_low, unit_code),
-        _crab_bound(field, measurement.range_high, unit_code),
-    )
+def _crab_bounds_json(ranges):
+    """The record's serialisable form of ``{field: (value, low, high)}``."""
+    return {
+        field: {
+            'value': str(value),
+            'low': None if low is None else str(low),
+            'high': None if high is None else str(high),
+        }
+        for field, (value, low, high) in ranges.items()
+    }
 
 
-def _crab_reference_ranges(patient_info):
-    """The own reference bounds of the results an edit has to re-assess from.
+def _crab_bounds_from_record(patient_info):
+    """The reference bounds stored on the record, as Decimals.
 
-    A direct edit has no extractor output in hand, so it reads the same two
-    results the derivation would (``selected_lab_measurements``). A field a
-    pending edit owns is skipped: a typed value carries no range, and the old
-    result's bound must not describe it.
+    Reading them from the record, not from OMOP, is what keeps a direct edit
+    from reloading history (``test_direct_save_never_reads_omop_history``).
     """
-    fields = ({HEMOGLOBIN_CANONICAL, 'serum_calcium_mg_dl'}
-              - _pending_crab_fields(patient_info))
-    if not fields or patient_info.person_id is None:
-        return {}
-    person = patient_info.person
+    raw = patient_info.crab_reference_bounds or {}
     ranges = {}
-    for field, measurement in selected_lab_measurements(person, fields).items():
-        value, low, high = _crab_bounds_of(field, measurement)
-        if value is not None:
-            ranges[field] = (value, low, high)
+    for field, entry in raw.items():
+        if not isinstance(entry, dict) or entry.get('value') in (None, ''):
+            continue
+        try:
+            value = Decimal(str(entry['value']))
+            low = (None if entry.get('low') in (None, '')
+                   else Decimal(str(entry['low'])))
+            high = (None if entry.get('high') in (None, '')
+                    else Decimal(str(entry['high'])))
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+        ranges[field] = (value, low, high)
     return ranges
 
 

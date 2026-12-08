@@ -141,13 +141,13 @@ def test_refresh_and_edit_agree(name):
     """The invariant behind #2480: re-deriving from the stored inputs and the
     results they came from, as any edit to one of them does, never moves the
     verdict a refresh stored."""
-    from omop_core.services.patient_record_service import _crab_reference_ranges
+    from omop_core.services.patient_record_service import _crab_bounds_from_record
     build, _expected = SCENARIOS[name]
     person = PersonFactory()
     build(person)
     record = refresh_patient_record(person)
     assert record.meets_crab is derive_meets_crab(
-        record, _crab_reference_ranges(record))
+        record, _crab_bounds_from_record(record))
 
 
 def test_a_hemoglobin_more_than_two_below_its_own_lln_is_anemia():
@@ -272,18 +272,26 @@ def test_a_bound_does_not_describe_a_value_from_another_fact():
     ) is None
 
 
-def test_a_pending_hemoglobin_edit_carries_no_range():
-    """A typed value has no reference range, so the old result's bound must
-    not apply to it (#3101)."""
-    from omop_core.models import PatientRecord
-    from omop_core.services.patient_record_service import _crab_reference_ranges
+def test_a_pending_hemoglobin_edit_drops_the_stored_bound():
+    """A typed value has no reference range, so the old result's stored bound
+    is dropped and cannot decide a later edit (#3101)."""
+    from decimal import Decimal
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
     person = PersonFactory()
     _measure(person, '718-7', 11.0, 'g/dL', range_low=14.0)
     record = refresh_patient_record(person)
+    assert record.meets_crab is True
     record.user_edited_fields = ['hemoglobin_g_dl']
-    record.save(update_fields=['user_edited_fields'])
+    record.hemoglobin_g_dl = Decimal('11.0')
+    record.save(update_fields=['user_edited_fields', 'hemoglobin_g_dl'])
 
-    assert 'hemoglobin_g_dl' not in _crab_reference_ranges(record)
+    recompute_patient_record_fields(record, changed_fields={'hemoglobin_g_dl'})
+    record.refresh_from_db()
+
+    assert 'hemoglobin_g_dl' not in (record.crab_reference_bounds or {})
+    assert record.meets_crab is None
 
 
 def test_the_alias_calcium_sets_the_input_and_the_verdict_together():
