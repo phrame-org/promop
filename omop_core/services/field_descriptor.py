@@ -386,6 +386,7 @@ _TAB_BEHAVIOR = frozenset({
     # Reproductive results and wearable lifestyle summaries are best reviewed
     # alongside the other behavior and eligibility information.
     'pregnancy_test_result', 'no_pregnancy_or_lactation_status',
+    'pregnancy_status', 'breastfeeding_status',
     'no_tobacco_use_status', 'tobacco_use_details',
     'wearable_last_sync_at', 'wearable_coverage_ratio_30d',
     'median_daily_steps_30d', 'active_minutes_per_day_30d', 'activity_trend_30d',

@@ -467,6 +467,25 @@
       "notes": "Auto-proposed from field suggestion."
     },
     {
+      "field_name": "breastfeeding_status",
+      "concept_vocabulary_id": "LOINC",
+      "concept_code_resolved": "63895-7",
+      "concept_id": null,
+      "provenance": "system_generated",
+      "vocabulary_id": "LOINC",
+      "concept_code": "63895-7",
+      "unit": "",
+      "omop_table": "Observation",
+      "source_value": "",
+      "value_kind": "concept",
+      "type_concept_id": null,
+      "value_vocabulary": "",
+      "multiple": false,
+      "status": "approved",
+      "reviewed_at": null,
+      "notes": "#3065: LOINC 63895-7 \"Breastfeeding status\" (Observation). The answer is the observation's value_as_concept_id: Currently breastfeeding (36309502) or Not currently breastfeeding (36308795)."
+    },
+    {
       "field_name": "btk_inhibitor_refractory",
       "concept_vocabulary_id": "HK-Observation",
       "concept_code_resolved": "hko:btk-inhibitor-refractory",
@@ -4400,6 +4419,25 @@
       "notes": "Pre-existing condition (#723) — the question this field answers."
     },
     {
+      "field_name": "pregnancy_status",
+      "concept_vocabulary_id": "LOINC",
+      "concept_code_resolved": "82810-3",
+      "concept_id": null,
+      "provenance": "system_generated",
+      "vocabulary_id": "LOINC",
+      "concept_code": "82810-3",
+      "unit": "",
+      "omop_table": "Observation",
+      "source_value": "",
+      "value_kind": "concept",
+      "type_concept_id": null,
+      "value_vocabulary": "",
+      "multiple": false,
+      "status": "approved",
+      "reviewed_at": null,
+      "notes": "#3065: LOINC 82810-3 \"Pregnancy status\" (Observation). The answer is the observation's value_as_concept_id: Not pregnant (42530854), Pregnant (45881770) or Unknown (45877986)."
+    },
+    {
       "field_name": "pregnancy_test_date",
       "concept_vocabulary_id": "LOINC",
       "concept_code_resolved": "2106-3",
@@ -4420,12 +4458,12 @@
     },
     {
       "field_name": "pregnancy_test_result",
-      "concept_vocabulary_id": "LOINC",
-      "concept_code_resolved": "2106-3",
-      "concept_id": 3018954,
+      "concept_vocabulary_id": "SNOMED",
+      "concept_code_resolved": "250425007",
+      "concept_id": 4094448,
       "provenance": "system_generated",
-      "vocabulary_id": "LOINC",
-      "concept_code": "2106-3",
+      "vocabulary_id": "SNOMED",
+      "concept_code": "250425007",
       "unit": "",
       "omop_table": "Observation",
       "source_value": "",
@@ -4433,9 +4471,9 @@
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "#3065: \"Pregnancy test negative\" (SNOMED 250425007, Observation). Not restricted to a specimen, so it covers serum and urine tests. Yes = a documented negative test, No = not negative, Unknown = not assessed."
     },
     {
       "field_name": "pregnancy_test_result_value",
@@ -4446,15 +4484,15 @@
       "vocabulary_id": "LOINC",
       "concept_code": "2106-3",
       "unit": "",
-      "omop_table": "observation",
+      "omop_table": "",
       "source_value": "2106-3",
       "value_kind": "string",
       "type_concept_id": 32817,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "approved",
+      "status": "rejected",
       "reviewed_at": null,
-      "notes": "Seeded by migration 0160. patient_record_service already reads this field from LOINC 2106-3; the mapping lets the editor write the same fact."
+      "notes": "Retired in #3065: the free-text \"Pregnancy Test Result\" is no longer a configurable attribute. The column and its LOINC 2106-3 facts stay; only the editable mapping is withdrawn."
     },
     {
       "field_name": "prior_procedures",
@@ -6154,6 +6192,32 @@
       "codes": []
     },
     {
+      "field_name": "breastfeeding_status",
+      "display": "Currently breastfeeding",
+      "sort_order": 0,
+      "codes": [
+        {
+          "code": "36309502",
+          "vocabulary_id": "LOINC",
+          "display": "Currently breastfeeding",
+          "is_primary": true
+        }
+      ]
+    },
+    {
+      "field_name": "breastfeeding_status",
+      "display": "Not currently breastfeeding",
+      "sort_order": 1,
+      "codes": [
+        {
+          "code": "36308795",
+          "vocabulary_id": "LOINC",
+          "display": "Not currently breastfeeding",
+          "is_primary": true
+        }
+      ]
+    },
+    {
       "field_name": "b_symptoms",
       "display": "Yes",
       "sort_order": 0,
@@ -7111,6 +7175,45 @@
           "code": "76498008",
           "vocabulary_id": "SNOMED",
           "display": "Post-menopausal",
+          "is_primary": true
+        }
+      ]
+    },
+    {
+      "field_name": "pregnancy_status",
+      "display": "Not pregnant",
+      "sort_order": 0,
+      "codes": [
+        {
+          "code": "42530854",
+          "vocabulary_id": "LOINC",
+          "display": "Not pregnant",
+          "is_primary": true
+        }
+      ]
+    },
+    {
+      "field_name": "pregnancy_status",
+      "display": "Pregnant",
+      "sort_order": 1,
+      "codes": [
+        {
+          "code": "45881770",
+          "vocabulary_id": "LOINC",
+          "display": "Pregnant",
+          "is_primary": true
+        }
+      ]
+    },
+    {
+      "field_name": "pregnancy_status",
+      "display": "Unknown",
+      "sort_order": 2,
+      "codes": [
+        {
+          "code": "45877986",
+          "vocabulary_id": "LOINC",
+          "display": "Unknown",
           "is_primary": true
         }
       ]

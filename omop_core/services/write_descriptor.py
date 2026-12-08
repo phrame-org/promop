@@ -515,6 +515,16 @@ _COMPUTED_INPUTS = {
     'renal_adequacy_status': ['egfr_ml_min_173m2', 'serum_creatinine_mg_dl'],
     'no_active_infection_status': ['active_infection_status'],
     'no_other_active_malignancies': ['active_malignancies'],
+    # The combined pregnancy/lactation answer is computed from the two
+    # independent self-assessments (#3065), never authored: an absent or
+    # Unknown answer must not become "neither".
+    'no_pregnancy_or_lactation_status': [
+        'pregnancy_status', 'breastfeeding_status',
+    ],
+    # The free-text pregnancy lab result is read from OMOP (LOINC 2106-3) and
+    # is no longer offered as a configurable attribute (#3065). Its column,
+    # facts and derivation stay; only the write path is gone.
+    'pregnancy_test_result_value': [],
     # The HIV/hepatitis negatives were derived from the paired status fact by
     # `_latest_result`, so a direct write was replaced by the next derivation:
     # offering them as editable reported `applied` and then silently reverted
@@ -766,6 +776,10 @@ _TRI_STATE_VERDICTS = frozenset({
     # A diagnosis-derived flag with no recorded cancer is Unknown, not No
     # (#2739), so the read-only surface must show the third state.
     'plasma_cell_leukemia',
+    # Computed from two self-assessments (#3065): an unanswered or explicit
+    # Unknown answer is Unknown, not confirmation that the patient is neither
+    # pregnant nor breastfeeding.
+    'no_pregnancy_or_lactation_status',
 })
 
 #: The question a host without its own label shows. The medication column's name
@@ -1386,6 +1400,10 @@ def build_writable_field_descriptor():
             }
             if field in _TRI_STATE_VERDICTS:
                 descriptor[field]['tri_state'] = True
+                # The column is the truth: a computed verdict's model type is
+                # what a read-only control and the plain descriptor show.
+                if _value_kind(field) == 'boolean':
+                    descriptor[field]['value_kind'] = 'boolean'
             continue
         if field in _WEARABLE_METRIC:
             metric = _WEARABLE_METRIC[field]

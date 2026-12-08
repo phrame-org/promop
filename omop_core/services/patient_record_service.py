@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 46
+DERIVATION_VERSION = 47
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -380,6 +380,10 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'red_blood_cell_count_units', 'serum_bilirubin_level_direct_units',
     'pulmonary_function_test_result', 'bone_imaging_result',
     'no_pregnancy_or_lactation_status', 'pregnancy_test_result',
+    # The two independent self-assessments behind the combined answer (#3065).
+    # User-entered, never cleared by a refresh; an approved mapping reads their
+    # facts back when one exists.
+    'pregnancy_status', 'breastfeeding_status',
     'no_concomitant_medication_status', 'substance_use_details',
     'geographic_exposure_risk_details', 'no_active_infection_status',
     'concomitant_medication_date', 'planned_therapies', 'spleen_size',
@@ -2114,6 +2118,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         contradicts_no_pre_existing_conditions,
         supersede_no_preexisting_conditions,
     )
+    from omop_core.services import pregnancy_status as pregnancy_answers
     # An explicit canonical write retires a pending source pair here, not in a
     # full refresh. Snapshot the pair columns before this function overwrites
     # them, so the entry it removes still leaves a revision row (#2426 review).
@@ -2139,6 +2144,10 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         patient_info.patient_age = None
 
     pending_aliases = set(patient_info.user_edited_fields or [])
+    # The combined pregnancy/lactation answer is computed now (#3065); a
+    # marker from before the split would pin the legacy value over the two
+    # answers for ever.
+    pending_aliases.discard(pregnancy_answers.COMBINED_FIELD)
     pair_derived = set(pair_derived)
     # The hemoglobin source pair (#2318) is authoritative for the canonical
     # read-model while it is pending or is the only value present. A refresh
@@ -2467,6 +2476,14 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     if any(f in changed_fields for f in _b_symptom_fields) or any(v is not None for v in _vals):
         patient_info.b_symptoms = combine_b_symptoms(_vals)
     _compute_derived_fields(patient_info, apply_formulas=False)
+    # A direct edit that cleared both independent answers states that nothing
+    # is recorded now; the legacy combined answer must not survive it. The
+    # derivation keeps a record that never answered the two questions as it
+    # was, so no stored self-assessment is turned into an inference.
+    if set(pregnancy_answers.COMBINED_INPUT_FIELDS) & set(changed_fields):
+        patient_info.no_pregnancy_or_lactation_status = pregnancy_answers.combine(
+            patient_info.pregnancy_status, patient_info.breastfeeding_status,
+        )
     _clear_overflowing_decimal_fields(patient_info)
     patient_info.save()
     # Model.save retains legacy calculations (notably BMI). Active formulas
@@ -7727,6 +7744,17 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True)
         # The active-malignancies list includes the primary cancer when present;
         # one entry therefore means there is no *other* active malignancy.
         patient_info.no_other_active_malignancies = len(patient_info.active_malignancies) <= 1
+    # The combined pregnancy/lactation answer is computed from the two
+    # independent self-assessments (#3065). NULL on both means nobody asked, so
+    # the stored legacy answer is left alone rather than read as "neither";
+    # one answered question is enough to re-state the combination, and a
+    # missing or explicitly Unknown answer stays Unknown.
+    from omop_core.services import pregnancy_status as pregnancy_answers
+    if (patient_info.pregnancy_status is not None
+            or patient_info.breastfeeding_status is not None):
+        patient_info.no_pregnancy_or_lactation_status = pregnancy_answers.combine(
+            patient_info.pregnancy_status, patient_info.breastfeeding_status,
+        )
 
     serum_mp = patient_info.monoclonal_protein_serum
     urine_mp = patient_info.monoclonal_protein_urine

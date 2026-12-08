@@ -512081,13 +512081,13 @@
         {
           "id": 172,
           "field_name": "pregnancy_test_result",
-          "vocabulary_id": "LOINC",
-          "concept_code": "2106-3",
+          "vocabulary_id": "SNOMED",
+          "concept_code": "250425007",
           "unit": "",
           "omop_table": "Observation",
-          "status": "proposed",
+          "status": "approved",
           "reviewed_at": null,
-          "concept_id": 3018954,
+          "concept_id": 4094448,
           "multiple": false,
           "source_value": "",
           "type_concept_id": null,
@@ -512097,17 +512097,18 @@
         }
       ],
       "candidate_ids": [
-        3018954
+        3018954,
+        4094448
       ],
       "search_evidence": [
         {
           "method": "existing_exact_code_or_fk",
           "vocabulary_code": [
-            "LOINC",
-            "2106-3"
+            "SNOMED",
+            "250425007"
           ],
-          "resolved_id": 3018954,
-          "stored_id": 3018954,
+          "resolved_id": 4094448,
+          "stored_id": 4094448,
           "identity_conflict": false
         }
       ],
@@ -517111,8 +517112,8 @@
           "vocabulary_id": "LOINC",
           "concept_code": "2106-3",
           "unit": "",
-          "omop_table": "observation",
-          "status": "approved",
+          "omop_table": "",
+          "status": "rejected",
           "reviewed_at": null,
           "concept_id": 3018954,
           "multiple": false,
@@ -549440,8 +549441,8 @@
         "vocabulary_id": "LOINC",
         "concept_code": "2106-3",
         "unit": "",
-        "omop_table": "observation",
-        "status": "approved",
+        "omop_table": "",
+        "status": "rejected",
         "reviewed_at": null,
         "concept_id": 3018954,
         "multiple": false,
@@ -551800,13 +551801,13 @@
       {
         "id": 172,
         "field_name": "pregnancy_test_result",
-        "vocabulary_id": "LOINC",
-        "concept_code": "2106-3",
+        "vocabulary_id": "SNOMED",
+        "concept_code": "250425007",
         "unit": "",
         "omop_table": "Observation",
-        "status": "proposed",
+        "status": "approved",
         "reviewed_at": null,
-        "concept_id": 3018954,
+        "concept_id": 4094448,
         "multiple": false,
         "source_value": "",
         "type_concept_id": null,
@@ -581710,21 +581711,21 @@
         "kind": "direct",
         "writable": true,
         "target": "patient_record",
-        "value_kind": "boolean"
-      },
-      "pregnancy_test_result_value": {
-        "kind": "direct",
-        "writable": true,
-        "target": "patient_record",
-        "value_kind": "string",
+        "value_kind": "boolean",
         "curated": true,
         "projection": {
           "omop_table": "observation",
           "endpoint": "POST /api/v1/observations/",
-          "concept_id": 3018954,
+          "concept_id": 4094448,
           "type_concept_id": 32817,
-          "source_value": "2106-3"
+          "source_value": "250425007"
         }
+      },
+      "pregnancy_test_result_value": {
+        "kind": "computed",
+        "writable": false,
+        "inputs": [],
+        "reason": "Computed from OMOP facts; there is no record field to edit."
       },
       "prior_procedures": {
         "kind": "direct",
@@ -655078,6 +655079,34 @@
       "semantic_approval": false,
       "provenance_verified": false,
       "vocabulary_version": "1.0"
+    },
+    "4094448": {
+      "concept_id": 4094448,
+      "concept_name": "Pregnancy test negative",
+      "concept_code": "250425007",
+      "vocabulary_id": "SNOMED",
+      "domain_id": "Measurement",
+      "concept_class_id": "Clinical Finding",
+      "standard_concept": "S",
+      "invalid_reason": null,
+      "valid_start_date": "1970-01-01",
+      "valid_end_date": "2099-12-31",
+      "source": null,
+      "checks": {
+        "standard": true,
+        "not_invalid": true,
+        "valid_dates": true,
+        "external_number_range": true,
+        "external_source_convention": true,
+        "external_vocabulary": true,
+        "vocabulary_metadata_present": true,
+        "vocabulary_not_synthetic": true,
+        "vocabulary_not_deprecated": true
+      },
+      "passes_mechanical_screen": true,
+      "semantic_approval": false,
+      "provenance_verified": false,
+      "vocabulary_version": "v5"
     }
   },
   "maps_to": [

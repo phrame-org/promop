@@ -163,6 +163,9 @@ const TRI_STATE_FIELDS = new Set([
   'meets_slim',
   // A diagnosis-derived flag: no recorded cancer is Unknown, not No (#2739).
   'plasma_cell_leukemia',
+  // Computed from pregnancy_status and breastfeeding_status (#3065): an
+  // unanswered or Unknown answer is Unknown, not "neither".
+  'no_pregnancy_or_lactation_status',
 ]);
 
 /** Fields a tab renders outside a ClinicalField, placed where the tab puts them. */

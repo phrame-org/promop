@@ -29,7 +29,9 @@ BOOLEAN_ANSWERS = {
     # These two already ask the negative question ("negative test result", "not
     # pregnant or lactating"), so a bare Yes/No inverts what the reader expects
     # (#5676). `False` on the test result is "not negative", which covers a
-    # positive result as well as one that was not recorded.
+    # positive result as well as one that was not recorded. The combined answer
+    # is computed from the two self-assessments since #3065; these are the words
+    # the read-only surface shows for its legacy and computed values.
     'pregnancy_test_result': ('Negative', 'Not negative'),
     'no_pregnancy_or_lactation_status': ('Not pregnant or lactating', 'Pregnant or lactating'),
     # The column stores the negation; True means no concomitant medication.

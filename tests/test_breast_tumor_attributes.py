@@ -37,6 +37,8 @@ MIGRATION = importlib.import_module(
     'omop_core.migrations.0390_seed_breast_tumor_attributes')
 BONE_MIGRATION = importlib.import_module(
     'omop_core.migrations.0391_bone_lesion_count_3076')
+PREGNANCY_MIGRATION = importlib.import_module(
+    'omop_core.migrations.0401_pregnancy_breastfeeding_3065')
 CHOICES = MIGRATION.FIELD_CHOICES
 
 LATERALITY = tuple(display for _, display in CHOICES['breast_tumor_laterality'])
@@ -55,6 +57,12 @@ def _answers(db):
         )
     for field_name, answers in CHOICES.items():
         for order, (code, display) in enumerate(answers):
+            FieldChoice.objects.get_or_create(
+                field_name=field_name, code=code,
+                defaults={'display': display, 'sort_order': order})
+    # SINGLE_FIELDS also holds the two pregnancy answers, seeded by 0401.
+    for field_name, rows in PREGNANCY_MIGRATION.FIELD_CHOICES.items():
+        for code, display, order, _concept_code in rows:
             FieldChoice.objects.get_or_create(
                 field_name=field_name, code=code,
                 defaults={'display': display, 'sort_order': order})

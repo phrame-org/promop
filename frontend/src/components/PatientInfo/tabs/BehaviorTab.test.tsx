@@ -48,14 +48,32 @@ const DESCRIPTORS: Record<string, unknown> = {
   pack_years: NEEDS_CONCEPT,
   employment_status: NEEDS_CONCEPT,
   no_pregnancy_or_lactation_status: {
-    kind: 'direct', writable: true, target: 'patient_record',
-    value_kind: 'boolean',
+    kind: 'computed', writable: false,
+    inputs: ['pregnancy_status', 'breastfeeding_status'],
+    value_kind: 'boolean', tri_state: true,
     answer_labels: { true: 'Not pregnant or lactating', false: 'Pregnant or lactating' },
   },
   pregnancy_test_result: {
     kind: 'direct', writable: true, target: 'patient_record',
     value_kind: 'boolean',
     answer_labels: { true: 'Negative', false: 'Not negative' },
+  },
+  pregnancy_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'concept',
+    options: [
+      { value: 'Not pregnant' },
+      { value: 'Pregnant' },
+      { value: 'Unknown' },
+    ],
+  },
+  breastfeeding_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'concept',
+    options: [
+      { value: 'Currently breastfeeding' },
+      { value: 'Not currently breastfeeding' },
+    ],
   },
 };
 
@@ -171,6 +189,23 @@ describe('BehaviorTab', () => {
     const container = labelEl.closest('.space-y-1\\.5') as HTMLElement;
     expect(within(container).getByRole('combobox')).toHaveTextContent('Not negative');
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('offers the two independent answers and no free-text result', async () => {
+    renderTab({
+      pregnancy_status: 'Not pregnant',
+      breastfeeding_status: 'Currently breastfeeding',
+    });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    const pregnancy = screen.getByText('Pregnancy Status')
+      .closest('.space-y-1\\.5') as HTMLElement;
+    expect(within(pregnancy).getByRole('combobox')).toHaveTextContent('Not pregnant');
+    const breastfeeding = screen.getByText('Breastfeeding Status')
+      .closest('.space-y-1\\.5') as HTMLElement;
+    expect(within(breastfeeding).getByRole('combobox'))
+      .toHaveTextContent('Currently breastfeeding');
+    expect(screen.queryByText('Pregnancy Test Result')).not.toBeInTheDocument();
   });
 
   it('keeps every section it had before the conversion', async () => {
