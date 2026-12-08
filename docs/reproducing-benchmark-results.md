@@ -233,7 +233,7 @@ empty in this cohort on either path.
 DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py benchmark_trial_eligibility \
     --org-slugs synthea-bc \
-    --repeat 3 \
+    --repeat 5 \
     --output trial-eligibility-results.json
 ```
 
@@ -245,7 +245,12 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-
 | `--person-ids` | — | Override cohort with explicit `person_id` list |
 | `--limit N` | all | Cap cohort size |
 | `--repeat N` | 1 | Repeat timed passes N times (more samples) |
-| `--output FILE` | — | Write raw JSON stats to file |
+| `--order` | `interleaved` | `interleaved`: each pass shuffles the patients and, for each patient, draws at random which path is timed first. `sequential`: every PatientRecord read of a pass, then every raw-OMOP read |
+| `--seed N` | new each run | Seed for the shuffles; printed and written to the JSON, so a run can be repeated in the same order |
+| `--output FILE` | — | Write the results as JSON to this path |
+
+Each path gets one untimed warm-up pass over every patient. In the default order neither path
+is timed as a block, so cache state, background load and thermal drift fall on both alike.
 
 **The 20 eligibility fields and their raw OMOP source:**
 
@@ -276,38 +281,162 @@ The raw OMOP path issues one correlated subquery per field against the
 appropriate table. The PatientRecord path reads all 20 fields in a single
 `.values()` call on the indexed `patient_record` table.
 
-**Example output.** Verbatim from a run against the 1,000-patient reference cohort
-(PostgreSQL 14, Apple Silicon, warm cache, `--repeat 3`):
+**Example output.** Verbatim from a run against the 1,000-patient published cohort (Route A)
+with `--repeat 5`, settings loaded with `DEBUG` off:
 
 ```
-Benchmarking 1000 patient(s), 3 repeat pass(es) per path...
+Benchmarking 1000 patient(s), 5 repeat pass(es) per path, order interleaved (seed 1354936581)...
 
-patient_record pull: {'n': 3000, 'mean_ms': 0.313, 'median_ms': 0.294, 'p95_ms': 0.385, 'min_ms': 0.275, 'max_ms': 1.148}
-OMOP pull:           {'n': 3000, 'mean_ms': 11.239, 'median_ms': 11.031, 'p95_ms': 13.07, 'min_ms': 7.381, 'max_ms': 67.685}
+patient_record pull: {'n': 5000, 'mean_ms': 0.593, 'median_ms': 0.589, 'p95_ms': 0.746, 'min_ms': 0.459, 'max_ms': 2.135}
+OMOP pull:           {'n': 5000, 'mean_ms': 16.218, 'median_ms': 16.437, 'p95_ms': 20.292, 'min_ms': 11.207, 'max_ms': 52.739}
 
-patient_record is ~35.9x faster than the OMOP pull (mean 0.313ms vs 11.239ms)
-Avg populated eligibility fields: patient_record=15.0/20, OMOP=15.0/20
+patient_record is ~27.3x faster than the OMOP pull (mean 0.593ms vs 16.218ms; median 0.589ms vs 16.437ms, ~27.9x)
+Per-pass speedup (mean): 26.8x to 27.5x over 5 passes
+Avg populated eligibility fields: patient_record=14.0/20, OMOP=14.0/20
+
+Field coverage and agreement over 1000 patient(s):
+  field                            projection  raw OMOP  equal  rounded  truncated  different
+  patient_age                            1000      1000   1000        0          0          0
+  gender                                 1000      1000   1000        0          0          0
+  disease                                1000      1000   1000        0          0          0
+  stage                                  1000      1000   1000        0          0          0
+  ecog_performance_status                   0         0      0        0          0          0
+  karnofsky_performance_score               0         0      0        0          0          0
+  hemoglobin_g_dl                        1000      1000   1000        0          0          0
+  platelet_count_thousand_per_ul            0         0      0        0          0          0
+  anc_thousand_per_ul                       0         0      0        0          0          0
+  wbc_count_thousand_per_ul                 0         0      0        0          0          0
+  serum_creatinine_mg_dl                 1000      1000   1000        0          0          0
+  creatinine_clearance_ml_min               0         0      0        0          0          0
+  serum_calcium_mg_dl                    1000      1000   1000        0          0          0
+  bilirubin_total_mg_dl                  1000      1000     90      910          0          0
+  ast_u_l                                1000      1000     98      394        508          0
+  alt_u_l                                1000      1000    120      391        489          0
+  albumin_g_dl                           1000      1000     91      909          0          0
+  her2_status                            1000      1000   1000        0          0          0
+  estrogen_receptor_status               1000      1000   1000        0          0          0
+  progesterone_receptor_status           1000      1000   1000        0          0          0
+  Returned by both paths: 14; projection only: 0 []; raw only: 0 []; neither: 6 ['ecog_performance_status', 'karnofsky_performance_score', 'platelet_count_thousand_per_ul', 'anc_thousand_per_ul', 'wbc_count_thousand_per_ul', 'creatinine_clearance_ml_min']
+  "rounded" / "truncated": the raw value equals the stored one once rounded (half up) or cut to the decimals the PatientRecord column keeps.
+
+Code e96d356a7970c62a69bd19b14803c85d0c94dc0a; PostgreSQL 18.4 (Homebrew); Python 3.12.11; Django 5.2.17; Apple M1 Max, 32.0 GB; macOS-26.4.1-arm64-arm-64bit
 ```
 
-This is the measurement behind the paper's headline figure (≈0.30 ms vs ≈11.0 ms, ~37×).
-Cohort size matters here: the ratio grows with the size of the `measurement` table the raw-OMOP
-path has to search, because the `PatientRecord` path is a single indexed row read regardless.
-The 1,000-patient cohort carries ~217k measurement rows; a 100-patient cohort carries ~17k and
-produces a correspondingly smaller ratio. Use `--count 1000` in Step 1 to compare against the
-published number.
+How to read it:
+
+- **mean / median / p95** are over all timed reads of a path (patients × passes). The speedup
+  is given on the means and on the medians, and per pass, since repeated reads of the same
+  patients are not independent samples.
+- **Field coverage and agreement** lists, per field, how many patients each path returned a
+  value for, and for the patients both returned one, whether the values are equal, equal once
+  the raw value is rounded or cut to the decimals the `PatientRecord` column keeps, or
+  different. The bilirubin and albumin columns keep one decimal; `ast_u_l` and `alt_u_l` are
+  integer columns, and the derivation cuts the fraction off rather than rounding it.
+- **The last line** records the code revision, database, interpreter and machine. A run with
+  uncommitted changes says so.
+
+On the published cohort both paths return the same 14 fields. The other six are empty on both:
+the export has no ECOG, Karnofsky or creatinine-clearance rows, and its platelet, neutrophil
+and white-cell results carry no unit, which both paths require.
+
+Latency depends on hardware, and the ratio moves with it: three runs of this command on the
+machine above gave 27.3x to 28.0x on the means. The figures in the paper's Table 2 are those
+of the run and environment its Supplementary Appendix B names; compare a run of your own with
+its ratio rather than with its milliseconds.
 
 The JSON output (`trial-eligibility-results.json`) has this shape:
 
 ```json
 {
-  "patient_record": {"n": 300, "mean_ms": 1.4, "median_ms": 1.2, "p95_ms": 2.8, "min_ms": 0.9, "max_ms": 6.1},
-  "omop":           {"n": 300, "mean_ms": 9.7, "median_ms": 8.9, "p95_ms": 18.3, "min_ms": 5.4, "max_ms": 42.6},
+  "patient_record": {"n": 5000, "mean_ms": 0.593, "median_ms": 0.589, "p95_ms": 0.746, "min_ms": 0.459, "max_ms": 2.135},
+  "omop":           {"n": 5000, "mean_ms": 16.218, "median_ms": 16.437, "p95_ms": 20.292, "min_ms": 11.207, "max_ms": 52.739},
+  "speedup_mean":   27.3,
+  "speedup_median": 27.9,
+  "passes":         [{"patient_record": {"...": "..."}, "omop": {"...": "..."}, "speedup_mean": 27.4, "speedup_median": 28.0}, "..."],
+  "patients":       1000,
+  "repeat":         5,
+  "order":          "interleaved",
+  "seed":           1354936581,
+  "avg_populated":  {"patient_record": 14, "omop": 14},
+  "fields":         {"ast_u_l": {"projection_returned": 1000, "raw_returned": 1000, "both_empty": 0, "projection_only": 0, "raw_only": 0, "equal": 98, "equal_at_stored_precision": 394, "equal_truncated": 508, "different": 0, "examples": [["22", "22.60000"]]}, "...": {}},
+  "fields_returned_by": {"both": ["patient_age", "..."], "projection_only": [], "raw_only": [], "neither": ["ecog_performance_status", "..."]},
+  "environment":    {"commit": "e96d356a...", "uncommitted_changes": false, "postgresql": "18.4 (Homebrew)", "python": "3.12.11", "django": "5.2.17", "cpu": "Apple M1 Max", "memory_gb": 32.0, "debug": false, "run_at": "..."},
   "person_ids":     [1001, 1002, "..."],
-  "repeat":         3,
   "org_slugs":      ["synthea-bc"],
   "criteria_fields": ["patient_age", "gender", "..."]
 }
 ```
+
+---
+
+## Step 3b — What the projection costs to keep (`benchmark_projection_costs`)
+
+The read benchmark leaves out everything the projection costs. This command times that side on
+the same cohort and the same 20 fields. **It writes:** it re-derives every record of the cohort
+and creates, then drops, a materialized view, so run it only against the benchmark database.
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
+  python manage.py benchmark_projection_costs \
+    --org-slugs synthea-bc \
+    --repeat 5 \
+    --output projection-costs-results.json
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--org-slugs` | `synthea-bc` | Comma-separated org slugs |
+| `--person-ids` | — | Override cohort with explicit `person_id` list |
+| `--limit N` | all | Cap cohort size |
+| `--repeat N` | 5 | Timed read passes over the cohort, and timed refreshes of the view |
+| `--seed N` | new each run | Seed for the interleaved read order; recorded in the output |
+| `--skip-rederive` | off | Do not time `refresh_patient_record` (then no record is written) |
+| `--allow-remote` | off | Run against a database that is not on this machine |
+| `--output FILE` | — | Write the results as JSON to this path |
+
+What it measures:
+
+| Measure | How |
+|---------|-----|
+| Re-derivation | `refresh_patient_record` once per patient, all columns, timed singly; the total is the sequential time for the cohort |
+| Materialized view | `CREATE MATERIALIZED VIEW` over the raw query's 20 columns for the cohort, then `REFRESH MATERIALIZED VIEW` `--repeat` times. It holds what SQL returns: no unit handling, no rounding, no rule |
+| Reads | The 20 fields for one patient four ways, interleaved in random order: the projection through the Django ORM (the read Step 3 times), the projection in bare SQL, the materialized view in bare SQL, and the raw OMOP query through the ORM |
+| Storage | `patient_record` (rows alone, and with indexes and out-of-line values) against the OMOP clinical tables with their indexes |
+| Break-even | Re-derivation time divided by the time one projection read saves over the raw query: how many reads of a patient repay one re-derivation of that patient |
+
+**Example output.** Verbatim from a run against the published cohort, same machine and revision
+as the example in Step 3 (the per-patient log lines about results without a unit are left out):
+
+```
+1000 patient(s), 5 pass(es), seed 628502573
+
+Re-derivation (refresh_patient_record, one patient): {'n': 1000, 'mean_ms': 65.308, 'median_ms': 64.935, 'p95_ms': 73.619, 'min_ms': 45.155, 'max_ms': 139.784, 'total_s': 65.3}
+
+Materialized view over 1000 patient(s): build 0.92 s; full refresh median 0.869 s over 5 (min 0.868, max 0.869)
+
+Reads of the 20 fields for one patient (interleaved):
+  projection_orm           {'n': 5000, 'mean_ms': 0.573, 'median_ms': 0.561, 'p95_ms': 0.686, 'min_ms': 0.429, 'max_ms': 7.644}
+  projection_sql           {'n': 5000, 'mean_ms': 0.259, 'median_ms': 0.249, 'p95_ms': 0.332, 'min_ms': 0.159, 'max_ms': 1.157}
+  materialized_view_sql    {'n': 5000, 'mean_ms': 0.185, 'median_ms': 0.177, 'p95_ms': 0.233, 'min_ms': 0.088, 'max_ms': 2.907}
+  raw_omop_orm             {'n': 5000, 'mean_ms': 16.63, 'median_ms': 16.882, 'p95_ms': 20.551, 'min_ms': 10.927, 'max_ms': 83.109}
+
+Storage: patient_record 1.6 MB of rows, 2.5 MB with indexes and out-of-line values; OMOP clinical tables with indexes 48.6 MB. Re-derivation leaves dead rows until vacuum, so the first figure grows between vacuums.
+
+Break-even: one re-derivation (64.935 ms at the median) is repaid after 4.0 reads of that patient (16.321 ms saved per read at the median; 4.1 reads on means)
+```
+
+Two comparisons in it are easy to misread:
+
+- **Bare SQL against the ORM.** The projection read costs 0.25 ms in bare SQL and 0.56 ms
+  through the ORM: the difference is Django building the query and the row, not the database.
+  Step 3 times the ORM read on both paths, which is what an application pays. A figure for the
+  materialized view is only comparable with the bare-SQL projection read.
+- **Refreshing the view against re-deriving the records.** The view refreshes for the whole
+  cohort in under a second, and re-deriving 1,000 records takes about a minute. They do
+  different work: the view re-runs one SQL statement over 20 columns, and a re-derivation
+  rebuilds every column of a record through the derivation code (unit handling, rules,
+  composites, provenance). The view also refreshes as a whole, where a record is re-derived
+  alone when its patient's data changes.
 
 ---
 
@@ -395,6 +524,22 @@ The JSON output (`full-patient-record-results.json`) has this shape:
 ---
 
 ## OMOP → PatientRecord field reference
+
+The classification of every column (direct, selected, aggregated, inferred, clinically-derived,
+alias, unit label, entered, metadata), its source and method, the columns whose default is not
+null, and the columns that repeat another column with their unit are generated from the code:
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
+  python manage.py generate_field_appendix --output docs/patientrecord-field-appendix.md
+# only the columns the model had at a given revision, classified by the current code:
+#   --at-revision <git revision>
+# what differs from an existing listing ({section: [[name, type, kind, text], ...]}):
+#   --compare appendix_rows.json
+```
+
+The committed output is [`patientrecord-field-appendix.md`](patientrecord-field-appendix.md).
+The tables below describe the same sources by extractor.
 
 This table documents every OMOP source that feeds a PatientRecord column.
 All "most recent" lookups order by `*_date DESC` and take the first row.
@@ -758,8 +903,16 @@ print(PatientRecord.objects.filter(organization__slug='synthea-bc').count())
 no Athena vocabulary loaded. Both benchmark paths fall back to `*_source_value`
 for LOINC lookups and for the disease name, so they read the same rows either way.
 
-**Absolute latency higher than published numbers** — query latency is
-hardware- and cache-dependent. The published numbers used an Apple M-series
-MacBook Pro with PostgreSQL 14 and a warm cache (`--repeat 3`). The
-**relative speedup ratio** between the two paths is the reproducible result;
-absolute millisecond values will vary.
+**Absolute latency differs from the published numbers** — query latency is
+hardware- and cache-dependent, and the ratio between the paths moves with the
+machine as well (27x to 28x on the Apple M1 Max of the examples above). The
+paper's Supplementary Appendix B names the environment of its Table 2. Every
+run prints its own code revision, database version and machine, and writes
+them to the JSON: quote those with any figure you report.
+
+**The ratio changes from run to run** — use the default `--order interleaved`.
+With `--order sequential` each path is timed as a block. On the machine above
+the PatientRecord block then read slower (0.90 and 1.08 ms on the mean in two
+runs, against 0.59 to 0.60 ms interleaved) while the raw-OMOP block did not
+change, which put the ratio at 17.8x and 15.1x instead of 27x to 28x. A run
+reports its order; do not compare ratios across orders.
