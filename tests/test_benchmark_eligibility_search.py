@@ -16,6 +16,7 @@ from django.core.management.base import CommandError
 from django.db import connection
 
 from omop_core.management.commands import benchmark_eligibility_search as bench
+from omop_core.management.commands.benchmark_trial_eligibility import is_benchmark_database
 from omop_core.models import Concept, PatientRecord, ProcedureOccurrence
 from omop_oncology.models import Episode, EpisodeEvent
 from tests.factories import (
@@ -140,6 +141,29 @@ class TestBenchmarkEligibilitySearch:
 
         with pytest.raises(CommandError, match='No patient meets'):
             call_command('benchmark_eligibility_search', repeat=1)
+
+    def test_a_projection_that_finds_nobody_where_the_raw_rows_do_is_a_disagreement(self):
+        person = _seed_patient()
+        _project(person, hemoglobin_g_dl=6.4)   # a stale record: the rows say 9 or more
+
+        with pytest.raises(CommandError, match='same patients'):
+            call_command('benchmark_eligibility_search', repeat=1)
+
+    @pytest.mark.parametrize('host, name, expected', [
+        ('localhost', 'promop_bench_mm', True),
+        ('', 'test_promop_test', True),
+        ('/tmp', 'promop-bench', True),
+        ('127.0.0.1', 'bench', True),
+        ('localhost', 'promop_latest', False),      # "test" inside another word
+        ('localhost', 'attest_prod', False),
+        ('localhost', 'promop', False),
+        ('localhost', '', False),
+        ('db.example.org', 'promop_bench', False),  # not this machine
+    ])
+    def test_which_databases_count_as_benchmark_ones(self, monkeypatch, host, name, expected):
+        monkeypatch.setitem(connection.settings_dict, 'HOST', host)
+        monkeypatch.setitem(connection.settings_dict, 'NAME', name)
+        assert is_benchmark_database() is expected
 
     def test_a_database_without_the_named_concepts_is_an_error(self):
         _project(_seed_patient())

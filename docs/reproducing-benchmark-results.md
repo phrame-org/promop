@@ -72,7 +72,8 @@ psql -p 5433 -U postgres -d postgres \
 Use a database of its own for the benchmark, and keep `bench` in its name.
 `benchmark_projection_costs` re-derives every record of the cohort and creates (then drops) a
 materialized view; it and `benchmark_eligibility_search` refuse a database that is not on this
-machine, or whose name contains neither `bench` nor `test`, unless `--allow-remote` is passed.
+machine, or whose name has neither `bench` nor `test` as a word of its own (`promop_bench`,
+`test_promop`; not `promop_latest`), unless `--allow-remote` is passed.
 
 ### 3. Apply migrations
 
@@ -130,7 +131,12 @@ used by default. Pass `--org <slug> --create-org` to load it somewhere else.
 - Concept FKs absent from the local `Concept` table are remapped to `concept_id=0`; the
   `*_source_value` fields the benchmarks use as their LOINC fallback are always preserved
 - Episodes and their events, when the file has them, are imported under new ids, each event
-  following its episode and its drug exposure (or other row) to theirs
+  following its episode and its drug exposure (or other row) to theirs. An event is left out,
+  and counted in the summary, when its row is not in the file or when this database lacks the
+  concept that names its table. Only the episode and its events travel: an export leaves out a
+  line of therapy that was retracted, and carries no line's assertion or patient-reported
+  detail, so a line recorded with no drug exposures arrives as a header the derivation does not
+  count
 
 **Options:**
 
@@ -398,8 +404,8 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-
 | `--allow-remote` | off | Run against a database that is not a local benchmark or test database (see below) |
 | `--output FILE` | — | Write the results as JSON to this path |
 
-The command refuses to run unless the database is on this machine **and** its name contains
-`bench` or `test`. The host alone is not enough: a deployment reached through a proxy or a
+The command refuses to run unless the database is on this machine **and** its name has
+`bench` or `test` as a word of its own. The host alone is not enough: a deployment reached through a proxy or a
 tunnel answers on `localhost` too. `benchmark_eligibility_search` (Step 3c) applies the same rule.
 
 What it measures:

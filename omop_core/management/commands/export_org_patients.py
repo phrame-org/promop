@@ -48,6 +48,10 @@ same on every instance (a concept created locally has an id of its own), so an
 import resolves a concept the target lacks by vocabulary and code, and can
 create it from this entry (import_org_patients --create-missing-concepts).
 
+Lines of therapy travel as their episode and its events only. A line whose
+assertion was retracted (TherapyLineAssertion) is left out, and no line's
+assertion or patient-reported detail (TherapyLineDetail) is exported.
+
 Episodes (lines of therapy) are exported with the events that tie them to drug
 exposures and other rows. An event names its row by id alone; "event_table"
 says which exported list that id belongs to, read from the event's field
@@ -89,7 +93,7 @@ from omop_core.models import (
     VisitDetail,
     VisitOccurrence,
 )
-from omop_oncology.models import Episode, EpisodeEvent
+from omop_oncology.models import Episode, EpisodeEvent, TherapyLineAssertion
 
 # An episode event names a clinical row by id and says which table through its
 # field concept, whose name is "<table>.<column>". Table -> the export list
@@ -358,6 +362,18 @@ class Command(BaseCommand):
             label = f'  {key}'
             self.stdout.write(f'{label:<30} {row_count:>8,} rows')
 
+        # A retracted line was entered in error. Its assertion does not travel,
+        # so the episode would arrive as a live line: leave it out.
+        retracted = set(
+            TherapyLineAssertion.objects
+            .filter(episode__person_id__in=person_ids, state=TherapyLineAssertion.RETRACTED)
+            .values_list('episode_id', flat=True))
+        if retracted:
+            for person_id, episodes in fetched_omop['episodes'].items():
+                fetched_omop['episodes'][person_id] = [
+                    episode for episode in episodes if episode.episode_id not in retracted]
+            total_omop_rows -= len(retracted)
+            self.stdout.write(f'  (left out {len(retracted):,} retracted line(s) of therapy)')
         episode_events = _episode_events(fetched_omop['episodes'])
         event_count = sum(len(rows) for rows in episode_events.values())
         total_omop_rows += event_count

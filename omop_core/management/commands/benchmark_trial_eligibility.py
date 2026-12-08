@@ -36,6 +36,7 @@ import json
 import os
 import platform
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -568,6 +569,7 @@ def _memory_gb():
 
 
 LOCAL_HOSTS = {'', 'localhost', '127.0.0.1', '::1'}
+_BENCHMARK_NAME = re.compile(r'(^|[^a-z0-9])(bench|test)([^a-z0-9]|$)')
 
 
 def is_benchmark_database():
@@ -575,12 +577,14 @@ def is_benchmark_database():
 
     The host alone does not say so: a deployment reached through a proxy or a
     tunnel answers on localhost. The benchmark commands that write, or that
-    load a whole cohort, refuse anything else unless told otherwise.
+    load a whole cohort, refuse anything else unless told otherwise. The name
+    must carry ``bench`` or ``test`` as a word of its own (``promop_bench``,
+    ``test_promop``): ``promop_latest`` is not a test database.
     """
     settings_dict = connection.settings_dict
     host = (settings_dict.get('HOST') or '').strip()
     name = str(settings_dict.get('NAME') or '').lower()
-    return (host in LOCAL_HOSTS or host.startswith('/')) and ('bench' in name or 'test' in name)
+    return (host in LOCAL_HOSTS or host.startswith('/')) and bool(_BENCHMARK_NAME.search(name))
 
 
 def environment():

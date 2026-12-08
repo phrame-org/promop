@@ -27,7 +27,7 @@ read. benchmark_trial_eligibility times the read; this command times the rest:
 
 The command WRITES: it re-derives every record in the cohort and creates, then
 drops, a materialized view. It refuses a database that is not on this machine,
-or whose name does not contain "bench" or "test", unless --allow-remote is
+or whose name does not have "bench" or "test" as a word, unless --allow-remote is
 given: a deployment reached through a proxy answers on localhost too.
 
 Usage:

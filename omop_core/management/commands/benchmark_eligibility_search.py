@@ -511,7 +511,9 @@ class Command(BaseCommand):
             plans = {name: _plan_summary(cursor, STATEMENTS[name]) for name in names} if options['explain'] else {}
 
         projection = set(results['projection'])
-        if not projection:
+        # Only when every statement returns nobody: a raw statement that finds
+        # patients the projection does not is a disagreement, reported below.
+        if not any(results.values()):
             raise CommandError(
                 f'No patient meets all {len(CRITERIA)} criteria, so the comparison shows nothing: three '
                 'statements that return nobody agree without having been compared. Use a cohort with '

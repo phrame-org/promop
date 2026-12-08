@@ -9,8 +9,12 @@ is still the old default and that nothing ever wrote:
   is left alone, so a value somebody entered is kept even when it equals the
   old default;
 * a boolean with an approved field mapping that names a concept is left alone
-  on every record: derivation can have stored it from an OMOP fact, and a
-  derived ``False`` is an answer. Re-deriving settles those records.
+  on every record: derivation can have stored it from an OMOP fact, a derived
+  ``False`` is an answer, and no row says which values those are. Derivation
+  sets such a field only for a patient who has the fact and never resets it,
+  so a record without one keeps the old default, and re-deriving does not
+  change that. The four mappings are seeded ``proposed``; an instance where a
+  curator approved one has to clear those records by its own review.
 
 Nothing here can be reversed: no row recorded that it held a default.
 """
@@ -49,8 +53,9 @@ def clear_unrecorded_defaults(apps, schema_editor):
     cleared = {}
     for field, default in _OLD_BOOLEAN_DEFAULTS.items():
         if field in derived:
-            logger.warning('0398: %s has an approved field mapping; its stored values are left for a '
-                           're-derivation to settle', field)
+            logger.warning('0398: %s has an approved field mapping, so a stored value may be derived; '
+                           'none was cleared, and a record with no fact for it keeps the former default',
+                           field)
             continue
         cleared[field] = never_written(field).filter(**{field: default}).update(**{field: None})
 
