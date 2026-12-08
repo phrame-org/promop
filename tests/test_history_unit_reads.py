@@ -149,6 +149,27 @@ def test_a_text_answer_has_no_unit(setup_units):
     assert (read['value_as_string'], read['stored_unit']) == ('positive', None)
 
 
+def test_a_single_write_answer_carries_the_read_fields(setup_units):
+    """The 201 body reads the same proven unit and code as a list row (#3140)."""
+    client, _, concept, _ = setup_units
+    person = PersonFactory()
+    type_concept = ConceptFactory()
+
+    response = client.post('/api/v1/measurements/?skip_refresh=true', {
+        'person': person.pk,
+        'measurement_concept': concept.pk,
+        'measurement_date': '2026-12-01',
+        'measurement_type_concept': type_concept.pk,
+        'measurement_source_value': concept.concept_code,
+        'value_as_number': '120',
+        'unit_source_value': 'mm[Hg]',
+    }, format='json')
+
+    assert response.status_code == 201, response.content
+    assert (response.json()['stored_unit'], response.json()['concept_code']) == (
+        'mm[Hg]', '33358-3')
+
+
 def test_an_observation_reads_its_stored_unit_and_code(setup_units):
     client, _, concept, _ = setup_units
     person = PersonFactory()

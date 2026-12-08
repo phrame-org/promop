@@ -10552,9 +10552,10 @@ class _OmopBulkCreateMixin:
 
         # The response carries the same read-only `stored_unit` / `concept_code`
         # as a list row, so resolve the joins here rather than per field (#3140).
-        related = [_UPSERT_KEYS[model_name][2]]
+        concept_field = _UPSERT_KEYS[model_name][2]
+        related = [concept_field]
         if model_name in ('Measurement', 'Observation'):
-            related.append('unit_concept')
+            related += [concept_field.replace('_concept', '_source_concept'), 'unit_concept']
         obj = model_cls.objects.select_related(*related).get(**{pk_field: row_id})
         response_serializer = self.get_serializer(obj)
         http_status = status.HTTP_201_CREATED if new_ids else status.HTTP_200_OK

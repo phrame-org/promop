@@ -20,7 +20,7 @@ import type { FieldDescriptor } from '@/hooks/useWritableFields';
 import { TAB_LAYOUT } from './tabLayout.generated';
 import type { TabLayoutSection } from './tabLayoutTypes';
 import { intentLabel, valueLabel } from '@/api/therapyLabels';
-import { displayUnitLabel, labelNamesUnit } from '@/federation/unitPresentation';
+import { displayUnitLabel } from '@/federation/unitPresentation';
 
 export type DiseaseType = 'breast' | 'lymphoma' | 'myeloma' | 'cll' | 'mcl' | 'other';
 
@@ -209,9 +209,6 @@ const relabel = (record: Row, name: string, label: string) => {
   // another unit must export the one it holds, not the label's default (#2610).
   const stored = record[`${name}_units`];
   if (typeof stored !== 'string' || !stored) return label;
-  // The label may already say it in a spelling the code does not: a heart-rate
-  // label says "bpm" for the shared `/min` code (#3140).
-  if (labelNamesUnit(label, stored)) return label;
   const shown = displayUnitLabel(stored) ?? stored;
   return label.replace(/\s*\(([^)]*)\)\s*$/, ` (${shown})`);
 };
