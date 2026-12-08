@@ -100,9 +100,17 @@ def test_a_secondary_pcl_is_the_primary_cancer_when_it_is_the_only_row():
         {'concept_name': 'Plasma cell leukemia secondary to multiple myeloma'})
 
     assert record.plasma_cell_leukemia is True
-    # The curated category table names the disease; the record at least keeps
-    # the diagnosis it was given rather than an empty disease.
-    assert record.disease
+    assert record.disease == 'Multiple Myeloma'
+
+
+def test_a_history_only_pcl_sets_the_flag_but_not_the_primary_cancer():
+    """The flag counts a past PCL; the record's current cancer does not."""
+    record = _record({'concept_name': 'History of plasma cell leukemia'})
+
+    assert record.plasma_cell_leukemia is True
+    # The record's disease is not the history phrase. (diagnosis_date keeps its
+    # pre-existing "earliest dated condition" fallback, which any row feeds.)
+    assert not record.disease
 
 
 def test_a_pcl_diagnosis_recorded_as_an_additional_diagnosis_sets_the_flag():
@@ -278,9 +286,23 @@ def test_the_retirement_migration_clears_a_pinned_answer():
     record.refresh_from_db()
     assert record.plasma_cell_leukemia is None
     assert 'plasma_cell_leukemia' not in (record.user_edited_fields or [])
-    assert RecordRevision.objects.filter(
-        patient_record_id=record.pk, field='plasma_cell_leukemia',
-    ).exists()
+    revision = RecordRevision.objects.get(
+        patient_record_id=record.pk, field='plasma_cell_leukemia')
+    assert revision.old_value == 'True'
+    assert revision.new_value is None
+
+
+def test_the_generated_pcl_condition_matches_its_remission_status():
+    """The synthetic diagnosis must not outrank the myeloma as the primary."""
+    from datetime import date
+
+    from omop_core.management.commands._mm_generator import Command
+
+    resource = Command()._pcl_condition_resource({'id': 'p1'}, date(2024, 1, 1))
+
+    assert resource['clinicalStatus']['coding'][0]['code'] == 'remission'
+    codes = {coding['code'] for coding in resource['code']['coding']}
+    assert {'95210003', 'C90.11'} <= codes
 
 
 def test_the_field_is_computed_and_not_writable():

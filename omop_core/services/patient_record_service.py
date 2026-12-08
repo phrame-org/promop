@@ -3003,6 +3003,13 @@ PLASMA_CELL_LEUKEMIA_NAME = re.compile(
 # The same diagnosis is not one when the name only raises or excludes it.
 # Deliberately narrower than NOT_CANCER_NAME: "secondary to" and "due to" are
 # how a genuine secondary PCL is spelled, and the SME decision counts it.
+# A row that records a past PCL sets the flag (trials exclude any history), but
+# it is not the record's current cancer: the primary selector has excluded it
+# all along through NOT_CANCER_NAME.
+PLASMA_CELL_LEUKEMIA_PAST_NAME = re.compile(
+    r'\bhistory of\b|\bh/o\b',
+    re.IGNORECASE,
+)
 PLASMA_CELL_LEUKEMIA_NOT_A_DIAGNOSIS = re.compile(
     r'\bsuspected\b|\bscreening\b|\brule[ds]? out\b|\brefuted\b|'
     r'\bnot diagnosed\b|\bdifferential\b',
@@ -3130,11 +3137,18 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
     # snapshot.conditions is ordered -condition_start_date (newest first).
     cancers = _cancer_conditions(snapshot.conditions)
-    if not cancers:
-        # A PCL name that says "secondary to"/"due to" is not a cancer to the
-        # shared name filter, but it is the record's diagnosis when no other
-        # cancer row exists; it is an MM-category disease (#2739).
-        cancers = [c for c in snapshot.conditions if _is_plasma_cell_leukemia(c)]
+    # A PCL name that says "secondary to"/"due to" is not a cancer to the shared
+    # name filter, but it is the record's diagnosis when no other cancer row
+    # exists; it is an MM-category disease (#2739). A history-only row sets the
+    # flag but is not the current cancer, so it is not promoted here.
+    pcl_only = not cancers
+    if pcl_only:
+        cancers = [
+            c for c in snapshot.conditions
+            if _is_plasma_cell_leukemia(c)
+            and not any(PLASMA_CELL_LEUKEMIA_PAST_NAME.search(name)
+                        for name in _condition_names(c))
+        ]
     cancer_condition = _primary_cancer_condition(person, snapshot, cancers)
     data['plasma_cell_leukemia'] = _plasma_cell_leukemia(snapshot.conditions)
 
@@ -3148,7 +3162,11 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         # disease, prefer it over the concept name. Non-CB rows (FHIR imports: source value is a
         # code or free text) are not recognized and keep the concept-first behavior.
         src = (cancer_condition.condition_source_value or '').strip()
-        if src and _canonicalize_disease(src).lower() in _CANONICAL_DISEASES:
+        if pcl_only:
+            # The curated category maps a PCL diagnosis to MM; a secondary-only
+            # phrase canonicalizes to no alias, so name the category directly.
+            raw_name = 'Multiple Myeloma'
+        elif src and _canonicalize_disease(src).lower() in _CANONICAL_DISEASES:
             raw_name = src
         else:
             raw_name = concept_name or src or ''

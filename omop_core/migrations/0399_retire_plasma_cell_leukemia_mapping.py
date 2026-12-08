@@ -102,9 +102,9 @@ def retire(apps, schema_editor):
             continue
         Revision.objects.using(alias).create(
             patient_record_id=record.pk, field=FIELD, changed_by='system',
-            old_value='' if record.plasma_cell_leukemia is None
-            else str(record.plasma_cell_leukemia).lower(),
-            new_value='',
+            old_value=(None if record.plasma_cell_leukemia is None
+                       else str(record.plasma_cell_leukemia)),
+            new_value=None,
         )
         Record.objects.using(alias).filter(pk=record.pk).update(
             plasma_cell_leukemia=None,
