@@ -124,6 +124,24 @@ def test_receptor_results_and_tnbc_are_unchanged():
     assert record.tnbc_status is True
 
 
+def test_receptor_results_are_read_by_loinc_source_value_at_concept_zero():
+    """A row imported where the vocabulary lacks its concept keeps the LOINC
+    code in measurement_source_value; the receptor readers must find it there,
+    as the lab readers do."""
+    person = PersonFactory()
+    unmapped = ConceptFactory(concept_id=0, concept_name='No matching concept', concept_code='0')
+    for code, value in (('16112-5', 'Positive'), ('16113-3', 'Negative'), ('48676-1', 'Equivocal')):
+        MeasurementFactory(
+            person=person, measurement_concept=unmapped, measurement_source_value=code,
+            value_as_string=value,
+        )
+    record = refresh_patient_record(person)
+    assert record.estrogen_receptor_status == 'Positive'
+    assert record.progesterone_receptor_status == 'Negative'
+    assert record.her2_status == 'Equivocal'
+    assert record.tnbc_status is False
+
+
 def test_impact_report_counts_exposure_without_writes():
     person = PersonFactory()
     record = PatientRecordFactory(person=person)

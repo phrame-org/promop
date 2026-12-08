@@ -201,8 +201,8 @@ export interface PatientInfo {
   
   // Labs
   ldh_u_l?: number;
-  pulmonary_function_test_result?: boolean;
-  bone_imaging_result?: boolean;
+  pulmonary_function_test_result?: boolean | null;
+  bone_imaging_result?: boolean | null;
   hiv_status?: boolean;
   hepatitis_b_status?: boolean;
   hepatitis_c_status?: boolean;

@@ -18,6 +18,16 @@ for clinical trial eligibility screening, via two query paths:
 | **PatientRecord** | Single indexed lookup on the `patient_record` table — the fast path used in production |
 | **Raw OMOP** | Reconstructs the same 20 fields live from `person`, `measurement`, `observation`, and `condition_occurrence` using 17 correlated subqueries |
 
+Both paths apply the same rules to the same rows, so they return the same fields: age in
+completed years from the birth date, the disease from the latest cancer condition (by concept
+name, or by source value where the row has no concept), and blood counts only where the row
+carries a unit the projection can read. The command prints, per field, how many patients each
+path returned a value for and how the two values compare.
+
+`benchmark_projection_costs` (Step 3b) times what the projection costs to keep: re-deriving a
+record, a materialized view as the alternative, bare-SQL reads, storage, and the break-even
+read count.
+
 ### 2. Full PatientRecord benchmark (`benchmark_patient_record`)
 
 Measures how long it takes to retrieve the **full PatientRecord** (~120
@@ -47,15 +57,21 @@ pip install -r requirements.txt
 ### 2. Set up a local PostgreSQL database
 
 ```bash
-# macOS — postgresql@14 via Homebrew
-brew services start postgresql@14
+# macOS — postgresql@18 with pgvector via Homebrew, on port 5433 (see AGENTS.md)
+brew install postgresql@18 pgvector
+echo "port = 5433" >> /opt/homebrew/var/postgresql@18/postgresql.conf
+brew services start postgresql@18
 
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U $(whoami) -d postgres \
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+psql -p 5433 -d postgres \
   -c "CREATE ROLE postgres WITH SUPERUSER CREATEDB CREATEROLE LOGIN;"
-
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
-  -c "CREATE DATABASE promop_dev OWNER postgres;"
+psql -p 5433 -U postgres -d postgres \
+  -c "CREATE DATABASE promop_bench OWNER postgres;"
 ```
+
+Use a database of its own for the benchmark. `benchmark_projection_costs` re-derives every
+record of the cohort and creates (then drops) a materialized view, and refuses a database
+that is not on this machine unless `--allow-remote` is passed.
 
 ### 3. Apply migrations
 
@@ -66,7 +82,7 @@ PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
 > overhead would land asymmetrically and flatter the ratio.
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py migrate --noinput
 ```
 
@@ -97,7 +113,7 @@ default search path.
 Download `synthea_bc_1000.json` from the Zenodo record above, then:
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py import_org_patients --input synthea_bc_1000.json
 ```
 
@@ -145,7 +161,7 @@ breast-cancer enrichment pass so `PatientRecord` can derive its fields from the 
 OMOP rows.
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py generate_import_enrich_synthea_bc \
     --count 100 \
     --output /tmp/synthea_bc_100.json \
@@ -189,7 +205,7 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 ## Step 2 — Verify the cohort
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py shell -c "
 from omop_core.models import PatientRecord
 qs = PatientRecord.objects.filter(organization__slug='synthea-bc')
@@ -201,14 +217,20 @@ print('ECOG set:          ', qs.exclude(ecog_performance_status=None).count())
 "
 ```
 
-All four counts should be 100.
+For a Route B cohort all four counts equal the cohort size. The published Route A cohort has
+1,000 patients with a disease, a hemoglobin and an ER status, and **no ECOG**: its export
+holds no performance-status rows. It also holds no measurement units, no vocabulary concepts
+(every concept is 0 after the import) and no `episode` rows, which decides what both benchmark
+paths can return from it: the blood counts (WBC, platelets, ANC) are read only with a unit,
+and the therapy-line fields are projected only from stored episodes, so all of those are
+empty in this cohort on either path.
 
 ---
 
 ## Step 3 — Trial-eligibility benchmark
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py benchmark_trial_eligibility \
     --org-slugs synthea-bc \
     --repeat 3 \
@@ -229,9 +251,9 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 
 | PatientRecord field | OMOP table | Lookup key |
 |---------------------|------------|-----------|
-| `patient_age` | `person` | `year_of_birth` (computed) |
+| `patient_age` | `person` | completed years from `year_of_birth`, `month_of_birth`, `day_of_birth` |
 | `gender` | `person` | `gender_concept.concept_name` |
-| `disease` | `condition_occurrence` | concept name contains cancer/neoplasm/carcinoma/… |
+| `disease` | `condition_occurrence` | concept name, or `condition_source_value` at concept 0, contains cancer/neoplasm/carcinoma/… |
 | `stage` | `measurement` / `observation` | LOINC 21908-9 |
 | `ecog_performance_status` | `observation` | concept name icontains `ecog` |
 | `karnofsky_performance_score` | `observation` | concept name icontains `karnofsky` |
@@ -292,7 +314,7 @@ The JSON output (`trial-eligibility-results.json`) has this shape:
 ## Step 4 — Full PatientRecord benchmark
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py benchmark_patient_record \
     --org-slugs synthea-bc \
     --disease-filter "" \
@@ -381,7 +403,7 @@ All "most recent" lookups order by `*_date DESC` and take the first row.
 
 | PatientRecord field | OMOP table | Source |
 |---------------------|------------|--------|
-| `patient_age` | `person` | `year_of_birth` (subtracted from current year) |
+| `patient_age` | `person` | Completed years from the birth date, computed when the record is saved |
 | `gender` | `person` | `gender_concept.concept_name` → M/F/U; fallback: `gender_source_value` |
 | `race` | `person` | `race_concept.concept_name`; fallback: `race_source_value` |
 | `ethnicity` | `person` | `ethnicity_concept.concept_name`; fallback: `ethnicity_source_value` |
@@ -409,25 +431,30 @@ All "most recent" lookups order by `*_date DESC` and take the first row.
 
 ### Treatment lines — `_get_treatment_data`
 
-Primary path uses `episode` + `episode_event` (OMOP Oncology extension) when
-available; fallback groups `drug_exposure` rows into regimen windows.
+Lines of therapy are projected from the stored `episode` + `episode_event` rows (OMOP
+Oncology extension) of the patient's primary cancer. A refresh builds no line from
+`drug_exposure`: a patient with drug exposures and no stored episode has no therapy-line
+fields. Episodes are written by the therapy-line editor and import, by reviewed ARTEMIS
+output, and by the rule-based service that runs when a FHIR bundle is imported
+(`infer_lot`), which is where drug exposures are grouped into lines.
 
 | PatientRecord field | OMOP table | Source |
 |---------------------|------------|--------|
-| `first_line_therapy` | `drug_exposure` / `episode` | Regimen name for episode_number=1 (or earliest drug window) |
+| `first_line_therapy` | `episode` | Regimen name of the stored line with episode_number=1 |
 | `first_line_therapy_id` | `episode` / `concept` | HemOnc concept_id for the regimen |
-| `first_line_date` | `episode` / `drug_exposure` | `episode_start_date` or `drug_exposure_start_date` |
+| `first_line_date` | `episode` | `episode_start_date` |
 | `first_line_start_date` | `episode` | `episode_start_date` |
 | `first_line_end_date` | `episode` | `episode_end_date` |
-| `second_line_therapy` | `drug_exposure` / `episode` | Regimen name for episode_number=2 |
+| `second_line_therapy` | `episode` | Regimen name of the stored line with episode_number=2 |
 | `second_line_therapy_id` | `episode` / `concept` | HemOnc concept_id |
-| `second_line_date` | `episode` / `drug_exposure` | Start date |
+| `second_line_date` | `episode` | Start date |
 | `second_line_start_date` | `episode` | `episode_start_date` |
 | `second_line_end_date` | `episode` | `episode_end_date` |
-| `later_therapy` | `drug_exposure` / `episode` | First regimen with episode_number ≥ 3 |
-| `later_date` | `episode` / `drug_exposure` | Start date of first later-line regimen |
-| `later_therapies` | `drug_exposure` / `episode` | JSON array of all regimens with episode_number ≥ 3 |
+| `later_therapy` | `episode` | First stored line with episode_number ≥ 3 |
+| `later_date` | `episode` | Start date of the first later line |
+| `later_therapies` | `episode` | JSON array of all stored lines with episode_number ≥ 3 |
 | `later_therapy_ids` | `episode` / `concept` | JSON array of HemOnc concept_ids |
+| `line_of_therapy`, `therapy_lines_count` | `episode` | Wording for, and count of, the stored lines |
 | `concomitant_medications` | `drug_exposure` | Up to 5 most-recent drug concept names |
 
 ### Vitals — `_get_vitals_data`
@@ -700,11 +727,11 @@ import a bundle you already have, for instance:
 
 ```bash
 # Generate only
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py generate_synthea_bc --count 100 --output /tmp/synthea_bc_100.json
 
 # Import an existing FHIR Bundle into OMOP under an org (creates the org if needed)
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py import_fhir_bundle \
     --file /tmp/synthea_bc_100.json \
     --org synthea-bc \
@@ -720,7 +747,7 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 
 **`No matching patients found` from a benchmark command** — verify the import:
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py shell -c "
 from omop_core.models import PatientRecord
 print(PatientRecord.objects.filter(organization__slug='synthea-bc').count())
@@ -728,8 +755,8 @@ print(PatientRecord.objects.filter(organization__slug='synthea-bc').count())
 ```
 
 **High concept remapping count during import** — expected on a fresh DB with
-no Athena vocabulary loaded. The benchmarks use `*_source_value` as fallback
-for all LOINC lookups, so concept remapping does not affect benchmark validity.
+no Athena vocabulary loaded. Both benchmark paths fall back to `*_source_value`
+for LOINC lookups and for the disease name, so they read the same rows either way.
 
 **Absolute latency higher than published numbers** — query latency is
 hardware- and cache-dependent. The published numbers used an Apple M-series
