@@ -721,8 +721,8 @@ class Command(BaseCommand):
                 'coding': [
                     {'system': 'http://snomed.info/sct', 'code': '95210003',
                      'display': 'Plasma cell leukemia'},
-                    {'system': 'http://hl7.org/fhir/sid/icd-10-cm', 'code': 'C90.10',
-                     'display': 'Plasma cell leukemia, not having achieved remission'},
+                    {'system': 'http://hl7.org/fhir/sid/icd-10-cm', 'code': 'C90.11',
+                     'display': 'Plasma cell leukemia, in remission'},
                 ],
                 'text': 'Plasma cell leukemia',
             },

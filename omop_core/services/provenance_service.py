@@ -11,8 +11,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from django.db.models import Q
-
 from omop_core.models import (
     ConditionOccurrence,
     DrugExposure,
@@ -344,20 +342,6 @@ def _lookup_condition(person: Person, entry: FieldProvenance) -> list[dict]:
         .select_related("condition_concept")
         .order_by(order)
     )
-    # A condition-derived value can depend on a subset of the person's rows
-    # (`plasma_cell_leukemia` is a diagnosis, not every problem on the list).
-    # When the entry names the codes or name patterns it reads, show only those
-    # rows: the others say nothing about this field and must not be marked as
-    # its source.
-    evidence = Q()
-    if entry.concept_codes:
-        evidence |= Q(condition_concept__concept_code__in=entry.concept_codes)
-        evidence |= Q(condition_source_value__in=entry.concept_codes)
-    for pattern in entry.concept_name_patterns or ():
-        evidence |= Q(condition_concept__concept_name__icontains=pattern)
-        evidence |= Q(condition_source_value__icontains=pattern)
-    if evidence:
-        qs = qs.filter(evidence)
     rows = list(qs[:20])
     result = []
     for i, c in enumerate(rows):

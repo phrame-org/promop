@@ -2701,13 +2701,6 @@ _DISEASE_ALIASES = {
     'myeloma (disorder)': 'Multiple Myeloma',
     'multiple myeloma': 'Multiple Myeloma',
     'multiple myeloma (disorder)': 'Multiple Myeloma',
-    # Plasma cell leukemia is an MM-category disease (#2739). The category
-    # table maps the SNOMED names; these aliases cover the source-only spellings
-    # the PCL matcher accepts, so the record still names the MM disease.
-    'plasma cell leukemia': 'Multiple Myeloma',
-    'plasma cell leukaemia': 'Multiple Myeloma',
-    'plasma cell leukemia in remission': 'Multiple Myeloma',
-    'plasma cell leukaemia in remission': 'Multiple Myeloma',
     'follicular lymphoma': 'Follicular Lymphoma',
     'follicular lymphoma (disorder)': 'Follicular Lymphoma',
     'chronic lymphocytic leukemia': 'Chronic Lymphocytic Leukemia',
@@ -3011,8 +3004,8 @@ PLASMA_CELL_LEUKEMIA_NAME = re.compile(
 # Deliberately narrower than NOT_CANCER_NAME: "secondary to" and "due to" are
 # how a genuine secondary PCL is spelled, and the SME decision counts it.
 PLASMA_CELL_LEUKEMIA_NOT_A_DIAGNOSIS = re.compile(
-    r'\bhistory of\b|\bh/o\b|\bsuspected\b|\bscreening\b|'
-    r'\brule[ds]? out\b|\brefuted\b|\bnot diagnosed\b',
+    r'\bsuspected\b|\bscreening\b|\brule[ds]? out\b|\brefuted\b|'
+    r'\bnot diagnosed\b|\bdifferential\b',
     re.IGNORECASE,
 )
 # ICD-10-CM plasma cell leukemia: C90.1 and its remission/relapse children.
@@ -3021,10 +3014,13 @@ PLASMA_CELL_LEUKEMIA_ICD_CODES = frozenset({'C90.1', 'C90.10', 'C90.11', 'C90.12
 # the bulk FHIR import stores ``text or code``, and a vocabulary without the
 # concept leaves ``condition_concept_id`` at 0.
 PLASMA_CELL_LEUKEMIA_CONCEPT_CODE = '95210003'
-# A problem-list row that says the diagnosis is only being considered is not a
-# recorded diagnosis. Remission, resolved and "history of" still count: the
-# SME decision is that a past PCL stays PCL (#2739).
-PLASMA_CELL_LEUKEMIA_RULED_OUT = ('rule out', 'ruled out', 'refuted')
+# A row that says the diagnosis is only being considered (or has been refuted)
+# is not a recorded diagnosis. Remission, resolved and "history of" still count:
+# the SME decision is that a past PCL stays PCL, and trials exclude any history
+# (#2739).
+PLASMA_CELL_LEUKEMIA_RULED_OUT = (
+    'rule out', 'ruled out', 'refuted', 'differential',
+)
 
 # A cancer that has spread to a site, naming the site and not the cancer
 # (#2181). Metastatic melanoma or lung cancer name their cancer and are not
@@ -3086,15 +3082,24 @@ def _is_plasma_cell_leukemia(condition) -> bool:
     """
     if condition.is_erroneous or _is_current_state_answer(condition):
         return False
-    status = (condition_clinical_status(condition) or '').casefold()
+    # The FHIR sync stores clinicalStatus and verificationStatus on the row's
+    # own columns, while other writers use the concept/source pair the helper
+    # reads; a refuted row from either path is not a diagnosis.
+    status = ' '.join(filter(None, (
+        condition_clinical_status(condition),
+        getattr(condition, 'condition_clinical_status', ''),
+        getattr(condition, 'condition_verification_status', ''),
+    ))).casefold()
     if any(marker in status for marker in PLASMA_CELL_LEUKEMIA_RULED_OUT):
         return False
     concept = condition.condition_concept if condition.condition_concept_id else None
     source_value = (condition.condition_source_value or '').strip()
+    from omop_core.services.chronic_conditions import normalize_icd10cm
+    icd_code = normalize_icd10cm(source_value)
     if (
         (getattr(concept, 'concept_code', '') or '').strip() == PLASMA_CELL_LEUKEMIA_CONCEPT_CODE
         or source_value == PLASMA_CELL_LEUKEMIA_CONCEPT_CODE
-        or source_value.upper() in PLASMA_CELL_LEUKEMIA_ICD_CODES
+        or (icd_code is not None and icd_code in PLASMA_CELL_LEUKEMIA_ICD_CODES)
     ):
         return True
     for name in _condition_names(condition):
@@ -3125,6 +3130,11 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
     # snapshot.conditions is ordered -condition_start_date (newest first).
     cancers = _cancer_conditions(snapshot.conditions)
+    if not cancers:
+        # A PCL name that says "secondary to"/"due to" is not a cancer to the
+        # shared name filter, but it is the record's diagnosis when no other
+        # cancer row exists; it is an MM-category disease (#2739).
+        cancers = [c for c in snapshot.conditions if _is_plasma_cell_leukemia(c)]
     cancer_condition = _primary_cancer_condition(person, snapshot, cancers)
     data['plasma_cell_leukemia'] = _plasma_cell_leukemia(snapshot.conditions)
 

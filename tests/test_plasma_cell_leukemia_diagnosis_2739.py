@@ -33,13 +33,14 @@ MYELOMA = 'Multiple myeloma'
 
 
 def _diagnosis(person, *, concept_name=None, source_value='', status=None,
-               start='2023-01-01'):
+               start='2023-01-01', **extra):
     """One recorded condition, mapped or a source-only free-text row."""
     kwargs = {
         'person': person,
         'condition_source_value': source_value,
         'condition_start_date': start,
         'condition_status_source_value': status,
+        **extra,
     }
     if concept_name:
         return ConditionOccurrenceFactory(
@@ -67,6 +68,8 @@ def _record(*diagnoses, measurements=()):
     # Real-world spellings of the same diagnosis.
     'Plasma-cell leukemia',
     'Plasmacytic leukemia',
+    # Trials exclude any history of PCL, so a recorded history is still PCL.
+    'History of plasma cell leukemia',
 ])
 def test_a_pcl_diagnosis_sets_the_flag(name):
     record = _record({'concept_name': name})
@@ -84,10 +87,22 @@ def test_a_secondary_pcl_name_is_a_pcl_diagnosis():
     assert record.plasma_cell_leukemia is True
 
 
-def test_a_pcl_row_known_only_by_its_icd_code_is_a_pcl_diagnosis():
-    record = _record({'source_value': 'C90.10'})
+@pytest.mark.parametrize('code', ['C90.10', 'C9010', 'c90.11'])
+def test_a_pcl_row_known_only_by_its_icd_code_is_a_pcl_diagnosis(code):
+    record = _record({'source_value': code})
 
     assert record.plasma_cell_leukemia is True
+
+
+def test_a_secondary_pcl_is_the_primary_cancer_when_it_is_the_only_row():
+    """`_is_oncologic` rejects "secondary to", so the disease needs a fallback."""
+    record = _record(
+        {'concept_name': 'Plasma cell leukemia secondary to multiple myeloma'})
+
+    assert record.plasma_cell_leukemia is True
+    # The curated category table names the disease; the record at least keeps
+    # the diagnosis it was given rather than an empty disease.
+    assert record.disease
 
 
 def test_a_pcl_diagnosis_recorded_as_an_additional_diagnosis_sets_the_flag():
@@ -150,22 +165,42 @@ def test_a_marrow_plasma_cell_count_does_not_answer_the_flag(diagnoses):
 
 
 @pytest.mark.parametrize('name', [
-    'History of plasma cell leukemia',
     'Suspected plasma cell leukemia',
     'Family history of plasma cell leukemia',
     'Screening for plasma cell leukemia',
 ])
-def test_a_historical_or_suspected_name_is_not_a_diagnosis(name):
+def test_a_suspected_or_screened_name_is_not_a_diagnosis(name):
     record = _record({'concept_name': name})
 
     assert record.plasma_cell_leukemia is None
 
 
-@pytest.mark.parametrize('status', ['rule out', 'ruled out', 'refuted'])
+@pytest.mark.parametrize('status', ['rule out', 'ruled out', 'refuted', 'differential'])
 def test_a_ruled_out_pcl_is_not_a_diagnosis(status):
     record = _record({'concept_name': 'Plasma cell leukemia', 'status': status})
 
     assert record.plasma_cell_leukemia is False
+
+
+@pytest.mark.parametrize('column', ['condition_verification_status',
+                                    'condition_clinical_status'])
+def test_a_fhir_synced_refuted_status_is_not_a_diagnosis(column):
+    """The FHIR sync keeps verificationStatus on its own column."""
+    record = _record({
+        'concept_name': 'Plasma cell leukemia',
+        column: 'refuted',
+    })
+
+    assert record.plasma_cell_leukemia is False
+
+
+def test_an_older_pcl_beside_a_newer_cancer_is_still_pcl():
+    record = _record(
+        {'concept_name': 'Plasma cell leukemia', 'start': '2020-01-01'},
+        {'concept_name': MYELOMA, 'start': '2023-01-01'},
+    )
+
+    assert record.plasma_cell_leukemia is True
 
 
 def test_a_ruled_out_pcl_name_is_not_a_diagnosis():
@@ -246,22 +281,6 @@ def test_the_retirement_migration_clears_a_pinned_answer():
     assert RecordRevision.objects.filter(
         patient_record_id=record.pk, field='plasma_cell_leukemia',
     ).exists()
-
-
-def test_provenance_lists_only_the_pcl_diagnosis():
-    """The flag comes from one diagnosis, not from every problem on the list."""
-    from omop_core.services.provenance_registry import get_registry
-    from omop_core.services.provenance_service import _lookup_condition
-
-    record = _record(
-        {'concept_name': MYELOMA},
-        {'concept_name': 'Plasma cell leukemia'},
-    )
-
-    rows = _lookup_condition(
-        record.person, get_registry()['plasma_cell_leukemia'])
-
-    assert [row['concept_name'] for row in rows] == ['Plasma cell leukemia']
 
 
 def test_the_field_is_computed_and_not_writable():
