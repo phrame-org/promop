@@ -14,7 +14,7 @@ Each patient includes all attributes screened by the EXACT eligibility engine:
   - Prior lines of therapy (MM-specific regimens) with outcomes
   - Stem cell transplant history (ASCT/allo/tandem/pre/post/ineligible)
   - Refractory status (lenalidomide, bortezomib, daratumumab, PI, IMiD, CD38)
-  - Plasma cell leukemia status
+  - Plasma cell leukemia diagnosis (derived from the Condition resource)
   - Measurable disease (IMWG)
   - Standard labs: CBC (ANC, WBC, RBC, Hgb, plt), CMP (Na, K, Ca, BUN, creatinine),
     LFTs (AST, ALT, ALP, bilirubin, albumin), LDH, ejection fraction
@@ -259,6 +259,10 @@ class Command(BaseCommand):
 
         _entry(self._patient_resource(p))
         _entry(self._condition_resource(p, diag_date))
+        if p['plasma_cell_leukemia']:
+            # The flag is derived from a diagnosis, not from a boolean fact
+            # (#2739), so the bundle carries the diagnosis itself.
+            _entry(self._pcl_condition_resource(p, diag_date))
         for enc in self._encounters(p, diag_date):
             _entry(enc)
 
@@ -633,8 +637,6 @@ class Command(BaseCommand):
                  'valueString': ','.join(p['cytogenetics']) if p['cytogenetics'] else ''},
                 {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-refractory-status',
                  'valueString': ','.join(p['refractory']) if p['refractory'] else ''},
-                {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-plasma-cell-leukemia',
-                 'valueBoolean': p['plasma_cell_leukemia']},
                 {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-disease-progression',
                  'valueString': p['progression']},
                 {'url': 'https://healthkey.ai/fhir/StructureDefinition/mm-measurable-disease-imwg',
@@ -688,6 +690,40 @@ class Command(BaseCommand):
                 f"prior lines: {p['prior_lines']}, "
                 f"SCT: {p['sct_history']}"
             )}],
+        }
+
+    def _pcl_condition_resource(self, p, diag_date):
+        """A recorded plasma cell leukemia diagnosis (#2739).
+
+        The PatientRecord flag is derived from this condition, so the bundle
+        carries a diagnosis instead of the retired boolean observation on
+        LOINC 47082-2 (a marrow plasma-cell count). PCL most often develops
+        from existing myeloma, so its onset follows the myeloma diagnosis.
+        """
+        onset = diag_date + timedelta(days=random.randint(30, 365))
+        date_str = onset.strftime('%Y-%m-%d')
+        return {
+            'resourceType': 'Condition',
+            'id': f"cond-pcl-{p['id']}",
+            'clinicalStatus': {'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-clinical',
+                                           'code': 'active'}]},
+            'verificationStatus': {'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-ver-status',
+                                               'code': 'confirmed'}]},
+            'category': [{'coding': [{'system': 'http://terminology.hl7.org/CodeSystem/condition-category',
+                                      'code': 'encounter-diagnosis'}]}],
+            'code': {
+                'coding': [
+                    {'system': 'http://snomed.info/sct', 'code': '95210003',
+                     'display': 'Plasma cell leukemia'},
+                    {'system': 'http://hl7.org/fhir/sid/icd-10-cm', 'code': 'C90.10',
+                     'display': 'Plasma cell leukemia, not having achieved remission'},
+                ],
+                'text': 'Plasma cell leukemia',
+            },
+            'subject': {'reference': f"Patient/{p['id']}"},
+            'onsetDateTime': date_str,
+            'recordedDate': date_str,
+            'note': [{'text': 'Secondary plasma cell leukemia arising from multiple myeloma.'}],
         }
 
     def _obs(self, pid, obs_id, loinc, display, category, date_str, value_type, value, unit=None, unit_system=None,
@@ -1218,10 +1254,6 @@ class Command(BaseCommand):
         pid = p['id']
         dt = diag_date.strftime('%Y-%m-%d')
         obs_list = []
-        obs_list.append(self._obs(
-            pid, f"obs-{pid}-pcl", '47082-2', 'Plasma cell leukemia',
-            'laboratory', dt, 'boolean', p['plasma_cell_leukemia'],
-        ))
         obs_list.append(self._obs(
             pid, f"obs-{pid}-measurable-imwg", '85598-2',
             'Measurable disease per IMWG criteria',

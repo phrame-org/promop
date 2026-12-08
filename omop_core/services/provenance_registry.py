@@ -351,13 +351,19 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
 
     # --- MM-specific fields ---
     "plasma_cell_leukemia": FieldProvenance(
-        omop_table="Measurement,Observation",
-        lookup_strategy="loinc",
-        concept_codes=["47082-2"],
-        source_values=["47082-2"],
-        extractor="_get_mm_specific_data",
-        selection_rule="latest",
-        description="Plasma cell leukemia by LOINC 47082-2",
+        omop_table="ConditionOccurrence",
+        lookup_strategy="condition",
+        concept_codes=["95210003"],
+        concept_name_patterns=["plasma cell leuk"],
+        extractor="_get_disease_data",
+        selection_rule="boolean",
+        description=(
+            "A recorded plasma cell leukemia diagnosis (#2739). A PCL "
+            "diagnosis, in remission or secondary, is True; another recorded "
+            "cancer with no PCL diagnosis is False; no recorded cancer is "
+            "unknown. LOINC 47082-2 is a marrow plasma-cell count and is not "
+            "read."
+        ),
     ),
     "bone_lesions": FieldProvenance(
         omop_table="Observation",

@@ -38,6 +38,7 @@ def _record():
     ('meets_crab', ['serum_calcium_mg_dl', 'creatinine_clearance_ml_min']),
     ('meets_slim', ['clonal_plasma_cells', 'kappa_flc']),
     ('bone_lesion_presence', ['bone_lesions']),
+    ('plasma_cell_leukemia', []),
 ])
 def test_a_native_direct_assignment_is_ignored_as_in_dev(client, field, inputs):
     """The native path keeps dev's contract: a computed field is dropped, not a

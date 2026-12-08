@@ -524,6 +524,11 @@ _COMPUTED_INPUTS = {
         'clonal_plasma_cells', 'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
     ],
     'disease_slug': ['disease'],
+    # A diagnosis, not a lab result (#2739): read off OMOP condition facts,
+    # never from LOINC 47082-2. There is no record field to edit (the disease
+    # title canonicalizes PCL into the MM category), so a client shows it
+    # read-only.
+    'plasma_cell_leukemia': [],
     # These two have no record component at all: they are read off OMOP condition
     # facts (SNOMED 40733004 / 363346000). Computed with no inputs, so a client
     # shows the value read-only instead of offering a field that cannot exist.

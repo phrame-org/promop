@@ -414,6 +414,7 @@ All "most recent" lookups order by `*_date DESC` and take the first row.
 | `diagnosis_date` | `condition_occurrence` | `condition_start_date` of the matched cancer condition; fallback: earliest `condition_start_date` for any condition |
 | `condition_clinical_status` | `condition_occurrence` | Most-recent `condition_status_concept.concept_name` or `condition_status_source_value` mapped to: active / remission / relapse / resolved |
 | `disease_slug` | — | URL-safe slug derived from `disease` field |
+| `plasma_cell_leukemia` | `condition_occurrence` | A recorded PCL diagnosis (`plasma cell leukaemia`/`leukemia`, remission and secondary included) → `True`; another recorded cancer with none → `False`; no recorded cancer → unknown (#2739) |
 
 ### Treatment lines — `_get_treatment_data`
 
@@ -628,7 +629,6 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 
 | PatientRecord field | OMOP table | LOINC |
 |---------------------|------------|-------|
-| `plasma_cell_leukemia` | `measurement` | 47082-2 |
 | `bone_lesions` | `measurement` | 24646-7 |
 | `meets_crab` | `measurement` | 89599-5 |
 | `meets_slim` | — | derived from `kappa_flc`, `lambda_flc`, `clonal_plasma_cells` |

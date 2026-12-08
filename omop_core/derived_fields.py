@@ -21,6 +21,8 @@ _OMOP_DERIVED_FIELDS = [
     # Disease / condition
     'disease', 'diagnosis_date', 'diagnosis_date_precision',
     'death_date', 'condition_clinical_status', 'disease_slug', 'disease_slugs',
+    # A diagnosis on the record, not a lab result (#2739).
+    'plasma_cell_leukemia',
     'active_infection_status', 'no_active_infection_status',
     'active_malignancies', 'no_other_active_malignancies',
     # Therapy lines
@@ -97,7 +99,7 @@ _OMOP_DERIVED_FIELDS = [
     'kappa_flc', 'lambda_flc', 'clonal_plasma_cells', 'kappa_lambda_ratio',
     'involved_uninvolved_ratio',
     # MM boolean/coded fields (derived by _get_mm_specific_data)
-    'plasma_cell_leukemia', 'bone_lesions', 'bone_lesion_presence',
+    'bone_lesions', 'bone_lesion_presence',
     'crab_reference_bounds', 'meets_crab', 'meets_slim',
     # MM cytogenetics + SCT (derived by _get_sct_cytogenetic_data)
     'cytogenetic_markers', 'sct_date', 'sct_date_precision',

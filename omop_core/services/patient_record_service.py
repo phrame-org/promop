@@ -2990,6 +2990,17 @@ NOT_CANCER_NAME = re.compile(
     re.IGNORECASE,
 )
 
+# A recorded diagnosis of plasma cell leukemia, the one diagnosis the
+# `plasma_cell_leukemia` flag stands for (#2739). The flag is not a marrow
+# plasma-cell count (LOINC 47082-2) and is not the MM category: PCL in
+# remission and a secondary PCL are still PCL, so it is matched on the
+# diagnosis name before any category canonicalization. Both spellings occur in
+# imported source text; SNOMED's concept name uses the American one.
+PLASMA_CELL_LEUKEMIA_NAME = re.compile(
+    r'\bplasma\s+cell\s+leu[ck]a?emia\b',
+    re.IGNORECASE,
+)
+
 # A cancer that has spread to a site, naming the site and not the cancer
 # (#2181). Metastatic melanoma or lung cancer name their cancer and are not
 # matched.
@@ -3032,6 +3043,37 @@ def _cancer_conditions(conditions) -> list:
     return primaries or cancers
 
 
+def _is_plasma_cell_leukemia(condition) -> bool:
+    """Whether one recorded condition is a PCL diagnosis (#2739).
+
+    A PCL row is a cancer even where `_is_oncologic` misses it (British
+    "leukaemia" in an imported source spelling), so the match reads the names
+    directly. It still honours the shared exclusions: an erroneous row, a
+    pinned current-state answer, and a name that says the diagnosis is
+    historical or only suspected are not the diagnosis.
+    """
+    if condition.is_erroneous or _is_current_state_answer(condition):
+        return False
+    for name in _condition_names(condition):
+        if not name or _is_context_only_disease(name) or NOT_CANCER_NAME.search(name):
+            continue
+        if PLASMA_CELL_LEUKEMIA_NAME.search(name):
+            return True
+    return False
+
+
+def _plasma_cell_leukemia(conditions) -> bool | None:
+    """The PCL flag from the recorded diagnoses (#2739).
+
+    True when any diagnosis is PCL -- remission and a secondary PCL count --
+    False when another cancer is recorded and none of the diagnoses is PCL,
+    and unknown when no cancer diagnosis is recorded at all.
+    """
+    if any(_is_plasma_cell_leukemia(c) for c in conditions):
+        return True
+    return False if _cancer_conditions(conditions) else None
+
+
 def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
@@ -3039,6 +3081,7 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # snapshot.conditions is ordered -condition_start_date (newest first).
     cancers = _cancer_conditions(snapshot.conditions)
     cancer_condition = _primary_cancer_condition(person, snapshot, cancers)
+    data['plasma_cell_leukemia'] = _plasma_cell_leukemia(snapshot.conditions)
 
     if cancer_condition:
         # Prefer source_value when concept is unmapped (id=0 / sentinel). [dev's helper]
@@ -6041,8 +6084,10 @@ def _get_mm_specific_data(
     """Derive MM-specific boolean and coded fields from OMOP Observation table.
 
     Covers fields the lab routing cannot derive (boolean / string-valued
-    observations): plasma_cell_leukemia, bone_lesions, an explicit meets_crab
-    fact, and meets_slim. Without an explicit fact, meets_crab comes from
+    observations): bone_lesions, an explicit meets_crab fact, and meets_slim.
+    `plasma_cell_leukemia` is a diagnosis and is read in `_get_disease_data`
+    (#2739); LOINC 47082-2 is a marrow plasma-cell count and never set it.
+    Without an explicit fact, meets_crab comes from
     :func:`derive_meets_crab` at the end of :func:`refresh_patient_record`.
     Uses measurement_source_value as the LOINC lookup since Concept rows may not
     be loaded in all environments.
@@ -6054,7 +6099,6 @@ def _get_mm_specific_data(
     # rows, but some environments keep them in Observation, so both tables are
     # read below.
     MM_LOINC_CODES = {
-        '47082-2': 'plasma_cell_leukemia',   # Plasma cell leukemia status (boolean)
         '89599-5': 'meets_crab',              # CRAB criteria met (boolean)
     }
     # `bone_lesions` is a count bucket, not presence (#3076). Only the local
