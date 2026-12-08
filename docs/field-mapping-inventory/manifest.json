@@ -329785,9 +329785,9 @@
       "field_projection": {
         "omop_table": "observation",
         "endpoint": "POST /api/v1/observations/",
-        "concept_id": 2100000002,
+        "concept_id": 1617595,
         "type_concept_id": 32817,
-        "source_value": "246456005"
+        "source_value": "97509-4"
       },
       "implementation_contract": {
         "status": "field_destination_recorded",
@@ -329856,9 +329856,9 @@
       "field_projection": {
         "omop_table": "observation",
         "endpoint": "POST /api/v1/observations/",
-        "concept_id": 2100000002,
+        "concept_id": 1617595,
         "type_concept_id": 32817,
-        "source_value": "246456005"
+        "source_value": "97509-4"
       },
       "implementation_contract": {
         "status": "field_destination_recorded",
@@ -329926,9 +329926,9 @@
       "field_projection": {
         "omop_table": "observation",
         "endpoint": "POST /api/v1/observations/",
-        "concept_id": 2100000002,
+        "concept_id": 1617595,
         "type_concept_id": 32817,
-        "source_value": "246456005"
+        "source_value": "97509-4"
       },
       "implementation_contract": {
         "status": "field_destination_recorded",
@@ -329997,9 +329997,9 @@
       "field_projection": {
         "omop_table": "observation",
         "endpoint": "POST /api/v1/observations/",
-        "concept_id": 2100000002,
+        "concept_id": 1617595,
         "type_concept_id": 32817,
-        "source_value": "246456005"
+        "source_value": "97509-4"
       },
       "implementation_contract": {
         "status": "field_destination_recorded",
@@ -330064,9 +330064,9 @@
       "field_projection": {
         "omop_table": "observation",
         "endpoint": "POST /api/v1/observations/",
-        "concept_id": 2100000002,
+        "concept_id": 1617595,
         "type_concept_id": 32817,
-        "source_value": "246456005"
+        "source_value": "97509-4"
       },
       "implementation_contract": {
         "status": "field_destination_recorded",
@@ -341778,8 +341778,8 @@
       "retired": null,
       "replacement_aliases": [],
       "field_projection": {
-        "omop_table": "measurement",
-        "endpoint": "POST /api/v1/measurements/",
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
         "concept_id": 4160340,
         "type_concept_id": 32817,
         "source_value": "371469007"
@@ -341845,8 +341845,8 @@
       "retired": null,
       "replacement_aliases": [],
       "field_projection": {
-        "omop_table": "measurement",
-        "endpoint": "POST /api/v1/measurements/",
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
         "concept_id": 4160340,
         "type_concept_id": 32817,
         "source_value": "371469007"
@@ -341912,8 +341912,8 @@
       "retired": null,
       "replacement_aliases": [],
       "field_projection": {
-        "omop_table": "measurement",
-        "endpoint": "POST /api/v1/measurements/",
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
         "concept_id": 4160340,
         "type_concept_id": 32817,
         "source_value": "371469007"
@@ -341979,8 +341979,8 @@
       "retired": null,
       "replacement_aliases": [],
       "field_projection": {
-        "omop_table": "measurement",
-        "endpoint": "POST /api/v1/measurements/",
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
         "concept_id": 4160340,
         "type_concept_id": 32817,
         "source_value": "371469007"
@@ -504549,7 +504549,7 @@
           "vocabulary_id": "SNOMED",
           "concept_code": "371469007",
           "unit": "",
-          "omop_table": "Measurement",
+          "omop_table": "Observation",
           "status": "approved",
           "reviewed_at": "2026-09-05 01:34:52.119238+00:00",
           "concept_id": 4160340,
@@ -504612,7 +504612,6 @@
         "semantic_approval": false
       },
       "validation_flags": [
-        "existing_mapping_domain_disagrees_with_table",
         "existing_candidate_fails_mechanical_screen"
       ]
     },
@@ -505664,7 +505663,7 @@
           "multiple": false,
           "source_value": "",
           "type_concept_id": null,
-          "value_kind": "string",
+          "value_kind": "boolean",
           "value_vocabulary": "",
           "provenance": ""
         }
@@ -515419,12 +515418,12 @@
           "id": 168,
           "field_name": "planned_therapies",
           "vocabulary_id": "SNOMED",
-          "concept_code": "410942007",
+          "concept_code": "405613005",
           "unit": "",
           "omop_table": "Observation",
-          "status": "proposed",
+          "status": "approved",
           "reviewed_at": null,
-          "concept_id": 4254051,
+          "concept_id": 4226140,
           "multiple": false,
           "source_value": "",
           "type_concept_id": null,
@@ -515434,17 +515433,17 @@
         }
       ],
       "candidate_ids": [
-        4254051
+        4226140
       ],
       "search_evidence": [
         {
           "method": "existing_exact_code_or_fk",
           "vocabulary_code": [
             "SNOMED",
-            "410942007"
+            "405613005"
           ],
-          "resolved_id": 4254051,
-          "stored_id": 4254051,
+          "resolved_id": 4226140,
+          "stored_id": 4226140,
           "identity_conflict": false
         }
       ],
@@ -515472,7 +515471,6 @@
         "semantic_approval": false
       },
       "validation_flags": [
-        "existing_mapping_domain_disagrees_with_table",
         "existing_candidate_fails_mechanical_screen"
       ]
     },
@@ -526538,33 +526536,33 @@
         {
           "id": 127,
           "field_name": "disease_activity",
-          "vocabulary_id": "SNOMED",
-          "concept_code": "246456005",
+          "vocabulary_id": "LOINC",
+          "concept_code": "97509-4",
           "unit": "",
           "omop_table": "Observation",
           "status": "approved",
           "reviewed_at": "2026-08-30 11:30:55.403061+00:00",
-          "concept_id": 2100000002,
+          "concept_id": 1617595,
           "multiple": false,
           "source_value": "",
           "type_concept_id": null,
-          "value_kind": "",
+          "value_kind": "concept",
           "value_vocabulary": "",
           "provenance": ""
         }
       ],
       "candidate_ids": [
-        2100000002
+        1617595
       ],
       "search_evidence": [
         {
           "method": "existing_exact_code_or_fk",
           "vocabulary_code": [
-            "SNOMED",
-            "246456005"
+            "LOINC",
+            "97509-4"
           ],
-          "resolved_id": 2100000002,
-          "stored_id": 2100000002,
+          "resolved_id": 1617595,
+          "stored_id": 1617595,
           "identity_conflict": false
         }
       ],
@@ -526591,9 +526589,7 @@
         "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
         "semantic_approval": false
       },
-      "validation_flags": [
-        "existing_candidate_fails_mechanical_screen"
-      ]
+      "validation_flags": []
     },
     {
       "id": "d98c84ad0644c23eb247be79",
@@ -527236,32 +527232,32 @@
           "id": 67,
           "field_name": "toxicity_grade",
           "vocabulary_id": "SNOMED",
-          "concept_code": "246112005",
+          "concept_code": "446401000124104",
           "unit": "",
           "omop_table": "Observation",
           "status": "proposed",
           "reviewed_at": null,
-          "concept_id": 4077563,
+          "concept_id": 763789,
           "multiple": false,
           "source_value": "",
           "type_concept_id": null,
-          "value_kind": "",
+          "value_kind": "number",
           "value_vocabulary": "",
           "provenance": ""
         }
       ],
       "candidate_ids": [
-        4077563
+        763789
       ],
       "search_evidence": [
         {
           "method": "existing_exact_code_or_fk",
           "vocabulary_code": [
             "SNOMED",
-            "246112005"
+            "446401000124104"
           ],
-          "resolved_id": 4077563,
-          "stored_id": 4077563,
+          "resolved_id": 763789,
+          "stored_id": 763789,
           "identity_conflict": false
         }
       ],
@@ -549128,7 +549124,7 @@
         "multiple": false,
         "source_value": "",
         "type_concept_id": null,
-        "value_kind": "string",
+        "value_kind": "boolean",
         "value_vocabulary": "",
         "provenance": ""
       },
@@ -550037,16 +550033,16 @@
         "id": 67,
         "field_name": "toxicity_grade",
         "vocabulary_id": "SNOMED",
-        "concept_code": "246112005",
+        "concept_code": "446401000124104",
         "unit": "",
         "omop_table": "Observation",
         "status": "proposed",
         "reviewed_at": null,
-        "concept_id": 4077563,
+        "concept_id": 763789,
         "multiple": false,
         "source_value": "",
         "type_concept_id": null,
-        "value_kind": "",
+        "value_kind": "number",
         "value_vocabulary": "",
         "provenance": ""
       },
@@ -550056,7 +550052,7 @@
         "vocabulary_id": "SNOMED",
         "concept_code": "371469007",
         "unit": "",
-        "omop_table": "Measurement",
+        "omop_table": "Observation",
         "status": "approved",
         "reviewed_at": "2026-09-05 01:34:52.119238+00:00",
         "concept_id": 4160340,
@@ -551056,17 +551052,17 @@
       {
         "id": 127,
         "field_name": "disease_activity",
-        "vocabulary_id": "SNOMED",
-        "concept_code": "246456005",
+        "vocabulary_id": "LOINC",
+        "concept_code": "97509-4",
         "unit": "",
         "omop_table": "Observation",
         "status": "approved",
         "reviewed_at": "2026-08-30 11:30:55.403061+00:00",
-        "concept_id": 2100000002,
+        "concept_id": 1617595,
         "multiple": false,
         "source_value": "",
         "type_concept_id": null,
-        "value_kind": "",
+        "value_kind": "concept",
         "value_vocabulary": "",
         "provenance": ""
       },
@@ -551737,12 +551733,12 @@
         "id": 168,
         "field_name": "planned_therapies",
         "vocabulary_id": "SNOMED",
-        "concept_code": "410942007",
+        "concept_code": "405613005",
         "unit": "",
         "omop_table": "Observation",
-        "status": "proposed",
+        "status": "approved",
         "reviewed_at": null,
-        "concept_id": 4254051,
+        "concept_id": 4226140,
         "multiple": false,
         "source_value": "",
         "type_concept_id": null,
@@ -579647,14 +579643,14 @@
         "kind": "direct",
         "writable": true,
         "target": "patient_record",
-        "value_kind": "string",
+        "value_kind": "concept",
         "curated": true,
         "projection": {
           "omop_table": "observation",
           "endpoint": "POST /api/v1/observations/",
-          "concept_id": 2100000002,
+          "concept_id": 1617595,
           "type_concept_id": 32817,
-          "source_value": "246456005"
+          "source_value": "97509-4"
         },
         "options": [
           {
@@ -580514,7 +580510,7 @@
         "kind": "direct",
         "writable": true,
         "target": "patient_record",
-        "value_kind": "string",
+        "value_kind": "boolean",
         "curated": true,
         "projection": {
           "omop_table": "observation",
@@ -581579,7 +581575,15 @@
         "kind": "direct",
         "writable": true,
         "target": "patient_record",
-        "value_kind": "string"
+        "value_kind": "string",
+        "projection": {
+          "omop_table": "observation",
+          "endpoint": "POST /api/v1/observations/",
+          "concept_id": 4226140,
+          "type_concept_id": 32817,
+          "source_value": "405613005"
+        },
+        "curated": true
       },
       "plasma_cell_leukemia": {
         "kind": "direct",
@@ -582860,8 +582864,8 @@
         "value_kind": "string",
         "curated": true,
         "projection": {
-          "omop_table": "measurement",
-          "endpoint": "POST /api/v1/measurements/",
+          "omop_table": "observation",
+          "endpoint": "POST /api/v1/observations/",
           "concept_id": 4160340,
           "type_concept_id": 32817,
           "source_value": "371469007"
@@ -610499,6 +610503,34 @@
       "provenance_verified": false,
       "vocabulary_version": "SNOMED CT (synthetic, benchmark seed)"
     },
+    "763789": {
+      "concept_id": 763789,
+      "concept_name": "National Cancer Institute common terminology criteria for adverse event grade finding",
+      "concept_code": "446401000124104",
+      "vocabulary_id": "SNOMED",
+      "domain_id": "Observation",
+      "concept_class_id": "Clinical Finding",
+      "standard_concept": "S",
+      "invalid_reason": null,
+      "valid_start_date": "2015-03-01",
+      "valid_end_date": "2099-12-31",
+      "source": null,
+      "checks": {
+        "standard": true,
+        "not_invalid": true,
+        "valid_dates": true,
+        "external_number_range": true,
+        "external_source_convention": true,
+        "external_vocabulary": true,
+        "vocabulary_metadata_present": true,
+        "vocabulary_not_synthetic": false,
+        "vocabulary_not_deprecated": true
+      },
+      "passes_mechanical_screen": false,
+      "semantic_approval": false,
+      "provenance_verified": false,
+      "vocabulary_version": "SNOMED CT (synthetic, benchmark seed)"
+    },
     "779144": {
       "concept_id": 779144,
       "concept_name": "ciltacabtagene autoleucel",
@@ -615202,6 +615234,34 @@
       "semantic_approval": false,
       "provenance_verified": false,
       "vocabulary_version": "RxNorm 20260105"
+    },
+    "1617595": {
+      "concept_id": 1617595,
+      "concept_name": "Cancer disease progression",
+      "concept_code": "97509-4",
+      "vocabulary_id": "LOINC",
+      "domain_id": "Observation",
+      "concept_class_id": "Clinical Observation",
+      "standard_concept": "S",
+      "invalid_reason": null,
+      "valid_start_date": "2021-08-23",
+      "valid_end_date": "2099-12-31",
+      "source": null,
+      "checks": {
+        "standard": true,
+        "not_invalid": true,
+        "valid_dates": true,
+        "external_number_range": true,
+        "external_source_convention": true,
+        "external_vocabulary": true,
+        "vocabulary_metadata_present": true,
+        "vocabulary_not_synthetic": true,
+        "vocabulary_not_deprecated": true
+      },
+      "passes_mechanical_screen": true,
+      "semantic_approval": false,
+      "provenance_verified": false,
+      "vocabulary_version": "LOINC 2.80"
     },
     "1620337": {
       "concept_id": 1620337,
@@ -620187,34 +620247,6 @@
       "provenance_verified": false,
       "vocabulary_version": "SNOMED CT (synthetic, benchmark seed)"
     },
-    "4077563": {
-      "concept_id": 4077563,
-      "concept_name": "Severity",
-      "concept_code": "246112005",
-      "vocabulary_id": "SNOMED",
-      "domain_id": "Observation",
-      "concept_class_id": "Attribute",
-      "standard_concept": null,
-      "invalid_reason": null,
-      "valid_start_date": "2002-01-31",
-      "valid_end_date": "2099-12-31",
-      "source": null,
-      "checks": {
-        "standard": false,
-        "not_invalid": true,
-        "valid_dates": true,
-        "external_number_range": true,
-        "external_source_convention": true,
-        "external_vocabulary": true,
-        "vocabulary_metadata_present": true,
-        "vocabulary_not_synthetic": false,
-        "vocabulary_not_deprecated": true
-      },
-      "passes_mechanical_screen": false,
-      "semantic_approval": false,
-      "provenance_verified": false,
-      "vocabulary_version": "SNOMED CT (synthetic, benchmark seed)"
-    },
     "4077864": {
       "concept_id": 4077864,
       "concept_name": "Progression",
@@ -623927,6 +623959,34 @@
         "standard": false,
         "not_invalid": false,
         "valid_dates": false,
+        "external_number_range": true,
+        "external_source_convention": true,
+        "external_vocabulary": true,
+        "vocabulary_metadata_present": true,
+        "vocabulary_not_synthetic": false,
+        "vocabulary_not_deprecated": true
+      },
+      "passes_mechanical_screen": false,
+      "semantic_approval": false,
+      "provenance_verified": false,
+      "vocabulary_version": "SNOMED CT (synthetic, benchmark seed)"
+    },
+    "4226140": {
+      "concept_id": 4226140,
+      "concept_name": "Planned procedure",
+      "concept_code": "405613005",
+      "vocabulary_id": "SNOMED",
+      "domain_id": "Observation",
+      "concept_class_id": "Context-dependent",
+      "standard_concept": "S",
+      "invalid_reason": null,
+      "valid_start_date": "2004-01-31",
+      "valid_end_date": "2099-12-31",
+      "source": null,
+      "checks": {
+        "standard": true,
+        "not_invalid": true,
+        "valid_dates": true,
         "external_number_range": true,
         "external_source_convention": true,
         "external_vocabulary": true,
@@ -654466,34 +654526,6 @@
       "vocabulary_id": "SNOMED",
       "domain_id": "Condition",
       "concept_class_id": "Clinical Finding",
-      "standard_concept": "S",
-      "invalid_reason": null,
-      "valid_start_date": "1970-01-01",
-      "valid_end_date": "2099-12-31",
-      "source": null,
-      "checks": {
-        "standard": true,
-        "not_invalid": true,
-        "valid_dates": true,
-        "external_number_range": false,
-        "external_source_convention": true,
-        "external_vocabulary": true,
-        "vocabulary_metadata_present": true,
-        "vocabulary_not_synthetic": false,
-        "vocabulary_not_deprecated": true
-      },
-      "passes_mechanical_screen": false,
-      "semantic_approval": false,
-      "provenance_verified": false,
-      "vocabulary_version": "SNOMED CT (synthetic, benchmark seed)"
-    },
-    "2100000002": {
-      "concept_id": 2100000002,
-      "concept_name": "Activity of disease",
-      "concept_code": "246456005",
-      "vocabulary_id": "SNOMED",
-      "domain_id": "Observation",
-      "concept_class_id": "Observable Entity",
       "standard_concept": "S",
       "invalid_reason": null,
       "valid_start_date": "1970-01-01",

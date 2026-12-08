@@ -187,9 +187,9 @@ Duplicate source identities: 0. Shared destination/value/context groups: 258. Th
 
 | Validation flag | Source rows |
 |---|---:|
-| existing_candidate_fails_mechanical_screen | 362 |
+| existing_candidate_fails_mechanical_screen | 361 |
 | existing_mapping_code_differs_from_read_recipe | 10 |
-| existing_mapping_domain_disagrees_with_table | 126 |
+| existing_mapping_domain_disagrees_with_table | 124 |
 
 ## Reference table counts
 

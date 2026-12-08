@@ -1,10 +1,32 @@
+import copy
+import json
 from datetime import date
+from io import StringIO
+from pathlib import Path
 
 import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
 
 from omop_core.services.field_inventory import (
-    cancerbot_source, coverage, inventory_row, screen_candidate, validate_live_export,
+    _table_matches, cancerbot_source, coverage, fixture_mapping_problems,
+    fixture_shape_divergences, fixture_status_divergences, inventory_row,
+    screen_candidate, validate_live_export,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = ROOT / 'docs' / 'field-mapping-inventory' / 'manifest.json'
+CURATION_FIXTURE = ROOT / 'omop_core' / 'data' / 'field_curation_v1.json'
+
+
+@pytest.fixture(scope='module')
+def checked_in_manifest():
+    return json.loads(MANIFEST.read_text())
+
+
+@pytest.fixture(scope='module')
+def curation_fixture_rows():
+    return json.loads(CURATION_FIXTURE.read_text())['mappings']
 
 
 def test_identity_keeps_types_scope_and_mutable_label_separate():
@@ -254,3 +276,455 @@ def test_inventory_live_export_updates_bindings_provider_totals_and_pending_cont
     live_ids = {r['id'] for r in result['rows'] if r['source'] == 'cancerbot_live'}
     assert live_ids == {i for b in bindings.values() for i in b.get('live_source_row_ids', [])}
     command.validate_manifest(result)
+
+
+def test_the_checked_in_inventory_matches_the_proposed_seed_mappings(
+        checked_in_manifest, curation_fixture_rows):
+    assert fixture_mapping_problems(checked_in_manifest, curation_fixture_rows) == []
+
+
+def test_the_inventory_check_reports_a_repointed_proposed_seed(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'toxicity_grade')
+    row.update(concept_code='246112005', concept_id=4077563, value_kind='')
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'concept_code' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_fixture_that_moved_a_proposed_seed(
+        checked_in_manifest, curation_fixture_rows):
+    fixture = copy.deepcopy(curation_fixture_rows)
+    row = next(r for r in fixture if r['field_name'] == 'toxicity_grade')
+    row.update(concept_code='999999', concept_id=9_999_999,
+               concept_vocabulary_id='SNOMED', vocabulary_id='SNOMED')
+
+    problems = fixture_mapping_problems(checked_in_manifest, fixture)
+
+    assert any('toxicity_grade' in problem and "concept_code='999999'" in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_an_approved_seed_left_proposed(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'planned_therapies')
+    row.update(status='proposed', concept_code='410942007', concept_id=4254051,
+               value_kind='')
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('planned_therapies' in problem and 'concept_code' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_leaves_a_curator_decision_alone(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'toxicity_grade')
+    row.update(provenance='curator', concept_code='246112005', concept_id=4077563,
+               value_kind='')
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert not any('toxicity_grade' in problem for problem in problems), problems
+
+
+def test_the_inventory_check_reports_status_divergences_without_failing(
+        checked_in_manifest, curation_fixture_rows):
+    divergences = fixture_status_divergences(checked_in_manifest, curation_fixture_rows)
+
+    assert any('creatinine_clearance_ml_min' in item for item in divergences), divergences
+    assert any('lymph_node_status' in item for item in divergences), divergences
+    assert fixture_mapping_problems(checked_in_manifest, curation_fixture_rows) == []
+
+
+def test_the_inventory_check_reports_a_fixture_resolved_pair_drift(
+        checked_in_manifest, curation_fixture_rows):
+    fixture = copy.deepcopy(curation_fixture_rows)
+    row = next(r for r in fixture if r['field_name'] == 'toxicity_grade')
+    row['concept_code_resolved'] = '999999'
+
+    problems = fixture_mapping_problems(checked_in_manifest, fixture)
+
+    assert any('toxicity_grade' in problem and 'resolved pair' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_an_incomplete_candidate_refresh(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    del manifest['candidates']['763789']
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'candidates has no concept 763789' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_drifted_existing_mapping(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['rows']
+               if r.get('source') == 'promop_field'
+               and r.get('destination_path') == 'toxicity_grade')
+    row['existing_mappings'][0]['concept_code'] = '246112005'
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'existing_mappings' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_drifted_field_table(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['rows']
+               if r.get('source') == 'promop_field'
+               and r.get('destination_path') == 'toxicity_grade')
+    row['existing_mappings'][0]['omop_table'] = 'Measurement'
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'existing_mappings' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_missing_candidate_ids(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['rows']
+               if r.get('source') == 'promop_field'
+               and r.get('destination_path') == 'toxicity_grade')
+    row['candidate_ids'] = []
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'candidate_ids' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_wrong_existing_code_evidence(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['rows']
+               if r.get('source') == 'promop_field'
+               and r.get('destination_path') == 'toxicity_grade')
+    row['search_evidence'][0]['vocabulary_code'] = ['SNOMED', '246112005']
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'evidence' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_missing_reference_row(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['reference_tables']['field_concept_mapping'] = [
+        row for row in manifest['reference_tables']['field_concept_mapping']
+        if row['field_name'] != 'toxicity_grade'
+    ]
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'reference_tables' in problem
+               for problem in problems), problems
+
+
+def test_the_export_check_refuses_an_output_artifact():
+    with pytest.raises(CommandError, match='omit --output and --report'):
+        call_command(
+            'export_field_mapping_inventory', '--check', '--output', 'x.json',
+            stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_an_empty_fixture(tmp_path):
+    fixture_path = tmp_path / 'fixture.json'
+    fixture_path.write_text(json.dumps({'mappings': []}))
+
+    with pytest.raises(CommandError, match='has no mappings to check'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--fixture', str(fixture_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_an_unparseable_manifest(tmp_path):
+    manifest_path = tmp_path / 'manifest.json'
+    manifest_path.write_text('{')
+
+    with pytest.raises(CommandError, match='is malformed'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--manifest', str(manifest_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_a_fixture_without_mappings(tmp_path):
+    fixture_path = tmp_path / 'fixture.json'
+    fixture_path.write_text('{}')
+
+    with pytest.raises(CommandError, match='has no mappings to check'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--fixture', str(fixture_path), stdout=StringIO(),
+        )
+
+
+def test_the_inventory_check_reports_a_reference_table_drift(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'toxicity_grade')
+    row['omop_table'] = 'Measurement'
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'fixture omop_table' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_descriptor_table_drift(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['base_descriptors']['fields']['disease_activity']['projection']['omop_table'] = 'measurement'
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('disease_activity' in problem and 'base descriptor projection' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_descriptor_option_table_drift(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    options = [r for r in manifest['rows']
+               if r.get('source') == 'descriptor_option'
+               and r.get('destination_path') == 'disease_activity']
+    options[-1]['field_projection']['omop_table'] = 'measurement'
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('disease_activity' in problem and 'descriptor option projection' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_descriptor_value_kind_drift(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['base_descriptors']['fields']['disease_activity']['value_kind'] = 'string'
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('disease_activity' in problem and 'base descriptor value_kind' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_an_old_descriptor_concept(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['base_descriptors']['fields']['disease_activity']['projection']['concept_id'] = 2100000002
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('disease_activity' in problem and 'still names concept' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_descriptor_option_concept(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    options = [r for r in manifest['rows']
+               if r.get('source') == 'descriptor_option'
+               and r.get('destination_path') == 'disease_activity']
+    options[-1]['field_projection']['concept_id'] = 2100000002
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('disease_activity' in problem and 'option projection still names' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_candidate_identity_drift(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['candidates']['763789']['concept_code'] = '246112005'
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'candidate 763789' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_manifest_pair_drift(
+        checked_in_manifest, curation_fixture_rows):
+    fixture = copy.deepcopy(curation_fixture_rows)
+    row = next(r for r in fixture if r['field_name'] == 'toxicity_grade')
+    row.update(concept_vocabulary_id='SNOMED', concept_code_resolved='999999',
+               vocabulary_id='SNOMED', concept_code='999999', concept_id=9_999_999)
+
+    problems = fixture_mapping_problems(checked_in_manifest, fixture)
+
+    assert any('toxicity_grade' in problem and 'but the manifest has' in problem
+               for problem in problems), problems
+
+
+def test_the_inventory_check_reports_a_missing_field_row(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['rows'] = [
+        row for row in manifest['rows']
+        if not (row.get('source') == 'promop_field'
+                and row.get('destination_path') == 'toxicity_grade')
+    ]
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in problem and 'no promop_field row' in problem
+               for problem in problems), problems
+
+
+def test_table_matches_accepts_a_compound_mapping_and_rejects_a_blank_one():
+    assert _table_matches('Measurement,Observation', 'measurement')
+    assert _table_matches('Measurement,Observation', 'Observation')
+    assert not _table_matches('Measurement,Observation', 'Condition')
+    assert not _table_matches('', 'observation')
+
+
+def test_the_check_reports_shape_divergences_on_approved_seed_rows(
+        checked_in_manifest, curation_fixture_rows):
+    divergences = fixture_shape_divergences(checked_in_manifest, curation_fixture_rows)
+
+    assert any('ecog_performance_status' in item and "unit=''" in item
+               for item in divergences), divergences
+
+
+def test_the_export_check_rejects_a_stale_coverage_report(
+        tmp_path, checked_in_manifest):
+    manifest_path = tmp_path / 'manifest.json'
+    report_path = tmp_path / 'coverage.md'
+    manifest_path.write_text(json.dumps(checked_in_manifest))
+    report_path.write_text('stale report\n')
+
+    with pytest.raises(CommandError, match='coverage.md is stale'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--manifest', str(manifest_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_a_non_object_fixture(tmp_path):
+    fixture_path = tmp_path / 'fixture.json'
+    fixture_path.write_text('[]')
+
+    with pytest.raises(CommandError, match='has no mappings to check'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--fixture', str(fixture_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_non_object_fixture_rows(tmp_path):
+    fixture_path = tmp_path / 'fixture.json'
+    fixture_path.write_text(json.dumps({'mappings': [1]}))
+
+    with pytest.raises(CommandError, match='has no mappings to check'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--fixture', str(fixture_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_non_object_reference_tables(
+        tmp_path, checked_in_manifest):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['reference_tables'] = []
+    manifest_path = tmp_path / 'manifest.json'
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(CommandError, match='has no reference_tables'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--manifest', str(manifest_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_non_object_reference_rows(
+        tmp_path, checked_in_manifest):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['reference_tables']['field_concept_mapping'] = [1]
+    manifest_path = tmp_path / 'manifest.json'
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(CommandError, match='has no reference_tables'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--manifest', str(manifest_path), stdout=StringIO(),
+        )
+
+
+@pytest.mark.parametrize('descriptors', [[1], {'fields': [1]}])
+def test_the_export_check_rejects_malformed_base_descriptors(
+        tmp_path, checked_in_manifest, descriptors):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest['base_descriptors'] = descriptors
+    manifest_path = tmp_path / 'manifest.json'
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(CommandError, match='malformed base_descriptors'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--manifest', str(manifest_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_rejects_a_manifest_without_reference_tables(
+        tmp_path, checked_in_manifest):
+    manifest = copy.deepcopy(checked_in_manifest)
+    manifest.pop('reference_tables')
+    manifest_path = tmp_path / 'manifest.json'
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(CommandError, match='has no reference_tables'):
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--manifest', str(manifest_path), stdout=StringIO(),
+        )
+
+
+def test_the_export_check_mode_accepts_the_checked_in_manifest():
+    out = StringIO()
+
+    call_command('export_field_mapping_inventory', '--check', stdout=out)
+
+    assert 'matches the system-generated fixture mappings' in out.getvalue()
+
+
+def test_the_export_check_mode_fails_for_a_stale_manifest(tmp_path, checked_in_manifest,
+                                                          curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'toxicity_grade')
+    row.update(concept_code='246112005', concept_id=4077563, value_kind='')
+    manifest_path = tmp_path / 'manifest.json'
+    fixture_path = tmp_path / 'fixture.json'
+    manifest_path.write_text(json.dumps(manifest))
+    fixture_path.write_text(json.dumps({'mappings': curation_fixture_rows}))
+
+    with pytest.raises(CommandError) as excinfo:
+        call_command(
+            'export_field_mapping_inventory', '--check',
+            '--manifest', str(manifest_path), '--fixture', str(fixture_path),
+            stdout=StringIO(),
+        )
+
+    assert 'inventory is stale' in str(excinfo.value)
+    assert 'toxicity_grade' in str(excinfo.value)

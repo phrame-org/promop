@@ -244,6 +244,245 @@ def coverage(rows, sources):
     }
 
 
+#: The mapping columns a fresh instance seeds from the curation fixture and a
+#: snapshot must therefore reproduce for a system-generated row. Status,
+#: reviewed_at and provenance are live review state, not seed identity, so they
+#: are not compared: a curator may have decided them differently on the snapshot
+#: instance.
+FIXTURE_IDENTITY_COLUMNS = (
+    'vocabulary_id', 'concept_code', 'concept_id', 'value_kind',
+)
+#: Value-shape columns compared only while the snapshot still calls the mapping
+#: a proposal: an approved row may carry a curator's unit or answer-vocabulary
+#: enrichment, which is live review state rather than the seed.
+FIXTURE_SHAPE_COLUMNS = (
+    'unit', 'source_value', 'type_concept_id', 'value_vocabulary', 'multiple',
+)
+
+
+def _normalised_table(value):
+    return ' '.join(str(value or '').lower().replace(',', ' ').split())
+
+
+def _table_matches(mapping_table, projection_table):
+    """Whether a descriptor's one table is among a mapping's allowed tables."""
+    allowed = set(_normalised_table(mapping_table).split())
+    return bool(allowed) and str(projection_table or '').strip().lower() in allowed
+
+
+def fixture_mapping_problems(manifest, fixture_rows):
+    """Fields where the snapshot no longer carries the fixture's seed mapping.
+
+    A ``system_generated`` fixture row is checked whenever the snapshot row's
+    provenance is still a seed (blank or ``system_generated``); a curator's
+    re-point or approval under their own provenance is live review state. The
+    identity columns and ``omop_table`` are compared for every such row, and the
+    value shape (unit, source key, type and answer vocabulary, multiple) only
+    while the snapshot still presents the mapping as ``proposed``: an approved
+    row may carry live enrichment. A field added after the snapshot is a
+    completeness gap a live export fills, not a drifted identity.
+
+    The reference table and the field row, its candidates, its existing-code
+    evidence and any derived descriptor projection are checked together so a
+    half-applied refresh is caught too; a vocabulary-less (source-keyed) mapping
+    skips the code-pair and candidate-identity checks the exporter cannot
+    express.
+    """
+    table = manifest.get('reference_tables', {}).get('field_concept_mapping', [])
+    if not table:
+        return ['the manifest has no reference_tables.field_concept_mapping rows']
+    by_field = {row.get('field_name'): row for row in table}
+    field_rows = {
+        row.get('destination_path'): row for row in manifest.get('rows', [])
+        if row.get('source') == 'promop_field' and row.get('kind') == 'field'
+    }
+    candidates = manifest.get('candidates') or {}
+    problems = []
+    for fixture in fixture_rows:
+        if fixture.get('provenance') != 'system_generated':
+            continue
+        field = fixture.get('field_name')
+        mapping = by_field.get(field)
+        if mapping is None:
+            row = field_rows.get(field)
+            if row and row.get('existing_mappings'):
+                problems.append(
+                    f'{field}: the field row carries a mapping but '
+                    'reference_tables.field_concept_mapping has none')
+            continue
+        if mapping.get('provenance') not in ('', 'system_generated'):
+            # A curator's re-point or approval is live review state.
+            continue
+        compared = FIXTURE_IDENTITY_COLUMNS
+        if mapping.get('status') == 'proposed':
+            compared += FIXTURE_SHAPE_COLUMNS
+        for column in compared:
+            expected, actual = fixture.get(column), mapping.get(column)
+            if expected != actual:
+                problems.append(
+                    f'{field}: fixture {column}={expected!r} but the manifest has {actual!r}')
+        # 0240 resolves the foreign key from this pair first, and only uses the
+        # recorded pair or the numeric id when it is absent. A fixture edit that
+        # moves only the resolved pair must not pass.
+        resolved_pair = (
+            fixture.get('concept_vocabulary_id'), fixture.get('concept_code_resolved'))
+        recorded_pair = (fixture.get('vocabulary_id'), fixture.get('concept_code'))
+        # The fixture's "resolved to no concept" sentinel (concept 0) names no
+        # pair to compare; it is not a vocabulary code.
+        if (mapping.get('vocabulary_id') and mapping.get('concept_code')
+                and all(resolved_pair)
+                and resolved_pair != ('None', 'No matching concept')):
+            if resolved_pair != recorded_pair:
+                problems.append(
+                    f'{field}: fixture resolved pair {resolved_pair!r} disagrees with '
+                    f'its recorded pair {recorded_pair!r}')
+            if resolved_pair != (mapping.get('vocabulary_id'), mapping.get('concept_code')):
+                problems.append(
+                    f'{field}: fixture resolved pair {resolved_pair!r} but the manifest has '
+                    f'{(mapping.get("vocabulary_id"), mapping.get("concept_code"))!r}')
+        if _normalised_table(fixture.get('omop_table')) != _normalised_table(mapping.get('omop_table')):
+            problems.append(
+                f'{field}: fixture omop_table={fixture.get("omop_table")!r} but the '
+                f'manifest has {mapping.get("omop_table")!r}')
+        row = field_rows.get(field)
+        if row is None:
+            problems.append(f'{field}: the manifest has no promop_field row for the mapping')
+            continue
+        existing = row.get('existing_mappings') or []
+        existing_columns = compared + ('omop_table',)
+        if not existing or any(
+            existing[0].get(column) != mapping.get(column) for column in existing_columns
+        ):
+            problems.append(
+                f'{field}: existing_mappings disagrees with reference_tables.field_concept_mapping')
+        concept_id = mapping.get('concept_id')
+        if concept_id:
+            cid = str(concept_id)
+            if cid not in {str(value) for value in row.get('candidate_ids') or []}:
+                problems.append(f'{field}: candidate_ids does not name concept {cid}')
+            candidate = candidates.get(cid)
+            if candidate is None:
+                problems.append(f'{field}: candidates has no concept {cid} entry')
+            elif mapping.get('vocabulary_id') and mapping.get('concept_code'):
+                if (candidate.get('concept_id') != concept_id
+                        or candidate.get('vocabulary_id') != mapping.get('vocabulary_id')
+                        or candidate.get('concept_code') != mapping.get('concept_code')
+                        or not candidate.get('concept_name')):
+                    problems.append(
+                        f'{field}: candidate {cid} does not carry the mapping identity')
+                evidence = [item for item in row.get('search_evidence') or []
+                            if item.get('method') == 'existing_exact_code_or_fk']
+                pair = [mapping.get('vocabulary_id'), mapping.get('concept_code')]
+                if not evidence or (
+                    evidence[0].get('vocabulary_code') != pair
+                    or evidence[0].get('resolved_id') != concept_id
+                    or evidence[0].get('stored_id') != concept_id
+                ):
+                    problems.append(
+                        f'{field}: existing_exact_code_or_fk evidence does not name '
+                        f'{pair[0]} {pair[1]} ({cid})')
+
+        # A curated descriptor is built from the approved mapping, so its
+        # projection must name the mapping's concept, table and value shape.
+        descriptors = manifest.get('base_descriptors')
+        descriptor_fields = descriptors.get('fields') if isinstance(descriptors, dict) else None
+        descriptor = descriptor_fields.get(field) if isinstance(descriptor_fields, dict) else None
+        if isinstance(descriptor, dict) and descriptor.get('curated'):
+            projection = descriptor.get('projection') or {}
+            if projection and projection.get('concept_id') != concept_id:
+                problems.append(
+                    f'{field}: base descriptor projection still names concept '
+                    f'{projection.get("concept_id")!r} but the mapping has {concept_id!r}')
+            elif projection:
+                if (mapping.get('omop_table')
+                        and not _table_matches(mapping.get('omop_table'),
+                                               projection.get('omop_table'))):
+                    problems.append(
+                        f'{field}: base descriptor projection disagrees with the mapping table')
+                if (mapping.get('value_kind')
+                        and descriptor.get('value_kind')
+                        and descriptor.get('value_kind') != mapping.get('value_kind')):
+                    problems.append(
+                        f'{field}: base descriptor value_kind={descriptor.get("value_kind")!r} '
+                        f'but the mapping has {mapping.get("value_kind")!r}')
+            option_concept = option_table = None
+            for option_row in manifest.get('rows', []):
+                if (option_row.get('source') != 'descriptor_option'
+                        or option_row.get('destination_path') != field):
+                    continue
+                option_projection = option_row.get('field_projection') or {}
+                if not option_projection:
+                    continue
+                if option_projection.get('concept_id') != concept_id:
+                    option_concept = option_projection.get('concept_id')
+                elif (mapping.get('omop_table')
+                        and not _table_matches(mapping.get('omop_table'),
+                                               option_projection.get('omop_table'))):
+                    option_table = option_projection.get('omop_table')
+            if option_concept is not None:
+                problems.append(
+                    f'{field}: descriptor option projection still names concept '
+                    f'{option_concept!r} but the mapping has {concept_id!r}')
+            elif option_table is not None:
+                problems.append(
+                    f'{field}: descriptor option projection disagrees with the mapping table')
+    return problems
+
+
+def fixture_status_divergences(manifest, fixture_rows):
+    """Seed rows whose fixture and snapshot disagree on status.
+
+    A status is a review decision, so this is reported for a curator rather than
+    failing the check: an approval or rejection may have happened on the snapshot
+    instance without the fixture moving. Provenance decides whether the row is a
+    seed at all.
+    """
+    by_field = {
+        row.get('field_name'): row
+        for row in manifest.get('reference_tables', {}).get('field_concept_mapping', [])
+    }
+    divergences = []
+    for fixture in fixture_rows:
+        if fixture.get('provenance') != 'system_generated':
+            continue
+        mapping = by_field.get(fixture.get('field_name'))
+        if (mapping and mapping.get('provenance') in ('', 'system_generated')
+                and fixture.get('status') != mapping.get('status')):
+            divergences.append(
+                f'{fixture.get("field_name")}: fixture {fixture.get("status")!r} '
+                f'but the manifest has {mapping.get("status")!r}')
+    return divergences
+
+
+def fixture_shape_divergences(manifest, fixture_rows):
+    """Value-shape differences on approved seed rows, reported for review.
+
+    The check compares value shape only while a snapshot row is proposed; an
+    approved seed row may have received a live unit or answer-vocabulary edit.
+    Those differences are collected here so a curator sees them, without a
+    failure or an automatic rewrite.
+    """
+    by_field = {
+        row.get('field_name'): row
+        for row in manifest.get('reference_tables', {}).get('field_concept_mapping', [])
+    }
+    divergences = []
+    for fixture in fixture_rows:
+        if fixture.get('provenance') != 'system_generated':
+            continue
+        mapping = by_field.get(fixture.get('field_name'))
+        if not mapping or mapping.get('provenance') not in ('', 'system_generated'):
+            continue
+        if mapping.get('status') == 'proposed':
+            continue
+        for column in FIXTURE_SHAPE_COLUMNS:
+            if fixture.get(column) != mapping.get(column):
+                divergences.append(
+                    f'{fixture.get("field_name")}: fixture {column}={fixture.get(column)!r} '
+                    f'but the manifest has {mapping.get(column)!r}')
+    return divergences
+
+
 def validate_manifest(manifest):
     """Check conservation and references before publishing a snapshot."""
     rows, totals = manifest['rows'], manifest['totals']
