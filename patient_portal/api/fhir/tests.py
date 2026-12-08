@@ -245,6 +245,152 @@ class FhirSyncTests(TestCase):
         self.assertEqual(row.value_as_concept_id, positive.concept_id)
         self.assertEqual(row.value_source_value, 'Positive')
 
+    def test_a_reference_bound_in_another_unit_is_not_stored(self):
+        """A g/L LLN on a g/dL result is not comparable; storing its number
+        would make a derived relative criterion wrong (#3101 review)."""
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 13.2, 'unit': 'g/dL'},
+                'referenceRange': [{'low': {'value': 120, 'unit': 'g/L'}}],
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertIsNone(row.range_low)
+
+    def test_a_bound_unit_matching_by_code_is_stored(self):
+        """A bound may carry a display unit and the UCUM code; the code is
+        enough to know it is the result's own unit."""
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 110, 'unit': 'g/L', 'code': 'g/L'},
+                'referenceRange': [{'low': {
+                    'value': 140, 'unit': 'grams per liter', 'code': 'g/L'}}],
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertEqual(row.range_low, Decimal('140'))
+
+    def test_a_comparator_is_stored_as_the_operator_concept(self):
+        """`<13.2` is a bound, not an exact result; without the operator a
+        derived threshold reads it as 13.2 (#3101 review)."""
+        from datetime import date
+        from omop_core.models import Concept, ConceptClass, Domain, Vocabulary
+
+        vocab, _ = Vocabulary.objects.get_or_create(
+            vocabulary_id='SNOMED',
+            defaults={'vocabulary_name': 'SNOMED', 'vocabulary_concept_id': 0})
+        domain, _ = Domain.objects.get_or_create(
+            domain_id='Meas Value',
+            defaults={'domain_name': 'Meas Value', 'domain_concept_id': 0})
+        concept_class, _ = ConceptClass.objects.get_or_create(
+            concept_class_id='Qualifier Value',
+            defaults={'concept_class_name': 'Qualifier Value',
+                      'concept_class_concept_id': 0})
+        Concept.objects.get_or_create(
+            concept_id=4171754, defaults=dict(
+                concept_name='Less than', domain=domain, vocabulary=vocab,
+                concept_class=concept_class, standard_concept='S',
+                concept_code='<', valid_start_date=date(1970, 1, 1),
+                valid_end_date=date(2099, 12, 31)))
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 13.2, 'unit': 'g/dL', 'comparator': '<'},
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertEqual(row.operator_concept_id, 4171754)
+        self.assertEqual(row.value_as_number, Decimal('13.2'))
+
+    def test_an_equals_comparator_keeps_the_exact_number(self):
+        """FHIR's value set has no `=`; a producer that sends it means an
+        exact result, so it is stored as one (#3101 review)."""
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 13.2, 'unit': 'g/dL', 'comparator': '='},
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertEqual(row.value_as_number, Decimal('13.2'))
+        self.assertIsNone(row.operator_concept_id)
+
+    def test_the_normal_reference_range_wins_over_a_critical_one(self):
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 13.2, 'unit': 'g/dL'},
+                'referenceRange': [
+                    {'low': {'value': 1}, 'high': {'value': 20},
+                     'type': {'coding': [{'code': 'critical'}]}},
+                    {'low': {'value': 12}, 'high': {'value': 16},
+                     'type': {'coding': [{'code': 'normal'}]}},
+                ],
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertEqual(row.range_low, Decimal('12'))
+        self.assertEqual(row.range_high, Decimal('16'))
+
+    def test_a_comparator_without_its_concept_stores_no_exact_number(self):
+        from omop_core.models import Concept
+
+        Concept.objects.filter(pk=4172704).delete()
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 13.2, 'unit': 'g/dL', 'comparator': '>'},
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertIsNone(row.value_as_number)
+        self.assertIsNone(row.operator_concept_id)
+        self.assertEqual(row.value_as_string, '>13.2')
+
     def test_unresolved_observation_interpretation_is_preserved_as_source(self):
         bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
             {'resource': {

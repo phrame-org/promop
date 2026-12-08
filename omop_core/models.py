@@ -4263,6 +4263,12 @@ class PatientRecord(models.Model):
     # evidence exists. Kept apart from the count bucket so a presence-only
     # result neither invents a count nor loses CRAB's negative evidence.
     bone_lesion_presence = models.BooleanField(blank=True, null=True)
+    #: The reference bounds of the results that decided hemoglobin and calcium
+    #: (#3101), in canonical units: {field: {"value", "low", "high"}} with
+    #: strings for JSON. Internal evidence for CRAB's IMWG relative arms: it is
+    #: carried on the record so a direct edit can reproduce the verdict without
+    #: reading OMOP history, and it is never displayed or client-written.
+    crab_reference_bounds = models.JSONField(default=dict, blank=True, null=True)
     meets_crab = models.BooleanField(blank=True, null=True)
     estimated_glomerular_filtration_rate = models.IntegerField(blank=True, null=True)
     renal_adequacy_status = models.BooleanField(blank=True, null=True)

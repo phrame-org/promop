@@ -90,7 +90,8 @@ for promotion to `dev`, and no ancestry or security check is disabled.
   **result-only** gate: `meets_crab`, `meets_slim`, `mipi_risk`, `mipi_c_risk`
   and `high_risk_mcl_criteria` are computed and cannot be authored, but their
   source facts (`hemoglobin_g_dl`, `serum_calcium_mg_dl`,
-  `creatinine_clearance_ml_min`, `serum_creatinine_mg_dl`, `bone_lesions`,
+  `creatinine_clearance_ml_min`, `egfr_ml_min_173m2`, `serum_creatinine_mg_dl`,
+  `bone_lesions`,
   `clonal_plasma_cells`, `kappa_flc`, `lambda_flc`, `ldh_*`, `wbc_*`,
   `ki67_*`, `date_of_birth`, `ecog_performance_status`) stay editable through
   the same recursive subform. A gate is reported as `compatibility_scope:
@@ -98,12 +99,17 @@ for promotion to `dev`, and no ancestry or security check is disabled.
 - Editing a CRAB/SLiM source fact re-derives that verdict from the record's own
   canonical inputs in the same request (`derive_meets_crab`,
   `derive_meets_slim`), so the value read back is the current one rather than a
-  stale result from the last OMOP refresh. The existing thresholds and the
-  involved-chain burden guard are unchanged; unknown inputs stay unknown instead
-  of asserting "not met".
+  stale result from the last OMOP refresh. CRAB follows IMWG 2014 (#3101): a
+  renal OR of clearance/eGFR < 40 or creatinine > 2, plus the relative arms
+  when the winning result carries its own LLN/ULN. An arm with no evidence stays
+  unknown instead of asserting "not met", and the involved-chain burden guard
+  is unchanged.
 - Full parity with Trial Details remains a clinical decision, not a coding gap:
   CB's SLiM adds the MRI-lesion criterion, and CB derives CRAB/SLiM with its own
-  three-valued rule. PROMOP does not invent `bone_lesions` MRI semantics from a
+  three-valued rule. Since PROMOP's CRAB is now IMWG 2014 (#3101), the two
+  verdicts can differ for eGFR-only renal evidence, a creatinine above 2 beside
+  a normal clearance, or a ranged result: the shared form shows PROMOP's value,
+  and CB adopts the same inputs in a separate change. PROMOP does not invent `bone_lesions` MRI semantics from a
   shared presence flag, and MIPI/MIPI-c still have no reviewed PROMOP result
   column. Do not change formulas to make the extraction appear done.
 - The existing patient-self-report scalar applier does not support every native
