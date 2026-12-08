@@ -132,7 +132,8 @@ def test_the_classification_is_the_one_the_descriptor_and_serializer_use():
         assert descriptor[field]['writable'] is False
     assert descriptor['meets_crab']['inputs'] == [
         'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-        'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions',
+        'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'hemoglobin_g_dl',
+        'bone_lesions',
     ]
     # The presence column derives from the count; it has no mapping of its own,
     # so the descriptor offers it read-only with the count as its input.

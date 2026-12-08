@@ -90,7 +90,8 @@ for promotion to `dev`, and no ancestry or security check is disabled.
   **result-only** gate: `meets_crab`, `meets_slim`, `mipi_risk`, `mipi_c_risk`
   and `high_risk_mcl_criteria` are computed and cannot be authored, but their
   source facts (`hemoglobin_g_dl`, `serum_calcium_mg_dl`,
-  `creatinine_clearance_ml_min`, `serum_creatinine_mg_dl`, `bone_lesions`,
+  `creatinine_clearance_ml_min`, `egfr_ml_min_173m2`, `serum_creatinine_mg_dl`,
+  `bone_lesions`,
   `clonal_plasma_cells`, `kappa_flc`, `lambda_flc`, `ldh_*`, `wbc_*`,
   `ki67_*`, `date_of_birth`, `ecog_performance_status`) stay editable through
   the same recursive subform. A gate is reported as `compatibility_scope:

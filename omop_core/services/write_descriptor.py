@@ -479,7 +479,8 @@ _COMPUTED_INPUTS = {
     'bmi': ['height', 'weight'],
     'meets_crab': [
         'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-        'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions',
+        'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'hemoglobin_g_dl',
+        'bone_lesions',
     ],
     # Derived from the count bucket or a presence-only fact (#3076); the count
     # is the editable surface, and CRAB reads this when the bucket is empty.

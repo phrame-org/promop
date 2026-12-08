@@ -226,7 +226,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 42
+DERIVATION_VERSION = 43
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -5280,7 +5280,7 @@ def _meets_flc_criterion(
 #: next OMOP refresh.
 MEETS_CRAB_INPUT_FIELDS = frozenset({
     'hemoglobin_g_dl', 'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-    'serum_creatinine_mg_dl', 'bone_lesions',
+    'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'bone_lesions',
 })
 #: The two SLiM criteria, each with the record fields that carry its evidence.
 #: A pending edit moves only the criterion its own inputs belong to; the other
@@ -5337,17 +5337,28 @@ def derive_meets_crab(patient_info: PatientRecord):
 
     The one CRAB rule: a direct edit and a full refresh without a stated CRAB
     fact both call it (#2480). A stated 89599-5 fact is kept by the refresh
-    but not yet by an edit (#2520). The thresholds are the SME's (CancerBot
-    #3593, MM_Disease_Activity slides 5 and 12): 0 < hemoglobin < 10 g/dL,
-    calcium > 11 mg/dL, 0 < clearance < 40 mL/min, serum creatinine > 2 mg/dL.
-    The renal arm reads creatinine only when no usable clearance is recorded,
-    as it did before; the SME slides state "creatinine > 2 or CrCl < 40",
-    and whether to apply it as an OR is open (#2521). eGFR is not a
-    clearance there and is not read. A positive component
-    establishes CRAB; a negative answer requires every component to be
-    evaluated, otherwise the result stays unknown rather than asserting a
-    defining event that was never assessed ("not enough data" is Unknown,
-    slide 15). The bone arm reads the count bucket first and the derived
+    but not yet by an edit (#2520).
+
+    The rule is IMWG 2014, chosen by the clinical owner over cb-v2's narrower
+    wording (#3101): hemoglobin < 10 g/dL, calcium > 11 mg/dL, and a renal
+    arm that is an OR — measured creatinine clearance < 40 mL/min, else eGFR
+    < 40 mL/min/1.73 m2 when no clearance is recorded, or serum creatinine > 2
+    mg/dL however normal the filtration is. A positive component establishes
+    CRAB; a negative answer requires every component to be evaluated,
+    otherwise the result stays unknown rather than asserting a defining event
+    that was never assessed ("not enough data" is Unknown, slide 15).
+
+    IMWG's relative arms (hemoglobin > 2 g/dL below LLN, calcium > 1 mg/dL
+    above ULN) are unknown rather than negative: no import path supplies a
+    reference range for a CRAB analyte — the ETL's Measurement entity has no
+    range columns, and staging holds 0 ranged rows among the 10,009
+    hemoglobin/calcium/creatinine/clearance rows (92 of 278,150 measurements
+    carry one, none of them CRAB). Per the clinical owner, fixed thresholds
+    decide and no predefined universal LLN/ULN is used (#3101). Reading a
+    result's own range needs a place to keep it on the record so an edit can
+    reproduce the verdict; that is a follow-up, not a silent behaviour here.
+
+    The bone arm reads the count bucket first and the derived
     ``bone_lesion_presence`` when the bucket is empty, so a presence-only fact
     that says "no lesions seen" still answers "not met" (#3076).
     """
@@ -5358,13 +5369,19 @@ def derive_meets_crab(patient_info: PatientRecord):
         # 0 mL/min fits the column but is an ETL placeholder, as a 0 g/dL
         # hemoglobin is; an anuric patient's creatinine still decides (#2485).
         clearance = None
+    egfr = _decimal_or_none(patient_info.egfr_ml_min_173m2)
+    if egfr is not None and egfr <= 0:
+        egfr = None
     creatinine = _decimal_or_none(patient_info.serum_creatinine_mg_dl)
-    if clearance is not None:
-        renal = clearance < Decimal('40')
-    elif creatinine is not None:
-        renal = creatinine > Decimal('2')
-    else:
-        renal = None
+    # eGFR stands in only when no measured clearance is recorded: IMWG's 40
+    # mL/min is the clearance itself, and a recorded clearance decides first.
+    filtration = clearance if clearance is not None else egfr
+    renal = filtration < Decimal('40') if filtration is not None else None
+    if creatinine is not None:
+        # The renal arm is an OR: a normal filtration does not cancel a
+        # creatinine above 2 (#3101).
+        renal = True if creatinine > Decimal('2') else (
+            False if renal is None else renal)
     bone = _bone_lesions_component(patient_info.bone_lesions)
     pending_presence = (
         'bone_lesion_presence' in (patient_info.user_edited_fields or ())

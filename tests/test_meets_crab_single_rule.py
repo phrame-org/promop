@@ -6,9 +6,12 @@ record's canonical fields. The two disagreed: an approved calcium alias set
 ``serum_calcium_mg_dl`` but not CRAB until some later, unrelated edit; an old
 clearance counted forever; eGFR stood in for clearance on one path only.
 
-The thresholds are the SME's (CancerBot #3593, MM_Disease_Activity slides 5,
-12 and 15): CrCl < 40 mL/min, creatinine > 2 mg/dL (read when no clearance is
-recorded, #2521), no eGFR, and "not enough data" is Unknown.
+The rule is IMWG 2014, chosen by the clinical owner over cb-v2's narrower
+wording (#3101): hemoglobin < 10 g/dL, calcium > 11 mg/dL, and a renal OR —
+CrCl < 40 mL/min, else eGFR < 40 when no clearance is recorded, or creatinine
+> 2 mg/dL however normal the filtration is. "Not enough data" is Unknown, and
+IMWG's relative (LLN/ULN) arms stay unknown until a result's own reference
+range is captured: no import path supplies one for a CRAB analyte today.
 """
 from datetime import date
 
@@ -54,8 +57,17 @@ SCENARIOS = {
                    _measure(p, '2164-2', 90, 'mL/min')), None),
     'coded EHR clearance below 40': (
         lambda p: _coded(p, '2164-2', 'Creatinine clearance', 30, 'mL/min'), True),
-    'eGFR below 40 is not a clearance': (
-        lambda p: _measure(p, '33914-3', 30, 'mL/min/1.73m2'), None),
+    'eGFR below 40 is a renal criterion without a clearance': (
+        lambda p: _measure(p, '33914-3', 30, 'mL/min/1.73m2'), True),
+    'a recorded clearance decides, not eGFR': (
+        lambda p: (_measure(p, '2164-2', 80, 'mL/min'),
+                   _measure(p, '33914-3', 30, 'mL/min/1.73m2')), None),
+    'a normal clearance does not cancel a creatinine above 2': (
+        lambda p: (_measure(p, '2164-2', 80, 'mL/min'),
+                   _measure(p, '2160-0', 3.0, 'mg/dL')), True),
+    'a normal eGFR does not cancel a creatinine above 2': (
+        lambda p: (_measure(p, '33914-3', 90, 'mL/min/1.73m2'),
+                   _measure(p, '2160-0', 3.0, 'mg/dL')), True),
     'negative clearance is not evidence': (
         lambda p: _measure(p, '2164-2', -5, 'mL/min'), None),
     'zero clearance is a placeholder': (
@@ -91,6 +103,16 @@ def test_refresh_and_edit_agree(name):
     build(person)
     record = refresh_patient_record(person)
     assert record.meets_crab is derive_meets_crab(record)
+
+
+def test_a_reference_range_does_not_move_the_verdict_yet():
+    """IMWG's relative arm needs the result's own LLN/ULN. No import path
+    supplies one for a CRAB analyte today, so the arm is unknown, not
+    negative, and the fixed threshold decides (#3101)."""
+    person = PersonFactory()
+    _measure(person, '718-7', 11.0, 'g/dL', range_low=14.0)
+
+    assert refresh_patient_record(person).meets_crab is None
 
 
 def test_the_alias_calcium_sets_the_input_and_the_verdict_together():
