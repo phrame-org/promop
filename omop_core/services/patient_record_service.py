@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 43
+DERIVATION_VERSION = 44
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -2990,6 +2990,45 @@ NOT_CANCER_NAME = re.compile(
     re.IGNORECASE,
 )
 
+# A recorded diagnosis of plasma cell leukemia, the one diagnosis the
+# `plasma_cell_leukemia` flag stands for (#2739). The flag is not a marrow
+# plasma-cell count (LOINC 47082-2) and is not the MM category: PCL in
+# remission and a secondary PCL are still PCL, so it is matched on the
+# diagnosis name before any category canonicalization. Both spellings occur in
+# imported source text; SNOMED's concept name uses the American one.
+PLASMA_CELL_LEUKEMIA_NAME = re.compile(
+    r'\bplasma[\s-]+cell\s+leu[ck]a?emia\b|\bplasmacytic\s+leu[ck]a?emia\b',
+    re.IGNORECASE,
+)
+# The same diagnosis is not one when the name only raises or excludes it.
+# Deliberately narrower than NOT_CANCER_NAME: "secondary to" and "due to" are
+# how a genuine secondary PCL is spelled, and the SME decision counts it.
+# A row that records a past PCL sets the flag (trials exclude any history), but
+# it is not the record's current cancer: the primary selector has excluded it
+# all along through NOT_CANCER_NAME.
+PLASMA_CELL_LEUKEMIA_PAST_NAME = re.compile(
+    r'\bhistory of\b|\bh/o\b',
+    re.IGNORECASE,
+)
+PLASMA_CELL_LEUKEMIA_NOT_A_DIAGNOSIS = re.compile(
+    r'\bsuspected\b|\bscreening\b|\brule[ds]? out\b|\brefuted\b|'
+    r'\bnot diagnosed\b|\bdifferential\b',
+    re.IGNORECASE,
+)
+# ICD-10-CM plasma cell leukemia: C90.1 and its remission/relapse children.
+PLASMA_CELL_LEUKEMIA_ICD_CODES = frozenset({'C90.1', 'C90.10', 'C90.11', 'C90.12'})
+# SNOMED CT "Plasma cell leukemia". A source-only row can carry just the code:
+# the bulk FHIR import stores ``text or code``, and a vocabulary without the
+# concept leaves ``condition_concept_id`` at 0.
+PLASMA_CELL_LEUKEMIA_CONCEPT_CODE = '95210003'
+# A row that says the diagnosis is only being considered (or has been refuted)
+# is not a recorded diagnosis. Remission, resolved and "history of" still count:
+# the SME decision is that a past PCL stays PCL, and trials exclude any history
+# (#2739).
+PLASMA_CELL_LEUKEMIA_RULED_OUT = (
+    'rule out', 'ruled out', 'refuted', 'differential',
+)
+
 # A cancer that has spread to a site, naming the site and not the cancer
 # (#2181). Metastatic melanoma or lung cancer name their cancer and are not
 # matched.
@@ -3016,9 +3055,13 @@ def _is_oncologic(cond):
         return False
     if NOT_CANCER_NAME.search(cname) or NOT_CANCER_NAME.search(src):
         return False
+    # Both spellings occur in imported free text: a source-only row must be a
+    # cancer for the PCL False branch (#2739) every bit as much as for the
+    # primary selector, so the British forms are part of the vocabulary.
     return any(word in cname or word in src for word in (
-        'cancer', 'neoplasm', 'malignant', 'lymphoma', 'leukemia',
-        'myeloma', 'carcinoma', 'sarcoma', 'tumor',
+        'cancer', 'neoplasm', 'malignant', 'lymphoma', 'lymphomata',
+        'leukemia', 'leukaemia', 'myeloma', 'carcinoma', 'sarcoma',
+        'tumor', 'tumour',
     ))
 
 
@@ -3032,13 +3075,82 @@ def _cancer_conditions(conditions) -> list:
     return primaries or cancers
 
 
+def _is_plasma_cell_leukemia(condition) -> bool:
+    """Whether one recorded condition is a PCL diagnosis (#2739).
+
+    A PCL row is a cancer even where `_is_oncologic` misses it (British
+    "leukaemia" in an imported source spelling), so the match reads the names
+    directly. A row known only by the SNOMED code counts too: an unresolved
+    import keeps the code in the source value and leaves the concept at 0. It
+    still honours the shared exclusions: an erroneous row, a pinned
+    current-state answer, a ruled-out/refuted problem-list entry, and a name
+    that says the diagnosis is historical or only suspected are not the
+    diagnosis. A resolved or in-remission PCL does count.
+    """
+    if condition.is_erroneous or _is_current_state_answer(condition):
+        return False
+    # The FHIR sync stores clinicalStatus and verificationStatus on the row's
+    # own columns, while other writers use the concept/source pair the helper
+    # reads; a refuted row from either path is not a diagnosis.
+    status = ' '.join(filter(None, (
+        condition_clinical_status(condition),
+        getattr(condition, 'condition_clinical_status', ''),
+        getattr(condition, 'condition_verification_status', ''),
+    ))).casefold()
+    if any(marker in status for marker in PLASMA_CELL_LEUKEMIA_RULED_OUT):
+        return False
+    concept = condition.condition_concept if condition.condition_concept_id else None
+    source_value = (condition.condition_source_value or '').strip()
+    from omop_core.services.chronic_conditions import normalize_icd10cm
+    icd_code = normalize_icd10cm(source_value)
+    if (
+        (getattr(concept, 'concept_code', '') or '').strip() == PLASMA_CELL_LEUKEMIA_CONCEPT_CODE
+        or source_value == PLASMA_CELL_LEUKEMIA_CONCEPT_CODE
+        or (icd_code is not None and icd_code in PLASMA_CELL_LEUKEMIA_ICD_CODES)
+    ):
+        return True
+    for name in _condition_names(condition):
+        if not name or _is_context_only_disease(name):
+            continue
+        if PLASMA_CELL_LEUKEMIA_NOT_A_DIAGNOSIS.search(name):
+            continue
+        if PLASMA_CELL_LEUKEMIA_NAME.search(name):
+            return True
+    return False
+
+
+def _plasma_cell_leukemia(conditions) -> bool | None:
+    """The PCL flag from the recorded diagnoses (#2739).
+
+    True when any diagnosis is PCL -- remission and a secondary PCL count --
+    False when another cancer is recorded and none of the diagnoses is PCL,
+    and unknown when no cancer diagnosis is recorded at all.
+    """
+    if any(_is_plasma_cell_leukemia(c) for c in conditions):
+        return True
+    return False if _cancer_conditions(conditions) else None
+
+
 def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
 
     # snapshot.conditions is ordered -condition_start_date (newest first).
     cancers = _cancer_conditions(snapshot.conditions)
+    # A PCL name that says "secondary to"/"due to" is not a cancer to the shared
+    # name filter, but it is the record's diagnosis when no other cancer row
+    # exists; it is an MM-category disease (#2739). A history-only row sets the
+    # flag but is not the current cancer, so it is not promoted here.
+    pcl_only = not cancers
+    if pcl_only:
+        cancers = [
+            c for c in snapshot.conditions
+            if _is_plasma_cell_leukemia(c)
+            and not any(PLASMA_CELL_LEUKEMIA_PAST_NAME.search(name)
+                        for name in _condition_names(c))
+        ]
     cancer_condition = _primary_cancer_condition(person, snapshot, cancers)
+    data['plasma_cell_leukemia'] = _plasma_cell_leukemia(snapshot.conditions)
 
     if cancer_condition:
         # Prefer source_value when concept is unmapped (id=0 / sentinel). [dev's helper]
@@ -3050,7 +3162,11 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         # disease, prefer it over the concept name. Non-CB rows (FHIR imports: source value is a
         # code or free text) are not recognized and keep the concept-first behavior.
         src = (cancer_condition.condition_source_value or '').strip()
-        if src and _canonicalize_disease(src).lower() in _CANONICAL_DISEASES:
+        if pcl_only:
+            # The curated category maps a PCL diagnosis to MM; a secondary-only
+            # phrase canonicalizes to no alias, so name the category directly.
+            raw_name = 'Multiple Myeloma'
+        elif src and _canonicalize_disease(src).lower() in _CANONICAL_DISEASES:
             raw_name = src
         else:
             raw_name = concept_name or src or ''
@@ -6041,8 +6157,10 @@ def _get_mm_specific_data(
     """Derive MM-specific boolean and coded fields from OMOP Observation table.
 
     Covers fields the lab routing cannot derive (boolean / string-valued
-    observations): plasma_cell_leukemia, bone_lesions, an explicit meets_crab
-    fact, and meets_slim. Without an explicit fact, meets_crab comes from
+    observations): bone_lesions, an explicit meets_crab fact, and meets_slim.
+    `plasma_cell_leukemia` is a diagnosis and is read in `_get_disease_data`
+    (#2739); LOINC 47082-2 is a marrow plasma-cell count and never set it.
+    Without an explicit fact, meets_crab comes from
     :func:`derive_meets_crab` at the end of :func:`refresh_patient_record`.
     Uses measurement_source_value as the LOINC lookup since Concept rows may not
     be loaded in all environments.
@@ -6054,7 +6172,6 @@ def _get_mm_specific_data(
     # rows, but some environments keep them in Observation, so both tables are
     # read below.
     MM_LOINC_CODES = {
-        '47082-2': 'plasma_cell_leukemia',   # Plasma cell leukemia status (boolean)
         '89599-5': 'meets_crab',              # CRAB criteria met (boolean)
     }
     # `bone_lesions` is a count bucket, not presence (#3076). Only the local

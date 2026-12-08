@@ -524,6 +524,11 @@ _COMPUTED_INPUTS = {
         'clonal_plasma_cells', 'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
     ],
     'disease_slug': ['disease'],
+    # A diagnosis, not a lab result (#2739): read off OMOP condition facts,
+    # never from LOINC 47082-2. There is no record field to edit (the disease
+    # title canonicalizes PCL into the MM category), so a client shows it
+    # read-only.
+    'plasma_cell_leukemia': [],
     # These two have no record component at all: they are read off OMOP condition
     # facts (SNOMED 40733004 / 363346000). Computed with no inputs, so a client
     # shows the value read-only instead of offering a field that cannot exist.
@@ -749,7 +754,12 @@ _TRI_STATE_ANSWERS = frozenset({
 #: Derived verdicts whose third state is a real answer too: a stored NULL means
 #: "not assessed", so the patient report prints Unknown instead of dropping the
 #: row, exactly as it does for the tri-state questions (#2830, #2876).
-_TRI_STATE_VERDICTS = frozenset({'meets_crab', 'meets_slim'})
+_TRI_STATE_VERDICTS = frozenset({
+    'meets_crab', 'meets_slim',
+    # A diagnosis-derived flag with no recorded cancer is Unknown, not No
+    # (#2739), so the read-only surface must show the third state.
+    'plasma_cell_leukemia',
+})
 
 #: The question a host without its own label shows. The medication column's name
 #: reads as a negation while Yes means "takes medication"; pregnancy is a
@@ -1702,9 +1712,9 @@ def build_writable_field_descriptor():
     # the report) says "HIV Positive" / "No HIV" instead of a generic Yes/No
     # over a polarity boundary. Every reviewed pair in BOOLEAN_ANSWERS is
     # attached to its own column, not only the three the negated aliases point
-    # at: pregnancy, lactation, concomitant medication and plasma cell
-    # leukemia reach the shared form through `patient_form_descriptors` and
-    # used to print Yes/No on the surfaces that read this descriptor alone.
+    # at: pregnancy, lactation and concomitant medication reach the shared form
+    # through `patient_form_descriptors` and used to print Yes/No on the
+    # surfaces that read this descriptor alone.
     # The negated entries carry no labels: they ask the opposite question and
     # their value is the canonical column's, inverted. Metadata only: it
     # changes no write path.

@@ -29,7 +29,6 @@ PAIRS = {
         'Not pregnant or lactating', 'Pregnant or lactating'),
     'no_concomitant_medication_status': (
         'No concomitant medication', 'Takes concomitant medication'),
-    'plasma_cell_leukemia': ('Present', 'Not present'),
 }
 
 NEGATED = ('no_hiv_status', 'no_hepatitis_b_status', 'no_hepatitis_c_status')

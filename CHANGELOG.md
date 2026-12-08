@@ -30,6 +30,22 @@ All notable changes to PRomop are documented here.
   --check` validates every seed-provenance mapping, its candidate/evidence and
   descriptor projection against the curation fixture without a database, and CI
   runs it; approved review changes stay live state (#3141).
+- **Plasma cell leukemia is derived from the diagnosis, not a marrow count** —
+  `plasma_cell_leukemia` read LOINC 47082-2 (plasma cells/100 marrow cells), so
+  any positive marrow count became leukemia. Its write mapping named an
+  unsupported table, so it could not project a fact, but the field was still
+  written directly on `PatientRecord` and typed answers existed. It is now
+  `True` when a
+  recorded diagnosis is PCL (remission, secondary and additional diagnoses
+  included), `False` when another cancer is recorded and none is PCL, and
+  unknown when no cancer is recorded. The field is computed and read-only;
+  migration 0399 retires the mapping row and clears a pre-existing pending
+  answer, whose pin would otherwise override the diagnosis. Derivation 44
+  re-derives existing records: a positive 47082-2-only record moves `True` to
+  `False`/unknown. British-spelled cancers now count for `disease` too, so
+  preview `disease`, `disease_slug(s)` and `diagnosis_date` as well as the flag.
+  `backfill_patient_records` does not run on deploy — run it after deploying
+  (#2739).
 - **Treatment-related toxicity grade names the CTCAE grade finding** — the
   field's mapping moves from SNOMED 246112005 "Severity" (OMOP 4077563, an
   attribute with no scale) to SNOMED 446401000124104 / OMOP 763789, "National

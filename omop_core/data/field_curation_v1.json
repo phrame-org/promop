@@ -4294,15 +4294,15 @@
       "vocabulary_id": "SNOMED",
       "concept_code": "95210003",
       "unit": "",
-      "omop_table": "Measurement,Observation",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "approved",
-      "reviewed_at": "2026-09-04 10:58:41.201464+00:00",
-      "notes": "Auto-proposed from field suggestion."
+      "status": "rejected",
+      "reviewed_at": null,
+      "notes": "Retired in #2739: plasma_cell_leukemia is derived from a recorded plasma cell leukemia diagnosis (ConditionOccurrence, SNOMED 95210003), not written as a fact. The seeded omop_table \"Measurement,Observation\" was not writable."
     },
     {
       "field_name": "platelet_count",

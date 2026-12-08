@@ -717,7 +717,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'post_transformation_outcome':   ('91860004',  'SNOMED'),  # Richter / transformation
     'dlbcl_transformation_date':     ('91860004',  'SNOMED'),  # Richter / transformation
     'transformed_to_dlbcl':          ('91860004',  'SNOMED'),  # Richter / transformation
-    'plasma_cell_leukemia':          ('47082-2',   'LOINC'),   # Plasma cells in bone marrow
+    # plasma_cell_leukemia is derived from the diagnosis and is not mappable (#2739).
     'spleen_size':                   ('32489-7',   'LOINC'),   # Spleen tip distance below costal margin (#3126)
     'flipi_score_options':           ('444723004', 'SNOMED'),  # FLIPI
 

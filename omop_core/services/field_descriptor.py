@@ -117,6 +117,8 @@ _COMPUTED_FIELDS = frozenset({
     'english_speak', 'english_read', 'english_write', 'english_understand',
     'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
     'bmi', 'disease_slug', 'disease_slugs',
+    # The PCL flag is a diagnosis read from the record's conditions (#2739).
+    'plasma_cell_leukemia',
     'meets_crab', 'meets_slim', 'involved_uninvolved_ratio',
     'active_infection_status', 'active_malignancies',
     'no_active_infection_status', 'no_other_active_malignancies',

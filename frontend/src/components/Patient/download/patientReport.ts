@@ -161,6 +161,8 @@ const TRI_STATE_FIELDS = new Set([
   // Derived verdicts: a stored NULL is "not assessed", not a missing row.
   'meets_crab',
   'meets_slim',
+  // A diagnosis-derived flag: no recorded cancer is Unknown, not No (#2739).
+  'plasma_cell_leukemia',
 ]);
 
 /** Fields a tab renders outside a ClinicalField, placed where the tab puts them. */

@@ -3067,6 +3067,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 Concept.objects.filter(concept_code='C83.30', vocabulary_id='ICD10CM').first()
                 or Concept.objects.filter(concept_name__icontains='diffuse large b-cell').first()
             )
+            # plasma_cell_leukemia derives from this diagnosis (#2739). The
+            # synthetic MM bundle carries it as a Condition instead of the
+            # retired 47082-2 boolean observation, and this upload path only
+            # persists a few named cancers, so PCL is named here too.
+            _concept_pcl = (
+                Concept.objects.filter(concept_code='95210003', vocabulary_id='SNOMED').first()
+                or Concept.objects.filter(concept_name__icontains='plasma cell leu').first()
+            )
             _concept_ehr_type      = _cc_by_id(32817)    # EHR
             _concept_lab_type      = _cc_by_id(32856)    # Lab
             _concept_drug_type     = _cc_by_id(32869)    # EHR prescription
@@ -3497,6 +3505,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     breast_cancer_onset = None  # onset from primary cancer condition
                     fl_onset = None             # onset from FL condition
                     dlbcl_onset = None          # onset from DLBCL (transformation) condition
+                    pcl_onset = None            # onset from a plasma cell leukemia condition
+                    _pcl_status_source = None   # its clinicalStatus code
                     _any_bc_condition = False   # True if any BC condition was seen in the bundle
                     _clinical_status_source = None  # FHIR Condition.clinicalStatus code for primary BC
                     _condition_asserted_stage = None  # condition-stage assertion, persisted to OMOP below
@@ -3570,6 +3580,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                    if 'icd' in c.get('system', '').lower())
                             or bool(histologic_type and 'diffuse large b-cell' in histologic_type.lower())
                         )
+                        is_pcl = (
+                            snomed_code == '95210003'
+                            or any('plasma cell leu' in c.get('display', '').lower()
+                                   for c in coding_list)
+                            or bool(histologic_type and 'plasma cell leu' in histologic_type.lower())
+                        )
+                        if is_pcl:
+                            _cs = condition.get('clinicalStatus', {}).get('coding', [])
+                            _pcl_status_source = _cs[0].get('code') if _cs else None
                         if is_breast_cancer:
                             _any_bc_condition = True
                             _cs = condition.get('clinicalStatus', {}).get('coding', [])
@@ -3641,6 +3660,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     fl_onset = _parsed_date
                                 if is_dlbcl and _parsed_date and (dlbcl_onset is None or _parsed_date < dlbcl_onset):
                                     dlbcl_onset = _parsed_date
+                                if is_pcl and _parsed_date and (pcl_onset is None or _parsed_date < pcl_onset):
+                                    pcl_onset = _parsed_date
                             except (ValueError, TypeError):
                                 pass
 
@@ -3722,6 +3743,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # transformation is derived from the DLBCL ConditionOccurrence).
                     _upsert_condition(_concept_fl, fl_onset, 'Follicular Lymphoma', None)
                     _upsert_condition(_concept_dlbcl, dlbcl_onset, 'Diffuse Large B-Cell Lymphoma', None)
+                    _upsert_condition(_concept_pcl, pcl_onset, 'Plasma cell leukemia', _pcl_status_source)
 
                     # Process observations and create Measurement records
                     _timing_hash = hashlib.sha256(str(fhir_patient_id).encode()).hexdigest()[:12]
