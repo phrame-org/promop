@@ -46,12 +46,14 @@ def test_a_current_abnormal_creatinine_meets_crab(value, unit):
     assert _crab(person) is True
 
 
-def test_clearance_still_takes_precedence():
+def test_a_high_creatinine_meets_crab_despite_a_normal_clearance():
+    """IMWG's renal arm is an OR (#3101): a normal clearance beside a
+    creatinine above 2 is still renal CRAB."""
     person = PersonFactory()
     _creatinine(person, 3.0, 'mg/dL')
     MeasurementFactory(person=person, measurement_source_value='2164-2', measurement_date=NEW,
                        value_as_number=80)
-    assert _crab(person) is None
+    assert _crab(person) is True
 
 
 def test_a_newer_coded_ehr_result_is_seen():

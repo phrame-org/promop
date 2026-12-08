@@ -568,14 +568,15 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         extractor="derive_meets_crab",
         selection_rule="composite",
         description=(
-            "Composite CRAB criteria from the record's canonical inputs: "
-            "calcium > 11 mg/dL, 0 < clearance < 40 mL/min (else creatinine > 2 mg/dL), "
-            "0 < hemoglobin < 10 g/dL, bone lesions; an explicit 89599-5 fact wins "
-            "on refresh (#2520)"
+            "Composite CRAB criteria from the record's canonical inputs (IMWG 2014): "
+            "hemoglobin < 10 g/dL or > 2 g/dL below its own LLN, calcium > 11 mg/dL "
+            "or > 1 mg/dL above its own ULN, a renal OR — clearance < 40 mL/min, "
+            "else eGFR < 40 when no clearance is recorded, or creatinine > 2 mg/dL — "
+            "and bone lesions; an explicit 89599-5 fact wins on refresh (#2520, #3101)"
         ),
         constituent_fields=[
             "serum_calcium_mg_dl", "creatinine_clearance_ml_min",
-            "serum_creatinine_mg_dl", "hemoglobin_g_dl",
+            "egfr_ml_min_173m2", "serum_creatinine_mg_dl", "hemoglobin_g_dl",
             "bone_lesions", "bone_lesion_presence",
         ],
     ),

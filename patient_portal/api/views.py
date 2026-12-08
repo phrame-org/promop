@@ -787,6 +787,13 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 patient_info,
                 changed_fields=clinical_fields,
                 pair_derived=derived_from_pair,
+                crab_trigger_fields={
+                    # The editor PATCHes the representation it read, so an
+                    # unchanged eGFR is present in the body; only a value that
+                    # actually moved may re-derive a stated CRAB verdict.
+                    name for name in clinical_fields
+                    if previous_values.get(name) != getattr(patient_info, name)
+                },
                 slim_components=slim_components,
             )
             patient_info.refresh_from_db()

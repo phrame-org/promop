@@ -23,6 +23,11 @@ INPUTS = {
     'meets_slim': [
         'clonal_plasma_cells', 'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
     ],
+    'meets_crab': [
+        'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
+        'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'hemoglobin_g_dl',
+        'bone_lesions',
+    ],
     'disease_slug': ['disease'],
     'active_infection_status': [],
     'active_malignancies': [],
@@ -82,6 +87,9 @@ def test_the_shared_form_takes_its_navigation_from_the_descriptor():
 
     entries = patient_form_descriptors()
     assert entries['meets_slim']['inputs'] == INPUTS['meets_slim']
+    # The CRAB renal arm reads eGFR when no clearance is recorded (#3101), so
+    # the form's source navigation must offer it too.
+    assert entries['meets_crab']['inputs'] == INPUTS['meets_crab']
     assert entries['b_symptoms']['inputs'] == INPUTS['b_symptoms']
     assert entries['disease_slug']['inputs'] == INPUTS['disease_slug']
 

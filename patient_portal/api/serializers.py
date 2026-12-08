@@ -579,6 +579,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
             # Tracks fields with direct user edits not yet backed by OMOP facts;
             # managed by the PATCH handler, not by the client.
             'user_edited_fields', 'custom_fields', 'therapy_overrides',
+            'crab_reference_bounds',
             # Every cancer on the record; derived, never edited (#2182).
             'disease_slugs',
         )

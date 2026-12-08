@@ -500,6 +500,37 @@ def value_in_source_unit(measurement):
     return measurement.value_as_number
 
 
+def measurement_range_in_source_unit(measurement):
+    """The row's reference bounds in unit_source_value's unit, or ``(None, None)``.
+
+    A row converted on write holds its value and its range in the concept's
+    unit; a reader that sees the value restored to the source unit (#2249)
+    must get the bounds restored with it, or a g/L LLN is converted twice
+    (#3101 review). A row whose unit cannot be shown has no usable bound.
+    """
+    args = _reading_args(measurement)
+    verdict, _sent = _reading(**args)
+    if verdict == _UNKNOWN:
+        return None, None
+    if verdict == _SOURCE:
+        return measurement.range_low, measurement.range_high
+    source = unit_code((args['unit_source_value'] or '').strip())
+    stored = unit_code(args['unit_concept_code'])
+    prop = _find_property(source, stored)
+    if not source or not stored or not prop:
+        return None, None
+
+    def restore(bound):
+        if bound is None:
+            return None
+        try:
+            return convert(bound, stored, source, prop)
+        except (ValueError, InvalidOperation):
+            return None
+
+    return restore(measurement.range_low), restore(measurement.range_high)
+
+
 # ---------------------------------------------------------------------------
 # Write-time unit normalization
 # ---------------------------------------------------------------------------
