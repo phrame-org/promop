@@ -471,10 +471,17 @@ _ALIAS_INPUTS = {
 # when `refresh_patient_record`/`recompute_patient_record_fields` owns its value:
 # offering it as a direct write would let a caller replace a verdict that the
 # next save recomputes, and would hide the facts that actually drive it.
+#: The fields a client can edit to move FLIPI. The age factor needs both dates;
+#: `ldh_u_l` is the canonical LDH column, not the read-only legacy alias.
+FLIPI_INPUTS = [
+    'date_of_birth', 'diagnosis_date', 'stage', 'hemoglobin_g_dl',
+    'number_of_nodal_sites', 'ldh_u_l', 'ldh_upper_limit_normal',
+]
+
 _COMPUTED_INPUTS = {
     'gelf_criteria_status': ['gelf_criteria_options'],
-    'flipi_score': ['flipi_score_options'],
-    'flipi_risk_category': ['flipi_score_options'],
+    'flipi_score': FLIPI_INPUTS,
+    'flipi_risk_category': FLIPI_INPUTS,
     'patient_age': ['date_of_birth'],
     'bmi': ['height', 'weight'],
     'meets_crab': [
