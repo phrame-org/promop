@@ -3681,7 +3681,8 @@ its units (`repoint_clinical_rows(units=...)`). Specimen variation is reported
 but cannot be routed.
 
 Counts refresh after each source-code upload for codes seen in two or more
-units, and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
+units (off the request, [below](#the-uploads-two-passes-run-off-the-request-3149)),
+and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
 worker job, never a migration step: `--queue` (or migration `0303`) records an
 `AxisVariantRefresh` request that `omop_core.refresh_axis_variants` performs.
 Migrations 0300 and 0301 ran it inline and could not finish inside the Cloud
@@ -3701,7 +3702,8 @@ its table, per vocabulary and code, so the order-system and result-system
 codings of one test no longer share the extract's number (#2121); a code
 with no patient rows here keeps its count, and the extract's label-group
 figure is cleared on the rows rebuilt. Each per-patient source-code upload
-runs the same pass for the codes it wrote and removed, and the lookup
+runs the same pass for the codes it wrote and removed, after its response
+([below](#the-uploads-two-passes-run-off-the-request-3149)), and the lookup
 endpoint's sighting (`resolve_source_code_variant(provisional=True)`) adds one
 only while the code has no per-patient rows here, reading the rows once they
 exist (#2123): a lookup is one ask per code per batch, so that count is
@@ -3718,6 +3720,42 @@ which also shows how many patients have source codes since the last walk
 began. A rebuild counts the axis evidence it meets (`axis_evidence.Summary`,
 stored on the request) so the panel can show whether any axis beyond property
 and scale is ever settled or varies across patients (#2051).
+
+#### The upload's two passes run off the request (#3149)
+
+`POST patient-records/<id>/source-codes/` answers once its rows are committed.
+The variant refresh for the codes it wrote (`refresh_multi_unit_codes`) and
+the Seen-count pass for the codes it wrote and removed (`rebuild_seen_counts`)
+are then run by `omop_core/services/source_code_upload_jobs.py`: the task
+`omop_core.source_code_upload_passes` when `CELERY_BROKER_URL` is set, inline
+after commit otherwise, and inline when the queue refuses a batch. The
+response's body and status are what they were.
+
+- **Why.** Both passes read every patient's rows for each code, not the
+  uploading patient's alone. On HealthTree the upload's transaction commits
+  in about 2 s and the passes then held the request: a median upload took
+  44 s, and 7 of 542 on 2026-12-07 ended in a 504 at Cloud Run's 300 s, all
+  `final` chunks, whose key set is the chunk plus everything the prune removed.
+- **Batches of 500 keys** (`BATCH`, the walk's `REFRESH_BATCH`), one task each.
+  The keys are the task's arguments: vocabulary ids and codes, never a patient
+  or a value. The batch bounds the message, and it bounds the statement: each
+  pass matches its keys with one OR of pairs, and PostgreSQL rechecks every
+  row it fetches against the whole OR, so one statement's cost grows with the
+  square of its keys. On a local copy of that shape 10,000 keys took 123 s in
+  one pass and 28 s in 20 batches, with the same result. Do not hand either
+  pass an unbounded key set from a request.
+- **A Seen count or a variant flag trails the upload** by the queue's delay.
+  The task shares the default queue with derivations.
+- **Idempotent, retried three times.** Both passes recompute from the rows as
+  stored, so a duplicate, a retry or a late task lands on the same values.
+  Nothing records a batch lost past the retries (or sent to a worker on an
+  older release); the next upload that names the code, or the walk, puts it
+  right.
+- **A test that reads a count or a flag after an upload** runs the commit
+  callbacks first (`django_capture_on_commit_callbacks(execute=True)`, or
+  `captureOnCommitCallbacks(execute=True)` in a `TestCase`).
+
+Tests: `tests/test_source_code_upload_jobs.py`.
 
 ### Concept embeddings
 

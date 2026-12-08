@@ -17,6 +17,13 @@ All notable changes to PRomop are documented here.
   `group_system`). The "Download all wearable mappings" buttons, the Download
   menu on the "All" line and the "auto-approved (Suggest)" checkbox are gone
   from that tab; the Concept to Code tab keeps the download.
+- **Source-code upload answers on commit** — `POST
+  /api/v1/patient-records/<id>/source-codes/` returns once its rows are
+  committed. The codes' Seen counts and axis-variant flags are brought up to
+  date afterwards, in batches of 500 codes: on a worker
+  (`omop_core.source_code_upload_passes`) when `CELERY_BROKER_URL` is set,
+  inline after commit otherwise. The response is unchanged; a count or flag
+  can trail it by the queue's delay (#3149).
 
 ### Added
 
