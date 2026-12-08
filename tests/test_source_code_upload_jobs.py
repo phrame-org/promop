@@ -3,6 +3,7 @@ import json
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
@@ -95,7 +96,7 @@ def test_with_a_broker_the_upload_queues_the_passes_and_runs_neither(
     assert response.json() == {'created': 2, 'updated': 0}
     refresh.assert_not_called()
     seen.assert_not_called()
-    delay.assert_called_once_with([[LAB, 'GLU'], [LAB, 'K']], [[LAB, 'GLU'], [LAB, 'K']])
+    delay.assert_called_once_with([[LAB, 'GLU'], [LAB, 'K']], [])
     glucose.refresh_from_db(); potassium.refresh_from_db()
     assert (glucose.occurrence_count, glucose.axis_variant_count) == (7, 0)
     assert potassium.occurrence_count == 7
@@ -134,7 +135,7 @@ def test_a_final_chunk_queues_the_codes_its_prune_removed(
 
     assert response.status_code == 201
     assert response.json() == {'created': 1, 'updated': 0, 'deleted': 1}
-    delay.assert_called_once_with([[LAB, 'GLU'], [LAB, 'OLD']], [[LAB, 'GLU']])
+    delay.assert_called_once_with([[LAB, 'GLU']], [[LAB, 'OLD']])
     run_queued(delay)
     old.refresh_from_db()
     assert old.occurrence_count == 5
@@ -170,7 +171,7 @@ def test_a_queue_outage_runs_the_passes_inline_and_asks_the_broker_once(settings
         held(code, 'mg/dL', count=3)
 
     with patch(DELAY, side_effect=ConnectionError('broker down')) as delay:
-        jobs.dispatch(jobs.batches({(LAB, code) for code in codes}))
+        jobs.dispatch({(LAB, code) for code in codes})
 
     delay.assert_called_once()
     for row in rows.values():
@@ -257,37 +258,37 @@ def test_batched_passes_give_the_counts_and_flags_one_pass_over_every_key_gave(p
         transaction.set_rollback(True)
     assert state() == before and expected != before
 
-    queued = jobs.batches(written, removed)
+    queued = jobs.batches(*jobs.key_sets(written, removed))
     assert len(queued) > 3
-    for seen_keys, refresh_keys in json.loads(json.dumps(queued)):
-        source_code_upload_passes_task(seen_keys, refresh_keys)
+    for written_keys, other_keys in json.loads(json.dumps(queued)):
+        source_code_upload_passes_task(written_keys, other_keys)
     assert state() == expected
     untouched.refresh_from_db()
     assert untouched.occurrence_count == 7
 
     # Idempotent: a duplicate or retried task changes nothing.
-    for seen_keys, refresh_keys in queued:
-        source_code_upload_passes_task(seen_keys, refresh_keys)
+    for written_keys, other_keys in queued:
+        source_code_upload_passes_task(written_keys, other_keys)
     assert state() == expected
 
 
-def test_batches_are_bounded_sorted_and_name_only_codes(monkeypatch):
+def test_batches_are_bounded_sorted_and_name_each_code_once(monkeypatch):
     monkeypatch.setattr(jobs, 'BATCH', 3)
-    written = {(LAB, f'W{n}') for n in range(5)} | {('urn:oid:2.16.840.1.113883.6.96', 'S1'), (None, 'TEXT'), (LAB, '')}
-    removed = {(LAB, 'W1'), (LAB, 'R1')}
-    queued = jobs.batches(written, removed)
+    snomed_oid = 'urn:oid:2.16.840.1.113883.6.96'
+    sent = {(LAB, f'W{n}') for n in range(5)} | {(snomed_oid, 'S1'), (None, 'TEXT'), (LAB, '')}
+    written, others = jobs.key_sets(sent, {(LAB, 'W1'), (LAB, 'R1')})
 
-    seen = [tuple(key) for seen_keys, _ in queued for key in seen_keys]
-    refresh = [tuple(key) for _, refresh_keys in queued for key in refresh_keys]
-    assert all(len(seen_keys) <= 3 for seen_keys, _ in queued)
-    assert seen == sorted(set(seen))
-    assert set(seen) == {(LAB, f'W{n}') for n in range(5)} | {
-        ('urn:oid:2.16.840.1.113883.6.96', 'S1'), ('SNOMED', 'S1'), ('', 'TEXT'), (LAB, 'R1')}
     # Variants are refreshed for the codes written, under the vocabulary they were sent in.
-    assert set(refresh) == {(LAB, f'W{n}') for n in range(5)} | {
-        ('urn:oid:2.16.840.1.113883.6.96', 'S1'), ('', 'TEXT')}
-    assert all(set(map(tuple, refresh_keys)) <= set(map(tuple, seen_keys)) for seen_keys, refresh_keys in queued)
-    assert jobs.batches(written, removed) == queued
+    assert written == {(LAB, f'W{n}') for n in range(5)} | {(snomed_oid, 'S1'), ('', 'TEXT')}
+    # Seen counts alone: a removed code, and a written one under its canonical id.
+    assert others == {(LAB, 'R1'), ('SNOMED', 'S1')}
+
+    queued = jobs.batches(written, others)
+    assert all(len(written_keys) + len(other_keys) <= 3 for written_keys, other_keys in queued)
+    listed = [tuple(key) for batch in queued for keys in batch for key in keys]
+    assert sorted(listed) == sorted(written | others)
+    assert [tuple(key) for written_keys, _ in queued for key in written_keys] == sorted(written)
+    assert jobs.batches(written, others) == queued
     assert json.loads(json.dumps(queued)) == [list(batch) for batch in queued]
     assert jobs.batches(set()) == [] and jobs.queue_passes(set()) == 0
 
@@ -295,11 +296,11 @@ def test_batches_are_bounded_sorted_and_name_only_codes(monkeypatch):
 def test_the_largest_upload_makes_small_task_messages():
     """5,000 codes written, as many removed, each under a long vocabulary id."""
     vocabulary = 'urn:oid:1.2.840.114350.1.13.999.2.7.2.768282'
-    written = {(vocabulary, f'{n:012d}') for n in range(5000)}
-    removed = {(vocabulary, f'R{n:011d}') for n in range(5000)}
-    queued = jobs.batches(written, removed)
+    written, others = jobs.key_sets({(vocabulary, f'{n:012d}') for n in range(5000)},
+                                    {(vocabulary, f'R{n:011d}') for n in range(5000)})
+    queued = jobs.batches(written, others)
     assert len(queued) == 20
-    assert max(len(json.dumps(batch)) for batch in queued) < 100_000
+    assert max(len(json.dumps(batch)) for batch in queued) < 40_000
 
 
 def test_the_task_runs_both_passes_and_then_raises_so_it_is_retried():
@@ -310,5 +311,107 @@ def test_the_task_runs_both_passes_and_then_raises_so_it_is_retried():
             source_code_upload_passes_task([[LAB, 'GLU']], [[LAB, 'GLU']])
     glucose.refresh_from_db()
     assert glucose.occurrence_count == 3
-    assert source_code_upload_passes_task.name == 'omop_core.source_code_upload_passes'
-    assert source_code_upload_passes_task.max_retries == 3
+    task = source_code_upload_passes_task
+    assert task.name == 'omop_core.source_code_upload_passes'
+    # A direct call raises with or without these; they are what retries on a worker.
+    assert (task.autoretry_for, task.retry_backoff, task.max_retries) == ((Exception,), 60, 3)
+    assert task.ignore_result is True
+
+
+# ---------------------------------------------------------------------------
+# Outside a test's transaction: what production does
+# ---------------------------------------------------------------------------
+
+@pytest.mark.django_db(transaction=True)
+def test_the_task_is_sent_after_the_rows_are_committed_and_before_the_response(client, patient, settings):
+    """No request-wide transaction exists, so the dispatch follows the view's own
+    commit at once: the worker reads the upload's rows, the prune included."""
+    settings.CELERY_BROKER_URL = BROKER
+    PatientSourceCode.objects.create(person=patient, source_value='OLD', source_vocabulary_id=LAB,
+                                     omop_table='measurement', upload_id='run-0')
+    seen_at_send = []
+
+    def record(*_args):
+        assert not connection.in_atomic_block
+        seen_at_send.append(set(PatientSourceCode.objects.filter(person=patient).values_list('source_value', flat=True)))
+
+    with patch(DELAY, side_effect=record) as delay:
+        response = client.post(url(patient), {
+            'source_codes': [entry('GLU')], 'upload_id': 'run-1', 'final': True}, format='json')
+        assert response.status_code == 201
+        delay.assert_called_once_with([[LAB, 'GLU']], [[LAB, 'OLD']])
+    assert seen_at_send == [{'GLU'}]
+
+
+# ---------------------------------------------------------------------------
+# A code already waiting in the queue is not queued again
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def shared_cache(monkeypatch, settings):
+    """The test process plays the web service and the worker, so its cache is shared."""
+    settings.CELERY_BROKER_URL = BROKER
+    monkeypatch.setattr(jobs, '_shared_cache', lambda: True)
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def test_a_second_upload_of_a_waiting_code_queues_only_what_is_new(shared_cache):
+    glucose, potassium = mapping('GLU'), mapping('K')
+    held('GLU', 'mg/dL', count=3)
+    with patch(DELAY) as delay:
+        jobs.dispatch({(LAB, 'GLU')})
+        # Another patient's upload while that task waits: GLU is covered, K is not.
+        held('GLU', 'mmol/L', count=4)
+        held('K', 'mmol/L', count=2)
+        jobs.dispatch({(LAB, 'GLU'), (LAB, 'K')})
+        # And a third that names nothing new sends nothing.
+        jobs.dispatch({(LAB, 'GLU')}, {(LAB, 'K')})
+    assert [call.args for call in delay.call_args_list] == [([[LAB, 'GLU']], []), ([[LAB, 'K']], [])]
+
+    # The waiting task reads the rows as they are when it runs, the later upload's included.
+    run_queued(delay)
+    glucose.refresh_from_db(); potassium.refresh_from_db()
+    assert (glucose.occurrence_count, glucose.axis_variant_count) == (7, 2)
+    assert potassium.occurrence_count == 2
+
+
+def test_once_its_task_has_started_a_code_is_queued_again(shared_cache):
+    mapping('GLU')
+    with patch(DELAY) as delay:
+        jobs.dispatch({(LAB, 'GLU')})
+        run_queued(delay)
+        jobs.dispatch({(LAB, 'GLU')})
+    assert delay.call_count == 2
+
+
+def test_a_code_waiting_for_its_seen_count_alone_is_queued_when_it_is_written(shared_cache):
+    with patch(DELAY) as delay:
+        jobs.dispatch(set(), {(LAB, 'GLU')})   # removed by one upload
+        jobs.dispatch({(LAB, 'GLU')})          # written by the next: variants too
+        jobs.dispatch(set(), {(LAB, 'GLU')})   # covered by the second
+    assert [call.args for call in delay.call_args_list] == [([], [[LAB, 'GLU']]), ([[LAB, 'GLU']], [])]
+
+
+def test_codes_run_inline_after_a_queue_outage_are_not_left_marked(shared_cache):
+    mapping('GLU')
+    with patch(DELAY, side_effect=ConnectionError('broker down')):
+        jobs.dispatch({(LAB, 'GLU')})
+    with patch(DELAY) as delay:
+        jobs.dispatch({(LAB, 'GLU')})
+    delay.assert_called_once()
+
+
+def test_a_cache_that_fails_or_is_per_process_queues_everything(settings, monkeypatch):
+    settings.CELERY_BROKER_URL = BROKER
+    with patch(DELAY) as delay:
+        # Per process (the default here): a marker no worker could clear is never set.
+        jobs.dispatch({(LAB, 'GLU')})
+        jobs.dispatch({(LAB, 'GLU')})
+        assert delay.call_count == 2
+        monkeypatch.setattr(jobs, '_shared_cache', lambda: True)
+        with patch.object(jobs.cache, 'get_many', side_effect=ConnectionError('cache down')):
+            jobs.dispatch({(LAB, 'GLU')})
+            jobs.dispatch({(LAB, 'GLU')})
+    assert delay.call_count == 4

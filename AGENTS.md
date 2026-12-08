@@ -3745,12 +3745,31 @@ response's body and status are what they were.
   one pass and 28 s in 20 batches, with the same result. Do not hand either
   pass an unbounded key set from a request.
 - **A Seen count or a variant flag trails the upload** by the queue's delay.
-  The task shares the default queue with derivations.
-- **Idempotent, retried three times.** Both passes recompute from the rows as
-  stored, so a duplicate, a retry or a late task lands on the same values.
-  Nothing records a batch lost past the retries (or sent to a worker on an
-  older release); the next upload that names the code, or the walk, puts it
-  right.
+- **A code already waiting in the queue is not queued again** (`_coalesce`).
+  The ETL sends one patient after another and a hospital's patients share
+  most codes; the task runs on the default queue, which derivations and
+  re-points share, and the request no longer holds the ETL back. A cache key
+  per code (a hash of the pair) is set when its task is sent and cleared when
+  that task starts (`release`), before it reads, so an upload that commits
+  while the code waits is covered by the waiting task and one that commits
+  later queues its own. A code waiting for its Seen count alone is queued
+  again when an upload writes it. An unreachable cache, or a per-process one
+  (no `CACHE_URL` and no Redis broker), queues everything. The one way a code
+  is held back wrongly is a task that never starts (a flushed broker): its
+  marker keeps the code out of the queue until it expires, 15 minutes
+  (`PENDING_TTL`).
+- **Idempotent; a pass that raises is retried three times.** Both passes
+  recompute from the rows as stored, so a duplicate, a retry or a task that
+  runs after a later upload's lands on the same values. One mapping's variant
+  refresh that fails is logged and left (`refresh_codes`), and nothing records
+  a batch lost past the retries or sent to a worker on an older release; the
+  next upload that names the code, or the walk, puts it right. Two passes
+  over one code at the same moment can leave the earlier reading in place, as
+  two uploads' requests could before.
+- **Not done: a queue of its own.** It would keep a backlog of these tasks
+  away from derivations entirely, and needs the queue added to every worker
+  command (`deploy-prod.yml`, `deploy-staging.yml`, `start-worker.sh`,
+  `render.yaml`) before the web service routes to it.
 - **A test that reads a count or a flag after an upload** runs the commit
   callbacks first (`django_capture_on_commit_callbacks(execute=True)`, or
   `captureOnCommitCallbacks(execute=True)` in a `TestCase`).

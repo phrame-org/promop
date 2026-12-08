@@ -235,23 +235,32 @@ def relocate_mapping_rows_task(mapping_id: int, from_table: str, to_table: str) 
 
 @shared_task(name='omop_core.source_code_upload_passes', autoretry_for=(Exception,),
              retry_backoff=60, max_retries=3, ignore_result=True)
-def source_code_upload_passes_task(seen_keys: list[list[str]],
-                                   refresh_keys: list[list[str]]) -> dict[str, Any]:
+def source_code_upload_passes_task(written_keys: list[list[str]],
+                                   other_keys: list[list[str]]) -> dict[str, Any]:
     """Bring axis variants and Seen counts up to date for one batch of an upload's codes (#3149).
 
     Dispatched by a per-patient source-code upload, which returns as soon as
     its rows are committed. The arguments are ``[source_vocabulary_id,
-    source_code]`` pairs: codes, never a patient or a value.
+    source_code]`` pairs, codes and never a patient or a value: those the
+    upload wrote (both passes) and those it only removed (Seen counts).
 
     Idempotent: both passes recompute from the per-patient rows as stored and
     write the result, so a duplicate, a retry, or a task that runs after a
-    later upload's lands on the same counts and flags. A failure is retried;
-    past that the codes are put right by the next upload that names them or by
-    the bulk walk.
-    """
-    from omop_core.services.source_code_upload_jobs import run_passes
+    later upload's lands on the same counts and flags. Two that run at the same
+    moment can leave the earlier reading in place, as two uploads' requests
+    could before; the code's next upload corrects it.
 
-    return run_passes(seen_keys, refresh_keys, reraise=True)
+    A pass that raises is retried. One mapping's variant refresh that fails is
+    logged and left (``refresh_codes``), and a task killed at the time limit is
+    not retried; the next upload that names the code, or the bulk walk, puts
+    either right.
+    """
+    from omop_core.services.source_code_upload_jobs import release, run_passes
+
+    # Before the passes read: an upload that commits from here on is not
+    # covered by this run and queues its own.
+    release(written_keys + other_keys)
+    return run_passes(written_keys, other_keys, reraise=True)
 
 
 @shared_task(name='omop_core.bulk_resolve_source_codes')

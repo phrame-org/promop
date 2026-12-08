@@ -103,12 +103,14 @@ class TestPostSourceCodes:
         assert glu.occurrence_count == 3
 
     def test_the_upload_sets_the_codes_seen_count_from_its_rows(
-            self, smart_env, django_capture_on_commit_callbacks):
+            self, smart_env, settings, django_capture_on_commit_callbacks):
         """A lookup's bump was provisional; the patient rows are the count (#2123).
 
         The count is rebuilt once the upload's rows are committed (#3149), so
-        the commit is what each step below waits for."""
+        the commit is what each step below waits for; with no broker the
+        rebuild runs there and then."""
         from omop_core.models import SourceCodeConceptMapping
+        settings.CELERY_BROKER_URL = ''
         mapping = SourceCodeConceptMapping.objects.create(
             source_vocabulary_id='LOINC', source_code='GLU', omop_table='measurement', occurrence_count=7)
         other = SourceCodeConceptMapping.objects.create(
