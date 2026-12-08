@@ -11,6 +11,15 @@ FACTORS = {
     'ldh': 'LDH above the laboratory upper limit of normal',
 }
 
+#: Record inputs that decide the computed score. The age factor needs both
+#: dates; either LDH column can carry the value, and its ULN is the
+#: laboratory's own. A change to any of them invalidates a computed score.
+FLIPI_INPUT_FIELDS = frozenset({
+    'date_of_birth', 'diagnosis_date', 'stage', 'hemoglobin_g_dl',
+    'number_of_nodal_sites', 'lactate_dehydrogenase_level', 'ldh_u_l',
+    'ldh_upper_limit_normal',
+})
+
 
 def risk_category(score):
     return 'Low' if score <= 1 else 'Intermediate' if score == 2 else 'High'
@@ -50,34 +59,68 @@ def calculate_flipi(value):
 
 
 def is_follicular_lymphoma(record):
-    """FLIPI is an FL index; another disease's shared inputs do not score it."""
-    slug = str(getattr(record, 'disease_slug', '') or '').strip().lower()
-    if slug:
-        return slug == 'follicular-lymphoma'
-    return 'follicular' in str(getattr(record, 'disease', '') or '').lower()
+    """FLIPI is an FL index; another disease's shared inputs do not score it.
+
+    The current disease name wins, so a direct edit to FL scores on that save;
+    the slug list covers graded FL names and FL as a secondary cancer. An
+    exact slug comparison would miss `Follicular lymphoma grade 3B`.
+    """
+    name = str(getattr(record, 'disease', '') or '').strip().lower()
+    if name:
+        if name.startswith(('follicular lymphoma', 'follicular non-hodgkin', 'nodular lymphoma')):
+            return True
+    slugs = [
+        str(slug).strip().lower()
+        for slug in (getattr(record, 'disease_slugs', None) or [])
+        if slug
+    ]
+    primary = str(getattr(record, 'disease_slug', '') or '').strip().lower()
+    if primary:
+        slugs.append(primary)
+    return any(
+        slug == 'follicular-lymphoma' or slug.startswith('follicular-lymphoma-')
+        for slug in slugs
+    )
 
 
 def _age_at_diagnosis(record):
-    """Age on the diagnosis date; current age when only that is known.
+    """Age on the diagnosis date, or ``None`` when either date is missing.
 
-    FLIPI is a baseline index, so the diagnosis date owns the age when both
-    dates exist. A record without a diagnosis date keeps the previous
-    behaviour and reads ``patient_age``: the alternative would leave every
-    such record unassessed.
+    FLIPI is a baseline index. A current age is not a substitute: a patient
+    diagnosed at 58 and now 66 would gain a factor they never had.
     """
     dob = getattr(record, 'date_of_birth', None)
     diagnosed = getattr(record, 'diagnosis_date', None)
-    if dob and diagnosed:
-        return (
-            diagnosed.year - dob.year
-            - ((diagnosed.month, diagnosed.day) < (dob.month, dob.day))
-        )
-    return getattr(record, 'patient_age', None)
+    if not dob or not diagnosed:
+        return None
+    return (
+        diagnosed.year - dob.year
+        - ((diagnosed.month, diagnosed.day) < (dob.month, dob.day))
+    )
 
 
-def _stage_is_advanced(stage):
+_STAGE_EARLY = frozenset({
+    '0', 'I', 'IA', 'IB', 'II', 'IIA', 'IIB', '1', '2', '1A', '1B', '2A', '2B',
+})
+
+
+def _stage_factor(stage):
+    """True for stage III/IV, False for a recognized early stage, else None.
+
+    `Unknown` is a selectable value and the column is free text. An
+    unrecognized stage must not be read as early, which would understate the
+    score.
+    """
     text = str(stage or '').upper().replace('STAGE ', '').strip()
-    return text.startswith(('III', 'IV'))
+    if not text:
+        return None
+    if text in _STAGE_EARLY:
+        return False
+    if re.fullmatch(r'(III|IV)[ABC]?', text):
+        return True
+    if re.fullmatch(r'[34][ABC]?', text):
+        return True
+    return None
 
 
 def _ldh_value(record):
@@ -100,14 +143,14 @@ def assess_from_record(record):
     if not is_follicular_lymphoma(record):
         return None
     age = _age_at_diagnosis(record)
-    stage = getattr(record, 'stage', None)
+    stage = _stage_factor(getattr(record, 'stage', None))
     hemoglobin = getattr(record, 'hemoglobin_g_dl', None)
     nodal = getattr(record, 'number_of_nodal_sites', None)
     ldh = _ldh_value(record)
     uln = getattr(record, 'ldh_upper_limit_normal', None)
     if (
         age is None
-        or not str(stage or '').strip()
+        or stage is None
         or hemoglobin is None
         or nodal is None
         or ldh is None
@@ -117,7 +160,7 @@ def assess_from_record(record):
         return None
     factors = (
         age > 60,
-        _stage_is_advanced(stage),
+        stage,
         hemoglobin < 12,
         nodal > 4,
         ldh > uln,

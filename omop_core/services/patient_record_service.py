@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 44
+DERIVATION_VERSION = 45
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -2366,7 +2366,19 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             # An explicit confirmation survives a source edit; the audit
             # reports a resulting contradiction for review.
             setattr(patient_info, result, True if result in attested else None)
-    from omop_core.services.flipi import assess_from_record, calculate_flipi
+    # `disease_slug` is what the descriptor names as computed from `disease`, so a
+    # direct edit to the name has to move the slug here; the full refresh only
+    # derives it from the OMOP condition, which a record-level edit does not touch.
+    if 'disease' in changed_fields:
+        # A cleared disease has no slug; leaving the previous one would keep a
+        # machine-readable diagnosis the record no longer claims.
+        patient_info.disease_slug = (
+            _disease_name_to_slug(patient_info.disease) if patient_info.disease else None
+        )
+
+    from omop_core.services.flipi import (
+        FLIPI_INPUT_FIELDS, assess_from_record, calculate_flipi,
+    )
     assessment = assess_from_record(patient_info)
     if assessment is not None:
         # All five inputs are known: they are the assessment, and a stored
@@ -2380,9 +2392,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             patient_info.flipi_score, patient_info.flipi_risk_category = calculate_flipi(patient_info.flipi_score_options)
         except ValueError:
             patient_info.flipi_score = patient_info.flipi_risk_category = None
-    elif 'flipi_score_options' in changed_fields:
-        # An explicit legacy clear replaces the assessment. An unrelated edit
-        # keeps a historical score that has no recorded factors.
+    elif ('flipi_score_options' in changed_fields
+          or FLIPI_INPUT_FIELDS.intersection(changed_fields)):
+        # An explicit legacy clear, or an input the computed score was based on
+        # has been removed: the old number no longer describes the record. An
+        # unrelated edit keeps a historical score that has no recorded factors.
         patient_info.flipi_score = patient_info.flipi_risk_category = None
     if patient_info.gelf_criteria_options is not None:
         patient_info.gelf_criteria_status = 'Met' if patient_info.gelf_criteria_options.strip() else 'Not Met'
@@ -2444,15 +2458,6 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             changed_fields=slim_overrides,
         )
 
-    # `disease_slug` is what the descriptor names as computed from `disease`, so a
-    # direct edit to the name has to move the slug here; the full refresh only
-    # derives it from the OMOP condition, which a record-level edit does not touch.
-    if 'disease' in changed_fields:
-        # A cleared disease has no slug; leaving the previous one would keep a
-        # machine-readable diagnosis the record no longer claims.
-        patient_info.disease_slug = (
-            _disease_name_to_slug(patient_info.disease) if patient_info.disease else None
-        )
     # Derive composite b_symptoms from the three individual B-symptom fields.
     # Only act when at least one individual field carries a value or was just
     # changed; an unrelated edit must not overwrite a previously stored

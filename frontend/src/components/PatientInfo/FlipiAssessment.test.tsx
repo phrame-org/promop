@@ -18,6 +18,16 @@ describe('FLIPI-1 computed score', () => {
     expect(screen.getByText('FLIPI Score: Not assessed — all five inputs are needed')).toBeInTheDocument();
   });
 
+  it('treats an empty string as unassessed, not a score of zero', () => {
+    render(<FlipiAssessment score="" />);
+    expect(screen.getByText('FLIPI Score: Not assessed — all five inputs are needed')).toBeInTheDocument();
+  });
+
+  it('derives the band when the server did not send a category', () => {
+    render(<FlipiAssessment score={3} />);
+    expect(screen.getByText('FLIPI Score: 3 / 5 — High risk')).toBeInTheDocument();
+  });
+
   it('does not offer the removed risk-factor checklist', () => {
     render(<FlipiAssessment score={3} risk="High" />);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);

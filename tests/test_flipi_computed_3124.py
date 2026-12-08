@@ -14,6 +14,7 @@ def _record(**overrides):
     values = dict(
         disease='Follicular Lymphoma',
         date_of_birth=date(1950, 1, 1),
+        diagnosis_date=date(2024, 1, 1),
         stage='Stage III',
         hemoglobin_g_dl=11.5,
         number_of_nodal_sites=5,
@@ -30,7 +31,8 @@ def test_all_five_inputs_decide_the_score():
     assert assess_from_record(record) == (5, 'High')
 
     record = _record(
-        date_of_birth=date(1980, 1, 1), stage='Stage II', hemoglobin_g_dl=13,
+        date_of_birth=date(1980, 1, 1), diagnosis_date=date(2024, 1, 1),
+        stage='Stage II', hemoglobin_g_dl=13,
         number_of_nodal_sites=2, ldh_u_l=200,
         ldh_upper_limit_normal=250,
     )
@@ -54,7 +56,8 @@ def test_age_is_taken_at_diagnosis_when_the_diagnosis_date_exists():
 
 
 @pytest.mark.parametrize('stage,expected', [
-    ('Stage IV', 1), ('STAGE IIIA', 1), ('III', 1), ('Stage II', 0), ('', None),
+    ('Stage IV', 1), ('STAGE IIIA', 1), ('III', 1), ('Stage 3', 1),
+    ('Stage II', 0), ('IIA', 0), ('', None), ('Unknown', None), ('ISS II', None),
 ])
 def test_stage_is_normalized_and_unknown_is_not_a_factor(stage, expected):
     record = _record(stage=stage)
@@ -139,3 +142,43 @@ def test_flipi_is_not_scored_for_another_disease():
     record = _record(disease='Breast Cancer', disease_slug='breast-cancer')
 
     assert assess_from_record(record) is None
+
+
+def test_no_diagnosis_date_leaves_the_age_factor_unknown():
+    record = _record(diagnosis_date=None, flipi_score_options=None, flipi_score=None)
+
+    assert assess_from_record(record) is None
+
+
+def test_clearing_a_required_input_clears_a_computed_score():
+    record = _record(flipi_score_options=None)
+    recompute_patient_record_fields(record)
+    record.refresh_from_db()
+    assert record.flipi_score == 5
+
+    record.number_of_nodal_sites = None
+    recompute_patient_record_fields(record, changed_fields={'number_of_nodal_sites'})
+    record.refresh_from_db()
+    assert record.flipi_score is None
+    assert record.flipi_risk_category is None
+
+
+def test_graded_follicular_lymphoma_is_scored():
+    record = _record(
+        disease='Follicular lymphoma grade 3B',
+        disease_slug='follicular-lymphoma-grade-3b',
+    )
+
+    assert assess_from_record(record) == (5, 'High')
+
+
+@pytest.mark.parametrize('overrides', [
+    {'date_of_birth': date(1964, 1, 1), 'diagnosis_date': date(2024, 1, 1)},
+    {'hemoglobin_g_dl': 12.0},
+    {'number_of_nodal_sites': 4},
+    {'ldh_u_l': 250},
+])
+def test_boundary_values_do_not_add_a_factor(overrides):
+    record = _record(**overrides)
+
+    assert assess_from_record(record)[0] == 4
