@@ -1019,7 +1019,8 @@ def selected_lab_measurements(
                     'measurement_concept__concept_name')))
                 .filter(_lab_candidate_filter(code_fields, wanted),
                         person=person, is_erroneous=False, confidence__isnull=True)
-                .select_related('measurement_concept', 'unit_concept')
+                .select_related('measurement_concept', 'unit_concept',
+                                'operator_concept')
                 .order_by('-measurement_date', '-measurement_id'))
     # The unit proof removes a whole test, not one row, so the rows sharing a
     # candidate's concept or source value come with it: a newer number the proof
@@ -1035,7 +1036,8 @@ def selected_lab_measurements(
                             | Q(measurement_source_value__in=test_sources),
                             person=person, is_erroneous=False,
                             confidence__isnull=True)
-                    .select_related('measurement_concept', 'unit_concept')
+                    .select_related('measurement_concept', 'unit_concept',
+                                    'operator_concept')
                     .order_by('-measurement_date', '-measurement_id'))
     _read_values_in_source_units(person, rows)
     rows = without_cleared_history(rows, 'measurement')
