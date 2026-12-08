@@ -181,6 +181,33 @@ def test_a_newer_result_without_a_range_supersedes_an_older_ranged_one():
     assert refresh_patient_record(person).meets_crab is None
 
 
+def test_a_creatinine_upper_bound_is_not_an_exact_result():
+    """`<3 mg/dL` read as 3 beside a normal clearance would establish the renal
+    OR on a value the row does not state (#3101 review)."""
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='2164-2',
+        value_as_number=90, unit_source_value='mL/min')
+    MeasurementFactory(
+        person=person, measurement_source_value='2160-0',
+        value_as_number=3.0, unit_source_value='mg/dL',
+        operator_concept=ConceptFactory(concept_code='<'))
+
+    record = refresh_patient_record(person)
+    assert record.serum_creatinine_mg_dl is None
+    assert record.meets_crab is None
+
+
+def test_a_reference_bound_keeps_more_precision_than_the_value_column():
+    """11.0 is more than 2 below an LLN of 13.04; the value column's one
+    decimal would round the bound to 13.0 and lose the arm (#3101 review)."""
+    from decimal import Decimal
+    person = PersonFactory()
+    _measure(person, '718-7', 11.0, 'g/dL', range_low=Decimal('13.04'))
+
+    assert refresh_patient_record(person).meets_crab is True
+
+
 def test_a_bound_does_not_describe_a_value_from_another_fact():
     """A curated mapping can replace the number after the lab pass; the bound
     stored with the older result must not be paired with it (#3101)."""

@@ -157,3 +157,30 @@ def unit_hint(canonical_field):
     if spec is None:
         return ''
     return 'Choose one of: ' + ', '.join(spec['units'].values()) + '.'
+
+
+def bound_from_pair(canonical_field, value, unit):
+    """Return ``(recognised, canonical)`` for a **reference bound**, unrounded.
+
+    A bound is not stored in the canonical column, so the value column's one
+    decimal would throw away the precision a strict delta needs. The unit is
+    read the same way as the value's.
+    """
+    spec = PAIRS.get(canonical_field)
+    if spec is None:
+        return False, None
+    if value is None:
+        return True, None
+    code = normalize_unit(canonical_field, unit)
+    if code is None and (unit is None or _normalise(unit) == ''):
+        code = spec['default_unit']
+    divisor = spec['divisors'].get(code or '')
+    if divisor is None:
+        return False, None
+    try:
+        bound = Decimal(str(value)) / divisor
+    except (InvalidOperation, TypeError, ValueError):
+        return False, None
+    if not bound.is_finite() or bound < 0:
+        return False, None
+    return True, bound

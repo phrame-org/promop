@@ -118,6 +118,73 @@ def test_a_newest_unreadable_egfr_does_not_resurrect_an_older_one():
     assert _record(person).egfr_ml_min_173m2 is None
 
 
+def test_an_older_unreadable_egfr_does_not_erase_the_newest_one():
+    from decimal import Decimal
+    person = PersonFactory()
+    _egfr(person, 30, 'mL/min/1.73m2', measurement_date='2026-10-01')
+    _egfr(person, 30, 'mL/min/BSA-unknown', measurement_date='2020-01-01')
+
+    record = _record(person)
+    assert record.egfr_ml_min_173m2 == Decimal('30.0')
+    assert record.meets_crab is True
+
+
+def test_an_egfr_edit_after_a_zero_clearance_re_derives_the_verdict():
+    """A 0 clearance is a placeholder the rule falls back from, so it must not
+    suppress the eGFR trigger (#3101 review)."""
+    from decimal import Decimal
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='2164-2',
+        value_as_number=0, unit_source_value='mL/min')
+    _egfr(person, Decimal('60'), 'mL/min/1.73m2')
+    record = _record(person)
+    assert record.meets_crab is None
+
+    record.egfr_ml_min_173m2 = Decimal('30.0')
+    recompute_patient_record_fields(record, changed_fields={'egfr_ml_min_173m2'})
+    record.refresh_from_db()
+
+    assert record.meets_crab is True
+
+
+def test_an_exact_equality_operator_is_still_a_number():
+    from decimal import Decimal
+    person = PersonFactory()
+    _egfr(person, 30, 'mL/min/1.73m2',
+          operator_concept=ConceptFactory(concept_code='='))
+
+    record = _record(person)
+    assert record.egfr_ml_min_173m2 == Decimal('30.0')
+    assert record.meets_crab is True
+
+
+def test_an_unchanged_egfr_echo_does_not_replace_a_stated_verdict():
+    """The shared form sends every value it echoes; an unchanged eGFR beside
+    an unrelated edit must not re-derive a stated 89599-5 fact (#3101 review)."""
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+    person = PersonFactory()
+    _egfr(person, 30, 'mL/min/1.73m2')
+    MeasurementFactory(
+        person=person, measurement_source_value='89599-5', value_as_number=1)
+    record = _record(person)
+    assert record.meets_crab is True
+
+    recompute_patient_record_fields(
+        record,
+        changed_fields={'egfr_ml_min_173m2', 'weight'},
+        crab_trigger_fields=set(),
+    )
+    record.refresh_from_db()
+
+    assert record.meets_crab is True
+
+
 def test_the_verdict_uses_the_stored_precision():
     """39.99 is stored as 40.0 (one decimal). Reading the unrounded refresh
     value made the verdict move on the next edit with no new evidence."""

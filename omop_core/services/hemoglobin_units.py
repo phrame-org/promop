@@ -102,3 +102,28 @@ def same_number(left, right):
 
 #: canonical field -> (source value field, source unit field)
 SOURCE_PAIRS = {CANONICAL_FIELD: (PAIR_FIELD, UNIT_FIELD)}
+
+
+def bound_from_pair(value, unit):
+    """Return ``(recognised, canonical)`` for a **reference bound**, unrounded.
+
+    A bound is not stored in the value column, so the one-decimal quantum of
+    ``canonical_from_pair`` would throw away the precision a strict delta needs
+    (an LLN of 13.04 g/dL with 11.0 g/dL is more than 2 below; 13.0 is not).
+    The unit is read the same way as the value's.
+    """
+    if value is None:
+        return True, None
+    code = normalize_unit(unit)
+    if code is None and unit in (None, ''):
+        code = DEFAULT_UNIT
+    factor = UNIT_FACTORS.get(code or '')
+    if factor is None:
+        return False, None
+    try:
+        bound = Decimal(str(value)) * factor
+    except (InvalidOperation, TypeError, ValueError):
+        return False, None
+    if not bound.is_finite() or bound < 0:
+        return False, None
+    return True, bound
