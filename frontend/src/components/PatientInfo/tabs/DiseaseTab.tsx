@@ -186,10 +186,10 @@ function LymphomaSection({ formData, onChange }: Pick<Props, 'formData' | 'onCha
             </MarkedControl>
           </div>
           <div className="sm:col-span-2">
-            {/* The score is what the control shows while the factor checklist is empty. The
-                checklist (flipi_score_options) is not a column that holds a proposal. */}
-            <MarkedControl name="flipi_score" via="the risk factors below">
-              <FlipiAssessment value={formData?.flipi_score_options} recordedScore={formData?.flipi_score} descriptor={descriptors.flipi_score_options} onChange={onChange} />
+            {/* The score is calculated from the five baseline inputs; the legacy
+                checklist (flipi_score_options) is history, not an editor. */}
+            <MarkedControl name="flipi_score" via="the five baseline factors">
+              <FlipiAssessment score={formData?.flipi_score} risk={formData?.flipi_risk_category} />
             </MarkedControl>
           </div>
           <ClinicalField label="Bulky Disease" name="bulky_disease" descriptor={descriptors.bulky_disease} type="select" value={formData?.bulky_disease} options={YES_NO_OPTIONS} onChange={onChange} />

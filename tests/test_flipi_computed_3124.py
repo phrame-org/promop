@@ -1,0 +1,141 @@
+"""FLIPI computed from its five individual inputs (#3124)."""
+from datetime import date
+
+import pytest
+
+from omop_core.services.flipi import assess_from_record
+from omop_core.services.patient_record_service import recompute_patient_record_fields
+from tests.factories import PatientRecordFactory
+
+pytestmark = pytest.mark.django_db
+
+
+def _record(**overrides):
+    values = dict(
+        disease='Follicular Lymphoma',
+        date_of_birth=date(1950, 1, 1),
+        stage='Stage III',
+        hemoglobin_g_dl=11.5,
+        number_of_nodal_sites=5,
+        ldh_u_l=300,
+        ldh_upper_limit_normal=250,
+    )
+    values.update(overrides)
+    return PatientRecordFactory(**values)
+
+
+def test_all_five_inputs_decide_the_score():
+    record = _record()
+
+    assert assess_from_record(record) == (5, 'High')
+
+    record = _record(
+        date_of_birth=date(1980, 1, 1), stage='Stage II', hemoglobin_g_dl=13,
+        number_of_nodal_sites=2, ldh_u_l=200,
+        ldh_upper_limit_normal=250,
+    )
+    assert assess_from_record(record) == (0, 'Low')
+
+
+def test_age_is_taken_at_diagnosis_when_the_diagnosis_date_exists():
+    record = _record(
+        date_of_birth=date(1950, 1, 1), diagnosis_date=date(2024, 1, 1),
+        patient_age=50, stage='Stage II', hemoglobin_g_dl=13,
+        number_of_nodal_sites=1, ldh_u_l=200,
+    )
+    assert assess_from_record(record) == (1, 'Low')
+
+    record = _record(
+        date_of_birth=date(1950, 1, 1), diagnosis_date=date(2000, 1, 1),
+        patient_age=70, stage='Stage II', hemoglobin_g_dl=13,
+        number_of_nodal_sites=1, ldh_u_l=200,
+    )
+    assert assess_from_record(record) == (0, 'Low')
+
+
+@pytest.mark.parametrize('stage,expected', [
+    ('Stage IV', 1), ('STAGE IIIA', 1), ('III', 1), ('Stage II', 0), ('', None),
+])
+def test_stage_is_normalized_and_unknown_is_not_a_factor(stage, expected):
+    record = _record(stage=stage)
+    result = assess_from_record(record)
+    if expected is None:
+        assert result is None
+    else:
+        assert result[0] == 4 + expected
+
+
+def test_missing_input_is_unknown_not_an_absent_factor():
+    record = _record(stage=None, flipi_score_options=None, flipi_score=None)
+    assert assess_from_record(record) is None
+
+    recompute_patient_record_fields(record)
+    record.refresh_from_db()
+    assert record.flipi_score is None
+    assert record.flipi_risk_category is None
+
+
+def test_incomplete_inputs_keep_the_stored_checklist_as_history():
+    record = _record(
+        hemoglobin_g_dl=None, flipi_score_options='age,stage',
+        flipi_score=None, flipi_risk_category=None,
+    )
+
+    recompute_patient_record_fields(record)
+
+    record.refresh_from_db()
+    assert record.flipi_score == 2
+    assert record.flipi_risk_category == 'Intermediate'
+
+
+def test_all_five_inputs_override_a_stale_checklist():
+    record = _record(flipi_score_options='age')
+
+    recompute_patient_record_fields(record)
+
+    record.refresh_from_db()
+    assert record.flipi_score == 5
+    assert record.flipi_risk_category == 'High'
+
+
+def test_ldh_falls_back_to_the_legacy_column_and_needs_a_positive_uln():
+    record = _record(lactate_dehydrogenase_level=300, ldh_u_l=None)
+    assert assess_from_record(record) == (5, 'High')
+
+    record = _record(ldh_upper_limit_normal=0)
+    assert assess_from_record(record) is None
+
+
+def test_unrelated_edit_keeps_a_historical_score_without_factors():
+    record = PatientRecordFactory(
+        flipi_score=3, flipi_score_options=None, stage=None,
+        hemoglobin_g_dl=None, number_of_nodal_sites=None,
+        lactate_dehydrogenase_level=None, ldh_upper_limit_normal=None,
+    )
+
+    recompute_patient_record_fields(
+        record, changed_fields={'ecog_performance_status'})
+
+    record.refresh_from_db()
+    assert record.flipi_score == 3
+
+
+def test_explicit_legacy_clear_removes_the_assessment():
+    record = PatientRecordFactory(
+        flipi_score=3, flipi_score_options=None, stage=None,
+        hemoglobin_g_dl=None, number_of_nodal_sites=None,
+        lactate_dehydrogenase_level=None, ldh_upper_limit_normal=None,
+    )
+
+    recompute_patient_record_fields(
+        record, changed_fields={'flipi_score_options'})
+
+    record.refresh_from_db()
+    assert record.flipi_score is None
+    assert record.flipi_risk_category is None
+
+
+def test_flipi_is_not_scored_for_another_disease():
+    record = _record(disease='Breast Cancer', disease_slug='breast-cancer')
+
+    assert assess_from_record(record) is None

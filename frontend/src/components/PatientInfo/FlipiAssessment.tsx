@@ -1,40 +1,28 @@
-import type { FieldDescriptor } from '@/hooks/useWritableFields';
-import { usePatientFormReadOnly } from '@/federation/PatientFormContext';
-
-import { FLIPI_FACTORS, selectedFlipiFactors } from './flipiFactors';
-
-export default function FlipiAssessment({ value, recordedScore, descriptor, onChange }: {
-  value: unknown; recordedScore?: unknown; descriptor?: FieldDescriptor;
-  onChange: (field: string, value: unknown) => void;
+/**
+ * FLIPI-1 is calculated from five individual record inputs, not from a manual
+ * checklist: age at diagnosis, Ann Arbor stage, hemoglobin, involved nodal
+ * areas and LDH against the laboratory's upper limit of normal. The server
+ * owns the calculation; this block only shows the result and the risk band.
+ */
+export default function FlipiAssessment({ score, risk }: {
+  score?: unknown; risk?: unknown;
 }) {
-  const locked = usePatientFormReadOnly();
-  const selected = selectedFlipiFactors(value);
-  const score = selected?.length;
-  const risk = score == null ? null : score <= 1 ? 'Low' : score === 2 ? 'Intermediate' : 'High';
-  const write = (keys: string[] | null) => onChange('flipi_score_options', keys == null ? null : keys.join(','));
+  const parsed = typeof score === 'number' ? score : score == null ? null : Number(score);
+  const value = parsed != null && Number.isFinite(parsed) ? parsed : null;
+  const band = typeof risk === 'string' && risk ? risk : null;
   return (
-    <fieldset className="space-y-3" disabled={locked || !descriptor?.writable}>
+    <fieldset className="space-y-3">
       <legend className="text-sm font-medium text-portal-text-primary">FLIPI-1 assessment</legend>
-      <p className="text-sm text-muted-foreground">Select the risk factors present at diagnosis. Each selected factor adds 1 point.</p>
-      {FLIPI_FACTORS.map(([key, label]) => (
-        <label key={key} className="flex items-center gap-3 text-sm">
-          <input type="checkbox" checked={selected?.includes(key) ?? false}
-            onChange={event => write(FLIPI_FACTORS.map(([id]) => id).filter(id => id === key ? event.target.checked : selected?.includes(id)))} />
-          <span>{label}</span><span className="ml-auto">{selected?.includes(key) ? '+1' : '+0'}</span>
-        </label>
-      ))}
-      <div className="space-y-1" aria-live="polite">
-        <p className="font-medium">FLIPI Score: {score == null ? (recordedScore == null ? 'Not assessed' : `${String(recordedScore)} / 5 — historical`) : `${score} / 5 — ${risk} risk`}</p>
-        {score == null && recordedScore != null && (
-          <p className="text-sm">Factor checklist unavailable; the historical score has not been recalculated.</p>
-        )}
-        {score != null && <p className="text-sm">{FLIPI_FACTORS.map(([key]) => selected?.includes(key) ? '1' : '0').join(' + ')} = {score}</p>}
-        <p className="text-xs text-muted-foreground">0–1: Low · 2: Intermediate · 3–5: High. FLIPI describes prognosis; GELF assesses tumor burden.</p>
-      </div>
-      <div className="flex gap-4 text-sm">
-        <button type="button" className="underline" onClick={() => write([])}>Record no risk factors</button>
-        <button type="button" className="underline" onClick={() => write(null)}>Mark not assessed</button>
-      </div>
+      <p className="text-sm text-muted-foreground">
+        Calculated from age at diagnosis, Ann Arbor stage, hemoglobin, involved nodal areas and LDH.
+        It updates when any of those values changes.
+      </p>
+      <p className="font-medium" aria-live="polite">
+        {value == null
+          ? 'FLIPI Score: Not assessed — all five inputs are needed'
+          : `FLIPI Score: ${value} / 5${band ? ` — ${band} risk` : ''}`}
+      </p>
+      <p className="text-xs text-muted-foreground">0–1: Low · 2: Intermediate · 3–5: High. FLIPI describes prognosis; GELF assesses tumor burden.</p>
     </fieldset>
   );
 }

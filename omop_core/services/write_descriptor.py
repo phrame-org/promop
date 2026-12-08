@@ -473,8 +473,14 @@ _ALIAS_INPUTS = {
 # next save recomputes, and would hide the facts that actually drive it.
 _COMPUTED_INPUTS = {
     'gelf_criteria_status': ['gelf_criteria_options'],
-    'flipi_score': ['flipi_score_options'],
-    'flipi_risk_category': ['flipi_score_options'],
+    'flipi_score': [
+        'patient_age', 'stage', 'hemoglobin_g_dl', 'number_of_nodal_sites',
+        'lactate_dehydrogenase_level', 'ldh_upper_limit_normal',
+    ],
+    'flipi_risk_category': [
+        'patient_age', 'stage', 'hemoglobin_g_dl', 'number_of_nodal_sites',
+        'lactate_dehydrogenase_level', 'ldh_upper_limit_normal',
+    ],
     'patient_age': ['date_of_birth'],
     'bmi': ['height', 'weight'],
     'meets_crab': [

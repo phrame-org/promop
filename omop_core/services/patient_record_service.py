@@ -2366,16 +2366,24 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             # An explicit confirmation survives a source edit; the audit
             # reports a resulting contradiction for review.
             setattr(patient_info, result, True if result in attested else None)
-    from omop_core.services.flipi import calculate_flipi
-    if (patient_info.flipi_score_options is not None
-            or 'flipi_score_options' in changed_fields):
+    from omop_core.services.flipi import assess_from_record, calculate_flipi
+    assessment = assess_from_record(patient_info)
+    if assessment is not None:
+        # All five inputs are known: they are the assessment, and a stored
+        # checklist is history.
+        patient_info.flipi_score, patient_info.flipi_risk_category = assessment
+    elif patient_info.flipi_score_options is not None:
+        # Incomplete inputs: an explicitly assessed checklist is the historical
+        # score. A missing input is not an absent risk factor, so do not read
+        # the partial record as a lower score.
         try:
             patient_info.flipi_score, patient_info.flipi_risk_category = calculate_flipi(patient_info.flipi_score_options)
         except ValueError:
             patient_info.flipi_score = patient_info.flipi_risk_category = None
-    # A historical score without recorded factors is not an unassessed score.
-    # Keep it on unrelated edits and after extracting a numeric OMOP result;
-    # only an explicit assessment edit may replace/clear it.
+    elif 'flipi_score_options' in changed_fields:
+        # An explicit legacy clear replaces the assessment. An unrelated edit
+        # keeps a historical score that has no recorded factors.
+        patient_info.flipi_score = patient_info.flipi_risk_category = None
     if patient_info.gelf_criteria_options is not None:
         patient_info.gelf_criteria_status = 'Met' if patient_info.gelf_criteria_options.strip() else 'Not Met'
     elif 'gelf_criteria_options' in changed_fields:
