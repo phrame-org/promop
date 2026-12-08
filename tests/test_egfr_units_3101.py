@@ -31,6 +31,11 @@ def _record(person):
     ('30', '', '30.0', True),                 # no unit is the canonical one
     ('1', 'mL/s/1.73m2', '60.0', None),       # 60 mL/min, not renal failure
     ('0.5', 'mL/s/1.73m2', '30.0', True),
+    # Lab spellings of the indexed unit (case, spaces, superscript, caret).
+    ('30', 'mL/min/1.73 m²', '30.0', True),
+    ('30', 'mL/min/1.73m^2', '30.0', True),
+    ('30', 'ml/min/1.73sqm', '30.0', True),
+    ('30', 'mL/min/{1.73_m2}', '30.0', True),
 ])
 def test_an_egfr_is_read_in_the_thresholds_unit(value, unit, stored, crab):
     from decimal import Decimal
@@ -251,27 +256,27 @@ def test_a_newer_unusable_display_name_egfr_blocks_an_older_coded_one():
     assert _record(person).egfr_ml_min_173m2 is None
 
 
-def test_a_native_patch_echo_of_egfr_keeps_a_stated_verdict():
-    """The editor PATCHes the representation it read; an unchanged eGFR in
-    the body must not re-derive (and so overwrite) a stated 89599-5 verdict
-    (#3101 review)."""
+def test_an_unchanged_egfr_named_in_as_of_keeps_a_stated_verdict():
+    """A field named in ``as_of`` is projected even when unchanged (a
+    confirmed proposal), so it reaches the recompute; the writer's trigger set
+    must not re-derive a stated 89599-5 verdict (#3101 review)."""
+    from datetime import date
     from decimal import Decimal
-    from rest_framework.test import APIClient
     from omop_core.models import PatientRecord
+    from patient_portal.api.views import apply_patient_record_patch
     from patient_portal.models import Identity
     person = PersonFactory()
     record = PatientRecord.objects.get_or_create(person=person)[0]
     record.meets_crab = True
     record.egfr_ml_min_173m2 = Decimal('60.0')
     record.save(update_fields=['meets_crab', 'egfr_ml_min_173m2'])
-    client = APIClient()
-    client.force_authenticate(user=Identity.objects.create_user(
-        email='egfr-echo@example.test', is_staff=True))
+    actor = Identity.objects.create_user(
+        email='egfr-echo@example.test', is_staff=True)
 
-    response = client.patch(
-        f'/api/v1/patient-records/{person.person_id}/',
-        {'egfr_ml_min_173m2': 60.0}, format='json')
+    apply_patient_record_patch(
+        person, record, {'egfr_ml_min_173m2': 60.0}, actor=actor,
+        as_of={'egfr_ml_min_173m2': (date(2026, 10, 1), None)},
+    )
 
-    assert response.status_code == 200, response.data
     record.refresh_from_db()
     assert record.meets_crab is True

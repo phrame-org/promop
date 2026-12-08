@@ -100,6 +100,20 @@ SCENARIOS = {
                    _measure(p, '17861-6', 9.5, 'mg/dL', range_high=9.5),
                    _measure(p, '33914-3', 40, 'mL/min/1.73m2'),
                    _measure(p, 'hko:number-of-bone-lesions', 0)), False),
+    'a clearance stated as an upper bound stays unknown': (
+        lambda p: (_measure(p, '718-7', 13.0, 'g/dL', range_low=14.0),
+                   _measure(p, '17861-6', 9.5, 'mg/dL', range_high=9.5),
+                   _measure(p, '2164-2', 40, 'mL/min',
+                            operator_concept=ConceptFactory(concept_code='<')),
+                   _measure(p, 'hko:number-of-bone-lesions', 0)), None),
+    'a hemoglobin stated as a lower bound stays unknown': (
+        lambda p: _measure(p, '718-7', 9.0, 'g/dL',
+                           operator_concept=ConceptFactory(concept_code='>')),
+        None),
+    'a hemoglobin stated as an upper bound stays unknown': (
+        lambda p: _measure(p, '718-7', 11.0, 'g/dL',
+                           operator_concept=ConceptFactory(concept_code='<')),
+        None),
     'a negative work-up without ranges is not met': (
         lambda p: (_measure(p, '718-7', 13.0, 'g/dL'),
                    _measure(p, '17861-6', 9.5, 'mg/dL'),
@@ -196,6 +210,25 @@ def test_a_creatinine_upper_bound_is_not_an_exact_result():
     record = refresh_patient_record(person)
     assert record.serum_creatinine_mg_dl is None
     assert record.meets_crab is None
+
+
+def test_a_zero_reference_bound_is_not_a_bound():
+    """A 0 is a "not given" placeholder in OMOP loads; as a ULN it would make
+    every calcium result hypercalcaemic (#3101 review)."""
+    person = PersonFactory()
+    _measure(person, '718-7', 13.0, 'g/dL')
+    _measure(person, '2164-2', 80, 'mL/min')
+    _measure(person, 'hko:number-of-bone-lesions', 0)
+    _measure(person, '17861-6', 9.5, 'mg/dL', range_high=0)
+
+    assert refresh_patient_record(person).meets_crab is False
+
+
+def test_a_zero_calcium_is_a_placeholder_not_a_normal_result():
+    person = PersonFactory()
+    _measure(person, '17861-6', 0, 'mg/dL')
+
+    assert refresh_patient_record(person).meets_crab is None
 
 
 def test_a_calcium_lower_bound_is_not_an_exact_result():

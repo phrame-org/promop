@@ -181,6 +181,8 @@ def bound_from_pair(canonical_field, value, unit):
         bound = Decimal(str(value)) / divisor
     except (InvalidOperation, TypeError, ValueError):
         return False, None
-    if not bound.is_finite() or bound < 0:
+    if not bound.is_finite() or bound <= 0:
+        # A 0 is a "not given" placeholder in OMOP loads, and a zero ULN
+        # would make every result hypercalcaemic (#3101 review).
         return False, None
     return True, bound

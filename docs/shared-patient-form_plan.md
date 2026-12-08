@@ -106,7 +106,10 @@ for promotion to `dev`, and no ancestry or security check is disabled.
   is unchanged.
 - Full parity with Trial Details remains a clinical decision, not a coding gap:
   CB's SLiM adds the MRI-lesion criterion, and CB derives CRAB/SLiM with its own
-  three-valued rule. PROMOP does not invent `bone_lesions` MRI semantics from a
+  three-valued rule. Since PROMOP's CRAB is now IMWG 2014 (#3101), the two
+  verdicts can differ for eGFR-only renal evidence, a creatinine above 2 beside
+  a normal clearance, or a ranged result: the shared form shows PROMOP's value,
+  and CB adopts the same inputs in a separate change. PROMOP does not invent `bone_lesions` MRI semantics from a
   shared presence flag, and MIPI/MIPI-c still have no reviewed PROMOP result
   column. Do not change formulas to make the extraction appear done.
 - The existing patient-self-report scalar applier does not support every native

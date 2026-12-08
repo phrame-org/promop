@@ -325,6 +325,50 @@ class FhirSyncTests(TestCase):
         self.assertEqual(row.operator_concept_id, 4171754)
         self.assertEqual(row.value_as_number, Decimal('13.2'))
 
+    def test_an_equals_comparator_keeps_the_exact_number(self):
+        """FHIR's value set has no `=`; a producer that sends it means an
+        exact result, so it is stored as one (#3101 review)."""
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 13.2, 'unit': 'g/dL', 'comparator': '='},
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertEqual(row.value_as_number, Decimal('13.2'))
+        self.assertIsNone(row.operator_concept_id)
+
+    def test_the_normal_reference_range_wins_over_a_critical_one(self):
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 13.2, 'unit': 'g/dL'},
+                'referenceRange': [
+                    {'low': {'value': 1}, 'high': {'value': 20},
+                     'type': {'coding': [{'code': 'critical'}]}},
+                    {'low': {'value': 12}, 'high': {'value': 16},
+                     'type': {'coding': [{'code': 'normal'}]}},
+                ],
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertEqual(row.range_low, Decimal('12'))
+        self.assertEqual(row.range_high, Decimal('16'))
+
     def test_a_comparator_without_its_concept_stores_no_exact_number(self):
         from omop_core.models import Concept
 

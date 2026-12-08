@@ -158,8 +158,18 @@ def _with_legacy_source_value(row, codeable, length=50):
 
 
 def _norm_num(value):
-    """Normalize a measurement value to a comparable form for dedup (float | None)."""
-    return float(value) if value is not None else None
+    """Normalize a measurement value to a comparable form for dedup.
+
+    A value that is not a number (the wording of a comparison result stored
+    without a number) stays its own text, so two distinct inequalities on one
+    day are two rows (#3101 review).
+    """
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _parse_decimal(value):
@@ -194,36 +204,68 @@ def validate_fhir_bundle_types(bundle):
                 'Observation.valueQuantity.value must be a finite number.')
 
 
-def _reference_range_bound(obs, bound, value_units):
-    """The numeric bound of a reference range, only in the result's own unit.
+def _range_meaning(ref_range):
+    """The reference range's meaning code (``normal``, ``critical``, ...)."""
+    type_ = ref_range.get('type') or {}
+    if not isinstance(type_, dict):
+        return None
+    for coding in type_.get('coding') or []:
+        if coding.get('code'):
+            return str(coding['code']).strip().casefold()
+    text = str(type_.get('text') or '').strip().casefold()
+    return text or None
+
+
+def _range_bound(quantity, value_units):
+    """One bound of a reference range, only in the result's own unit.
 
     FHIR does not require the bound's Quantity to repeat the value's unit, but
     it may carry a different one (a g/dL result with a g/L LLN). Without the
-    unit a bound is not comparable to the value, so a bound whose unit differs
-    from every unit the value carries is not stored at all: an absent bound
-    leaves derived relative criteria unknown, a wrong-scale one makes them
-    wrong (#3101 review).
+    unit a bound is not comparable to the value, so a bound whose units differ
+    from every unit the value carries is not stored: an absent bound leaves a
+    derived relative criterion unassessed, a wrong-scale one makes it wrong.
+    """
+    if not isinstance(quantity, dict):
+        return None
+    parsed = _parse_decimal(quantity.get('value'))
+    if parsed is None:
+        return None
+    bound_units = {
+        str(unit).strip().casefold()
+        for unit in (quantity.get('unit'), quantity.get('code'))
+        if str(unit or '').strip()
+    }
+    if bound_units and bound_units.isdisjoint(value_units):
+        return None
+    return parsed
+
+
+def _reference_range(obs, value_units):
+    """``(low, high)`` from one reference range, preferring the normal one.
+
+    A report can carry a critical range beside the normal one; taking the
+    first low and the first high from different entries compared unrelated
+    numbers. Both bounds now come from the same entry, a typed ``normal``
+    entry first (#3101 review).
     """
     ranges = obs.get('referenceRange') or []
     if not isinstance(ranges, list):
-        return None
-    for ref_range in ranges:
-        if not isinstance(ref_range, dict):
-            continue
-        quantity = ref_range.get(bound) or {}
-        value = quantity.get('value')
-        parsed = _parse_decimal(value)
-        if parsed is None:
-            continue
-        bound_units = {
-            str(unit).strip().casefold()
-            for unit in (quantity.get('unit'), quantity.get('code'))
-            if str(unit or '').strip()
-        }
-        if bound_units and bound_units.isdisjoint(value_units):
-            continue
-        return parsed
-    return None
+        return None, None
+    entries = [entry for entry in ranges if isinstance(entry, dict)]
+    if not entries:
+        return None, None
+    meanings = [(entry, _range_meaning(entry)) for entry in entries]
+    preferred = (
+        [entry for entry, meaning in meanings if meaning == 'normal']
+        or [entry for entry, meaning in meanings if meaning]
+        or entries
+    )
+    for entry in preferred:
+        low = _range_bound(entry.get('low'), value_units)
+        high = _range_bound(entry.get('high'), value_units)
+        if low is not None or high is not None:
+            return low, high
+    return None, None
 
 
 #: The standard OMOP comparison operator concepts (CDM 5.4). FHIR
@@ -752,6 +794,10 @@ class FhirSyncView(APIView):
         concept = self._axis_variant_concept(
             obs.get('code'), qty.get('code') or qty.get('unit'), cache) or concept
         comparator = (qty.get('comparator') or '').strip()
+        if comparator == '=':
+            # FHIR's comparator value set has no `=`; a producer that sends it
+            # means an exact result, so keep the number and store no operator.
+            comparator = ''
         operator_id = _operator_concept_id(comparator, cache)
         value = qty.get('value')
         if comparator and not operator_id:
@@ -767,6 +813,7 @@ class FhirSyncView(APIView):
             obs.get('valueString') or _source_text(obs.get('valueCodeableConcept'))
             or (f'{comparator}{qty.get("value")}' if comparator else '')
         )
+        range_low, range_high = _reference_range(obs, value_units)
         return {
             'date': _parse_date(effective),
             'dt': _parse_datetime(effective),
@@ -780,8 +827,8 @@ class FhirSyncView(APIView):
             'unit': (qty.get('unit') or qty.get('code') or '')[:50],
             'vstr': display[:60],
             'value_source': _source_text(interpretation)[:50],
-            'range_low': _reference_range_bound(obs, 'low', value_units),
-            'range_high': _reference_range_bound(obs, 'high', value_units),
+            'range_low': range_low,
+            'range_high': range_high,
         }
 
     def _insert_discrete_observations(self, person, observations, ehr_type, cache, source_user_id, org, skipped):
@@ -823,8 +870,9 @@ class FhirSyncView(APIView):
             if o['date'] is None:
                 self._count_skipped(skipped, 'Observation', 'missing_effective_date')
                 continue
-            keys = identities(o['date'], o['dt'], o['cid'], o['sv'], o['value'])
-            legacy_keys = (identities(o['date'], o['dt'], o['cid'], o['legacy_sv'], o['value'])
+            identity_value = o['value'] if o['value'] is not None else o['vstr']
+            keys = identities(o['date'], o['dt'], o['cid'], o['sv'], identity_value)
+            legacy_keys = (identities(o['date'], o['dt'], o['cid'], o['legacy_sv'], identity_value)
                            if o['legacy_sv'] != o['sv'] else [])
             if any(key in seen for key in keys + legacy_keys):
                 continue

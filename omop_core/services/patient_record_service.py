@@ -15,7 +15,7 @@ import re
 import statistics
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from django.conf import settings
@@ -212,7 +212,8 @@ def _egfr_canonical(measurement):
 
 #: The IMWG relative arms (#3101), per canonical field: the result is positive
 #: when it is more than this delta below its own LLN (low) or above its own ULN
-#: (high). A result without a usable bound leaves the arm unknown.
+#: (high). Without a usable bound the fixed threshold decides and the relative
+#: half is not asserted negative.
 _CRAB_RELATIVE_LOW = {'hemoglobin_g_dl': Decimal('2')}
 _CRAB_RELATIVE_HIGH = {'serum_calcium_mg_dl': Decimal('1')}
 
@@ -5438,13 +5439,13 @@ def _stored_decimal(value, places):
     A full refresh hands over the extractor's number while an edit reads the
     saved column. Comparing the unrounded number made a verdict move with no
     new evidence: an eGFR of 39.99 is 40.0 beside the 40 threshold once the
-    column keeps one decimal (#3101 review). Half-even is the rounding
-    ``DecimalField`` applies on save.
+    column keeps one decimal (#3101 review). Half-up is the rounding
+    PostgreSQL's ``numeric`` applies on save.
     """
     number = _decimal_or_none(value)
     if number is None:
         return None
-    return number.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN)
+    return number.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
 
 def _pending_crab_fields(patient_info):
@@ -5547,7 +5548,8 @@ def _hypercalcaemia_component(value, high):
 
     With no ULN the fixed threshold decides, as anemia's does (#3101).
     """
-    if value is None:
+    if value is None or value <= 0:
+        # 0 mg/dL is a placeholder, not a calcium result (#3101 review).
         return None
     if value > Decimal('11'):
         return True
@@ -6501,6 +6503,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     wbc_projection_blocked = False
     wbc_blocked_date = None
     egfr_projection_blocked = False
+    clearance_projection_blocked = False
     for m in loinc_ms:
         code = _measurement_code(m)
         if code not in code_fields:
@@ -6537,6 +6540,23 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 continue
             select_lab_value(field, float(canonical_value), m)
             continue
+        if field == 'creatinine_clearance_ml_min':
+            if clearance_projection_blocked:
+                continue
+            if _operator_is_bounded(m):
+                # `CrCl < 40` says the criterion may be met; read as 40 it
+                # would answer the arm negative. Unknown, as for the other
+                # verdict inputs (#3101 review).
+                if field in data:
+                    continue
+                clearance_projection_blocked = True
+                data[field] = None
+                logger.warning(
+                    'Creatinine clearance projection skipped for person_id=%s: '
+                    'stated comparison (unit %s)',
+                    person.person_id, unit_presence(m.unit_source_value),
+                )
+                continue
         canonical_value = None
         if code == '6690-2':
             if wbc_projection_blocked:
@@ -6601,6 +6621,16 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                         selected_dates['white_blood_cell_count'] = m.measurement_date
                         if dates_out is not None:
                             dates_out['white_blood_cell_count'] = m.measurement_date
+                elif field == 'creatinine_clearance_ml_min':
+                    if clearance_projection_blocked:
+                        break
+                    if _operator_is_bounded(m):
+                        selected_date = selected_dates.get(field)
+                        if selected_date is None or m.measurement_date > selected_date:
+                            clearance_projection_blocked = True
+                            data[field] = None
+                        break
+                    select_lab_value(field, float(m.value_as_number), m)
                 elif field == 'egfr_ml_min_173m2':
                     if egfr_projection_blocked:
                         break
@@ -6655,6 +6685,19 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
         if field is not None and field not in chemistry_winners:
             chemistry_winners[field] = (measurement, representation)
     for field, (measurement, representation) in chemistry_winners.items():
+        if field == HEMOGLOBIN_CANONICAL and _operator_is_bounded(measurement):
+            # `Hb > 9` read as 9 is anemia the row does not state; `Hb < 11`
+            # read as 11 is not anemia the row may contradict. Unknown
+            # (#3101 review).
+            data[HEMOGLOBIN_CANONICAL] = None
+            data[HEMOGLOBIN_PAIR] = None
+            data[HEMOGLOBIN_UNIT] = None
+            logger.warning(
+                'Hemoglobin projection skipped for person_id=%s: stated '
+                'comparison (unit %s)',
+                person.person_id, unit_presence(measurement.unit_source_value),
+            )
+            continue
         if field == HEMOGLOBIN_CANONICAL:
             reported_unit, unit_code = _resolve_reported_unit(
                 measurement, normalize_hemoglobin_unit, HEMOGLOBIN_DEFAULT_UNIT)
