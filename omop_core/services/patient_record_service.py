@@ -5539,7 +5539,7 @@ def _anemia_component(value, low):
         return None
     if value < Decimal('10'):
         return True
-    return low is not None and value < low - Decimal('2')
+    return low is not None and value < low - _CRAB_RELATIVE_LOW['hemoglobin_g_dl']
 
 
 def _hypercalcaemia_component(value, high):
@@ -5551,7 +5551,7 @@ def _hypercalcaemia_component(value, high):
         return None
     if value > Decimal('11'):
         return True
-    return high is not None and value > high + Decimal('1')
+    return high is not None and value > high + _CRAB_RELATIVE_HIGH['serum_calcium_mg_dl']
 
 
 def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
@@ -6608,7 +6608,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                     if canonical_value is None:
                         # As in the LOINC pass: the newest result owns the
                         # field, and an older one must not stand in for it.
-                        if field not in data:
+                        selected_date = selected_dates.get(field)
+                        if selected_date is None or m.measurement_date > selected_date:
                             egfr_projection_blocked = True
                             data[field] = None
                         break
@@ -6789,6 +6790,19 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             if dates_out is not None:
                 dates_out[_DIRECT_PAIR_FIELD] = measurement.measurement_date
                 dates_out[_DIRECT_ALIAS_FIELD] = measurement.measurement_date
+            continue
+        if field == 'serum_calcium_mg_dl' and _operator_is_bounded(measurement):
+            # `>11 mg/dL` read as 11 is not hypercalcaemia by the fixed
+            # threshold, and the relative arm has no exact value to compare
+            # (#3101 review). Unknown, like creatinine.
+            data[field] = None
+            data[_CHEMISTRY_PAIRS[field]['value']] = None
+            data[_CHEMISTRY_PAIRS[field]['unit']] = None
+            logger.warning(
+                'Serum calcium projection skipped for person_id=%s: stated '
+                'comparison (unit %s)',
+                person.person_id, unit_presence(measurement.unit_source_value),
+            )
             continue
         spec = _CHEMISTRY_PAIRS[field]
         reported_unit, unit_code = _resolve_reported_unit(

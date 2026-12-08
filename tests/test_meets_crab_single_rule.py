@@ -198,6 +198,21 @@ def test_a_creatinine_upper_bound_is_not_an_exact_result():
     assert record.meets_crab is None
 
 
+def test_a_calcium_lower_bound_is_not_an_exact_result():
+    """`>11 mg/dL` read as 11 is not hypercalcaemia by the fixed threshold,
+    though the row admits a value that is (#3101 review)."""
+    person = PersonFactory()
+    _measure(person, '718-7', 13.0, 'g/dL', range_low=14.0)
+    _measure(person, '2164-2', 80, 'mL/min')
+    _measure(person, 'hko:number-of-bone-lesions', 0)
+    _measure(person, '17861-6', 11.0, 'mg/dL',
+             operator_concept=ConceptFactory(concept_code='>'))
+
+    record = refresh_patient_record(person)
+    assert record.serum_calcium_mg_dl is None
+    assert record.meets_crab is None
+
+
 def test_a_reference_bound_keeps_more_precision_than_the_value_column():
     """11.0 is more than 2 below an LLN of 13.04; the value column's one
     decimal would round the bound to 13.0 and lose the arm (#3101 review)."""

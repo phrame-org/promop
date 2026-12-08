@@ -215,17 +215,20 @@ def _reference_range_bound(obs, bound, value_units):
         parsed = _parse_decimal(value)
         if parsed is None:
             continue
-        bound_unit = (quantity.get('unit') or quantity.get('code') or '').strip()
-        if bound_unit and bound_unit.casefold() not in value_units:
+        bound_units = {
+            str(unit).strip().casefold()
+            for unit in (quantity.get('unit'), quantity.get('code'))
+            if str(unit or '').strip()
+        }
+        if bound_units and bound_units.isdisjoint(value_units):
             continue
         return parsed
     return None
 
 
-#: The standard OMOP comparison operator concepts (CDM 5.4).
-_OPERATOR_CONCEPT_IDS = {
-    '=': 4172703, '>': 4172704, '>=': 4171755, '<': 4171754, '<=': 4171756,
-}
+#: The standard OMOP comparison operator concepts (CDM 5.4). FHIR
+#: ``Quantity.comparator`` is only ``<``, ``<=``, ``>=`` or ``>``.
+_OPERATOR_CONCEPT_IDS = {'>': 4172704, '>=': 4171755, '<': 4171754, '<=': 4171756}
 
 
 def _operator_concept_id(comparator, cache):
@@ -244,7 +247,9 @@ def _operator_concept_id(comparator, cache):
         concept_id = _OPERATOR_CONCEPT_IDS.get(comparator)
         cache[key] = (
             concept_id
-            if concept_id and Concept.objects.filter(pk=concept_id).exists()
+            if concept_id and Concept.objects.filter(
+                pk=concept_id, standard_concept='S',
+                invalid_reason__isnull=True).exists()
             else False
         )
     return cache[key]

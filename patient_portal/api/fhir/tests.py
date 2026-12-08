@@ -265,6 +265,27 @@ class FhirSyncTests(TestCase):
         row = Measurement.objects.get(person_id=resp.json()['person_id'])
         self.assertIsNone(row.range_low)
 
+    def test_a_bound_unit_matching_by_code_is_stored(self):
+        """A bound may carry a display unit and the UCUM code; the code is
+        enough to know it is the result's own unit."""
+        bundle = {'resourceType': 'Bundle', 'type': 'collection', 'entry': [
+            {'resource': {
+                'resourceType': 'Observation',
+                'code': {'coding': [{'system': 'http://loinc.org', 'code': '718-7',
+                                      'display': 'Hemoglobin'}]},
+                'effectiveDateTime': '2026-07-01T09:00:00Z',
+                'valueQuantity': {'value': 110, 'unit': 'g/L', 'code': 'g/L'},
+                'referenceRange': [{'low': {
+                    'value': 140, 'unit': 'grams per liter', 'code': 'g/L'}}],
+            }},
+        ]}
+
+        resp = self.client.post('/api/fhir/sync/', {'bundle': bundle}, format='json')
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        row = Measurement.objects.get(person_id=resp.json()['person_id'])
+        self.assertEqual(row.range_low, Decimal('140'))
+
     def test_a_comparator_is_stored_as_the_operator_concept(self):
         """`<13.2` is a bound, not an exact result; without the operator a
         derived threshold reads it as 13.2 (#3101 review)."""

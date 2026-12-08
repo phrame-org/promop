@@ -204,3 +204,74 @@ def test_the_verdict_uses_the_stored_precision():
     recompute_patient_record_fields(record, changed_fields={'serum_creatinine_mg_dl'})
     record.refresh_from_db()
     assert record.meets_crab is None
+
+
+def test_a_converted_row_restores_its_bounds_with_the_value():
+    """A row write-converted to g/dL keeps its bounds there; the reader must
+    restore both to the source unit, not convert the bound twice (#3101)."""
+    from decimal import Decimal
+    from tests.factories import ConceptFactory, VocabularyFactory
+
+    unit = ConceptFactory(
+        concept_code='g/dL', concept_name='gram per deciliter',
+        vocabulary=VocabularyFactory(
+            vocabulary_id='UCUM', vocabulary_name='UCUM'))
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_source_value='718-7',
+        value_as_number=Decimal('11.0'), value_source_value='110',
+        unit_source_value='g/L', unit_concept=unit,
+        range_low=Decimal('14.0'), range_high=Decimal('18.0'),
+    )
+
+    assert refresh_patient_record(person).meets_crab is True
+
+
+def test_an_egfr_without_the_bsa_term_is_unknown():
+    """mL/min is not mL/min/1.73 m2; the two scales differ, so the row states
+    no value for a threshold written in the latter (#3101 review)."""
+    person = PersonFactory()
+    _egfr(person, 30, 'mL/min')
+
+    record = _record(person)
+    assert record.egfr_ml_min_173m2 is None
+    assert record.meets_crab is None
+
+
+def test_a_newer_unusable_display_name_egfr_blocks_an_older_coded_one():
+    from decimal import Decimal
+    person = PersonFactory()
+    _egfr(person, Decimal('30'), 'mL/min/1.73m2',
+          measurement_date='2020-01-01')
+    MeasurementFactory(
+        person=person, measurement_source_value='GFR/BSA pred CKD-EPI ArA',
+        measurement_date='2026-10-01', value_as_number=Decimal('30'),
+        unit_source_value='mL/min/BSA-unknown')
+
+    assert _record(person).egfr_ml_min_173m2 is None
+
+
+def test_a_native_patch_echo_of_egfr_keeps_a_stated_verdict():
+    """The editor PATCHes the representation it read; an unchanged eGFR in
+    the body must not re-derive (and so overwrite) a stated 89599-5 verdict
+    (#3101 review)."""
+    from decimal import Decimal
+    from rest_framework.test import APIClient
+    from omop_core.models import PatientRecord
+    from patient_portal.models import Identity
+    person = PersonFactory()
+    record = PatientRecord.objects.get_or_create(person=person)[0]
+    record.meets_crab = True
+    record.egfr_ml_min_173m2 = Decimal('60.0')
+    record.save(update_fields=['meets_crab', 'egfr_ml_min_173m2'])
+    client = APIClient()
+    client.force_authenticate(user=Identity.objects.create_user(
+        email='egfr-echo@example.test', is_staff=True))
+
+    response = client.patch(
+        f'/api/v1/patient-records/{person.person_id}/',
+        {'egfr_ml_min_173m2': 60.0}, format='json')
+
+    assert response.status_code == 200, response.data
+    record.refresh_from_db()
+    assert record.meets_crab is True
