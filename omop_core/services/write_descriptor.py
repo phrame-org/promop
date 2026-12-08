@@ -1695,17 +1695,24 @@ def build_writable_field_descriptor():
             ),
         })
 
-    # The words the dedicated dialog asks in (#5667). `answer_labels` is
-    # already what the form descriptor shows; the trial writable descriptor
-    # carries it too, so a federated client reading only this endpoint can say
-    # "HIV Positive" / "No HIV" instead of a generic Yes/No over a polarity
-    # boundary. Metadata only: it changes no write path.
-    for positive in _NEGATED_ALIASES.values():
-        labels = BOOLEAN_ANSWERS.get(positive)
-        if labels and positive in descriptor:
-            descriptor[positive]['answer_labels'] = {
-                'true': labels[0],
-                'false': labels[1],
+    # The words the dedicated dialog asks in (#5667, #3112). `answer_labels`
+    # is already what the form descriptor shows; the plain writable descriptor
+    # carries it too, so a client reading only this endpoint (the native tab,
+    # the report) says "HIV Positive" / "No HIV" instead of a generic Yes/No
+    # over a polarity boundary. Every reviewed pair in BOOLEAN_ANSWERS is
+    # attached to its own column, not only the three the negated aliases point
+    # at: pregnancy, lactation, concomitant medication and plasma cell
+    # leukemia reach the shared form through `patient_form_descriptors` and
+    # used to print Yes/No on the surfaces that read this descriptor alone.
+    # The negated entries carry no labels: they ask the opposite question and
+    # their value is the canonical column's, inverted. Metadata only: it
+    # changes no write path.
+    for field, (true_label, false_label) in BOOLEAN_ANSWERS.items():
+        entry = descriptor.get(field)
+        if entry is not None and entry.get('value_kind') == 'boolean':
+            entry['answer_labels'] = {
+                'true': true_label,
+                'false': false_label,
             }
 
     # The birth date is stored at one of three precisions. A full date typed
