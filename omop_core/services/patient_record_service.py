@@ -7761,10 +7761,17 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True)
     # one answered question is enough to re-state the combination, and a
     # missing or explicitly Unknown answer stays Unknown.
     from omop_core.services import pregnancy_status as pregnancy_answers
-    if (patient_info.pregnancy_status is not None
-            or patient_info.breastfeeding_status is not None):
+    raw_pregnancy_status = patient_info.pregnancy_status
+    raw_breastfeeding_status = patient_info.breastfeeding_status
+    pregnancy_status = pregnancy_answers.normalize(raw_pregnancy_status)
+    breastfeeding_status = pregnancy_answers.normalize(raw_breastfeeding_status)
+    if raw_pregnancy_status is not None:
+        patient_info.pregnancy_status = pregnancy_status
+    if raw_breastfeeding_status is not None:
+        patient_info.breastfeeding_status = breastfeeding_status
+    if pregnancy_status is not None or breastfeeding_status is not None:
         patient_info.no_pregnancy_or_lactation_status = pregnancy_answers.combine(
-            patient_info.pregnancy_status, patient_info.breastfeeding_status,
+            pregnancy_status, breastfeeding_status,
         )
 
     serum_mp = patient_info.monoclonal_protein_serum

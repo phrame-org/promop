@@ -38,6 +38,25 @@ BREASTFEEDING_ANSWERS = (CURRENTLY_BREASTFEEDING, NOT_CURRENTLY_BREASTFEEDING)
 COMBINED_INPUT_FIELDS = (PREGNANCY_STATUS_FIELD, BREASTFEEDING_STATUS_FIELD)
 
 
+def normalize(value):
+    """The reviewed spelling of an answer, or the value as received.
+
+    A blank is no answer (an import can store one; the editor cannot). A
+    recognised answer is spelled the way the picker offers it, so a text fact
+    in another case still displays and combines; an unknown text is kept for a
+    reviewer and does not confirm anything.
+    """
+    if value is None:
+        return None
+    text = ' '.join(str(value).split())
+    if not text:
+        return None
+    for answer in (*PREGNANCY_ANSWERS, *BREASTFEEDING_ANSWERS):
+        if text.casefold() == answer.casefold():
+            return answer
+    return text
+
+
 def combine(pregnancy_status, breastfeeding_status) -> bool | None:
     """The combined answer the two self-assessments support, or ``None``.
 
@@ -46,6 +65,8 @@ def combine(pregnancy_status, breastfeeding_status) -> bool | None:
     including an explicit "Unknown" and a question nobody answered, is unknown:
     an absent answer is not a no.
     """
+    pregnancy_status = normalize(pregnancy_status)
+    breastfeeding_status = normalize(breastfeeding_status)
     if pregnancy_status == PREGNANT or breastfeeding_status == CURRENTLY_BREASTFEEDING:
         return False
     if (pregnancy_status == NOT_PREGNANT

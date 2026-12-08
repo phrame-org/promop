@@ -150,6 +150,41 @@ def test_a_missing_or_unknown_answer_stays_unknown(pregnancy, breastfeeding):
     assert record.no_pregnancy_or_lactation_status is None
 
 
+def test_a_blank_imported_answer_is_not_an_answer(pregnancy_mapping, _projection_concepts):
+    _vocab, question, *_rest = _projection_concepts
+    person = PersonFactory()
+    PatientRecordFactory(person=person, no_pregnancy_or_lactation_status=True)
+    ObservationFactory(
+        person=person, observation_concept=question,
+        observation_source_value='82810-3', observation_date='2026-12-01',
+        value_as_string='',
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.pregnancy_status is None
+    assert refreshed.no_pregnancy_or_lactation_status is True
+
+
+def test_a_text_answer_in_another_case_is_normalised(
+        pregnancy_mapping, _projection_concepts):
+    _vocab, question, *_rest = _projection_concepts
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    ObservationFactory(
+        person=person, observation_concept=question,
+        observation_source_value='82810-3', observation_date='2026-12-01',
+        value_as_string='PREGNANT',
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.pregnancy_status == answers.PREGNANT
+    # A positive answer on either question settles the combination as False;
+    # the missing breastfeeding answer does not make it unknown.
+    assert refreshed.no_pregnancy_or_lactation_status is False
+
+
 def test_a_refresh_keeps_the_legacy_answer_until_the_new_answers_exist():
     person = PersonFactory()
     PatientRecordFactory(person=person, no_pregnancy_or_lactation_status=True)
