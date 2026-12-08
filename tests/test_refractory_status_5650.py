@@ -43,7 +43,8 @@ def _all_inputs():
 
 def _received(count, slots):
     covered = min(count or 0, 3)
-    return [i < covered or not _blank(t) or not _blank(o) for i, (t, o) in enumerate(slots)]
+    evidenced = [i < covered or not _blank(t) or not _blank(o) for i, (t, o) in enumerate(slots)]
+    return [any(evidenced[i:]) for i in range(3)]
 
 
 def test_catalog_spellings_are_all_recognised():
@@ -92,6 +93,36 @@ def test_known_status_counts_sd_and_pd_lines():
     assert failures == []
 
 
+def test_a_gap_before_a_recorded_outcome_makes_the_status_unknown():
+    # Stated without the rule's own notion of "received": an outcome on a later
+    # slot means the earlier lines happened, so a blank outcome before it
+    # leaves their response unknown.
+    failures = []
+    for count, slots in _all_inputs():
+        if count == 0:
+            continue
+        outcomes = [o for _, o in slots]
+        last = max((i for i, o in enumerate(outcomes) if not _blank(o)), default=-1)
+        if any(_blank(o) for o in outcomes[:last]) and refractory_status_from_lines(count, slots) != UNKNOWN:
+            failures.append((count, slots))
+    assert failures == []
+
+
+def test_adding_a_line_without_an_outcome_never_keeps_a_known_status():
+    failures = []
+    for count, slots in _all_inputs():
+        if count == 0 or refractory_status_from_lines(count, slots) == UNKNOWN:
+            continue
+        for slot in range(3):
+            therapy, outcome = slots[slot]
+            if not _blank(therapy) or not _blank(outcome):
+                continue
+            more = tuple(('Added', None) if i == slot else pair for i, pair in enumerate(slots))
+            if refractory_status_from_lines(count, more) != UNKNOWN:
+                failures.append((count, slots, slot))
+    assert failures == []
+
+
 @pytest.mark.parametrize('count, slots, expected', [
     # The "Proposed" column the SME confirmed on 2026-12-08.
     (1, (('VRd', 'MRD'), (None, None), (None, None)), UNKNOWN),
@@ -105,6 +136,9 @@ def test_known_status_counts_sd_and_pd_lines():
     (0, ((None, None), (None, None), (None, None)), 'Not Refractory'),
     # Nothing known.
     (None, ((None, None), (None, None), (None, None)), UNKNOWN),
+    # Lines are sequential: an outcome on a later slot implies the earlier lines.
+    (None, ((None, None), (None, 'PD'), (None, None)), UNKNOWN),
+    (1, (('VRd', 'Complete Response'), (None, None), (None, 'PD')), UNKNOWN),
     # Every received line has an outcome: counted as before.
     (1, (('VRd', 'Complete Response'), (None, None), (None, None)), 'Not Refractory'),
     (2, (('VRd', 'Stable Disease (SD)'), ('KRd', 'PD'), (None, None)), 'Secondary Refractory'),
