@@ -20,7 +20,16 @@ All notable changes to PRomop are documented here.
   patient form's `{beats}/min`, which read bpm; an unresolved row takes its code
   from the source concept, as the PHR read model does. The write fields,
   including `unit_source_value`, are unchanged (#3140).
-
+- **Field-mapping inventory keeps its proposed seed mappings current** — the
+  generated artifact's `toxicity_grade` row now names SNOMED
+  `446401000124104` / OMOP `763789` (the CTCAE grade finding, `value_kind`
+  number), with its candidate and existing-code evidence. The artifact's
+  approved `planned_therapies`, `disease_activity`, `tumor_grade` and
+  `hepatitis_c_status` seed identities, value shapes and descriptors are brought
+  in line with the fixture too. `manage.py export_field_mapping_inventory
+  --check` validates every seed-provenance mapping, its candidate/evidence and
+  descriptor projection against the curation fixture without a database, and CI
+  runs it; approved review changes stay live state (#3141).
 - **Treatment-related toxicity grade names the CTCAE grade finding** — the
   field's mapping moves from SNOMED 246112005 "Severity" (OMOP 4077563, an
   attribute with no scale) to SNOMED 446401000124104 / OMOP 763789, "National

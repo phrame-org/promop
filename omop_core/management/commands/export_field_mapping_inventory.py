@@ -18,6 +18,7 @@ from django.utils import timezone
 from omop_core import models
 from omop_core.services.field_inventory import (
     SCHEMA_VERSION, cancerbot_source, canonical_json, coverage, inventory_row,
+    fixture_mapping_problems, fixture_shape_divergences, fixture_status_divergences,
     render_report, screen_candidate, source_revision, validate_live_export,
     validate_manifest,
     staging_therapy_coverage,
@@ -449,8 +450,14 @@ class Command(BaseCommand):
     help = 'Create a versioned reference-only field/answer inventory and coverage report (no writes to DB).'
 
     def add_arguments(self, parser):
-        parser.add_argument('--output', required=True)
-        parser.add_argument('--report', required=True)
+        parser.add_argument('--output', required=False)
+        parser.add_argument('--report', required=False)
+        parser.add_argument('--manifest', type=Path,
+                            help='Checked-in inventory for --check (default: docs/field-mapping-inventory/manifest.json).')
+        parser.add_argument('--fixture', type=Path,
+                            help='Curation fixture for --check (default: omop_core/data/field_curation_v1.json).')
+        parser.add_argument('--check', action='store_true',
+                            help='Validate the checked-in manifest against the curation fixture; reads no database.')
         parser.add_argument('--cancerbot-root', type=Path)
         parser.add_argument('--cancerbot-export', type=Path)
         parser.add_argument('--frontend-export', type=Path, help='Output of scripts/inventory-frontend-options.cjs')
@@ -458,6 +465,78 @@ class Command(BaseCommand):
 
     def handle(self, **options):
         root = Path(settings.BASE_DIR)
+        if options['check']:
+            if options['output'] or options['report']:
+                raise CommandError('--check does not write artifacts; omit --output and --report.')
+            manifest_path = options['manifest'] or (
+                root / 'docs' / 'field-mapping-inventory' / 'manifest.json')
+            fixture_path = options['fixture'] or (
+                root / 'omop_core' / 'data' / 'field_curation_v1.json')
+            if not manifest_path.is_file():
+                raise CommandError(f'Inventory manifest not found: {manifest_path}')
+            if not fixture_path.is_file():
+                raise CommandError(f'Curation fixture not found: {fixture_path}')
+            try:
+                manifest = json.loads(manifest_path.read_text())
+                validate_manifest(manifest)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise CommandError(f'{manifest_path} is malformed: {exc}') from exc
+            try:
+                fixture = json.loads(fixture_path.read_text())
+                fixture_rows = fixture.get('mappings') if isinstance(fixture, dict) else None
+            except (ValueError, TypeError) as exc:
+                raise CommandError(f'{fixture_path} is malformed: {exc}') from exc
+            if (not isinstance(fixture_rows, list) or not fixture_rows
+                    or not all(isinstance(row, dict) for row in fixture_rows)):
+                raise CommandError(f'{fixture_path} has no mappings to check')
+            reference_tables = manifest.get('reference_tables')
+            reference_rows = (reference_tables.get('field_concept_mapping')
+                              if isinstance(reference_tables, dict) else None)
+            if (not isinstance(reference_rows, list) or not reference_rows
+                    or not all(isinstance(row, dict) for row in reference_rows)):
+                raise CommandError(
+                    f'{manifest_path} has no reference_tables.field_concept_mapping rows to check')
+            base_descriptors = manifest.get('base_descriptors')
+            if base_descriptors is not None and not isinstance(base_descriptors, dict):
+                raise CommandError(f'{manifest_path} has malformed base_descriptors')
+            descriptor_fields = (base_descriptors.get('fields')
+                                 if isinstance(base_descriptors, dict) else None)
+            if descriptor_fields is not None and not isinstance(descriptor_fields, dict):
+                raise CommandError(f'{manifest_path} has malformed base_descriptors.fields')
+            seed_rows = [
+                row for row in fixture_rows if row.get('provenance') == 'system_generated'
+            ]
+            if not seed_rows:
+                raise CommandError(f'{fixture_path} has no system-generated mappings to check')
+            problems = fixture_mapping_problems(manifest, fixture_rows)
+            if problems:
+                raise CommandError(
+                    'The field-mapping inventory is stale against the curation fixture:\n- '
+                    + '\n- '.join(problems)
+                    + '\nRegenerate it against the reference database.')
+            report_path = manifest_path.parent / 'coverage.md'
+            if not report_path.is_file():
+                raise CommandError(f'Coverage report not found: {report_path}')
+            if report_path.read_text() != render_report(manifest):
+                raise CommandError(
+                    f'{report_path} is stale against {manifest_path.name}; '
+                    'regenerate both artifacts.')
+            status_divergences = fixture_status_divergences(manifest, fixture_rows)
+            if status_divergences:
+                self.stderr.write(
+                    'Status differences left for curator review:\n- '
+                    + '\n- '.join(status_divergences))
+            shape_divergences = fixture_shape_divergences(manifest, fixture_rows)
+            if shape_divergences:
+                self.stderr.write(
+                    'Value-shape differences on approved seed rows left for review:\n- '
+                    + '\n- '.join(shape_divergences))
+            self.stdout.write(self.style.SUCCESS(
+                f'{manifest_path.name} matches the system-generated fixture mappings; '
+                f'{report_path.name} matches the manifest.'))
+            return
+        if not options['output'] or not options['report']:
+            raise CommandError('--output and --report are required unless --check is used.')
         if options['cancerbot_export'] and not options['cancerbot_root']:
             raise CommandError('--cancerbot-export requires --cancerbot-root for list validation.')
         frontend = (json.loads(options['frontend_export'].read_text()) if options['frontend_export'] else

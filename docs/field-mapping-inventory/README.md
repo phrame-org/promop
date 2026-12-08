@@ -94,6 +94,25 @@ python manage.py export_field_mapping_inventory \
   --report docs/field-mapping-inventory/coverage.md
 ```
 
+`--check` validates the checked-in manifest without a database. Every
+system-generated mapping in `omop_core/data/field_curation_v1.json` whose
+snapshot row is still a seed (blank/`system_generated` provenance) must have the
+same concept identity and table in the manifest's reference table, field row,
+candidate, existing-code evidence and any descriptor projection that names that
+concept; while the snapshot still presents it as proposed, its unit, source
+key, type and answer vocabulary, `multiple` and resolved pair are compared too.
+It also compares [coverage.md](coverage.md) with the report rendered from the
+manifest, and reports status and value-shape differences on approved seed rows
+for curator review rather than failing. CI runs it. A field added after the
+snapshot is a completeness gap a full export fills, not a drifted identity.
+
+The checked-in snapshot was refreshed in place for the `toxicity_grade`
+proposal and the approved `planned_therapies`, `disease_activity`, `tumor_grade`
+and `hepatitis_c_status` seed identities, value shapes and descriptors after
+#3104/#3139/#3126; `maps_to` was not refreshed. Its `generated_at` and source
+revisions still describe the 2026-09-14 export. Run the full export above when a
+reference database is available.
+
 The command starts a PostgreSQL `REPEATABLE READ, READ ONLY` transaction and sets
 a 45-second per-statement timeout. It queries only the explicitly selected
 reference models, concepts, synonyms, relationships and release metadata.
