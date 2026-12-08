@@ -271,6 +271,105 @@ describe("ClinicalSummaryTab — lab results (measurements)", () => {
     renderTab({ person_id: 100 });
     expect(screen.queryByTestId("lab-trend-chart")).not.toBeInTheDocument();
   });
+
+  it("labels a converted value with its stored unit, not its source unit (#3140)", () => {
+    // 1 g/dL was stored as 10 g/L: the source unit is what was sent, not the
+    // unit of the number beside it.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Albumin", concept_name: "Albumin", concept_code: "1751-7", measurement_date: "2024-01-01", value_as_number: "10.00000", stored_unit: "g/L", unit_source_value: "g/dL", range_low: null, range_high: null, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("g/L")).toBeInTheDocument();
+    expect(screen.queryByText("g/dL")).not.toBeInTheDocument();
+  });
+
+  it("keeps the shared per-minute code for a respiratory rate (#3140)", () => {
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "respiratory_rate", concept_name: "Respiratory rate", concept_code: "9279-1", measurement_date: "2024-01-01", value_as_number: 16, stored_unit: "/min", unit_source_value: "/min", range_low: null, range_high: null, measurement_concept: 20, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("/min")).toBeInTheDocument();
+    expect(screen.queryByText("bpm")).not.toBeInTheDocument();
+  });
+
+  it("spells a heart rate's per-minute unit as bpm (#3140)", () => {
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "heartrate", concept_name: "Heart rate", concept_code: "8867-4", measurement_date: "2024-01-01", value_as_number: 72, stored_unit: "/min", unit_source_value: "/min", range_low: null, range_high: null, measurement_concept: 21, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("bpm")).toBeInTheDocument();
+    expect(screen.queryByText("/min")).not.toBeInTheDocument();
+  });
+
+  it("leaves the unit blank when none is proven (#3140)", () => {
+    // The source unit says g/dL, but the sent number cannot prove which unit
+    // the number is in: History must not label it.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "Albumin", concept_name: "Albumin", concept_code: "1751-7", measurement_date: "2024-01-01", value_as_number: "40.00000", stored_unit: null, unit_source_value: "g/dL", range_low: null, range_high: null, measurement_concept: 10, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.queryByText("g/dL")).not.toBeInTheDocument();
+    expect(screen.getByText("\u2014")).toBeInTheDocument();
+  });
+
+  it("keeps a mixed-unit group in the table instead of charting one unit (#3140)", () => {
+    // The newest row is unproven; the chart filters on one unit string, so a
+    // chart here would drop the proven readings. The table shows all of them.
+    const measurement = (id: number, date: string, stored: string | null, value: string) => ({
+      measurement_id: id, person: 100, measurement_source_value: "Albumin",
+      concept_name: "Albumin", concept_code: "1751-7", measurement_date: date,
+      value_as_number: value, stored_unit: stored, unit_source_value: "g/dL",
+      range_low: null, range_high: null, measurement_concept: 10,
+      is_erroneous: false, value_as_string: null, measurement_datetime: null,
+    });
+    const measurements = [
+      measurement(4, "2024-04-01", null, "41.00000"),
+      measurement(3, "2024-03-01", "g/L", "40.00000"),
+      measurement(2, "2024-02-01", "g/L", "39.00000"),
+      measurement(1, "2024-01-01", "g/L", "38.00000"),
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.queryByTestId("lab-trend-chart")).not.toBeInTheDocument();
+    expect(screen.getAllByText("g/L")).toHaveLength(3);
+    // The unproven row keeps a blank unit and its value is still listed.
+    expect(screen.getByText("41")).toBeInTheDocument();
+  });
+
+  it("spells each row's per-minute unit by its own concept (#3140)", () => {
+    // Two feeds can share one source code text; the row, not the group,
+    // decides whether its `/min` is beats or breaths.
+    const measurements = [
+      { measurement_id: 1, person: 100, measurement_source_value: "rate", concept_name: "Heart rate", concept_code: "8867-4", measurement_date: "2024-01-02", value_as_number: 72, stored_unit: "/min", unit_source_value: "/min", range_low: null, range_high: null, measurement_concept: 21, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+      { measurement_id: 2, person: 100, measurement_source_value: "rate", concept_name: "Respiratory rate", concept_code: "9279-1", measurement_date: "2024-01-01", value_as_number: 16, stored_unit: "/min", unit_source_value: "/min", range_low: null, range_high: null, measurement_concept: 20, is_erroneous: false, value_as_string: null, measurement_datetime: null },
+    ];
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "measurements") return queryWith("measurements", measurements);
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("bpm")).toBeInTheDocument();
+    expect(screen.getByText("/min")).toBeInTheDocument();
+  });
 });
 
 describe("ClinicalSummaryTab — observations section", () => {
@@ -371,6 +470,48 @@ describe("ClinicalSummaryTab — observations section", () => {
     renderTab({ person_id: 100 });
     expect(screen.getByText("0.004")).toBeInTheDocument();
     expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+
+  it("shows an observation's verified unit, and nothing when none is proven (#3140)", () => {
+    mockInfiniteQuery.mockImplementation((endpoint: string) => {
+      if (endpoint === "observations") {
+        return queryWith("observations", [
+          {
+            observation_id: 5,
+            person: 100,
+            observation_source_value: "respiratory_rate",
+            concept_name: "Respiratory rate",
+            concept_code: "9279-1",
+            observation_date: "2024-05-01",
+            value_as_number: 16,
+            value_as_string: null,
+            value_source_value: null,
+            stored_unit: "/min",
+            unit_source_value: "/min",
+            observation_concept: 325,
+            is_erroneous: false,
+          },
+          {
+            observation_id: 6,
+            person: 100,
+            observation_source_value: "Some ratio",
+            observation_date: "2024-05-01",
+            value_as_number: 2,
+            value_as_string: null,
+            value_source_value: "see note",
+            stored_unit: null,
+            unit_source_value: "10*3/uL",
+            observation_concept: 326,
+            is_erroneous: false,
+          },
+        ]);
+      }
+      return emptyQuery(endpoint);
+    });
+    renderTab({ person_id: 100 });
+    expect(screen.getByText("/min")).toBeInTheDocument();
+    // The raw source unit is never a label for a number the read cannot prove.
+    expect(screen.queryByText("10*3/uL")).not.toBeInTheDocument();
   });
 });
 

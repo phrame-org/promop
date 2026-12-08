@@ -23,6 +23,7 @@ from django.utils.timezone import localdate
 from django.utils import timezone
 from omop_core.services.access import get_admin_access_paths, has_org_admin_access, has_explicit_org_admin_access
 from omop_core.services.patient_record_service import PATIENT_RECORD_OMOP_MAPPED_FIELDS
+from omop_core.services.canonical_units import measurement_stored_unit
 from omop_core.services.hemoglobin_units import (
     CANONICAL_FIELD, DEFAULT_UNIT, PAIR_FIELD, UNIT_FIELD,
     canonical_from_pair, canonical_in_range, normalize_unit,
@@ -1547,9 +1548,44 @@ def _validate_source_record_key(value):
 # (#2484).
 
 
-class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
+class ProvenUnitFieldsMixin:
+    """Read-only unit and concept identity of a fact (#3140).
+
+    ``stored_unit`` is the unit proven for ``value_as_number`` the #2249 way, or
+    None when none can be shown; it is never the raw ``unit_source_value`` a
+    converted row keeps. ``concept_code`` lets a client tell a heart rate's
+    ``/min`` from a respiratory rate's. Each serializer declares ``concept_field``.
+    """
+
+    def _fact_concept(self, obj):
+        if not getattr(obj, f'{self.concept_field}_id'):
+            # An unresolved row (concept 0) still names what it was imported as,
+            # as the PHR read model reads it.
+            source_field = self.concept_field.replace('_concept', '_source_concept')
+            if not getattr(obj, f'{source_field}_id'):
+                return None
+            return getattr(obj, source_field, None)
+        return getattr(obj, self.concept_field, None)
+
+    def get_concept_code(self, obj):
+        concept = self._fact_concept(obj)
+        return concept.concept_code if concept and concept.concept_code else None
+
+    def get_stored_unit(self, obj):
+        # A text or coded answer has no number to prove a unit for (#3140).
+        if obj.value_as_number is None:
+            return None
+        return measurement_stored_unit(obj) or None
+
+
+class MeasurementSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'measurement_concept'
     concept_name = serializers.SerializerMethodField()
+    concept_code = serializers.SerializerMethodField()
+    # The unit a reader may label value_as_number with, proven the #2249 way,
+    # or None when it cannot be (#3140). Never the raw unit_source_value: a
+    # converted row keeps the unit it was sent in there.
+    stored_unit = serializers.SerializerMethodField()
     normalized = serializers.SerializerMethodField()
     source_record_key = _source_record_key_field()
 
@@ -1564,7 +1600,7 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         model = Measurement
         fields = [
             'measurement_id', 'person', 'measurement_concept', 'normalized',
-            'concept_name',
+            'concept_name', 'concept_code', 'stored_unit',
             'measurement_date', 'measurement_datetime',
             'measurement_type_concept', 'operator_concept',
             'value_as_number', 'value_as_string', 'value_as_concept',
@@ -1621,16 +1657,19 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         return attrs
 
 
-class ObservationSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
+class ObservationSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'observation_concept'
     concept_name = serializers.SerializerMethodField()
+    concept_code = serializers.SerializerMethodField()
+    # Proven the #2249 way, as on MeasurementSerializer (#3140).
+    stored_unit = serializers.SerializerMethodField()
     source_record_key = _source_record_key_field()
 
     class Meta:
         model = Observation
         fields = [
             'observation_id', 'person', 'observation_concept',
-            'concept_name',
+            'concept_name', 'concept_code', 'stored_unit',
             'observation_date', 'observation_datetime',
             'observation_type_concept',
             'value_as_number', 'value_as_string', 'value_as_concept',

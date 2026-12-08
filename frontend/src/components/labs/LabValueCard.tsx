@@ -36,7 +36,7 @@ export function LabValueCard({ card, onNavigate }: Props) {
             )}
           </div>
           <div className="mt-0.5 flex shrink-0 items-center gap-1.5">
-            <TrendBadge latest={latest} previous={previous} />
+            <TrendBadge latest={latest} previous={previous} conceptCode={card.concept_code} />
             <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           </div>
         </div>
@@ -45,16 +45,16 @@ export function LabValueCard({ card, onNavigate }: Props) {
           <div className="min-w-0">
             <div className="font-mono text-lg font-semibold text-foreground/70">
               {formatValue(latest)}
-              {displayUnitLabel(latest.unit) && (
+              {displayUnitLabel(latest.unit, card.concept_code) && (
                 <span className="ml-1 text-sm font-normal text-muted-foreground">
-                  {displayUnitLabel(latest.unit)}
+                  {displayUnitLabel(latest.unit, card.concept_code)}
                 </span>
               )}
             </div>
             {latest.range_low != null || latest.range_high != null ? (
               <p className="mt-0.5 whitespace-nowrap text-xs text-muted-foreground">
                 Normal: {formatRange(latest.range_low, latest.range_high,
-                  displayUnitLabel(latest.unit) ?? "")}
+                  displayUnitLabel(latest.unit, card.concept_code) ?? "")}
               </p>
             ) : (
               <p className="mt-0.5 whitespace-nowrap text-xs italic text-muted-foreground/70">
@@ -66,7 +66,7 @@ export function LabValueCard({ card, onNavigate }: Props) {
           {latest.normalized?.error && <p className="text-xs text-amber-700" role="status">Unit conversion unavailable: {latest.normalized.error}</p>}
           {card.values.length > 1 && (
             <div className="ml-auto h-12 w-24 shrink-0 sm:w-32">
-              <Sparkline values={sparklineValues} unit={displayUnitLabel(latest.unit) ?? ""} />
+              <Sparkline values={sparklineValues} unit={displayUnitLabel(latest.unit, card.concept_code) ?? ""} />
             </div>
           )}
         </div>
@@ -110,9 +110,11 @@ function formatValue(r: LabResultValue): string {
 function TrendBadge({
   latest,
   previous,
+  conceptCode,
 }: {
   latest: LabResultValue;
   previous?: LabResultValue;
+  conceptCode?: string | null;
 }) {
   if (!previous || latest.value == null || previous.value == null) return null;
 
@@ -167,8 +169,8 @@ function TrendBadge({
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${styles[tone]}`}
-      title={`${formattedDelta} ${displayUnitLabel(latest.unit) ?? ""} — ${toneLabel}`}
-      aria-label={`Trend: ${tone}, ${formattedDelta} ${displayUnitLabel(latest.unit) ?? ""}`}
+      title={`${formattedDelta} ${displayUnitLabel(latest.unit, conceptCode) ?? ""} — ${toneLabel}`}
+      aria-label={`Trend: ${tone}, ${formattedDelta} ${displayUnitLabel(latest.unit, conceptCode) ?? ""}`}
     >
       <Icon className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
       <span className="font-mono">{formattedDelta}</span>

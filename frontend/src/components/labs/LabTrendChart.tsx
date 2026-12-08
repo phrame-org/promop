@@ -17,6 +17,8 @@ import { displayUnitLabel } from "@/federation/unitPresentation";
 interface Props {
   values: LabResultValue[];
   unit: string;
+  /** What is measured, so only a heart rate's `/min` reads bpm (#3140). */
+  conceptCode?: string | null;
 }
 
 interface ChartPoint {
@@ -27,7 +29,7 @@ interface ChartPoint {
   unit: string;
 }
 
-export function LabTrendChart({ values, unit }: Props) {
+export function LabTrendChart({ values, unit, conceptCode }: Props) {
   // A missing unit and an empty one are the same unit: callers pass
   // `latest?.unit ?? ""`, while a unitless value (respiratory rate from an EHR
   // import) carries null, so a strict comparison dropped every point.
@@ -51,7 +53,7 @@ export function LabTrendChart({ values, unit }: Props) {
       value: Number(r.value),
       status: r.status,
       // The tooltip is a print site; the filter above stays on stored units.
-      unit: displayUnitLabel(r.unit ?? unit) ?? "",
+      unit: displayUnitLabel(r.unit ?? unit, r.conceptCode ?? conceptCode) ?? "",
     }));
 
   const latest = numeric[0];
@@ -94,7 +96,7 @@ export function LabTrendChart({ values, unit }: Props) {
                 : refMax != null
                   ? `< ${fmtNum(refMax)}`
                   : `> ${fmtNum(refMin!)}`}{" "}
-              {unit}
+              {displayUnitLabel(unit, conceptCode) ?? ""}
             </span>
           </span>
         </div>

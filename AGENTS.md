@@ -3996,6 +3996,9 @@ the unit it is stored in.
   APIs label a value with its stored unit and show no number, range or flag for
   an unknown one (`is_unproven`). Conversion writes the number
   as sent into `value_source_value` when it is empty, so its rows stay provable.
+  The v1 measurement and observation reads History uses carry the same decision
+  as `stored_unit`, with `concept_code` naming the concept, so a client labels a
+  value with its proven unit and spells a heart-rate `/min` as bpm (#3140).
 - **The ETL cleans units, promop reads only valid ones (#2248).** The ETL keeps
   `unit_source_value` as received and puts the UCUM unit it means in
   `unit_concept`. Blood counts (WBC, ANC, ALC, AMC, platelets;
