@@ -1709,7 +1709,11 @@ def build_writable_field_descriptor():
     # changes no write path.
     for field, (true_label, false_label) in BOOLEAN_ANSWERS.items():
         entry = descriptor.get(field)
-        if entry is not None and entry.get('value_kind') == 'boolean':
+        # The column is the truth, not a curated mapping that may still say
+        # "string" (migration 0333 exists for exactly that drift): the shared
+        # form labels by model type, and the plain descriptor must agree
+        # whatever the mapping data holds.
+        if entry is not None and _value_kind(field) == 'boolean':
             entry['answer_labels'] = {
                 'true': true_label,
                 'false': false_label,

@@ -68,6 +68,31 @@ def test_the_plain_endpoint_carries_every_reviewed_pair(field):
     }
 
 
+def test_the_per_patient_request_keeps_every_reviewed_pair():
+    """The consumers ask for one person's descriptor with the envelope.
+
+    `useWritableFields` and the report request
+    ``?person_id=<id>&envelope=1``, which rebuilds each entry for the caller;
+    labels must survive that branch too, not only the deployment-wide one.
+    """
+    from tests.factories import PatientRecordFactory
+
+    record = PatientRecordFactory()
+    client = APIClient()
+    client.force_authenticate(
+        Identity.objects.create_user(email='consumer-descriptor@example.test', is_staff=True)
+    )
+
+    response = client.get(
+        WRITABLE_FIELDS, {'person_id': record.person_id, 'envelope': '1'})
+
+    assert response.status_code == 200, response.data
+    for field, (true_label, false_label) in PAIRS.items():
+        assert response.data[field]['answer_labels'] == {
+            'true': true_label, 'false': false_label,
+        }, field
+
+
 @pytest.mark.parametrize('field', NEGATED)
 def test_a_negated_view_keeps_no_answers_of_its_own(field):
     """The negated row asks the opposite question; its labels belong to the
