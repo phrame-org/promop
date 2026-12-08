@@ -72,15 +72,15 @@ def _projection_concepts(observation_domain):
         concept_name='Pregnancy status', domain=observation_domain,
     )
     not_pregnant = ConceptFactory(
-        concept_id=42530854, concept_code='42530854', vocabulary_id='LOINC',
+        concept_id=42530854, concept_code='LA26683-5', vocabulary_id='LOINC',
         concept_name='Not pregnant', domain=observation_domain,
     )
     pregnant = ConceptFactory(
-        concept_id=45881770, concept_code='45881770', vocabulary_id='LOINC',
+        concept_id=45881770, concept_code='LA15173-0', vocabulary_id='LOINC',
         concept_name='Pregnant', domain=observation_domain,
     )
     unknown = ConceptFactory(
-        concept_id=45877986, concept_code='45877986', vocabulary_id='LOINC',
+        concept_id=45877986, concept_code='LA4489-6', vocabulary_id='LOINC',
         concept_name='Unknown', domain=observation_domain,
     )
     return loinc, question, not_pregnant, pregnant, unknown
@@ -202,6 +202,20 @@ def test_a_direct_edit_moves_the_combined_answer():
     assert saved.no_pregnancy_or_lactation_status is False
 
 
+def test_a_whole_form_echo_keeps_the_legacy_answer():
+    """An autosave echoes every value; an echoed NULL pair is not a clear."""
+    person = PersonFactory()
+    PatientRecordFactory(person=person, no_pregnancy_or_lactation_status=True)
+
+    saved, _result = apply_patient_form_patch(
+        person,
+        {PREGNANCY: None, BREASTFEEDING: None, 'consent_capability': True},
+        allowed_fields={PREGNANCY, BREASTFEEDING, 'consent_capability'},
+    )
+
+    assert saved.no_pregnancy_or_lactation_status is True
+
+
 def test_clearing_both_answers_clears_the_combined_answer():
     person = PersonFactory()
     PatientRecordFactory(
@@ -247,11 +261,20 @@ def test_the_free_text_pregnancy_result_is_no_longer_writable():
 def test_the_two_dropdowns_offer_the_ticket_answers():
     descriptor = build_writable_field_descriptor()
 
-    assert [option['value'] for option in descriptor[PREGNANCY]['options']] == [
-        answers.NOT_PREGNANT, answers.PREGNANT, answers.PREGNANCY_UNKNOWN,
+    assert [
+        (option['value'], option.get('code'))
+        for option in descriptor[PREGNANCY]['options']
+    ] == [
+        (answers.NOT_PREGNANT, 'LA26683-5'),
+        (answers.PREGNANT, 'LA15173-0'),
+        (answers.PREGNANCY_UNKNOWN, 'LA4489-6'),
     ]
-    assert [option['value'] for option in descriptor[BREASTFEEDING]['options']] == [
-        answers.CURRENTLY_BREASTFEEDING, answers.NOT_CURRENTLY_BREASTFEEDING,
+    assert [
+        (option['value'], option.get('code'))
+        for option in descriptor[BREASTFEEDING]['options']
+    ] == [
+        (answers.CURRENTLY_BREASTFEEDING, 'LA29252-6'),
+        (answers.NOT_CURRENTLY_BREASTFEEDING, 'LA29253-4'),
     ]
     assert MIGRATION.FIELDS[PREGNANCY][:2] == ('LOINC', '82810-3')
     assert MIGRATION.FIELDS[BREASTFEEDING][:2] == ('LOINC', '63895-7')
@@ -331,6 +354,44 @@ def test_a_fact_is_read_back_as_its_answer(pregnancy_mapping, _projection_concep
 # ---------------------------------------------------------------------------
 # Existing data is preserved
 # ---------------------------------------------------------------------------
+
+def test_a_loinc_2106_3_result_does_not_answer_the_boolean():
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    concept = ConceptFactory(concept_code='2106-3', concept_name='Pregnancy test')
+    MeasurementFactory(
+        person=person, measurement_concept=concept,
+        measurement_source_value='2106-3', measurement_date='2026-12-01',
+        value_as_string='Negative',
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.pregnancy_test_result_value == 'Negative'
+    assert refreshed.pregnancy_test_result is None
+
+
+def test_the_snomed_concept_answers_the_boolean():
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    concept = ConceptFactory(
+        concept_id=4094448, concept_code='250425007', concept_name='Pregnancy test negative',
+    )
+    FieldConceptMapping.objects.create(
+        field_name='pregnancy_test_result', concept=concept,
+        vocabulary_id='SNOMED', concept_code='250425007',
+        omop_table='Observation', status='approved',
+    )
+    ObservationFactory(
+        person=person, observation_concept=concept,
+        observation_source_value='250425007', observation_date='2026-12-01',
+        value_as_number=1,
+    )
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.pregnancy_test_result is True
+
 
 def test_existing_loinc_2106_3_results_still_derive():
     person = PersonFactory()

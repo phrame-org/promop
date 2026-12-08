@@ -777,6 +777,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     # A full-form autosave echoes every value; an echo is written but is not an
     # edit, and must not acquire a history read or re-open a settled verdict.
     recompute_fields = set()
+    combined_fields = set()
     therapy_overrides_applied = set()
     previous_override_values = {}
     override_values = {}
@@ -1716,6 +1717,12 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             if direct[name] != previous_direct.get(name)
             or name in fact_dates
         }
+        # A dated echo is still an echo for the two pregnancy answers: their
+        # combination must not clear a legacy value nobody changed (#3065).
+        combined_fields = {
+            name for name in direct
+            if direct[name] != previous_direct.get(name)
+        }
         unit_fields = set()
         for field, unit in (('height', 'cm'), ('weight', 'kg')):
             if field in direct:
@@ -1864,6 +1871,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             slim_trigger_fields=recompute_fields,
             crab_trigger_fields=recompute_fields,
             presence_trigger_fields=recompute_fields,
+            combined_trigger_fields=combined_fields,
         )
         if therapy_overrides_applied:
             # Active formulas run after the save; reapply the explicit answers

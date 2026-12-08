@@ -512742,7 +512742,8 @@
         "reason": "Existing computed ownership; preserve its resource, event companion or derivation instead of inventing a scalar question.",
         "semantic_approval": false
       },
-      "validation_flags": []
+      "validation_flags": [],
+      "formula_active": false
     },
     {
       "id": "6fecb7dca5b429b2e3f5e6ba",
@@ -556451,7 +556452,7 @@
         "id": 7,
         "field_name": "no_pregnancy_or_lactation_status",
         "formula": "@not(pregnancy_test_result)",
-        "is_active": true
+        "is_active": false
       },
       {
         "id": 8,
@@ -581383,10 +581384,15 @@
         "value_kind": "boolean"
       },
       "no_pregnancy_or_lactation_status": {
-        "kind": "direct",
-        "writable": true,
-        "target": "patient_record",
-        "value_kind": "boolean"
+        "kind": "computed",
+        "writable": false,
+        "inputs": [
+          "pregnancy_status",
+          "breastfeeding_status"
+        ],
+        "value_kind": "boolean",
+        "tri_state": true,
+        "reason": "Computed from pregnancy_status, breastfeeding_status."
       },
       "no_substance_use_status": {
         "kind": "direct",

@@ -24,8 +24,12 @@ All notable changes to PRomop are documented here.
   Test Result" leaves the CancerBot configuration: its write mapping is
   retired, while its column, its LOINC 2106-3 derivation and every clinical
   fact stay. Migration 0401 seeds the answers and mappings, re-points only
-  untouched seed rows and unpins the combined answer; derivation 45 re-derives
-  existing records. Run `backfill_patient_records` after deploying (#3065).
+  seed-shaped rows and unpins the combined answer; derivation 45 re-derives
+  existing records. Run `backfill_patient_records` after deploying. The stored
+  free-text value remains in the API and its OMOP facts but is no longer on the
+  Behavior tab or the PDF report, and a host that still posts the retired
+  combined answer must move to the two fields: the shared form refuses a
+  changed value with a 400 (#3065).
 - **History and the Labs views label a number with its verified unit, and `/min`
   reads bpm only for a heart rate** — the measurement and observation reads
   carry `stored_unit` (the unit `canonical_units.stored_unit` proves for

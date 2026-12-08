@@ -6195,9 +6195,10 @@
       "field_name": "breastfeeding_status",
       "display": "Currently breastfeeding",
       "sort_order": 0,
+      "value": "Currently breastfeeding",
       "codes": [
         {
-          "code": "36309502",
+          "code": "LA29252-6",
           "vocabulary_id": "LOINC",
           "display": "Currently breastfeeding",
           "is_primary": true
@@ -6208,9 +6209,10 @@
       "field_name": "breastfeeding_status",
       "display": "Not currently breastfeeding",
       "sort_order": 1,
+      "value": "Not currently breastfeeding",
       "codes": [
         {
-          "code": "36308795",
+          "code": "LA29253-4",
           "vocabulary_id": "LOINC",
           "display": "Not currently breastfeeding",
           "is_primary": true
@@ -7183,9 +7185,10 @@
       "field_name": "pregnancy_status",
       "display": "Not pregnant",
       "sort_order": 0,
+      "value": "Not pregnant",
       "codes": [
         {
-          "code": "42530854",
+          "code": "LA26683-5",
           "vocabulary_id": "LOINC",
           "display": "Not pregnant",
           "is_primary": true
@@ -7196,9 +7199,10 @@
       "field_name": "pregnancy_status",
       "display": "Pregnant",
       "sort_order": 1,
+      "value": "Pregnant",
       "codes": [
         {
-          "code": "45881770",
+          "code": "LA15173-0",
           "vocabulary_id": "LOINC",
           "display": "Pregnant",
           "is_primary": true
@@ -7209,9 +7213,10 @@
       "field_name": "pregnancy_status",
       "display": "Unknown",
       "sort_order": 2,
+      "value": "Unknown",
       "codes": [
         {
-          "code": "45877986",
+          "code": "LA4489-6",
           "vocabulary_id": "LOINC",
           "display": "Unknown",
           "is_primary": true

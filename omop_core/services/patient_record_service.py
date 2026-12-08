@@ -2088,7 +2088,8 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                                     crab_trigger_fields=None,
                                     slim_components=None,
                                     slim_trigger_fields=None,
-                                    presence_trigger_fields=None) -> PatientRecord:
+                                    presence_trigger_fields=None,
+                                    combined_trigger_fields=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
@@ -2109,6 +2110,10 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     ``presence_trigger_fields`` does the same for the bone-presence column: a
     count write that did not change the value is an echo, and must not replace
     a migrated or fact-derived presence answer.
+
+    ``combined_trigger_fields`` does the same for the two pregnancy answers: a
+    shared-form autosave echoes every value, and an echoed NULL pair must not
+    clear a legacy combined answer nobody changed (#3065).
 
     ``crab_trigger_fields`` does the same for the CRAB inputs: the shared-form
     writer sends every value it echoes, so an unchanged eGFR beside an
@@ -2479,8 +2484,14 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     # A direct edit that cleared both independent answers states that nothing
     # is recorded now; the legacy combined answer must not survive it. The
     # derivation keeps a record that never answered the two questions as it
-    # was, so no stored self-assessment is turned into an inference.
-    if set(pregnancy_answers.COMBINED_INPUT_FIELDS) & set(changed_fields):
+    # was, so no stored self-assessment is turned into an inference. An echo
+    # of the whole shared form is not an edit, so its own narrow trigger set
+    # decides.
+    combined_triggers = (
+        changed_fields if combined_trigger_fields is None
+        else combined_trigger_fields
+    )
+    if set(pregnancy_answers.COMBINED_INPUT_FIELDS) & set(combined_triggers):
         patient_info.no_pregnancy_or_lactation_status = pregnancy_answers.combine(
             patient_info.pregnancy_status, patient_info.breastfeeding_status,
         )

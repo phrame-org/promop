@@ -6,15 +6,16 @@ The record now holds two independent self-assessments:
 * ``breastfeeding_status`` -- LOINC 63895-7 "Breastfeeding status".
 
 Their answers are LOINC "Meas Value" concepts written as the observation's
-``value_as_concept_id``:
+``value_as_concept_id``. The stable code is the LOINC answer code; the concept
+id is what the loaded vocabulary resolves it to:
 
-| Answer                      | Concept |
-| --------------------------- | ------- |
-| Not pregnant                | 42530854 |
-| Pregnant                    | 45881770 |
-| Unknown                     | 45877986 |
-| Currently breastfeeding     | 36309502 |
-| Not currently breastfeeding | 36308795 |
+| Answer                      | OMOP concept | LOINC code |
+| --------------------------- | ------------ | ---------- |
+| Not pregnant                | 42530854     | LA26683-5  |
+| Pregnant                    | 45881770     | LA15173-0  |
+| Unknown                     | 45877986     | LA4489-6   |
+| Currently breastfeeding     | 36309502     | LA29252-6  |
+| Not currently breastfeeding | 36308795     | LA29253-4  |
 
 ``pregnancy_test_result`` (the "Negative Pregnancy Test Result" boolean) moves
 from LOINC 2106-3, which collided with the free-text result, to SNOMED
@@ -25,10 +26,12 @@ configurable attribute: its write mapping is retired. Its column, its LOINC
 
 The seed is additive and only re-points rows that still carry the shipped seed
 identity and shape. A curator's re-point, label, unit or answer decision is
-local review state and is left alone and logged. Only the map's formula row and
-the combined answer stay as they are: ``no_pregnancy_or_lactation_status`` is
-computed from the two answers from this release on, and its old stored value is
-kept for records whose new answers are still empty.
+local review state and is left alone and logged; the old LOINC 2106-3 seed shape
+itself is superseded even when a curator had approved it, because that approval
+is the collision this ticket removes. The inactive formula row and the combined
+answer stay as they are: ``no_pregnancy_or_lactation_status`` is computed from
+the two answers from this release on, and its old stored value is kept for
+records whose new answers are still empty.
 
 A pending ``user_edited_fields`` marker on the combined answer is dropped: the
 field is computed now, and a pin would keep the old answer over the two new
@@ -51,16 +54,16 @@ TEST_RESULT_VALUE_FIELD = 'pregnancy_test_result_value'
 
 SEED_NOTE = 'Auto-proposed from field suggestion.'
 
-#: field -> (stable choice code, display, sort order, LOINC answer concept code)
+#: field -> (stable choice code, display, sort order, LOINC answer code)
 FIELD_CHOICES = {
     'pregnancy_status': (
-        ('not_pregnant', 'Not pregnant', 0, '42530854'),
-        ('pregnant', 'Pregnant', 1, '45881770'),
-        ('unknown', 'Unknown', 2, '45877986'),
+        ('not_pregnant', 'Not pregnant', 0, 'LA26683-5'),
+        ('pregnant', 'Pregnant', 1, 'LA15173-0'),
+        ('unknown', 'Unknown', 2, 'LA4489-6'),
     ),
     'breastfeeding_status': (
-        ('currently_breastfeeding', 'Currently breastfeeding', 0, '36309502'),
-        ('not_currently_breastfeeding', 'Not currently breastfeeding', 1, '36308795'),
+        ('currently_breastfeeding', 'Currently breastfeeding', 0, 'LA29252-6'),
+        ('not_currently_breastfeeding', 'Not currently breastfeeding', 1, 'LA29253-4'),
     ),
 }
 
@@ -111,6 +114,11 @@ def _seed_choices(apps, schema_editor):
                 field_name=field_name, context_key='', code=code,
                 defaults={'display': display, 'sort_order': order},
             )
+            # A stable stored value survives a later label rename; the
+            # combined answer compares what a save stored.
+            if not choice.value:
+                choice.value = display
+                choice.save(update_fields=['value'])
             # A curator may have relabelled the answer; the stable code is the
             # identity, and the concept behind it is this attribute's answer.
             if not FieldChoiceCode.objects.using(alias).filter(
@@ -157,17 +165,38 @@ def _repoint_test_result(apps, schema_editor):
                 TEST_RESULT_FIELD, mapping.vocabulary_id, mapping.concept_code,
             )
             continue
+        if (mapping.status == 'rejected'
+                or mapping.omop_table not in ('', 'Observation')
+                or mapping.source_value not in ('', '2106-3')
+                or mapping.value_kind not in ('', 'boolean')):
+            logger.warning(
+                'field mapping %s carries curator state (status=%r, '
+                'omop_table=%r, source_value=%r, value_kind=%r); the #3065 '
+                're-point left it alone',
+                TEST_RESULT_FIELD, mapping.status, mapping.omop_table,
+                mapping.source_value, mapping.value_kind,
+            )
+            continue
+        if mapping.provenance not in ('', 'system_generated'):
+            logger.info(
+                'field mapping %s was approved by %r at the old LOINC 2106-3 '
+                'concept; #3065 re-points the seed-shaped row to SNOMED '
+                '250425007', TEST_RESULT_FIELD, mapping.provenance,
+            )
+        previous_note = (mapping.notes or '').strip()
         mapping.vocabulary_id = 'SNOMED'
         mapping.concept_code = '250425007'
         mapping.concept = _concept(apps, 'SNOMED', '250425007')
         mapping.omop_table = 'Observation'
+        mapping.value_kind = ''
         mapping.status = 'approved'
-        mapping.notes = TEST_RESULT_NOTE
+        if previous_note in ('', SEED_NOTE):
+            mapping.notes = TEST_RESULT_NOTE
         mapping.reviewer = None
         mapping.reviewed_at = None
         mapping.save(update_fields=[
-            'vocabulary_id', 'concept_code', 'concept', 'omop_table', 'status',
-            'notes', 'reviewer', 'reviewed_at',
+            'vocabulary_id', 'concept_code', 'concept', 'omop_table',
+            'value_kind', 'status', 'notes', 'reviewer', 'reviewed_at',
         ])
 
 
@@ -180,6 +209,18 @@ def _retire_test_result_value(apps, schema_editor):
             logger.warning(
                 'field mapping %s names %s:%s; the #3065 retirement left it alone',
                 TEST_RESULT_VALUE_FIELD, mapping.vocabulary_id, mapping.concept_code,
+            )
+            continue
+        if (mapping.status == 'rejected'
+                or mapping.omop_table not in ('', 'observation')
+                or mapping.source_value not in ('', '2106-3')
+                or mapping.value_kind not in ('', 'string')):
+            logger.warning(
+                'field mapping %s carries curator state (status=%r, '
+                'omop_table=%r, source_value=%r, value_kind=%r); the #3065 '
+                'retirement left it alone',
+                TEST_RESULT_VALUE_FIELD, mapping.status, mapping.omop_table,
+                mapping.source_value, mapping.value_kind,
             )
             continue
         if mapping.status == 'rejected' and not mapping.omop_table:

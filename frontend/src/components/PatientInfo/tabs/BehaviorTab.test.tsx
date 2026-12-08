@@ -1,13 +1,10 @@
 /**
  * The Behavior tab, rendered against the writable-field descriptor.
  *
- * Twenty-six of its twenty-seven fields have no write path yet. They are real
- * PatientRecord columns awaiting a concept assignment — not derived, not
- * missing — so they render read-only with that reason rather than as boxes that
- * return 405 on save, which is what they were.
- *
- * The one exception, `insurance_type`, shows the other half: a field that gains
- * an approved mapping becomes editable here with no change to this file.
+ * The tab follows the descriptor: a column with an approved mapping is
+ * editable here (`insurance_type`, `employment_status`, `pregnancy_status`,
+ * `breastfeeding_status`), and one still awaiting a concept renders read-only
+ * with that reason rather than as a box that returns 405 on save.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
