@@ -8,6 +8,7 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **Bone-only metastasis has its own concept and is writable** — `bone_only_metastasis_status` is mapped to a local HealthKey concept, `hko:bone-only-metastasis` "Bone-only metastasis" (HK-Observation, Observation, Yes/No), as the clinical owner decided in #3068: LOINC LA4202-3 describes a recurrence only, and LOINC 44667-4 with the answer Bone says bone metastases are present, not that they are the only ones. The field is no longer reported read-only, a written answer round-trips as an Observation, and an imported FHIR Observation coded with the local concept populates it. Bone metastases recorded any other way leave it unknown. Migration 0402 mints the concept and re-points the approved mapping; derivation 48 drops the 44667-4 reader. Run `backfill_patient_records` after deploying.
 - **Pregnancy and breastfeeding are two answers, and the combined answer is
   computed** — the Behavior tab asks "Pregnancy Status" (LOINC 82810-3) and
   "Breastfeeding Status" (LOINC 63895-7) as independent dropdowns, written as

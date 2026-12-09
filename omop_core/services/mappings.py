@@ -518,7 +518,8 @@ def get_gender_concept(gender_str):
 # field → (concept_code, vocabulary_id, attributed_from_extractor)
 DERIVED_FIELD_TO_CODE = {
     # Biomarkers — _get_biomarker_data
-    'bone_only_metastasis_status':   ('44667-4',   'LOINC',  '_get_biomarker_data'),
+    'bone_only_metastasis_status':   ('hko:bone-only-metastasis', 'HK-Observation',
+                                      '_get_assertion_data'),  # local mint (#3068)
     'estrogen_receptor_status':      ('16112-5',   'LOINC',  '_get_biomarker_data'),
     'her2_status':                   ('48676-1',   'LOINC',  '_get_biomarker_data'),
     'histologic_type':               ('59847-4',   'LOINC',  '_get_biomarker_data'),
@@ -702,7 +703,6 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'hrd_status':                    ('94077-5',   'LOINC'),   # Homologous recombination deficiency
     'pd_l1_assay':                   ('85147-7',   'LOINC'),   # PD-L1 by immunohistochemistry
     'tumor_size':                    ('21889-1',   'LOINC'),   # Tumor size
-    'bone_only_metastasis_status':   ('21907-1',   'LOINC'),   # Distant metastasis
     'pd_l1_tumor_cells':             ('85147-7',   'LOINC'),   # PD-L1 Cells
     'pd_l1_ic_percentage':           ('85146-9',   'LOINC'),   # PD-L1 Immune cells
     'pd_l1_combined_positive_score': ('96267-2',   'LOINC'),   # PD-L1 Combined Positive Score

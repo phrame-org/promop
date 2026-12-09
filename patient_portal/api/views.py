@@ -3760,7 +3760,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     distant_metastasis_stage = None
                     staging_modalities = None
                     measurable_disease_by_recist_status = None
-                    bone_only_metastasis_status = None
                     clonal_bone_marrow_b_lymphocytes = None
                     er_status = None
                     pr_status = None
@@ -4142,10 +4141,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             val = observation.get('valueBoolean')
                             if val is not None:
                                 measurable_disease_by_recist_status = val
-                        elif 'bone only metastasis' in obs_text or loinc_code == '44667-4':
-                            val = observation.get('valueBoolean')
-                            if val is not None:
-                                bone_only_metastasis_status = val
                         elif 'clonal bone marrow b lymphocyte' in obs_text or loinc_code == '85319-5':
                             if observation.get('valueQuantity'):
                                 clonal_bone_marrow_b_lymphocytes = observation['valueQuantity'].get('value')
@@ -5410,8 +5405,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         _patch['staging_modalities'] = staging_modalities
                     if measurable_disease_by_recist_status is not None:
                         _patch['measurable_disease_by_recist_status'] = measurable_disease_by_recist_status
-                    if bone_only_metastasis_status is not None:
-                        _patch['bone_only_metastasis_status'] = bone_only_metastasis_status
                     if clonal_bone_marrow_b_lymphocytes is not None:
                         _patch['clonal_bone_marrow_b_lymphocytes'] = clonal_bone_marrow_b_lymphocytes
                     def _norm_receptor(raw):
