@@ -1,7 +1,7 @@
 """Overall refractory status, aligned with CancerBot (cancerbot-org/cancerbot#5650).
 
 The clinical owner confirmed on 2026-12-08: MRD, a received line without an
-outcome, or no outcome at all leaves the status Unknown; an explicit "no prior
+outcome, or no line at all leaves the status Unknown; an explicit "no prior
 therapy" is Not Refractory.
 
 The invariants iterate over every input combination inside a few tests (not as

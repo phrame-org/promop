@@ -24,7 +24,9 @@ Outcomes are matched in all three catalog spellings (code, value, label;
 this rule: an outcome outside those spellings (a free-text FHIR value, a
 trailing space) reads as a response, not as unknown; and unlike CancerBot, a
 slot's date or ``later_therapies`` rows do not mark it received here -- the
-refresh's line count normally covers those slots.
+refresh's line count normally covers those slots. The "later" slot carries a
+single outcome for lines 3 and beyond (as in CancerBot), so an MRD or missing
+outcome on line 4 or later is not seen.
 """
 
 UNKNOWN = 'Unknown'
