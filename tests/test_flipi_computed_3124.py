@@ -39,20 +39,39 @@ def test_all_five_inputs_decide_the_score():
     assert assess_from_record(record) == (0, 'Low')
 
 
-def test_age_is_taken_at_diagnosis_when_the_diagnosis_date_exists():
+def _born_years_ago(years):
+    today = date.today()
+    try:
+        return today.replace(year=today.year - years)
+    except ValueError:  # 29 February
+        return today.replace(year=today.year - years, day=28)
+
+
+def test_age_is_the_current_age_not_age_at_diagnosis():
+    """cancerbot-org/cancerbot#6097 (2026-12-08): the most recent values, age included."""
+    # 58 at diagnosis, now over 60: the factor counts.
     record = _record(
-        date_of_birth=date(1950, 1, 1), diagnosis_date=date(2024, 1, 1),
-        patient_age=50, stage='Stage II', hemoglobin_g_dl=13,
-        number_of_nodal_sites=1, ldh_u_l=200,
+        date_of_birth=_born_years_ago(66), diagnosis_date=_born_years_ago(8),
+        stage='Stage II', hemoglobin_g_dl=13, number_of_nodal_sites=1, ldh_u_l=200,
     )
     assert assess_from_record(record) == (1, 'Low')
 
+    # Over 60 at diagnosis long ago is irrelevant to a patient who is 50 now.
     record = _record(
-        date_of_birth=date(1950, 1, 1), diagnosis_date=date(2000, 1, 1),
-        patient_age=70, stage='Stage II', hemoglobin_g_dl=13,
-        number_of_nodal_sites=1, ldh_u_l=200,
+        date_of_birth=_born_years_ago(50), diagnosis_date=date(2000, 1, 1),
+        stage='Stage II', hemoglobin_g_dl=13, number_of_nodal_sites=1, ldh_u_l=200,
     )
     assert assess_from_record(record) == (0, 'Low')
+
+
+def test_patient_age_is_read_only_without_a_date_of_birth():
+    record = _record(date_of_birth=None, patient_age=70)
+    record.date_of_birth = None
+    record.patient_age = 70
+    assert assess_from_record(record) == (5, 'High')
+
+    record.patient_age = None
+    assert assess_from_record(record) is None
 
 
 @pytest.mark.parametrize('stage,expected', [
@@ -144,10 +163,10 @@ def test_flipi_is_not_scored_for_another_disease():
     assert assess_from_record(record) is None
 
 
-def test_no_diagnosis_date_leaves_the_age_factor_unknown():
+def test_no_diagnosis_date_still_scores():
     record = _record(diagnosis_date=None, flipi_score_options=None, flipi_score=None)
 
-    assert assess_from_record(record) is None
+    assert assess_from_record(record) == (5, 'High')
 
 
 def test_clearing_a_required_input_clears_a_computed_score():
@@ -173,7 +192,7 @@ def test_graded_follicular_lymphoma_is_scored():
 
 
 @pytest.mark.parametrize('overrides', [
-    {'date_of_birth': date(1964, 1, 1), 'diagnosis_date': date(2024, 1, 1)},
+    {'date_of_birth': _born_years_ago(60)},
     {'hemoglobin_g_dl': 12.0},
     {'number_of_nodal_sites': 4},
     {'ldh_u_l': 250},

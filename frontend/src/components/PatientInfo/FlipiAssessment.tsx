@@ -1,5 +1,5 @@
 /**
- * FLIPI-1 is calculated from five individual record inputs (age at diagnosis,
+ * FLIPI-1 is calculated from five individual record inputs (current age,
  * Ann Arbor stage, hemoglobin, involved nodal areas and LDH). The server owns
  * the calculation and the historical fallback; this block shows the result.
  */
@@ -16,7 +16,7 @@ export default function FlipiAssessment({ score, risk }: {
     <fieldset className="space-y-3">
       <legend className="text-sm font-medium text-portal-text-primary">FLIPI-1 assessment</legend>
       <p className="text-sm text-muted-foreground">
-        Calculated from age at diagnosis, Ann Arbor stage, hemoglobin, involved nodal areas and LDH
+        Calculated from current age, Ann Arbor stage, hemoglobin, involved nodal areas and LDH
         when all five are known. Otherwise the last recorded assessment is kept.
       </p>
       <p className="font-medium" aria-live="polite">
