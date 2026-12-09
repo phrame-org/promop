@@ -20,8 +20,9 @@ describe("AdvanceDirectives", () => {
   beforeEach(() => {
     mockGet.mockReset();
     mockPost.mockReset();
-    // The list answers on a later task, as it can on a loaded CI runner: the
-    // upload input renders only once loading ends, not when the GET is sent.
+    // Resolve the list on a later task, so the loaded view (and its upload
+    // input) commits well after the GET is sent. That makes deterministic the
+    // race the old wait for "GET called" lost intermittently in CI.
     mockGet.mockImplementation(() => new Promise((resolve) => {
       setTimeout(() => resolve({ data: { results: [] } }), 20);
     }));
