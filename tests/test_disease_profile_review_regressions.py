@@ -56,27 +56,40 @@ def test_omop_numeric_score_survives_refresh_but_explicit_clear_wins():
             assert record.flipi_score_options == value
 
 
+def _born_years_ago(years):
+    today = date.today()
+    return today.replace(year=today.year - years, day=min(today.day, 28))
+
+
+#: Fixed FLIPI inputs scoring exactly two factors (age > 60 and Hb < 12), so
+#: the generator fills none of them and the expected score does not depend on
+#: the person id its random seed uses.
+_FLIPI_TWO_FACTORS = dict(
+    date_of_birth=_born_years_ago(70), hemoglobin_g_dl=11, number_of_nodal_sites=2,
+    ldh_u_l=200, ldh_upper_limit_normal=225,
+)
+
+
 @pytest.mark.parametrize('score', [0, 3])
 def test_backfill_does_not_invent_factors_for_a_historical_score(score):
     """No checklist is invented for a historical score.
 
-    The score itself follows the record rule (#3124): once the profile's five
-    inputs are known, the computed score replaces the historical number, as
-    the next refresh would. Before version 49 this record kept its number only
-    because it had no diagnosis date (cancerbot-org/cancerbot#6167).
+    The score itself follows the record rule (#3124): once the five inputs are
+    known, the computed score replaces the historical number, as the next save
+    would. The inputs are fixed here, so the computed 2 differs from both
+    historical scores. Before version 49 a record without a diagnosis date kept
+    its number (cancerbot-org/cancerbot#6167).
     """
-    from omop_core.services.flipi import assess_from_record
-
     ensure_test_concept_zero()
     record = PatientRecordFactory(
         organization=OrganizationFactory(slug='synthea-fl'),
         disease='Follicular Lymphoma', stage='II',
         flipi_score=score, flipi_score_options=None,
+        **_FLIPI_TWO_FACTORS,
     )
     call_command('backfill_sample_disease_profiles', confirm=True, stdout=StringIO())
     record.refresh_from_db()
-    assert assess_from_record(record) is not None
-    assert (record.flipi_score, record.flipi_risk_category) == assess_from_record(record)
+    assert (record.flipi_score, record.flipi_risk_category) == (2, 'Intermediate')
     assert record.flipi_score_options is None
     assert not Observation.objects.filter(person=record.person,
                                            observation_source_value='demo:flipi_score_options').exists()
@@ -88,12 +101,10 @@ def test_backfill_does_not_invent_factors_for_a_historical_score(score):
 def test_backfill_recovers_only_unassessed_checklists(selection, expected_gelf):
     """Only an unassessed checklist is recovered; the score is the computed one.
 
-    With the profile's five inputs known, the record rule (#3124) scores FLIPI
-    from them and the checklist is history, so the expected score is the
-    assessment, not the checklist's count.
+    With the five inputs known, the record rule (#3124) scores FLIPI from them
+    and the checklist is history. The inputs are fixed, so the computed 2
+    differs from every checklist's count (0, 1 and 3).
     """
-    from omop_core.services.flipi import assess_from_record
-
     ensure_test_concept_zero()
     gelf = 'b_symptoms' if selection else selection
     with suppress_patient_record_refresh():
@@ -101,7 +112,7 @@ def test_backfill_recovers_only_unassessed_checklists(selection, expected_gelf):
             organization=OrganizationFactory(slug='synthea-fl'),
             disease='Follicular Lymphoma', stage='II',
             flipi_score_options=selection, gelf_criteria_options=gelf,
-            user_edited_fields=[],
+            user_edited_fields=[], **_FLIPI_TWO_FACTORS,
         )
         for field, value in [('flipi_score_options', 'age,stage,ldh'),
                              ('gelf_criteria_options', 'large_mass')]:
@@ -113,8 +124,7 @@ def test_backfill_recovers_only_unassessed_checklists(selection, expected_gelf):
     for _ in range(2):
         call_command('backfill_sample_disease_profiles', confirm=True, stdout=StringIO())
         record.refresh_from_db()
-        assert assess_from_record(record) is not None
-        assert (record.flipi_score, record.flipi_risk_category) == assess_from_record(record)
+        assert (record.flipi_score, record.flipi_risk_category) == (2, 'Intermediate')
         assert record.gelf_criteria_status == expected_gelf
         assert record.flipi_score_options == ('age,stage,ldh' if selection is None else selection)
         assert record.gelf_criteria_options == ('large_mass' if selection is None else gelf)
