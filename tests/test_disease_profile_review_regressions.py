@@ -58,6 +58,15 @@ def test_omop_numeric_score_survives_refresh_but_explicit_clear_wins():
 
 @pytest.mark.parametrize('score', [0, 3])
 def test_backfill_does_not_invent_factors_for_a_historical_score(score):
+    """No checklist is invented for a historical score.
+
+    The score itself follows the record rule (#3124): once the profile's five
+    inputs are known, the computed score replaces the historical number, as
+    the next refresh would. Before version 49 this record kept its number only
+    because it had no diagnosis date (cancerbot-org/cancerbot#6167).
+    """
+    from omop_core.services.flipi import assess_from_record
+
     ensure_test_concept_zero()
     record = PatientRecordFactory(
         organization=OrganizationFactory(slug='synthea-fl'),
@@ -66,16 +75,25 @@ def test_backfill_does_not_invent_factors_for_a_historical_score(score):
     )
     call_command('backfill_sample_disease_profiles', confirm=True, stdout=StringIO())
     record.refresh_from_db()
-    assert record.flipi_score == score
+    assert assess_from_record(record) is not None
+    assert (record.flipi_score, record.flipi_risk_category) == assess_from_record(record)
     assert record.flipi_score_options is None
     assert not Observation.objects.filter(person=record.person,
                                            observation_source_value='demo:flipi_score_options').exists()
 
 
-@pytest.mark.parametrize('selection,expected_score,expected_gelf', [
-    ('', 0, 'Not Met'), ('hemoglobin', 1, 'Met'), (None, 3, 'Met'),
+@pytest.mark.parametrize('selection,expected_gelf', [
+    ('', 'Not Met'), ('hemoglobin', 'Met'), (None, 'Met'),
 ])
-def test_backfill_recovers_only_unassessed_checklists(selection, expected_score, expected_gelf):
+def test_backfill_recovers_only_unassessed_checklists(selection, expected_gelf):
+    """Only an unassessed checklist is recovered; the score is the computed one.
+
+    With the profile's five inputs known, the record rule (#3124) scores FLIPI
+    from them and the checklist is history, so the expected score is the
+    assessment, not the checklist's count.
+    """
+    from omop_core.services.flipi import assess_from_record
+
     ensure_test_concept_zero()
     gelf = 'b_symptoms' if selection else selection
     with suppress_patient_record_refresh():
@@ -95,7 +113,8 @@ def test_backfill_recovers_only_unassessed_checklists(selection, expected_score,
     for _ in range(2):
         call_command('backfill_sample_disease_profiles', confirm=True, stdout=StringIO())
         record.refresh_from_db()
-        assert record.flipi_score == expected_score
+        assert assess_from_record(record) is not None
+        assert (record.flipi_score, record.flipi_risk_category) == assess_from_record(record)
         assert record.gelf_criteria_status == expected_gelf
         assert record.flipi_score_options == ('age,stage,ldh' if selection is None else selection)
         assert record.gelf_criteria_options == ('large_mass' if selection is None else gelf)
