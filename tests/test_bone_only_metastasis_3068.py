@@ -287,6 +287,9 @@ def _upload(request, observation):
 
 
 def test_an_imported_site_of_distant_metastasis_does_not_populate_it(request):
+    # Regression guard: the upload's 44667-4 branch never reached the record
+    # before #3068 either (its patch dict was never applied); this pins that
+    # an import still does not answer the field now the branch is gone.
     record = _upload(request, {
         'code': {'coding': [{'system': 'http://loinc.org', 'code': SITE_OF_DISTANT_METASTASIS,
                              'display': 'Bone only metastasis'}],

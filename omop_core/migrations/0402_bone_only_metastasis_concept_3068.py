@@ -14,13 +14,17 @@ Bone metastases recorded under any other concept never populate it.
 Stored PatientRecord values are not rewritten here. A value derived from
 44667-4 (or from an Observation whose concept name contained "bone only
 metastas") is cleared by the next refresh because nothing derives it any more
-(DERIVATION_VERSION 48); a pending patient edit survives that refresh.
+(DERIVATION_VERSION 48); a pending patient edit survives that refresh. A
+patient answer that agreed with such a derived value is not pending: an
+earlier refresh found it backed by the fact and dropped the marker, so it
+is cleared too.
 
 Before this migration the field was writable on the record only, so an answer
 saved then is a pending edit with no OMOP fact. The migration saves historical
 models, so the runtime approval signal does not fire and such an edit is not
 projected; new saves project normally, and a pre-existing pending answer stays
-on the record until the field is saved again or an operator runs
+on the record until the answer is changed (or re-submitted through a
+questionnaire) or an operator runs
 ``omop_core.project_field_to_omop`` on the approved mapping (there is no
 management command for it today), as for 0396.
 """
