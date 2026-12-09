@@ -1056,12 +1056,16 @@ export const TAB_LAYOUT: TabLayout = {
           "pregnancy_test_date"
         ],
         [
-          "Pregnancy Test Result",
-          "pregnancy_test_result_value"
-        ],
-        [
           "Negative Pregnancy Test Result",
           "pregnancy_test_result"
+        ],
+        [
+          "Pregnancy Status",
+          "pregnancy_status"
+        ],
+        [
+          "Breastfeeding Status",
+          "breastfeeding_status"
         ],
         [
           "Using Contraceptives",

@@ -8,6 +8,28 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **Pregnancy and breastfeeding are two answers, and the combined answer is
+  computed** — the Behavior tab asks "Pregnancy Status" (LOINC 82810-3) and
+  "Breastfeeding Status" (LOINC 63895-7) as independent dropdowns, written as
+  Observations whose answers are `value_as_concept_id` (Not pregnant
+  42530854, Pregnant 45881770, Unknown 45877986; Currently breastfeeding
+  36309502, Not currently breastfeeding 36308795). "No Pregnancy or Lactation
+  Status" is no longer an authored field or a separate OMOP fact: it is
+  computed from the two answers, `False` on a positive answer, `True` only
+  when both are negative, and unknown when either is missing or Unknown.
+  Missing answers never confirm that a patient is neither pregnant nor
+  breastfeeding. "Negative Pregnancy Test Result" moves from LOINC 2106-3,
+  which it shared with the free-text result, to SNOMED 250425007 / OMOP
+  4094448 "Pregnancy test negative" (Observation). The free-text "Pregnancy
+  Test Result" leaves the CancerBot configuration: its write mapping is
+  retired, while its column, its LOINC 2106-3 derivation and every clinical
+  fact stay. Migration 0401 seeds the answers and mappings, re-points only
+  seed-shaped rows and unpins the combined answer; derivation 47 re-derives
+  existing records. Run `backfill_patient_records` after deploying. The stored
+  free-text value remains in the API and its OMOP facts but is no longer on the
+  Behavior tab or the PDF report, and a host that still posts the retired
+  combined answer must move to the two fields: the shared form refuses a
+  changed value with a 400 (#3065).
 - **History and the Labs views label a number with its verified unit, and `/min`
   reads bpm only for a heart rate** — the measurement and observation reads
   carry `stored_unit` (the unit `canonical_units.stored_unit` proves for

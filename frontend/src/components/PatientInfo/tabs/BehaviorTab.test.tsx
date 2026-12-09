@@ -1,13 +1,10 @@
 /**
  * The Behavior tab, rendered against the writable-field descriptor.
  *
- * Twenty-six of its twenty-seven fields have no write path yet. They are real
- * PatientRecord columns awaiting a concept assignment — not derived, not
- * missing — so they render read-only with that reason rather than as boxes that
- * return 405 on save, which is what they were.
- *
- * The one exception, `insurance_type`, shows the other half: a field that gains
- * an approved mapping becomes editable here with no change to this file.
+ * The tab follows the descriptor: a column with an approved mapping is
+ * editable here (`insurance_type`, `employment_status`, `pregnancy_status`,
+ * `breastfeeding_status`), and one still awaiting a concept renders read-only
+ * with that reason rather than as a box that returns 405 on save.
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -48,14 +45,32 @@ const DESCRIPTORS: Record<string, unknown> = {
   pack_years: NEEDS_CONCEPT,
   employment_status: NEEDS_CONCEPT,
   no_pregnancy_or_lactation_status: {
-    kind: 'direct', writable: true, target: 'patient_record',
-    value_kind: 'boolean',
+    kind: 'computed', writable: false,
+    inputs: ['pregnancy_status', 'breastfeeding_status'],
+    value_kind: 'boolean', tri_state: true,
     answer_labels: { true: 'Not pregnant or lactating', false: 'Pregnant or lactating' },
   },
   pregnancy_test_result: {
     kind: 'direct', writable: true, target: 'patient_record',
     value_kind: 'boolean',
     answer_labels: { true: 'Negative', false: 'Not negative' },
+  },
+  pregnancy_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'concept',
+    options: [
+      { value: 'Not pregnant' },
+      { value: 'Pregnant' },
+      { value: 'Unknown' },
+    ],
+  },
+  breastfeeding_status: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    value_kind: 'concept',
+    options: [
+      { value: 'Currently breastfeeding' },
+      { value: 'Not currently breastfeeding' },
+    ],
   },
 };
 
@@ -171,6 +186,23 @@ describe('BehaviorTab', () => {
     const container = labelEl.closest('.space-y-1\\.5') as HTMLElement;
     expect(within(container).getByRole('combobox')).toHaveTextContent('Not negative');
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('offers the two independent answers and no free-text result', async () => {
+    renderTab({
+      pregnancy_status: 'Not pregnant',
+      breastfeeding_status: 'Currently breastfeeding',
+    });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    const pregnancy = screen.getByText('Pregnancy Status')
+      .closest('.space-y-1\\.5') as HTMLElement;
+    expect(within(pregnancy).getByRole('combobox')).toHaveTextContent('Not pregnant');
+    const breastfeeding = screen.getByText('Breastfeeding Status')
+      .closest('.space-y-1\\.5') as HTMLElement;
+    expect(within(breastfeeding).getByRole('combobox'))
+      .toHaveTextContent('Currently breastfeeding');
+    expect(screen.queryByText('Pregnancy Test Result')).not.toBeInTheDocument();
   });
 
   it('keeps every section it had before the conversion', async () => {

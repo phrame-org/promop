@@ -81,6 +81,23 @@ REPAIRABLE_ACTIONS = ('clear',)
 REPAIRABLE_CLASSIFICATIONS = tuple(
     name for name, action in ACTIONS.items() if action in REPAIRABLE_ACTIONS)
 
+
+def source_state_for(field, person_id, source_states,
+                     pregnancy_status=None, breastfeeding_status=None):
+    """The evidence behind one field, including the computed #3065 answer.
+
+    A True that both new answers support is not a legacy default. The audit and
+    the repair's under-lock re-verification share this rule.
+    """
+    state = source_states.get(person_id)
+    if field == 'no_pregnancy_or_lactation_status':
+        from omop_core.services import pregnancy_status as pregnancy_answers
+        combined = pregnancy_answers.combine(
+            pregnancy_status, breastfeeding_status)
+        if combined is not None:
+            state = combined
+    return state
+
 _TOBACCO_CODES = ('72166-2', '266919005', '8517006', '77176002')
 _PREGNANCY_CODES = ('2106-3',)
 
@@ -384,6 +401,7 @@ class Command(BaseCommand):
             PatientRecord.objects
             .order_by('pk')
             .values_list('pk', 'person_id', 'organization_id', *FIELDS,
+                         'pregnancy_status', 'breastfeeding_status',
                          'user_edited_fields', 'derivation_version', 'derived_at')
         )
 
@@ -406,8 +424,11 @@ class Command(BaseCommand):
             person_id = row[1]
             organization_id = row[2]
             values = dict(zip(FIELDS, row[3:5]))
-            edited = row[5] if isinstance(row[5], list) else []
-            derivation_version, derived_at = row[6], row[7]
+            pregnancy_status, breastfeeding_status = row[5], row[6]
+            edited = row[7] if isinstance(row[7], list) else []
+            derivation_version, derived_at = row[8], row[9]
+            # Since #3065 the combined answer is computed from the two
+            # independent answers; a True they support is not a legacy default.
             has_any_revision = pk in revised_records
             if has_any_revision:
                 records_with_any_revision += 1
@@ -415,7 +436,9 @@ class Command(BaseCommand):
             for field in FIELDS:
                 revisions = histories[field].get(pk, [])
                 pending_edit = field in edited
-                source_state = source_states[field].get(person_id)
+                source_state = source_state_for(
+                    field, person_id, source_states[field],
+                    pregnancy_status, breastfeeding_status)
                 classification = classify(
                     values[field], revisions, pending_edit, source_state)
                 action = ACTIONS[classification]

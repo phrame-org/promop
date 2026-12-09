@@ -20,7 +20,7 @@ from django.utils import timezone
 
 from omop_core.management.commands.audit_legacy_pregnancy_tobacco import (
     Command as Audit, FIELDS, REPAIRABLE_ACTIONS, REPAIRABLE_CLASSIFICATIONS,
-    _revisions, _source_state, approval_digest, classify,
+    _revisions, _source_state, approval_digest, classify, source_state_for,
 )
 from omop_core.management.guarded_repair import (
     canonical, digest, lock_rows, pin_transaction_isolation, read_json, receipt,
@@ -164,7 +164,10 @@ class Command(BaseCommand):
                 expected_classification = row['fields'][field]['classification']
                 current = classify(
                     getattr(record, field), histories[field].get(record.pk, []),
-                    field in edited, source_states[field].get(record.person_id))
+                    field in edited,
+                    source_state_for(
+                        field, record.person_id, source_states[field],
+                        record.pregnancy_status, record.breastfeeding_status))
                 if (expected_classification not in REPAIRABLE_CLASSIFICATIONS
                         or current != expected_classification):
                     raise CommandError(
@@ -228,7 +231,10 @@ class Command(BaseCommand):
                 # the audit and the pre-write check treat it.
                 current = classify(
                     True, histories[field].get(record.pk, []),
-                    field in edited, source_states[field].get(record.person_id))
+                    field in edited,
+                    source_state_for(
+                        field, record.person_id, source_states[field],
+                        record.pregnancy_status, record.breastfeeding_status))
                 if current != row['fields'][field]['classification']:
                     raise CommandError(
                         f'Record {record.pk} gained evidence during the run; nothing written.')

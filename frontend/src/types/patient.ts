@@ -289,6 +289,8 @@ export interface PatientInfo {
   // Reproductive Health
   pregnancy_test_date?: string;
   pregnancy_test_result_value?: string;
+  pregnancy_status?: string;
+  breastfeeding_status?: string;
   contraceptive_use?: boolean;
   
   // Consent and Support

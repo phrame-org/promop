@@ -677,8 +677,10 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'renal_adequacy_status':         ('723188008', 'SNOMED'),  # Renal impairment
 
     # Pregnancy / reproductive
-    'pregnancy_test_result':         ('2106-3',    'LOINC'),   # Choriogonadotropin [Presence] in Urine
-    'pregnancy_test_date':           ('2106-3',    'LOINC'),   # same LOINC
+    'pregnancy_test_result':         ('250425007', 'SNOMED'),  # #3065 Pregnancy test negative
+    'pregnancy_test_date':           ('2106-3',    'LOINC'),   # same LOINC as the lab result
+    'pregnancy_status':              ('82810-3',   'LOINC'),   # #3065 Pregnancy status
+    'breastfeeding_status':          ('63895-7',   'LOINC'),   # #3065 Breastfeeding status
 
     # Disease / staging
     'stage':                         ('21908-9',   'LOINC'),   # Stage group
