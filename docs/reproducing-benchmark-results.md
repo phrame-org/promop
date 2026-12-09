@@ -480,7 +480,7 @@ same measurement row.)
 | `nodes_stage` | `measurement` / `observation` | 21906-3 (N-stage) |
 | `distant_metastasis_stage` | `measurement` / `observation` | 21901-4 (M-stage) |
 | `metastatic_status` | `observation` | concept name icontains `metastatic` |
-| `bone_only_metastasis_status` | `observation` | concept name icontains `bone only` |
+| `bone_only_metastasis_status` | `observation` / `measurement` | local concept `hko:bone-only-metastasis`, read by `_get_assertion_data` (#3068) |
 | `staging_modalities` | `observation` | concept name icontains `staging` |
 
 ### Laboratory results — `_get_laboratory_data`

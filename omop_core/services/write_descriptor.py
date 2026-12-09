@@ -835,14 +835,10 @@ def mapping_table_is_writable(omop_table):
 # entry is a claim that a value written to its recipe comes back; where the
 # recipe is incomplete the claim is false, and a box that accepts input and
 # silently drops it is worse than one that says why it is disabled.
-_WRITE_RECIPE_INCOMPLETE = {
-    'bone_only_metastasis_status': (
-        'Derivation looks for an Observation whose concept name contains "bone '
-        'only metastas", while the mapping here names a Measurement with a '
-        'different concept. A write against it lands in the wrong table under '
-        'the wrong concept and is not read back.'
-    ),
-}
+#
+# Empty since #3068: bone_only_metastasis_status, the last entry, now has a
+# local concept that the assertion reader reads back.
+_WRITE_RECIPE_INCOMPLETE = {}
 
 def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mappings=None,
                     genetic_recipes=None, set_mappings=None):
@@ -1880,7 +1876,8 @@ def build_writable_field_descriptor():
 
     # Fields whose OMOP write recipe is broken — the curated mapping writes to
     # the wrong table/concept.  They are still directly writable on PatientRecord;
-    # the OMOP recipe is just not usable for clinical-fact writes.
+    # the OMOP recipe is just not usable for clinical-fact writes.  The table is
+    # empty since #3068; the loop stays for the next such field.
     for field, reason in _WRITE_RECIPE_INCOMPLETE.items():
         if field in descriptor:
             descriptor[field] = {

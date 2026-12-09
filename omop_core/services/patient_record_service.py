@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 47
+DERIVATION_VERSION = 48
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1126,6 +1126,11 @@ _ASSERTION_FIELDS = {
     # exposures; a row here supersedes that — see _CURATED_REFRACTORY_CODES.
     'hko:btk-inhibitor-refractory': ('btk_inhibitor_refractory', 'boolean'),
     'hko:bcl2-inhibitor-refractory': ('bcl2_inhibitor_refractory', 'boolean'),
+    # Locally minted (#3068, migration 0402): metastatic disease restricted to
+    # bone. Only this answer populates the field; bone metastases recorded
+    # under another concept (LOINC 44667-4 = Bone) do not say they are the only
+    # site, so they leave it unknown.
+    'hko:bone-only-metastasis': ('bone_only_metastasis_status', 'boolean'),
     # B symptoms (FL, #slice3). Each symptom is its own SNOMED Observation;
     # the composite b_symptoms boolean is derived in recompute_patient_record_fields.
     '386661006': ('b_symptom_fever', 'boolean'),
@@ -4527,10 +4532,8 @@ _BIOMARKER_MEASUREMENT_LOINCS = frozenset({
     # (Observation domain), not menopausal status. Removed to prevent
     # cross-contamination. Only 42802-9 "Age at menopause" is available, which
     # does not map to a status enum. Menopausal status will only populate from
-    # the Observation table via _BIOMARKER_OBS_LOINCS (SNOMED/local codes).
+    # the Observation table (SNOMED/local codes).
 })
-# Menopausal status has no reliable LOINC; read from Observation only.
-_BIOMARKER_OBS_LOINCS = frozenset({'44667-4'})
 _HISTOLOGIC_TYPE_LOINCS = frozenset({'59847-4'})
 _GENETIC_MUTATION_LOINCS = {
     # Generic, repeatable LOINC question used by the clinician-facing mutation
@@ -4726,26 +4729,8 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if val:
             data['hrd_status'] = val
 
-    # Bone-only metastasis status — LOINC 44667-4 or concept-name matching
-    bone_obs = _first_by_code(snapshot, '44667-4', table='observation')
-    if not bone_obs:
-        bone_obs = next(
-            (
-                obs for obs in snapshot.observations
-                if obs.observation_concept
-                and 'bone only metastas' in obs.observation_concept.concept_name.lower()
-            ),
-            None,
-        )
-    if bone_obs:
-        if bone_obs.value_as_number is not None:
-            data['bone_only_metastasis_status'] = bool(int(bone_obs.value_as_number))
-        elif bone_obs.value_as_string:
-            s = bone_obs.value_as_string.lower()
-            if s in ('yes', 'true', '1', 'positive'):
-                data['bone_only_metastasis_status'] = True
-            elif s in ('no', 'false', '0', 'negative'):
-                data['bone_only_metastasis_status'] = False
+    # Bone-only metastasis status is a curated assertion (#3068): see
+    # 'hko:bone-only-metastasis' in _ASSERTION_FIELDS.
 
     # Histologic type — index lookup by LOINC code (concept or source), then concept-name fallback
     histologic_measurement = None
