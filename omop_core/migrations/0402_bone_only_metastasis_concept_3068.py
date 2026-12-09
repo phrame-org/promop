@@ -12,8 +12,17 @@ either fact table, the same way as the refractory concepts minted by 0180.
 Bone metastases recorded under any other concept never populate it.
 
 Stored PatientRecord values are not rewritten here. A value derived from
-44667-4 is cleared by the next refresh because nothing derives it any more
+44667-4 (or from an Observation whose concept name contained "bone only
+metastas") is cleared by the next refresh because nothing derives it any more
 (DERIVATION_VERSION 48); a pending patient edit survives that refresh.
+
+Before this migration the field was writable on the record only, so an answer
+saved then is a pending edit with no OMOP fact. The migration saves historical
+models, so the runtime approval signal does not fire and such an edit is not
+projected; new saves project normally, and a pre-existing pending answer stays
+on the record until the field is saved again or an operator runs
+``omop_core.project_field_to_omop`` on the approved mapping (there is no
+management command for it today), as for 0396.
 """
 from datetime import date
 

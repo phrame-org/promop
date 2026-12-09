@@ -1876,7 +1876,8 @@ def build_writable_field_descriptor():
 
     # Fields whose OMOP write recipe is broken — the curated mapping writes to
     # the wrong table/concept.  They are still directly writable on PatientRecord;
-    # the OMOP recipe is just not usable for clinical-fact writes.
+    # the OMOP recipe is just not usable for clinical-fact writes.  The table is
+    # empty since #3068; the loop stays for the next such field.
     for field, reason in _WRITE_RECIPE_INCOMPLETE.items():
         if field in descriptor:
             descriptor[field] = {

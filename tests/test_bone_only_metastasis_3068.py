@@ -295,6 +295,10 @@ def test_an_imported_site_of_distant_metastasis_does_not_populate_it(request):
     })
 
     assert record.bone_only_metastasis_status is None
+    # Control: the import did store the fact; it just does not answer the field.
+    from omop_core.models import Measurement
+    assert Measurement.objects.filter(
+        person=record.person, measurement_source_value=SITE_OF_DISTANT_METASTASIS).exists()
 
 
 @pytest.mark.parametrize('answer', [True, False])
