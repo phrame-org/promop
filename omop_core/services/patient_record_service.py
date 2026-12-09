@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 32
+DERIVATION_VERSION = 33
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -100,20 +100,11 @@ DERIVED_LANGUAGE_FIELDS = frozenset({
 from omop_core.derived_fields import _OMOP_DERIVED_FIELDS
 from omop_core.services.genomics_catalog import patient_fields as _genomic_patient_fields
 
-PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
-    # DOB precision is projected from Person's partial birth-date components,
-    # alongside the date itself; neither is an unmapped clinical attribute.
-    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'ethnicity', 'languages_skills',
-    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
-    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
-    # by _flatten_language_capabilities, so they are read-only over the API:
-    # a PATCH would be silently overwritten by the next refresh.
-    'english_speak', 'english_read', 'english_write', 'english_understand',
-    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
-    # These are populated by section extractors but are not cleared before a
-    # refresh (mostly because they carry structured / negative findings). They
-    # nevertheless originate from OMOP facts and must not become writable
-    # projection exceptions merely because they are absent from the reset list.
+# Populated by section extractors but not cleared before a refresh (mostly
+# because they carry structured / negative findings). They nevertheless
+# originate from OMOP facts and must not become writable projection exceptions
+# merely because they are absent from the reset list.
+EXTRACTOR_FILLED_NOT_CLEARED_FIELDS = frozenset({
     'autoimmune_cytopenias_refractory_to_steroids',
     'clonal_b_lymphocyte_count', 'clonal_bone_marrow_b_lymphocytes',
     'concomitant_medication_details',
@@ -124,10 +115,14 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'measurable_disease_imwg', 'measurable_disease_iwcll',
     'protein_expressions', 'richter_transformation', 'tobacco_use_details',
     'tp53_disruption',
-    # These clinical projection columns include pending OMOP derivations.
-    # API editability is determined by the write descriptor; this registry
-    # records derivation coverage. See field_concept_mapping_architecture.md and
-    # docs/patient-record-first-writes.md.
+})
+
+# Clinical projection columns whose OMOP derivation is pending: no extractor
+# fills them, so a stored value is whatever was entered or imported.
+# API editability is determined by the write descriptor; this registry
+# records derivation coverage. See field_concept_mapping_architecture.md and
+# docs/patient-record-first-writes.md.
+PENDING_DERIVATION_FIELDS = frozenset({
     'no_other_active_malignancies', 'preexisting_conditions', 'myeloma_type',
     'progression', 'condition_code_icd_10', 'condition_code_snomed_ct',
     'supportive_therapies', 'supportive_therapy_date',
@@ -143,6 +138,18 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # patient-described, written to PatientRecord until concepts are curated.
     'disease_management', 'disease_status', 'care_setting',
 })
+
+PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
+    # DOB precision is projected from Person's partial birth-date components,
+    # alongside the date itself; neither is an unmapped clinical attribute.
+    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'ethnicity', 'languages_skills',
+    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
+    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
+    # by _flatten_language_capabilities, so they are read-only over the API:
+    # a PATCH would be silently overwritten by the next refresh.
+    'english_speak', 'english_read', 'english_write', 'english_understand',
+    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
+}) | EXTRACTOR_FILLED_NOT_CLEARED_FIELDS | PENDING_DERIVATION_FIELDS
 
 
 # LOINC code → (PatientRecord field name, coercion function)
@@ -3192,7 +3199,16 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     snapshot = snapshot or _build_snapshot(person)
 
     # Use index lookups instead of building filtered sublists
-    pdl1_test = _first_by_code(snapshot, '83052-1')
+    # A row is found by its concept code, else by a LOINC source value: an
+    # import into an instance whose vocabulary lacks the concept stores it at
+    # concept 0 with the code in measurement_source_value (_measurement_code).
+    # Both are read and the newest wins, so an older row that resolved its
+    # concept does not hide a newer one that did not.
+    def _latest_coded(code):
+        rows = _union_by_code_and_source(snapshot, [code])
+        return max(rows, key=_fact_recency_key) if rows else None
+
+    pdl1_test = _latest_coded('83052-1')
     if pdl1_test:
         data['pd_l1_tumor_cells'] = int(pdl1_test.value_as_number) if pdl1_test.value_as_number else None
         data['pd_l1_assay'] = pdl1_test.value_source_value
@@ -3226,21 +3242,21 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             return 'Equivocal'
         return raw.strip().title()
 
-    er_measurement = _first_by_code(snapshot, '16112-5')
+    er_measurement = _latest_coded('16112-5')
     if er_measurement:
         status = _receptor_status(er_measurement)
         if status:
             data['estrogen_receptor_status'] = status
             _trace(snapshot, 'estrogen_receptor_status', er_measurement)
 
-    pr_measurement = _first_by_code(snapshot, '16113-3')
+    pr_measurement = _latest_coded('16113-3')
     if pr_measurement:
         status = _receptor_status(pr_measurement)
         if status:
             data['progesterone_receptor_status'] = status
             _trace(snapshot, 'progesterone_receptor_status', pr_measurement)
 
-    her2_measurement = _first_by_code(snapshot, '48676-1')
+    her2_measurement = _latest_coded('48676-1')
     if her2_measurement:
         status = _receptor_status(her2_measurement)
         if status:

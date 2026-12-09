@@ -3681,7 +3681,8 @@ its units (`repoint_clinical_rows(units=...)`). Specimen variation is reported
 but cannot be routed.
 
 Counts refresh after each source-code upload for codes seen in two or more
-units, and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
+units (off the request, [below](#the-uploads-two-passes-run-off-the-request-3149)),
+and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
 worker job, never a migration step: `--queue` (or migration `0303`) records an
 `AxisVariantRefresh` request that `omop_core.refresh_axis_variants` performs.
 Migrations 0300 and 0301 ran it inline and could not finish inside the Cloud
@@ -3701,7 +3702,8 @@ its table, per vocabulary and code, so the order-system and result-system
 codings of one test no longer share the extract's number (#2121); a code
 with no patient rows here keeps its count, and the extract's label-group
 figure is cleared on the rows rebuilt. Each per-patient source-code upload
-runs the same pass for the codes it wrote and removed, and the lookup
+runs the same pass for the codes it wrote and removed, after its response
+([below](#the-uploads-two-passes-run-off-the-request-3149)), and the lookup
 endpoint's sighting (`resolve_source_code_variant(provisional=True)`) adds one
 only while the code has no per-patient rows here, reading the rows once they
 exist (#2123): a lookup is one ask per code per batch, so that count is
@@ -3718,6 +3720,61 @@ which also shows how many patients have source codes since the last walk
 began. A rebuild counts the axis evidence it meets (`axis_evidence.Summary`,
 stored on the request) so the panel can show whether any axis beyond property
 and scale is ever settled or varies across patients (#2051).
+
+#### The upload's two passes run off the request (#3149)
+
+`POST patient-records/<id>/source-codes/` answers once its rows are committed.
+The variant refresh for the codes it wrote (`refresh_multi_unit_codes`) and
+the Seen-count pass for the codes it wrote and removed (`rebuild_seen_counts`)
+are then run by `omop_core/services/source_code_upload_jobs.py`: the task
+`omop_core.source_code_upload_passes` when `CELERY_BROKER_URL` is set, inline
+after commit otherwise, and inline when the queue refuses a batch. The
+response's body and status are what they were.
+
+- **Why.** Both passes read every patient's rows for each code, not the
+  uploading patient's alone. On HealthTree the upload's transaction commits
+  in about 2 s and the passes then held the request: a median upload took
+  44 s, and 7 of 542 on 2026-12-07 ended in a 504 at Cloud Run's 300 s, all
+  `final` chunks, whose key set is the chunk plus everything the prune removed.
+- **Batches of 500 keys** (`BATCH`, the walk's `REFRESH_BATCH`), one task each.
+  The keys are the task's arguments: vocabulary ids and codes, never a patient
+  or a value. The batch bounds the message, and it bounds the statement: each
+  pass matches its keys with one OR of pairs, and PostgreSQL rechecks every
+  row it fetches against the whole OR, so one statement's cost grows with the
+  square of its keys. On a local copy of that shape 10,000 keys took 123 s in
+  one pass and 28 s in 20 batches, with the same result. Do not hand either
+  pass an unbounded key set from a request.
+- **A Seen count or a variant flag trails the upload** by the queue's delay.
+- **A code already waiting in the queue is not queued again** (`_coalesce`).
+  The ETL sends one patient after another and a hospital's patients share
+  most codes; the task runs on the default queue, which derivations and
+  re-points share, and the request no longer holds the ETL back. A cache key
+  per code (a hash of the pair) is set when its task is sent and cleared when
+  that task starts (`release`), before it reads, so an upload that commits
+  while the code waits is covered by the waiting task and one that commits
+  later queues its own. A code waiting for its Seen count alone is queued
+  again when an upload writes it. An unreachable cache, or a per-process one
+  (no `CACHE_URL` and no Redis broker), queues everything. The one way a code
+  is held back wrongly is a task that never starts (a flushed broker): its
+  marker keeps the code out of the queue until it expires, 15 minutes
+  (`PENDING_TTL`).
+- **Idempotent; a pass that raises is retried three times.** Both passes
+  recompute from the rows as stored, so a duplicate, a retry or a task that
+  runs after a later upload's lands on the same values. One mapping's variant
+  refresh that fails is logged and left (`refresh_codes`), and nothing records
+  a batch lost past the retries or sent to a worker on an older release; the
+  next upload that names the code, or the walk, puts it right. Two passes
+  over one code at the same moment can leave the earlier reading in place, as
+  two uploads' requests could before.
+- **Not done: a queue of its own.** It would keep a backlog of these tasks
+  away from derivations entirely, and needs the queue added to every worker
+  command (`deploy-prod.yml`, `deploy-staging.yml`, `start-worker.sh`,
+  `render.yaml`) before the web service routes to it.
+- **A test that reads a count or a flag after an upload** runs the commit
+  callbacks first (`django_capture_on_commit_callbacks(execute=True)`, or
+  `captureOnCommitCallbacks(execute=True)` in a `TestCase`).
+
+Tests: `tests/test_source_code_upload_jobs.py`.
 
 ### Concept embeddings
 
