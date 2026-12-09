@@ -4931,38 +4931,15 @@ class PatientRecord(models.Model):
         else:
             self.prior_therapy = 'More than two lines of therapy'
         
-        # Determine refractory status by counting lines with a negative outcome.
-        # Negative outcomes: Stable Disease (SD) or Progressive Disease (PD).
-        # Rules (issue #8):
-        #   0 negative lines → Not Refractory
-        #   1 negative line  → Primary Refractory
-        #   2 negative lines → Secondary Refractory
-        #   3+ negative lines → Multi-Refractory
-        #   No therapy at all → Unknown
-        NEGATIVE_OUTCOMES = {
-            'Stable Disease', 'Stable Disease (SD)',
-            'Progressive Disease', 'Progressive Disease (PD)',
-        }
-        has_any_therapy = bool(self.first_line_therapy or self.second_line_therapy or self.later_therapy)
-        neg_count = 0
-        if self.first_line_therapy and self.first_line_outcome in NEGATIVE_OUTCOMES:
-            neg_count += 1
-        if self.second_line_therapy and self.second_line_outcome in NEGATIVE_OUTCOMES:
-            neg_count += 1
-        if self.later_therapy and self.later_outcome in NEGATIVE_OUTCOMES:
-            neg_count += 1
+        # Refractory status: omop_core/services/refractory_status.py
+        # (cancerbot#5650, aligned with CancerBot's formula).
+        from omop_core.services.refractory_status import refractory_status_from_lines
+        self.treatment_refractory_status = refractory_status_from_lines(lines_count, (
+            (self.first_line_therapy, self.first_line_outcome),
+            (self.second_line_therapy, self.second_line_outcome),
+            (self.later_therapy, self.later_outcome),
+        ))
 
-        if not has_any_therapy:
-            self.treatment_refractory_status = 'Unknown'
-        elif neg_count == 0:
-            self.treatment_refractory_status = 'Not Refractory'
-        elif neg_count == 1:
-            self.treatment_refractory_status = 'Primary Refractory'
-        elif neg_count == 2:
-            self.treatment_refractory_status = 'Secondary Refractory'
-        else:
-            self.treatment_refractory_status = 'Multi-Refractory'
-        
         # Calculate expected relapse count based on outcomes
         # Count number of times a successful treatment was followed by a new line
         relapse = 0
