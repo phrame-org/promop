@@ -374,12 +374,11 @@ export default function GeneralTab({
         </div>
       </Section>
 
-      <Section title="Organ Function" description="Patient-reported answers; not calculated from lab results.">
-        <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
-          {field('Hepatic adequacy', 'hepatic_adequacy_status', 'boolean')}
-          {field('Haematological adequacy', 'haematological_adequacy_status', 'boolean')}
-        </div>
-      </Section>
+      {/*
+        No "Organ Function" section: hepatic and haematological adequacy are
+        assessed by the trial investigator (cancerbot#6155), so the tab does
+        not ask for them. The stored answers and their write path are unchanged.
+      */}
 
       <Section title="Medical History" description="Pre-existing conditions and clinical status.">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">

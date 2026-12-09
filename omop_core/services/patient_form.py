@@ -311,7 +311,8 @@ COMPATIBILITY_GATES = {
 # these; the shared form must agree with them, including inside computed
 # subforms (MIPI, #4559).
 FORM_LABELS = {
-    # #5986 qualitative organ-function answers.
+    # #5986 qualitative organ-function answers. No native tab renders these
+    # since cancerbot#6155; the labels stay for the shared form.
     'hepatic_adequacy_status': ('Hepatic adequacy', None),
     'haematological_adequacy_status': ('Haematological adequacy', None),
 
