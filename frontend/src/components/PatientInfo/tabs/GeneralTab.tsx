@@ -376,8 +376,8 @@ export default function GeneralTab({
 
       {/*
         No "Organ Function" section: hepatic and haematological adequacy are
-        assessed by the trial investigator (cancerbot#6155), so no answer here
-        changes a match. The stored answers and their write path are unchanged.
+        assessed by the trial investigator (cancerbot#6155), so the tab does
+        not ask for them. The stored answers and their write path are unchanged.
       */}
 
       <Section title="Medical History" description="Pre-existing conditions and clinical status.">
