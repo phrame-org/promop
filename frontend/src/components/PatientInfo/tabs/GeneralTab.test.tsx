@@ -176,13 +176,16 @@ describe('GeneralTab', () => {
     }
   });
 
-  it('renders the organ-function answers as a tri-state answer', async () => {
-    await renderTab({ hepatic_adequacy_status: false, haematological_adequacy_status: null });
+  // cancerbot#6155: adequacy is assessed by the trial investigator, so the
+  // tab does not ask for it, even when an answer is stored.
+  it('does not render the organ-function answers', async () => {
+    await renderTab({ hepatic_adequacy_status: false, haematological_adequacy_status: true });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(await screen.findByText('Clinical Summary')).toBeVisible();
 
-    expect(screen.getByText('Organ Function')).toBeVisible();
-    expect(screen.getByLabelText('Hepatic adequacy')).toHaveTextContent('No');
-    expect(screen.getByLabelText('Haematological adequacy')).toHaveTextContent('Unknown');
+    expect(screen.queryByText('Organ Function')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Hepatic adequacy')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Haematological adequacy')).not.toBeInTheDocument();
   });
 
   it('fetches the descriptor', async () => {
