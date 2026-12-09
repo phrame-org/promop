@@ -65,8 +65,8 @@ def test_age_is_the_current_age_not_age_at_diagnosis():
 
 
 def test_patient_age_is_read_only_without_a_date_of_birth():
-    record = _record(date_of_birth=None, patient_age=70)
-    record.date_of_birth = None
+    # save() derives patient_age from Person, so set the in-memory value.
+    record = _record(date_of_birth=None)
     record.patient_age = 70
     assert assess_from_record(record) == (5, 'High')
 
@@ -167,6 +167,29 @@ def test_no_diagnosis_date_still_scores():
     record = _record(diagnosis_date=None, flipi_score_options=None, flipi_score=None)
 
     assert assess_from_record(record) == (5, 'High')
+
+
+def test_without_a_diagnosis_date_the_computed_score_replaces_a_checklist():
+    """The main version-49 rollout effect, and it can lower the stored score."""
+    record = _record(
+        date_of_birth=_born_years_ago(50), diagnosis_date=None,
+        stage='Stage II', hemoglobin_g_dl=13, number_of_nodal_sites=2,
+        ldh_u_l=200, ldh_upper_limit_normal=250,
+        flipi_score_options='age,stage,ldh', flipi_score=3, flipi_risk_category='High',
+    )
+
+    recompute_patient_record_fields(record)
+
+    record.refresh_from_db()
+    assert (record.flipi_score, record.flipi_risk_category) == (0, 'Low')
+
+
+def test_diagnosis_date_is_not_a_flipi_input():
+    from omop_core.services.flipi import FLIPI_INPUT_FIELDS
+    from omop_core.services.write_descriptor import FLIPI_INPUTS
+
+    assert 'diagnosis_date' not in FLIPI_INPUT_FIELDS
+    assert 'diagnosis_date' not in FLIPI_INPUTS
 
 
 def test_clearing_a_required_input_clears_a_computed_score():

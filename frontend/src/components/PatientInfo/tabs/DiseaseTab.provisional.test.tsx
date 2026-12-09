@@ -57,7 +57,7 @@ describe('DiseaseTab provisional indicators', () => {
 
     const title = screen.getByTestId('provisional-flipi_score').title;
     expect(title).toMatch(/Not yet confirmed/);
-    expect(title).toMatch(/choosing the five baseline factors/);
+    expect(title).toMatch(/choosing the five FLIPI inputs/);
     expect(title).not.toMatch(/enter it yourself/);
   });
 
