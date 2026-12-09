@@ -476,8 +476,9 @@ command stops and says so). Use a multiple myeloma cohort.
 The figures below come from 1,000 synthetic multiple myeloma patients. `synthea_mm_1000.json`
 (about 270 MB) is that cohort as `export_org_patients` writes it: 1,000 patients, about
 224,000 OMOP rows, among them 2,345 episodes (lines of therapy) and the 9,028 episode events
-that tie them to drug exposures. The paper's data availability statement says where the file
-is published. Load it into a database of its own:
+that tie them to drug exposures. Download it from Zenodo
+[10.5281/zenodo.25015583](https://doi.org/10.5281/zenodo.25015583) and load it into a database
+of its own:
 
 ```bash
 psql -p 5433 -U postgres -d postgres -c "CREATE DATABASE promop_bench_mm OWNER postgres;"
