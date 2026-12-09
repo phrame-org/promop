@@ -20,9 +20,21 @@ describe("AdvanceDirectives", () => {
   beforeEach(() => {
     mockGet.mockReset();
     mockPost.mockReset();
-    mockGet.mockResolvedValue({ data: { results: [] } });
+    // The list answers on a later task, as it can on a loaded CI runner: the
+    // upload input renders only once loading ends, not when the GET is sent.
+    mockGet.mockImplementation(() => new Promise((resolve) => {
+      setTimeout(() => resolve({ data: { results: [] } }), 20);
+    }));
     mockPost.mockResolvedValue({ data: { id: 7 } });
   });
+
+  // The upload input exists only after the list has loaded (the component
+  // shows a skeleton until then), so wait for the loaded view, not for the
+  // GET to have been sent.
+  async function renderLoaded() {
+    render(<AdvanceDirectives user={user} />);
+    await screen.findByRole("heading", { name: "Advance Directives" });
+  }
 
   function chooseFile(name = "directive.pdf") {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -38,8 +50,7 @@ describe("AdvanceDirectives", () => {
   // was rejected, reported only as "Failed to upload advance directive."
   // Clearing the header for this request keeps the body multipart.
   it("clears the instance Content-Type so the document stays multipart", async () => {
-    render(<AdvanceDirectives user={user} />);
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await renderLoaded();
 
     await act(async () => { chooseFile(); });
 
@@ -59,8 +70,7 @@ describe("AdvanceDirectives", () => {
 
   it("reports a failed upload", async () => {
     mockPost.mockRejectedValue(new Error("boom"));
-    render(<AdvanceDirectives user={user} />);
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await renderLoaded();
 
     await act(async () => { chooseFile(); });
 
