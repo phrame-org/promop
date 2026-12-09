@@ -202,3 +202,24 @@ def test_import_http_failure_raises_command_error(tmp_path, monkeypatch):
     file.write_text(json.dumps({'resourceType': 'Bundle', 'entry': [{'resource': {'resourceType': 'Patient', 'id': 'rejected'}}]}))
     with pytest.raises(CommandError, match='1 error'):
         call_command('import_fhir_bundle', file=str(file), stdout=StringIO(), stderr=StringIO())
+
+
+def test_fl_demo_checklist_agrees_with_the_computed_score():
+    """The generator's checklist and the stored computed score use one age rule.
+
+    58 at diagnosis and 65 today: the age factor counts (cancerbot-org/cancerbot#6097).
+    """
+    from omop_core.services.flipi import assess_from_record
+
+    today = date.today()
+    born = today.replace(year=today.year - 65, day=min(today.day, 28))
+    diagnosed = today.replace(year=today.year - 7, day=min(today.day, 28))
+    record = SimpleNamespace(
+        person_id=7, disease='Follicular Lymphoma', stage='II',
+        date_of_birth=born, diagnosis_date=diagnosed,
+    )
+    values = profile_values(record, 'FL')
+    merged = SimpleNamespace(**{**vars(record), **values})
+
+    assert 'age' in values['flipi_score_options'].split(',')
+    assert calculate_flipi(values['flipi_score_options']) == assess_from_record(merged)

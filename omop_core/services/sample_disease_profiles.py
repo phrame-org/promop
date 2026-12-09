@@ -56,8 +56,9 @@ def profile_values(record, disease):
     stage = str(getattr(record, 'stage', '') or '').upper().replace('STAGE ', '').strip()
     advanced = stage.startswith(('III', 'IV'))
     dob = getattr(record, 'date_of_birth', None)
-    # FLIPI's age factor is the current age (cancerbot-org/cancerbot#6097), the
-    # same rule `flipi.assess_from_record` stores the score with.
+    # Current age: FLIPI's age factor uses it (cancerbot-org/cancerbot#6097),
+    # the same rule `flipi.assess_from_record` stores the score with, and the
+    # demo menopausal status reads the same value.
     today = date.today()
     age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day)) if dob else getattr(record, 'patient_age', None)
     put('ecog_performance_status', rng.choices([0, 1, 2], [40, 45, 15])[0])
