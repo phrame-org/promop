@@ -211,6 +211,10 @@ def _retire_test_result_value(apps, schema_editor):
                 TEST_RESULT_VALUE_FIELD, mapping.vocabulary_id, mapping.concept_code,
             )
             continue
+        if mapping.status == 'rejected' and not mapping.omop_table:
+            # Already retired by the fixture on a fresh install, or by an
+            # earlier run; nothing to do and nothing to warn about.
+            continue
         if (mapping.status == 'rejected'
                 or mapping.omop_table not in ('', 'observation')
                 or mapping.source_value not in ('', '2106-3')
@@ -222,8 +226,6 @@ def _retire_test_result_value(apps, schema_editor):
                 TEST_RESULT_VALUE_FIELD, mapping.status, mapping.omop_table,
                 mapping.source_value, mapping.value_kind,
             )
-            continue
-        if mapping.status == 'rejected' and not mapping.omop_table:
             continue
         mapping.status = 'rejected'
         mapping.omop_table = ''

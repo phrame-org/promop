@@ -24,7 +24,7 @@ All notable changes to PRomop are documented here.
   Test Result" leaves the CancerBot configuration: its write mapping is
   retired, while its column, its LOINC 2106-3 derivation and every clinical
   fact stay. Migration 0401 seeds the answers and mappings, re-points only
-  seed-shaped rows and unpins the combined answer; derivation 45 re-derives
+  seed-shaped rows and unpins the combined answer; derivation 47 re-derives
   existing records. Run `backfill_patient_records` after deploying. The stored
   free-text value remains in the API and its OMOP facts but is no longer on the
   Behavior tab or the PDF report, and a host that still posts the retired
