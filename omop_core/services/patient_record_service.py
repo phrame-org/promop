@@ -27,8 +27,8 @@ from django.utils import timezone
 from omop_core.models import (
     Person, PatientRecord, ConditionOccurrence, Concept, ConceptAncestor,
     Measurement, Observation, DrugExposure, Location, ProcedureOccurrence,
-    Death, ConceptRelationship, PERSON_YEAR_PLACEHOLDERS,
-    format_language_skills,
+    Death, ConceptRelationship,
+    PERSON_YEAR_PLACEHOLDERS, format_language_skills,
 )
 from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept_by_loinc as _cc_by_loinc
 from omop_core.services.pk import LOCAL_CONCEPT_MIN_ID
@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 49
+DERIVATION_VERSION = 50
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1264,6 +1264,12 @@ class OmopSnapshot:
     # this app wrote (a removed breast site, #3103) stays visible to its reader,
     # which orders the rows itself.
     answer_set_observations: list = dataclasses.field(default_factory=list)
+    # Clear markers hidden from the lists above, kept so a field's own reader
+    # can let a clear suppress evidence under another concept. The PD-L1 assay
+    # clear is written under the active field mapping, while the evidence it
+    # clears may be a clone-specific LOINC question (#3125).
+    cleared_observations: list = dataclasses.field(default_factory=list)
+    cleared_measurements: list = dataclasses.field(default_factory=list)
     # Rows whose concept is a proposed mapping's (confidence is not null). The
     # lists above hold real rows only, so a provisional value never reaches
     # patient_record (docs/provisional_data_plan.md, invariant 3).
@@ -1502,7 +1508,15 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     cytogenetic_observations = [o for o in observations if
         (o.observation_source_value or '').startswith(SOURCE_PREFIX)
         or o.observation_source_value == LEGACY_SOURCE]
-    from omop_core.services.omop_projection import without_cleared_history
+    from omop_core.services.omop_projection import CLEAR_VALUE, without_cleared_history
+    # A clear marker is hidden from the derivation lists, but the pd_l1_assay
+    # reader needs it to suppress older clone-specific evidence (#3125).
+    cleared_observations = [
+        o for o in observations if o.value_source_value == CLEAR_VALUE
+    ]
+    cleared_measurements = [
+        m for m in measurements if m.value_source_value == CLEAR_VALUE
+    ]
     breast_measurements = [m for m in measurements if
         m.measurement_source_value in ('29593-1', '85069-3')
         or getattr(m.measurement_concept, 'concept_code', None) in ('29593-1', '85069-3')]
@@ -1537,6 +1551,8 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         cytogenetic_observations=cytogenetic_observations,
         breast_measurements=breast_measurements,
         answer_set_observations=answer_set_observations,
+        cleared_observations=cleared_observations,
+        cleared_measurements=cleared_measurements,
         clinical_input_observations=clinical_input_observations,
         meas_by_code=meas_by_code,
         obs_by_code=obs_by_code,
@@ -1999,6 +2015,19 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 # equality would keep a fully backed edit pending.
                 matches = has_evidence and not context_delta(derived_value or {}, value)
                 value = merge_contexts(derived_value or {}, value or {})
+            elif field == 'pd_l1_assay':
+                imported = _latest_imported_pdl1_clone(snapshot)
+                if (value not in (None, '') and derived_value not in (None, '')
+                        and imported is not None
+                        and imported[1] == derived_value
+                        and not _derived_value_matches(field, derived_value, value)):
+                    # The migration's undated pin protects a legacy answer
+                    # from a clear; a real clone question is newer evidence
+                    # and wins, exactly as an undated local answer loses to a
+                    # dated import in the reader (#3125).
+                    continue
+                matches = has_evidence and _derived_value_matches(
+                    field, derived_value, value)
             else:
                 matches = has_evidence and _derived_value_matches(field, derived_value, value)
             if field in NEW_INPUT_FIELDS or field in clinical_values:
@@ -4612,6 +4641,180 @@ def _observation_code(observation):
     return source_value or concept_code
 
 
+#: The local concept the field is mapped to; a direct answer and its clear are
+#: written as Observation rows under this code (#3125).
+PDL1_ASSAY_CONCEPT_CODE = 'hko:pd-l1-assay-clone-version'
+
+#: LOINC questions whose own names identify the PD-L1 antibody clone (#3125).
+#: The field stores the clone/version, so the question code is the assay
+#: identity; the value under it is an expression result, not the answer.
+#: 105302-4 (PD-L1 scoring method) and generic PD-L1 codes are deliberately
+#: absent: they cannot name a clone, and guessing one would be wrong.
+_PDL1_ASSAY_BY_LOINC = {
+    '83052-1': '22C3',   # PD-L1 by clone 22C3 [Presence] in Tissue
+    '83054-7': '22C3',   # PD-L1 by clone 22C3 [Interpretation] in Tissue
+    '85147-7': '22C3',   # PD-L1 by clone 22C3 in Tissue ... Report
+    '83055-4': '28-8',   # PD-L1 by clone 28-8 [Presence] in Tissue
+    '83056-2': '28-8',   # PD-L1 by clone 28-8 [Interpretation] in Tissue
+    '85148-5': '28-8',   # PD-L1 by clone 28-8 in Tissue ... Report
+    '83057-0': 'SP142',  # PD-L1 by clone SP142 [Presence] in Tissue
+    '85149-3': 'SP142',  # PD-L1 by clone SP142 in Tissue ... Report
+    '99064-8': 'SP263',  # PD-L1 by clone SP263 in Tissue Document
+}
+
+#: The two clone questions this codebase also uses for a numeric CPS or
+#: immune-cell score (``DERIVED_FIELD_TO_CODE``). A numeric row under them is a
+#: score projection, not evidence that the user named an assay; a textual or
+#: coded row is the imported clone question (#3125).
+_PDL1_NUMERIC_SCORE_CODES = frozenset({'83054-7', '83055-4'})
+
+
+def _pdl1_unlinked(row, table):
+    """A row not tied to a diagnosis stays the legacy primary fallback (#3125).
+
+    Diagnosis-scoped PD-L1 evidence needs the event-ownership follow-up; until
+    then a linked row is not read at all rather than guessed into the primary.
+    """
+    if table == 'measurement':
+        return (getattr(row, 'measurement_event_id', None) is None
+                and getattr(row, 'meas_event_field_concept_id', None) is None)
+    return (getattr(row, 'observation_event_id', None) is None
+            and getattr(row, 'obs_event_field_concept_id', None) is None)
+
+
+def _pdl1_resolved_code(row, concept_attr, source_attr):
+    """The mapping key a row carries, preferring its resolved LOINC.
+
+    A bulk upsert can correct the resolved concept while leaving an older
+    source code; the resolved concept is the vocabulary-qualified answer. A
+    resolved LOINC that is not a clone question vetoes the stale source code
+    instead of reporting the clone it used to mean.
+    """
+    concept = getattr(row, concept_attr, None)
+    resolved = getattr(concept, 'concept_code', None)
+    if getattr(concept, 'vocabulary_id', None) == 'LOINC' and resolved:
+        return resolved if resolved in _PDL1_ASSAY_BY_LOINC else None
+    source = getattr(row, source_attr, None)
+    return source if source in _PDL1_ASSAY_BY_LOINC else None
+
+
+def _latest_imported_pdl1_clone(snapshot: OmopSnapshot):
+    """``((date, priority, id), answer)`` for the newest imported clone."""
+    best = None
+    for code in _PDL1_ASSAY_BY_LOINC:
+        for rows, table, concept_attr, source_attr, date_attr, id_attr in (
+            (snapshot.meas_by_code.get(code), 'measurement',
+             'measurement_concept', 'measurement_source_value',
+             'measurement_date', 'measurement_id'),
+            (snapshot.meas_by_source.get(code), 'measurement',
+             'measurement_concept', 'measurement_source_value',
+             'measurement_date', 'measurement_id'),
+            (snapshot.obs_by_code.get(code), 'observation',
+             'observation_concept', 'observation_source_value',
+             'observation_date', 'observation_id'),
+            (snapshot.obs_by_source.get(code), 'observation',
+             'observation_concept', 'observation_source_value',
+             'observation_date', 'observation_id'),
+        ):
+            if not rows:
+                continue
+            # Each bucket is newest-first. A head whose resolved concept
+            # vetoes its source code is skipped for the next eligible row.
+            for row in rows:
+                if not _pdl1_unlinked(row, table):
+                    continue
+                row_code = _pdl1_resolved_code(row, concept_attr, source_attr)
+                if row_code is None:
+                    continue
+                if row_code in _PDL1_NUMERIC_SCORE_CODES:
+                    # This code also carries a CPS/IC score projection. Only a
+                    # textual or coded result is the clone question; a number,
+                    # including one whose unit normalization cleared it, is a
+                    # score and names no assay.
+                    has_text = bool(
+                        getattr(row, 'value_as_string', None)
+                        or getattr(row, 'value_as_concept_id', None))
+                    if (getattr(row, 'value_as_number', None) is not None
+                            or not has_text):
+                        continue
+                key = (getattr(row, date_attr, None) or date.min, 0,
+                       getattr(row, id_attr, 0) or 0)
+                if best is None or key > best[0]:
+                    best = (key, _PDL1_ASSAY_BY_LOINC[row_code])
+                break
+    return best
+
+
+def _pdl1_local_matches(row, table):
+    """Whether *row* is the local mint's own answer or clear.
+
+    A resolved LOINC is authoritative: a stale local source code on a row the
+    vocabulary has repointed to another LOINC is not a local answer.
+    """
+    if table == 'observation':
+        concept = getattr(row, 'observation_concept', None)
+        source = getattr(row, 'observation_source_value', None)
+    else:
+        concept = getattr(row, 'measurement_concept', None)
+        source = getattr(row, 'measurement_source_value', None)
+    code = getattr(concept, 'concept_code', None)
+    if getattr(concept, 'vocabulary_id', None) == 'LOINC' and code:
+        return code == PDL1_ASSAY_CONCEPT_CODE
+    return code == PDL1_ASSAY_CONCEPT_CODE or source == PDL1_ASSAY_CONCEPT_CODE
+
+
+def _latest_local_pdl1_assay(snapshot: OmopSnapshot):
+    """``((date, priority, id), answer)`` for the newest local answer or clear.
+
+    A clear carries ``None`` as its answer. Priority 1 makes a direct answer
+    win a same-day tie with an imported question, the record-first rule.
+    """
+    best = None
+    for rows, table, is_clear, date_attr, id_attr in (
+        (snapshot.observations, 'observation', False,
+         'observation_date', 'observation_id'),
+        (snapshot.cleared_observations, 'observation', True,
+         'observation_date', 'observation_id'),
+        (snapshot.measurements, 'measurement', False,
+         'measurement_date', 'measurement_id'),
+        (snapshot.cleared_measurements, 'measurement', True,
+         'measurement_date', 'measurement_id'),
+    ):
+        for row in rows:
+            if not _pdl1_unlinked(row, table):
+                continue
+            if not _pdl1_local_matches(row, table):
+                continue
+            key = (getattr(row, date_attr, None) or date.min, 1,
+                   getattr(row, id_attr, 0) or 0)
+            if is_clear:
+                value = None
+            elif table == 'observation':
+                value = row.value_as_string
+            else:
+                value = (row.value_as_string if row.value_as_string is not None
+                         else row.value_as_number)
+                value = None if value is None else str(value)
+            if best is None or key > best[0]:
+                best = (key, value)
+    return best
+
+
+def _pdl1_assay_winner(snapshot: OmopSnapshot):
+    """``((date, priority, id), answer)`` for the newest assay evidence."""
+    best = None
+    for candidate in (
+        _latest_imported_pdl1_clone(snapshot),
+        _latest_local_pdl1_assay(snapshot),
+    ):
+        if candidate is not None and (best is None or candidate[0] > best[0]):
+            best = candidate
+    return best
+
+
+
+
+
 def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     data = {}
     snapshot = snapshot or _build_snapshot(person)
@@ -4620,7 +4823,10 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     pdl1_test = _first_by_code(snapshot, '83052-1')
     if pdl1_test:
         data['pd_l1_tumor_cells'] = int(pdl1_test.value_as_number) if pdl1_test.value_as_number else None
-        data['pd_l1_assay'] = pdl1_test.value_source_value
+    pdl1_assay = _pdl1_assay_winner(snapshot)
+    if pdl1_assay is not None:
+        # None is an explicit clear and must clear a demo/profile fallback.
+        data['pd_l1_assay'] = pdl1_assay[1]
 
     def _receptor_status(measurement):
         """Return a normalized receptor status from a Measurement row.

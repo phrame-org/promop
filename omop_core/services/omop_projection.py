@@ -134,6 +134,68 @@ def projection_for_descriptor(entry):
     }
 
 
+def _pdl1_mapping_clear_key(snapshot, mapping):
+    """The newest clear written under *mapping*'s own table/concept/source."""
+    from omop_core.services.patient_record_service import _pdl1_unlinked
+    target = (mapping['omop_table'] or '').lower()
+    source = mapping['source_value'] or mapping['concept__concept_code']
+    if not source:
+        return None
+    if target == 'observation':
+        rows, concept, source_field, date_field, id_field = (
+            snapshot.cleared_observations, 'observation_concept_id',
+            'observation_source_value', 'observation_date', 'observation_id')
+    elif target == 'measurement':
+        rows, concept, source_field, date_field, id_field = (
+            snapshot.cleared_measurements, 'measurement_concept_id',
+            'measurement_source_value', 'measurement_date', 'measurement_id')
+    else:
+        return None
+    best = None
+    for row in rows:
+        if not _pdl1_unlinked(row, target):
+            continue
+        if (getattr(row, concept) != mapping['concept_id']
+                or getattr(row, source_field) != source):
+            continue
+        key = (getattr(row, date_field) or date.min, 1,
+               getattr(row, id_field) or 0)
+        if best is None or key > best:
+            best = key
+    return best
+
+
+def _pdl1_unlinked_mapping_row(snapshot, target, mapping, source_value):
+    """The newest unlinked row under a preserved recipe's own key.
+
+    A linked row may be newest in the generic index; it is ignored until the
+    ownership follow-up, so the recipe's unlinked answer must still be found.
+    """
+    from omop_core.services.patient_record_service import _pdl1_unlinked
+    if target == 'observation':
+        rows, concept, source, date_field, id_field = (
+            snapshot.observations, 'observation_concept_id',
+            'observation_source_value', 'observation_date', 'observation_id')
+    elif target == 'measurement':
+        rows, concept, source, date_field, id_field = (
+            snapshot.measurements, 'measurement_concept_id',
+            'measurement_source_value', 'measurement_date', 'measurement_id')
+    else:
+        return None
+    best = None
+    for row in rows:
+        if not _pdl1_unlinked(row, target):
+            continue
+        if (getattr(row, concept) != mapping['concept_id']
+                or getattr(row, source) != source_value):
+            continue
+        key = (getattr(row, date_field) or date.min,
+               getattr(row, id_field) or 0)
+        if best is None or key > best[0]:
+            best = (key, row)
+    return best[1] if best else None
+
+
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                                  ecog_reference=None, pair_ecog=False, dates_out=None):
     """Read approved scalar mappings during external OMOP refreshes only.
@@ -158,6 +220,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         _ASSERTION_DETAIL_FIELDS, _latest_assertion_rows,
         _latest_blood_count_measurements,
         _latest_loinc_measurement,
+        _pdl1_assay_winner,
     )
     from omop_core.services.clinical_units import (
         BLOOD_COUNT_FIELDS, LEGACY_COUNT_ALIASES, blood_count_projection,
@@ -234,11 +297,41 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         target = mapping_target_for(mapping['omop_table'])
         if target not in indexed:
             continue
-        row = indexed[target].get((mapping['concept_id'], source_value))
+        if name == 'pd_l1_assay':
+            # The extractor has already selected the newest imported or
+            # local-mint evidence. A preserved curator recipe writes under its
+            # own key, so its newest unlinked row (or clear) competes by date
+            # and the winner is carried through for the provisional pass too
+            # (#3125). A diagnosis-linked row is ignored until the ownership
+            # follow-up and must not hide the unlinked answer behind it.
+            row = _pdl1_unlinked_mapping_row(
+                snapshot, target, mapping, source_value)
+            row_date = None
+            if row is not None:
+                row_date = (getattr(row, 'measurement_date', None)
+                            or getattr(row, 'observation_date', None))
+            winner = _pdl1_assay_winner(snapshot)
+            clear_key = _pdl1_mapping_clear_key(snapshot, mapping)
+            if clear_key is not None and (
+                    winner is None or clear_key > winner[0]):
+                values['pd_l1_assay'] = None
+                continue
+            if row is None:
+                if winner is not None:
+                    values['pd_l1_assay'] = winner[1]
+                continue
+            mapped_key = (row_date or date.min, 1, row.pk)
+            if winner is not None and winner[0] > mapped_key:
+                values['pd_l1_assay'] = winner[1]
+                continue
+        else:
+            row = indexed[target].get((mapping['concept_id'], source_value))
+            row_date = None
+            if row is not None:
+                row_date = (getattr(row, 'measurement_date', None)
+                            or getattr(row, 'observation_date', None))
         if row is None:
             continue
-        row_date = (getattr(row, 'measurement_date', None)
-                    or getattr(row, 'observation_date', None))
         selected = assertion_rows.get(name)
         if selected is not None:
             # Only a strictly older approved mapping is suppressed. A mapped
