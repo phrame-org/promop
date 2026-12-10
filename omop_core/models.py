@@ -5926,6 +5926,42 @@ class RecordRevision(models.Model):
         return f"RecordRevision(pr={self.patient_record_id}, {self.field} @ {self.changed_at:%Y-%m-%d})"
 
 
+class AffirmativeAnswerRetraction(models.Model):
+    """When a current-state answer was last withdrawn, per person and field (#3030).
+
+    An ``affirmative_only`` recipe (the myeloma-related disorders) writes a
+    fact for a Yes only. A No or an Unknown writes no fact: it flags the rows a
+    Yes wrote as entered in error. Without a dated record of that answer, an
+    older questionnaire response applied later (a retry, a backfill out of
+    submission order) has nothing to be ordered against and wins in both
+    directions. This keeps the newest withdrawal's moment, so the answer
+    witness (``survey_record_mapping._newer_fields``) orders a Yes against a
+    newer No as it orders any answer against a newer fact.
+
+    An internal ordering record, not a clinical negative finding: derivation
+    never reads it.
+    """
+    person = models.ForeignKey(
+        Person, on_delete=models.CASCADE, related_name='affirmative_answer_retractions',
+    )
+    field_name = models.CharField(max_length=100)
+    # The answer's own day and moment: a questionnaire's submission, or the
+    # moment a typed answer was saved. A day without a moment cannot be ordered
+    # against another answer of that day.
+    answered_on = models.DateField()
+    answered_at = models.DateTimeField(null=True, blank=True)
+    recorded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'affirmative_answer_retraction'
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'field_name'], name='affret_person_field_uniq'),
+        ]
+
+    def __str__(self):
+        return f'Person {self.person_id} {self.field_name} withdrawn {self.answered_on}'
+
+
 # =============================================================================
 # Document Storage
 # =============================================================================

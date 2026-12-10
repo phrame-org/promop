@@ -995,6 +995,10 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     historical concept name, an alias, or one the count, FLC or QTcF reader
     picks by its own rule is seen too (#3030).
 
+    For a current-state (``affirmative_only``) answer a No writes no fact, so
+    its dated withdrawal is the witness too, and a same-day fact or withdrawal
+    that cannot be ordered keeps the current value (#3030).
+
     The fields that travel with a dropped one go with it (``_answer_groups``).
     """
     from omop_core.models import RecordRevision
@@ -1028,6 +1032,14 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                 fact = selected_fact
         if fact is not None and _fact_is_after(fact, submitted_on, submitted_at):
             newer.add(field)
+        elif projection and projection.get('affirmative_only'):
+            # A current-state answer: a No writes no fact, so its withdrawal is
+            # the evidence, and a fact of any author under the recipe's concept
+            # is too. Ordered both ways by the answer's submission (#3030).
+            from omop_core.services.omop_projection import affirmative_answer_stands_after
+            if affirmative_answer_stands_after(
+                    person, field, projection, submitted_on, submitted_at):
+                newer.add(field)
     dropped: set[str] = set()
     for field in newer:
         dropped |= groups.get(field, frozenset({field}))

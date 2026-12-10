@@ -1,0 +1,293 @@
+"""Current-state answers are ordered by submission, in both directions (#3030).
+
+An ``affirmative_only`` recipe (the myeloma-related disorders) writes a fact
+for a Yes only; a No writes none and withdraws the rows a Yes wrote. Before
+#3030 an older response applied later (a retry, a backfill out of order) won
+either way: an older No erased a newer Yes, and an older Yes came back after a
+newer No. The No's withdrawal is now dated, and the answer witness reads it.
+"""
+import datetime as dt
+import json
+
+import pytest
+from django.utils import timezone
+
+from omop_core.models import (
+    AffirmativeAnswerRetraction, Concept, ConditionOccurrence, Observation, PatientRecord,
+)
+from omop_core.services.omop_projection import (
+    affirmative_answer_stands_after, project_single_value,
+)
+from omop_core.services.write_descriptor import build_writable_field_descriptor
+from omop_core.signals import suppress_patient_record_refresh
+from patient_portal import survey_record_mapping as srm
+from patient_portal.api.views import apply_patient_record_patch
+from patient_portal.models import Identity, PatientUser
+from prolog_surveys.definitions.loader import load_definition
+from prolog_surveys.models import ResponseStatus, SurveyResponse
+from tests.factories import (
+    ConceptFactory, ConditionOccurrenceFactory, DomainFactory, PatientRecordFactory,
+    VocabularyFactory,
+)
+
+pytestmark = pytest.mark.django_db
+
+SLUG = 'disorders-example'
+SMM, SMM_CONCEPT = 'smoldering_multiple_myeloma', 4184985
+MGUS, MGUS_CONCEPT = 'mgus', 4149022
+
+
+def _option(key):
+    return {'key': key, 'label': {'en': key}}
+
+
+DEFINITION = {
+    'schema_version': 1, 'slug': SLUG, 'version': '1.0', 'status': 'draft',
+    'default_language': 'en', 'languages': ['en'], 'title': {'en': 'Disorders'},
+    'sections': [{'key': 's1', 'title': {'en': 'Disorders'}, 'questions': [
+        {'key': 'smm', 'type': 'single', 'text': {'en': 'Smoldering myeloma?'}, 'required': False,
+         'options': [_option('yes'), _option('no')]},
+        {'key': 'mgus', 'type': 'single', 'text': {'en': 'MGUS?'}, 'required': False,
+         'options': [_option('yes'), _option('no')]},
+    ]}],
+}
+
+MAPPING = {
+    'mapping_version': 1, 'survey': SLUG, 'versions': ['1.0'],
+    'record': [
+        {'field': SMM, 'answer': 'smm', 'values': {'yes': True, 'no': False}},
+        {'field': MGUS, 'answer': 'mgus', 'values': {'yes': True, 'no': False}},
+    ],
+}
+
+YES = {'smm': {'option': 'yes'}, 'mgus': {'option': 'yes'}}
+NO = {'smm': {'option': 'no'}, 'mgus': {'option': 'no'}}
+
+
+@pytest.fixture
+def mapped(settings, tmp_path):
+    (tmp_path / 'disorders.json').write_text(json.dumps(MAPPING))
+    settings.PROLOG_RECORD_MAPPING_DIRS = [str(tmp_path)]
+    settings.CELERY_BROKER_URL = ''
+    srm.reset_cache()
+    yield load_definition(json.loads(json.dumps(DEFINITION)), activate=True).version
+    srm.reset_cache()
+
+
+def _seed_vocabulary():
+    snomed = VocabularyFactory(vocabulary_id='SNOMED')
+    types = VocabularyFactory(vocabulary_id='Type Concept')
+    ConceptFactory(concept_id=32817, concept_code='32817', vocabulary=types, concept_name='EHR')
+    ConceptFactory(concept_id=32865, concept_code='32865', vocabulary=types,
+                   concept_name='Patient self-report')
+    ConceptFactory(concept_id=SMM_CONCEPT, concept_code='413587002', vocabulary=snomed,
+                   concept_name='Smoldering multiple myeloma',
+                   domain=DomainFactory(domain_id='Condition'))
+    ConceptFactory(concept_id=MGUS_CONCEPT, concept_code='35601003', vocabulary=snomed,
+                   concept_name='MGUS', domain=DomainFactory(domain_id='Observation'))
+
+
+@pytest.fixture
+def patient():
+    _seed_vocabulary()
+    record = PatientRecordFactory(disease='Multiple Myeloma')
+    identity = Identity.objects.create_user(email=f'p{record.person_id}@example.test')
+    PatientUser.objects.create(identity=identity, person=record.person)
+    return record, identity
+
+
+def response_at(version, record, answers, submitted_at):
+    """A submitted response nothing has applied yet (what a backfill reads)."""
+    response = SurveyResponse.objects.create(
+        survey_version=version, participant_id=record.person_id, language='en')
+    for key, value in answers.items():
+        response.answers.create(question_key=key, value=value, option_keys=[value['option']])
+    SurveyResponse.objects.filter(pk=response.pk).update(
+        status=ResponseStatus.SUBMITTED, submitted_at=submitted_at, updated_at=submitted_at)
+    response.refresh_from_db()
+    return response
+
+
+def _live_answers(record):
+    """The live rows the answers wrote, per field."""
+    return {
+        SMM: ConditionOccurrence.objects.filter(
+            person=record.person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).count(),
+        MGUS: Observation.objects.filter(
+            person=record.person, observation_concept_id=MGUS_CONCEPT, is_erroneous=False).count(),
+    }
+
+
+def _values(record):
+    record = PatientRecord.objects.get(pk=record.pk)
+    return {SMM: getattr(record, SMM), MGUS: getattr(record, MGUS)}
+
+
+def _days_ago(days, hour=10):
+    moment = timezone.now() - dt.timedelta(days=days)
+    return moment.replace(hour=hour, minute=0, second=0, microsecond=0)
+
+
+# --- both directions, different days and the same day ----------------------
+
+@pytest.mark.parametrize('older, newer', [
+    (_days_ago(3), _days_ago(1)),
+    (_days_ago(2, hour=9), _days_ago(2, hour=15)),
+], ids=['different days', 'same day'])
+def test_an_older_no_applied_late_does_not_erase_a_newer_yes(mapped, patient, older, newer):
+    record, _ = patient
+    srm.apply_response(response_at(mapped, record, YES, newer))
+    assert _values(record) == {SMM: True, MGUS: True}
+
+    srm.apply_response(response_at(mapped, record, NO, older))
+
+    assert _values(record) == {SMM: True, MGUS: True}
+    assert _live_answers(record) == {SMM: 1, MGUS: 1}
+
+
+@pytest.mark.parametrize('older, newer', [
+    (_days_ago(3), _days_ago(1)),
+    (_days_ago(2, hour=9), _days_ago(2, hour=15)),
+], ids=['different days', 'same day'])
+def test_an_older_yes_applied_late_does_not_return_after_a_newer_no(mapped, patient, older, newer):
+    record, _ = patient
+    srm.apply_response(response_at(mapped, record, NO, newer))
+    assert _values(record) == {SMM: False, MGUS: False}
+
+    srm.apply_response(response_at(mapped, record, YES, older))
+
+    assert _values(record) == {SMM: False, MGUS: False}
+    assert _live_answers(record) == {SMM: 0, MGUS: 0}
+
+
+@pytest.mark.parametrize('first, then, expected', [
+    (YES, NO, False),
+    (NO, YES, True),
+])
+def test_answers_in_submission_order_still_take_effect(mapped, patient, first, then, expected):
+    record, _ = patient
+    srm.apply_response(response_at(mapped, record, first, _days_ago(3)))
+
+    srm.apply_response(response_at(mapped, record, then, _days_ago(1)))
+
+    assert _values(record) == {SMM: expected, MGUS: expected}
+    assert _live_answers(record) == {SMM: int(expected), MGUS: int(expected)}
+
+
+def test_applying_the_same_response_again_is_not_held_back_by_itself(mapped, patient):
+    record, _ = patient
+    for answers in (YES, NO):
+        response = response_at(mapped, record, answers, _days_ago(4 if answers is YES else 2))
+        srm.apply_response(response)
+        applied = srm.apply_response(SurveyResponse.objects.get(pk=response.pk))
+        assert set(applied.fields) == {SMM, MGUS}
+    assert _values(record) == {SMM: False, MGUS: False}
+
+
+# --- the date-only fallback --------------------------------------------------
+
+def test_a_same_day_fact_with_no_moment_keeps_the_current_value(mapped, patient):
+    """An import dated the answer's day but with no time cannot be ordered
+    against it: the record keeps its value rather than let the answer flip it."""
+    record, _ = patient
+    answered = _days_ago(2)
+    with suppress_patient_record_refresh():
+        imported = ConditionOccurrenceFactory(
+            person=record.person, condition_concept=Concept.objects.get(concept_id=SMM_CONCEPT),
+            condition_source_value='413587002', condition_start_date=answered.date(),
+            condition_start_datetime=None, condition_type_concept_id=32817)
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: True})
+
+    srm.apply_response(response_at(mapped, record, NO, answered))
+
+    assert _values(record)[SMM] is True
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+
+
+def test_an_older_import_does_not_hold_back_a_newer_no_and_is_not_withdrawn(mapped, patient):
+    """A patient's No withdraws only their own answer, never a clinician's diagnosis."""
+    record, _ = patient
+    with suppress_patient_record_refresh():
+        imported = ConditionOccurrenceFactory(
+            person=record.person, condition_concept=Concept.objects.get(concept_id=SMM_CONCEPT),
+            condition_source_value='413587002', condition_start_date=_days_ago(30).date(),
+            condition_type_concept_id=32817)
+    srm.apply_response(response_at(mapped, record, YES, _days_ago(3)))
+
+    srm.apply_response(response_at(mapped, record, NO, _days_ago(1)))
+
+    assert _values(record)[SMM] is False
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+    assert ConditionOccurrence.objects.filter(
+        person=record.person, condition_source_value=f'patient-record:{SMM}',
+        is_erroneous=False).count() == 0
+
+
+# --- a typed answer against a questionnaire answer ---------------------------
+
+def test_an_older_questionnaire_yes_does_not_override_a_newer_typed_no(mapped, patient):
+    record, identity = patient
+    older = response_at(mapped, record, YES, _days_ago(2))
+    srm.apply_response(older)
+    apply_patient_record_patch(
+        record.person, PatientRecord.objects.get(pk=record.pk), {SMM: False}, actor=identity)
+    assert _values(record)[SMM] is False
+
+    srm.apply_response(SurveyResponse.objects.get(pk=older.pk))  # a retry or a backfill
+
+    assert _values(record)[SMM] is False
+    assert _live_answers(record)[SMM] == 0
+
+
+# --- the projection layer ----------------------------------------------------
+
+def _projection(field):
+    return {**build_writable_field_descriptor()[field]['projection'], 'value_kind': 'boolean'}
+
+
+def test_a_dated_no_withdraws_only_the_rows_it_is_newer_than(patient):
+    record, _ = patient
+    person = record.person
+    smm = _projection(SMM)
+    newer = _days_ago(1)
+    assert project_single_value(person, SMM, True, smm, type_concept_id=32865,
+                                as_of=newer.date(), as_of_datetime=newer) is True
+
+    older = _days_ago(3)
+    project_single_value(person, SMM, False, smm, type_concept_id=32865,
+                         as_of=older.date(), as_of_datetime=older)
+
+    assert ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).count() == 1
+
+
+def test_a_typed_no_still_withdraws_every_row_of_its_author(patient):
+    record, _ = patient
+    person = record.person
+    smm = _projection(SMM)
+    later = _days_ago(1)
+    project_single_value(person, SMM, True, smm, type_concept_id=32865,
+                         as_of=later.date(), as_of_datetime=later)
+
+    project_single_value(person, SMM, False, smm, type_concept_id=32865)
+
+    assert not ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).exists()
+
+
+def test_the_withdrawal_only_moves_forward(patient):
+    record, _ = patient
+    person = record.person
+    smm = _projection(SMM)
+    newer, older = _days_ago(1), _days_ago(3)
+    project_single_value(person, SMM, False, smm, type_concept_id=32865,
+                         as_of=newer.date(), as_of_datetime=newer)
+    project_single_value(person, SMM, None, smm, type_concept_id=32865,
+                         as_of=older.date(), as_of_datetime=older)
+
+    mark = AffirmativeAnswerRetraction.objects.get(person=person, field_name=SMM)
+    assert (mark.answered_on, mark.answered_at) == (newer.date(), newer)
+    assert affirmative_answer_stands_after(person, SMM, smm, older.date(), older)
+    assert not affirmative_answer_stands_after(person, SMM, smm, newer.date(), newer)
