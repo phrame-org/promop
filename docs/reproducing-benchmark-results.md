@@ -16,12 +16,13 @@ for clinical trial eligibility screening, via two query paths:
 | Path | Mechanism |
 |------|-----------|
 | **PatientRecord** | Single indexed lookup on the `patient_record` table — the fast path used in production |
-| **Raw OMOP** | Reconstructs the same 20 fields live from `person`, `measurement`, `observation`, and `condition_occurrence` using 17 correlated subqueries |
+| **Raw OMOP** | Reconstructs the same 20 fields live from `person`, `measurement`, `observation`, and `condition_occurrence` using 21 correlated subqueries |
 
 Both paths apply the same rules to the same rows, so they return the same fields: age in
 completed years from the birth date, the disease from the latest cancer condition (by concept
-name, or by source value where the row has no concept), and blood counts only where the row
-carries a unit the projection can read. The command prints, per field, how many patients each
+name, or by source value where the row has no concept), the R-ISS stage of a myeloma patient
+before the overall stage group, and blood counts only where the row carries a unit the
+projection can read. The command prints, per field, how many patients each
 path returned a value for and how the two values compare.
 
 `benchmark_projection_costs` (Step 3b) times what the projection costs to keep: re-deriving a
@@ -269,7 +270,7 @@ is timed as a block, so cache state, background load and thermal drift fall on b
 | `patient_age` | `person` | completed years from `year_of_birth`, `month_of_birth`, `day_of_birth` |
 | `gender` | `person` | `gender_concept.concept_name` |
 | `disease` | `condition_occurrence` | concept name, or `condition_source_value` at concept 0, contains cancer/neoplasm/carcinoma/… |
-| `stage` | `measurement` / `observation` | LOINC 21908-9 |
+| `stage` | `measurement` / `observation` | R-ISS (`hko:r-iss-stage`) where the patient has one, else LOINC 21908-9 |
 | `ecog_performance_status` | `observation` | concept name icontains `ecog` |
 | `karnofsky_performance_score` | `observation` | concept name icontains `karnofsky` |
 | `hemoglobin_g_dl` | `measurement` | LOINC 718-7 |
@@ -395,7 +396,7 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--org-slugs` | `synthea-bc` | Comma-separated org slugs |
+| `--org-slugs` | `synthea-mm` | Comma-separated org slugs |
 | `--person-ids` | — | Override cohort with explicit `person_id` list |
 | `--limit N` | all | Cap cohort size |
 | `--repeat N` | 5 | Timed read passes over the cohort, and timed refreshes of the view |

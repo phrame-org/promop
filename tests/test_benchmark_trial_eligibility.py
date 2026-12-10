@@ -18,6 +18,7 @@ from django.core.management.base import CommandError
 
 from omop_core.management.commands import benchmark_trial_eligibility as bench
 from omop_core.models import ConditionOccurrence, Organization, PatientRecord
+from omop_core.services.patient_record_service import R_ISS_STAGE_CODE, _get_staging_data
 from tests.factories import (
     ConditionOccurrenceFactory,
     ConceptFactory,
@@ -241,6 +242,27 @@ class TestBenchmarkTrialEligibility:
         )
         row = bench._fetch_omop_trial_row(person.pk)
         assert row['disease'] and 'breast' in row['disease'].lower()
+
+    def test_raw_stage_is_the_overall_stage_group_without_an_r_iss(self):
+        org = Organization.objects.create(name='SYNTHEA-BC', slug='synthea-bc')
+        person, _record = _seed_trial_eligibility_patient(org)
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'Stage II'
+
+    def test_raw_stage_prefers_r_iss_as_the_derivation_does(self):
+        """A myeloma patient has both an ISS and an R-ISS stage; the projection holds the R-ISS."""
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ObservationFactory(
+            person=person,
+            observation_concept=ConceptFactory(concept_name='R-ISS stage', concept_code=R_ISS_STAGE_CODE),
+            observation_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS III',
+        )
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'R-ISS III'
+        assert _get_staging_data(person)['stage'] == 'R-ISS III'
+
+    def test_r_iss_code_is_the_derivations(self):
+        assert bench._R_ISS_STAGE == R_ISS_STAGE_CODE
 
 
 class TestAgreement:
