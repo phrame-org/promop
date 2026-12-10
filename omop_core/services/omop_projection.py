@@ -220,6 +220,8 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         _ASSERTION_DETAIL_FIELDS, _latest_assertion_rows,
         _latest_blood_count_measurements,
         _latest_loinc_measurement,
+        _PDL1_ASSAY_BY_LOINC,
+        _PDL1_NUMERIC_SCORE_CODES,
         _pdl1_assay_winner,
     )
     from omop_core.services.clinical_units import (
@@ -324,6 +326,19 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             mapped_key = (row_date or date.min, 1, row.pk)
             if winner is not None and winner[0] > mapped_key:
                 values['pd_l1_assay'] = winner[1]
+                continue
+            mapping_code = mapping['concept__concept_code']
+            if mapping_code in _PDL1_ASSAY_BY_LOINC:
+                if mapping_code in _PDL1_NUMERIC_SCORE_CODES:
+                    has_text = bool(
+                        getattr(row, 'value_as_string', None)
+                        or getattr(row, 'value_as_concept_id', None))
+                    if (getattr(row, 'value_as_number', None) is not None
+                            or not has_text):
+                        continue
+                # The row's code identifies the clone; its value is an
+                # expression result, not the assay answer.
+                values['pd_l1_assay'] = _PDL1_ASSAY_BY_LOINC[mapping_code]
                 continue
         else:
             row = indexed[target].get((mapping['concept_id'], source_value))
@@ -638,6 +653,22 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 person=person, is_erroneous=False, confidence__isnull=True,
                 **{concept_field: concept_id, src_field: source_value, date_field: today}, **scope,
             )
+            if field_name == 'pd_l1_assay':
+                # The reader ignores diagnosis-linked assay facts until the
+                # ownership follow-up, so a write must not reuse one: it would
+                # be acknowledged and then disappear on refresh.
+                event_field = (
+                    'measurement_event_id' if target == 'measurement'
+                    else 'observation_event_id'
+                )
+                kind_field = (
+                    'meas_event_field_concept_id' if target == 'measurement'
+                    else 'obs_event_field_concept_id'
+                )
+                candidates = candidates.filter(**{
+                    f'{event_field}__isnull': True,
+                    f'{kind_field}__isnull': True,
+                })
             # Reusing an older same-author row behind another author's newer
             # fact acknowledges a correction that refresh will immediately undo.
             # Only the current same-day fact is eligible for in-place reuse.

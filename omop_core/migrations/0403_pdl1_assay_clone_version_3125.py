@@ -9,10 +9,10 @@ gets a local HK-Observation concept and its five CancerBot answers.
 Existing patient answers are left exactly as they are: the answers below use
 the same stored values ("SP142", "22C3", ...), so a record written before this
 migration still resolves. Where no clone-specific question explains a stored
-answer, the migration marks `pd_l1_assay` pending in `user_edited_fields`, the
-record-first mechanism, so a refresh keeps it until the answer is projected. A
-record the clone questions already explain is left alone and re-derives from
-them.
+answer, the migration writes an undated local fact for it, so a refresh keeps
+it and a later clone question replaces it by date. A record the clone
+questions or the active recipe already explain is left alone and re-derives
+from them.
 
 Imported records are read from clone-specific LOINC questions where the LOINC
 name identifies the clone; the explicit list lives in
@@ -37,6 +37,13 @@ def _slug(text):
 
 def _fold(text):
     return ' '.join(str(text or '').split()).casefold()
+
+
+def _db_connection(schema_editor):
+    if schema_editor is not None:
+        return schema_editor.connection
+    from django.db import connection
+    return connection
 
 LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 
@@ -178,8 +185,12 @@ def seed_pdl1_assay_concept(apps, schema_editor):
         and existing.vocabulary_id == 'LOINC'
         and existing.concept_code == '105302-4'
     )
-    if (existing is None or is_local_mint or is_scoring_method
-            or existing.status != 'approved'):
+    is_seed_proposal = (
+        existing is not None and existing.status == 'proposed'
+        and (not existing.provenance
+             or existing.provenance == 'system_generated')
+    )
+    if existing is None or is_local_mint or is_scoring_method or is_seed_proposal:
         FieldConceptMapping.objects.update_or_create(
             field_name='pd_l1_assay',
             defaults=dict(
@@ -215,14 +226,15 @@ def seed_pdl1_assay_concept(apps, schema_editor):
         aliases = list(aliases)
         choice = base.filter(code=code).order_by('pk').first()
         if choice is not None:
-            # The stable code already names this answer; a curator may have
-            # renamed it, retired it or set a canonical value. Keep those, and
-            # keep the short stored spelling resolvable if the value changed.
-            if not choice.value:
-                FieldChoice.objects.filter(pk=choice.pk).update(
-                    value=value, value_type='text')
-            elif choice.value != value:
-                aliases.append(value)
+            # The stable code already names this answer; keep its display,
+            # scope and retirement, canonicalise the stored value to the short
+            # clone label the reader emits, and keep an earlier value as an
+            # alias so old data still resolves.
+            if choice.value and choice.value != value:
+                aliases.append(choice.value)
+            FieldChoice.objects.filter(pk=choice.pk).update(
+                value=value, value_type='text')
+            choice.value = value
         else:
             choice = base.filter(display=display).order_by('pk').first()
             if choice is not None and (
@@ -232,16 +244,36 @@ def seed_pdl1_assay_concept(apps, schema_editor):
                 # both are defaults, not a curator identity. Give the answer
                 # the provider code and the short stored value.
                 FieldChoice.objects.filter(pk=choice.pk).update(
-                    code=code, value=choice.value or value, value_type='text')
+                    code=code, value=value, value_type='text')
+                choice.code = code
+                choice.value = value
             elif choice is not None:
                 # A curator's identity wins; the provider key and the short
-                # stored spelling become aliases instead of replacements.
+                # stored spelling become aliases, and the old value stays
+                # resolvable.
+                if choice.value and choice.value != value:
+                    aliases.append(choice.value)
+                FieldChoice.objects.filter(pk=choice.pk).update(
+                    value=value, value_type='text')
+                choice.value = value
                 aliases.extend([code, value])
             else:
-                choice = FieldChoice.objects.create(
-                    field_name='pd_l1_assay', display=display, sort_order=order,
-                    code=code, value=value, value_type='text',
-                )
+                owner_pk = None
+                for spelling in (display, value, code, *aliases):
+                    owner_pk = _spelling_owner(_fold(spelling), None)
+                    if owner_pk is not None:
+                        break
+                if owner_pk is not None:
+                    # Another choice already answers to one of these
+                    # spellings; use it instead of creating an ambiguous twin.
+                    choice = FieldChoice.objects.get(pk=owner_pk)
+                    aliases.extend([display, value, code])
+                else:
+                    choice = FieldChoice.objects.create(
+                        field_name='pd_l1_assay', display=display,
+                        sort_order=order, code=code, value=value,
+                        value_type='text',
+                    )
         for alias in aliases:
             alias_key = ' '.join(alias.split()).casefold()
             own = {choice.code.casefold(), choice.display.casefold(),
@@ -259,10 +291,10 @@ def seed_pdl1_assay_concept(apps, schema_editor):
             )
 
     # The field was not writable before this mapping, and an existing answer
-    # may have no fact under the new concept. Mark such a value pending, the
-    # record-first mechanism, so a refresh does not clear an answer the
-    # patient or an import already gave. A record the clone questions already
-    # explain is left alone; the reader derives it.
+    # may have no fact under the new concept. Project it as an undated local
+    # fact so a refresh keeps it and a later clone question replaces it by
+    # date. A record the clone questions or the active recipe already explain
+    # is left alone; the reader derives it.
     def _clone_evidence(model, table, person_id):
         """Whether a row the reader would accept as a clone question exists."""
         event_field = (
@@ -344,27 +376,49 @@ def seed_pdl1_assay_concept(apps, schema_editor):
             },
         ).exists()
 
-    for record in PatientRecord.objects.exclude(
-            pd_l1_assay__isnull=True).exclude(pd_l1_assay='').iterator():
-        person_id = record.person_id
-        if (_clone_evidence(Measurement, 'measurement', person_id)
-                or _clone_evidence(Observation, 'observation', person_id)
-                or _mapping_backed(Measurement, 'measurement', person_id)
-                or _mapping_backed(Observation, 'observation', person_id)):
-            continue
-        # Re-read under a row lock: a concurrent PATCH may have added another
-        # pending marker since the scan, and replacing the whole list would
-        # drop it.
-        locked = (
-            PatientRecord.objects.select_for_update()
-            .only('user_edited_fields').get(pk=record.pk)
+    connection = _db_connection(schema_editor)
+
+    def _undated_fact(concept, person_id, value):
+        """Project an undated legacy answer as the local mint's own fact.
+
+        The reader treats an undated local answer as older than any dated
+        import, so a later clone question replaces it; the fact also keeps the
+        answer through a refresh without a pending marker.
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT setval('observation_observation_id_seq', GREATEST("
+                "(SELECT last_value FROM observation_observation_id_seq), "
+                "(SELECT COALESCE(MAX(observation_id), 0) FROM observation)), true)"
+            )
+            cursor.execute("SELECT nextval('observation_observation_id_seq')")
+            observation_id = cursor.fetchone()[0]
+        Observation.objects.create(
+            observation_id=observation_id,
+            person_id=person_id,
+            observation_concept_id=concept.concept_id,
+            observation_date=date(1970, 1, 1),
+            observation_type_concept_id=_EHR_TYPE_CONCEPT_ID,
+            value_as_string=str(value)[:60],
+            observation_source_value=CONCEPT_CODE,
         )
-        edited = list(locked.user_edited_fields or [])
-        if 'pd_l1_assay' in edited:
-            continue
-        edited.append('pd_l1_assay')
-        PatientRecord.objects.filter(pk=record.pk).update(
-            user_edited_fields=sorted(edited))
+
+    if PatientRecord.objects.exclude(
+            pd_l1_assay__isnull=True).exclude(pd_l1_assay='').exists():
+        if not Concept.objects.filter(pk=_EHR_TYPE_CONCEPT_ID).exists():
+            raise RuntimeError(
+                'Cannot preserve existing pd_l1_assay answers: type concept '
+                f'{_EHR_TYPE_CONCEPT_ID} is not loaded.'
+            )
+        for record in PatientRecord.objects.exclude(
+                pd_l1_assay__isnull=True).exclude(pd_l1_assay='').iterator():
+            person_id = record.person_id
+            if (_clone_evidence(Measurement, 'measurement', person_id)
+                    or _clone_evidence(Observation, 'observation', person_id)
+                    or _mapping_backed(Measurement, 'measurement', person_id)
+                    or _mapping_backed(Observation, 'observation', person_id)):
+                continue
+            _undated_fact(concept, person_id, record.pd_l1_assay)
 
 
 class Migration(migrations.Migration):

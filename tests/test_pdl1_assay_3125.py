@@ -13,7 +13,8 @@ from django.utils import timezone
 
 from omop_core.concept_fixtures import _CONCEPTS
 from omop_core.models import (
-    Concept, FieldChoice, FieldConceptMapping, Observation, PatientRecord,
+    Concept, FieldChoice, FieldChoiceAlias, FieldConceptMapping, Observation,
+    PatientRecord,
 )
 from omop_core.services.omop_projection import CLEAR_VALUE, project_single_value
 from omop_core.services.patient_record_service import (
@@ -57,6 +58,13 @@ def _seed():
 def _concept():
     return Concept.objects.get(
         vocabulary_id='HK-Observation', concept_code=CONCEPT_CODE)
+
+
+def _undated_assay_fact(person):
+    return Observation.objects.filter(
+        person=person, observation_concept_id=_concept().concept_id,
+        observation_source_value=CONCEPT_CODE,
+        observation_date='1970-01-01').first()
 
 
 def _ehr_type_concept():
@@ -165,7 +173,7 @@ def test_an_existing_patient_answer_is_not_rewritten(answer):
 
     record = PatientRecord.objects.get(person=person)
     assert record.pd_l1_assay == answer
-    assert 'pd_l1_assay' in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person).value_as_string == answer
 
 
 def test_a_direct_answer_projects_to_the_local_observation():
@@ -506,7 +514,7 @@ def test_a_clone_question_replaces_a_stored_value_on_refresh():
     assert refresh_patient_record(person).pd_l1_assay == '22C3'
 
 
-def test_the_migration_keeps_an_unbacked_answer_pending():
+def test_the_migration_projects_an_unbacked_answer_as_an_undated_fact():
     person = PersonFactory()
     PatientRecord.objects.create(person=person, pd_l1_assay='SP142')
 
@@ -514,7 +522,8 @@ def test_the_migration_keeps_an_unbacked_answer_pending():
 
     record = PatientRecord.objects.get(person=person)
     assert record.pd_l1_assay == 'SP142'
-    assert 'pd_l1_assay' in (record.user_edited_fields or [])
+    assert 'pd_l1_assay' not in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person).value_as_string == 'SP142'
     assert refresh_patient_record(person).pd_l1_assay == 'SP142'
 
 
@@ -531,6 +540,7 @@ def test_a_record_explained_by_a_clone_question_is_not_marked_pending():
 
     record = PatientRecord.objects.get(person=person)
     assert 'pd_l1_assay' not in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person) is None
     assert refresh_patient_record(person).pd_l1_assay == '22C3'
 
 
@@ -545,7 +555,8 @@ def test_a_numeric_score_is_not_evidence_when_the_migration_protects_an_answer()
     _seed()
 
     record = PatientRecord.objects.get(person=person)
-    assert 'pd_l1_assay' in (record.user_edited_fields or [])
+    assert 'pd_l1_assay' not in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person).value_as_string == 'SP142'
     assert refresh_patient_record(person).pd_l1_assay == 'SP142'
 
 
@@ -562,6 +573,7 @@ def test_a_textual_clone_question_is_evidence_when_the_migration_runs():
 
     record = PatientRecord.objects.get(person=person)
     assert 'pd_l1_assay' not in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person) is None
     assert refresh_patient_record(person).pd_l1_assay == '22C3'
 
 
@@ -611,10 +623,11 @@ def test_a_curator_choice_identity_and_value_survive():
 
     choice.refresh_from_db()
     assert (choice.display, choice.code, choice.value) == (
-        'SP142', 'custom_sp142', 'VENTANA SP142')
+        'SP142', 'custom_sp142', 'SP142')
     from omop_core.services.field_choices import resolve
     assert resolve('pd_l1_assay', 'ventana_sp142').pk == choice.pk
     assert resolve('pd_l1_assay', 'SP142').pk == choice.pk
+    assert resolve('pd_l1_assay', 'VENTANA SP142').pk == choice.pk
 
 
 def _linked_measurement(person, code, **kwargs):
@@ -650,7 +663,7 @@ def test_a_diagnosis_linked_clear_does_not_clear_an_unlinked_clone():
     assert refresh_patient_record(person).pd_l1_assay == '22C3'
 
 
-def test_the_migration_marks_an_answer_pending_when_evidence_is_linked():
+def test_the_migration_projects_an_undated_fact_when_evidence_is_linked():
     person = PersonFactory()
     with suppress_patient_record_refresh():
         _linked_measurement(person, '83052-1', value_as_string='positive')
@@ -659,10 +672,11 @@ def test_the_migration_marks_an_answer_pending_when_evidence_is_linked():
     _seed()
 
     record = PatientRecord.objects.get(person=person)
-    assert 'pd_l1_assay' in (record.user_edited_fields or [])
+    assert 'pd_l1_assay' not in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person).value_as_string == 'SP142'
 
 
-def test_a_later_import_supersedes_the_migration_pin():
+def test_a_later_import_supersedes_the_undated_fact():
     person = PersonFactory()
     PatientRecord.objects.create(person=person, pd_l1_assay='SP142')
     _seed()
@@ -730,7 +744,8 @@ def test_a_clear_under_a_clone_code_is_not_migration_evidence():
     _seed()
 
     record = PatientRecord.objects.get(person=person)
-    assert 'pd_l1_assay' in (record.user_edited_fields or [])
+    assert 'pd_l1_assay' not in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person).value_as_string == 'SP142'
 
 
 def test_a_preserved_mapping_answer_is_not_pinned_by_the_migration():
@@ -748,6 +763,7 @@ def test_a_preserved_mapping_answer_is_not_pinned_by_the_migration():
 
     record = PatientRecord.objects.get(person=person)
     assert 'pd_l1_assay' not in (record.user_edited_fields or [])
+    assert _undated_assay_fact(person) is None
     assert refresh_patient_record(person).pd_l1_assay == 'SP263'
 
 
@@ -765,3 +781,86 @@ def test_a_later_answer_under_a_preserved_mapping_beats_its_clear():
         value_as_string='SP142', observation_date='2026-02-01')
 
     assert refresh_patient_record(person).pd_l1_assay == 'SP142'
+
+
+def test_a_write_does_not_reuse_a_linked_assay_fact():
+    _seed()
+    _ehr_type_concept()
+    concept = _concept()
+    person = PersonFactory()
+    linked = ObservationFactory(
+        person=person, observation_concept=concept,
+        observation_source_value=CONCEPT_CODE, value_as_string='positive',
+        observation_date=timezone.localdate(),
+        observation_event_id=1,
+        obs_event_field_concept=ConceptFactory(concept_code='EVENT-FIELD'))
+    projection = build_writable_field_descriptor()['pd_l1_assay']['projection']
+
+    assert project_single_value(
+        person, 'pd_l1_assay', 'SP263', projection) is True
+
+    linked.refresh_from_db()
+    assert linked.value_as_string == 'positive'
+    written = Observation.objects.get(
+        person=person, observation_concept_id=concept.concept_id,
+        observation_source_value=CONCEPT_CODE, observation_event_id__isnull=True,
+        value_as_string='SP263')
+    assert written.observation_id != linked.observation_id
+
+
+def _preserve_mapping_to(code):
+    concept = ConceptFactory(concept_code=code, vocabulary_id='LOINC')
+    FieldConceptMapping.objects.filter(field_name='pd_l1_assay').update(
+        concept=concept, vocabulary_id='LOINC', concept_code=code,
+        omop_table='measurement', source_value=code, value_kind='string',
+        type_concept_id=32817, status='approved',
+        provenance='reviewer@example.com')
+    return concept
+
+
+def test_a_preserved_clone_code_mapping_stores_the_clone_not_the_report_text():
+    _seed()
+    concept = _preserve_mapping_to('85147-7')
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        MeasurementFactory(
+            person=person, measurement_concept=concept,
+            measurement_source_value='85147-7', value_as_string='Positive',
+            measurement_date='2026-01-01')
+
+    assert refresh_patient_record(person).pd_l1_assay == '22C3'
+
+
+def test_a_rejected_mapping_is_preserved():
+    other = ConceptFactory(
+        concept_code='rejected-clone-recipe', vocabulary_id='HK-Observation')
+    mapping = FieldConceptMapping.objects.create(
+        field_name='pd_l1_assay', concept=other,
+        vocabulary_id='HK-Observation', concept_code='rejected-clone-recipe',
+        omop_table='observation', source_value='rejected-clone-recipe',
+        value_kind='string', type_concept_id=32817, status='rejected',
+        provenance='reviewer@example.com')
+
+    _seed()
+
+    mapping.refresh_from_db()
+    assert mapping.status == 'rejected'
+    assert mapping.concept_id == other.concept_id
+
+
+def test_an_existing_alias_prevents_a_duplicate_choice():
+    existing = FieldChoice.objects.create(
+        field_name='pd_l1_assay', display='Ventana assay',
+        code='custom_sp142', value='SP142')
+    FieldChoiceAlias.objects.create(
+        choice=existing, field_name='pd_l1_assay', context_key='',
+        alias='SP142', alias_key='sp142', source='curator')
+
+    _seed()
+
+    assert not FieldChoice.objects.filter(
+        field_name='pd_l1_assay', context_key='', display='SP142').exists()
+    from omop_core.services.field_choices import resolve
+    assert resolve('pd_l1_assay', 'SP142').pk == existing.pk
+    assert FieldChoice.objects.filter(
+        field_name='pd_l1_assay', context_key='').count() == 5

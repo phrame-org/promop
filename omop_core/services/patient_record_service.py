@@ -2015,19 +2015,6 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 # equality would keep a fully backed edit pending.
                 matches = has_evidence and not context_delta(derived_value or {}, value)
                 value = merge_contexts(derived_value or {}, value or {})
-            elif field == 'pd_l1_assay':
-                imported = _latest_imported_pdl1_clone(snapshot)
-                if (value not in (None, '') and derived_value not in (None, '')
-                        and imported is not None
-                        and imported[1] == derived_value
-                        and not _derived_value_matches(field, derived_value, value)):
-                    # The migration's undated pin protects a legacy answer
-                    # from a clear; a real clone question is newer evidence
-                    # and wins, exactly as an undated local answer loses to a
-                    # dated import in the reader (#3125).
-                    continue
-                matches = has_evidence and _derived_value_matches(
-                    field, derived_value, value)
             else:
                 matches = has_evidence and _derived_value_matches(field, derived_value, value)
             if field in NEW_INPUT_FIELDS or field in clinical_values:
