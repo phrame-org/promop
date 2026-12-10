@@ -369,7 +369,7 @@ def seed_pdl1_assay_concept(apps, schema_editor):
 
 class Migration(migrations.Migration):
 
-    dependencies = [('omop_core', '0399_retire_plasma_cell_leukemia_mapping')]
+    dependencies = [('omop_core', '0402_bone_only_metastasis_concept_3068')]
 
     operations = [
         migrations.RunPython(seed_pdl1_assay_concept, migrations.RunPython.noop),
