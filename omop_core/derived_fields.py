@@ -138,6 +138,9 @@ _OMOP_DERIVED_FIELDS = [
     # Staging
     'stage', 'tumor_stage', 'nodes_stage', 'distant_metastasis_stage', 'staging_modalities',
     'metastatic_status', 'bone_only_metastasis_status',
+    # Bone imaging performed (#3066): True from a procedure in the SNOMED
+    # 1343575007 hierarchy; no procedure leaves it unknown, never No.
+    'bone_imaging_result',
     # Tumour measurements.  LOINC 21889-1 is tumour size; a lymph-node
     # measurement using that code is accepted only with an explicit OMOP
     # qualifier_source_value of ``lymph-node``.
