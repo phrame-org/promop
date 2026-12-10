@@ -39,6 +39,11 @@ def on_starting(server):
 
     get_resolver().url_patterns
 
+    # The cache behind the throttles and the Celery transport import redis when
+    # they are first used, which is the first request (#3150). The Sentry SDK
+    # used to import it here as a side effect of patching it.
+    import redis  # noqa: F401
+
 
 def pre_fork(server, worker):
     """Leave the master with one thread before a worker is forked.
