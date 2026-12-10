@@ -371,8 +371,10 @@ def test_the_withdrawal_only_moves_forward(patient):
 
 # --- the shared form ----------------------------------------------------------
 
-def test_an_unchanged_shared_form_no_does_not_redate_the_withdrawal(patient):
-    """An echo of a stored No is not a No given now; it still withdraws."""
+def test_an_unchanged_shared_form_no_neither_redates_nor_withdraws(patient):
+    """An echo of a stored No is not a No given now, by any author: it does
+    not re-date the withdrawal, and it does not withdraw another author's
+    Yes either (option A on #3030)."""
     from omop_core.services.patient_form import apply_patient_form_patch
     record, _ = patient
     person = record.person
@@ -380,7 +382,6 @@ def test_an_unchanged_shared_form_no_does_not_redate_the_withdrawal(patient):
     answered = _days_ago(3)
     project_single_value(person, SMM, False, smm, type_concept_id=32865,
                          as_of=answered.date(), as_of_datetime=answered)
-    # Another author's Yes the echo still has to withdraw.
     project_single_value(person, SMM, True, smm)
     PatientRecord.objects.filter(pk=record.pk).update(**{SMM: False})
 
@@ -388,8 +389,79 @@ def test_an_unchanged_shared_form_no_does_not_redate_the_withdrawal(patient):
 
     mark = AffirmativeAnswerRetraction.objects.get(person=person, field_name=SMM)
     assert mark.answered_at == answered
-    assert not ConditionOccurrence.objects.filter(
-        person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).exists()
+    assert ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).count() == 1
+
+
+@pytest.mark.parametrize('echo_by_patient', [True, False], ids=['patient-echo', 'clinician-echo'])
+def test_a_form_echo_of_a_yes_does_not_outrank_a_newer_no(mapped, patient, echo_by_patient):
+    """A Yes, then a No submitted later but applied after a shared-form save
+    that only echoed the Yes: the No is the newest answer and stands. Written,
+    the echo was a fact timed now that the late No lost to (round 3 on #3030)."""
+    from omop_core.services.patient_form import apply_patient_form_patch
+    record, _ = patient
+    person = record.person
+    yes_at = _days_ago(3)
+    # The Yes is the other author's: a clinician's when the patient echoes it.
+    project_single_value(person, SMM, True, _projection(SMM),
+                         type_concept_id=None if echo_by_patient else 32865,
+                         as_of=yes_at.date(), as_of_datetime=yes_at)
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: True})
+    no = response_at(mapped, record, NO, _days_ago(1))
+
+    apply_patient_form_patch(
+        person, {SMM: True}, patient_author=echo_by_patient,
+        authorship={'type_concept_id': 32865} if echo_by_patient else None)
+    srm.apply_response(no)
+
+    assert _values(record)[SMM] is False
+
+
+@pytest.mark.parametrize('dated_by', ['as_of', 'fact_date'])
+def test_a_day_without_a_moment_stays_date_only(patient, dated_by):
+    """A caller that names only the day writes a date-only fact: today's clock
+    on a past day would order it after answers it preceded."""
+    record, _ = patient
+    day = _days_ago(10).date()
+
+    project_single_value(record.person, SMM, True, _projection(SMM), **{dated_by: day})
+
+    row = ConditionOccurrence.objects.get(
+        person=record.person, condition_concept_id=SMM_CONCEPT, is_erroneous=False)
+    assert (row.condition_start_date, row.condition_start_datetime) == (day, None)
+
+
+def test_an_older_unknown_does_not_clear_a_yes_that_left_no_fact(mapped, patient):
+    """A Yes saved before 32865 was loaded has no fact to order by: the
+    write-time rule still keeps an older Unknown from clearing it."""
+    from omop_core.models import Vocabulary
+    record, _ = patient
+    type_vocabulary = Concept.objects.get(concept_id=32865).vocabulary
+    Concept.objects.filter(concept_id=32865).delete()
+    srm.apply_response(response_at(mapped, record, YES, _days_ago(1)))
+    assert _values(record)[SMM] is True
+    ConceptFactory(concept_id=32865, concept_name='Patient self-report', concept_code='32865',
+                   vocabulary=Vocabulary.objects.get(pk=type_vocabulary.pk))
+
+    srm.apply_response(response_at(mapped, record, UNSURE, _days_ago(3)))
+
+    assert _values(record)[SMM] is True
+
+
+def test_a_yes_that_left_no_fact_is_logged_as_failed(mapped, patient, monkeypatch):
+    """A pinned Yes stays pending on purpose, but one whose fact write failed
+    is a failure and says so."""
+    from omop_core.services import omop_projection
+    record, _ = patient
+    warnings = []
+    monkeypatch.setattr(srm.logger, 'warning',
+                        lambda message, *args, **kwargs: warnings.append(message % args))
+    monkeypatch.setattr(omop_projection, 'project_single_value', lambda *a, **k: None)
+
+    srm.apply_response(response_at(mapped, record, YES, _days_ago(2)))
+
+    assert _values(record)[SMM] is True
+    assert [text for text in warnings if 'did not project' in text and SMM in text]
 
 
 def test_a_patient_no_is_dated_when_the_self_report_type_is_missing(patient):

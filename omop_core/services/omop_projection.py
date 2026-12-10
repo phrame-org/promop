@@ -424,8 +424,7 @@ def _projection_unit_for_person(person, projection):
 
 def project_single_value(person, field_name, value, projection, *, acknowledge_existing=False,
                          after_pk=None, type_concept_id=None, patient_user_id=None,
-                         fact_date=None, as_of=None, as_of_datetime=None, fresh=False,
-                         echo=False):
+                         fact_date=None, as_of=None, as_of_datetime=None, fresh=False):
     """Update a matching non-erroneous fact on its date, or create it.
 
     Matching includes the concept and source key. Earlier dates are history and
@@ -458,11 +457,6 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     holds one descriptor across many patients, so the recipe is rebuilt inside
     each patient's transaction and a decision withdrawn while it runs cannot
     authorize a later write.
-
-    *echo* is an unchanged save of an affirmative-only answer: not an answer
-    given now (#3030). A No still withdraws another author's rows but does not
-    re-date the withdrawal, and a Yes this author already has a live fact for
-    is acknowledged without writing a new one.
     """
     from omop_core.services.clinical_input_contract import uses_dedicated_writer
     if uses_dedicated_writer(field_name):
@@ -493,18 +487,9 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     # reading a fact the record no longer asserts.
     if projection.get('affirmative_only') and (value is False or _is_empty(value)):
         _retract_affirmative_facts(
-            person, projection, type_concept_id,
-            field_name=None if echo else field_name,
+            person, projection, type_concept_id, field_name=field_name,
             as_of=as_of, as_of_datetime=as_of_datetime)
         return False
-    if echo and projection.get('affirmative_only'):
-        own = _own_affirmative_rows(person, projection, type_concept_id)
-        value_field = _TARGET_CONFIG.get(projection.get('omop_table'), (None,) * 8)[6]
-        if own is not None and value_field:
-            # A row of an observation recipe is a Yes only when it says so.
-            own = own.filter(**{value_field: 1})
-        if own is not None and own.exists():
-            return True
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
     source_value = projection.get('source_value')
@@ -673,10 +658,13 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                     setattr(instance, datetime_field, as_of_datetime)
             elif scope and any(value is not None for value in scope.values()):
                 setattr(instance, f'{target}_datetime', timezone.now())
-            elif projection.get('affirmative_only') and hasattr(model, datetime_field):
+            elif (projection.get('affirmative_only') and hasattr(model, datetime_field)
+                  and fact_date is None and as_of is None):
                 # A typed current-state Yes is an answer given now: its moment
                 # orders it against a questionnaire answer of the same day, as
-                # the withdrawal of a typed No is ordered (#3030).
+                # the withdrawal of a typed No is ordered (#3030). A caller that
+                # names only the day keeps the fact date-only: today's clock on
+                # a past day would order it after answers it preceded.
                 setattr(instance, datetime_field, timezone.now())
             instance._skip_patient_record_refresh = True
             instance.save()
@@ -782,6 +770,30 @@ def affirmative_answer_stands_after(person, field_name, projection, answered_on,
                     **{concept_field: concept_id})
             .filter(newer)
             .exists())
+
+
+def affirmative_answer_is_dated(person, field_name, projection, value):
+    """Whether the record's *value* for an ``affirmative_only`` field left the
+    evidence `affirmative_answer_stands_after` orders by (#3030).
+
+    A Yes is dated by a live fact under the recipe's concept, a No or an
+    Unknown by its withdrawal mark. A Yes whose fact write failed, or one saved
+    before 32865 was loaded, has neither: nothing would order an older answer
+    against it, so the caller keeps its write-time rule.
+    """
+    from omop_core.models import AffirmativeAnswerRetraction
+
+    if value is not True:
+        return AffirmativeAnswerRetraction.objects.filter(
+            person=person, field_name=field_name).exists()
+    target = projection.get('omop_table')
+    concept_id = projection.get('concept_id')
+    if target not in _TARGET_CONFIG or concept_id is None:
+        return False
+    model, _pk, concept_field, *_ = _TARGET_CONFIG[target]
+    return model.objects.filter(
+        person=person, is_erroneous=False, confidence__isnull=True,
+        **{concept_field: concept_id}).exists()
 
 
 def _own_affirmative_rows(person, projection, type_concept_id=None):

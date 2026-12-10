@@ -572,7 +572,9 @@ def apply_response(response) -> Applied | None:
     from omop_core.models import PatientRecord, Person, RecordRevision
     from omop_core.services.disease_episodes import primary_disease_slug
     from omop_core.services.episode_service import author_therapy_line
-    from omop_core.services.omop_projection import patient_self_report_type
+    from omop_core.services.omop_projection import (
+        affirmative_answer_is_dated, patient_self_report_type,
+    )
     from omop_core.services.patient_record_service import refresh_patient_record
     from omop_core.services.therapy_errors import TherapyLineValidationError
     from omop_core.signals import suppress_patient_record_refresh
@@ -622,10 +624,15 @@ def apply_response(response) -> Applied | None:
         # again in this transaction, so the order is unchanged.
         record = (PatientRecord.objects.select_for_update()
                   .filter(person=person).first())
-        # Only an answer that leaves a dated witness can drop the write-time
-        # rule: without 32865 a patient's Yes writes no fact to order by.
-        ordered = frozenset(field for field, projection in projections.items()
-                            if projection.get('affirmative_only')) if patient_self_report_type() else frozenset()
+        # Only an answer that left a dated witness can drop the write-time
+        # rule: without 32865 a patient's Yes writes no fact to order by, and
+        # a Yes whose fact write failed (or predates 32865) has none either.
+        ordered = frozenset(
+            field for field, projection in projections.items()
+            if projection.get('affirmative_only')
+            and affirmative_answer_is_dated(
+                person, field, projection, getattr(record, field, None))
+        ) if patient_self_report_type() else frozenset()
         patch = _own_clears_only(mapping, patch, record, account.identity,
                                  response.submitted_at, ordered)
         newer = _newer_fields(
@@ -678,8 +685,13 @@ def apply_response(response) -> Applied | None:
             from omop_core.services.write_descriptor import PINNED_PROJECTION_FIELDS
             # A pinned current-state answer stays pending after its fact is
             # written, on purpose (apply_patient_record_patch): not a failure.
-            failed = [field for field in pending
-                      if field in projections and field not in PINNED_PROJECTION_FIELDS]
+            # An affirmative Yes that left no fact is one, when it could have.
+            failed = [field for field in pending if field in projections and (
+                field not in PINNED_PROJECTION_FIELDS
+                or (projections[field].get('affirmative_only') and patch[field] is True
+                    and patient_self_report_type()
+                    and not affirmative_answer_is_dated(
+                        person, field, projections[field], True)))]
             if failed:
                 logger.warning(
                     'survey_record_mapping: response %s: fields %s did not project '
