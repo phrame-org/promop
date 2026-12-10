@@ -289,7 +289,10 @@ is timed as a block, so cache state, background load and thermal drift fall on b
 | `progesterone_receptor_status` | `measurement` | LOINC 16113-3 |
 
 The raw OMOP path issues one correlated subquery per field against the
-appropriate table. The PatientRecord path reads all 20 fields in a single
+appropriate table, and four for `stage`: R-ISS and then LOINC 21908-9, each in `measurement`
+and then `observation`. It looks for an R-ISS stage for every patient, also in a cohort that
+has none. Each subquery takes the newest row with the code as stored; it does not skip a
+blank row or one entered in error, as the derivation does. The PatientRecord path reads all 20 fields in a single
 `.values()` call on the indexed `patient_record` table.
 
 **Example output.** Verbatim from a run against the 1,000-patient published cohort (Route A)
@@ -791,7 +794,7 @@ same measurement row.)
 
 | PatientRecord field | OMOP table | LOINC |
 |---------------------|------------|-------|
-| `stage` | `measurement` / `observation` | 21908-9 (overall clinical stage) |
+| `stage` | `measurement` / `observation` | R-ISS (`hko:r-iss-stage`, no LOINC code) where present, else 21908-9 (overall clinical stage) |
 | `tumor_stage` | `measurement` / `observation` | 21905-5 (T-stage) |
 | `nodes_stage` | `measurement` / `observation` | 21906-3 (N-stage) |
 | `distant_metastasis_stage` | `measurement` / `observation` | 21901-4 (M-stage) |

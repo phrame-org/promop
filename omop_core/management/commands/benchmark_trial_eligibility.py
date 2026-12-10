@@ -14,8 +14,10 @@ matching cares about most:
 Both paths return the same 20 named fields. The raw path applies the
 derivation's rules for age (from the full date of birth), disease (the shared
 disease-title rule), stage (R-ISS before the overall stage group, so a myeloma
-patient's stage is the one the projection holds) and blood counts (only with a
-readable unit); it is not a
+patient's stage is the one the projection holds; the two extra subqueries run
+for every patient, also in a cohort with no R-ISS) and blood counts (only with
+a readable unit). It takes the newest row of a code as stored, where the
+derivation skips a blank row or one entered in error; it is not a
 second implementation of the whole derivation, so the command does not assume
 the two agree: it reports, per field, how many patients each path returned a
 value for and how many values agree.

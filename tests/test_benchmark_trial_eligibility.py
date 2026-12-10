@@ -261,6 +261,24 @@ class TestBenchmarkTrialEligibility:
         assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'R-ISS III'
         assert _get_staging_data(person)['stage'] == 'R-ISS III'
 
+    def test_raw_r_iss_is_read_from_measurement_before_observation(self):
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ObservationFactory(
+            person=person,
+            observation_concept=ConceptFactory(concept_name='R-ISS stage', concept_code='obs-r-iss'),
+            observation_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS III',
+        )
+        MeasurementFactory(
+            person=person,
+            measurement_concept=ConceptFactory(concept_name='R-ISS stage', concept_code='meas-r-iss'),
+            measurement_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS I',
+        )
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'R-ISS I'
+        assert _get_staging_data(person)['stage'] == 'R-ISS I'
+
     def test_r_iss_code_is_the_derivations(self):
         assert bench._R_ISS_STAGE == R_ISS_STAGE_CODE
 
