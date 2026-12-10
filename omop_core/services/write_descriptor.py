@@ -471,10 +471,11 @@ _ALIAS_INPUTS = {
 # when `refresh_patient_record`/`recompute_patient_record_fields` owns its value:
 # offering it as a direct write would let a caller replace a verdict that the
 # next save recomputes, and would hide the facts that actually drive it.
-#: The fields a client can edit to move FLIPI. The age factor needs both dates;
-#: `ldh_u_l` is the canonical LDH column, not the read-only legacy alias.
+#: The fields a client can edit to move FLIPI. The age factor is the current
+#: age, from the date of birth (cancerbot-org/cancerbot#6167); `ldh_u_l` is the
+#: canonical LDH column, not the read-only legacy alias.
 FLIPI_INPUTS = [
-    'date_of_birth', 'diagnosis_date', 'stage', 'hemoglobin_g_dl',
+    'date_of_birth', 'stage', 'hemoglobin_g_dl',
     'number_of_nodal_sites', 'ldh_u_l', 'ldh_upper_limit_normal',
 ]
 

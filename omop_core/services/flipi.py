@@ -1,5 +1,6 @@
-"""FLIPI-1: five equally weighted, explicitly assessed baseline factors."""
+"""FLIPI-1: five equally weighted, explicitly assessed factors."""
 import re
+from datetime import date
 
 from omop_core.services.write_refusal import WriteRefused
 
@@ -11,11 +12,11 @@ FACTORS = {
     'ldh': 'LDH above the laboratory upper limit of normal',
 }
 
-#: Record inputs that decide the computed score. The age factor needs both
-#: dates; either LDH column can carry the value, and its ULN is the
-#: laboratory's own. A change to any of them invalidates a computed score.
+#: Record inputs that decide the computed score. The age factor is the current
+#: age (date of birth); either LDH column can carry the value, and its ULN is
+#: the laboratory's own. A change to any of them invalidates a computed score.
 FLIPI_INPUT_FIELDS = frozenset({
-    'date_of_birth', 'diagnosis_date', 'stage', 'hemoglobin_g_dl',
+    'date_of_birth', 'stage', 'hemoglobin_g_dl',
     'number_of_nodal_sites', 'lactate_dehydrogenase_level', 'ldh_u_l',
     'ldh_upper_limit_normal',
 })
@@ -83,20 +84,25 @@ def is_follicular_lymphoma(record):
     )
 
 
-def _age_at_diagnosis(record):
-    """Age on the diagnosis date, or ``None`` when either date is missing.
+def _current_age(record):
+    """The patient's age today, or ``None`` when it is not known.
 
-    FLIPI is a baseline index. A current age is not a substitute: a patient
-    diagnosed at 58 and now 66 would gain a factor they never had.
+    The clinical owner chose the most recent values for every factor, age
+    included, over age at diagnosis (cancerbot-org/cancerbot#6097, 2026-12-08):
+    trials also assess FLIPI at screening or relapse, and baseline capture is a
+    separate, future change. The date of birth decides; `patient_age` is used
+    only without one, because a full refresh clears it before this runs.
     """
     dob = getattr(record, 'date_of_birth', None)
-    diagnosed = getattr(record, 'diagnosis_date', None)
-    if not dob or not diagnosed:
-        return None
-    return (
-        diagnosed.year - dob.year
-        - ((diagnosed.month, diagnosed.day) < (dob.month, dob.day))
-    )
+    if isinstance(dob, str):
+        try:
+            dob = date.fromisoformat(dob)
+        except ValueError:
+            dob = None
+    if dob:
+        today = date.today()
+        return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    return getattr(record, 'patient_age', None)
 
 
 _STAGE_EARLY = frozenset({
@@ -142,7 +148,7 @@ def assess_from_record(record):
     """
     if not is_follicular_lymphoma(record):
         return None
-    age = _age_at_diagnosis(record)
+    age = _current_age(record)
     stage = _stage_factor(getattr(record, 'stage', None))
     hemoglobin = getattr(record, 'hemoglobin_g_dl', None)
     nodal = getattr(record, 'number_of_nodal_sites', None)
