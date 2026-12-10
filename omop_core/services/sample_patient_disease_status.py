@@ -28,8 +28,9 @@ def ensure_sample_patient_disease_status(record, *, dry_run=False):
             record = PatientRecord.objects.select_for_update(of=('self',)).get(pk=record.pk)
         if meaningful_disease_status(record.condition_clinical_status):
             return record.condition_clinical_status, 'existing patient status'
-        condition = ConditionOccurrence.objects.filter(person_id=record.person_id).select_related(
-            'condition_status_concept').order_by('-condition_start_date').first()
+        condition = ConditionOccurrence.objects.filter(
+            person_id=record.person_id, is_erroneous=False,
+        ).select_related('condition_status_concept').order_by('-condition_start_date').first()
         status = condition_clinical_status(condition)
         source = 'existing OMOP'
         if not status:
