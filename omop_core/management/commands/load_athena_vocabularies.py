@@ -780,6 +780,9 @@ class Command(EmbeddingLoadCommand):
         from omop_core.services.field_concept_resolution import (
             resolve_field_concept_mappings,
         )
+        from omop_core.services.patient_record_service import (
+            clear_descendant_cache,
+        )
 
         try:
             with transaction.atomic():
@@ -792,6 +795,9 @@ class Command(EmbeddingLoadCommand):
             self._log('  WARNING: field mappings were not resolved; '
                       'run manage.py resolve_field_concept_mappings.')
             return
+        # SNOMED concepts may have arrived or changed: clear the per-process
+        # descendant cache so that the next derivation reads fresh hierarchy.
+        clear_descendant_cache()
         self._log(f'  {result.summary()}')
         if result.rollout_note():
             self._log(f'  {result.rollout_note()}')

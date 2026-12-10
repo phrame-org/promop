@@ -1978,7 +1978,10 @@ def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
     than treating an incomplete vocabulary load as a negative finding.
 
     Results are cached at module level because the SNOMED hierarchy is static
-    within a vocabulary release.
+    within a vocabulary release.  A miss (vocabulary not yet loaded) is
+    intentionally *not* cached so that a later vocabulary load is picked up
+    without a process restart; ``clear_descendant_cache()`` is called by the
+    vocabulary loaders once the concepts are committed.
     """
     if root_code in _DESCENDANT_CACHE:
         return _DESCENDANT_CACHE[root_code]
@@ -1994,7 +1997,6 @@ def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
         .first()
     )
     if root is None:
-        _DESCENDANT_CACHE[root_code] = None
         return None
     descendants = set(
         ConceptAncestor.objects.filter(ancestor_concept_id=root.concept_id)
