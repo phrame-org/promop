@@ -5,7 +5,7 @@ from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from omop_core.models import (
@@ -658,6 +658,11 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                     setattr(instance, datetime_field, as_of_datetime)
             elif scope and any(value is not None for value in scope.values()):
                 setattr(instance, f'{target}_datetime', timezone.now())
+            elif projection.get('affirmative_only') and hasattr(model, datetime_field):
+                # A typed current-state Yes is an answer given now: its moment
+                # orders it against a questionnaire answer of the same day, as
+                # the withdrawal of a typed No is ordered (#3030).
+                setattr(instance, datetime_field, timezone.now())
             instance._skip_patient_record_refresh = True
             instance.save()
             if patient_user_id:
@@ -695,6 +700,20 @@ def _record_withdrawal(person, field_name, answered_on, answered_at):
         mark.save(update_fields=['answered_on', 'answered_at', 'recorded_at'])
 
 
+def record_affirmative_withdrawal(person, field_name, *, as_of=None, as_of_datetime=None):
+    """Date a No or Unknown that writes nothing else (#3030).
+
+    For a caller that does not run the projector for this answer (a patient's
+    answer while the self-report type is not loaded): the answer still has to
+    be ordered against an older one applied later. A typed answer is now.
+    """
+    if as_of is None:
+        as_of, as_of_datetime = timezone.localdate(), timezone.now()
+    with transaction.atomic():
+        Person.objects.select_for_update(no_key=True).get(pk=person.pk)
+        _record_withdrawal(person, field_name, as_of, as_of_datetime)
+
+
 def affirmative_answer_stands_after(person, field_name, projection, answered_on, answered_at):
     """Whether an ``affirmative_only`` field has an answer an answer of
     ``(answered_on, answered_at)`` must not override (#3030).
@@ -704,18 +723,19 @@ def affirmative_answer_stands_after(person, field_name, projection, answered_on,
     and the newest withdrawal (a No or an Unknown, which writes no fact). A
     proposal's row (confidence set) is not a fact.
 
-    Evidence on a later day stands, and so does evidence later the same day.
-    Evidence of the same day that one side cannot order (no moment on it, or
-    none on the answer) stands too: an answer that cannot be ordered keeps the
-    current value rather than flip it (decision on #3030).
+    Evidence with a moment later than the answer's stands. When either side
+    has no moment, evidence on a later day stands, and so does evidence of the
+    same day, which cannot be ordered: such an answer keeps the current value
+    rather than flip it (decision on #3030).
     """
     from omop_core.models import AffirmativeAnswerRetraction
 
     def stands(day, moment):
-        if day > answered_on:
-            return True
-        return day == answered_on and (
-            moment is None or answered_at is None or moment > answered_at)
+        if moment is not None and answered_at is not None:
+            # Two instants: compared as instants, whatever calendar each
+            # day was written in (a typed day is local, a submission's UTC).
+            return moment > answered_at
+        return day >= answered_on
 
     mark = (AffirmativeAnswerRetraction.objects
             .filter(person=person, field_name=field_name)
@@ -728,14 +748,15 @@ def affirmative_answer_stands_after(person, field_name, projection, answered_on,
         return False
     model, _pk, concept_field, date_field, *_ = _TARGET_CONFIG[target]
     datetime_field = date_field.replace('_date', '_datetime')
-    same_day = Q(**{date_field: answered_on})
-    if answered_at is not None:
-        same_day &= (Q(**{f'{datetime_field}__isnull': True})
-                     | Q(**{f'{datetime_field}__gt': answered_at}))
+    if answered_at is None:
+        newer = Q(**{f'{date_field}__gte': answered_on})
+    else:
+        newer = (Q(**{f'{datetime_field}__gt': answered_at})
+                 | Q(**{f'{datetime_field}__isnull': True, f'{date_field}__gte': answered_on}))
     return (model.objects
             .filter(person=person, is_erroneous=False, confidence__isnull=True,
                     **{concept_field: concept_id})
-            .filter(Q(**{f'{date_field}__gt': answered_on}) | same_day)
+            .filter(newer)
             .exists())
 
 

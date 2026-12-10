@@ -622,7 +622,10 @@ def apply_response(response) -> Applied | None:
         # again in this transaction, so the order is unchanged.
         record = (PatientRecord.objects.select_for_update()
                   .filter(person=person).first())
-        patch = _own_clears_only(mapping, patch, record, account.identity, response.submitted_at)
+        ordered = frozenset(field for field, projection in projections.items()
+                            if projection.get('affirmative_only'))
+        patch = _own_clears_only(mapping, patch, record, account.identity,
+                                 response.submitted_at, ordered)
         newer = _newer_fields(
             witness, projections, groups, person, record, submitted_on, response.submitted_at)
         if newer:
@@ -1019,9 +1022,12 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     # A lab column the answer names need not carry a descriptor projection: the
     # reader's row still orders it (a pair's unit column, a legacy alias).
     for field in set(projections) | (set(patch) & set(lab_rows)):
-        if field in newer or patch.get(field) is None:
-            continue
         projection = projections.get(field)
+        affirmative = bool(projection and projection.get('affirmative_only'))
+        # A clear is ordered by `_own_clears_only`, except a current-state
+        # Unknown, which the withdrawal witness below orders (#3030).
+        if field in newer or (patch.get(field) is None and not affirmative):
+            continue
         fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))
                 if projection else None)
         row = lab_rows.get(field)
@@ -1036,7 +1042,7 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                 fact = selected_fact
         if fact is not None and _fact_is_after(fact, submitted_on, submitted_at):
             newer.add(field)
-        elif projection and projection.get('affirmative_only'):
+        elif affirmative:
             # A current-state answer: a No writes no fact, so its withdrawal is
             # the evidence, and a fact of any author under the recipe's concept
             # is too. Ordered both ways by the answer's submission (#3030).
@@ -1067,12 +1073,18 @@ def _release_companion_pins(record, patch) -> None:
         record.save(update_fields=['user_edited_fields'])
 
 
-def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at) -> dict[str, Any]:
+def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at,
+                     ordered: frozenset[str] = frozenset()) -> dict[str, Any]:
     """``patch`` with each field it clears kept only where the record's value is
     the patient's own and older than the response: the last change to it was
     theirs, to what it holds now, before ``submitted_at``. A value from anyone
     else (a clinician, an import) stays, with its precision, and so does one
-    written since (a later questionnaire, when an older response is applied again)."""
+    written since (a later questionnaire, when an older response is applied again).
+
+    *ordered* fields (a current-state answer, #3030) keep the ownership rule
+    but not the write-time rule: a revision's time is when a response was
+    applied, not answered, and the withdrawal witness orders them by
+    submission instead."""
     from omop_core.models import RecordRevision
 
     precision_of = {r['field']: r['precision_field'] for r in mapping.get('record', []) if r.get('precision_field')}
@@ -1085,7 +1097,7 @@ def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, ide
             continue  # nothing to clear
         last = RecordRevision.objects.filter(patient_record=record, field=field_name).order_by('-changed_at', '-pk').first()
         if (last is None or last.changed_by != str(identity.pk) or last.new_value != str(now)
-                or last.changed_at > submitted_at):
+                or (field_name not in ordered and last.changed_at > submitted_at)):
             kept.pop(field_name)
             if field_name in precision_of:
                 kept.pop(precision_of[field_name], None)

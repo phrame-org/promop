@@ -330,6 +330,8 @@ def test_every_table_a_withdrawal_reaches_is_a_decision():
         'omop_core.OuraConnection',
         # The patient's own explicit answers: part of what they withdrew.
         'omop_core.ExplicitNegativeAnswer', 'omop_core.PreexistingConditionsAttestation',
+        # When their current-state answers were withdrawn (#3030): part of the record.
+        'omop_core.AffirmativeAnswerRetraction',
         # A saved Garmin key could refill the erased record at the next sync (#2834).
         'omop_core.GarminPersonalKey',
         # A phone left signed in would go on syncing into the erased record (#2810).

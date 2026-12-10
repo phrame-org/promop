@@ -178,7 +178,11 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
         if patient_author and not authorship and name in PINNED_PROJECTION_FIELDS:
             # Without 32865 the patient's fact cannot be told apart from a
             # clinical one; a current-state answer must not overwrite today's
-            # clinical fact. Non-pinned fields keep the recipe type.
+            # clinical fact. Non-pinned fields keep the recipe type. A No is
+            # still dated, so an older Yes cannot come back over it (#3030).
+            if projection.get('affirmative_only') and direct[name] in (False, None, ''):
+                from omop_core.services.omop_projection import record_affirmative_withdrawal
+                record_affirmative_withdrawal(person, name)
             continue
         try:
             changed = project_single_value(
@@ -1711,6 +1715,14 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         if ecog_echo:
             # An unchanged ECOG echo is not an assessment taken now.
             side_effect_projections.pop('ecog_performance_status', None)
+        for name in [name for name, projection in side_effect_projections.items()
+                     if projection.get('affirmative_only') and name in direct
+                     and name not in fact_dates
+                     and direct[name] == previous_direct.get(name)]:
+            # An unchanged current-state answer is not an answer given now:
+            # it must not re-date the Yes or the withdrawal that orders a
+            # questionnaire answer against it (#3030).
+            side_effect_projections.pop(name)
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {

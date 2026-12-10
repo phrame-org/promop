@@ -139,11 +139,21 @@ backfill) is held back per field by two witnesses:
   (the ECOG score matches a concept named "ecog", as its reader does).
 
 A same-day fact with no moment cannot be ordered and does not hold the answer
-back (#3019); a fact on a later day always does. An occurrence table is not a
-witness: its date is the event's, not when it was recorded, so a field whose
-projection is a current-state occurrence is not ordered here — an older answer
-can still re-assert or retract it, and a backfill must run in submission order
-for those fields (#3030). A field and the fields that are the same answer
+back (#3019); a fact on a later day always does.
+
+A current-state answer (an `affirmative_only` recipe: the myeloma-related
+disorders) writes a fact for a Yes only, so it has its own witness (#3030). A
+No or an Unknown keeps its day and moment per person and field
+(`AffirmativeAnswerRetraction`, moved only forward), and a dated No withdraws
+only the rows it is newer than. The answer is held back by a withdrawal or a
+live fact under the recipe's concept, any author's, that is newer than it. Two
+moments compare as instants. When either side has none, evidence of the same
+day cannot be ordered and keeps the current value, the reverse of the rule
+above (the clinical owner's decision on #3030). A typed answer is dated when it
+was saved, and an unchanged shared-form save is not an answer. An Unknown is
+ordered by this witness too, and keeps the ownership rule of a clear but not its
+write-time rule. `igm_multiple_myeloma` has no concept and no projection, so
+only an ordered backfill orders it. A field and the fields that are the same answer
 travel together — a score with its assessment day — so half an answer is never
 written. The record witness and the write read the record under its row lock,
 so a correction committed just before the answer is not invisible to them; the
@@ -206,11 +216,10 @@ fact and `pending_source_pair_dates` carry the submission day — not the day th
 response was applied, on which a backfilled older answer would beat a newer
 import (#2426, #3030).
 
-Not witnesses: a field whose projection is a current-state occurrence has
-none, because the answer it holds is not a dated fact. The imaging measurements
-`_get_cll_data` reads by concept name or code (`spleen_size`, the largest lymph
-node) are not lab results and stay outside this witness too. Those remain in
-#3030, with the semantics decision.
+Not witnesses: the imaging measurements `_get_cll_data` reads by concept name
+or code (`spleen_size`, the largest lymph node) are not lab results and stay
+outside this witness. A current-state answer has its own witness, the dated
+withdrawal described above (#3030).
 
 A response that cannot write a fact at all (no projection on the deployment)
 leaves its fields pending and logs them: nothing can order responses then, so

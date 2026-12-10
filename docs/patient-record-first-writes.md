@@ -295,7 +295,11 @@ LOINC/SNOMED recipes and approved curated mappings, to call
   projection failure never fails the save. No/Unknown creates no fact and
   retracts the rows an earlier Yes wrote (flagged `is_erroneous`, never
   deleted), scoped to the recipe's own rows and the same kind of author, so a
-  later derivation cannot keep reading a fact the record has withdrawn.
+  later derivation cannot keep reading a fact the record has withdrawn. A
+  dated No (a questionnaire answer, by its submission) retracts only the rows
+  it is newer than, and every No keeps its own moment in
+  `AffirmativeAnswerRetraction`, so an older answer applied later is ordered
+  against it (#3030).
   The rows such a recipe writes carry a `patient-record:<field>` source value:
   derivation never reads them back into the answer, and the primary-cancer
   selector, the diagnosis-date fallback and the active-condition flags all skip

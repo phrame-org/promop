@@ -46,7 +46,7 @@ DEFINITION = {
     'default_language': 'en', 'languages': ['en'], 'title': {'en': 'Disorders'},
     'sections': [{'key': 's1', 'title': {'en': 'Disorders'}, 'questions': [
         {'key': 'smm', 'type': 'single', 'text': {'en': 'Smoldering myeloma?'}, 'required': False,
-         'options': [_option('yes'), _option('no')]},
+         'options': [_option('yes'), _option('no'), _option('not_sure')]},
         {'key': 'mgus', 'type': 'single', 'text': {'en': 'MGUS?'}, 'required': False,
          'options': [_option('yes'), _option('no')]},
     ]}],
@@ -55,12 +55,13 @@ DEFINITION = {
 MAPPING = {
     'mapping_version': 1, 'survey': SLUG, 'versions': ['1.0'],
     'record': [
-        {'field': SMM, 'answer': 'smm', 'values': {'yes': True, 'no': False}},
+        {'field': SMM, 'answer': 'smm', 'values': {'yes': True, 'no': False, 'not_sure': None}},
         {'field': MGUS, 'answer': 'mgus', 'values': {'yes': True, 'no': False}},
     ],
 }
 
 YES = {'smm': {'option': 'yes'}, 'mgus': {'option': 'yes'}}
+UNSURE = {'smm': {'option': 'not_sure'}}
 NO = {'smm': {'option': 'no'}, 'mgus': {'option': 'no'}}
 
 
@@ -255,6 +256,52 @@ def test_an_older_questionnaire_yes_does_not_override_a_newer_typed_no(mapped, p
     assert _live_answers(record)[SMM] == 0
 
 
+def test_a_newer_questionnaire_no_wins_over_a_typed_yes_earlier_the_same_day(mapped, patient):
+    """A typed Yes is an answer given when it was saved, so a questionnaire No
+    submitted later that day is newer, not unorderable."""
+    record, identity = patient
+    apply_patient_record_patch(
+        record.person, PatientRecord.objects.get(pk=record.pk), {SMM: True}, actor=identity)
+    typed = ConditionOccurrence.objects.get(person=record.person, condition_concept_id=SMM_CONCEPT)
+    assert typed.condition_start_datetime is not None
+
+    srm.apply_response(response_at(mapped, record, NO, timezone.now() + dt.timedelta(seconds=1)))
+
+    assert _values(record)[SMM] is False
+    assert _live_answers(record)[SMM] == 0
+
+
+# --- Unknown ------------------------------------------------------------------
+
+def test_an_older_unknown_applied_late_does_not_clear_a_newer_yes(mapped, patient):
+    """A repeated Yes changes no value, so no revision names it; the fact does."""
+    record, _ = patient
+    srm.apply_response(response_at(mapped, record, YES, _days_ago(5)))
+    newer = _days_ago(1)
+    srm.apply_response(response_at(mapped, record, YES, newer))
+
+    srm.apply_response(response_at(mapped, record, UNSURE, _days_ago(3)))
+
+    assert _values(record)[SMM] is True
+    assert ConditionOccurrence.objects.filter(
+        person=record.person, condition_concept_id=SMM_CONCEPT, is_erroneous=False,
+        condition_start_datetime=newer).exists()
+
+
+def test_a_newer_unknown_in_a_backfill_clears_an_older_yes(mapped, patient):
+    """Applied after the older Yes in one run: the Yes revision's write time is
+    the run's, so only the submission orders them."""
+    record, _ = patient
+    older_yes = response_at(mapped, record, YES, _days_ago(5))
+    newer_unknown = response_at(mapped, record, UNSURE, _days_ago(2))
+
+    srm.apply_response(older_yes)
+    srm.apply_response(newer_unknown)
+
+    assert _values(record)[SMM] is None
+    assert _live_answers(record)[SMM] == 0
+
+
 # --- the projection layer ----------------------------------------------------
 
 def _projection(field):
@@ -291,6 +338,21 @@ def test_a_typed_no_still_withdraws_every_row_of_its_author(patient):
         person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).exists()
 
 
+def test_a_typed_withdrawal_and_a_submission_compare_as_instants(patient):
+    """A typed day is local and a submission's day is UTC: the two instants
+    decide, not the two calendars."""
+    record, _ = patient
+    person = record.person
+    smm = _projection(SMM)
+    withdrawn = timezone.now() - dt.timedelta(hours=2)
+    # Written in a calendar a day ahead (a local day past midnight).
+    project_single_value(person, SMM, False, smm, type_concept_id=32865,
+                         as_of=withdrawn.date() + dt.timedelta(days=1), as_of_datetime=withdrawn)
+    later = withdrawn + dt.timedelta(minutes=10)
+
+    assert not affirmative_answer_stands_after(person, SMM, smm, later.date(), later)
+
+
 def test_the_withdrawal_only_moves_forward(patient):
     record, _ = patient
     person = record.person
@@ -305,3 +367,51 @@ def test_the_withdrawal_only_moves_forward(patient):
     assert (mark.answered_on, mark.answered_at) == (newer.date(), newer)
     assert affirmative_answer_stands_after(person, SMM, smm, older.date(), older)
     assert not affirmative_answer_stands_after(person, SMM, smm, newer.date(), newer)
+
+
+# --- the shared form ----------------------------------------------------------
+
+def test_an_unchanged_shared_form_save_does_not_redate_the_answer(patient):
+    """An echo of the stored answer is not an answer given now."""
+    from omop_core.services.patient_form import apply_patient_form_patch
+    record, _ = patient
+    person = record.person
+    smm, mgus = _projection(SMM), _projection(MGUS)
+    answered = _days_ago(3)
+    project_single_value(person, SMM, False, smm, type_concept_id=32865,
+                         as_of=answered.date(), as_of_datetime=answered)
+    project_single_value(person, MGUS, True, mgus, type_concept_id=32865,
+                         as_of=answered.date(), as_of_datetime=answered)
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: False, MGUS: True})
+
+    apply_patient_form_patch(person, {SMM: False, MGUS: True}, patient_author=True,
+                             authorship={'type_concept_id': 32865})
+
+    mark = AffirmativeAnswerRetraction.objects.get(person=person, field_name=SMM)
+    assert mark.answered_at == answered
+    rows = Observation.objects.filter(person=person, observation_concept_id=MGUS_CONCEPT,
+                                      is_erroneous=False)
+    assert list(rows.values_list('observation_datetime', flat=True)) == [answered]
+
+
+def test_a_patient_no_is_dated_when_the_self_report_type_is_missing(patient):
+    """No fact is written without 32865, but the No still has to be ordered."""
+    from omop_core.services.patient_form import apply_patient_form_patch
+    record, _ = patient
+    person = record.person
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: True})
+
+    apply_patient_form_patch(person, {SMM: False}, patient_author=True, authorship={})
+
+    assert AffirmativeAnswerRetraction.objects.filter(person=person, field_name=SMM).exists()
+
+
+def test_a_questionnaire_no_is_dated_when_the_self_report_type_is_missing(mapped, patient):
+    record, _ = patient
+    Concept.objects.filter(concept_id=32865).delete()
+    answered = _days_ago(2)
+
+    srm.apply_response(response_at(mapped, record, NO, answered))
+
+    mark = AffirmativeAnswerRetraction.objects.get(person=record.person, field_name=SMM)
+    assert mark.answered_at == answered
