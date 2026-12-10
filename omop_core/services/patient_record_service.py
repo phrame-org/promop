@@ -7681,6 +7681,11 @@ def _get_prior_procedures(person: Person, snapshot: OmopSnapshot = None) -> dict
     data = {}
 
     procedures = snapshot.procedures  # already ordered -procedure_date
+    # A performed-procedure answer (#3066) is the patient's Yes, dated the day
+    # it was given, not a procedure history entry; a retracted one is a No.
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+    answer_keys = {pinned_projection_source_value(f) for f in PERFORMED_PROCEDURE_ROOT_CODES}
+    procedures = [p for p in procedures if p.procedure_source_value not in answer_keys]
 
     if procedures:
         data['prior_procedures'] = [procedure_item(proc) for proc in procedures]

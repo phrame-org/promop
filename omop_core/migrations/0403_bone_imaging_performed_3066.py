@@ -22,9 +22,11 @@ Three changes:
   was done". So a False is cleared to unknown (with its pending marker, if it
   had one), and a True is marked as a pending patient answer: it has no OMOP
   fact behind it, and without the marker the next refresh would clear it like
-  any derived value with no evidence. Like 0396, this does not project the
-  carried answer; that happens when the answer is saved again or an operator
-  runs ``omop_core.project_field_to_omop`` on the approved mapping.
+  any derived value with no evidence. A False the patient had entered (it
+  carries the marker) is cleared too: "No" to the old question did not say no
+  imaging was done, and an abnormal result even implies it was. The migration
+  logs the two kinds of False separately. The carried True is not projected
+  here; it becomes a procedure when the answer is saved again.
 
 There is no reverse for the data: the old meaning was wrong for the field, and
 a cleared default cannot be told apart from a cleared answer.
@@ -42,7 +44,9 @@ SPEC = {
     'omop_table': 'Procedure',
     'unit': '',
     'value_kind': 'boolean',
-    'source_value': '',
+    # The answer's own key (write_descriptor.pinned_projection_source_value):
+    # a No retracts only the rows a Yes wrote, never an imported procedure.
+    'source_value': 'patient-record:bone_imaging_result',
     'type_concept_id': None,
     'value_vocabulary': '',
     'multiple': False,
@@ -125,7 +129,7 @@ def correct_mapping(apps, schema_editor):
 def carry_answers(apps, schema_editor):
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
 
-    cleared = carried = 0
+    cleared_default = cleared_answer = carried = 0
     rows = (PatientRecord.objects.filter(**{f'{FIELD}__isnull': False})
             .only('pk', FIELD, 'user_edited_fields'))
     for record in rows.iterator(chunk_size=500):
@@ -137,15 +141,22 @@ def carry_answers(apps, schema_editor):
             carried += 1
         else:
             setattr(record, FIELD, None)
+            if FIELD in edited:
+                # An explicit "No" to the old question: it did not say no
+                # imaging was done either (an abnormal result implies imaging).
+                cleared_answer += 1
+            else:
+                cleared_default += 1
             edited = [name for name in edited if name != FIELD]
-            cleared += 1
         record.user_edited_fields = edited
         # Historical models: no save() override, no refresh signal.
         record.save(update_fields=[FIELD, 'user_edited_fields'])
-    if cleared or carried:
+    if cleared_default or cleared_answer or carried:
         logger.info(
-            '%s: %d False answer(s) cleared to unknown, %d True answer(s) kept '
-            'as pending patient answers (#3066)', FIELD, cleared, carried,
+            '%s: cleared to unknown %d default False value(s) and %d False '
+            'answer(s) the patient had entered; kept %d True answer(s) as '
+            'pending patient answers (#3066)',
+            FIELD, cleared_default, cleared_answer, carried,
         )
 
 

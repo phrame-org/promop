@@ -400,7 +400,7 @@
       "concept_code": "1343575007",
       "unit": "",
       "omop_table": "Procedure",
-      "source_value": "",
+      "source_value": "patient-record:bone_imaging_result",
       "value_kind": "boolean",
       "type_concept_id": null,
       "value_vocabulary": "",

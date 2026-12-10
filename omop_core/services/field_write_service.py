@@ -440,6 +440,18 @@ def apply_field_writes(person, changes, today=None, descriptor=None, dates=None,
             result.rejected[field] = 'Clearing a value is not supported yet (#4833).'
             continue
         projection = d.get('projection')
+        if (d.get('writable') and projection
+                and projection.get('omop_table') not in (None, 'measurement', 'observation')):
+            # An occurrence recipe (a condition, drug exposure or procedure) is
+            # written by the record-first paths, which store the answer on
+            # PatientRecord and project only a Yes (#3066). This applier writes
+            # Measurements and Observations only; it must not turn the answer
+            # into a Measurement under an occurrence concept.
+            result.rejected[field] = (
+                'This answer is saved through the patient form, which records it '
+                'and writes the OMOP occurrence for a Yes.'
+            )
+            continue
         if d.get('writable') and (kind == KIND_EDITABLE or projection):
             if projection:
                 # Current descriptors classify projected PatientRecord fields as

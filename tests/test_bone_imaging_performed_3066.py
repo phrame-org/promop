@@ -173,7 +173,7 @@ def test_fixture_names_the_same_recipe_as_the_migration():
     assert row['concept_id'] == ROOT_ID
     assert (row['concept_vocabulary_id'], row['concept_code_resolved']) == module.NEW_PAIR
     assert (row['vocabulary_id'], row['concept_code']) == module.NEW_PAIR
-    for key in ('omop_table', 'value_kind', 'status', 'provenance', 'notes'):
+    for key in ('omop_table', 'value_kind', 'source_value', 'status', 'provenance', 'notes'):
         assert row[key] == module.SPEC[key], key
 
 
@@ -189,6 +189,7 @@ def test_descriptor_projects_an_affirmative_only_procedure(concepts, settings):
     assert projection['concept_id'] == ROOT_ID
     assert projection['affirmative_only'] is True
     assert projection['best_effort'] is True
+    assert projection['source_value'] == 'patient-record:bone_imaging_result'
 
     from omop_core.services.patient_form import patient_form_descriptors
     assert patient_form_descriptors(build_writable_field_descriptor())[FIELD]['label'] == (
@@ -282,6 +283,46 @@ def test_a_no_writes_no_procedure(concepts, settings):
 
     assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
     assert refresh_patient_record(record.person).bone_imaging_result is False
+
+
+def test_a_staff_no_leaves_an_imported_root_coded_procedure_alone(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    imported = _procedure(record.person, concepts['root'], days_ago=30)
+
+    assert _patch(record, {FIELD: False}).status_code == 200
+
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+
+
+def test_the_answer_is_not_a_procedure_history_entry(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'])
+    assert _patch(record, {FIELD: True}).status_code == 200
+
+    refreshed = refresh_patient_record(record.person)
+
+    assert [item['concept_id'] for item in refreshed.prior_procedures] == [CHILD_ID]
+    assert _patch(record, {FIELD: False}).status_code == 200
+    refreshed = refresh_patient_record(record.person)
+    assert [item['concept_id'] for item in refreshed.prior_procedures] == [CHILD_ID]
+
+
+def test_the_legacy_fact_applier_refuses_the_occurrence_recipe(concepts, settings):
+    from omop_core.models import Measurement, Observation
+    from omop_core.services.field_write_service import apply_field_writes
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+
+    result = apply_field_writes(record.person, {FIELD: True})
+
+    assert FIELD in result.rejected
+    assert FIELD not in result.applied
+    assert not Measurement.objects.filter(person=record.person).exists()
+    assert not Observation.objects.filter(person=record.person).exists()
+    assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
 
 
 # -- Stored answers ------------------------------------------------------------

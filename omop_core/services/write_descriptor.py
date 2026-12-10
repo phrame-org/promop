@@ -966,6 +966,10 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
             # form writes the record first and the procedure as its side effect.
             entry['projection']['affirmative_only'] = True
             entry['projection']['best_effort'] = True
+            # The answer's own key, as for the pinned recipes: a No retracts
+            # only the rows an earlier Yes wrote, never an imported procedure
+            # coded with the same SNOMED code. Derivation reads by concept.
+            entry['projection']['source_value'] = pinned_projection_source_value(row.field_name)
         if row.value_vocabulary and row.field_name not in _TAB_OWNED_ANSWER_SETS:
             options = titles.get(row.value_vocabulary) or ()
             if options:
