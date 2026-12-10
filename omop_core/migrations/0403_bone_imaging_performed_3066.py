@@ -130,7 +130,10 @@ def carry_answers(apps, schema_editor):
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
 
     cleared_default = cleared_answer = carried = 0
-    rows = (PatientRecord.objects.filter(**{f'{FIELD}__isnull': False})
+    # Locked: the pending list is rewritten whole, so a concurrent PATCH that
+    # adds another field's marker between the read and the save must wait.
+    rows = (PatientRecord.objects.select_for_update()
+            .filter(**{f'{FIELD}__isnull': False})
             .only('pk', FIELD, 'user_edited_fields'))
     for record in rows.iterator(chunk_size=500):
         edited = list(record.user_edited_fields or [])

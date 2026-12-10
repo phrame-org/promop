@@ -163,6 +163,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         BLOOD_COUNT_FIELDS, LEGACY_COUNT_ALIASES, blood_count_projection,
     )
     from omop_core.services.field_write_service import _invert_inverse_assertion
+    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
     from omop_core.services.write_descriptor import (
         PINNED_PROJECTION_FIELDS, _DIRECT_MULTI_FIELDS, _LIFECYCLE_FIELDS,
         _WRITE_RECIPE_INCOMPLETE, get_serializer_read_only_fields,
@@ -177,6 +178,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         and field.name not in _LIFECYCLE_FIELDS
         and field.name not in _WRITE_RECIPE_INCOMPLETE
         and field.name not in PINNED_PROJECTION_FIELDS
+        # Procedure evidence or the patient's own answer decides these (#3066);
+        # a scalar fact under a curator's other mapping must not override them.
+        and field.name not in PERFORMED_PROCEDURE_ROOT_CODES
         and field.get_internal_type() != 'JSONField'
     }
 

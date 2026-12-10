@@ -373,6 +373,34 @@ def test_the_approval_backfill_does_not_project_a_carried_answer(concepts, setti
     assert FIELD in record.user_edited_fields
 
 
+def test_a_scalar_fact_under_another_mapping_does_not_override_the_procedure(concepts, settings):
+    from omop_core.models import Observation
+    settings.CELERY_BROKER_URL = ''
+    FieldConceptMapping.objects.create(
+        field_name=FIELD, concept=concepts['old'], vocabulary_id='LOINC',
+        concept_code=OLD_CODE, omop_table='Observation', value_kind='boolean',
+        status='approved', provenance='curator', notes='Local decision.',
+    )
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'])
+    Observation.objects.create(
+        observation_id=next(_next_pk), person=record.person, observation_concept=concepts['old'],
+        observation_date=timezone.localdate(), observation_type_concept_id=EHR_TYPE,
+        observation_source_value=OLD_CODE, value_as_number=0.0,
+    )
+
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+def test_the_curation_suggestion_names_a_writable_table():
+    from omop_core.services.field_descriptor import get_all_field_descriptors
+    from omop_core.services.write_descriptor import mapping_target_for
+    suggestion = {row['field_name']: row for row in get_all_field_descriptors()}[FIELD]['suggestion']
+
+    assert (suggestion['concept_code'], suggestion['vocabulary_id']) == (ROOT_CODE, 'SNOMED')
+    assert mapping_target_for(suggestion['omop_table']) == 'procedure'
+
+
 # -- Stored answers ------------------------------------------------------------
 
 
