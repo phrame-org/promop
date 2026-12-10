@@ -622,8 +622,10 @@ def apply_response(response) -> Applied | None:
         # again in this transaction, so the order is unchanged.
         record = (PatientRecord.objects.select_for_update()
                   .filter(person=person).first())
+        # Only an answer that leaves a dated witness can drop the write-time
+        # rule: without 32865 a patient's Yes writes no fact to order by.
         ordered = frozenset(field for field, projection in projections.items()
-                            if projection.get('affirmative_only'))
+                            if projection.get('affirmative_only')) if patient_self_report_type() else frozenset()
         patch = _own_clears_only(mapping, patch, record, account.identity,
                                  response.submitted_at, ordered)
         newer = _newer_fields(
@@ -1028,6 +1030,14 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
         # Unknown, which the withdrawal witness below orders (#3030).
         if field in newer or (patch.get(field) is None and not affirmative):
             continue
+        if affirmative:
+            # A current-state answer has its own witness, which orders by
+            # instant and keeps an unorderable same-day value (#3030).
+            from omop_core.services.omop_projection import affirmative_answer_stands_after
+            if affirmative_answer_stands_after(
+                    person, field, projection, submitted_on, submitted_at):
+                newer.add(field)
+            continue
         fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))
                 if projection else None)
         row = lab_rows.get(field)
@@ -1042,14 +1052,6 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                 fact = selected_fact
         if fact is not None and _fact_is_after(fact, submitted_on, submitted_at):
             newer.add(field)
-        elif affirmative:
-            # A current-state answer: a No writes no fact, so its withdrawal is
-            # the evidence, and a fact of any author under the recipe's concept
-            # is too. Ordered both ways by the answer's submission (#3030).
-            from omop_core.services.omop_projection import affirmative_answer_stands_after
-            if affirmative_answer_stands_after(
-                    person, field, projection, submitted_on, submitted_at):
-                newer.add(field)
     dropped: set[str] = set()
     for field in newer:
         dropped |= groups.get(field, frozenset({field}))

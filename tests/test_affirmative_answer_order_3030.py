@@ -413,3 +413,74 @@ def test_a_questionnaire_no_is_dated_when_the_self_report_type_is_missing(mapped
 
     mark = AffirmativeAnswerRetraction.objects.get(person=record.person, field_name=SMM)
     assert mark.answered_at == answered
+
+
+# --- round 2 -------------------------------------------------------------------
+
+def test_an_unchanged_shared_form_yes_keeps_the_answers_moment(patient):
+    """An echo of a Yes the author already has a fact for writes no new one."""
+    from omop_core.services.patient_form import apply_patient_form_patch
+    record, _ = patient
+    person = record.person
+    answered = _days_ago(3)
+    project_single_value(person, SMM, True, _projection(SMM), type_concept_id=32865,
+                         as_of=answered.date(), as_of_datetime=answered)
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: True})
+
+    apply_patient_form_patch(person, {SMM: True}, patient_author=True,
+                             authorship={'type_concept_id': 32865})
+
+    rows = ConditionOccurrence.objects.filter(person=person, condition_concept_id=SMM_CONCEPT,
+                                              is_erroneous=False)
+    assert list(rows.values_list('condition_start_datetime', flat=True)) == [answered]
+
+
+def test_a_retraction_and_a_withdrawal_order_by_instant_across_calendars(patient):
+    """A Yes whose day was written a calendar ahead is still before a No
+    given ten minutes later; the withdrawal advances to the later No."""
+    record, _ = patient
+    person = record.person
+    smm = _projection(SMM)
+    yes_at = _days_ago(2)
+    project_single_value(person, SMM, True, smm, type_concept_id=32865,
+                         as_of=yes_at.date() + dt.timedelta(days=1), as_of_datetime=yes_at)
+    first_no = yes_at - dt.timedelta(hours=1)
+    project_single_value(person, SMM, False, smm, type_concept_id=32865,
+                         as_of=first_no.date() + dt.timedelta(days=1), as_of_datetime=first_no)
+    later_no = yes_at + dt.timedelta(minutes=10)
+
+    project_single_value(person, SMM, False, smm, type_concept_id=32865,
+                         as_of=later_no.date(), as_of_datetime=later_no)
+
+    assert not ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).exists()
+    assert AffirmativeAnswerRetraction.objects.get(person=person, field_name=SMM).answered_at == later_no
+
+
+def test_without_the_self_report_type_an_older_unknown_does_not_clear_a_newer_yes(mapped, patient):
+    """No fact is written to order by, so the clear keeps its write-time rule."""
+    record, _ = patient
+    Concept.objects.filter(concept_id=32865).delete()
+    older_unknown = response_at(mapped, record, UNSURE, _days_ago(3))
+    srm.apply_response(response_at(mapped, record, YES, _days_ago(1)))
+
+    srm.apply_response(older_unknown)
+
+    assert _values(record)[SMM] is True
+
+
+def test_a_failed_withdrawal_date_does_not_lose_the_saved_answer(patient, monkeypatch):
+    from omop_core.services import omop_projection
+    from omop_core.services.patient_form import apply_patient_form_patch
+    record, _ = patient
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('lock timeout')
+
+    monkeypatch.setattr(omop_projection, '_record_withdrawal', fail)
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: True})
+
+    saved, _result = apply_patient_form_patch(record.person, {SMM: False},
+                                              patient_author=True, authorship={})
+
+    assert PatientRecord.objects.get(pk=record.pk).smoldering_multiple_myeloma is False

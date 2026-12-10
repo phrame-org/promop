@@ -189,7 +189,7 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
             changed = project_single_value(
                 person, name, direct[name], projection, acknowledge_existing=True,
                 fact_date=(dates or {}).get(name),
-                dated_withdrawal=name not in undated,
+                echo=name in undated,
                 **(authorship or {}),
             )
             # A pinned current-state answer stays pending on the record even
