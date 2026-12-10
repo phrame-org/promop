@@ -31,7 +31,7 @@ or whose name does not have "bench" or "test" as a word, unless --allow-remote i
 given: a deployment reached through a proxy answers on localhost too.
 
 Usage:
-    python manage.py benchmark_projection_costs --org-slugs synthea-bc --repeat 5 --output costs.json
+    python manage.py benchmark_projection_costs --org-slugs synthea-mm --repeat 5 --output costs.json
 """
 import json
 import random
@@ -100,7 +100,7 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
-        parser.add_argument('--org-slugs', default='synthea-bc',
+        parser.add_argument('--org-slugs', default='synthea-mm',
                             help='Comma-separated organization slugs to scope the cohort to.')
         parser.add_argument('--person-ids', default='',
                             help='Comma-separated person_ids — overrides --org-slugs.')

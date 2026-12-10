@@ -13,7 +13,11 @@ matching cares about most:
 
 Both paths return the same 20 named fields. The raw path applies the
 derivation's rules for age (from the full date of birth), disease (the shared
-disease-title rule) and blood counts (only with a readable unit); it is not a
+disease-title rule), stage (R-ISS before the overall stage group, so a myeloma
+patient's stage is the one the projection holds; the two extra subqueries run
+for every patient, also in a cohort with no R-ISS) and blood counts (only with
+a readable unit). It takes the newest row of a code as stored, where the
+derivation skips a blank row or one entered in error; it is not a
 second implementation of the whole derivation, so the command does not assume
 the two agree: it reports, per field, how many patients each path returned a
 value for and how many values agree.
@@ -110,6 +114,10 @@ def _cancer_condition_filter():
         condition |= Q(condition_source_value__icontains=term)
     return condition
 
+
+# Overall stage: LOINC 21908-9, and for myeloma the R-ISS stage, which has no
+# LOINC code (patient_record_service.R_ISS_STAGE_CODE).
+_STAGE_GROUP, _R_ISS_STAGE = '21908-9', 'hko:r-iss-stage'
 
 # Measurement.value_as_number as the table holds it.
 _RAW_NUMBER = DecimalField(max_digits=15, decimal_places=5)
@@ -357,9 +365,13 @@ def omop_trial_queryset():
         .annotate(
             gender_raw=Coalesce('gender_concept__concept_name', 'gender_source_value'),
             disease=_latest_cancer_condition_subquery(),
+            # The derivation's order: R-ISS where a myeloma patient has one,
+            # else the overall stage group.
             stage=Coalesce(
-                _latest_measurement_text_subquery(['21908-9']),
-                _latest_observation_text_subquery(['21908-9']),
+                _latest_measurement_text_subquery([_R_ISS_STAGE]),
+                _latest_observation_text_subquery([_R_ISS_STAGE]),
+                _latest_measurement_text_subquery([_STAGE_GROUP]),
+                _latest_observation_text_subquery([_STAGE_GROUP]),
             ),
             ecog_performance_status=_latest_observation_number_name_subquery(['ecog'], IntegerField()),
             karnofsky_performance_score=_latest_observation_number_name_subquery(['karnofsky'], IntegerField()),
