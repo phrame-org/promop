@@ -56,9 +56,8 @@ def test_a_same_day_duplicate_stays_with_its_own_patient(request):
     alpha = _upload(request, 'Alpha', (morning, 11.0), (evening, 12.0))
     beta = _upload(request, 'Beta', (morning, 13.0), (evening, 14.0))
 
-    rows = {(m.person_id, float(m.value_as_number))
-            for m in Measurement.objects.filter(measurement_source_value=HEMOGLOBIN)}
+    rows = sorted((m.person_id, float(m.value_as_number))
+                  for m in Measurement.objects.filter(measurement_source_value=HEMOGLOBIN))
     # One row per patient and day, carrying the bundle's last value, as before.
-    assert rows == {(alpha.person_id, 12.0), (beta.person_id, 14.0)}
-    assert Measurement.objects.filter(measurement_source_value=HEMOGLOBIN).count() == 2
+    assert rows == sorted([(alpha.person_id, 12.0), (beta.person_id, 14.0)])
     assert not Measurement.objects.filter(measurement_id=0).exists()
