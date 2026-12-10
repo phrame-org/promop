@@ -41,23 +41,45 @@ def on_starting(server):
 
 
 def pre_fork(server, worker):
-    """Let Sentry finish sending before a worker is forked.
+    """Leave the master with one thread before a worker is forked.
 
-    Settings are now imported in the master, so Sentry is initialised there
-    and reports what the master logs: a worker it killed, for one. The
-    replacement is forked a moment later. Forked while Sentry's sender thread
-    is mid-send, the child would inherit its queue and could send the event a
-    second time.
+    Settings are imported in the master, so Sentry is initialised there and
+    reports what the master logs: a worker it killed, for one. Reporting
+    starts the SDK's sender thread, and the replacement worker is forked a
+    moment later. A fork copies that thread's state without the thread:
 
-    Only when that thread is already running: ``flush`` starts it otherwise,
-    and the first workers must be forked from a process with one thread. The
-    thread is reached through the SDK's internals, so an SDK that moves them
-    means no flush here, never an error.
+    - forked while it is mid-send, the worker inherits the queued event and
+      could send it a second time, so the queue is flushed first;
+    - forked while it waits on its queue, the worker inherits a waiter that
+      nothing there will ever wake. Its own sender queues behind it, and the
+      worker's first event stays queued until it submits a second (#3173).
+      So the sender is stopped and joined; the master's next event starts it
+      again.
+
+    Only when that thread is already running: ``flush`` starts it otherwise.
+    The flush and the join each give up after two seconds, so a Sentry that
+    does not answer delays a fork by four at most and can leave the thread
+    running. The thread is reached through the SDK's internals: an SDK that
+    moves them means nothing is done here. Nothing here may stop the master,
+    which exits on an error in this hook, so a failure is logged and the
+    fork goes ahead.
     """
     sentry_sdk = sys.modules.get('sentry_sdk')
     if sentry_sdk is None:
         return
-    transport = getattr(sentry_sdk.get_client(), 'transport', None)
-    sender = getattr(transport, '_worker', None)
-    if getattr(sender, 'is_alive', False) is True:
+    try:
+        transport = getattr(sentry_sdk.get_client(), 'transport', None)
+        sender = getattr(transport, '_worker', None)
+        if getattr(sender, 'is_alive', False) is not True:
+            return
         sentry_sdk.flush(timeout=2)
+        thread = getattr(sender, '_thread', None)
+        stop = getattr(sender, 'kill', None)
+        if thread is not None and callable(stop):
+            stop()
+            thread.join(2)
+    except Exception as error:  # noqa: BLE001
+        log = getattr(server, 'log', None)
+        if log is not None:
+            # The class only: a transport error can quote the address it sent to.
+            log.warning('pre_fork: Sentry sender not stopped (%s)', type(error).__name__)

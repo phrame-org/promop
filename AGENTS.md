@@ -4406,9 +4406,8 @@ Cloud Run sends an instance traffic once its startup probe passes, and the probe
 connect to port 8080. gunicorn binds the port before its workers import the application, so
 `Dockerfile.gcp` starts it with `ops/gunicorn_cloud_run.py` (#3135): `preload_app` and an
 `on_starting` hook import Django and the URLconf in the master, before the bind. "Listening"
-then means "can answer", a rollout keeps traffic on the old revision until the new one has
-loaded, and the import runs once, during startup, when the instance has CPU without a
-request.
+then means "can answer": an instance takes traffic only once it has loaded. The import runs
+once, during startup, when the instance has CPU without a request.
 
 - **The import is slow and uneven on a fresh instance**: 22 s at the median, 197 to 242 s on
   3 of 101 instances in a week, against about 1 s on a developer machine. It waits on file
@@ -4436,8 +4435,12 @@ request.
   guarantee (an instance can be restarted), and whether a rollout starts the new revision's
   instance before it moves traffic is not documented, so a deploy can still meet one load.
 - **Sentry is initialised in the gunicorn master** as well as the workers, since settings
-  are imported there, and reports what the master logs (`WORKER TIMEOUT`). The config's
-  `pre_fork` hook flushes it before each fork so a worker never inherits a half-sent event.
+  are imported there, and reports what the master logs (`WORKER TIMEOUT`). Reporting
+  starts the SDK's sender thread, and a fork copies a thread's state without the thread. So
+  when the master has sent something, the config's `pre_fork` hook flushes the queue and
+  then stops and joins the sender, for up to 2 s each: a worker forked with the sender
+  waiting on its queue holds its first event until it submits a second (#3173). A Sentry
+  that does not answer inside that time can still leave the thread running at the fork.
 - **A service that sets its own `command`/`args` replaces the image's `CMD`** and must pass
   `--config ops/gunicorn_cloud_run.py` itself, as `docs/terraform/promop.tf` does. The two
   HealthTree services set neither.

@@ -66,16 +66,56 @@ print(json.dumps({
     'new_sockets': [fd for fd in sockets() if fd not in before],
 }))
 
-# Once the master has reported something, its sender thread is running and
-# pre_fork has to wait for it.
-import sentry_sdk
+# Once the master has reported something, its sender thread is running:
+# pre_fork has to wait for it and then stop it.
+import sentry_sdk, time
 flushes = []
 flush = sentry_sdk.flush
 sentry_sdk.flush = lambda *args, **kwargs: (flushes.append(kwargs), flush(*args, **kwargs))[1]
 sentry_sdk.capture_message('a worker was killed')
+running = [t.name for t in threading.enumerate()]
 config.pre_fork(None, None)
-print(json.dumps({'flushes': len(flushes)}))
+stopped = [t.name for t in threading.enumerate()]
+
+# What a worker forked now can do with its first event. Sent or refused, it
+# leaves the queue; held behind a waiter copied from the master, it stays.
+read, write = os.pipe()
+child = os.fork()
+if child == 0:
+    held = -1
+    try:
+        sentry_sdk.capture_message('the first event of a worker')
+        queue = sentry_sdk.get_client().transport._worker._queue
+        deadline = time.monotonic() + 5
+        while queue.qsize() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        held = queue.qsize()
+    finally:
+        os.write(write, str(held).encode())
+        os._exit(0)
+os.waitpid(child, 0)
+print(json.dumps({
+    'flushes': len(flushes),
+    'running': running,
+    'stopped': stopped,
+    'held_by_worker': int(os.read(read, 8)),
+}))
 """
+
+
+def _deploy_step(workflow):
+    """The "Deploy new revision" step of a workflow, without its comments."""
+    text = (ROOT / '.github' / 'workflows' / workflow).read_text()
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith('#')]
+    start = next(i for i, line in enumerate(lines) if '- name: Deploy new revision' in line)
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith('- name:')),
+        len(lines),
+    )
+    step = '\n'.join(lines[start:end])
+    # The flags below belong on the service's own update, no other command.
+    assert step.count('gcloud ') == 1 and 'gcloud run services update ' in step
+    return step
 
 
 def _config():
@@ -138,12 +178,38 @@ def test_load_imports_the_views_and_is_safe_to_fork_from():
     # pre_fork ran once before that state was read, with nothing to send, and
     # left the process single-threaded; with an event in flight it flushes.
     assert later['flushes'] == 1
+    # Reporting started the sender; pre_fork stopped it again (#3173), and a
+    # worker forked then gets its first event off its queue.
+    assert len(later['running']) == 2
+    assert later['stopped'] == ['MainThread']
+    assert later['held_by_worker'] == 0
+
+
+def test_pre_fork_never_stops_the_master(monkeypatch):
+    # gunicorn's master exits on an error in this hook, and the hook reaches
+    # into the SDK's internals.
+    class Broken:
+        def get_client(self):
+            raise RuntimeError('http://key@sentry.example/1 refused')
+
+    class Log:
+        lines = []
+
+        def warning(self, message, *args):
+            self.lines.append(message % args)
+
+    class Server:
+        log = Log()
+
+    monkeypatch.setitem(sys.modules, 'sentry_sdk', Broken())
+    _config().pre_fork(Server(), None)
+    # The kind of error, never its text.
+    assert Server.log.lines == ['pre_fork: Sentry sender not stopped (RuntimeError)']
 
 
 @pytest.mark.parametrize('workflow', WORKFLOWS)
 def test_deploy_gives_the_load_longer_than_the_default_probe(workflow):
-    text = (ROOT / '.github' / 'workflows' / workflow).read_text()
-    probes = re.findall(r'--startup-probe[ =](\S+)', text)
+    probes = re.findall(r'--startup-probe[ =](\S+)', _deploy_step(workflow))
     assert len(probes) == 1, f'{workflow} should set one startup probe on the service'
     probe = dict(pair.split('=', 1) for pair in probes[0].split(','))
     # Still a TCP connect to the port the image listens on.
@@ -160,12 +226,12 @@ def test_production_keeps_one_instance():
     # With the load in front of the bind, a request that arrives at a service
     # scaled to zero waits in Cloud Run, which fails it after a limited time.
     # Production keeps one loaded instance so that wait does not happen.
-    text = (ROOT / '.github' / 'workflows' / 'deploy-prod.yml').read_text()
-    lines = [line for line in text.splitlines() if not line.lstrip().startswith('#')]
+    step = _deploy_step('deploy-prod.yml')
     # The service's minimum (--min), not a revision's (--min-instances): the
     # two are not meant to be combined.
-    assert re.findall(r'--min[ =](\S+)', '\n'.join(lines)) == ['1']
-    assert '--min-instances' not in '\n'.join(lines)
+    assert re.findall(r'--min[ =](\S+)', step) == ['1']
+    text = (ROOT / '.github' / 'workflows' / 'deploy-prod.yml').read_text()
+    assert '--min-instances' not in text
 
 
 def test_terraform_example_starts_the_same_way():
