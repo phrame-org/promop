@@ -4436,8 +4436,9 @@ once, during startup, when the instance has CPU without a request.
   instance before it moves traffic is not documented, so a deploy can still meet one load.
 - **The gunicorn master reports nothing to Sentry; each worker has its own client (#3173).**
   Importing settings initialises Sentry in the master, so `on_starting` closes that client
-  once the application is loaded (a failed import is still reported) and `post_fork` calls
-  `init_sentry` again in each worker. What the master logs about its workers
+  once the application is loaded and `post_fork` calls `init_sentry` again in each worker. A
+  load that fails is reported before that, unless it fails with a `RuntimeError`, which
+  gunicorn prints and exits on without the SDK seeing it. What the master logs about its workers
   (`WORKER TIMEOUT`, a worker killed) is in the instance's log only, as before #3135. A
   master that reported had three ways to fail: gunicorn logs a worker's death from inside
   its SIGCHLD handler, and two deaths a few milliseconds apart could leave the master

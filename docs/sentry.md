@@ -48,8 +48,9 @@ application in the master, which initialises the SDK there, so
 `ops/gunicorn_cloud_run.py` closes that client once the load has finished and
 starts one in each worker after the fork. What the master logs about its
 workers (`WORKER TIMEOUT`, a worker killed) is in the instance's log only; a
-failure while the application loads is still reported. On Render each worker
-imports settings itself and nothing differs.
+failure while the application loads is still reported, except a `RuntimeError`,
+which gunicorn prints and exits on without the SDK seeing it. On Render each
+worker imports settings itself and nothing differs.
 
 ## Integrations
 
