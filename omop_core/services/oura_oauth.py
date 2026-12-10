@@ -62,6 +62,9 @@ SCOPES = 'daily spo2 heart_health heartrate workout personal'
 # day gives a daily mean, lowest and highest heart rate.
 HEARTRATE_PATH = 'heartrate'
 HEARTRATE_DAYS = 10
+# The day the last sync ended on may hold a part of a day's heart rate, so it is
+# read again however long ago that was, up to this many days back.
+HEARTRATE_REREAD_DAYS = 30
 # Oura's endpoint for each kind of document the parser reads.
 ENDPOINTS = (('activity', 'daily_activity'), ('sleep', 'sleep'),
              ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'))
@@ -393,7 +396,8 @@ def recently_synced(connection, now=None):
     return last is not None and (now or timezone.now()) - last < MIN_SYNC_INTERVAL
 
 
-def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, deadline=None):
+def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, deadline=None,
+               synced_through=None):
     """Read the days ``start`` to ``end`` (inclusive) from Oura.
 
     Each kind of document is read on its own, page by page. A kind Oura
@@ -454,7 +458,8 @@ def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, 
         # days, so workouts go first: what the budget cuts short is the series.
         _fetch_optional(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
     if not result.incomplete:
-        _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
+        _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline,
+                         synced_through=synced_through)
     return result
 
 
@@ -516,15 +521,23 @@ def _fetch_optional(access_token, start, end, result, *, session=None, clock=tim
             session.close()
 
 
-def _fetch_heartrate(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):
+def _fetch_heartrate(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None,
+                     synced_through=None):
     """Read the heart-rate series for the last :data:`HEARTRATE_DAYS` of the window.
+
+    The day the last sync ended on (``synced_through``) was today then, and may
+    be stored from a part of the day: the read reaches back to it, at most
+    :data:`HEARTRATE_REREAD_DAYS`, so that day is replaced with its full figures.
 
     Optional, after the rest: a refusal (the scope is off, or the account was
     connected before it was asked for), an Oura error or the budget running
     out leaves the other kinds as they are, and costs only these days.
     """
     result.documents['heartrate'] = []
-    first = max(start, end - timedelta(days=HEARTRATE_DAYS))
+    first = end - timedelta(days=HEARTRATE_DAYS)
+    if synced_through is not None:
+        first = max(min(first, synced_through), end - timedelta(days=HEARTRATE_REREAD_DAYS))
+    first = max(start, first)
     own = session is None
     session = session or _session()
     next_token = None

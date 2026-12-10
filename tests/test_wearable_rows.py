@@ -148,7 +148,8 @@ def test_an_android_phone_files_nothing_under_another_devices_spelling():
     garmin = wearable_rows.device_codes('garmin', sorted(emitted))
     oura = wearable_rows.device_codes('oura', sorted(emitted))
     apple = wearable_rows.device_codes('apple', sorted(emitted))
-    theirs = {code.source_code for codes in (garmin, oura, apple) for code in codes.values()}
+    whoop = wearable_rows.device_codes('whoop', sorted(emitted))
+    theirs = {code.source_code for codes in (garmin, oura, whoop, apple) for code in codes.values()}
     assert not {code.source_code for code in android.values()} & theirs
     assert len({code.source_code for code in android.values()}) == len(emitted)
 
@@ -480,6 +481,30 @@ def test_oura_files_its_codes_under_its_own_spelling_not_garmins():
     assert {c.source_code for c in garmin.values()} == {'steps', 'hrv_rmssd'}
     assert {c.source_code for c in oura.values()} == {'oura_steps', 'oura_hrv_rmssd'}
     assert {c.vocabulary for c in oura.values()} == {'Oura'}
+
+
+@pytest.mark.django_db
+def test_whoop_files_its_codes_under_its_own_spelling_and_is_its_own_device():
+    """WHOOP's code is the metric key behind ``whoop_``, under the ``Whoop``
+    vocabulary, and the derivation reads such a row as a device of its own, so
+    a day two devices report is never the sum of both."""
+    from omop_core.services import wearable_rows
+    from omop_core.services.patient_record_service import _wearable_device
+    from omop_core.services.source_vocabularies import (
+        WEARABLE_DEVICE_VOCABULARIES, WEARABLE_SOURCE_VOCABULARIES)
+
+    whoop = wearable_rows.device_codes('whoop', ['resting_hr', 'sleep_duration'])
+    assert {c.source_code for c in whoop.values()} == {'whoop_resting_hr', 'whoop_sleep_duration'}
+    assert {c.vocabulary for c in whoop.values()} == {'Whoop'}
+    assert all(c.concept is None for c in whoop.values())
+    assert 'Whoop' in WEARABLE_DEVICE_VOCABULARIES and 'Whoop' in WEARABLE_SOURCE_VOCABULARIES
+    assert wearable_rows.VOCABULARY_DEVICE['Whoop'] == 'whoop'
+    assert wearable_rows.SOURCE_LABELS['whoop'] == 'WHOOP'
+    assert wearable_rows._metric_of('Whoop', 'whoop_resting_hr', {}, {}, {}) == 'resting_hr'
+    assert _wearable_device('whoop_sleep_duration') == 'whoop'
+    assert len({_wearable_device(value) for value in (
+        'whoop_sleep_duration', 'oura_sleep_duration', 'sleep_duration',
+        'HKCategoryTypeIdentifierSleepAnalysis', 'SleepSessionRecord')}) == 5
 
 
 @pytest.mark.parametrize('metric', ['sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration'])

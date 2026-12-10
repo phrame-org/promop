@@ -413,6 +413,21 @@ def test_the_heart_rate_series_is_read_last_by_datetime_and_kept_as_documents():
     assert fetched.documents['heartrate'] == samples
 
 
+def test_the_heart_rate_read_reaches_back_to_the_day_the_last_sync_ended_on():
+    # That day was today then, and may be stored from a part of it.
+    start, end = date(2026, 10, 1), date(2026, 11, 3)
+
+    def first_day(synced_through):
+        session = FakeSession(page(), page(), page(), page(), page(), page(), page())
+        oo.fetch_days(ACCESS, start, end, session=session, synced_through=synced_through)
+        return session.calls[-1].params['start_datetime'][:10]
+
+    assert first_day(None) == '2026-10-24'                      # the last ten days
+    assert first_day(date(2026, 10, 19)) == '2026-10-19'        # back to the last sync's day
+    assert first_day(date(2026, 11, 1)) == '2026-10-24'         # never fewer than ten
+    assert first_day(date(2026, 9, 1)) == '2026-10-04'          # thirty at most
+
+
 def test_a_refused_heart_rate_series_is_not_a_refused_kind():
     # An account connected before the scope was asked for must not hold the window back.
     session = FakeSession(page(), page(), page(), page(), page(), page(), FakeResponse(401))

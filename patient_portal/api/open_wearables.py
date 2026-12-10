@@ -663,7 +663,9 @@ def wearable_summary(request, user_id):
             'window': one['window'],
             'days': _slim_days(one['days'], end),
             'sources': [{'source': src['source'], 'label': src['label'], 'value': _number(src['value']),
-                         'days': _slim_days(src['days'], end)} for src in (one.get('sources') or [])],
+                         'days': _slim_days(src['days'], end)}
+                        # One device's series is `days` above; the phone gets the split only for several.
+                        for src in (one.get('sources') or []) if len(one['sources']) > 1],
         })
     coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
     return _json({

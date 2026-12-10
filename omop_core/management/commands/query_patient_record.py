@@ -131,7 +131,8 @@ class Command(BaseCommand):
         
         # Risk factors
         risk_factors = []
-        if not patient_info.no_tobacco_use_status:
+        # Nullable: only a recorded False is tobacco use; null is unknown.
+        if patient_info.no_tobacco_use_status is False:
             risk_factors.append('Tobacco use')
         if not patient_info.no_substance_use_status:
             risk_factors.append('Substance use')

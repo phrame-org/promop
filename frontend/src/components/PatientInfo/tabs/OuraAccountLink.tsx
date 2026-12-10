@@ -43,7 +43,8 @@ const OUTCOMES: Record<Outcome, { tone: 'good' | 'bad'; text: string }> = {
 
 const URL_PATH = '/v1/oura/connection/';
 /** A sync older than this is repeated when the tab opens. */
-const STALE_MS = 12 * 60 * 60 * 1000;
+// The device adds to today all day, so the tab reads it again when it opens an hour on.
+const STALE_MS = 60 * 60 * 1000;
 
 const KIND_LABELS: Record<string, string> = {
   activity: 'activity', sleep: 'sleep', spo2: 'blood oxygen', vo2: 'VO₂ max',
@@ -126,8 +127,8 @@ function describe(result: SyncResult): string {
  * An Oura account linked by OAuth (#2900). The patient approves this site once
  * on Oura's own page; this site then reads their days from Oura's API: when
  * the tab opens (if the last sync is old), right after connecting, and when
- * they press Sync now. Oura pushes nothing, so nothing arrives while the tab
- * is closed. Shown only where the deployment has an Oura app registered, and
+ * they press Sync now. Where the deployment has a worker, the server also reads
+ * each connected account every few hours with the tab closed. Shown only where the deployment has an Oura app registered, and
  * only to a patient on their own record: the server attaches the account to
  * the signed-in person.
  *
@@ -291,8 +292,8 @@ export default function OuraAccountLink({
       {connection.connected ? (
         <>
           <p className="mt-1 text-xs text-gray-500">
-            Connected{since ? ` since ${since}` : ''}. This site reads your days from Oura when you open this
-            tab and when you press Sync now. {last ? `Last synced ${last}.` : 'Not synced yet.'}
+            Connected{since ? ` since ${since}` : ''}. This site reads your days from Oura every few hours,
+            when you open this tab and when you press Sync now. {last ? `Last synced ${last}.` : 'Not synced yet.'}
           </p>
           <div className="mt-3 flex flex-wrap gap-3">
             <button type="button" onClick={() => void sync()} aria-disabled={idle} disabled={idle} className={primary}>
@@ -317,7 +318,7 @@ export default function OuraAccountLink({
           <p className="mt-1 text-xs text-gray-500">
             Connect your Oura account once and this site reads your steps, active minutes, sleep, heart rate
             variability, resting heart rate, breathing rate, blood oxygen and VO&#8322; max, starting with
-            the last 90 days. You approve it on Oura&rsquo;s own page and can disconnect at any time.
+            the last 90 days and reading new days every few hours until you disconnect. You approve it on Oura&rsquo;s own page and can disconnect at any time.
           </p>
           <button type="button" onClick={() => void connect()} aria-disabled={idle} className={`mt-3 ${primary}`}>
             {busy ? 'Opening Oura...' : 'Connect Oura'}

@@ -105,7 +105,7 @@ describe('WearableTab — settings gear', () => {
     expect(screen.queryByRole('heading', { name: 'Phone health app' })).not.toBeInTheDocument();
     // Last sync and coverage are settings, not data: they open with the panels.
     expect(screen.getByTestId('section-Data Coverage')).not.toBeVisible();
-    expect(screen.getByTestId('section-Activity (30-Day)')).toBeVisible();
+    expect(screen.getByTestId('section-Activity & Energy (30-Day)')).toBeVisible();
 
     fireEvent.click(gear);
     expect(gear).toHaveAttribute('aria-expanded', 'true');
@@ -587,6 +587,22 @@ describe('WearableTab — Garmin Connect sync', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('reads the charts again after a sync, though the last-sync day has not moved', async () => {
+    mockPost.mockResolvedValue({ data: SYNCED });
+    const onRefresh = vi.fn();
+    renderOwn({
+      onRefresh,
+      formData: { person_id: 7, wearable_last_sync_at: '2026-11-22T00:00:00Z', median_daily_steps_30d: 5400 },
+    });
+    const chartReads = () => mockGet.mock.calls.filter(([url, config]) =>
+      String(url).includes('/wearable-metric/') && config?.params?.field === 'median_daily_steps_30d').length;
+    await waitFor(() => expect(chartReads()).toBe(1));
+    typeKey();
+    fireEvent.click(syncButton());
+    await waitFor(() => expect(chartReads()).toBe(2));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('defaults to 30 days and syncs on Enter', async () => {
@@ -1105,6 +1121,70 @@ describe('WearableTab — uploads sit in the section of their device (#2861)', (
     renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: /^Uploads/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('WearableTab — WHOOP', () => {
+  const whoopStatus = (over: Record<string, unknown> = {}) => ({
+    configured: true, connected: false, connected_at: null, last_sync_at: null, synced_through: null, ...over,
+  });
+  function serve(status: unknown, history: unknown[] = []) {
+    mockGet.mockImplementation((url: string) => Promise.resolve({
+      data: url.includes('writable-fields') ? DESCRIPTORS
+        : url.includes('wearable-uploads') ? history
+          : url.includes('/v1/whoop/connection/') ? status : [],
+    }));
+  }
+
+  it('has its section directly below the Oura Ring section, behind the gear', async () => {
+    serve(whoopStatus());
+    renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } });
+    const whoop = await screen.findByRole('region', { name: 'WHOOP' });
+    expect(screen.getByRole('region', { name: 'Oura Ring' }).nextElementSibling).toBe(whoop);
+    expect(within(whoop).getByRole('button', { name: 'Connect WHOOP' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Wearable settings' }));
+    expect(screen.queryByRole('region', { name: 'WHOOP' })).not.toBeInTheDocument();
+  });
+
+  it('is offered only where the account part is: the signed-in person on their own record', async () => {
+    serve(whoopStatus());
+    renderTab({ ownRecord: true, canSyncOwnDevice: false, formData: { person_id: 101 } });
+    expect(await screen.findByRole('region', { name: 'Oura Ring' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'WHOOP' })).not.toBeInTheDocument();
+    expect(mockGet).not.toHaveBeenCalledWith(expect.stringContaining('/v1/whoop/connection/'));
+  });
+
+  it('shows no section where no WHOOP app is set up and nothing was synced', async () => {
+    serve(whoopStatus({ configured: false }));
+    renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } });
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith(expect.stringContaining('/v1/whoop/connection/')));
+    await act(async () => {});
+    expect(screen.queryByRole('region', { name: 'WHOOP' })).not.toBeInTheDocument();
+  });
+
+  it('opens the settings by itself on the way back from the WHOOP consent page', async () => {
+    window.history.pushState({}, '', '/?whoop=denied');
+    try {
+      serve(whoopStatus());
+      renderTab({ canSyncOwnDevice: true }, { openSetup: false });
+      expect(screen.getByRole('button', { name: 'Wearable settings' })).toHaveAttribute('aria-expanded', 'true');
+      const whoop = await screen.findByRole('region', { name: 'WHOOP' });
+      expect(within(whoop).getByText(/access was not approved on WHOOP/)).toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+
+  it('lists its sync history in its own section, named WHOOP', async () => {
+    serve(whoopStatus({ connected: true, connected_at: '2026-11-20T10:00:00Z', last_sync_at: new Date().toISOString() }), [{
+      id: 11, device_type: 'whoop', filename: 'WHOOP sync 2026-11', samples_created: 1, duplicates_skipped: 0,
+      sample_summary: [{ metric: 'resting_hr', date: '2026-11-20', value: 52 }],
+      uploaded_at: '2026-11-20T10:00:00Z',
+    }]);
+    renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } });
+    const list = await screen.findByTestId('uploads-whoop');
+    expect(await screen.findByRole('region', { name: 'WHOOP' })).toContainElement(list);
+    expect(screen.queryByTestId('uploads-other')).not.toBeInTheDocument();
   });
 });
 

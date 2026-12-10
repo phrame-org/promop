@@ -62,10 +62,17 @@ async function renderPatient(user: User) {
     .getByRole('button', { name: /wearable/i }));
 }
 
+// The rows behind a value are reached from its chart: the chart's dialog lists the groups.
+async function openRowsFromChart() {
+  fireEvent.click(await screen.findByRole('button', { name: /chart median daily steps/i }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(await within(dialog).findByRole('button', { name: /rows? counted/i }));
+}
+
 describe('PatientDetail and a 30-day wearable value', () => {
   it('opens the OMOP tab at the group holding the rows', async () => {
     await renderPatient(STAFF);
-    fireEvent.click(await screen.findByRole('button', { name: /show the omop rows behind median daily steps/i }));
+    await openRowsFromChart();
 
     const omop = await screen.findByTestId('omop-tab');
     expect(JSON.parse(omop.textContent ?? 'null')).toMatchObject({
@@ -75,7 +82,7 @@ describe('PatientDetail and a 30-day wearable value', () => {
 
   it('opens the OMOP tab from the tab bar as it always does, not at the last link\'s group', async () => {
     await renderPatient(STAFF);
-    fireEvent.click(await screen.findByRole('button', { name: /show the omop rows behind median daily steps/i }));
+    await openRowsFromChart();
     expect(JSON.parse((await screen.findByTestId('omop-tab')).textContent ?? 'null')).not.toBeNull();
 
     const tabs = within(screen.getByRole('navigation', { name: 'Patient info tabs' }));

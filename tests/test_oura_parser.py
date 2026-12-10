@@ -166,9 +166,16 @@ def test_a_complete_days_heart_rate_gives_its_mean_lowest_and_highest():
     assert 85 < values[('hr_24h_mean', day)] < 95
 
 
-def test_a_part_of_a_day_or_today_has_no_heart_rate_range():
-    docs = {'heartrate': _beats('2026-11-20', 20) + _beats('2026-11-21', 200)}
+def test_a_short_part_of_a_day_or_a_day_after_today_has_no_heart_rate_range():
+    docs = {'heartrate': _beats('2026-11-20', 20) + _beats('2026-11-22', 200)}
     assert by_metric(oura_parser.samples_from_documents(docs, today=date(2026, 11, 21))) == {}
+
+
+def test_today_has_a_heart_rate_range_once_it_has_enough_samples():
+    docs = {'heartrate': _beats('2026-11-21', 120)}
+    values = by_metric(oura_parser.samples_from_documents(docs, today=date(2026, 11, 21)))
+    day = date(2026, 11, 21)
+    assert values[('hr_24h_min', day)] == 50.0 and values[('hr_24h_max', day)] == 130.0
 
 
 def test_basal_energy_is_total_less_active_calories():

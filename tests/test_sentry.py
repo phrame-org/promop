@@ -38,6 +38,9 @@ class TestInit:
         assert options['dsn'] == 'https://key@example.ingest.sentry.io/1'
         integrations = {type(i).__name__ for i in options['integrations']}
         assert integrations == {'DjangoIntegration', 'CeleryIntegration', 'LoggingIntegration'}
+        # Those and the SDK's default ones only: an integration the SDK turns on
+        # because a library is installed imports that library at startup.
+        assert options['auto_enabling_integrations'] is False
 
     def test_secret_env_vars_are_scrubbed(self, monkeypatch):
         monkeypatch.setenv('SENTRY_DSN', 'https://key@example.ingest.sentry.io/1')

@@ -538,6 +538,27 @@ field names: `daily_activity` (`steps`, `high_activity_time`,
 `oura` with `replace_daily=True`, so a later day from either replaces the same
 day from the other.
 
+## WHOOP account by OAuth
+
+A WHOOP account is linked and read the way an Oura account is; the rules are in
+`AGENTS.md` ("Wearables — WHOOP Account by OAuth"). There is no file upload.
+
+| Step | Ours | WHOOP's |
+|---|---|---|
+| Consent | `POST /api/v1/whoop/oauth/start/` | `https://api.prod.whoop.com/oauth/oauth2/auth` with the scopes and a signed state (no PKCE) |
+| Return | `GET /api/v1/whoop/oauth/callback/` | `POST .../oauth/oauth2/token` (authorization code, client secret) |
+| Read | `POST /api/v1/whoop/sync/` | `GET .../developer/v2/cycle`, `v2/recovery`, `v2/activity/sleep`, `v2/activity/workout` (`limit`, `start`, `end`, `nextToken`) |
+| Disconnect | `DELETE /api/v1/whoop/connection/` | `DELETE .../developer/v2/user/access` |
+
+Rows are written as device `whoop` with `replace_daily=True`, under the code
+`whoop_<metric>` in the `Whoop` vocabulary: `resting_hr`, `hrv_rmssd` and `spo2`
+from a recovery; `hr_24h_mean` and `hr_24h_max` from an ended cycle;
+`sleep_duration`, the three stages, `sleep_awake`, `sleep_time_in_bed` and
+`respiratory_rate` from sleeps; `workout_minutes` from workouts. The thirteen
+mappings are seeded proposed at the concepts Oura's use. WHOOP's scores, steps,
+body measurements and a heart-rate series are not read. Not verified against a
+live account.
+
 ## Garmin Connect sync
 
 A Garmin patient can sync from the Wearables tab instead of downloading `.fit` files (#2794).

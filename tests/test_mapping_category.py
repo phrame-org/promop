@@ -157,6 +157,8 @@ def _seed_lists():
          {**device.APPLE_METRIC_KEYS, **apple_keys}),
         ('Garmin', device.GARMIN_METRICS, device.GARMIN_CATEGORIES,
          device.GARMIN_MEASURE_CLASSES, device.GARMIN_METRIC_KEYS),
+        ('Whoop', device.WHOOP_METRICS, device.WHOOP_CATEGORIES,
+         device.WHOOP_MEASURE_CLASSES, device.WHOOP_METRIC_KEYS),
         ('HealthConnect', *phr['HealthConnect']),
     )
 
@@ -198,13 +200,15 @@ def test_codes_for_one_metric_share_its_key_category_and_measure_class():
     assert sources('resting_hr') == {
         ('OpenWearables', 'resting_heart_rate'),
         ('Apple', 'HKQuantityTypeIdentifierRestingHeartRate'), ('Garmin', 'resting_hr'),
-        ('HL7-PHR', 'restingHeartRate'), ('HealthConnect', 'RestingHeartRateRecord')}
+        ('HL7-PHR', 'restingHeartRate'), ('HealthConnect', 'RestingHeartRateRecord'),
+        ('Whoop', 'whoop_resting_hr')}
     assert sources('body_mass') == {
         ('OpenWearables', 'weight'), ('Apple', 'HKQuantityTypeIdentifierBodyMass'), ('Garmin', 'body_mass'),
         ('HL7-PHR', 'bodyMass'), ('HealthConnect', 'WeightRecord')}
     assert sources('sleep_duration') == {
         ('Apple', 'HKCategoryTypeIdentifierSleepAnalysis'), ('Garmin', 'sleep_duration'),
-        ('HL7-PHR', 'sleepAnalysis'), ('HealthConnect', 'SleepSessionRecord')}
+        ('HL7-PHR', 'sleepAnalysis'), ('HealthConnect', 'SleepSessionRecord'),
+        ('Whoop', 'whoop_sleep_duration')}
     # A metric the proposal gives no key takes its OpenWearables code as the key
     # of every vocabulary's code for it.
     assert sources('heart_rate') == {

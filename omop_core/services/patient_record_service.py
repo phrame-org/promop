@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 33
+DERIVATION_VERSION = 34
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -100,20 +100,11 @@ DERIVED_LANGUAGE_FIELDS = frozenset({
 from omop_core.derived_fields import _OMOP_DERIVED_FIELDS
 from omop_core.services.genomics_catalog import patient_fields as _genomic_patient_fields
 
-PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
-    # DOB precision is projected from Person's partial birth-date components,
-    # alongside the date itself; neither is an unmapped clinical attribute.
-    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'ethnicity', 'languages_skills',
-    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
-    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
-    # by _flatten_language_capabilities, so they are read-only over the API:
-    # a PATCH would be silently overwritten by the next refresh.
-    'english_speak', 'english_read', 'english_write', 'english_understand',
-    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
-    # These are populated by section extractors but are not cleared before a
-    # refresh (mostly because they carry structured / negative findings). They
-    # nevertheless originate from OMOP facts and must not become writable
-    # projection exceptions merely because they are absent from the reset list.
+# Populated by section extractors but not cleared before a refresh (mostly
+# because they carry structured / negative findings). They nevertheless
+# originate from OMOP facts and must not become writable projection exceptions
+# merely because they are absent from the reset list.
+EXTRACTOR_FILLED_NOT_CLEARED_FIELDS = frozenset({
     'autoimmune_cytopenias_refractory_to_steroids',
     'clonal_b_lymphocyte_count', 'clonal_bone_marrow_b_lymphocytes',
     'concomitant_medication_details',
@@ -124,10 +115,14 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'measurable_disease_imwg', 'measurable_disease_iwcll',
     'protein_expressions', 'richter_transformation', 'tobacco_use_details',
     'tp53_disruption',
-    # These clinical projection columns include pending OMOP derivations.
-    # API editability is determined by the write descriptor; this registry
-    # records derivation coverage. See field_concept_mapping_architecture.md and
-    # docs/patient-record-first-writes.md.
+})
+
+# Clinical projection columns whose OMOP derivation is pending: no extractor
+# fills them, so a stored value is whatever was entered or imported.
+# API editability is determined by the write descriptor; this registry
+# records derivation coverage. See field_concept_mapping_architecture.md and
+# docs/patient-record-first-writes.md.
+PENDING_DERIVATION_FIELDS = frozenset({
     'no_other_active_malignancies', 'preexisting_conditions', 'myeloma_type',
     'progression', 'condition_code_icd_10', 'condition_code_snomed_ct',
     'supportive_therapies', 'supportive_therapy_date',
@@ -143,6 +138,18 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # patient-described, written to PatientRecord until concepts are curated.
     'disease_management', 'disease_status', 'care_setting',
 })
+
+PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
+    # DOB precision is projected from Person's partial birth-date components,
+    # alongside the date itself; neither is an unmapped clinical attribute.
+    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'ethnicity', 'languages_skills',
+    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
+    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
+    # by _flatten_language_capabilities, so they are read-only over the API:
+    # a PATCH would be silently overwritten by the next refresh.
+    'english_speak', 'english_read', 'english_write', 'english_understand',
+    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
+}) | EXTRACTOR_FILLED_NOT_CLEARED_FIELDS | PENDING_DERIVATION_FIELDS
 
 
 # LOINC code → (PatientRecord field name, coercion function)
@@ -681,8 +688,17 @@ class OmopSnapshot:
     # by concept+source and cannot clear an older legacy SCT concept by source.
     clinical_input_observations: list | None = None
     cancer_detail_rows: list = dataclasses.field(default_factory=list, compare=False)
+    # Set only by provenance (#3081): field -> the rows an extractor took its
+    # value from. None during derivation, so tracing costs a refresh nothing.
+    trace: dict | None = dataclasses.field(default=None, compare=False)
     # Per-refresh memo of the LOINC → lab field routing (``_lab_routing``).
     lab_routing_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+
+
+def _trace(snapshot: OmopSnapshot, field: str, *rows) -> None:
+    """Record which rows *field* was read from, when provenance asks."""
+    if getattr(snapshot, 'trace', None) is not None:
+        snapshot.trace[field] = tuple(row for row in rows if row is not None)
 
 
 def _first_by_code(snapshot: OmopSnapshot, code: str, table: str = 'measurement'):
@@ -1432,8 +1448,10 @@ def _get_demographics(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
     if snapshot.death:
         data['death_date'] = snapshot.death.death_date
+        _trace(snapshot, 'death_date', snapshot.death)
     assertion = snapshot.death_date_assertion
     if assertion is not None:
+        _trace(snapshot, 'death_date', assertion)
         from omop_core.services.omop_projection import CLEAR_VALUE
         if assertion.value_source_value == CLEAR_VALUE:
             data['death_date'] = None
@@ -1883,9 +1901,11 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             raw_name = concept_name or src or ''
         if raw_name:
             data['disease'] = _canonicalize_disease(raw_name)
+            _trace(snapshot, 'disease', cancer_condition)
         if cancer_condition.condition_start_date:
             data['diagnosis_date'] = cancer_condition.condition_start_date
             data['diagnosis_date_precision'] = 'day'
+            _trace(snapshot, 'diagnosis_date', cancer_condition)
 
     # Any condition for diagnosis_date fallback (earliest)
     if 'diagnosis_date' not in data:
@@ -1894,6 +1914,7 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             earliest = min(dated, key=lambda c: c.condition_start_date)
             data['diagnosis_date'] = earliest.condition_start_date
             data['diagnosis_date_precision'] = 'day'
+            _trace(snapshot, 'diagnosis_date', earliest)
 
     # condition_clinical_status — from condition_status_concept
     # snapshot.conditions is -start_date ordered, so first is most recent
@@ -1901,17 +1922,21 @@ def _get_disease_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
     # With a cancer, its own status: a later, unrelated condition (a resolved
     # infection, say) says nothing about it.
-    status = condition_clinical_status(cancer_condition or most_recent_condition)
+    status_row = cancer_condition or most_recent_condition
+    status = condition_clinical_status(status_row)
     if not status:
         rows = snapshot.obs_by_source.get(SAMPLE_DISEASE_STATUS_SOURCE_VALUE, ())
-        status = next((o.value_as_string for o in rows if meaningful_disease_status(o.value_as_string)), None)
+        status_row = next((o for o in rows if meaningful_disease_status(o.value_as_string)), None)
+        status = status_row.value_as_string if status_row else None
     if status:
         data['condition_clinical_status'] = status
+        _trace(snapshot, 'condition_clinical_status', status_row)
 
     # disease_slug — machine-readable ID derived from disease name
     disease_name = data.get('disease', '')
     if disease_name:
         data['disease_slug'] = _disease_name_to_slug(disease_name)
+        _trace(snapshot, 'disease_slug', cancer_condition)
 
     # Every cancer on the record, primary first, so a patient with two cancers
     # is found under both (#2182). Same cancers the primary is chosen from.
@@ -2013,14 +2038,16 @@ def _get_active_condition_data(person: Person, snapshot: OmopSnapshot = None) ->
         _ACTIVE_CONDITION_ROOT_CODES['active_infection_status']
     )
     if infection_ids is not None:
-        data['active_infection_status'] = any(
-            condition.condition_concept_id in infection_ids
-            for condition in current_conditions
-        )
+        infections = [condition for condition in current_conditions
+                      if condition.condition_concept_id in infection_ids]
+        data['active_infection_status'] = bool(infections)
+        _trace(snapshot, 'active_infection_status', *infections)
 
     malignancies = malignancy_rows(current_conditions)
     if malignancies is not None:
         data['active_malignancies'] = sorted(malignancies)
+        _trace(snapshot, 'active_malignancies',
+               *(row for rows in malignancies.values() for row in rows))
 
     return data
 
@@ -3038,6 +3065,9 @@ def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if not measurement:
             continue
         value = float(measurement.value_as_number)
+        _trace(snapshot, {'systolic_bp': 'systolic_blood_pressure',
+                          'diastolic_bp': 'diastolic_blood_pressure',
+                          'heart_rate': 'heartrate'}.get(vital_type, vital_type), measurement)
         if vital_type == 'systolic_bp':
             data['systolic_blood_pressure'] = int(value)
         elif vital_type == 'diastolic_bp':
@@ -3169,10 +3199,21 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     snapshot = snapshot or _build_snapshot(person)
 
     # Use index lookups instead of building filtered sublists
-    pdl1_test = _first_by_code(snapshot, '83052-1')
+    # A row is found by its concept code, else by a LOINC source value: an
+    # import into an instance whose vocabulary lacks the concept stores it at
+    # concept 0 with the code in measurement_source_value (_measurement_code).
+    # Both are read and the newest wins, so an older row that resolved its
+    # concept does not hide a newer one that did not.
+    def _latest_coded(code):
+        rows = _union_by_code_and_source(snapshot, [code])
+        return max(rows, key=_fact_recency_key) if rows else None
+
+    pdl1_test = _latest_coded('83052-1')
     if pdl1_test:
         data['pd_l1_tumor_cells'] = int(pdl1_test.value_as_number) if pdl1_test.value_as_number else None
         data['pd_l1_assay'] = pdl1_test.value_source_value
+        _trace(snapshot, 'pd_l1_tumor_cells', pdl1_test)
+        _trace(snapshot, 'pd_l1_assay', pdl1_test)
 
     def _receptor_status(measurement):
         """Return a normalized receptor status from a Measurement row.
@@ -3201,23 +3242,26 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             return 'Equivocal'
         return raw.strip().title()
 
-    er_measurement = _first_by_code(snapshot, '16112-5')
+    er_measurement = _latest_coded('16112-5')
     if er_measurement:
         status = _receptor_status(er_measurement)
         if status:
             data['estrogen_receptor_status'] = status
+            _trace(snapshot, 'estrogen_receptor_status', er_measurement)
 
-    pr_measurement = _first_by_code(snapshot, '16113-3')
+    pr_measurement = _latest_coded('16113-3')
     if pr_measurement:
         status = _receptor_status(pr_measurement)
         if status:
             data['progesterone_receptor_status'] = status
+            _trace(snapshot, 'progesterone_receptor_status', pr_measurement)
 
-    her2_measurement = _first_by_code(snapshot, '48676-1')
+    her2_measurement = _latest_coded('48676-1')
     if her2_measurement:
         status = _receptor_status(her2_measurement)
         if status:
             data['her2_status'] = status
+            _trace(snapshot, 'her2_status', her2_measurement)
 
     if 'estrogen_receptor_status' in data and 'progesterone_receptor_status' in data and 'her2_status' in data:
         data['tnbc_status'] = (
@@ -3234,23 +3278,27 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     ki67_m = _latest_loinc_measurement(snapshot, '29593-1')
     if ki67_m and ki67_m.value_as_number is not None:
         data['ki67_proliferation_index'] = int(ki67_m.value_as_number)
+        _trace(snapshot, 'ki67_proliferation_index', ki67_m)
 
     # PD-L1 immune cell percentage — LOINC 83055-4, or 105305-7 (area fraction
     # of PD-L1 expressing immune cells), which the demo generators write
     pdl1_ic_m = _first_m('83055-4') or _first_m('105305-7')
     if pdl1_ic_m and pdl1_ic_m.value_as_number is not None:
         data['pd_l1_ic_percentage'] = int(pdl1_ic_m.value_as_number)
+        _trace(snapshot, 'pd_l1_ic_percentage', pdl1_ic_m)
 
     # PD-L1 combined positive score — LOINC 83054-7, or 105303-2 (the CPS
     # ratio), which the demo generators write
     pdl1_cps_m = _first_m('83054-7') or _first_m('105303-2')
     if pdl1_cps_m and pdl1_cps_m.value_as_number is not None:
         data['pd_l1_combined_positive_score'] = int(pdl1_cps_m.value_as_number)
+        _trace(snapshot, 'pd_l1_combined_positive_score', pdl1_cps_m)
 
     # Biopsy (Nottingham) grade — LOINC 44648-4
     biopsy_m = _first_m('44648-4')
     if biopsy_m and biopsy_m.value_as_number is not None:
         data['biopsy_grade'] = int(biopsy_m.value_as_number)
+        _trace(snapshot, 'biopsy_grade', biopsy_m)
 
     # Menopausal status — SNOMED 276477006 "Menopause finding", the approved
     # mapping, which the demo generators write too (76690-7, once used, is
@@ -3270,6 +3318,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             val = menopause_obs.value_as_concept.concept_name
         if val:
             data['menopausal_status'] = val
+            _trace(snapshot, 'menopausal_status', menopause_obs)
 
     # HRD status — Observation concept name containing 'homologous recombination'
     hrd_obs = next(
@@ -3284,6 +3333,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         val = hrd_obs.value_as_string or hrd_obs.value_source_value
         if val:
             data['hrd_status'] = val
+            _trace(snapshot, 'hrd_status', hrd_obs)
 
     # Bone-only metastasis status — LOINC 44667-4 or concept-name matching
     bone_obs = _first_by_code(snapshot, '44667-4', table='observation')
@@ -3297,6 +3347,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             None,
         )
     if bone_obs:
+        _trace(snapshot, 'bone_only_metastasis_status', bone_obs)
         if bone_obs.value_as_number is not None:
             data['bone_only_metastasis_status'] = bool(int(bone_obs.value_as_number))
         elif bone_obs.value_as_string:
@@ -3322,6 +3373,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             break
     if histologic_measurement and histologic_measurement.value_as_string:
         data['histologic_type'] = histologic_measurement.value_as_string
+        _trace(snapshot, 'histologic_type', histologic_measurement)
         return data
 
     histologic_obs = None
@@ -3349,6 +3401,7 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         )
     if histologic_obs and histologic_obs.value_as_string:
         data['histologic_type'] = histologic_obs.value_as_string
+        _trace(snapshot, 'histologic_type', histologic_obs)
 
     return data
 
@@ -3512,61 +3565,70 @@ def _get_staging_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             return value.strip()
         return None
 
+    stage_rows = {}   # stage text -> the first row that gave it, for tracing
+
     def _stage_value(loinc_code):
         """Return the best string value for a staging LOINC code (Measurement then Observation)."""
         # Try measurement by concept code, then by source_value
         for m in snapshot.meas_by_code.get(loinc_code, ()):
             val = _stage_row_value(m)
             if val:
+                stage_rows[loinc_code] = m
                 return val
         for m in snapshot.meas_by_source.get(loinc_code, ()):
             val = _stage_row_value(m)
             if val:
+                stage_rows[loinc_code] = m
                 return val
         # Then observation by concept code, then by source_value
         for o in snapshot.obs_by_code.get(loinc_code, ()):
             val = _stage_row_value(o)
             if val:
+                stage_rows[loinc_code] = o
                 return val
         for o in snapshot.obs_by_source.get(loinc_code, ()):
             val = _stage_row_value(o)
             if val:
+                stage_rows[loinc_code] = o
                 return val
         return None
 
     # Overall stage group. For MM both ISS (21908-9) and R-ISS (hko:r-iss-stage)
     # are recorded; prefer R-ISS as it is the more current MM staging system.
     stage_val = _stage_value(R_ISS_STAGE_CODE) or _stage_value('21908-9')
+    stage_row = stage_rows.get(R_ISS_STAGE_CODE) or stage_rows.get('21908-9')
     if not stage_val:
         # Fallback for a dated FHIR Condition.stage assertion which had no
         # standard staging code. This is still an OMOP fact; its distinct
         # source value prevents it being confused with a coded LOINC result.
         fhir_stage_rows = snapshot.obs_by_source.get(FHIR_CONDITION_STAGE_SOURCE_VALUE, ())
-        stage_val = next(
-            (obs.value_as_string for obs in fhir_stage_rows if obs.value_as_string),
-            None,
-        )
+        stage_row = next((obs for obs in fhir_stage_rows if obs.value_as_string), None)
+        stage_val = stage_row.value_as_string if stage_row else None
     if not stage_val:
         sample_stage_rows = snapshot.obs_by_source.get(SAMPLE_STAGE_SOURCE_VALUE, ())
-        stage_val = next((o.value_as_string for o in sample_stage_rows
-                          if o.value_as_string), None)
+        stage_row = next((o for o in sample_stage_rows if o.value_as_string), None)
+        stage_val = stage_row.value_as_string if stage_row else None
     if stage_val:
         data['stage'] = stage_val
+        _trace(snapshot, 'stage', stage_row)
 
     # T stage — LOINC 21905-5
     t_val = _stage_value('21905-5')
     if t_val:
         data['tumor_stage'] = t_val
+        _trace(snapshot, 'tumor_stage', stage_rows.get('21905-5'))
 
     # N stage — LOINC 21906-3
     n_val = _stage_value('21906-3')
     if n_val:
         data['nodes_stage'] = n_val
+        _trace(snapshot, 'nodes_stage', stage_rows.get('21906-3'))
 
     # M (distant metastasis) stage — LOINC 21901-4
     m_val = _stage_value('21901-4')
     if m_val:
         data['distant_metastasis_stage'] = m_val
+        _trace(snapshot, 'distant_metastasis_stage', stage_rows.get('21901-4'))
 
     # Staging modalities — Observation concept name containing 'staging method'
     staging_vals = list(dict.fromkeys(
@@ -3673,6 +3735,8 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if answer_code in _ANSWER_MAP:
             no_use, details = _ANSWER_MAP[answer_code]
             data['no_tobacco_use_status'] = no_use
+            _trace(snapshot, 'no_tobacco_use_status', obs)
+            _trace(snapshot, 'tobacco_use_details', obs)
             if answer_code == 'LA15920-4':
                 data['tobacco_use_details'] = f'Former smoker, quit {obs.observation_date}'
             else:
@@ -3689,6 +3753,8 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         old_tobacco_obs.sort(key=_fact_recency_key, reverse=True)
         for obs in old_tobacco_obs:
             code = obs.observation_concept.concept_code
+            _trace(snapshot, 'no_tobacco_use_status', obs)
+            _trace(snapshot, 'tobacco_use_details', obs)
             if code == '266919005':
                 data['no_tobacco_use_status'] = True
                 data['tobacco_use_details'] = 'Never smoker'
@@ -3713,12 +3779,14 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             if measurement.value_as_string not in (None, ''):
                 if caster is str:
                     data[field_name] = measurement.value_as_string
+                    _trace(snapshot, field_name, measurement)
                     break
                 try:
                     value = float(measurement.value_as_string)
                     if not math.isfinite(value):
                         continue
                     data[field_name] = caster(value)
+                    _trace(snapshot, field_name, measurement)
                 except (TypeError, ValueError, OverflowError):
                     continue
                 break
@@ -3730,6 +3798,7 @@ def _get_behavior_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 if not math.isfinite(value):
                     continue
                 data[field_name] = caster(value) if caster is not str else str(value)
+                _trace(snapshot, field_name, measurement)
             except (TypeError, ValueError, OverflowError):
                 continue
             break
@@ -3849,16 +3918,27 @@ def _get_assertion_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if value is None:
             continue
         data[field] = value
+        _trace(snapshot, field, row)
         detail_field = _ASSERTION_DETAIL_FIELDS.get(code)
         if detail_field:
             detail = _assertion_detail(row)
             if detail:
                 data[detail_field] = detail
+                _trace(snapshot, detail_field, row)
         if field == 'pregnancy_test_result_value':
             # The event date comes from the same fact; it is never copied from
             # a separately patched PatientRecord column.
             data['pregnancy_test_date'] = row_date
+            _trace(snapshot, 'pregnancy_test_date', row)
     return data
+
+
+_INFECTION_RESULT_CODES = {
+    'hiv_status': ('5221-7', '7917-8'),
+    'hepatitis_b_status': ('5195-3',),
+    'hepatitis_c_status': ('5196-1',),
+}
+_TOBACCO_STATUS_CODES = ('72166-2', '266919005', '8517006', '77176002')
 
 
 def _get_infection_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -3896,14 +3976,15 @@ def _get_infection_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             result = _infection_value(m)
             if result == 'negative':
                 data[positive_field] = False
+                _trace(snapshot, positive_field, m)
                 return
             if result == 'positive':
                 data[positive_field] = True
+                _trace(snapshot, positive_field, m)
                 return
 
-    _latest_result(('5221-7', '7917-8'), 'hiv_status')
-    _latest_result(('5195-3',), 'hepatitis_b_status')
-    _latest_result(('5196-1',), 'hepatitis_c_status')
+    for field, codes in _INFECTION_RESULT_CODES.items():
+        _latest_result(codes, field)
 
     return data
 
@@ -4364,9 +4445,10 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
                 return False
         return None
 
-    def _set_mm_field(field, bool_val):
+    def _set_mm_field(field, bool_val, row):
         if bool_val is None or field in data:
             return
+        _trace(snapshot, field, row)
         if field == 'bone_lesions':
             data[field] = 'Present' if bool_val else 'Absent'
         else:
@@ -4388,6 +4470,7 @@ def _get_mm_specific_data(person: Person, snapshot: OmopSnapshot = None) -> dict
         _set_mm_field(
             MM_LOINC_CODES.get(source_value),
             _coerce_mm_boolean(row.value_as_number, row.value_as_string),
+            row,
         )
 
     # ── meets_slim: derived from plasma cells and FLC ratio in OMOP ─────────
@@ -4476,14 +4559,17 @@ def _get_sct_cytogenetic_data(person: Person, snapshot: OmopSnapshot = None) -> 
                 normalise_cytogenetic_markers, read_cytogenetic_summary,
             )
             data['cytogenetic_markers'] = normalise_cytogenetic_markers(read_cytogenetic_summary(obs))
+            _trace(snapshot, 'cytogenetic_markers', obs)
         elif src == 'mm-sct-history':
             data['stem_cell_transplant_history'] = [
                 t.strip() for t in val.split(',') if t.strip()
             ]
+            _trace(snapshot, 'stem_cell_transplant_history', obs)
         elif src == 'mm-sct-eligibility':
             data['sct_eligibility'] = [
                 t.strip() for t in val.split(',') if t.strip()
             ]
+            _trace(snapshot, 'sct_eligibility', obs)
 
     from omop_core.services.cytogenetics import values_from_rows
     if any((o.observation_source_value or '').startswith('cytogenetic:')
@@ -4491,6 +4577,8 @@ def _get_sct_cytogenetic_data(person: Person, snapshot: OmopSnapshot = None) -> 
                and o.observation_concept.concept_code == '107675007')
            for o in snapshot.cytogenetic_observations):
         data['cytogenetic_markers'] = ', '.join(values_from_rows(snapshot.cytogenetic_observations))
+        # A summary of many assertions: no single row is "the" source.
+        _trace(snapshot, 'cytogenetic_markers')
     return data
 
 
@@ -4557,7 +4645,10 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # resolve_lab_code_fields for what the checked-in table still decides.
     code_fields = _lab_routing(snapshot)
     for field, measurement in _latest_blood_count_measurements(snapshot, code_fields).items():
-        data.update(blood_count_projection(field, measurement))
+        projected = blood_count_projection(field, measurement)
+        data.update(projected)
+        for name in projected:
+            _trace(snapshot, name, measurement)
 
     # --- Legacy fields via exact historic concept-name matching ---
     for measurement in measurements:
@@ -4574,6 +4665,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if field_name in data:
             continue
         data[field_name] = measurement.value_as_number
+        _trace(snapshot, field_name, measurement)
         if measurement.unit_source_value:
             data[f'{field_name}_units'] = measurement.unit_source_value
 
@@ -4604,8 +4696,10 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 person.person_id, unit_presence(m.unit_source_value),
             )
             data[field] = Decimal(str(m.value_as_number))
+            _trace(snapshot, field, m)
             continue
         data[field] = canonical_flc
+        _trace(snapshot, field, m)
 
     # The ratio-bearing values must come from one lab event, not the newest
     # kappa and the newest lambda independently. The individual fields above
@@ -4659,6 +4753,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 creatinine = _creatinine_mg_dl(m)
                 if creatinine is not None:
                     data[field] = cast(creatinine)
+                    _trace(snapshot, field, m)
             continue
         canonical_value = None
         if code == '6690-2':
@@ -4678,8 +4773,10 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if field not in data:
             if code != '6690-2' or canonical_value is not None:
                 data[field] = cast(canonical_value if code == '6690-2' else m.value_as_number)
+                _trace(snapshot, field, m)
         if code == '6690-2' and canonical_value is not None and 'white_blood_cell_count' not in data:
             data['white_blood_cell_count'] = canonical_value
+            _trace(snapshot, 'white_blood_cell_count', m)
             data['white_blood_cell_count_units'] = canonical_wbc_unit(_get_unit_system())
 
     # --- New UI fields via display-name source_value (legacy/generator path) ---
@@ -4698,6 +4795,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 creatinine = _creatinine_mg_dl(m)
                 if creatinine is not None:
                     data['serum_creatinine_mg_dl'] = float(creatinine)
+                    _trace(snapshot, 'serum_creatinine_mg_dl', m)
                 break
         for source_value, field in _SOURCE_VALUE_LAB_FIELDS.items():
             if field == 'serum_creatinine_mg_dl':
@@ -4713,6 +4811,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             for m in snapshot.meas_by_source.get(source_value, ()):
                 if m.value_as_number is not None:
                     data[field] = float(m.value_as_number)
+                    _trace(snapshot, field, m)
                     break
 
     # A blocked creatinine is an explicit unknown, not an absent key: absent,
@@ -4730,6 +4829,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if value is not None:
             for alias in aliases:
                 data[alias] = _lab_alias_value(canonical, value)
+                if getattr(snapshot, 'trace', None) is not None:
+                    _trace(snapshot, alias, *snapshot.trace.get(canonical, ()))
             data.update(_lab_alias_units(canonical, value))
 
     return data
@@ -4754,11 +4855,11 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
     obs = []
     for o in snapshot.obs_by_code.get(loinc_code, ()):
         if o.value_as_number is not None:
-            obs.append((o.observation_date, o.value_as_number))
+            obs.append((o.observation_date, o.value_as_number, o))
             _seen_obs.add(o.observation_id)
     for o in snapshot.obs_by_source.get(loinc_code, ()):
         if o.value_as_number is not None and o.observation_id not in _seen_obs:
-            obs.append((o.observation_date, o.value_as_number))
+            obs.append((o.observation_date, o.value_as_number, o))
             _seen_obs.add(o.observation_id)
     # Name-based matches: always include, deduplicating against index matches
     for o in snapshot.observations:
@@ -4766,18 +4867,18 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
                 and o.observation_id not in _seen_obs
                 and o.observation_concept and o.observation_concept.concept_name
                 and name_lower in o.observation_concept.concept_name.lower()):
-            obs.append((o.observation_date, o.value_as_number))
+            obs.append((o.observation_date, o.value_as_number, o))
             _seen_obs.add(o.observation_id)
 
     _seen_meas = set()
     meas = []
     for m in snapshot.meas_by_code.get(loinc_code, ()):
         if m.value_as_number is not None:
-            meas.append((m.measurement_date, m.value_as_number))
+            meas.append((m.measurement_date, m.value_as_number, m))
             _seen_meas.add(m.measurement_id)
     for m in snapshot.meas_by_source.get(loinc_code, ()):
         if m.value_as_number is not None and m.measurement_id not in _seen_meas:
-            meas.append((m.measurement_date, m.value_as_number))
+            meas.append((m.measurement_date, m.value_as_number, m))
             _seen_meas.add(m.measurement_id)
     # Name-based matches: always include, deduplicating against index matches
     for m in snapshot.measurements:
@@ -4785,7 +4886,7 @@ def _performance_rows(snapshot: OmopSnapshot, name_fragment: str, loinc_code: st
                 and m.measurement_id not in _seen_meas
                 and m.measurement_concept and m.measurement_concept.concept_name
                 and name_lower in m.measurement_concept.concept_name.lower()):
-            meas.append((m.measurement_date, m.value_as_number))
+            meas.append((m.measurement_date, m.value_as_number, m))
             _seen_meas.add(m.measurement_id)
     # Measurements first, and the sort below is stable (reverse=True preserves
     # the order of equal keys), so a same-date tie resolves in favour of
@@ -4805,14 +4906,17 @@ def _get_performance_data(person: Person, snapshot: OmopSnapshot = None) -> dict
 
     ecog = _performance_rows(snapshot, 'ecog', _ECOG_LOINC)
     if ecog:
-        ecog_date, ecog_value = ecog[0]
+        ecog_date, ecog_value, ecog_row = ecog[0]
         data['ecog_performance_status'] = int(ecog_value)
+        _trace(snapshot, 'ecog_performance_status', ecog_row)
         if ecog_date:
             data['ecog_assessment_date'] = ecog_date
+            _trace(snapshot, 'ecog_assessment_date', ecog_row)
 
     karnofsky = _performance_rows(snapshot, 'karnofsky', _KARNOFSKY_LOINC)
     if karnofsky:
         data['karnofsky_performance_score'] = int(karnofsky[0][1])
+        _trace(snapshot, 'karnofsky_performance_score', karnofsky[0][2])
 
     return data
 
@@ -5166,12 +5270,16 @@ def _get_lymphoma_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         cname = obs.observation_concept.concept_name.lower()
         if 'flipi' in cname:
             if obs.value_as_number is not None:
-                data.setdefault('flipi_score', int(obs.value_as_number))
-            elif obs.value_as_string:
-                data.setdefault('flipi_score_options', obs.value_as_string)
+                if 'flipi_score' not in data:
+                    data['flipi_score'] = int(obs.value_as_number)
+                    _trace(snapshot, 'flipi_score', obs)
+            elif obs.value_as_string and 'flipi_score_options' not in data:
+                data['flipi_score_options'] = obs.value_as_string
+                _trace(snapshot, 'flipi_score_options', obs)
         elif 'gelf' in cname:
-            if obs.value_as_string:
-                data.setdefault('gelf_criteria_status', obs.value_as_string)
+            if obs.value_as_string and 'gelf_criteria_status' not in data:
+                data['gelf_criteria_status'] = obs.value_as_string
+                _trace(snapshot, 'gelf_criteria_status', obs)
 
     for m in measurements:
         if not m.measurement_concept:
@@ -5180,9 +5288,12 @@ def _get_lymphoma_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if 'grade' in cname and (m.value_as_number is not None or m.value_as_string):
             from omop_core.services.flipi import normalize_grade
             try:
-                data.setdefault('tumor_grade', normalize_grade(m.value_as_number if m.value_as_number is not None else m.value_as_string))
+                grade = normalize_grade(m.value_as_number if m.value_as_number is not None else m.value_as_string)
             except ValueError:
-                pass
+                continue
+            if 'tumor_grade' not in data:
+                data['tumor_grade'] = grade
+                _trace(snapshot, 'tumor_grade', m)
 
     data.update(_get_dlbcl_transformation(person, observations, snapshot))
 
@@ -5287,6 +5398,7 @@ def _get_prior_procedures(person: Person, snapshot: OmopSnapshot = None) -> dict
 
     if procedures:
         data['prior_procedures'] = [procedure_item(proc) for proc in procedures]
+        _trace(snapshot, 'prior_procedures', *procedures)
 
     return data
 
@@ -5989,12 +6101,14 @@ _SUMMED_WEARABLE_METRICS = frozenset({
 
 def _wearable_device(source_value) -> str:
     """Which device wrote a wearable row, from the source value it is filed under:
-    Oura's carry ``oura_``, HealthKit's ``HK``, Health Connect's are a record type
+    Oura's carry ``oura_``, WHOOP's ``whoop_``, HealthKit's ``HK``, Health Connect's are a record type
     (``StepsRecord``, or one with a suffix: ``SleepSessionRecord#rem``),
     and Garmin's are the bare metric keys, so a source value is its own device."""
     value = source_value or ''
     if value.startswith('oura_'):
         return 'oura'
+    if value.startswith('whoop_'):
+        return 'whoop'
     if value.startswith('HK'):
         return 'apple'
     if value.partition('#')[0].endswith('Record'):

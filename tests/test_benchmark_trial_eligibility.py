@@ -5,12 +5,20 @@ Covers:
   - Runs end-to-end against a small fixture cohort.
   - Uses the organization-slug cohort selection path.
   - Writes an output JSON file when requested.
+  - Both paths return the same fields, in an interleaved order, with a
+    per-field agreement report and the environment of the run.
 """
+import json
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from omop_core.models import Organization, PatientRecord
+from omop_core.management.commands import benchmark_trial_eligibility as bench
+from omop_core.models import ConditionOccurrence, Organization, PatientRecord
+from omop_core.services.patient_record_service import R_ISS_STAGE_CODE, _get_staging_data
 from tests.factories import (
     ConditionOccurrenceFactory,
     ConceptFactory,
@@ -193,3 +201,107 @@ class TestBenchmarkTrialEligibility:
     def test_empty_cohort_raises_command_error(self):
         with pytest.raises(CommandError):
             call_command('benchmark_trial_eligibility', person_ids='999999999')
+
+    def test_output_reports_fields_passes_and_environment(self, tmp_path):
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        _seed_trial_eligibility_patient(org)
+        output_path = tmp_path / 'results.json'
+
+        call_command('benchmark_trial_eligibility', org_slugs='synthea-mm', repeat=3, seed=7,
+                     output=str(output_path))
+
+        result = json.loads(output_path.read_text())
+        assert result['order'] == 'interleaved' and result['seed'] == 7 and result['repeat'] == 3
+        assert len(result['passes']) == 3
+        assert set(result['fields']) == set(bench.TRIAL_ELIGIBILITY_FIELDS)
+        for key in ('commit', 'postgresql', 'python', 'django', 'cpu', 'memory_gb', 'debug', 'run_at'):
+            assert key in result['environment']
+        for key in ('mean_ms', 'median_ms', 'p95_ms'):
+            assert key in result['patient_record'] and key in result['omop']
+        hemoglobin = result['fields']['hemoglobin_g_dl']
+        assert hemoglobin['projection_returned'] == 1 and hemoglobin['raw_returned'] == 1
+        assert hemoglobin['equal'] == 1
+        # Values only: an output file can be shared, a person id in it could not.
+        assert 'person_id' not in json.dumps(result['fields'])
+
+    def test_sequential_order_is_still_available(self, capsys):
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        _seed_trial_eligibility_patient(org)
+        call_command('benchmark_trial_eligibility', org_slugs='synthea-mm', order='sequential')
+        assert 'sequential' in capsys.readouterr().out
+
+    def test_both_paths_read_a_disease_filed_at_concept_zero(self):
+        """An import without a vocabulary leaves the name in the source value."""
+        org = Organization.objects.create(name='SYNTHEA-BC', slug='synthea-bc')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ConditionOccurrence.objects.filter(person=person).delete()
+        ConditionOccurrenceFactory(
+            person=person,
+            condition_concept=ConceptFactory(concept_id=0, concept_name='No matching concept', concept_code='0'),
+            condition_source_value='Malignant neoplasm of breast',
+        )
+        row = bench._fetch_omop_trial_row(person.pk)
+        assert row['disease'] and 'breast' in row['disease'].lower()
+
+    def test_raw_stage_is_the_overall_stage_group_without_an_r_iss(self):
+        org = Organization.objects.create(name='SYNTHEA-BC', slug='synthea-bc')
+        person, _record = _seed_trial_eligibility_patient(org)
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'Stage II'
+
+    def test_raw_stage_prefers_r_iss_as_the_derivation_does(self):
+        """A myeloma patient has both an ISS and an R-ISS stage; the projection holds the R-ISS."""
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ObservationFactory(
+            person=person,
+            observation_concept=ConceptFactory(concept_name='R-ISS stage', concept_code=R_ISS_STAGE_CODE),
+            observation_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS III',
+        )
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'R-ISS III'
+        assert _get_staging_data(person)['stage'] == 'R-ISS III'
+
+    def test_raw_r_iss_is_read_from_measurement_before_observation(self):
+        org = Organization.objects.create(name='SYNTHEA-MM', slug='synthea-mm')
+        person, _record = _seed_trial_eligibility_patient(org)
+        ObservationFactory(
+            person=person,
+            observation_concept=ConceptFactory(concept_name='R-ISS stage', concept_code='obs-r-iss'),
+            observation_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS III',
+        )
+        MeasurementFactory(
+            person=person,
+            measurement_concept=ConceptFactory(concept_name='R-ISS stage', concept_code='meas-r-iss'),
+            measurement_source_value=R_ISS_STAGE_CODE,
+            value_as_string='R-ISS I',
+        )
+        assert bench._fetch_omop_trial_row(person.pk)['stage'] == 'R-ISS I'
+        assert _get_staging_data(person)['stage'] == 'R-ISS I'
+
+    def test_r_iss_code_is_the_derivations(self):
+        assert bench._R_ISS_STAGE == R_ISS_STAGE_CODE
+
+
+class TestAgreement:
+
+    @pytest.mark.parametrize('field, stored, raw, outcome', [
+        ('hemoglobin_g_dl', Decimal('12.4'), Decimal('12.40000'), 'equal'),
+        ('bilirubin_total_mg_dl', Decimal('0.6'), Decimal('0.55'), 'equal_at_stored_precision'),
+        ('albumin_g_dl', Decimal('3.5'), Decimal('3.46'), 'equal_at_stored_precision'),
+        ('ast_u_l', 59, Decimal('59.9'), 'equal_truncated'),
+        ('ast_u_l', 59, Decimal('61.2'), 'different'),
+        ('stage', 'Stage II', 'Stage II', 'equal'),
+        ('stage', 'Stage II', 'Stage III', 'different'),
+        ('disease', 'breast cancer', None, 'projection_only'),
+        ('wbc_count_thousand_per_ul', None, Decimal('6.3'), 'raw_only'),
+        ('ecog_performance_status', None, None, 'both_empty'),
+    ])
+    def test_compare_values(self, field, stored, raw, outcome):
+        assert bench.compare_values(field, stored, raw) == outcome
+
+    def test_age_is_completed_years_not_a_year_difference(self):
+        today = date(2026, 12, 8)
+        assert bench._age(1960, 12, 9, today) == 65
+        assert bench._age(1960, 12, 8, today) == 66
+        assert bench._age(1960, None, None, today) == 66

@@ -79,6 +79,50 @@ def _fact_order(row):
             row.pk)
 
 
+def curated_readable_fields() -> dict:
+    """``{name: model field}`` of the columns an approved mapping may be read into."""
+    from omop_core.services.patient_record_service import PATIENT_RECORD_OMOP_MAPPED_FIELDS
+    from omop_core.services.write_descriptor import (
+        _LIFECYCLE_FIELDS, _WRITE_RECIPE_INCOMPLETE, get_serializer_read_only_fields,
+    )
+    read_only = get_serializer_read_only_fields()
+    return {
+        field.name: field for field in PatientRecord._meta.concrete_fields
+        if field.name in PATIENT_RECORD_OMOP_MAPPED_FIELDS
+        and field.name not in read_only
+        and field.name not in _LIFECYCLE_FIELDS
+        and field.name not in _WRITE_RECIPE_INCOMPLETE
+        and field.get_internal_type() != 'JSONField'
+    }
+
+
+def curated_read_mappings(field_names):
+    """The approved scalar mappings derivation reads for *field_names*.
+
+    One joined mapping lookup is sufficient. The editor descriptor also loads
+    choices, units, and unrelated vocabulary recipes that readers do not need
+    and that would exceed the full-refresh query budget.
+    """
+    return FieldConceptMapping.objects.filter(
+        status='approved', field_name__in=field_names,
+    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').annotate(
+        # The field's approved additional concepts (#3008) as "concept|source value"
+        # strings, read in this same query so a refresh costs no more of them.
+        extra_keys=ArraySubquery(
+            FieldConceptMappingConcept.objects.filter(
+                mapping=OuterRef('pk'), status='approved',
+            ).annotate(key=Concat(
+                Cast('concept_id', CharField()), Value('|'),
+                Coalesce(NullIf('source_value', Value('')), 'concept__concept_code'),
+                output_field=CharField(),
+            )).values('key')
+        ),
+    ).values(
+        'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
+        'value_kind', 'extra_keys',
+    )
+
+
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
     """Read approved scalar mappings during external OMOP refreshes only.
 
@@ -88,27 +132,17 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
     All facts come from the snapshot already loaded by that external refresh.
     """
     from omop_core.services.patient_record_service import (
-        PATIENT_RECORD_OMOP_MAPPED_FIELDS, _ASSERTION_DETAIL_FIELDS,
+        _ASSERTION_DETAIL_FIELDS,
         _latest_assertion_rows, _latest_blood_count_measurements,
-        _latest_loinc_measurement,
+        _latest_loinc_measurement, _trace,
     )
     from omop_core.services.clinical_units import (
         BLOOD_COUNT_FIELDS, LEGACY_COUNT_ALIASES, blood_count_projection,
     )
     from omop_core.services.field_write_service import _invert_inverse_assertion
-    from omop_core.services.write_descriptor import (
-        _LIFECYCLE_FIELDS, _WRITE_RECIPE_INCOMPLETE,
-        get_serializer_read_only_fields, mapping_target_for,
-    )
+    from omop_core.services.write_descriptor import mapping_target_for
 
-    readable_fields = {
-        field.name: field for field in PatientRecord._meta.concrete_fields
-        if field.name in PATIENT_RECORD_OMOP_MAPPED_FIELDS
-        and field.name not in get_serializer_read_only_fields()
-        and field.name not in _LIFECYCLE_FIELDS
-        and field.name not in _WRITE_RECIPE_INCOMPLETE
-        and field.get_internal_type() != 'JSONField'
-    }
+    readable_fields = curated_readable_fields()
 
     indexed = {}
     for target, rows in (('measurement', snapshot.measurements), ('observation', snapshot.observations)):
@@ -138,27 +172,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
         field: (row.measurement_date, row.pk)
         for field, row in _latest_blood_count_measurements(snapshot).items()
     }
-    # One joined mapping lookup is sufficient. The editor descriptor also
-    # loads choices, units, and unrelated vocabulary recipes that readers do
-    # not need and that would exceed the full-refresh query budget.
-    mappings = FieldConceptMapping.objects.filter(
-        status='approved', field_name__in=readable_fields,
-    ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').annotate(
-        # The field's approved additional concepts (#3008) as "concept|source value"
-        # strings, read in this same query so a refresh costs no more of them.
-        extra_keys=ArraySubquery(
-            FieldConceptMappingConcept.objects.filter(
-                mapping=OuterRef('pk'), status='approved',
-            ).annotate(key=Concat(
-                Cast('concept_id', CharField()), Value('|'),
-                Coalesce(NullIf('source_value', Value('')), 'concept__concept_code'),
-                output_field=CharField(),
-            )).values('key')
-        ),
-    ).values(
-        'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
-        'value_kind', 'extra_keys',
-    )
+    mappings = curated_read_mappings(readable_fields)
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
     for mapping in mappings:
@@ -213,7 +227,10 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
             if count_dates.get(count_field, (row_date, row.pk)) > (row_date, row.pk):
                 continue
             count_dates[count_field] = (row_date, row.pk)
-            values.update(blood_count_projection(count_field, row))
+            projected = blood_count_projection(count_field, row)
+            values.update(projected)
+            for projected_name in projected:
+                _trace(snapshot, projected_name, row)
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
         if value is None and mapping['value_kind'] == 'concept' and row.value_as_concept_id:
@@ -240,6 +257,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None):
                 )
                 value = normalise_cytogenetic_markers(read_cytogenetic_summary(row))
             values[name] = value
+            _trace(snapshot, name, row)
         except (ValidationError, ValueError, TypeError):
             continue
     sct = select_sct_source(snapshot, sct_mapping)

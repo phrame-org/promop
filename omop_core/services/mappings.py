@@ -606,7 +606,7 @@ def resolve_wearable_mappings(device_type):
             ).select_related('target_concept').order_by('id')
         }
 
-    source_vocab = {'apple': 'Apple', 'oura': 'Oura'}.get(device_type, 'Garmin')
+    source_vocab = {'apple': 'Apple', 'oura': 'Oura', 'whoop': 'Whoop'}.get(device_type, 'Garmin')
 
     # Query all approved mappings for this device vocabulary.
     approved = SourceCodeConceptMapping.objects.filter(
@@ -627,11 +627,11 @@ def resolve_wearable_mappings(device_type):
             if metric_key and row.target_concept:
                 db_mappings[metric_key] = row.target_concept
     else:
-        # Garmin: source_code == metric_key; Oura's is the key behind a prefix.
+        # Garmin: source_code == metric_key; Oura's and WHOOP's are the key behind a prefix.
+        prefix = {'oura': 'oura_', 'whoop': 'whoop_'}.get(device_type, '')
         for row in approved:
             if row.target_concept:
-                db_mappings[row.source_code.removeprefix('oura_') if device_type == 'oura'
-                            else row.source_code] = row.target_concept
+                db_mappings[row.source_code.removeprefix(prefix)] = row.target_concept
 
     return db_mappings
 

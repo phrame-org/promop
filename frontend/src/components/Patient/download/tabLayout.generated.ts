@@ -1026,58 +1026,48 @@ export const TAB_LAYOUT: TabLayout = {
   ],
   "WearableTab": [
     {
-      "title": "Cardiovascular (30-Day)",
+      "title": "Activity & Energy (30-Day)",
       "component": "WearableTab",
       "fields": [
         [
-          "Resting Heart Rate (bpm)",
-          "resting_heart_rate_avg_30d"
+          "Median Daily Steps",
+          "median_daily_steps_30d"
         ],
         [
-          "HRV SDNN (ms)",
-          "hrv_sdnn_avg_30d"
+          "Exercise (Intensity) Minutes / Day",
+          "active_minutes_per_day_30d"
         ],
         [
-          "HRV RMSSD (ms)",
-          "hrv_rmssd_avg_30d"
+          "Activity Time, Medium + High (min/day)",
+          "activity_minutes_per_day_30d"
         ],
         [
-          "Avg Daily Heart Rate (bpm)",
-          "heart_rate_mean_avg_30d"
+          "Workout Minutes (per workout day)",
+          "workout_minutes_per_day_30d"
         ],
         [
-          "Avg Daily Max Heart Rate (bpm)",
-          "heart_rate_max_avg_30d"
+          "Activity Trend",
+          "activity_trend_30d"
         ],
         [
-          "Avg Systolic Blood Pressure (mmHg)",
-          "systolic_bp_avg_30d"
+          "Distance (km/day)",
+          "distance_km_per_day_30d"
         ],
         [
-          "Avg Diastolic Blood Pressure (mmHg)",
-          "diastolic_bp_avg_30d"
+          "Flights Climbed / Day",
+          "flights_climbed_per_day_30d"
         ],
         [
-          "Avg Daily Min Heart Rate (bpm)",
-          "heart_rate_min_avg_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Respiratory (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Min SpO₂ (%)",
-          "oxygen_saturation_min_30d"
+          "Active Energy (kcal/day)",
+          "active_energy_per_day_30d"
         ],
         [
-          "Avg SpO₂ (%)",
-          "oxygen_saturation_avg_30d"
+          "Basal Energy (kcal/day)",
+          "basal_energy_per_day_30d"
         ],
         [
-          "Respiratory Rate (breaths/min)",
-          "respiratory_rate_avg_30d"
+          "Sedentary Time (hours/day)",
+          "sedentary_hours_per_day_30d"
         ]
       ]
     },
@@ -1116,24 +1106,6 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Fitness (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "VO₂ Max (mL/kg/min)",
-          "vo2_max_avg_30d"
-        ],
-        [
-          "Distance (km/day)",
-          "distance_km_per_day_30d"
-        ],
-        [
-          "Flights Climbed / Day",
-          "flights_climbed_per_day_30d"
-        ]
-      ]
-    },
-    {
       "title": "Body (30-Day)",
       "component": "WearableTab",
       "fields": [
@@ -1168,46 +1140,56 @@ export const TAB_LAYOUT: TabLayout = {
       ]
     },
     {
-      "title": "Energy (30-Day)",
+      "title": "Heart & Breathing (30-Day)",
       "component": "WearableTab",
       "fields": [
         [
-          "Active Energy (kcal/day)",
-          "active_energy_per_day_30d"
+          "Resting Heart Rate (bpm)",
+          "resting_heart_rate_avg_30d"
         ],
         [
-          "Basal Energy (kcal/day)",
-          "basal_energy_per_day_30d"
+          "Avg Daily Max Heart Rate (bpm)",
+          "heart_rate_max_avg_30d"
         ],
         [
-          "Sedentary Time (hours/day)",
-          "sedentary_hours_per_day_30d"
-        ]
-      ]
-    },
-    {
-      "title": "Activity (30-Day)",
-      "component": "WearableTab",
-      "fields": [
-        [
-          "Median Daily Steps",
-          "median_daily_steps_30d"
+          "Avg Daily Min Heart Rate (bpm)",
+          "heart_rate_min_avg_30d"
         ],
         [
-          "Exercise (Intensity) Minutes / Day",
-          "active_minutes_per_day_30d"
+          "Avg Daily Heart Rate (bpm)",
+          "heart_rate_mean_avg_30d"
         ],
         [
-          "Activity Time, Medium + High (min/day)",
-          "activity_minutes_per_day_30d"
+          "Avg Systolic Blood Pressure (mmHg)",
+          "systolic_bp_avg_30d"
         ],
         [
-          "Workout Minutes (per workout day)",
-          "workout_minutes_per_day_30d"
+          "Avg Diastolic Blood Pressure (mmHg)",
+          "diastolic_bp_avg_30d"
         ],
         [
-          "Activity Trend",
-          "activity_trend_30d"
+          "HRV RMSSD (ms)",
+          "hrv_rmssd_avg_30d"
+        ],
+        [
+          "HRV SDNN (ms)",
+          "hrv_sdnn_avg_30d"
+        ],
+        [
+          "Min SpO₂ (%)",
+          "oxygen_saturation_min_30d"
+        ],
+        [
+          "Avg SpO₂ (%)",
+          "oxygen_saturation_avg_30d"
+        ],
+        [
+          "Respiratory Rate (breaths/min)",
+          "respiratory_rate_avg_30d"
+        ],
+        [
+          "VO₂ Max (mL/kg/min)",
+          "vo2_max_avg_30d"
         ]
       ]
     },
