@@ -299,8 +299,10 @@ def test_a_staff_no_leaves_an_imported_root_coded_procedure_alone(concepts, sett
 def test_the_answer_is_not_a_procedure_history_entry(concepts, settings):
     _correct(concepts, settings)
     record = PatientRecordFactory()
-    _procedure(record.person, concepts['child'])
     assert _patch(record, {FIELD: True}).status_code == 200
+    assert ProcedureOccurrence.objects.filter(
+        person=record.person, procedure_concept_id=ROOT_ID).exists()
+    _procedure(record.person, concepts['child'])
 
     refreshed = refresh_patient_record(record.person)
 
