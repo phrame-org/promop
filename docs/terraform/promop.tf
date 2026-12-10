@@ -498,9 +498,12 @@ resource "google_cloud_run_v2_service" "promop" {
 
       # Explicit, so either Dockerfile works: the standalone image's own CMD
       # would migrate on every cold start, which the release job already did.
+      # The config file loads the application before gunicorn listens, so
+      # the startup probe below passes only once a request can be answered.
       command = ["gunicorn"]
       args = [
         "promop.wsgi:application",
+        "--config", "ops/gunicorn_cloud_run.py",
         "--bind", "0.0.0.0:8080",
         "--workers", "2",
         "--threads", "2",
@@ -511,6 +514,17 @@ resource "google_cloud_run_v2_service" "promop" {
 
       ports {
         container_port = 8080
+      }
+
+      # 120 attempts 5 s apart is 600 s, the most Cloud Run allows. The
+      # default gives up at 240 s, and the application has taken 242 s to load.
+      startup_probe {
+        tcp_socket {
+          port = 8080
+        }
+        period_seconds    = 5
+        timeout_seconds   = 1
+        failure_threshold = 120
       }
 
       resources {

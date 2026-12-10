@@ -89,7 +89,10 @@ ENV GIT_COMMIT=${GIT_COMMIT}
 
 EXPOSE 8080
 
+# The config file loads the application before gunicorn listens, so Cloud Run's
+# TCP startup probe passes only once a request can be answered (#3135).
 CMD ["gunicorn", "promop.wsgi:application", \
+     "--config", "ops/gunicorn_cloud_run.py", \
      "--bind", "0.0.0.0:8080", \
      "--workers", "2", \
      "--threads", "2", \
