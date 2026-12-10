@@ -174,6 +174,20 @@ def test_answers_in_submission_order_still_take_effect(mapped, patient, first, t
     assert _live_answers(record) == {SMM: int(expected), MGUS: int(expected)}
 
 
+@pytest.mark.parametrize('answers', [YES, NO], ids=['yes', 'no'])
+def test_a_written_answer_is_not_logged_as_a_failed_projection(mapped, patient, monkeypatch, answers):
+    """A pinned answer stays pending after it is written; that is not a failure."""
+    record, _ = patient
+    warnings = []
+    monkeypatch.setattr(srm.logger, 'warning',
+                        lambda message, *args, **kwargs: warnings.append(message % args))
+
+    srm.apply_response(response_at(mapped, record, answers, _days_ago(2)))
+
+    assert _values(record) == {SMM: answers is YES, MGUS: answers is YES}
+    assert not [text for text in warnings if 'did not project' in text]
+
+
 def test_applying_the_same_response_again_is_not_held_back_by_itself(mapped, patient):
     record, _ = patient
     for answers in (YES, NO):

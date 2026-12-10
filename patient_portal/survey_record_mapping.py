@@ -670,7 +670,11 @@ def apply_response(response) -> Applied | None:
                     'survey_record_mapping: response %s: fields %s have no OMOP '
                     'projection and stay pending; responses can only be ordered by '
                     'an ordered backfill until they do', response.pk, unprojected)
-            failed = [field for field in pending if field in projections]
+            from omop_core.services.write_descriptor import PINNED_PROJECTION_FIELDS
+            # A pinned current-state answer stays pending after its fact is
+            # written, on purpose (apply_patient_record_patch): not a failure.
+            failed = [field for field in pending
+                      if field in projections and field not in PINNED_PROJECTION_FIELDS]
             if failed:
                 logger.warning(
                     'survey_record_mapping: response %s: fields %s did not project '
