@@ -327,6 +327,52 @@ def test_the_legacy_fact_applier_refuses_the_occurrence_recipe(concepts, setting
     assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
 
 
+def test_the_editor_is_not_offered_what_the_fact_applier_refuses(concepts, settings):
+    from omop_core.services.field_write_service import owned_writable_fields
+    _correct(concepts, settings)
+
+    assert FIELD not in owned_writable_fields()
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+def test_a_concept_derivation_cannot_read_keeps_the_answer_pending(concepts, settings, shared_form):
+    settings.CELERY_BROKER_URL = ''
+    # A curator's own approved procedure, outside the hierarchy the reader uses.
+    FieldConceptMapping.objects.create(
+        field_name=FIELD, concept=concepts['other'], vocabulary_id='SNOMED',
+        concept_code='399208008', omop_table='Procedure', value_kind='boolean',
+        status='approved', provenance='curator', notes='Local decision.',
+    )
+    assert 'projection' not in build_writable_field_descriptor()[FIELD]
+    record = PatientRecordFactory()
+
+    assert _patch(record, {FIELD: True}, shared_form=shared_form).status_code == 200
+
+    assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
+    refreshed = refresh_patient_record(record.person)
+    assert refreshed.bone_imaging_result is True
+    assert FIELD in refreshed.user_edited_fields
+
+
+def test_the_approval_backfill_does_not_project_a_carried_answer(concepts, settings):
+    from omop_core.services.omop_projection import project_field_to_omop
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=True, user_edited_fields=[])
+    _run('carry_answers')
+
+    mapping = FieldConceptMapping.objects.get(field_name=FIELD)
+    assert project_field_to_omop(mapping) == 0
+    mapping.notes += ' (edited)'
+    mapping.save()
+
+    assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
+    record.refresh_from_db()
+    assert record.bone_imaging_result is True
+    assert FIELD in record.user_edited_fields
+
+
 # -- Stored answers ------------------------------------------------------------
 
 

@@ -440,16 +440,15 @@ def apply_field_writes(person, changes, today=None, descriptor=None, dates=None,
             result.rejected[field] = 'Clearing a value is not supported yet (#4833).'
             continue
         projection = d.get('projection')
-        if (d.get('writable') and projection
-                and projection.get('omop_table') not in (None, 'measurement', 'observation')):
+        if d.get('writable') and projection and not writes_as_fact(projection):
             # An occurrence recipe (a condition, drug exposure or procedure) is
             # written by the record-first paths, which store the answer on
             # PatientRecord and project only a Yes (#3066). This applier writes
             # Measurements and Observations only; it must not turn the answer
             # into a Measurement under an occurrence concept.
             result.rejected[field] = (
-                'This answer is saved through the patient form, which records it '
-                'and writes the OMOP occurrence for a Yes.'
+                'This answer is stored on the patient record, with an OMOP '
+                'occurrence for a Yes; this fact writer does not store it.'
             )
             continue
         if d.get('writable') and (kind == KIND_EDITABLE or projection):
@@ -520,6 +519,15 @@ def apply_field_writes(person, changes, today=None, descriptor=None, dates=None,
     return result
 
 
+def writes_as_fact(projection):
+    """Whether this applier can write *projection*: a Measurement or an Observation.
+
+    One predicate for the writer and for ``owned_writable_fields``, so an editor
+    is never offered a field the writer refuses (#3066).
+    """
+    return (projection or {}).get('omop_table') in (None, 'measurement', 'observation')
+
+
 def owned_writable_fields(descriptor=None):
     """The set of projection fields THIS applier actually persists (so an editor can offer exactly
     those and keep the rest non-editable). It is narrower than the descriptor's `writable` flag:
@@ -533,7 +541,8 @@ def owned_writable_fields(descriptor=None):
         f for f, e in descriptor.items()
         if f != 'genetic_mutations' and e.get('writable') and (
             e.get('kind') == KIND_EDITABLE
-            or (e.get('kind') == 'direct' and e.get('projection'))
+            or (e.get('kind') == 'direct' and e.get('projection')
+                and writes_as_fact(e['projection']))
             or f in owned
         )
     }

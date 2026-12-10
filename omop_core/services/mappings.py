@@ -578,7 +578,6 @@ DERIVED_FIELD_TO_CODE = {
 SUGGESTED_FIELD_SHAPES: dict[str, tuple[str, str | None]] = {
     'pulmonary_function_test_result': ('Observation', None),
     'spleen_size': ('Measurement', 'cm'),
-    'bone_imaging_result': ('Procedure', None),
 }
 
 # field → (concept_code, vocabulary_id)

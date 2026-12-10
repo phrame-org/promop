@@ -368,6 +368,12 @@ def project_field_to_omop(mapping) -> int:
     if uses_dedicated_writer(mapping.field_name):
         # Curation is not evidence of who authored pending projection values.
         return 0
+    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
+    if mapping.field_name in PERFORMED_PROCEDURE_ROOT_CODES:
+        # A pending answer here may be a carried legacy Yes (#3066, 0403) whose
+        # author is unknown. With no author the backfill would write an EHR
+        # procedure dated today that a patient's later No cannot retract.
+        return 0
     if mapping.field_name in PINNED_PROJECTION_FIELDS:
         # A reviewed built-in recipe owns these fields. A curator mapping must
         # not re-project a pending current-state answer: the backfill has no

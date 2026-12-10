@@ -40,6 +40,7 @@ from omop_core.services.patient_record_service import (
     PATIENT_RECORD_OMOP_MAPPED_FIELDS,
     PERFORMED_PROCEDURE_ROOT_CODES,
     _LAB_FIELD_ALIASES,
+    _snomed_descendant_ids,
 )
 from omop_core.services.blood_count_source_pairs import (
     PAIRS as COUNT_SOURCE_PAIRS,
@@ -958,7 +959,21 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
             entry['unit'] = unit
             entry['projection']['unit'] = unit
             entry['projection']['unit_concept_id'] = unit_ids.get(unit)
-        if row.field_name in PERFORMED_PROCEDURE_ROOT_CODES and target == 'procedure':
+        if row.field_name in PERFORMED_PROCEDURE_ROOT_CODES:
+            readable = _snomed_descendant_ids(
+                PERFORMED_PROCEDURE_ROOT_CODES[row.field_name], 'Procedure') or ()
+            if target != 'procedure' or concept_id not in readable:
+                # A fact derivation cannot read back would be acknowledged and
+                # then cleared by the next refresh; keep the answer on the record.
+                del entry['projection']
+                entry['reason'] = (
+                    'Written directly to PatientRecord. The approved concept is '
+                    'not a procedure in the SNOMED '
+                    f'{PERFORMED_PROCEDURE_ROOT_CODES[row.field_name]} hierarchy '
+                    'that derivation reads, so no projection is attempted.'
+                )
+                entries[row.field_name] = entry
+                continue
             # A performed-procedure answer (#3066): Yes writes the procedure,
             # which derivation reads back through the SNOMED hierarchy. No and
             # Unknown cannot be an occurrence, so they stay pending on the
