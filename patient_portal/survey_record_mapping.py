@@ -696,7 +696,8 @@ def apply_response(response) -> Applied | None:
                 logger.warning(
                     'survey_record_mapping: response %s: fields %s did not project '
                     '(the write failed) and stay pending; their edit is kept until a '
-                    'retry or the next derivation', response.pk, failed)
+                    'retry or the next derivation (a current-state Yes: until it is '
+                    'answered again)', response.pk, failed)
         if lines:
             record.refresh_from_db()
             # The outcome a mapping names (a code, value or label) as the record's
@@ -1047,7 +1048,8 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
             # instant and keeps an unorderable same-day value (#3030).
             from omop_core.services.omop_projection import affirmative_answer_stands_after
             if affirmative_answer_stands_after(
-                    person, field, projection, submitted_on, submitted_at):
+                    person, field, projection, submitted_on, submitted_at,
+                    answer=patch.get(field)):
                 newer.add(field)
             continue
         fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))

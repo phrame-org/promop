@@ -556,3 +556,40 @@ def test_a_failed_withdrawal_date_does_not_lose_the_saved_answer(patient, monkey
                                               patient_author=True, authorship={})
 
     assert PatientRecord.objects.get(pk=record.pk).smoldering_multiple_myeloma is False
+
+
+def test_a_typed_yes_reusing_its_row_of_the_day_records_its_moment(patient):
+    """Its author's row of the day is reused, but the answer is given now:
+    a date-only row must not stay unorderable against a later No."""
+    record, _ = patient
+    person = record.person
+    smm = _projection(SMM)
+    project_single_value(person, SMM, True, smm, type_concept_id=32865,
+                         as_of=timezone.localdate())
+    row = ConditionOccurrence.objects.get(
+        person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False)
+    assert row.condition_start_datetime is None
+    before = timezone.now()
+
+    project_single_value(person, SMM, True, smm, type_concept_id=32865)
+
+    row.refresh_from_db()
+    assert row.condition_start_datetime is not None
+    assert row.condition_start_datetime >= before
+
+
+@pytest.mark.parametrize('first, second', [(YES, NO), (NO, YES)], ids=['yes-then-no', 'no-then-yes'])
+def test_conflicting_answers_of_one_instant_keep_the_current_value_on_replay(
+        mapped, patient, first, second):
+    """Two responses submitted at the same instant cannot be ordered: the
+    second does not flip the first, on any replay; a replay of the first
+    still applies."""
+    record, _ = patient
+    at = _days_ago(2)
+    responses = [response_at(mapped, record, answers, at) for answers in (first, second)]
+    expected = first is YES
+
+    for _ in range(2):
+        for response in responses:
+            srm.apply_response(SurveyResponse.objects.get(pk=response.pk))
+            assert _values(record)[SMM] is expected

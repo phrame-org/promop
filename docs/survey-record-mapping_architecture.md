@@ -142,17 +142,29 @@ A same-day fact with no moment cannot be ordered and does not hold the answer
 back (#3019); a fact on a later day always does.
 
 A current-state answer (an `affirmative_only` recipe: the myeloma-related
-disorders) writes a fact for a Yes only, so it has its own witness (#3030). A
+disorders, and `bone_imaging_result` since #3066) writes a fact for a Yes only,
+so it has its own witness (#3030). A
 No or an Unknown keeps its day and moment per person and field
 (`AffirmativeAnswerRetraction`, moved only forward), and a dated No withdraws
 only the rows it is newer than. The answer is held back by a withdrawal or a
 live fact under the recipe's concept, any author's, that is newer than it. Two
 moments compare as instants. When either side has none, evidence of the same
 day cannot be ordered and keeps the current value, the reverse of the rule
-above (the clinical owner's decision on #3030). A typed answer is dated when it
-was saved (in the client's calendar; the instant decides), and an unchanged
-shared-form save does not re-date it. An Unknown is ordered by this witness
-too, and keeps the ownership rule of a clear but not its write-time rule.
+above (the clinical owner's decision on #3030). Evidence at the answer's very
+instant holds back only a conflicting answer (a withdrawal holds a Yes back, a
+fact a No or an Unknown), so a replay of the same answer still applies. A typed
+answer is dated when it was saved (in the client's calendar; the instant
+decides), also when it reuses its author's row of the day. An unchanged
+shared-form save is no author's answer: it neither writes nor withdraws a fact,
+whoever saves the form. An Unknown is ordered by this witness too, and keeps the
+ownership rule of a clear; it drops the write-time rule only when the record's
+current answer left its evidence (`affirmative_answer_is_dated`: a live fact for
+a Yes, a withdrawal for a No). **Known limit:** that check asks whether such
+evidence exists, not whether this answer left it. A Yes saved without a fact
+(its write failed, or it predates 32865) next to an older import of the same
+concept, or a No whose withdrawal failed next to an older one, can still be
+cleared by an older Unknown applied late. Storing every answer's value and
+moment, Yes included, closes it (tracked separately).
 Without the self-report type concept (32865) a patient's Yes writes no fact:
 a No is still dated, but an older No applied after a newer Yes is not held
 back, and a clear keeps its write-time rule. `igm_multiple_myeloma` has no concept and no projection, so

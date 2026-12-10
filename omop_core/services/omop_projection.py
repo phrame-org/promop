@@ -609,9 +609,15 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 instance.unit_source_value = unit_source or None
                 instance.unit_concept_id = unit_concept_id or None
             datetime_field = date_field.replace('_date', '_datetime')
-            moment_agrees = (as_of_datetime is None
-                             or not hasattr(instance, datetime_field)
-                             or getattr(instance, datetime_field) == as_of_datetime)
+            # A typed current-state answer is given now: reusing its author's
+            # row of the day must still record when (#3030). Unchanged echoes
+            # never reach here (the shared form drops them).
+            typed_answer = (projection.get('affirmative_only') and hasattr(instance, datetime_field)
+                            and fact_date is None and as_of is None and as_of_datetime is None)
+            moment_agrees = not typed_answer and (
+                as_of_datetime is None
+                or not hasattr(instance, datetime_field)
+                or getattr(instance, datetime_field) == as_of_datetime)
             if (existing and not note_changed
                     and all(getattr(instance, f) == v for f, v in previous.items())
                     and moment_agrees):
@@ -738,7 +744,8 @@ def record_affirmative_withdrawal(person, field_name, *, as_of=None, as_of_datet
         logger.warning('Could not date the withdrawn answer of %s; edit remains pending', field_name)
 
 
-def affirmative_answer_stands_after(person, field_name, projection, answered_on, answered_at):
+def affirmative_answer_stands_after(person, field_name, projection, answered_on, answered_at,
+                                    answer=None):
     """Whether an ``affirmative_only`` field has an answer an answer of
     ``(answered_on, answered_at)`` must not override (#3030).
 
@@ -751,18 +758,27 @@ def affirmative_answer_stands_after(person, field_name, projection, answered_on,
     has no moment, evidence on a later day stands, and so does evidence of the
     same day, which cannot be ordered: such an answer keeps the current value
     rather than flip it (decision on #3030).
+
+    Evidence at the answer's very instant cannot be ordered either, but only a
+    conflicting *answer* (True for a Yes, anything else for a No or an
+    Unknown) is held back by it: a withdrawal at that instant holds a Yes back,
+    a fact holds a No or an Unknown back, and a replay of the same answer
+    still applies.
     """
     from omop_core.models import AffirmativeAnswerRetraction
 
-    def stands(day, moment):
+    yes = answer is True
+
+    def stands(day, moment, conflicts):
         # After the answer, or of its day and unorderable against it.
         return (answer_is_after(day, moment, answered_on, answered_at)
-                or ((moment is None or answered_at is None) and day == answered_on))
+                or ((moment is None or answered_at is None) and day == answered_on)
+                or (conflicts and moment is not None and moment == answered_at))
 
     mark = (AffirmativeAnswerRetraction.objects
             .filter(person=person, field_name=field_name)
             .values_list('answered_on', 'answered_at').first())
-    if mark is not None and stands(*mark):
+    if mark is not None and stands(*mark, conflicts=yes):
         return True
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -775,6 +791,8 @@ def affirmative_answer_stands_after(person, field_name, projection, answered_on,
     else:
         newer = (Q(**{f'{datetime_field}__gt': answered_at})
                  | Q(**{f'{datetime_field}__isnull': True, f'{date_field}__gte': answered_on}))
+        if not yes:
+            newer |= Q(**{datetime_field: answered_at})
     return (model.objects
             .filter(person=person, is_erroneous=False, confidence__isnull=True,
                     **{concept_field: concept_id})
