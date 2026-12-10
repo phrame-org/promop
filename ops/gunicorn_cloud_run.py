@@ -18,8 +18,10 @@ the two together: the default probe gives up at 240 s and would kill an
 instance whose import ran longer.
 
 Nothing the import does may open a database connection or start a thread: the
-workers are forked from this process and would share it.
-``tests/test_gunicorn_cloud_run.py`` holds the import to that.
+workers are forked from this process and would share it. For the same reason
+the master stops reporting to Sentry once the application is loaded, and each
+worker starts a Sentry client of its own (#3173).
+``tests/test_gunicorn_cloud_run.py`` holds the master to that.
 """
 import sys
 
@@ -44,47 +46,70 @@ def on_starting(server):
     # used to import it here as a side effect of patching it.
     import redis  # noqa: F401
 
+    _stop_reporting(server)
 
-def pre_fork(server, worker):
-    """Leave the master with one thread before a worker is forked.
 
-    Settings are imported in the master, so Sentry is initialised there and
-    reports what the master logs: a worker it killed, for one. Reporting
-    starts the SDK's sender thread, and the replacement worker is forked a
-    moment later. A fork copies that thread's state without the thread:
+def _stop_reporting(server):
+    """Close the master's Sentry client, now that the application is loaded.
 
-    - forked while it is mid-send, the worker inherits the queued event and
-      could send it a second time, so the queue is flushed first;
-    - forked while it waits on its queue, the worker inherits a waiter that
-      nothing there will ever wake. Its own sender queues behind it, and the
-      worker's first event stays queued until it submits a second (#3173).
-      So the sender is stopped and joined; the master's next event starts it
-      again.
+    Importing settings initialised Sentry in this process. Left open, the
+    master reports what gunicorn logs about its workers, and that cost more
+    than the reports were worth:
 
-    Only when that thread is already running: ``flush`` starts it otherwise.
-    The flush and the join each give up after two seconds, so a Sentry that
-    does not answer delays a fork by four at most and can leave the thread
-    running. The thread is reached through the SDK's internals: an SDK that
-    moves them means nothing is done here. Nothing here may stop the master,
-    which exits on an error in this hook, so a failure is logged and the
-    fork goes ahead.
+    - gunicorn logs a worker's death from inside its SIGCHLD handler. The
+      first report starts the SDK's sender thread while holding a lock, and a
+      second worker dying in that moment runs the handler again, inside the
+      first, where it waits for the same lock for good. The master then
+      neither reaps nor replaces workers, with the port still open.
+    - a fork copies the client without its sender thread. A worker forked
+      after the master had reported inherited a queue whose waiter nothing
+      there would wake, and held its own first event behind it; it also
+      inherited the master's open connection to Sentry, which both processes
+      then wrote on.
+
+    Closed, the master has no queue, thread or connection to pass on, at the
+    first fork or any later one. What it logs (``WORKER TIMEOUT``, a worker
+    killed) goes to the instance's log only, as it did before the application
+    was loaded here. An import that fails is still reported: this runs after
+    the load. ``post_fork`` gives each worker its own client.
+
+    gunicorn's master exits on an error in ``on_starting``, so a failure is
+    logged and the start goes ahead.
     """
     sentry_sdk = sys.modules.get('sentry_sdk')
     if sentry_sdk is None:
         return
     try:
-        transport = getattr(sentry_sdk.get_client(), 'transport', None)
-        sender = getattr(transport, '_worker', None)
-        if getattr(sender, 'is_alive', False) is not True:
-            return
-        sentry_sdk.flush(timeout=2)
-        thread = getattr(sender, '_thread', None)
-        stop = getattr(sender, 'kill', None)
-        if thread is not None and callable(stop):
-            stop()
-            thread.join(2)
+        sentry_sdk.get_client().close(timeout=2)
     except Exception as error:  # noqa: BLE001
-        log = getattr(server, 'log', None)
-        if log is not None:
-            # The class only: a transport error can quote the address it sent to.
-            log.warning('pre_fork: Sentry sender not stopped (%s)', type(error).__name__)
+        _warn(server, 'on_starting: Sentry left open in the master (%s)', error)
+
+
+def post_fork(server, worker):
+    """Start the worker's own Sentry client.
+
+    The worker is a copy of the master, whose client is closed. Initialising
+    here gives the worker what it had when it imported settings itself: a
+    client created in the process that uses it, with its own queue, sender
+    thread and connection. The integrations were installed when the master
+    loaded and are not installed twice.
+
+    An error here would stop the worker from booting, and gunicorn then stops
+    the master, so a failure is logged and the worker serves without Sentry.
+    """
+    try:
+        from django.conf import settings
+
+        if getattr(settings, 'SENTRY_ENABLED', False):
+            from promop.sentry import init_sentry
+
+            init_sentry(settings.DEBUG)
+    except Exception as error:  # noqa: BLE001
+        _warn(server, 'post_fork: worker has no Sentry client (%s)', error)
+
+
+def _warn(server, message, error):
+    log = getattr(server, 'log', None)
+    if log is not None:
+        # The class only: an SDK error can quote the address it sends to.
+        log.warning(message, type(error).__name__)

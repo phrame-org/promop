@@ -4434,13 +4434,17 @@ once, during startup, when the instance has CPU without a request.
   at the idle rate while nothing is being served. Cloud Run treats it as a target, not a
   guarantee (an instance can be restarted), and whether a rollout starts the new revision's
   instance before it moves traffic is not documented, so a deploy can still meet one load.
-- **Sentry is initialised in the gunicorn master** as well as the workers, since settings
-  are imported there, and reports what the master logs (`WORKER TIMEOUT`). Reporting
-  starts the SDK's sender thread, and a fork copies a thread's state without the thread. So
-  when the master has sent something, the config's `pre_fork` hook flushes the queue and
-  then stops and joins the sender, for up to 2 s each: a worker forked with the sender
-  waiting on its queue holds its first event until it submits a second (#3173). A Sentry
-  that does not answer inside that time can still leave the thread running at the fork.
+- **The gunicorn master reports nothing to Sentry; each worker has its own client (#3173).**
+  Importing settings initialises Sentry in the master, so `on_starting` closes that client
+  once the application is loaded (a failed import is still reported) and `post_fork` calls
+  `init_sentry` again in each worker. What the master logs about its workers
+  (`WORKER TIMEOUT`, a worker killed) is in the instance's log only, as before #3135. A
+  master that reported had three ways to fail: gunicorn logs a worker's death from inside
+  its SIGCHLD handler, and two deaths a few milliseconds apart could leave the master
+  waiting for a lock the SDK already held, reaping and replacing nothing with the port
+  open; a worker forked after the master had reported held its own first event until it
+  sent a second; and it shared the master's connection to Sentry. Do not give the master a
+  client back, and start nothing in it that a fork would copy.
 - **A service that sets its own `command`/`args` replaces the image's `CMD`** and must pass
   `--config ops/gunicorn_cloud_run.py` itself, as `docs/terraform/promop.tf` does. The two
   HealthTree services set neither.

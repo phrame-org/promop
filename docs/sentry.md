@@ -43,6 +43,14 @@ integration would otherwise turn into a second event for the same failure.
 `DjangoIntegration` calls `ignore_logger('django.request')` for exactly that
 reason, so each failure is one event. `TestOneEventPerFailure` holds that.
 
+On Cloud Run the gunicorn master reports nothing (#3173). The image loads the
+application in the master, which initialises the SDK there, so
+`ops/gunicorn_cloud_run.py` closes that client once the load has finished and
+starts one in each worker after the fork. What the master logs about its
+workers (`WORKER TIMEOUT`, a worker killed) is in the instance's log only; a
+failure while the application loads is still reported. On Render each worker
+imports settings itself and nothing differs.
+
 ## Integrations
 
 `promop/sentry.py` names the integrations it wants (Django, Celery, logging)

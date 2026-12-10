@@ -23,12 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / 'ops' / 'gunicorn_cloud_run.py'
 WORKFLOWS = ['deploy-prod.yml', 'deploy-staging.yml']
 
-# What the master holds after loading, printed by a fresh interpreter. Attempts
+# What the master holds when it forks, printed by a fresh interpreter. Attempts
 # to connect are recorded, not only connections left open: one made inside a
 # try/except would fail quietly against the unreachable database used here and
 # succeed in production.
 _LOAD = """
-import importlib.util, json, os, stat, sys, threading
+import importlib.util, json, logging, os, stat, sys, threading, time
 from django.db.backends.base.base import BaseDatabaseWrapper
 
 attempts = []
@@ -53,53 +53,55 @@ spec = importlib.util.spec_from_file_location('gunicorn_cloud_run', sys.argv[1])
 config = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(config)
 config.on_starting(None)
-config.pre_fork(None, None)
+
+# What gunicorn's master does between forks: it logs a worker it killed, at a
+# level Sentry reports, from its main loop and from its SIGCHLD handler.
+import sentry_sdk
 from django.conf import settings
-# Python threads, and on Linux every thread of the process.
+logging.getLogger('gunicorn.error').critical('WORKER TIMEOUT (pid:%s)', 7)
+logging.getLogger('gunicorn.error').error('Worker (pid:%s) was sent SIGKILL!', 7)
+reported = sentry_sdk.capture_message('from the master')
+
 tasks = '/proc/self/task'
-print(json.dumps({
-    'os_threads': len(os.listdir(tasks)) if os.path.isdir(tasks) else None,
+state = {
     'views': 'patient_portal.api.views' in sys.modules,
     'sentry': settings.SENTRY_ENABLED,
+    'master_transport': repr(sentry_sdk.get_client().transport),
+    'master_reported': reported,
+    # Python threads, and on Linux every thread of the process.
     'threads': [t.name for t in threading.enumerate()],
+    'os_threads': len(os.listdir(tasks)) if os.path.isdir(tasks) else None,
     'connection_attempts': attempts,
     'new_sockets': [fd for fd in sockets() if fd not in before],
-}))
+}
 
-# Once the master has reported something, its sender thread is running:
-# pre_fork has to wait for it and then stop it.
-import sentry_sdk, time
-flushes = []
-flush = sentry_sdk.flush
-sentry_sdk.flush = lambda *args, **kwargs: (flushes.append(kwargs), flush(*args, **kwargs))[1]
-sentry_sdk.capture_message('a worker was killed')
-running = [t.name for t in threading.enumerate()]
-config.pre_fork(None, None)
-stopped = [t.name for t in threading.enumerate()]
-
-# What a worker forked now can do with its first event. Sent or refused, it
-# leaves the queue; held behind a waiter copied from the master, it stays.
+# A worker: forked from that state, it starts its own client. Its first event
+# has to leave its queue, sent or refused; held, it stays.
 read, write = os.pipe()
 child = os.fork()
 if child == 0:
-    held = -1
+    worker = {}
     try:
+        os.close(read)
+        config.post_fork(None, None)
+        client = sentry_sdk.get_client()
+        worker['has_transport'] = client.transport is not None
         sentry_sdk.capture_message('the first event of a worker')
-        queue = sentry_sdk.get_client().transport._worker._queue
+        queue = client.transport._worker._queue
         deadline = time.monotonic() + 5
         while queue.qsize() and time.monotonic() < deadline:
             time.sleep(0.05)
-        held = queue.qsize()
+        worker['held'] = queue.qsize()
+        worker['sender'] = client.transport._worker.is_alive
     finally:
-        os.write(write, str(held).encode())
+        os.write(write, json.dumps(worker).encode())
         os._exit(0)
+os.close(write)
 os.waitpid(child, 0)
-print(json.dumps({
-    'flushes': len(flushes),
-    'running': running,
-    'stopped': stopped,
-    'held_by_worker': int(os.read(read, 8)),
-}))
+state['worker'] = json.loads(os.read(read, 4096) or b'null')
+# The master's own client is as it was.
+state['master_transport_after'] = repr(sentry_sdk.get_client().transport)
+print(json.dumps(state))
 """
 
 
@@ -144,6 +146,8 @@ def test_config_preloads_and_hooks_on_starting():
     # when the pin moves.
     assert config.preload_app is True
     assert callable(config.on_starting)
+    # gunicorn calls it in each worker, straight after the fork.
+    assert callable(config.post_fork)
 
 
 def test_load_imports_the_views_and_is_safe_to_fork_from():
@@ -163,37 +167,33 @@ def test_load_imports_the_views_and_is_safe_to_fork_from():
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=120,
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    lines = done.stdout.strip().splitlines()
-    state, later = json.loads(lines[-2]), json.loads(lines[-1])
+    state = json.loads(done.stdout.strip().splitlines()[-1])
     # The URLconf, and so every view module, is imported before the fork.
     assert state['views'] is True
     assert state['sentry'] is True
+    # The master reports nothing once it has loaded, whatever it logs (#3173).
+    assert state['master_transport'] == 'None'
+    assert state['master_reported'] is None
+    assert state['master_transport_after'] == 'None'
     # The workers are forked from this process: a connection or socket opened
     # here would be shared by all of them, and a thread started here exists in
-    # none.
+    # none. This is the state after the master has logged a worker's death,
+    # so it holds for a replacement worker as for the first ones.
     assert state['connection_attempts'] == []
     assert state['new_sockets'] == []
     assert state['threads'] == ['MainThread']
     assert state['os_threads'] in (None, 1)
-    # pre_fork ran once before that state was read, with nothing to send, and
-    # left the process single-threaded; with an event in flight it flushes.
-    assert later['flushes'] == 1
-    # Reporting started the sender; pre_fork stopped it again (#3173), and a
-    # worker forked then gets its first event off its queue.
-    assert len(later['running']) == 2
-    assert later['stopped'] == ['MainThread']
-    assert later['held_by_worker'] == 0
+    # A worker has a client of its own, and its first event is not held.
+    assert state['worker'] == {'has_transport': True, 'held': 0, 'sender': True}
 
 
-def test_pre_fork_never_stops_the_master(monkeypatch):
-    # gunicorn's master exits on an error in this hook, and the hook reaches
-    # into the SDK's internals.
-    class Broken:
-        def get_client(self):
-            raise RuntimeError('http://key@sentry.example/1 refused')
-
+@pytest.mark.parametrize('hook', ['on_starting', 'post_fork'])
+def test_a_sentry_failure_stops_neither_the_master_nor_a_worker(hook, monkeypatch, settings):
+    # gunicorn's master exits on an error in on_starting, and a worker that
+    # fails in post_fork takes the master with it.
     class Log:
-        lines = []
+        def __init__(self):
+            self.lines = []
 
         def warning(self, message, *args):
             self.lines.append(message % args)
@@ -201,10 +201,23 @@ def test_pre_fork_never_stops_the_master(monkeypatch):
     class Server:
         log = Log()
 
-    monkeypatch.setitem(sys.modules, 'sentry_sdk', Broken())
-    _config().pre_fork(Server(), None)
-    # The kind of error, never its text.
-    assert Server.log.lines == ['pre_fork: Sentry sender not stopped (RuntimeError)']
+    def broken(*args, **kwargs):
+        raise RuntimeError('http://key@sentry.example/1 refused')
+
+    config = _config()
+    if hook == 'on_starting':
+        monkeypatch.setitem(sys.modules, 'sentry_sdk', type('Sdk', (), {'get_client': broken})())
+        config._stop_reporting(Server)
+    else:
+        import promop.sentry
+
+        monkeypatch.setattr(promop.sentry, 'init_sentry', broken)
+        settings.SENTRY_ENABLED = True
+        config.post_fork(Server, None)
+    # One line, naming the kind of error and never its text.
+    assert len(Server.log.lines) == 1
+    assert Server.log.lines[0].endswith('(RuntimeError)')
+    assert 'sentry.example' not in Server.log.lines[0]
 
 
 @pytest.mark.parametrize('workflow', WORKFLOWS)
