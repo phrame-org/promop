@@ -1,0 +1,166 @@
+"""``bone_imaging_result`` asks whether bone imaging was performed (#3066).
+
+The SME decision (#3066, cancerbot#5924) is that the field means "bone imaging
+performed", whatever the imaging found, mapped to SNOMED 1343575007 "Imaging
+of skeletal system" (a Procedure-domain concept). The seeded proposal pointed
+at LOINC 24646-7 "Bone lesion XR study", which is a lesion code and is already
+read as ``bone_lesion_presence``.
+
+Three changes:
+
+* The field's mapping is re-pointed and approved: a Yes is written as a
+  ProcedureOccurrence under 1343575007, and derivation (DERIVATION_VERSION 50)
+  reads the field as True from any performed procedure in that concept's
+  hierarchy, so imported imaging procedures populate it too. No procedure
+  leaves the field unknown; only the patient's own answer can make it No.
+  The row follows 0396's rules: a curator's other concept or a rejection is
+  left alone and logged, and a missing row is created.
+* The field becomes derived, so it gains a confidence column.
+* Stored answers. The SME carries the True answers forward, because a "yes" to
+  the older question (abnormal imaging) implies imaging was performed, and does
+  not carry False, which was the column's default and never said "no imaging
+  was done". So a False is cleared to unknown (with its pending marker, if it
+  had one), and a True is marked as a pending patient answer: it has no OMOP
+  fact behind it, and without the marker the next refresh would clear it like
+  any derived value with no evidence. Like 0396, this does not project the
+  carried answer; that happens when the answer is saved again or an operator
+  runs ``omop_core.project_field_to_omop`` on the approved mapping.
+
+There is no reverse for the data: the old meaning was wrong for the field, and
+a cleared default cannot be told apart from a cleared answer.
+"""
+import logging
+
+from django.db import migrations, models
+
+logger = logging.getLogger(__name__)
+
+FIELD = 'bone_imaging_result'
+OLD_PAIR = ('LOINC', '24646-7')
+NEW_PAIR = ('SNOMED', '1343575007')
+SPEC = {
+    'omop_table': 'Procedure',
+    'unit': '',
+    'value_kind': 'boolean',
+    'source_value': '',
+    'type_concept_id': None,
+    'value_vocabulary': '',
+    'multiple': False,
+    'status': 'approved',
+    'provenance': 'migration 0403',
+    'notes': (
+        'Corrected per SME review (#3066, CancerBot #5924): SNOMED 1343575007 '
+        '"Imaging of skeletal system" (procedure) replaces LOINC 24646-7 "Bone '
+        'lesion XR study". The field asks whether bone imaging was performed, '
+        'irrespective of the findings; any procedure in the concept\'s '
+        'hierarchy answers Yes, and no procedure leaves it unknown.'
+    ),
+}
+
+
+def correct_mapping(apps, schema_editor):
+    Concept = apps.get_model('omop_core', 'Concept')
+    FieldConceptMapping = apps.get_model('omop_core', 'FieldConceptMapping')
+
+    vocabulary_id, concept_code = NEW_PAIR
+    concept = Concept.objects.filter(
+        vocabulary_id=vocabulary_id, concept_code=concept_code,
+    ).order_by('concept_id').first()
+    if concept is None and Concept.objects.filter(vocabulary_id=vocabulary_id).exists():
+        logger.warning(
+            'field mapping %s: %s:%s is not in the loaded %s vocabulary; the row '
+            'is approved but inert until the concept is loaded',
+            FIELD, vocabulary_id, concept_code, vocabulary_id,
+        )
+    mapping = FieldConceptMapping.objects.filter(field_name=FIELD).first()
+    if mapping is None:
+        FieldConceptMapping.objects.create(
+            field_name=FIELD, concept=concept,
+            vocabulary_id=vocabulary_id, concept_code=concept_code, **SPEC,
+        )
+        return
+    if mapping.status == 'rejected':
+        logger.warning('field mapping %s is rejected; the #3066 correction left it alone', FIELD)
+        return
+    text_pair = (mapping.vocabulary_id, mapping.concept_code)
+    fk_pair = (
+        (mapping.concept.vocabulary_id, mapping.concept.concept_code)
+        if mapping.concept_id and mapping.concept is not None else None
+    )
+    known = {OLD_PAIR, NEW_PAIR}
+    # The FK is authoritative: a curator may PATCH `concept` without the text.
+    foreign = next((pair for pair in (text_pair, fk_pair)
+                    if pair is not None and pair not in known), None)
+    if foreign is not None:
+        logger.warning(
+            'field mapping %s names %s:%s, which is neither the stale proposal '
+            'nor the #3066 target; left unchanged', FIELD, *foreign,
+        )
+        return
+
+    already_target = NEW_PAIR in {text_pair, fk_pair}
+    mapping.concept = concept
+    mapping.vocabulary_id = vocabulary_id
+    mapping.concept_code = concept_code
+    for name in ('unit', 'omop_table', 'value_kind', 'type_concept_id',
+                 'value_vocabulary', 'multiple'):
+        setattr(mapping, name, SPEC[name])
+    if already_target:
+        # A curator's source key, note and review attribution on this very
+        # concept are theirs; only the recipe shape is ours.
+        mapping.status = SPEC['status']
+        mapping.notes = mapping.notes or SPEC['notes']
+        mapping.provenance = mapping.provenance or SPEC['provenance']
+    else:
+        mapping.status = SPEC['status']
+        mapping.source_value = SPEC['source_value']
+        mapping.provenance = SPEC['provenance']
+        mapping.notes = SPEC['notes']
+        # Whoever reviewed the lesion code did not approve this one.
+        mapping.reviewer = None
+        mapping.reviewed_at = None
+    mapping.save()
+
+
+def carry_answers(apps, schema_editor):
+    PatientRecord = apps.get_model('omop_core', 'PatientRecord')
+
+    cleared = carried = 0
+    rows = (PatientRecord.objects.filter(**{f'{FIELD}__isnull': False})
+            .only('pk', FIELD, 'user_edited_fields'))
+    for record in rows.iterator(chunk_size=500):
+        edited = list(record.user_edited_fields or [])
+        if getattr(record, FIELD) is True:
+            if FIELD in edited:
+                continue
+            edited.append(FIELD)
+            carried += 1
+        else:
+            setattr(record, FIELD, None)
+            edited = [name for name in edited if name != FIELD]
+            cleared += 1
+        record.user_edited_fields = edited
+        # Historical models: no save() override, no refresh signal.
+        record.save(update_fields=[FIELD, 'user_edited_fields'])
+    if cleared or carried:
+        logger.info(
+            '%s: %d False answer(s) cleared to unknown, %d True answer(s) kept '
+            'as pending patient answers (#3066)', FIELD, cleared, carried,
+        )
+
+
+class Migration(migrations.Migration):
+
+    dependencies = [
+        ('omop_core', '0402_bone_only_metastasis_concept_3068'),
+    ]
+
+    operations = [
+        migrations.AddField(
+            model_name='patientrecordconfidence',
+            name='bone_imaging_result',
+            field=models.PositiveSmallIntegerField(blank=True, null=True),
+        ),
+        migrations.RunPython(correct_mapping, migrations.RunPython.noop),
+        migrations.RunPython(carry_answers, migrations.RunPython.noop),
+    ]

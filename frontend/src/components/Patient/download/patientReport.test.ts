@@ -244,7 +244,7 @@ describe('tri-state answers (#2830)', () => {
     });
     const rows = rowsOf(report);
 
-    for (const label of ['Pulmonary Function Test Done', 'Bone Imaging Normal',
+    for (const label of ['Pulmonary Function Test Done', 'Bone Imaging Performed',
       'Negative Pregnancy Test Result']) {
       expect(rows.find((row) => row.label === label)?.value, label).toBe('Unknown');
     }
@@ -255,7 +255,7 @@ describe('tri-state answers (#2830)', () => {
     const rows = rowsOf(report);
 
     expect(rows.find((r) => r.label === 'Pulmonary Function Test Done')?.value).toBe('Yes');
-    expect(rows.find((r) => r.label === 'Bone Imaging Normal')?.value).toBe('No');
+    expect(rows.find((r) => r.label === 'Bone Imaging Performed')?.value).toBe('No');
   });
 
   it('prints Unknown for a myeloma-related tri-state answer', () => {

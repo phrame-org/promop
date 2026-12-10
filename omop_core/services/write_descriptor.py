@@ -38,6 +38,7 @@ from omop_core.services.mappings import (
 from omop_core.services.patient_record_service import (
     DERIVED_LANGUAGE_FIELDS,
     PATIENT_RECORD_OMOP_MAPPED_FIELDS,
+    PERFORMED_PROCEDURE_ROOT_CODES,
     _LAB_FIELD_ALIASES,
 )
 from omop_core.services.blood_count_source_pairs import (
@@ -785,8 +786,8 @@ _TRI_STATE_VERDICTS = frozenset({
 
 #: The question a host without its own label shows. The medication column's name
 #: reads as a negation while Yes means "takes medication"; pregnancy is a
-#: negative-result question. The two test-done labels are part of the follow-up
-#: wording change ("Normal" -> "Done").
+#: negative-result question. The test-done fields take their labels from the
+#: shared form's FORM_LABELS ("Normal" -> "Done", #3126 and #3066).
 _TRI_STATE_LABELS = {
     'pregnancy_test_result': 'Negative pregnancy test result?',
     # The column stores the negation: True = no concomitant medication.
@@ -957,6 +958,14 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
             entry['unit'] = unit
             entry['projection']['unit'] = unit
             entry['projection']['unit_concept_id'] = unit_ids.get(unit)
+        if row.field_name in PERFORMED_PROCEDURE_ROOT_CODES and target == 'procedure':
+            # A performed-procedure answer (#3066): Yes writes the procedure,
+            # which derivation reads back through the SNOMED hierarchy. No and
+            # Unknown cannot be an occurrence, so they stay pending on the
+            # record and withdraw the procedure an earlier Yes wrote. The shared
+            # form writes the record first and the procedure as its side effect.
+            entry['projection']['affirmative_only'] = True
+            entry['projection']['best_effort'] = True
         if row.value_vocabulary and row.field_name not in _TAB_OWNED_ANSWER_SETS:
             options = titles.get(row.value_vocabulary) or ()
             if options:
