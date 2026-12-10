@@ -52,6 +52,18 @@ RUN python scripts/verify_source_catalog_snapshots.py
 
 RUN python manage.py collectstatic --noinput --clear || true
 
+# Compile the project to bytecode, last in this stage (#3150). The build
+# context of a CI checkout holds none and the two commands above import little,
+# so the image held bytecode for 35 of the 204 project modules a web process
+# loads; every fresh instance compiled the other 169 at startup and kept the
+# result in memory, which is where Cloud Run puts a file written at runtime.
+# unchecked-hash: the bytecode is used without being compared to its source, so
+# it stays valid whatever the COPY into the final stage does to modification
+# times. The image never changes after this; a step that edits Python under /app
+# has to come before this one. -f replaces bytecode a local build context
+# brought with it. frontend/ holds no Python of ours.
+RUN python -m compileall -q -f --invalidation-mode unchecked-hash -x '^/app/frontend/' /app
+
 FROM node:20-slim AS frontend
 
 WORKDIR /app/frontend
@@ -63,6 +75,13 @@ RUN npm run build:remote
 FROM python:3.12-slim
 
 WORKDIR /app
+
+# The standard library, for the same reason (#3150): the official image deletes
+# every .pyc under /usr/local once Python is built, so each fresh instance also
+# compiled the 260 standard-library modules a web process loads. Before the
+# COPY of site-packages, whose bytecode pip wrote when it installed them.
+RUN python -m compileall -q -f --invalidation-mode unchecked-hash \
+    -x '/site-packages/' /usr/local/lib/python3.12
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev curl && \
