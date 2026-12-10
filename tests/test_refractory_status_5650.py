@@ -22,8 +22,8 @@ from omop_core.services.refractory_status import (
 from omop_core.services.treatment_catalog import OUTCOMES as CATALOG
 from omop_core.services.episode_service import retract_therapy_line, upsert_therapy_line_episode
 from omop_core.services.patient_record_service import refresh_patient_record
-from omop_oncology.models import TherapyLineAssertion
-from tests.factories import OrganizationFactory, PatientRecordFactory, PersonFactory
+from omop_oncology.models import Episode, TherapyLineAssertion
+from tests.factories import ObservationFactory, OrganizationFactory, PatientRecordFactory, PersonFactory
 from tests.test_episode_service import _seed_episode_writer_concepts
 
 # Every code, plus the stored value of the outcomes the rule names: the full
@@ -285,3 +285,45 @@ class TestRefreshFromLines:
         assert record.therapy_lines_count == 1
         assert record.second_line_outcome is None
         assert record.treatment_refractory_status == 'Not Refractory'
+
+    def test_a_retracted_third_line_does_not_supply_the_later_outcome(self, person):
+        # The later slot reads the lowest line >= 3; a retracted line 3 must
+        # not stand in for line 4. The old formula counted it, because line 4
+        # filled the later slot's therapy: this one moves down a level.
+        self._line(person, 1, outcome='Complete Response')
+        self._line(person, 2, outcome='Complete Response')
+        third = self._line(person, 3, outcome='Progressive Disease')
+        self._line(person, 4, outcome='Complete Response')
+        assert refresh_patient_record(person).treatment_refractory_status == 'Primary Refractory'
+
+        retract_therapy_line(person, third.episode)
+        record = refresh_patient_record(person)
+        assert record.therapy_lines_count == 3
+        assert record.later_outcome == 'Complete Response'
+        assert record.treatment_refractory_status == 'Not Refractory'
+
+    def test_a_retracted_episode_sharing_a_counted_line_number_does_not_count(self, person):
+        line = self._line(person, 1, outcome='Complete Response')
+        twin = Episode.objects.get(pk=line.episode.pk)
+        twin.episode_id = Episode.objects.order_by('-episode_id').first().episode_id + 1000
+        twin.save(force_insert=True)
+        TherapyLineAssertion.objects.create(episode=twin, state=TherapyLineAssertion.RETRACTED)
+        ObservationFactory(person=person, value_as_string='Progressive Disease',
+                           observation_source_value='LOT-1-outcome', observation_date=date(2026, 1, 1),
+                           observation_event_id=twin.episode_id)
+        record = refresh_patient_record(person)
+        assert record.therapy_lines_count == 1
+        assert record.first_line_outcome == 'Complete Response'
+        assert record.treatment_refractory_status == 'Not Refractory'
+
+    def test_a_retracted_first_line_before_a_counted_one_is_unknown(self, person):
+        # Slots are keyed by line number: line 2 still says a line 1 was
+        # received, and with its outcome withdrawn, that line's response is
+        # unknown. (dev read Not Refractory from line 2 alone.)
+        first = self._line(person, 1, outcome='Complete Response')
+        self._line(person, 2, outcome='Partial Response')
+        retract_therapy_line(person, first.episode)
+        record = refresh_patient_record(person)
+        assert record.therapy_lines_count == 1
+        assert record.first_line_outcome is None
+        assert record.treatment_refractory_status == UNKNOWN
