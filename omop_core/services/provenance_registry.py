@@ -456,6 +456,19 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         selection_rule="all",
         description="All ProcedureOccurrence rows for the patient",
     ),
+    "bone_imaging_result": FieldProvenance(
+        omop_table="ProcedureOccurrence",
+        lookup_strategy="snomed",
+        concept_codes=["1343575007"],
+        extractor="_get_performed_procedure_data",
+        selection_rule="boolean",
+        description=(
+            "True when a performed ProcedureOccurrence (not entered in error, "
+            "not dated in the future) is a descendant of SNOMED 1343575007 "
+            "(Imaging of skeletal system). No such procedure leaves it unknown; "
+            "only the patient's answer can make it No (#3066)."
+        ),
+    ),
 
     # --- SCT ---
     "stem_cell_transplant_history": FieldProvenance(

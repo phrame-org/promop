@@ -940,7 +940,7 @@ export const TAB_LAYOUT: TabLayout = {
           "pulmonary_function_test_result"
         ],
         [
-          "Bone Imaging Normal",
+          "Bone Imaging Performed",
           "bone_imaging_result"
         ]
       ]

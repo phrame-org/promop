@@ -1,0 +1,450 @@
+"""``bone_imaging_result`` asks whether bone imaging was performed (#3066).
+
+The SME decision: SNOMED 1343575007 "Imaging of skeletal system" (procedure).
+Any performed procedure in its hierarchy answers Yes, imported or written by the
+patient's own Yes; no procedure leaves the field unknown, never No; only the
+patient's answer can be No. Migration 0403 re-points the mapping, keeps the
+True answers as pending patient answers and clears the False defaults.
+"""
+import importlib
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from django.db import connection
+from django.db.migrations.loader import MigrationLoader
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from omop_core.models import (
+    Concept, ConceptAncestor, FieldConceptMapping, PatientRecord, ProcedureOccurrence,
+)
+from omop_core.services.patient_record_service import (
+    clear_descendant_cache, refresh_patient_record,
+)
+from omop_core.services.write_descriptor import build_writable_field_descriptor
+from patient_portal.models import Identity
+from tests.conftest import FIELD_CURATION_FIXTURE
+from tests.factories import (
+    ConceptFactory, DomainFactory, PatientRecordFactory, VocabularyFactory,
+)
+
+pytestmark = pytest.mark.django_db
+
+MIGRATION = '0403_bone_imaging_performed_3066'
+FIELD = 'bone_imaging_result'
+ROOT_CODE = '1343575007'
+ROOT_ID = 1076439
+CHILD_ID = 8_930_661     # a bone scan under the root
+OTHER_ID = 8_930_662     # a chest X-ray, outside the hierarchy
+OLD_CODE = '24646-7'
+OLD_ID = 2100000012
+EHR_TYPE = 32817
+SELF_REPORT_TYPE = 32865
+
+
+@pytest.fixture(autouse=True)
+def _fresh_hierarchy():
+    clear_descendant_cache()
+    yield
+    clear_descendant_cache()
+
+
+def _concept(concept_id, code, vocabulary_id, name, domain_id, standard='S'):
+    existing = Concept.objects.filter(pk=concept_id).first()
+    if existing is not None:
+        return existing
+    return ConceptFactory(
+        concept_id=concept_id, concept_code=code, concept_name=name,
+        vocabulary=VocabularyFactory(vocabulary_id=vocabulary_id),
+        domain=DomainFactory(domain_id=domain_id, domain_name=domain_id),
+        standard_concept=standard,
+    )
+
+
+@pytest.fixture()
+def concepts():
+    _concept(EHR_TYPE, str(EHR_TYPE), 'Type Concept', 'EHR', 'Type Concept')
+    _concept(SELF_REPORT_TYPE, str(SELF_REPORT_TYPE), 'Type Concept',
+             'Patient self-reported', 'Type Concept')
+    root = _concept(ROOT_ID, ROOT_CODE, 'SNOMED', 'Imaging of skeletal system', 'Procedure')
+    child = _concept(CHILD_ID, '41747008', 'SNOMED', 'Bone scan', 'Procedure')
+    other = _concept(OTHER_ID, '399208008', 'SNOMED', 'Plain chest X-ray', 'Procedure')
+    old = _concept(OLD_ID, OLD_CODE, 'LOINC', 'Bone lesion XR study', 'Observation', standard=None)
+    for concept in (root, child):
+        ConceptAncestor.objects.get_or_create(
+            ancestor_concept=root, descendant_concept=concept,
+            defaults={'min_levels_of_separation': 0 if concept is root else 1,
+                      'max_levels_of_separation': 0 if concept is root else 1},
+        )
+    return {'root': root, 'child': child, 'other': other, 'old': old}
+
+
+def _stale_mapping(concepts):
+    return FieldConceptMapping.objects.create(
+        field_name=FIELD, concept=concepts['old'],
+        vocabulary_id='LOINC', concept_code=OLD_CODE,
+        unit='', omop_table='Observation', source_value='', value_kind='',
+        status='proposed', provenance='system_generated',
+        notes='Auto-proposed from field suggestion.',
+    )
+
+
+def _run(function):
+    """Run a RunPython against historical models, as ``migrate`` does."""
+    with override_settings(MIGRATION_MODULES={}):
+        state = MigrationLoader(connection).project_state([('omop_core', MIGRATION)])
+    module = importlib.import_module(f'omop_core.migrations.{MIGRATION}')
+    getattr(module, function)(state.apps, SimpleNamespace(connection=connection))
+
+
+def _correct(concepts, settings):
+    settings.CELERY_BROKER_URL = ''
+    _stale_mapping(concepts)
+    _run('correct_mapping')
+
+
+_next_pk = iter(range(9_300_000, 9_400_000))
+
+
+def _procedure(person, concept, *, days_ago=3, erroneous=False):
+    return ProcedureOccurrence.objects.create(
+        procedure_occurrence_id=next(_next_pk), person=person,
+        procedure_concept=concept,
+        procedure_date=timezone.localdate() - timedelta(days=days_ago),
+        procedure_type_concept_id=EHR_TYPE, procedure_source_value=concept.concept_code,
+        is_erroneous=erroneous,
+    )
+
+
+def _patch(record, payload, *, shared_form=False):
+    client = APIClient()
+    client.force_authenticate(
+        Identity.objects.create_user(email='bone-imaging-staff@example.test', is_staff=True))
+    return client.patch(
+        f'/api/v1/patient-records/{record.person_id}/', payload, format='json',
+        **({'HTTP_X_PATIENT_FORM': '1'} if shared_form else {}),
+    )
+
+
+# -- The mapping ---------------------------------------------------------------
+
+
+def test_migration_repoints_the_stale_proposal_to_the_procedure(concepts, settings):
+    _correct(concepts, settings)
+
+    row = FieldConceptMapping.objects.get(field_name=FIELD)
+    assert (row.concept_id, row.vocabulary_id, row.concept_code) == (ROOT_ID, 'SNOMED', ROOT_CODE)
+    assert (row.omop_table, row.value_kind, row.status) == ('Procedure', 'boolean', 'approved')
+    assert row.provenance == 'migration 0403'
+    assert '#3066' in row.notes
+
+
+def test_migration_creates_the_row_an_instance_never_seeded(concepts, settings):
+    settings.CELERY_BROKER_URL = ''
+    _run('correct_mapping')
+
+    row = FieldConceptMapping.objects.get(field_name=FIELD)
+    assert (row.concept_id, row.status, row.omop_table) == (ROOT_ID, 'approved', 'Procedure')
+
+
+def test_migration_leaves_a_rejection_and_a_curators_concept_alone(concepts, settings):
+    settings.CELERY_BROKER_URL = ''
+    row = _stale_mapping(concepts)
+    row.status = 'rejected'
+    row.save()
+    _run('correct_mapping')
+    assert FieldConceptMapping.objects.get(field_name=FIELD).concept_id == OLD_ID
+
+    row.status = 'approved'
+    row.concept = concepts['other']
+    row.vocabulary_id, row.concept_code = 'SNOMED', '399208008'
+    row.save()
+    _run('correct_mapping')
+    assert FieldConceptMapping.objects.get(field_name=FIELD).concept_id == OTHER_ID
+
+
+def test_fixture_names_the_same_recipe_as_the_migration():
+    module = importlib.import_module(f'omop_core.migrations.{MIGRATION}')
+    rows = json.loads(FIELD_CURATION_FIXTURE.read_text())['mappings']
+    row = next(r for r in rows if r['field_name'] == FIELD)
+    assert row['concept_id'] == ROOT_ID
+    assert (row['concept_vocabulary_id'], row['concept_code_resolved']) == module.NEW_PAIR
+    assert (row['vocabulary_id'], row['concept_code']) == module.NEW_PAIR
+    for key in ('omop_table', 'value_kind', 'source_value', 'status', 'provenance', 'notes'):
+        assert row[key] == module.SPEC[key], key
+
+
+def test_descriptor_projects_an_affirmative_only_procedure(concepts, settings):
+    _correct(concepts, settings)
+
+    entry = build_writable_field_descriptor()[FIELD]
+
+    assert entry['writable'] is True
+    assert entry['tri_state'] is True
+    projection = entry['projection']
+    assert projection['omop_table'] == 'procedure'
+    assert projection['concept_id'] == ROOT_ID
+    assert projection['affirmative_only'] is True
+    assert projection['best_effort'] is True
+    assert projection['source_value'] == 'patient-record:bone_imaging_result'
+
+    from omop_core.services.patient_form import patient_form_descriptors
+    assert patient_form_descriptors(build_writable_field_descriptor())[FIELD]['label'] == (
+        'Bone imaging performed')
+
+
+# -- Derivation ----------------------------------------------------------------
+
+
+def test_an_imported_procedure_in_the_hierarchy_answers_yes(concepts):
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'])
+
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+def test_the_root_procedure_itself_answers_yes(concepts):
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['root'])
+
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+@pytest.mark.parametrize('kind', ['none', 'outside', 'erroneous', 'scheduled'])
+def test_no_performed_bone_procedure_leaves_it_unknown_not_no(concepts, kind):
+    record = PatientRecordFactory()
+    if kind == 'outside':
+        _procedure(record.person, concepts['other'])
+    elif kind == 'erroneous':
+        _procedure(record.person, concepts['child'], erroneous=True)
+    elif kind == 'scheduled':
+        _procedure(record.person, concepts['child'], days_ago=-7)
+
+    assert refresh_patient_record(record.person).bone_imaging_result is None
+
+
+def test_an_unloaded_hierarchy_leaves_it_unknown():
+    record = PatientRecordFactory()
+
+    assert refresh_patient_record(record.person).bone_imaging_result is None
+
+
+def test_a_stale_default_false_is_cleared_by_the_refresh(concepts):
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(bone_imaging_result=False,
+                                                      user_edited_fields=[])
+
+    assert refresh_patient_record(record.person).bone_imaging_result is None
+
+
+# -- The patient's answer ----------------------------------------------------
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+def test_a_yes_writes_the_procedure_and_reads_back(concepts, settings, shared_form):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+
+    response = _patch(record, {FIELD: True}, shared_form=shared_form)
+
+    assert response.status_code == 200, response.data
+    fact = ProcedureOccurrence.objects.get(person=record.person, is_erroneous=False)
+    assert fact.procedure_concept_id == ROOT_ID
+    refreshed = refresh_patient_record(record.person)
+    assert refreshed.bone_imaging_result is True
+    # The procedure backs the answer, so it is no longer pending.
+    assert FIELD not in (refreshed.user_edited_fields or [])
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+def test_a_no_after_a_yes_withdraws_the_procedure_and_stays_no(concepts, settings, shared_form):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}, shared_form=shared_form).status_code == 200
+
+    response = _patch(record, {FIELD: False}, shared_form=shared_form)
+
+    assert response.status_code == 200, response.data
+    assert not ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).exists()
+    refreshed = refresh_patient_record(record.person)
+    assert refreshed.bone_imaging_result is False
+    assert FIELD in refreshed.user_edited_fields
+
+
+def test_a_no_writes_no_procedure(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+
+    assert _patch(record, {FIELD: False}).status_code == 200
+
+    assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
+    assert refresh_patient_record(record.person).bone_imaging_result is False
+
+
+def test_a_staff_no_leaves_an_imported_root_coded_procedure_alone(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    imported = _procedure(record.person, concepts['root'], days_ago=30)
+
+    assert _patch(record, {FIELD: False}).status_code == 200
+
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+
+
+def test_the_answer_is_not_a_procedure_history_entry(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}).status_code == 200
+    assert ProcedureOccurrence.objects.filter(
+        person=record.person, procedure_concept_id=ROOT_ID).exists()
+    _procedure(record.person, concepts['child'])
+
+    refreshed = refresh_patient_record(record.person)
+
+    assert [item['concept_id'] for item in refreshed.prior_procedures] == [CHILD_ID]
+    assert _patch(record, {FIELD: False}).status_code == 200
+    refreshed = refresh_patient_record(record.person)
+    assert [item['concept_id'] for item in refreshed.prior_procedures] == [CHILD_ID]
+
+
+def test_the_legacy_fact_applier_refuses_the_occurrence_recipe(concepts, settings):
+    from omop_core.models import Measurement, Observation
+    from omop_core.services.field_write_service import apply_field_writes
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+
+    result = apply_field_writes(record.person, {FIELD: True})
+
+    assert FIELD in result.rejected
+    assert FIELD not in result.applied
+    assert not Measurement.objects.filter(person=record.person).exists()
+    assert not Observation.objects.filter(person=record.person).exists()
+    assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
+
+
+def test_the_editor_is_not_offered_what_the_fact_applier_refuses(concepts, settings):
+    from omop_core.services.field_write_service import owned_writable_fields
+    _correct(concepts, settings)
+
+    assert FIELD not in owned_writable_fields()
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+def test_a_concept_derivation_cannot_read_keeps_the_answer_pending(concepts, settings, shared_form):
+    settings.CELERY_BROKER_URL = ''
+    # A curator's own approved procedure, outside the hierarchy the reader uses.
+    FieldConceptMapping.objects.create(
+        field_name=FIELD, concept=concepts['other'], vocabulary_id='SNOMED',
+        concept_code='399208008', omop_table='Procedure', value_kind='boolean',
+        status='approved', provenance='curator', notes='Local decision.',
+    )
+    assert 'projection' not in build_writable_field_descriptor()[FIELD]
+    record = PatientRecordFactory()
+
+    assert _patch(record, {FIELD: True}, shared_form=shared_form).status_code == 200
+
+    assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
+    refreshed = refresh_patient_record(record.person)
+    assert refreshed.bone_imaging_result is True
+    assert FIELD in refreshed.user_edited_fields
+
+
+def test_the_approval_backfill_does_not_project_a_carried_answer(concepts, settings):
+    from omop_core.services.omop_projection import project_field_to_omop
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=True, user_edited_fields=[])
+    _run('carry_answers')
+
+    mapping = FieldConceptMapping.objects.get(field_name=FIELD)
+    assert project_field_to_omop(mapping) == 0
+    mapping.notes += ' (edited)'
+    mapping.save()
+
+    assert not ProcedureOccurrence.objects.filter(person=record.person).exists()
+    record.refresh_from_db()
+    assert record.bone_imaging_result is True
+    assert FIELD in record.user_edited_fields
+
+
+def test_a_scalar_fact_under_another_mapping_does_not_override_the_procedure(concepts, settings):
+    from omop_core.models import Observation
+    settings.CELERY_BROKER_URL = ''
+    FieldConceptMapping.objects.create(
+        field_name=FIELD, concept=concepts['old'], vocabulary_id='LOINC',
+        concept_code=OLD_CODE, omop_table='Observation', value_kind='boolean',
+        status='approved', provenance='curator', notes='Local decision.',
+    )
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'])
+    Observation.objects.create(
+        observation_id=next(_next_pk), person=record.person, observation_concept=concepts['old'],
+        observation_date=timezone.localdate(), observation_type_concept_id=EHR_TYPE,
+        observation_source_value=OLD_CODE, value_as_number=0.0,
+    )
+
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+def test_the_curation_suggestion_names_a_writable_table():
+    from omop_core.services.field_descriptor import get_all_field_descriptors
+    from omop_core.services.write_descriptor import mapping_target_for
+    suggestion = {row['field_name']: row for row in get_all_field_descriptors()}[FIELD]['suggestion']
+
+    assert (suggestion['concept_code'], suggestion['vocabulary_id']) == (ROOT_CODE, 'SNOMED')
+    assert mapping_target_for(suggestion['omop_table']) == 'procedure'
+
+
+# -- Stored answers ------------------------------------------------------------
+
+
+def test_migration_keeps_true_and_clears_false(concepts):
+    kept = PatientRecordFactory()
+    marked_false = PatientRecordFactory()
+    default_false = PatientRecordFactory()
+    unknown = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=kept.pk).update(
+        bone_imaging_result=True, user_edited_fields=['tumor_stage'])
+    PatientRecord.objects.filter(pk=marked_false.pk).update(
+        bone_imaging_result=False, user_edited_fields=[FIELD, 'tumor_stage'])
+    PatientRecord.objects.filter(pk=default_false.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+    PatientRecord.objects.filter(pk=unknown.pk).update(
+        bone_imaging_result=None, user_edited_fields=['tumor_stage'])
+
+    _run('carry_answers')
+
+    for record in (kept, marked_false, default_false, unknown):
+        record.refresh_from_db()
+    assert kept.bone_imaging_result is True
+    assert kept.user_edited_fields == ['tumor_stage', FIELD]
+    assert marked_false.bone_imaging_result is None
+    assert marked_false.user_edited_fields == ['tumor_stage']
+    assert default_false.bone_imaging_result is None
+    assert default_false.user_edited_fields == []
+    assert unknown.user_edited_fields == ['tumor_stage']
+
+
+def test_a_carried_true_survives_the_refresh(concepts):
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=True, user_edited_fields=[])
+    _run('carry_answers')
+
+    refreshed = refresh_patient_record(record.person)
+
+    assert refreshed.bone_imaging_result is True
+    assert FIELD in refreshed.user_edited_fields
+
+
+def test_the_migration_reaches_the_single_cb_v2_leaf():
+    with override_settings(MIGRATION_MODULES={}):
+        graph = MigrationLoader(None).graph
+    leaf, = graph.leaf_nodes('omop_core')
+    assert ('omop_core', MIGRATION) in graph.forwards_plan(leaf)
