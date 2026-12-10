@@ -311,13 +311,14 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 row_date = (getattr(row, 'measurement_date', None)
                             or getattr(row, 'observation_date', None))
             winner = _pdl1_assay_winner(snapshot)
-            clear_key = _pdl1_mapping_clear_key(snapshot, mapping)
-            if clear_key is not None and (
-                    winner is None or clear_key > winner[0]):
-                values['pd_l1_assay'] = None
-                continue
             if row is None:
-                if winner is not None:
+                # ``without_cleared_history`` already removed every row a
+                # clear hides, so a surviving row is newer than its clear.
+                clear_key = _pdl1_mapping_clear_key(snapshot, mapping)
+                if clear_key is not None and (
+                        winner is None or clear_key > winner[0]):
+                    values['pd_l1_assay'] = None
+                elif winner is not None:
                     values['pd_l1_assay'] = winner[1]
                 continue
             mapped_key = (row_date or date.min, 1, row.pk)

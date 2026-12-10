@@ -749,3 +749,19 @@ def test_a_preserved_mapping_answer_is_not_pinned_by_the_migration():
     record = PatientRecord.objects.get(person=person)
     assert 'pd_l1_assay' not in (record.user_edited_fields or [])
     assert refresh_patient_record(person).pd_l1_assay == 'SP263'
+
+
+def test_a_later_answer_under_a_preserved_mapping_beats_its_clear():
+    _seed()
+    other = _preserve_mapping_with_empty_source()
+    person = PersonFactory()
+    ObservationFactory(
+        person=person, observation_concept=other,
+        observation_source_value='curator-assay-recipe',
+        value_source_value=CLEAR_VALUE, observation_date='2026-01-01')
+    ObservationFactory(
+        person=person, observation_concept=other,
+        observation_source_value='curator-assay-recipe',
+        value_as_string='SP142', observation_date='2026-02-01')
+
+    assert refresh_patient_record(person).pd_l1_assay == 'SP142'
