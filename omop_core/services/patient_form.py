@@ -145,7 +145,7 @@ def parse_fact_date(raw, field):
 
 
 def _project_side_effects(person, direct, projections, authorship=None, dates=None,
-                          patient_author=False):
+                          patient_author=False, undated=frozenset()):
     """Mirror PatientRecord answers into OMOP without risking the saved answer.
 
     The record write already happened and is the source of truth; a projection
@@ -180,7 +180,8 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
             # clinical one; a current-state answer must not overwrite today's
             # clinical fact. Non-pinned fields keep the recipe type. A No is
             # still dated, so an older Yes cannot come back over it (#3030).
-            if projection.get('affirmative_only') and direct[name] in (False, None, ''):
+            if (projection.get('affirmative_only') and name not in undated
+                    and direct[name] in (False, None, '')):
                 from omop_core.services.omop_projection import record_affirmative_withdrawal
                 record_affirmative_withdrawal(person, name)
             continue
@@ -188,6 +189,7 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
             changed = project_single_value(
                 person, name, direct[name], projection, acknowledge_existing=True,
                 fact_date=(dates or {}).get(name),
+                dated_withdrawal=name not in undated,
                 **(authorship or {}),
             )
             # A pinned current-state answer stays pending on the record even
@@ -1715,14 +1717,15 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         if ecog_echo:
             # An unchanged ECOG echo is not an assessment taken now.
             side_effect_projections.pop('ecog_performance_status', None)
-        for name in [name for name, projection in side_effect_projections.items()
-                     if projection.get('affirmative_only') and name in direct
-                     and name not in fact_dates
-                     and direct[name] == previous_direct.get(name)]:
-            # An unchanged current-state answer is not an answer given now:
-            # it must not re-date the Yes or the withdrawal that orders a
-            # questionnaire answer against it (#3030).
-            side_effect_projections.pop(name)
+        # An unchanged current-state No is not an answer given now: it still
+        # projects (another author's rows may need withdrawing), but it must
+        # not re-date the withdrawal that orders a questionnaire answer (#3030).
+        undated_echoes = {
+            name for name, projection in side_effect_projections.items()
+            if projection.get('affirmative_only') and name in direct
+            and name not in fact_dates
+            and direct[name] == previous_direct.get(name)
+        }
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
@@ -1769,7 +1772,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
-            dates=fact_dates, patient_author=patient_author))
+            dates=fact_dates, patient_author=patient_author,
+            undated=undated_echoes))
         if 'ecog_performance_status' in acknowledged:
             # The score's fact is written: give the record its day, not a
             # read-back. This is the same pairing the native PATCH does

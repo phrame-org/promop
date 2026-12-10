@@ -424,7 +424,8 @@ def _projection_unit_for_person(person, projection):
 
 def project_single_value(person, field_name, value, projection, *, acknowledge_existing=False,
                          after_pk=None, type_concept_id=None, patient_user_id=None,
-                         fact_date=None, as_of=None, as_of_datetime=None, fresh=False):
+                         fact_date=None, as_of=None, as_of_datetime=None, fresh=False,
+                         dated_withdrawal=True):
     """Update a matching non-erroneous fact on its date, or create it.
 
     Matching includes the concept and source key. Earlier dates are history and
@@ -457,6 +458,9 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     holds one descriptor across many patients, so the recipe is rebuilt inside
     each patient's transaction and a decision withdrawn while it runs cannot
     authorize a later write.
+
+    *dated_withdrawal* False withdraws an affirmative-only Yes without dating
+    the answer: an unchanged save of a No is not a No given now (#3030).
     """
     from omop_core.services.clinical_input_contract import uses_dedicated_writer
     if uses_dedicated_writer(field_name):
@@ -487,7 +491,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     # reading a fact the record no longer asserts.
     if projection.get('affirmative_only') and (value is False or _is_empty(value)):
         _retract_affirmative_facts(
-            person, projection, type_concept_id, field_name=field_name,
+            person, projection, type_concept_id,
+            field_name=field_name if dated_withdrawal else None,
             as_of=as_of, as_of_datetime=as_of_datetime)
         return False
     target = projection.get('omop_table')

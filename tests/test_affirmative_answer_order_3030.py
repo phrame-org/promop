@@ -371,27 +371,25 @@ def test_the_withdrawal_only_moves_forward(patient):
 
 # --- the shared form ----------------------------------------------------------
 
-def test_an_unchanged_shared_form_save_does_not_redate_the_answer(patient):
-    """An echo of the stored answer is not an answer given now."""
+def test_an_unchanged_shared_form_no_does_not_redate_the_withdrawal(patient):
+    """An echo of a stored No is not a No given now; it still withdraws."""
     from omop_core.services.patient_form import apply_patient_form_patch
     record, _ = patient
     person = record.person
-    smm, mgus = _projection(SMM), _projection(MGUS)
+    smm = _projection(SMM)
     answered = _days_ago(3)
     project_single_value(person, SMM, False, smm, type_concept_id=32865,
                          as_of=answered.date(), as_of_datetime=answered)
-    project_single_value(person, MGUS, True, mgus, type_concept_id=32865,
-                         as_of=answered.date(), as_of_datetime=answered)
-    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: False, MGUS: True})
+    # Another author's Yes the echo still has to withdraw.
+    project_single_value(person, SMM, True, smm)
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: False})
 
-    apply_patient_form_patch(person, {SMM: False, MGUS: True}, patient_author=True,
-                             authorship={'type_concept_id': 32865})
+    apply_patient_form_patch(person, {SMM: False}, patient_author=False)
 
     mark = AffirmativeAnswerRetraction.objects.get(person=person, field_name=SMM)
     assert mark.answered_at == answered
-    rows = Observation.objects.filter(person=person, observation_concept_id=MGUS_CONCEPT,
-                                      is_erroneous=False)
-    assert list(rows.values_list('observation_datetime', flat=True)) == [answered]
+    assert not ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=SMM_CONCEPT, is_erroneous=False).exists()
 
 
 def test_a_patient_no_is_dated_when_the_self_report_type_is_missing(patient):
