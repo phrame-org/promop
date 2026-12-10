@@ -2795,6 +2795,11 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         '182842009': 'Progressive Disease',
     }
     lot_outcomes: dict = {}
+    # Lines with an Episode the pass above did not count. A line number with
+    # no Episode at all is not here: its outcome is still read.
+    uncounted_line_numbers = {
+        e.episode_number for e in episodes if e.episode_number is not None
+    } - therapy_line_numbers
     # A LOT-N-outcome row is this line's when it is linked to one of these
     # Episodes, or (written before #1739) linked to none.
     line_ids = {getattr(e, 'episode_id', None) for e in episodes}
@@ -2826,6 +2831,11 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         try:
             lot_n = int(src.split('-')[1])
         except (IndexError, ValueError):
+            continue
+        if lot_n in uncounted_line_numbers:
+            # A retracted line, or a header #1924 does not count, keeps its
+            # outcome row; an outcome marks a line received (cancerbot#5650),
+            # so it must not bring the line back.
             continue
         concept_code = obs.observation_concept.concept_code if obs.observation_concept else None
         outcome = obs.value_as_string or response_code_map.get(concept_code)
@@ -2867,6 +2877,8 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         try:
             lot_n = int(src.split('-')[1])
         except (IndexError, ValueError):
+            continue
+        if lot_n in uncounted_line_numbers:
             continue
         if obs.observation_date:
             lot_progression_dates[lot_n] = obs.observation_date

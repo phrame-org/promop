@@ -8,6 +8,7 @@ The invariants iterate over every input combination inside a few tests (not as
 parametrized items, which would add thousands of CI items).
 """
 import itertools
+from datetime import date
 
 import pytest
 
@@ -19,7 +20,11 @@ from omop_core.services.refractory_status import (
     refractory_status_from_lines,
 )
 from omop_core.services.treatment_catalog import OUTCOMES as CATALOG
+from omop_core.services.episode_service import retract_therapy_line, upsert_therapy_line_episode
+from omop_core.services.patient_record_service import refresh_patient_record
+from omop_oncology.models import TherapyLineAssertion
 from tests.factories import OrganizationFactory, PatientRecordFactory, PersonFactory
+from tests.test_episode_service import _seed_episode_writer_concepts
 
 # Every code, plus the stored value of the outcomes the rule names: the full
 # spelling cross-product would be ~2M inputs per test. Spellings themselves are
@@ -123,6 +128,38 @@ def test_adding_a_line_without_an_outcome_never_keeps_a_known_status():
     assert failures == []
 
 
+def _named(slots, indices):
+    return tuple(('Named', o) if i in indices and _blank(t) else (t, o) for i, (t, o) in enumerate(slots))
+
+
+def test_the_line_count_is_the_same_as_naming_the_lines():
+    # Stated without `_received`: a count of k says the first k slots were
+    # received, exactly as a therapy named in each of them would.
+    failures = []
+    for count, slots in _all_inputs():
+        if not count:
+            continue
+        named = _named(slots, range(min(count, 3)))
+        if refractory_status_from_lines(count, slots) != refractory_status_from_lines(None, named):
+            failures.append((count, slots))
+    assert failures == []
+
+
+def test_a_recorded_later_line_is_the_same_as_naming_the_earlier_ones():
+    # Stated without `_received`: lines are sequential, so naming a line before
+    # one that records anything adds nothing.
+    failures = []
+    for count, slots in _all_inputs():
+        if count == 0:
+            continue
+        recorded = [not _blank(t) or not _blank(o) for t, o in slots]
+        last = max((i for i, flag in enumerate(recorded) if flag), default=-1)
+        named = _named(slots, range(last))
+        if refractory_status_from_lines(count, slots) != refractory_status_from_lines(count, named):
+            failures.append((count, slots))
+    assert failures == []
+
+
 @pytest.mark.parametrize('count, slots, expected', [
     # The "Proposed" column the SME confirmed on 2026-12-08.
     (1, (('VRd', 'MRD'), (None, None), (None, None)), UNKNOWN),
@@ -143,6 +180,11 @@ def test_adding_a_line_without_an_outcome_never_keeps_a_known_status():
     (1, (('VRd', 'Complete Response'), (None, None), (None, None)), 'Not Refractory'),
     (2, (('VRd', 'Stable Disease (SD)'), ('KRd', 'PD'), (None, None)), 'Secondary Refractory'),
     (5, (('VRd', 'SD'), ('KRd', 'PD'), ('DRd', 'Progressive Disease')), 'Multi-Refractory'),
+    # A whitespace-only value is blank: not an outcome, and not a line.
+    (None, (('VRd', '  '), (None, None), (None, None)), UNKNOWN),
+    (None, (('VRd', 'PD'), (' ', '\t'), (None, None)), 'Primary Refractory'),
+    # An explicit zero wins over anything in the slots, as in CancerBot.
+    (0, (('VRd', 'PD'), (None, None), (None, None)), 'Not Refractory'),
 ])
 def test_examples(count, slots, expected):
     assert refractory_status_from_lines(count, slots) == expected
@@ -188,3 +230,58 @@ class TestPatientRecordSave:
                               therapy_overrides={'treatment_refractory_status': 'Secondary Refractory'})
         record.refresh_from_db()
         assert record.treatment_refractory_status == 'Secondary Refractory'
+
+
+@pytest.mark.django_db
+class TestRefreshFromLines:
+    """Through `refresh_patient_record`: an outcome counts only for a line that counts.
+
+    A retracted line, or a dangling Episode header (#1924), keeps its
+    `LOT-N-outcome` / `LOT-N-progression` rows; they must not make the line
+    received.
+    """
+
+    START = date(2025, 1, 15)
+
+    @pytest.fixture
+    def person(self):
+        _seed_episode_writer_concepts()
+        return PatientRecordFactory().person
+
+    def _line(self, person, n, **kwargs):
+        return upsert_therapy_line_episode(
+            person, line_number=n, start_date=self.START.replace(year=2024 + n),
+            source_value=f'line {n}', **kwargs,
+        )
+
+    def test_a_retracted_only_line_with_pd_is_unknown(self, person):
+        line = self._line(person, 1, outcome='Progressive Disease', progression_date=date(2025, 6, 1))
+        assert refresh_patient_record(person).treatment_refractory_status == 'Primary Refractory'
+
+        retract_therapy_line(person, line.episode)
+        record = refresh_patient_record(person)
+        assert not record.therapy_lines_count
+        assert record.first_line_outcome is None
+        assert record.first_line_progression_date is None
+        assert record.treatment_refractory_status == UNKNOWN
+
+    def test_a_retracted_second_line_does_not_count_its_outcome(self, person):
+        self._line(person, 1, outcome='Complete Response')
+        second = self._line(person, 2, outcome='Progressive Disease')
+        assert refresh_patient_record(person).treatment_refractory_status == 'Primary Refractory'
+
+        retract_therapy_line(person, second.episode)
+        record = refresh_patient_record(person)
+        assert record.therapy_lines_count == 1
+        assert record.second_line_outcome is None
+        assert record.treatment_refractory_status == 'Not Refractory'
+
+    def test_a_dangling_header_does_not_count_its_outcome(self, person):
+        self._line(person, 1, outcome='Complete Response')
+        second = self._line(person, 2, outcome='Progressive Disease')
+        # No assertion and no events: the header #1924 chose not to count.
+        TherapyLineAssertion.objects.filter(episode=second.episode).delete()
+        record = refresh_patient_record(person)
+        assert record.therapy_lines_count == 1
+        assert record.second_line_outcome is None
+        assert record.treatment_refractory_status == 'Not Refractory'
