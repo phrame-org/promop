@@ -4527,11 +4527,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         except ValueError:
                             _obs_dt = None
                         if _obs_dt is None:
+                            # The date as this loop always read it, compact
+                            # ISO dates included.
                             try:
-                                _obs_dt = datetime.strptime(_obs_date_str[:10], '%Y-%m-%d')
+                                _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
                             except ValueError:
                                 continue
-                        _obs_date_only = _obs_dt.date()
+                        # The day as the resource states it: a parser that
+                        # rolls `T24:00` into the next day must not move it.
+                        try:
+                            _obs_date_only = _date.fromisoformat(_obs_date_str[:10])
+                        except ValueError:
+                            _obs_date_only = _obs_dt.date()
 
                         _obs_concept = None
                         _obs_src = None

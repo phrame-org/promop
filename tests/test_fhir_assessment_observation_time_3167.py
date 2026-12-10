@@ -86,8 +86,9 @@ def test_an_offset_timestamp_is_dated_by_its_own_day(request):
     assert row.observation_datetime == dt.datetime(2024, 1, 16, 4, 30, tzinfo=dt.timezone.utc)
 
 
-def test_a_date_only_value_is_midnight_of_its_day(request):
-    row, = _upload(request, ({'effectiveDateTime': '2024-01-15'}, 1))
+@pytest.mark.parametrize('value', ['2024-01-15', '20240115'], ids=['extended', 'compact'])
+def test_a_date_only_value_is_midnight_of_its_day(request, value):
+    row, = _upload(request, ({'effectiveDateTime': value}, 1))
 
     assert row.observation_date == dt.date(2024, 1, 15)
     assert row.observation_datetime == timezone.make_aware(dt.datetime(2024, 1, 15))
@@ -132,3 +133,26 @@ def test_a_malformed_period_skips_its_resource_not_the_patient(request, period):
 
     row, = rows
     assert (row.observation_date, row.value_as_number) == (dt.date(2024, 1, 16), 1)
+
+
+@pytest.mark.parametrize('later_first', [True, False])
+def test_the_first_assessment_of_a_day_in_a_bundle_still_stands(request, later_first):
+    """De-duplication is unchanged: one row per concept, source and day, the
+    bundle's first, whatever its time."""
+    later = ({'effectiveDateTime': '2024-01-15T16:00:00+00:00'}, 3)
+    earlier = ({'effectiveDateTime': '2024-01-15T09:00:00+00:00'}, 1)
+    first, second = (later, earlier) if later_first else (earlier, later)
+
+    row, = _upload(request, first, second)
+
+    assert row.value_as_number == first[1]
+
+
+def test_a_row_stored_at_midnight_stands_on_a_timed_reupload(request):
+    """A row stored for the day by an earlier upload stands, with its midnight."""
+    _upload(request, ({'effectiveDateTime': '2024-01-15'}, 1))
+
+    row, = _upload(request, ({'effectiveDateTime': '2024-01-15T15:00:00+00:00'}, 4))
+
+    assert row.value_as_number == 1
+    assert row.observation_datetime == timezone.make_aware(dt.datetime(2024, 1, 15))
