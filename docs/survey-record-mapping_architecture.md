@@ -150,9 +150,12 @@ live fact under the recipe's concept, any author's, that is newer than it. Two
 moments compare as instants. When either side has none, evidence of the same
 day cannot be ordered and keeps the current value, the reverse of the rule
 above (the clinical owner's decision on #3030). A typed answer is dated when it
-was saved, and an unchanged shared-form save is not an answer. An Unknown is
-ordered by this witness too, and keeps the ownership rule of a clear but not its
-write-time rule. `igm_multiple_myeloma` has no concept and no projection, so
+was saved (in the client's calendar; the instant decides), and an unchanged
+shared-form save does not re-date it. An Unknown is ordered by this witness
+too, and keeps the ownership rule of a clear but not its write-time rule.
+Without the self-report type concept (32865) a patient's Yes writes no fact:
+a No is still dated, but an older No applied after a newer Yes is not held
+back, and a clear keeps its write-time rule. `igm_multiple_myeloma` has no concept and no projection, so
 only an ordered backfill orders it. A field and the fields that are the same answer
 travel together — a score with its assessment day — so half an answer is never
 written. The record witness and the write read the record under its row lock,
