@@ -537,11 +537,14 @@ def _build_suggestion(name: str, prov_dict: dict | None) -> dict | None:
     if prov_dict and prov_dict.get('concept_codes'):
         codes = prov_dict['concept_codes']
         strategy = prov_dict.get('lookup_strategy', '')
+        # A reviewed destination shape wins over the provenance model name,
+        # which is not a mapping table (`ProcedureOccurrence`, #3066).
+        reviewed_shape = SUGGESTED_FIELD_SHAPES.get(name)
         return {
             'concept_code': codes[0],
             'vocabulary_id': strategy.upper() if strategy in ('loinc', 'snomed') else None,
             'unit': None,
-            'omop_table': prov_dict.get('omop_table', ''),
+            'omop_table': reviewed_shape[0] if reviewed_shape else prov_dict.get('omop_table', ''),
             'common_units': common_units,
         }
 
