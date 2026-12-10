@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("omop_core", "0402_bone_only_metastasis_concept_3068"),
+        ("omop_core", "0403_bone_imaging_performed_3066"),
     ]
 
     operations = [

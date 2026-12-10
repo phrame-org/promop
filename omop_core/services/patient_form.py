@@ -361,6 +361,8 @@ FORM_LABELS = {
     # #3126: the reviewed fields ask completion and tip distance, not a
     # normal/abnormal result or an organ diameter.
     'pulmonary_function_test_result': ('Pulmonary function test done', None),
+    # #3066: whether bone imaging was performed, whatever it found.
+    'bone_imaging_result': ('Bone imaging performed', None),
     'spleen_size': ('Spleen tip distance', 'cm'),
     'ki67_proliferation_index': ('Ki-67 proliferation index', '%'),
     'mipi_risk': ('MIPI Risk', None),
