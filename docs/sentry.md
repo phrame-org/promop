@@ -43,6 +43,52 @@ integration would otherwise turn into a second event for the same failure.
 `DjangoIntegration` calls `ignore_logger('django.request')` for exactly that
 reason, so each failure is one event. `TestOneEventPerFailure` holds that.
 
+## Integrations
+
+`promop/sentry.py` names the integrations it wants (Django, Celery, logging)
+and passes `auto_enabling_integrations=False`. The SDK's default integrations
+stay on: `argv`, `atexit`, `dedupe`, `excepthook`, `modules`, `stdlib` and
+`threading`.
+
+Left on, the SDK also enables an integration for every library it finds
+installed and imports that library to patch it. Here that was `anthropic`,
+`httpx`, `httpx2`, `huggingface_hub` and `redis`: 1,745 modules loaded at
+startup, on a deployment where the startup import waits on file reads (#3135,
+#3150). `tests/test_startup_imports.py` holds the startup import to that.
+
+What those five reported, and no longer do:
+
+- **A failed call to Anthropic that the caller handles.** The Anthropic
+  integration reported every exception `messages.create` raised as an unhandled
+  error, although the ranker, the search expansion and the wearable summaries
+  catch it and carry on. Those callers log a `WARNING`, which is not an event.
+  To have one reported, log it at `ERROR` or call `sentry_sdk.capture_exception`
+  where it is caught.
+- **A breadcrumb for every Redis command, with its key.** A key names what it
+  caches: a throttle's holds the client address, a derivation's or a summary's
+  the person id. The SDK sent it whatever `send_default_pii` said, and when a
+  command failed (Redis unreachable) it left the command and key as the trace
+  context of every later event of that request. Do not name `RedisIntegration`
+  without a `before_breadcrumb` and a `before_send` that remove the key.
+- **Breadcrumbs for requests made with `httpx`**: the Anthropic calls and, where
+  the models are not baked into the image, their download from Hugging Face.
+  Requests made with `requests` and `urllib` still leave one (`stdlib`).
+- **`sentry-trace` and `baggage` headers on those requests.** They were sent to
+  `api.anthropic.com` and `huggingface.co` with every call.
+- **Spans** for Anthropic calls, `httpx` requests and Redis commands, which
+  exist only when `SENTRY_TRACES_SAMPLE_RATE` is above 0.
+
+The Hugging Face integration patched `InferenceClient`, which nothing here
+calls.
+
+**The libraries are now imported where they are first used.** The application
+always imported `anthropic` and `httpx` inside the functions that call them; the
+SDK had been importing them at startup regardless. So the first Anthropic call
+in a process (a ranking, a wearable summary) now pays for importing `anthropic`,
+about 1,460 modules, and the first Firebase token a process verifies for
+`httpx`, about 80. `redis`, which every request uses, is imported before the
+bind by `ops/gunicorn_cloud_run.py` on Cloud Run.
+
 ## PHI
 
 This service stores patient data, so the SDK's capture defaults are narrowed in

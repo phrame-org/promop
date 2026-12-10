@@ -4400,6 +4400,66 @@ the unit it is stored in.
 - **Admin credentials**: set via `ADMIN_EMAIL` / `ADMIN_PASSWORD` env vars on Render (no hardcoded default)
 - **Hostnames and connection strings**: do not commit them — this is a public repo. Service URLs and database hostnames live in `.env` and the Render/GCP dashboards.
 
+### Cloud Run: the application loads before gunicorn listens
+
+Cloud Run sends an instance traffic once its startup probe passes, and the probe is a TCP
+connect to port 8080. gunicorn binds the port before its workers import the application, so
+`Dockerfile.gcp` starts it with `ops/gunicorn_cloud_run.py` (#3135): `preload_app` and an
+`on_starting` hook import Django and the URLconf in the master, before the bind. "Listening"
+then means "can answer", a rollout keeps traffic on the old revision until the new one has
+loaded, and the import runs once, during startup, when the instance has CPU without a
+request.
+
+- **The import is slow and uneven on a fresh instance**: 22 s at the median, 197 to 242 s on
+  3 of 101 instances in a week, against about 1 s on a developer machine. It waits on file
+  reads: the instance uses about 2% of its CPU and receives nothing from the network while
+  it runs. Those figures are from two workers importing at once after the bind; the single
+  import in front of it has not been measured on Cloud Run. Before #3135 requests sent in that time waited in gunicorn's listen backlog
+  (a four-minute stall after the 2026-12-07 rollout).
+- **Both deploy workflows give the startup probe 600 s** (`--startup-probe`, 120 attempts 5 s
+  apart), Cloud Run's maximum. Keep it with the preload: the default probe gives up at 240 s
+  and would kill an instance whose import ran longer.
+- **Nothing imported at startup may open a database connection or start a thread.** The
+  workers are forked from the master and would share the connection; a thread exists in none
+  of them. `tests/test_gunicorn_cloud_run.py` holds the import to that, and the image and the
+  workflows to the two rules above.
+- **A request with no loaded instance waits in Cloud Run, not in gunicorn.** On a service
+  scaled to zero the first request still waits for the import. Cloud Run holds a request
+  that has no instance for a limited time (its documented rule: 10 s, or 3.5 times the
+  usual startup time if that is longer, about 77 s at a 22 s import) and then fails it,
+  where the request used to wait however long the import took. So on the rare very slow
+  start a caller gets an error and must retry. A minimum of one instance removes the wait.
+- **Production keeps one instance** (`--min 1` in `deploy-prod.yml`), for that reason; staging
+  scales to zero and still has the wait. It is the service's minimum, not a revision's: it is
+  shared by the revisions that have traffic, changes without a new revision, and is billed
+  at the idle rate while nothing is being served. Cloud Run treats it as a target, not a
+  guarantee (an instance can be restarted), and whether a rollout starts the new revision's
+  instance before it moves traffic is not documented, so a deploy can still meet one load.
+- **Sentry is initialised in the gunicorn master** as well as the workers, since settings
+  are imported there, and reports what the master logs (`WORKER TIMEOUT`). The config's
+  `pre_fork` hook flushes it before each fork so a worker never inherits a half-sent event.
+- **A service that sets its own `command`/`args` replaces the image's `CMD`** and must pass
+  `--config ops/gunicorn_cloud_run.py` itself, as `docs/terraform/promop.tf` does. The two
+  HealthTree services set neither.
+- Render is not changed by this: `start.sh` runs gunicorn without the file.
+- **Startup imports only what a request needs (#3150).** The master loads about 1,930
+  modules before the bind; it was 3,641 while the Sentry SDK enabled an integration for every
+  installed library and imported `anthropic`, `httpx`, `huggingface_hub` and `redis` to patch
+  them. `promop/sentry.py` names its integrations (Django, Celery, logging) and passes
+  `auto_enabling_integrations=False`; [docs/sentry.md](docs/sentry.md#integrations) says what
+  the others reported (every Redis key, for one). `on_starting` imports `redis` itself, since
+  every request uses it. A library one feature needs (`anthropic`, `sentence_transformers`,
+  `docx`) is imported inside the function that uses it, never at module level, and the first
+  call in a process pays for the import: about 1,460 modules for `anthropic`.
+  `tests/test_startup_imports.py` fails when one is loaded at startup, or when the load
+  passes 2,300 modules.
+- **The image is compiled to bytecode when it is built** (`compileall` in `Dockerfile.gcp`,
+  twice). A CI checkout holds no bytecode and the official Python image deletes the standard
+  library's, so without the steps each fresh instance compiled 169 of the 204 project modules
+  and the 260 standard-library modules it loads, and kept the result in memory. The bytecode
+  is `unchecked-hash`: it is used without being compared to its source, so compiling `/app`
+  is the last command of its stage and nothing after it may change a `.py` there.
+
 <a id="render-api-access"></a>
 ### Render API access (staging and production)
 
