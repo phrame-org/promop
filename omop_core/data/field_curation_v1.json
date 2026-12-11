@@ -4154,22 +4154,22 @@
     },
     {
       "field_name": "pd_l1_assay",
-      "concept_vocabulary_id": "LOINC",
-      "concept_code_resolved": "105302-4",
-      "concept_id": 1091989,
-      "provenance": "system_generated",
-      "vocabulary_id": "LOINC",
-      "concept_code": "105302-4",
+      "concept_vocabulary_id": "HK-Observation",
+      "concept_code_resolved": "hko:pd-l1-assay-clone-version",
+      "concept_id": 2100007902,
+      "provenance": "curator",
+      "vocabulary_id": "HK-Observation",
+      "concept_code": "hko:pd-l1-assay-clone-version",
       "unit": "",
-      "omop_table": "Observation",
-      "source_value": "",
-      "value_kind": "",
-      "type_concept_id": null,
+      "omop_table": "observation",
+      "source_value": "hko:pd-l1-assay-clone-version",
+      "value_kind": "string",
+      "type_concept_id": 32817,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
-      "reviewed_at": "2026-09-03 16:51:09.697072+00:00",
-      "notes": "Auto-proposed from field suggestion."
+      "status": "approved",
+      "reviewed_at": null,
+      "notes": "Local mint (#3125): the assay clone/version, not the PD-L1 scoring method."
     },
     {
       "field_name": "pd_l1_combined_positive_score",
@@ -7413,6 +7413,36 @@
       "field_name": "nodes_stage",
       "display": "N3c: Supraclavicular nodes",
       "sort_order": 13,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "SP142",
+      "sort_order": 0,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "22C3",
+      "sort_order": 1,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "SP263",
+      "sort_order": 2,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "28-8",
+      "sort_order": 3,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "Other",
+      "sort_order": 4,
       "codes": []
     },
     {

@@ -166,6 +166,35 @@ def test_migrate_builds_an_empty_database(empty_database):
     unhandled = fixture_keys - set(_MAPPING_COLUMNS) - _RESOLVED_FIXTURE_KEYS
     assert not unhandled, f'unhandled fixture keys: {sorted(unhandled)}'
 
+    # A data migration after 0240 must also land on a fresh install (#3125):
+    # the local PD-L1 assay concept, its approved mapping and the five answers.
+    with psycopg.connect(empty_database) as conn:
+        concept = conn.execute(
+            'SELECT concept_id, concept_name, domain_id FROM concept '
+            'WHERE vocabulary_id = %s AND concept_code = %s',
+            ('HK-Observation', 'hko:pd-l1-assay-clone-version'),
+        ).fetchone()
+        assert concept is not None, '0405 minted no PD-L1 assay concept'
+        assert concept[1:] == ('PD-L1 Assay (Clone/Version)', 'Observation')
+        mapping = conn.execute(
+            'SELECT concept_id, status, omop_table, value_kind '
+            'FROM field_concept_mapping WHERE field_name = %s',
+            ('pd_l1_assay',),
+        ).fetchone()
+        assert mapping == (concept[0], 'approved', 'observation', 'string')
+        answers = conn.execute(
+            'SELECT display, value, code, sort_order FROM field_choice '
+            'WHERE field_name = %s ORDER BY sort_order',
+            ('pd_l1_assay',),
+        ).fetchall()
+        assert answers == [
+            ('SP142', 'SP142', 'ventana_sp142', 0),
+            ('22C3', '22C3', 'dako_22c3_pharm_dx', 1),
+            ('SP263', 'SP263', 'sp263', 2),
+            ('28-8', '28-8', '28_8', 3),
+            ('Other', 'Other', 'other', 4),
+        ]
+
 
 def test_a_hung_migrate_keeps_its_output(monkeypatch):
     """The timeout exists to report a *why*, so it must not discard stdout."""

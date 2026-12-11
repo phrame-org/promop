@@ -505,8 +505,9 @@ def get_gender_concept(gender_str):
 #   legacy duplicate   white_blood_cell_count shares 6690-2 with
 #                      wbc_count_thousand_per_ul; biopsy_grade_depr shares
 #                      44648-4 with biopsy_grade
-#   two parts of one   pd_l1_assay and pd_l1_tumor_cells are the assay and the
-#   fact               numeric result of ONE 83052-1 measurement, as are
+#   two parts of one   pd_l1_tumor_cells is the numeric result of an 83052-1
+#   fact               measurement, while pd_l1_assay now reads the clone from
+#                      its own clone-specific questions and local mint (#3125);
 #                      ecog_assessment_date is the date of the
 #                      ecog_performance_status observation
 #   resolved (#785)    btk_inhibitor_refractory and bcl2_inhibitor_refractory
@@ -702,7 +703,8 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'androgen_receptor_status':      ('85310-1',   'LOINC'),   # AR receptor
     'ki67_proliferation_index':      ('29593-1',   'LOINC'),   # Ki-67
     'hrd_status':                    ('94077-5',   'LOINC'),   # Homologous recombination deficiency
-    'pd_l1_assay':                   ('85147-7',   'LOINC'),   # PD-L1 by immunohistochemistry
+    # pd_l1_assay is deliberately absent: 85147-7 is a 22C3 report, and the
+    # field is the clone/version itself, which has its own local mint (#3125).
     'tumor_size':                    ('21889-1',   'LOINC'),   # Tumor size
     'pd_l1_tumor_cells':             ('85147-7',   'LOINC'),   # PD-L1 Cells
     'pd_l1_ic_percentage':           ('85146-9',   'LOINC'),   # PD-L1 Immune cells
