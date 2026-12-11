@@ -4518,14 +4518,39 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     }
                     _pending_observations = []
                     for _obs_fhir in data['observations']:
-                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or _obs_fhir.get('effectivePeriod', {}).get('start')
-                        if not _obs_date_str:
+                        _obs_period = _obs_fhir.get('effectivePeriod')
+                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or (
+                            _obs_period.get('start') if isinstance(_obs_period, dict) else None)
+                        if not _obs_date_str or not isinstance(_obs_date_str, str):
                             continue
+                        # The resource's own moment, as the lab and Condition
+                        # loops read it: a fabricated midnight ordered an
+                        # assessment before a same-day questionnaire answer it
+                        # followed (#3167, #3012). A date alone is midnight, and
+                        # so is a time this parser cannot read: the row keeps
+                        # its day, as it did before, rather than being dropped.
+                        # The day is the one the resource states; the moment is
+                        # its instant, so an evening reading with a negative
+                        # offset is dated its own day and timed the next UTC
+                        # day, as the lab loop's rows already were.
                         try:
-                            _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
-                        except (ValueError, TypeError):
-                            continue
-                        _obs_date_only = _obs_dt.date()
+                            _obs_dt = (datetime.fromisoformat(_obs_date_str)
+                                       if 'T' in _obs_date_str else None)
+                        except ValueError:
+                            _obs_dt = None
+                        if _obs_dt is None:
+                            # The date as this loop always read it, compact
+                            # ISO dates included.
+                            try:
+                                _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
+                            except ValueError:
+                                continue
+                        # The day as the resource states it: a parser that
+                        # rolls `T24:00` into the next day must not move it.
+                        try:
+                            _obs_date_only = _date.fromisoformat(_obs_date_str[:10])
+                        except ValueError:
+                            _obs_date_only = _obs_dt.date()
 
                         _obs_concept = None
                         _obs_src = None
