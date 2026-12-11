@@ -804,3 +804,218 @@ def test_a_rejection_is_not_removed_by_approval_or_typing_and_is_then_ignored(sn
     assert ProposalRejection.objects.filter(person=record.person, field_name='hemoglobin_g_dl').exists()
     after = shown(staff, record.person)
     assert float(after['hemoglobin_g_dl']) == 13 and 'hemoglobin_g_dl' not in after['provisional_fields']
+
+
+# --- a reject-only PATCH: "this isn't mine" writes nothing but the rejection (#3063) -----
+
+def reject_only(client, person, fields, **extra):
+    """The PHR's "Not mine": the named fields blanked, nothing else, ``reject_only``."""
+    body = {**{field: None for field in fields}, 'rejected_proposals': fields, 'reject_only': True, **extra}
+    return client.bare(url(person), body)
+
+
+def test_a_reject_only_patch_rejects_a_shown_proposal_and_says_nothing_was_left(snomed, record, staff):
+    propose_hemoglobin(record.person)
+
+    response = reject_only(staff, record.person, ['hemoglobin_g_dl'])
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == []
+    assert ProposalRejection.objects.filter(person=record.person, field_name='hemoglobin_g_dl').exists()
+    assert 'hemoglobin_g_dl' not in shown(staff, record.person)['provisional_fields']
+
+
+def test_a_reject_only_patch_never_clears_a_value_that_stopped_being_a_proposal(snomed, record, staff):
+    # The page showed a proposal; since then it was approved (a curator, a staff confirm,
+    # the patient on another device). An ordinary PATCH would store the blank as the
+    # patient's edit and clear the approved value; a reject-only one keeps it.
+    propose_hemoglobin(record.person)
+    PatientRecord.objects.filter(person=record.person).update(hemoglobin_g_dl=12.5)
+
+    response = reject_only(staff, record.person, ['hemoglobin_g_dl'])
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == ['hemoglobin_g_dl']
+    assert float(stored(record.person).hemoglobin_g_dl) == 12.5
+    assert 'hemoglobin_g_dl' not in (stored(record.person).user_edited_fields or [])
+    assert not ProposalRejection.objects.exists()
+
+
+def test_a_reject_only_patch_takes_what_is_still_proposed_and_keeps_the_rest(snomed, record, staff):
+    propose_hemoglobin(record.person)
+    # Set after the derivation, which would otherwise read blood type back from OMOP.
+    PatientRecord.objects.filter(person=record.person).update(blood_type='A+')
+
+    response = reject_only(staff, record.person, ['hemoglobin_g_dl', 'blood_type'])
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == ['blood_type']
+    assert stored(record.person).blood_type == 'A+'
+    assert ProposalRejection.objects.filter(person=record.person, field_name='hemoglobin_g_dl').exists()
+
+
+def test_a_reject_only_patch_carries_exactly_the_named_fields_each_blank(snomed, record, staff):
+    propose_hemoglobin(record.person)
+    named = {'rejected_proposals': ['hemoglobin_g_dl']}
+    for body, key in (
+        ({'hemoglobin_g_dl': None, 'smoking_status': 'never', **named}, 'smoking_status'),
+        ({'hemoglobin_g_dl': '13', **named}, 'hemoglobin_g_dl'),
+        ({'patient_name': 'Someone Else', 'hemoglobin_g_dl': None, **named}, 'patient_name'),
+        ({'custom_fields': {'my_field': None}, 'hemoglobin_g_dl': None, **named}, 'custom_fields'),
+        ({'hemoglobin_g_dl': None}, 'rejected_proposals'),
+        ({'hemoglobin_g_dl': None, 'rejected_proposals': []}, 'rejected_proposals'),
+        # A name the body leaves out is a client's mistake, not "no longer a proposal".
+        ({'rejected_proposals': ['hemoglobin_g_dl']}, 'rejected_proposals'),
+        ({'hemoglobin_g_dl': None, 'rejected_proposals': ['hemoglobin_g_dl', 'sodium_meq_l']},
+         'rejected_proposals'),
+        # A checklist's empty string is an answer: only null rejects it.
+        ({'gelf_criteria_options': '', 'rejected_proposals': ['gelf_criteria_options']},
+         'gelf_criteria_options'),
+    ):
+        response = staff.bare(url(record.person), {**body, 'reject_only': True})
+        assert response.status_code == 400, (body, response.content)
+        assert key in response.json(), (body, response.json())
+    assert stored(record.person).smoking_status != 'never'
+    assert not ProposalRejection.objects.exists()
+    assert shown(staff, record.person)['provisional_fields']['hemoglobin_g_dl'] == 82
+
+
+def test_reject_only_must_be_true_or_false(snomed, record, staff):
+    propose_hemoglobin(record.person)
+
+    response = staff.bare(url(record.person), {
+        'hemoglobin_g_dl': None, 'rejected_proposals': ['hemoglobin_g_dl'], 'reject_only': 'yes'})
+
+    assert response.status_code == 400
+    assert not ProposalRejection.objects.exists()
+
+
+def test_a_machine_credential_may_not_send_a_reject_only_patch(snomed, record, settings):
+    from patient_portal.api.permissions import SERVICE_TOKEN
+    settings.SERVICE_AUTH_SCOPES = 'patient/*.read patient/*.write'
+    PatientRecord.objects.filter(person=record.person).update(blood_type='A+')
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(email='rej-etl-only@example.test', is_staff=True),
+                              token=SERVICE_TOKEN)
+
+    response = client.patch(url(record.person), {
+        'blood_type': None, 'rejected_proposals': ['blood_type'], 'reject_only': True}, format='json')
+
+    # Not a silent 200: the client must not read "may not reject" as "no longer proposed".
+    assert response.status_code == 403, response.content
+    assert stored(record.person).blood_type == 'A+'
+
+
+def test_a_retried_rejection_is_still_a_rejection(snomed, record, staff):
+    # A double click, a network retry or a second tab: the second request finds the mark
+    # already gone, which is not the same as the proposal being approved since.
+    propose_hemoglobin(record.person)
+
+    first = reject_only(staff, record.person, ['hemoglobin_g_dl'])
+    again = reject_only(staff, record.person, ['hemoglobin_g_dl'])
+
+    assert first.json()['not_rejected'] == []
+    assert again.status_code == 200, again.content
+    assert again.json()['not_rejected'] == []
+
+
+def test_a_reject_only_patch_saves_no_record_row(snomed, record, staff, monkeypatch):
+    propose_hemoglobin(record.person)
+    PatientRecord.objects.filter(person=record.person).update(hemoglobin_g_dl=12.5)
+    saves = []
+    original = PatientRecord.save
+    monkeypatch.setattr(PatientRecord, 'save', lambda self, *a, **k: saves.append(1) or original(self, *a, **k))
+
+    response = reject_only(staff, record.person, ['hemoglobin_g_dl'])
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == ['hemoglobin_g_dl']
+    assert saves == []
+
+
+def test_a_rejected_value_takes_its_unit_and_both_count_as_rejected(snomed, record, staff):
+    with suppress_patient_record_refresh():
+        _weight(record.person, 70, conf=82)
+    refresh_patient_record(record.person)
+    assert 'weight' in shown(staff, record.person)['provisional_fields']
+
+    response = reject_only(staff, record.person, ['weight', 'weight_units', 'weight'])
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == []
+    marks = shown(staff, record.person)['provisional_fields']
+    assert 'weight' not in marks and 'weight_units' not in marks
+
+
+def test_a_placeholder_answer_is_no_answer_so_its_proposal_can_be_rejected():
+    # The activity trend's "insufficient_data" is laid over like an empty field (overlay),
+    # so it must also clear like one (proposal_clears), or the PHR offers a dead control.
+    record = PatientRecordFactory(activity_trend_30d='insufficient_data')
+    propose_fields(record.person, activity_trend_30d=('increasing', 80))
+    assert provisional_record.overlay(stored(record.person))[1] == {'activity_trend_30d': 80}
+
+    cleared = provisional_record.proposal_clears(
+        stored(record.person), {'activity_trend_30d': None}, ['activity_trend_30d'])
+
+    assert cleared == ['activity_trend_30d']
+
+
+def test_a_patient_rejects_through_me_and_gets_the_answer_beside_the_record(patient):
+    client, person = patient
+
+    response = client.bare('/api/v1/patient-records/me/', {
+        'hemoglobin_g_dl': None, 'rejected_proposals': ['hemoglobin_g_dl'], 'reject_only': True})
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body['not_rejected'] == []
+    assert 'not_rejected' not in body['patient_info']
+    assert ProposalRejection.objects.filter(person=person, field_name='hemoglobin_g_dl').exists()
+
+
+def test_a_patient_reject_only_patch_is_refused_while_their_permission_is_withdrawn(patient, monkeypatch):
+    client, person = patient
+    monkeypatch.setattr('patient_portal.consent.record_permitted', lambda person: False)
+
+    response = client.bare('/api/v1/patient-records/me/', {
+        'hemoglobin_g_dl': None, 'rejected_proposals': ['hemoglobin_g_dl'], 'reject_only': True})
+
+    assert response.status_code == 403
+    assert not ProposalRejection.objects.exists()
+
+
+def test_an_ordinary_patch_still_clears_a_named_real_value(snomed, record, staff):
+    # Unchanged without reject_only: the editor's own clear of a value it shows.
+    PatientRecord.objects.filter(person=record.person).update(blood_type='A+')
+
+    response = staff.patch(url(record.person), {'blood_type': None}, format='json')
+
+    assert response.status_code == 200, response.content
+    assert 'not_rejected' not in response.json()
+    assert stored(record.person).blood_type is None
+
+
+# --- what a reader offers to reject --------------------------------------------------------
+
+@pytest.mark.parametrize('status, offered', [('approved', False), ('pending', True), ('rejected', True)])
+def test_a_column_made_read_only_by_an_approved_mapping_is_not_offered_for_rejection(status, offered):
+    from omop_core.models import FieldConceptMapping
+    from tests.factories import ConceptFactory
+    assert provisional_record.rejectable(['stage', 'hemoglobin_g_dl']) == ['stage', 'hemoglobin_g_dl']
+    concept = ConceptFactory(concept_code='RO-1', concept_name='Read-only stage')
+    FieldConceptMapping.objects.create(
+        field_name='stage', concept=concept, vocabulary_id='LOINC', concept_code='RO-1',
+        source_value='RO-1', omop_table='observation', status=status, value_kind='string',
+        read_only=True)
+
+    expected = ['stage', 'hemoglobin_g_dl'] if offered else ['hemoglobin_g_dl']
+    assert provisional_record.rejectable(['stage', 'hemoglobin_g_dl']) == expected
+    assert provisional_record.rejectable(
+        ['stage', 'hemoglobin_g_dl'], read_only=provisional_record.read_only_fields()) == expected
+
+
+def test_a_staff_only_field_is_not_offered_to_a_patient():
+    from patient_portal.api.phr.views import _proposed_fields
+    record = type('R', (), {'provisional_fields': {'validated': 80, 'validation_date': 80, 'stage': 80}})()
+
+    assert _proposed_fields(record, ['validated', 'validation_date', 'stage']) == ['stage']
