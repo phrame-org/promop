@@ -178,7 +178,12 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
         if patient_author and not authorship and name in PINNED_PROJECTION_FIELDS:
             # Without 32865 the patient's fact cannot be told apart from a
             # clinical one; a current-state answer must not overwrite today's
-            # clinical fact. Non-pinned fields keep the recipe type.
+            # clinical fact. Non-pinned fields keep the recipe type. A No is
+            # still dated, so an older Yes cannot come back over it (#3030).
+            if (projection.get('affirmative_only')
+                    and direct[name] in (False, None, '')):
+                from omop_core.services.omop_projection import record_affirmative_withdrawal
+                record_affirmative_withdrawal(person, name)
             continue
         try:
             changed = project_single_value(
@@ -356,6 +361,8 @@ FORM_LABELS = {
     # #3126: the reviewed fields ask completion and tip distance, not a
     # normal/abnormal result or an organ diameter.
     'pulmonary_function_test_result': ('Pulmonary function test done', None),
+    # #3066: whether bone imaging was performed, whatever it found.
+    'bone_imaging_result': ('Bone imaging performed', None),
     'spleen_size': ('Spleen tip distance', 'cm'),
     'ki67_proliferation_index': ('Ki-67 proliferation index', '%'),
     'mipi_risk': ('MIPI Risk', None),
@@ -1711,6 +1718,21 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         if ecog_echo:
             # An unchanged ECOG echo is not an assessment taken now.
             side_effect_projections.pop('ecog_performance_status', None)
+        # An unchanged current-state answer is not an answer given now, by
+        # whichever author saves the form: it neither writes nor withdraws a
+        # fact. Written, a Yes echo would be a fact timed now that a newer
+        # questionnaire No, applied late, loses to; a No echo would re-date
+        # the withdrawal that orders a questionnaire answer (#3030).
+        # Like an ECOG echo it is written but not made pending: it is not an
+        # edit made now. A pin it already had stays.
+        from omop_core.services.omop_projection import orders_current_state_answer
+        current_state_echoes = set()
+        for name, projection in list(side_effect_projections.items()):
+            if (orders_current_state_answer(name, projection) and name in direct
+                    and name not in fact_dates
+                    and direct[name] == previous_direct.get(name)):
+                side_effect_projections.pop(name)
+                current_state_echoes.add(name)
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
@@ -1735,7 +1757,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         ecog_echoes = {'ecog_performance_status'} if ecog_echo else set()
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
-            - ecog_echoes
+            - ecog_echoes - current_state_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1754,7 +1776,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # An echo was written (it just matched what was there); report it as
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
-            clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes)
+            clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
+            | current_state_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))

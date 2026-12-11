@@ -579,6 +579,7 @@ DERIVED_FIELD_TO_CODE = {
 SUGGESTED_FIELD_SHAPES: dict[str, tuple[str, str | None]] = {
     'pulmonary_function_test_result': ('Observation', None),
     'spleen_size': ('Measurement', 'cm'),
+    'bone_imaging_result': ('Procedure', None),
 }
 
 # field → (concept_code, vocabulary_id)
@@ -673,7 +674,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'serum_calcium_level':           ('17861-6',   'LOINC'),   # Calcium [Mass/volume] in Serum
     'serum_creatinine_level':        ('2160-0',    'LOINC'),   # Creatinine [Mass/volume] in Serum
     'serum_beta2_microglobulin_level': ('32731-2', 'LOINC'),   # Beta-2-Microglobulin [Mass/volume]
-    'bone_imaging_result':           ('24646-7',   'LOINC'),   # Bone XR study
+    'bone_imaging_result':           ('1343575007', 'SNOMED'),  # Imaging of skeletal system (#3066)
     'pulmonary_function_test_result': ('165016006', 'SNOMED'),  # Lung function testing done (#3126)
     'metastatic_status':             ('399584008', 'SNOMED'),  # Metastasis status
     'renal_adequacy_status':         ('723188008', 'SNOMED'),  # Renal impairment

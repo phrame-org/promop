@@ -2217,6 +2217,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # Without 32865 the patient's fact cannot be told apart
                     # from a clinical one; a current-state answer must not
                     # overwrite today's clinical fact. Keep the record value.
+                    # A No is still dated, so an older Yes cannot come back
+                    # over it (#3030).
+                    if (projection.get('affirmative_only')
+                            and patch_data[field] in (False, None, '')):
+                        from omop_core.services.omop_projection import (
+                            record_affirmative_withdrawal,
+                        )
+                        _when = (as_of or {}).get(field)
+                        record_affirmative_withdrawal(
+                            person, field,
+                            as_of=_when[0] if _when else None,
+                            as_of_datetime=_when[1] if _when else None)
                     continue
                 if field in date_only_fields:
                     from omop_core.services.omop_projection import (
@@ -4421,7 +4433,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     existing_m.unit_source_value = unit[:50] if unit else None
                                     existing_m.qualifier_source_value = qualifier_source_value
                                     existing_m._skip_patient_record_refresh = True
-                                    existing_m.save()
+                                    # A row of this upload is still pending: the
+                                    # bulk insert below writes it. Saving it here
+                                    # wrote placeholder id 0, a row the next
+                                    # patient's duplicate then took over.
+                                    if not existing_m._state.adding:
+                                        existing_m.save()
                             else:
                                 _m = Measurement(
                                     measurement_id=0,  # placeholder — batch-allocated before bulk_create
@@ -4506,14 +4523,39 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     }
                     _pending_observations = []
                     for _obs_fhir in data['observations']:
-                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or _obs_fhir.get('effectivePeriod', {}).get('start')
-                        if not _obs_date_str:
+                        _obs_period = _obs_fhir.get('effectivePeriod')
+                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or (
+                            _obs_period.get('start') if isinstance(_obs_period, dict) else None)
+                        if not _obs_date_str or not isinstance(_obs_date_str, str):
                             continue
+                        # The resource's own moment, as the lab and Condition
+                        # loops read it: a fabricated midnight ordered an
+                        # assessment before a same-day questionnaire answer it
+                        # followed (#3167, #3012). A date alone is midnight, and
+                        # so is a time this parser cannot read: the row keeps
+                        # its day, as it did before, rather than being dropped.
+                        # The day is the one the resource states; the moment is
+                        # its instant, so an evening reading with a negative
+                        # offset is dated its own day and timed the next UTC
+                        # day, as the lab loop's rows already were.
                         try:
-                            _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
-                        except (ValueError, TypeError):
-                            continue
-                        _obs_date_only = _obs_dt.date()
+                            _obs_dt = (datetime.fromisoformat(_obs_date_str)
+                                       if 'T' in _obs_date_str else None)
+                        except ValueError:
+                            _obs_dt = None
+                        if _obs_dt is None:
+                            # The date as this loop always read it, compact
+                            # ISO dates included.
+                            try:
+                                _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
+                            except ValueError:
+                                continue
+                        # The day as the resource states it: a parser that
+                        # rolls `T24:00` into the next day must not move it.
+                        try:
+                            _obs_date_only = _date.fromisoformat(_obs_date_str[:10])
+                        except ValueError:
+                            _obs_date_only = _obs_dt.date()
 
                         _obs_concept = None
                         _obs_src = None

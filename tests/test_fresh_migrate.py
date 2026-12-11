@@ -174,7 +174,7 @@ def test_migrate_builds_an_empty_database(empty_database):
             'WHERE vocabulary_id = %s AND concept_code = %s',
             ('HK-Observation', 'hko:pd-l1-assay-clone-version'),
         ).fetchone()
-        assert concept is not None, '0403 minted no PD-L1 assay concept'
+        assert concept is not None, '0405 minted no PD-L1 assay concept'
         assert concept[1:] == ('PD-L1 Assay (Clone/Version)', 'Observation')
         mapping = conn.execute(
             'SELECT concept_id, status, omop_table, value_kind '

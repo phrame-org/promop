@@ -112,7 +112,7 @@ const CARDIAC: Array<[string, string]> = [
 
 const DIAGNOSTIC: Array<[string, string]> = [
   ['Pulmonary Function Test Done', 'pulmonary_function_test_result'],
-  ['Bone Imaging Normal', 'bone_imaging_result'],
+  ['Bone Imaging Performed', 'bone_imaging_result'],
 ];
 
 const MIN_CHART_POINTS = 3;

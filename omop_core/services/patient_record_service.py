@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 50
+DERIVATION_VERSION = 52
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -378,7 +378,7 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'supportive_therapy_start_date', 'supportive_therapy_end_date',
     'supportive_therapy_intent', 'absolute_neutrophile_count_units',
     'red_blood_cell_count_units', 'serum_bilirubin_level_direct_units',
-    'pulmonary_function_test_result', 'bone_imaging_result',
+    'pulmonary_function_test_result',
     'no_pregnancy_or_lactation_status', 'pregnancy_test_result',
     # The two independent self-assessments behind the combined answer (#3065).
     # User-entered, never cleared by a refresh; an approved mapping reads their
@@ -1700,6 +1700,7 @@ def _section_readers():
         _get_lymphoma_data,
         _get_bc_clinical_data,
         _get_prior_procedures,
+        _get_performed_procedure_data,
         _get_wearable_data,
         _get_mm_specific_data,
         _get_sct_cytogenetic_data,
@@ -3288,7 +3289,7 @@ _INACTIVE_CONDITION_STATUS_MARKERS = (
 )
 
 
-_DESCENDANT_CACHE: dict[str, set[int] | None] = {}
+_DESCENDANT_CACHE: dict[tuple[str, str], set[int] | None] = {}
 
 
 def clear_descendant_cache() -> None:
@@ -3297,7 +3298,12 @@ def clear_descendant_cache() -> None:
 
 
 def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
-    """Return descendants of a loaded SNOMED condition root, including itself.
+    """Return descendants of a loaded SNOMED condition root, including itself."""
+    return _snomed_descendant_ids(root_code, 'Condition')
+
+
+def _snomed_descendant_ids(root_code: str, domain_id: str) -> set[int] | None:
+    """Return descendants of a loaded SNOMED root in *domain_id*, including itself.
 
     Numeric OMOP concept IDs vary with the loaded vocabulary release, so the
     stable SNOMED code is resolved at runtime.  ``None`` means the vocabulary
@@ -3307,29 +3313,63 @@ def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
     Results are cached at module level because the SNOMED hierarchy is static
     within a vocabulary release.
     """
-    if root_code in _DESCENDANT_CACHE:
-        return _DESCENDANT_CACHE[root_code]
+    key = (root_code, domain_id)
+    if key in _DESCENDANT_CACHE:
+        return _DESCENDANT_CACHE[key]
 
     root = (
         Concept.objects.filter(
             vocabulary_id='SNOMED',
             concept_code=root_code,
-            domain_id='Condition',
+            domain_id=domain_id,
             invalid_reason__isnull=True,
         )
         .only('concept_id')
         .first()
     )
     if root is None:
-        _DESCENDANT_CACHE[root_code] = None
+        _DESCENDANT_CACHE[key] = None
         return None
     descendants = set(
         ConceptAncestor.objects.filter(ancestor_concept_id=root.concept_id)
         .values_list('descendant_concept_id', flat=True)
     )
     descendants.add(root.concept_id)
-    _DESCENDANT_CACHE[root_code] = descendants
+    _DESCENDANT_CACHE[key] = descendants
     return descendants
+
+
+# A Yes/No field answered by a performed procedure (#3066): any procedure in
+# the SNOMED root's hierarchy makes it True. The absence of one is not a No --
+# the field stays unknown until the patient answers -- so the reader never
+# writes False. The patient's own answer is the field's approved mapping: a
+# Yes projects a ProcedureOccurrence under the root concept, which this reader
+# reads back; a No stays pending on the record (an occurrence cannot say No).
+PERFORMED_PROCEDURE_ROOT_CODES = {
+    'bone_imaging_result': '1343575007',  # SNOMED CT: Imaging of skeletal system
+}
+
+
+def _get_performed_procedure_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
+    """True for each field whose procedure hierarchy holds a performed procedure.
+
+    A procedure counts when it is not entered in error and is not dated in the
+    future (a scheduled study has not been performed). Nothing is returned for
+    a field whose root is not in the loaded vocabulary, nor for a field with no
+    matching procedure: both leave the field unknown, never No.
+    """
+    snapshot = snapshot or _build_snapshot(person)
+    today = timezone.localdate()
+    performed = [
+        proc for proc in snapshot.procedures
+        if not proc.is_erroneous and proc.procedure_date and proc.procedure_date <= today
+    ]
+    data = {}
+    for field, root_code in PERFORMED_PROCEDURE_ROOT_CODES.items():
+        ids = _snomed_descendant_ids(root_code, 'Procedure')
+        if ids is not None and any(proc.procedure_concept_id in ids for proc in performed):
+            data[field] = True
+    return data
 
 
 def _condition_is_current(condition: ConditionOccurrence, today: date) -> bool:
@@ -4247,6 +4287,24 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         '182842009': 'Progressive Disease',
     }
     lot_outcomes: dict = {}
+    # An outcome marks its line received (cancerbot#5650), so a retracted line,
+    # or a header #1924 does not count, must not come back through the rows it
+    # keeps. A row linked to an Episode is read only when that Episode was
+    # counted; an unlinked (pre-#1739) row only when its line number is not
+    # one of an uncounted Episode alone. A line number with no Episode at all
+    # is read as before.
+    counted_episode_ids = {
+        episode.episode_id for episode, *_ in episode_rows if episode.episode_number is not None
+    }
+    uncounted_line_numbers = {
+        e.episode_number for e in episodes if e.episode_number is not None
+    } - therapy_line_numbers
+
+    def _of_counted_line(obs, lot_n):
+        event_id = getattr(obs, 'observation_event_id', None)
+        if event_id is not None:
+            return event_id in counted_episode_ids
+        return lot_n not in uncounted_line_numbers
     # A LOT-N-outcome row is this line's when it is linked to one of these
     # Episodes, or (written before #1739) linked to none.
     line_ids = {getattr(e, 'episode_id', None) for e in episodes}
@@ -4278,6 +4336,8 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         try:
             lot_n = int(src.split('-')[1])
         except (IndexError, ValueError):
+            continue
+        if not _of_counted_line(obs, lot_n):
             continue
         concept_code = obs.observation_concept.concept_code if obs.observation_concept else None
         outcome = obs.value_as_string or response_code_map.get(concept_code)
@@ -4319,6 +4379,8 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         try:
             lot_n = int(src.split('-')[1])
         except (IndexError, ValueError):
+            continue
+        if not _of_counted_line(obs, lot_n):
             continue
         if obs.observation_date:
             lot_progression_dates[lot_n] = obs.observation_date
@@ -7834,6 +7896,11 @@ def _get_prior_procedures(person: Person, snapshot: OmopSnapshot = None) -> dict
     data = {}
 
     procedures = snapshot.procedures  # already ordered -procedure_date
+    # A performed-procedure answer (#3066) is the patient's Yes, dated the day
+    # it was given, not a procedure history entry; a retracted one is a No.
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+    answer_keys = {pinned_projection_source_value(f) for f in PERFORMED_PROCEDURE_ROOT_CODES}
+    procedures = [p for p in procedures if p.procedure_source_value not in answer_keys]
 
     if procedures:
         data['prior_procedures'] = [procedure_item(proc) for proc in procedures]

@@ -7,7 +7,8 @@ clinical owner confirmed on 2026-12-08
 
 - An explicit "no prior therapy" (``therapy_lines_count == 0``) is
   Not Refractory: a treatment-naive patient must not match a trial requiring
-  refractory disease.
+  refractory disease. It wins over anything recorded in the slots, as
+  CancerBot's ``prior_therapy == 'None'`` does.
 - A line the patient received whose outcome is not entered makes the overall
   status Unknown ("1L CR, 2L outcome not entered" and "1L PD, 2L outcome not
   entered" are both Unknown). A line counts as received when the line count

@@ -30,7 +30,7 @@ from tests.factories import (
 pytestmark = pytest.mark.django_db
 
 migration = importlib.import_module(
-    'omop_core.migrations.0403_pdl1_assay_clone_version_3125')
+    'omop_core.migrations.0405_pdl1_assay_clone_version_3125')
 CONCEPT_CODE = 'hko:pd-l1-assay-clone-version'
 ANSWERS = ['SP142', '22C3', 'SP263', '28-8', 'Other']
 

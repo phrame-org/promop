@@ -572,7 +572,9 @@ def apply_response(response) -> Applied | None:
     from omop_core.models import PatientRecord, Person, RecordRevision
     from omop_core.services.disease_episodes import primary_disease_slug
     from omop_core.services.episode_service import author_therapy_line
-    from omop_core.services.omop_projection import patient_self_report_type
+    from omop_core.services.omop_projection import (
+        affirmative_answer_is_dated, orders_current_state_answer, patient_self_report_type,
+    )
     from omop_core.services.patient_record_service import refresh_patient_record
     from omop_core.services.therapy_errors import TherapyLineValidationError
     from omop_core.signals import suppress_patient_record_refresh
@@ -614,6 +616,12 @@ def apply_response(response) -> Applied | None:
     lines = therapy_lines(mapping, answers, submitted_on)
     witness = _with_pair_canonicals(patch)
     descriptors, projections = _projected_fields(witness)
+    # A current-state answer is ordered as the boolean it is stored as: the
+    # record serializer reads 1 or "true" as Yes, so the witness must too, or
+    # it would order a Yes as a No (#3030).
+    for field, projection in projections.items():
+        if field in patch and orders_current_state_answer(field, projection):
+            patch[field] = witness[field] = _as_tri_state(patch[field])
     groups = _answer_groups(mapping)
     with transaction.atomic():
         # The witnesses and the write see the same row: a correction committed
@@ -622,7 +630,21 @@ def apply_response(response) -> Applied | None:
         # again in this transaction, so the order is unchanged.
         record = (PatientRecord.objects.select_for_update()
                   .filter(person=person).first())
-        patch = _own_clears_only(mapping, patch, record, account.identity, response.submitted_at)
+        # Only an answer that left a dated witness can drop the write-time
+        # rule: without 32865 a patient's Yes writes no fact to order by, and
+        # a Yes whose fact write failed (or predates 32865) has none either.
+        # A No or an Unknown is dated by its withdrawal mark, which is kept
+        # with or without 32865; only a Yes needs the self-report type.
+        self_report = patient_self_report_type()
+        ordered = frozenset(
+            field for field, projection in projections.items()
+            if orders_current_state_answer(field, projection)
+            and (self_report or getattr(record, field, None) is not True)
+            and affirmative_answer_is_dated(
+                person, field, projection, getattr(record, field, None))
+        )
+        patch = _own_clears_only(mapping, patch, record, account.identity,
+                                 response.submitted_at, ordered)
         newer = _newer_fields(
             witness, projections, groups, person, record, submitted_on, response.submitted_at)
         if newer:
@@ -670,12 +692,22 @@ def apply_response(response) -> Applied | None:
                     'survey_record_mapping: response %s: fields %s have no OMOP '
                     'projection and stay pending; responses can only be ordered by '
                     'an ordered backfill until they do', response.pk, unprojected)
-            failed = [field for field in pending if field in projections]
+            from omop_core.services.write_descriptor import PINNED_PROJECTION_FIELDS
+            # A pinned current-state answer stays pending after its fact is
+            # written, on purpose (apply_patient_record_patch): not a failure.
+            # An affirmative Yes that left no fact is one, when it could have.
+            failed = [field for field in pending if field in projections and (
+                field not in PINNED_PROJECTION_FIELDS
+                or (projections[field].get('affirmative_only') and patch[field] is True
+                    and patient_self_report_type()
+                    and not affirmative_answer_is_dated(
+                        person, field, projections[field], True)))]
             if failed:
                 logger.warning(
                     'survey_record_mapping: response %s: fields %s did not project '
                     '(the write failed) and stay pending; their edit is kept until a '
-                    'retry or the next derivation', response.pk, failed)
+                    'retry or the next derivation (a current-state Yes: until it is '
+                    'answered again)', response.pk, failed)
         if lines:
             record.refresh_from_db()
             # The outcome a mapping names (a code, value or label) as the record's
@@ -995,9 +1027,14 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     historical concept name, an alias, or one the count, FLC or QTcF reader
     picks by its own rule is seen too (#3030).
 
+    For a current-state (``affirmative_only``) answer a No writes no fact, so
+    its dated withdrawal is the witness too, and a same-day fact or withdrawal
+    that cannot be ordered keeps the current value (#3030).
+
     The fields that travel with a dropped one go with it (``_answer_groups``).
     """
     from omop_core.models import RecordRevision
+    from omop_core.services.omop_projection import orders_current_state_answer
 
     newer: set[str] = set()
     if record is not None:
@@ -1011,9 +1048,21 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     # A lab column the answer names need not carry a descriptor projection: the
     # reader's row still orders it (a pair's unit column, a legacy alias).
     for field in set(projections) | (set(patch) & set(lab_rows)):
-        if field in newer or patch.get(field) is None:
-            continue
         projection = projections.get(field)
+        affirmative = orders_current_state_answer(field, projection)
+        # A clear is ordered by `_own_clears_only`, except a current-state
+        # Unknown, which the withdrawal witness below orders (#3030).
+        if field in newer or (patch.get(field) is None and not affirmative):
+            continue
+        if affirmative:
+            # A current-state answer has its own witness, which orders by
+            # instant and keeps an unorderable same-day value (#3030).
+            from omop_core.services.omop_projection import affirmative_answer_stands_after
+            if affirmative_answer_stands_after(
+                    person, field, projection, submitted_on, submitted_at,
+                    answer=patch.get(field)):
+                newer.add(field)
+            continue
         fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))
                 if projection else None)
         row = lab_rows.get(field)
@@ -1051,12 +1100,33 @@ def _release_companion_pins(record, patch) -> None:
         record.save(update_fields=['user_edited_fields'])
 
 
-def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at) -> dict[str, Any]:
+def _as_tri_state(value):
+    """*value* as the record serializer stores a yes/no answer: True, False or None.
+
+    The serializer's own rule (a nullable ``BooleanField``), so the witness
+    sees what is stored. Anything it would not read as a boolean is left as it
+    is, for the serializer to refuse."""
+    from rest_framework.exceptions import ValidationError
+    from rest_framework.fields import BooleanField
+
+    try:
+        return BooleanField(allow_null=True).to_internal_value(value)
+    except ValidationError:
+        return value
+
+
+def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at,
+                     ordered: frozenset[str] = frozenset()) -> dict[str, Any]:
     """``patch`` with each field it clears kept only where the record's value is
     the patient's own and older than the response: the last change to it was
     theirs, to what it holds now, before ``submitted_at``. A value from anyone
     else (a clinician, an import) stays, with its precision, and so does one
-    written since (a later questionnaire, when an older response is applied again)."""
+    written since (a later questionnaire, when an older response is applied again).
+
+    *ordered* fields (a current-state answer, #3030) keep the ownership rule
+    but not the write-time rule: a revision's time is when a response was
+    applied, not answered, and the withdrawal witness orders them by
+    submission instead."""
     from omop_core.models import RecordRevision
 
     precision_of = {r['field']: r['precision_field'] for r in mapping.get('record', []) if r.get('precision_field')}
@@ -1069,7 +1139,7 @@ def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, ide
             continue  # nothing to clear
         last = RecordRevision.objects.filter(patient_record=record, field=field_name).order_by('-changed_at', '-pk').first()
         if (last is None or last.changed_by != str(identity.pk) or last.new_value != str(now)
-                or last.changed_at > submitted_at):
+                or (field_name not in ordered and last.changed_at > submitted_at)):
             kept.pop(field_name)
             if field_name in precision_of:
                 kept.pop(precision_of[field_name], None)
