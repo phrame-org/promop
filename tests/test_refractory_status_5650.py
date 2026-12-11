@@ -337,8 +337,12 @@ class TestRefreshFromLines:
         second = self._line(person, 2)
         retract_therapy_line(person, second.episode)
         self._unlinked_outcome(person, 2, 'Progressive Disease')
+        ObservationFactory(person=person, value_as_string='Progressive Disease',
+                           observation_source_value='LOT-2-progression', observation_date=date(2026, 1, 1),
+                           observation_event_id=None)
         record = refresh_patient_record(person)
         assert record.second_line_outcome is None
+        assert record.second_line_progression_date is None
         assert record.treatment_refractory_status == 'Not Refractory'
 
     def test_an_unlinked_outcome_of_a_line_without_an_episode_is_read(self, person):
