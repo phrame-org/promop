@@ -1103,18 +1103,16 @@ def _release_companion_pins(record, patch) -> None:
 def _as_tri_state(value):
     """*value* as the record serializer stores a yes/no answer: True, False or None.
 
-    Anything the serializer would not read as a boolean is left as it is, for
-    the serializer to refuse."""
+    The serializer's own rule (a nullable ``BooleanField``), so the witness
+    sees what is stored. Anything it would not read as a boolean is left as it
+    is, for the serializer to refuse."""
+    from rest_framework.exceptions import ValidationError
     from rest_framework.fields import BooleanField
 
-    if isinstance(value, (str, int, bool)) or value is None:
-        if value in BooleanField.NULL_VALUES:
-            return None
-        if value in BooleanField.TRUE_VALUES:
-            return True
-        if value in BooleanField.FALSE_VALUES:
-            return False
-    return value
+    try:
+        return BooleanField(allow_null=True).to_internal_value(value)
+    except ValidationError:
+        return value
 
 
 def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at,

@@ -621,12 +621,14 @@ def test_an_unchanged_shared_form_answer_keeps_a_pin_it_already_had(patient):
     assert SMM in PatientRecord.objects.get(pk=record.pk).user_edited_fields
 
 
-@pytest.fixture
-def mapped_as_numbers(settings, tmp_path):
-    """The same questionnaire, its answers mapped to 1 / 0 as a mapping may."""
+@pytest.fixture(params=[(1, 0), ('True', 'False'), (1.0, 0.0)], ids=['int', 'title-case', 'float'])
+def mapped_as_numbers(request, settings, tmp_path):
+    """The same questionnaire, its answers mapped to values the record
+    serializer reads as booleans, as a mapping may."""
+    yes, no = request.param
     loose = json.loads(json.dumps(MAPPING))
     for row in loose['record']:
-        row['values'] = {key: (None if value is None else int(value))
+        row['values'] = {key: (None if value is None else yes if value else no)
                          for key, value in row['values'].items()}
     (tmp_path / 'disorders.json').write_text(json.dumps(loose))
     settings.PROLOG_RECORD_MAPPING_DIRS = [str(tmp_path)]
@@ -638,8 +640,8 @@ def mapped_as_numbers(settings, tmp_path):
 
 def test_an_answer_mapped_to_1_is_ordered_as_the_yes_it_is_stored_as(mapped_as_numbers, patient):
     """A No and a Yes of the same instant: the Yes is held back by the No's
-    withdrawal whether the mapping says True or 1. Read raw, 1 was not a Yes
-    to the witness and the record became True."""
+    withdrawal whether the mapping says True, 1, "True" or 1.0. Read raw, such
+    a value was not a Yes to the witness and the record became True."""
     record, _ = patient
     at = _days_ago(2)
     srm.apply_response(response_at(mapped_as_numbers, record, NO, at))

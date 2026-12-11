@@ -1723,9 +1723,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # fact. Written, a Yes echo would be a fact timed now that a newer
         # questionnaire No, applied late, loses to; a No echo would re-date
         # the withdrawal that orders a questionnaire answer (#3030).
-        # Like an ECOG echo it is written but not made pending: the pin would
-        # protect a value nobody asserted now from later derivation. A pin it
-        # already had stays.
+        # Like an ECOG echo it is written but not made pending: it is not an
+        # edit made now. A pin it already had stays.
         from omop_core.services.omop_projection import orders_current_state_answer
         current_state_echoes = set()
         for name, projection in list(side_effect_projections.items()):

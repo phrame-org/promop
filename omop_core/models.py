@@ -5929,8 +5929,9 @@ class RecordRevision(models.Model):
 class AffirmativeAnswerRetraction(models.Model):
     """When a current-state answer was last withdrawn, per person and field (#3030).
 
-    An ``affirmative_only`` recipe (the myeloma-related disorders) writes a
-    fact for a Yes only. A No or an Unknown writes no fact: it flags the rows a
+    A pinned ``affirmative_only`` recipe (the myeloma-related disorders;
+    ``bone_imaging_result`` is not ordered this way, #3179) writes a fact for a
+    Yes only. A No or an Unknown writes no fact: it flags the rows a
     Yes wrote as entered in error. Without a dated record of that answer, an
     older questionnaire response applied later (a retry, a backfill out of
     submission order) has nothing to be ordered against and wins in both

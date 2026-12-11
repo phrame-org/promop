@@ -299,7 +299,9 @@ LOINC/SNOMED recipes and approved curated mappings, to call
   dated No (a questionnaire answer, by its submission) retracts only the rows
   it is newer than, and every No keeps its own moment in
   `AffirmativeAnswerRetraction`, so an older answer applied later is ordered
-  against it (#3030).
+  against it (#3030). That ordering covers the pinned recipes (the
+  myeloma-related disorders); `bone_imaging_result`, a `best_effort`
+  procedure answer, keeps #3176's behaviour (#3179).
   The rows such a recipe writes carry a `patient-record:<field>` source value:
   derivation never reads them back into the answer, and the primary-cancer
   selector, the diagnosis-date fallback and the active-condition flags all skip
