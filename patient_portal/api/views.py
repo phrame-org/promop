@@ -250,7 +250,7 @@ def _drop_proposed_list_items(patient_info, patch_data):
 
 
 def apply_patient_record_patch(person, patient_info, data, *, actor, allow_reject=False, as_of=None,
-                               revision_source='', enforce_read_only=False):
+                               revision_source='', enforce_read_only=False, outcome=None):
     """Apply a partial update to a person's PatientRecord, as ``actor`` writes it.
 
     The save path of ``PATCH /api/v1/patient-records/<id>/`` and ``/me/``,
@@ -272,16 +272,33 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     the projected fact is then dated that day instead of today (``project_single_value``).
     ``revision_source`` is stored on each revision row it writes (a confirmation passes
     ``confirmed_from_proposal``, so the history tells it from a typed edit).
+
+    A body with ``"reject_only": true`` only rejects: it may carry nothing but the fields
+    it names in ``rejected_proposals``, each blank, and it writes nothing else. A named
+    field that is not taken as a rejection (its proposal was approved, confirmed or typed
+    over since the page read it) keeps what it holds, where an ordinary PATCH would store
+    the blank as an edit. A client that offers "this isn't mine" sends it, so a stale page
+    can never clear an approved value. It writes nothing but the rejections: not even the
+    record row is saved again. Only a signed-in person may send one (403 otherwise).
+    ``outcome``, when given, takes ``not_rejected`` for a reject-only body: the named
+    fields that were neither rejected now nor already rejected and still held.
     """
+    # A reject-only body is checked whole before anything is read from it.
+    reject_only = _reject_only(data)
+    named = _pop_rejected_proposals(data) if (allow_reject or reject_only) else []
+    if reject_only:
+        if not allow_reject:
+            raise PermissionDenied('Only a signed-in person can reject a proposal.')
+        _check_reject_only(data, named)
     # patient_name targets Person, not PatientRecord, so it is handled by hand
     # here exactly as /patient-info/me/ handles it — through the same pair of
     # helpers, so the two routes cannot drift apart again. This is the route
     # the provider UI PATCHes; left in the body the key would be dropped by the
     # serializer (a read-only method field), so a rename would never be saved.
     patient_name, patch_data = _pop_patient_name(data)
-    declared_rejections = _pop_rejected_proposals(patch_data) if allow_reject else ()
-    if 'rejected_proposals' in patch_data:
-        patch_data = {key: value for key, value in patch_data.items() if key != 'rejected_proposals'}
+    declared_rejections = named if allow_reject else ()
+    patch_data = {key: value for key, value in patch_data.items()
+                  if key not in ('rejected_proposals', REJECT_ONLY)}
     # The member's own edit to a record whose permission they withdrew: their
     # name is their account's, everything else is the record's. Only a real
     # change is refused: an auto-save echoing what was shown changes nothing. A
@@ -302,17 +319,15 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
     # Sensitive profile fields are staff-only; patients attest via /me/confirm/.
     # Silent drop (not 400) because auto-save sends the full GET representation.
     if not getattr(actor, 'is_staff', False):
-        for f in PatientRecordViewSet._STAFF_ONLY_FIELDS:
+        for f in STAFF_ONLY_FIELDS:
             patch_data.pop(f, None)
     # A field a curator set read-only (FieldConceptMapping.read_only) takes no edit.
     # Dropped, not refused, like the staff-only fields: auto-save echoes every field.
     # Only the interactive editor: a questionnaire answer or a staff confirmation of a
     # proposal is not typing into the field, and must not be dropped unseen.
     if enforce_read_only:
-        from omop_core.models import FieldConceptMapping
-        for f in FieldConceptMapping.objects.filter(read_only=True, status='approved',
-                                                    field_name__in=list(patch_data)
-                                                    ).values_list('field_name', flat=True):
+        from omop_core.services.provisional_record import read_only_fields
+        for f in read_only_fields(patch_data):
             patch_data.pop(f, None)
     # language_skills are PersonLanguageSkill rows, not PatientRecord columns.
     # Pop them before the serializer sees an unknown key.
@@ -362,6 +377,22 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             custom_payload = {key: value for key, value in custom_payload.items()
                               if prefix + key not in rejected_created}
             rejected = [*rejected, *rejected_created]
+        if reject_only:
+            # Only the rejections: nothing else is written, not even the record row. A
+            # named field not taken as a rejection keeps what it holds, so a stale page
+            # cannot clear an approved value.
+            from omop_core.services.provisional_record import (
+                already_rejected, mirror_user_edit, reject_proposals,
+            )
+            gone = set()
+            if rejected:
+                gone = reject_proposals(person, patient_info, rejected, actor)
+                mirror_user_edit(patient_info, gone)
+            left = [name for name in dict.fromkeys(named) if name not in gone]
+            left = [name for name in left if name not in already_rejected(patient_info, left)]
+            if outcome is not None:
+                outcome['not_rejected'] = left
+            return patient_info, {}
         serializer = PatientRecordSerializer(patient_info, data=patch_data, partial=True)
         serializer.is_valid(raise_exception=True)
         # Read against the locked row: only a key whose value moved is an edit.
@@ -902,6 +933,55 @@ def _pop_rejected_proposals(data) -> list[str]:
     if not isinstance(declared, list) or not all(isinstance(name, str) for name in declared):
         raise ValidationError({'rejected_proposals': 'Expected a list of field names.'})
     return declared
+
+
+REJECT_ONLY = 'reject_only'
+
+# Sensitive profile fields only staff write; a patient's write to one is dropped
+# (``apply_patient_record_patch``), so the PHR never offers to reject a proposal there.
+STAFF_ONLY_FIELDS = frozenset({
+    'validated', 'validated_by', 'validation_date',
+    'suppress_demographics_for_others',
+})
+
+
+def _reject_only(data) -> bool:
+    """Whether a PATCH body only rejects proposals (``"reject_only": true``); anything
+    but a boolean is a 400."""
+    value = data.get(REJECT_ONLY, False)
+    if not isinstance(value, bool):
+        raise ValidationError({REJECT_ONLY: 'Expected true or false.'})
+    return value
+
+
+def _check_reject_only(data, named):
+    """A reject-only body carries exactly the fields it names in ``rejected_proposals``,
+    each blank as a rejection of it is (``provisional_record._is_rejection``: null, or
+    text with nothing in it, but only null for a checklist whose empty string is an
+    answer). A created field is named ``custom_fields.<name>`` and blanked inside
+    ``custom_fields``. A name the body leaves out, a field it does not name, or a value
+    that is not a blank is a 400, so the body cannot write anything by the way and a
+    client's mistake is not mistaken for "no longer a proposal".
+    """
+    from omop_core.services.custom_field_values import PENDING_PREFIX
+    from omop_core.services.provisional_record import _is_blank, _is_rejection
+    if not named:
+        raise ValidationError({'rejected_proposals': 'A reject-only PATCH names the fields it rejects.'})
+    columns = {name for name in named if not name.startswith(PENDING_PREFIX)}
+    created = {name[len(PENDING_PREFIX):] for name in named if name.startswith(PENDING_PREFIX)}
+    values = data.get('custom_fields') if 'custom_fields' in data else None
+    if created and not isinstance(values, dict):
+        raise ValidationError({'custom_fields': 'A reject-only PATCH blanks each named created field.'})
+    for key, value in data.items():
+        if key in ('rejected_proposals', REJECT_ONLY) or (key == 'custom_fields' and created):
+            continue
+        if key not in columns or not _is_rejection(key, value):
+            raise ValidationError({key: 'A reject-only PATCH blanks only the fields it names.'})
+    if created and any(name not in created or not _is_blank(value) for name, value in values.items()):
+        raise ValidationError({'custom_fields': 'A reject-only PATCH blanks only the named created fields.'})
+    missing = sorted(columns.difference(data) | created.difference(values or {}))
+    if missing:
+        raise ValidationError({'rejected_proposals': f'Not in the body: {", ".join(missing)}.'})
 
 
 def _pop_patient_name(data):
@@ -1691,10 +1771,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
         return self._patch_record(request, person, patient_info)
 
-    _STAFF_ONLY_FIELDS = frozenset({
-        'validated', 'validated_by', 'validation_date',
-        'suppress_demographics_for_others',
-    })
+    _STAFF_ONLY_FIELDS = STAFF_ONLY_FIELDS
 
     def _genomics_access(self, request, pk):
         person, record, error = self._resolve_patient_with_auth(request, pk)
@@ -1778,11 +1855,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         # (#2671): never a machine credential (an ETL sending null), and a credential a
         # person handed out (an OAuth2 token) is not the person at the page either.
         allow_reject = is_interactive_session(request) and not is_machine_request(request)
+        outcome = {}
         patient_info, previous_values = apply_patient_record_patch(
             person, patient_info, request.data, actor=request.user, allow_reject=allow_reject,
-            enforce_read_only=True,
+            enforce_read_only=True, outcome=outcome,
         )
-        return Response({**PatientRecordSerializer(patient_info).data, 'previous_values': previous_values})
+        body = {**PatientRecordSerializer(patient_info).data, 'previous_values': previous_values}
+        if 'not_rejected' in outcome:
+            # What the reject-only PATCH did not take away, so the client can say so
+            # without reading the record again.
+            body['not_rejected'] = outcome['not_rejected']
+        return Response(body)
 
     @staticmethod
     def _project_mapped_fields(person, direct_fields, patch_data, actor=None, as_of=None):
@@ -2108,10 +2191,16 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             })
 
         response = self._patch_record(request, person, patient_info)
-        return Response({
-            'patient_info': {k: v for k, v in response.data.items() if k != 'previous_values'},
+        body = {
+            'patient_info': {k: v for k, v in response.data.items()
+                             if k not in ('previous_values', 'not_rejected')},
             'patient_name': f"{person.given_name or ''} {person.family_name or ''}".strip(),
-        })
+        }
+        if 'not_rejected' in response.data:
+            # A reject-only PATCH's answer sits beside the record, as on the record's
+            # own route, not inside the legacy patient_info shape.
+            body['not_rejected'] = response.data['not_rejected']
+        return Response(body)
 
     @action(detail=False, methods=['post'], url_path='me/confirm',
             permission_classes=[PatientSelfScopePermission])
@@ -7521,26 +7610,19 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
                     upload_id, person.person_id, deleted,
                 )
 
-        # A code that now arrives in two units may imply two LOINC tests; the
-        # queue flags it. Evidence only, so a failure here never fails the upload.
+        # The rows are committed, and the response does not wait for what
+        # follows from them (#3149): the codes' axis-variant flags (a code that
+        # now arrives in two units may imply two LOINC tests) and their Seen
+        # counts, which become what the per-patient rows now say (#2123). Both
+        # read every patient's rows for these codes, so a job runs them: a
+        # worker where there is one, here after commit otherwise. Evidence
+        # only, so a failure never fails the upload.
         keys = {(svid, sv) for sv, svid, _ot in request_keys}
         try:
-            from omop_core.mapping.axis_variants import refresh_multi_unit_codes
-            refresh_multi_unit_codes(keys)
+            from omop_core.services import source_code_upload_jobs
+            source_code_upload_jobs.queue_passes(keys, removed_keys)
         except Exception:  # noqa: BLE001
-            logger.warning('Axis variant refresh after source-code upload failed.', exc_info=True)
-        # The codes' Seen counts become what their per-patient rows now say,
-        # replacing the provisional count a lookup kept while no rows existed
-        # (#2123); a mapping stored under a vocabulary's canonical id is
-        # reached through it as well.
-        try:
-            from omop_core.mapping.axis_variants import rebuild_seen_counts
-            from omop_core.services.source_vocabularies import canonical_source_vocabulary
-            touched = keys | removed_keys
-            touched |= {(canonical_source_vocabulary(svid), sv) for svid, sv in touched}
-            rebuild_seen_counts(touched)
-        except Exception:  # noqa: BLE001
-            logger.warning('Seen count rebuild after source-code upload failed.', exc_info=True)
+            logger.warning('Could not queue the passes after a source-code upload.', exc_info=True)
 
         result: dict = {'created': created, 'updated': updated}
         if replace or final:
@@ -16715,7 +16797,7 @@ def code_mapping_suggest(request):
     # and so does a deployment with no worker to do the re-point an approval queues.
     auto_approve = suggest_auto_approve.plan(
         request.user, request.data.get('auto_approve_threshold'), dry_run=dry_run,
-        on_agreement=on_agreement)
+        on_agreement=on_agreement, ranking_model=ranking_model)
 
     from omop_core.services.suggest_jobs import selection_summary
     params = {

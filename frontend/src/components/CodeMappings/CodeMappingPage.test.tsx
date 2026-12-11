@@ -328,6 +328,31 @@ describe("CodeMappingPage", () => {
       expect(warning).toHaveTextContent("Choose an auto-approval confidence between 90 and 100, or turn it off.");
     });
 
+    it("says a threshold approves on Jev's confidence, and on nothing with the reranker alone (#3118)", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2,
+        auto_approve: { state: "disabled", threshold: null, mode: "threshold", reason: "reranker_only" },
+      }) });
+      await prefilled();
+      const warning = screen.getByTestId("auto-approve-warning");
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "both" } });
+      expect(warning).toHaveTextContent(
+        "Auto-approves at 95% or above on Jev's confidence and re-points patient data. "
+        + "A pick only the reranker made stays proposed.");
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "reranker" } });
+      expect(warning).toHaveTextContent(
+        "No auto-approval with this ranker: the reranker's score is a relevance score, not a confidence");
+      // The number is not used, so the box is closed and a run never waits on it.
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Suggest" })).toBeEnabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+      expect((await screen.findAllByText(/Auto-approval did not run: the reranker's score is a relevance score/)).length)
+        .toBeGreaterThan(0);
+    });
+
     it("offers Auto-approve on agreement only with the Both ranker, and sends it instead of a threshold (#2950)", async () => {
       mockPost.mockResolvedValue({ data: suggestRun({
         total: 2, destinations: 2, auto_approved: 1,

@@ -2413,12 +2413,41 @@ The reranker (`omop_core/mapping/reranker.py`, #2950) is a self-hosted
 cross-encoder, `BAAI/bge-reranker-v2-m3`, loaded through sentence-transformers
 like the embedding model (baked into `Dockerfile.gcp`, `HF_HUB_OFFLINE=1`; the
 tests stub `_get_model`, an autouse fixture in `conftest.py`). It scores each
-(source text, candidate name and synonyms) pair from 0 to 1 and returns a score
-for every candidate, as Jev does. Its scores are relevance scores, not
+(source, candidate) pair from 0 to 1 and returns a score for every candidate,
+as Jev does. It works from the `source_context` Jev is sent (#3123, "what the
+model reads" in the module), in two ways:
+
+- **Names are its text.** A cross-encoder scores the words two texts share, so
+  the source's text is everything the context knows the source *by*: its
+  description, then up to four other names (the metadata's `code.text` and
+  coding displays, the loaded source concept, UMLS, the SNOMED concept it means
+  at least), and the resource's method and body site. A candidate's text is its
+  name and matched synonyms. Epic's `8716-3` "Vital signs" coding
+  (`GENERIC_CODES`) is not a name of each vital sign, a resource that lists a
+  panel of codings lends only the source code's own display, and an aggregated
+  `text` or `display` counts only when it gives one name.
+- **The expected code system is a rule on its scores.** Where the context
+  expects a code system (`expected_vocabulary`, what Jev is told as "prefer a
+  LOINC candidate that fits"), the pick is the best candidate in that system
+  that scores `MIN_SCORE` or more, else the best overall; the scores themselves
+  are unchanged and the note says when the rule decided.
+
+**Do not write labels into either text**: not the expected code system, the
+candidate's class or domain, the record's table, nor the LOINC axes. Written as
+"Code system: LOINC" on both sides the label lifted every LOINC candidate
+whatever its name (an unrelated pair from 0.001 to 0.9, so the decline stopped
+firing, and an exact name in another code system from 1.0 to 0.02); "clinical
+observation" on a source drew it to LOINC's class of that name; and the axes,
+which the axis rules have already applied to the candidate list, lowered
+agreement with Jev when written out. Units, value types and the category reach
+the ranking through what the pipeline derives from them. The ranker reads no
+database, builds its text inside the same guard as scoring, and cuts each side
+at 700 characters, names giving way first. Its scores are relevance scores, not
 calibrated probabilities, so under **both** it is a *vote*: Jev's pick and
 Jev's probability are the winner and the stored confidence whenever Jev
-answered, and the reranker's own pick wins only when Jev did not answer. A best
-score under 0.30 is a decline. When the model cannot load or score, it returns
+chose a concept and scored it, and the reranker's own pick wins only when Jev
+chose none (it declined, or did not answer); the reranker's score is then
+stored and shown, and is never auto-approved on (#3118). A best score under 0.30 is a decline. When the model cannot load or score, it returns
 the usual "Ranking model unavailable" retrieval fallback, never a verdict.
 Under **both**, `ranking_timings['agreement']` says whether the rankers
 `'agree'` (both answered and chose one concept), `'disagree'` (both answered
@@ -2430,9 +2459,10 @@ ranker did not answer, or both declined).
 A description is often missing or generic: the ETL may send "Vitals" for a code
 that is clearly specific, and Epic adds LOINC `8716-3` "Vital signs" to every
 vital sign. The Source Metadata the mapping dialog shows (usually the FHIR
-resource that carried the code) says what it really is, so both rankers get
-that JSON **in full, de-identified**, as `source_metadata` beside the
-description (#1782, #1786, #1791). The dialog sends its row's metadata with
+resource that carried the code) says what it really is, so Jev and Anthropic
+get that JSON **in full, de-identified**, as `source_metadata` beside the
+description (#1782, #1786, #1791), and the reranker reads the names, method
+and body site in it (#3123). The dialog sends its row's metadata with
 suggest-one, falling back to this table's SCCM row; batch runs use each queue
 row's own. Retrieval never reads it and no other patient's data is consulted.
 
@@ -2754,12 +2784,22 @@ them and `suggest_jobs.execute_run` drives them.
   A score that is not a finite number from 0 to 1 (NaN, infinity, a bool, a
   probability outside the range) does not qualify and never fails the run.
   Below the threshold the row is written as proposed, as before.
-- **Which proposals can qualify.** One a ranker scored: the Anthropic ranker
-  scores its qualitative labels 0.85 / 0.55 / 0.25 (`ANTHROPIC_CONFIDENCE_MAP`),
-  so on its own it never reaches 90 and nothing is auto-approved; Jev's
-  probabilities and "Both" (the higher of the two) can. A UMLS single-concept
-  shortcut and a retrieval fallback carry no ranker score and are never
-  approved. A declined code, a dry run and a row whose approval is refused (a
+- **Which proposals can qualify.** One a ranker scored with a confidence: the
+  Anthropic ranker scores its qualitative labels 0.85 / 0.55 / 0.25
+  (`ANTHROPIC_CONFIDENCE_MAP`), so on its own it never reaches 90 and nothing is
+  auto-approved; Jev's probabilities can, alone or under "Both". **The
+  reranker's score never can** (#3118): it says how alike two texts are, not how
+  likely the mapping is right, so a proposal whose stored score is the
+  reranker's stays proposed whatever the number. The gate fails closed:
+  `qualifies` approves only a score whose ranker (`suggestions.chosen_ranker`)
+  is in `CONFIDENCE_RANKERS` (Jev, Anthropic), so a new ranker approves nothing
+  until it is added there, and a test stub of `rank_candidates_dispatch` must
+  name a ranker on its alternatives. So a run ranked by the reranker alone is
+  `disabled` with reason `reranker_only` (the value sent is still remembered as
+  the curator's), and under "Both" a pick the reranker made because Jev
+  declined or could not be reached is written as a proposal. The score is
+  still stored and shown. A UMLS single-concept shortcut and a retrieval
+  fallback carry no ranker score and are never approved. A declined code, a dry run and a row whose approval is refused (a
   destination concept another curator has locked, an Athena duplicate, the
   approver being the row's proposer under the two-person rule) stay proposed.
   An unexpected failure of one row's approval is rolled back, leaves that row
@@ -2788,7 +2828,7 @@ them and `suggest_jobs.execute_run` drives them.
   disabled there. The run payload says so: `auto_approve: {state: 'disabled',
   reason: 'no_worker'}`, and `reference.suggest_auto_approve.available` is false.
   The states are `on` (with the threshold), `off`, and `disabled` with a reason
-  (`not_approver`, `no_worker`, `dry_run`, `invalid`).
+  (`not_approver`, `no_worker`, `dry_run`, `invalid`, `needs_both`, `reranker_only`).
 - **The run records what it did, as it goes.** `SuggestRun.selection` holds
   `auto_approve_state`, `auto_approve_threshold`, `auto_approve_reason`,
   `auto_approved` and `auto_approve_errors`, and the counts are written as each
@@ -3641,7 +3681,8 @@ its units (`repoint_clinical_rows(units=...)`). Specimen variation is reported
 but cannot be routed.
 
 Counts refresh after each source-code upload for codes seen in two or more
-units, and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
+units (off the request, [below](#the-uploads-two-passes-run-off-the-request-3149)),
+and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
 worker job, never a migration step: `--queue` (or migration `0303`) records an
 `AxisVariantRefresh` request that `omop_core.refresh_axis_variants` performs.
 Migrations 0300 and 0301 ran it inline and could not finish inside the Cloud
@@ -3661,7 +3702,8 @@ its table, per vocabulary and code, so the order-system and result-system
 codings of one test no longer share the extract's number (#2121); a code
 with no patient rows here keeps its count, and the extract's label-group
 figure is cleared on the rows rebuilt. Each per-patient source-code upload
-runs the same pass for the codes it wrote and removed, and the lookup
+runs the same pass for the codes it wrote and removed, after its response
+([below](#the-uploads-two-passes-run-off-the-request-3149)), and the lookup
 endpoint's sighting (`resolve_source_code_variant(provisional=True)`) adds one
 only while the code has no per-patient rows here, reading the rows once they
 exist (#2123): a lookup is one ask per code per batch, so that count is
@@ -3678,6 +3720,61 @@ which also shows how many patients have source codes since the last walk
 began. A rebuild counts the axis evidence it meets (`axis_evidence.Summary`,
 stored on the request) so the panel can show whether any axis beyond property
 and scale is ever settled or varies across patients (#2051).
+
+#### The upload's two passes run off the request (#3149)
+
+`POST patient-records/<id>/source-codes/` answers once its rows are committed.
+The variant refresh for the codes it wrote (`refresh_multi_unit_codes`) and
+the Seen-count pass for the codes it wrote and removed (`rebuild_seen_counts`)
+are then run by `omop_core/services/source_code_upload_jobs.py`: the task
+`omop_core.source_code_upload_passes` when `CELERY_BROKER_URL` is set, inline
+after commit otherwise, and inline when the queue refuses a batch. The
+response's body and status are what they were.
+
+- **Why.** Both passes read every patient's rows for each code, not the
+  uploading patient's alone. On HealthTree the upload's transaction commits
+  in about 2 s and the passes then held the request: a median upload took
+  44 s, and 7 of 542 on 2026-12-07 ended in a 504 at Cloud Run's 300 s, all
+  `final` chunks, whose key set is the chunk plus everything the prune removed.
+- **Batches of 500 keys** (`BATCH`, the walk's `REFRESH_BATCH`), one task each.
+  The keys are the task's arguments: vocabulary ids and codes, never a patient
+  or a value. The batch bounds the message, and it bounds the statement: each
+  pass matches its keys with one OR of pairs, and PostgreSQL rechecks every
+  row it fetches against the whole OR, so one statement's cost grows with the
+  square of its keys. On a local copy of that shape 10,000 keys took 123 s in
+  one pass and 28 s in 20 batches, with the same result. Do not hand either
+  pass an unbounded key set from a request.
+- **A Seen count or a variant flag trails the upload** by the queue's delay.
+- **A code already waiting in the queue is not queued again** (`_coalesce`).
+  The ETL sends one patient after another and a hospital's patients share
+  most codes; the task runs on the default queue, which derivations and
+  re-points share, and the request no longer holds the ETL back. A cache key
+  per code (a hash of the pair) is set when its task is sent and cleared when
+  that task starts (`release`), before it reads, so an upload that commits
+  while the code waits is covered by the waiting task and one that commits
+  later queues its own. A code waiting for its Seen count alone is queued
+  again when an upload writes it. An unreachable cache, or a per-process one
+  (no `CACHE_URL` and no Redis broker), queues everything. The one way a code
+  is held back wrongly is a task that never starts (a flushed broker): its
+  marker keeps the code out of the queue until it expires, 15 minutes
+  (`PENDING_TTL`).
+- **Idempotent; a pass that raises is retried three times.** Both passes
+  recompute from the rows as stored, so a duplicate, a retry or a task that
+  runs after a later upload's lands on the same values. One mapping's variant
+  refresh that fails is logged and left (`refresh_codes`), and nothing records
+  a batch lost past the retries or sent to a worker on an older release; the
+  next upload that names the code, or the walk, puts it right. Two passes
+  over one code at the same moment can leave the earlier reading in place, as
+  two uploads' requests could before.
+- **Not done: a queue of its own.** It would keep a backlog of these tasks
+  away from derivations entirely, and needs the queue added to every worker
+  command (`deploy-prod.yml`, `deploy-staging.yml`, `start-worker.sh`,
+  `render.yaml`) before the web service routes to it.
+- **A test that reads a count or a flag after an upload** runs the commit
+  callbacks first (`django_capture_on_commit_callbacks(execute=True)`, or
+  `captureOnCommitCallbacks(execute=True)` in a `TestCase`).
+
+Tests: `tests/test_source_code_upload_jobs.py`.
 
 ### Concept embeddings
 
@@ -4302,6 +4399,66 @@ the unit it is stored in.
 - **Push to `main`** triggers deploy (once Render GitHub App access is granted in dashboard).
 - **Admin credentials**: set via `ADMIN_EMAIL` / `ADMIN_PASSWORD` env vars on Render (no hardcoded default)
 - **Hostnames and connection strings**: do not commit them — this is a public repo. Service URLs and database hostnames live in `.env` and the Render/GCP dashboards.
+
+### Cloud Run: the application loads before gunicorn listens
+
+Cloud Run sends an instance traffic once its startup probe passes, and the probe is a TCP
+connect to port 8080. gunicorn binds the port before its workers import the application, so
+`Dockerfile.gcp` starts it with `ops/gunicorn_cloud_run.py` (#3135): `preload_app` and an
+`on_starting` hook import Django and the URLconf in the master, before the bind. "Listening"
+then means "can answer", a rollout keeps traffic on the old revision until the new one has
+loaded, and the import runs once, during startup, when the instance has CPU without a
+request.
+
+- **The import is slow and uneven on a fresh instance**: 22 s at the median, 197 to 242 s on
+  3 of 101 instances in a week, against about 1 s on a developer machine. It waits on file
+  reads: the instance uses about 2% of its CPU and receives nothing from the network while
+  it runs. Those figures are from two workers importing at once after the bind; the single
+  import in front of it has not been measured on Cloud Run. Before #3135 requests sent in that time waited in gunicorn's listen backlog
+  (a four-minute stall after the 2026-12-07 rollout).
+- **Both deploy workflows give the startup probe 600 s** (`--startup-probe`, 120 attempts 5 s
+  apart), Cloud Run's maximum. Keep it with the preload: the default probe gives up at 240 s
+  and would kill an instance whose import ran longer.
+- **Nothing imported at startup may open a database connection or start a thread.** The
+  workers are forked from the master and would share the connection; a thread exists in none
+  of them. `tests/test_gunicorn_cloud_run.py` holds the import to that, and the image and the
+  workflows to the two rules above.
+- **A request with no loaded instance waits in Cloud Run, not in gunicorn.** On a service
+  scaled to zero the first request still waits for the import. Cloud Run holds a request
+  that has no instance for a limited time (its documented rule: 10 s, or 3.5 times the
+  usual startup time if that is longer, about 77 s at a 22 s import) and then fails it,
+  where the request used to wait however long the import took. So on the rare very slow
+  start a caller gets an error and must retry. A minimum of one instance removes the wait.
+- **Production keeps one instance** (`--min 1` in `deploy-prod.yml`), for that reason; staging
+  scales to zero and still has the wait. It is the service's minimum, not a revision's: it is
+  shared by the revisions that have traffic, changes without a new revision, and is billed
+  at the idle rate while nothing is being served. Cloud Run treats it as a target, not a
+  guarantee (an instance can be restarted), and whether a rollout starts the new revision's
+  instance before it moves traffic is not documented, so a deploy can still meet one load.
+- **Sentry is initialised in the gunicorn master** as well as the workers, since settings
+  are imported there, and reports what the master logs (`WORKER TIMEOUT`). The config's
+  `pre_fork` hook flushes it before each fork so a worker never inherits a half-sent event.
+- **A service that sets its own `command`/`args` replaces the image's `CMD`** and must pass
+  `--config ops/gunicorn_cloud_run.py` itself, as `docs/terraform/promop.tf` does. The two
+  HealthTree services set neither.
+- Render is not changed by this: `start.sh` runs gunicorn without the file.
+- **Startup imports only what a request needs (#3150).** The master loads about 1,930
+  modules before the bind; it was 3,641 while the Sentry SDK enabled an integration for every
+  installed library and imported `anthropic`, `httpx`, `huggingface_hub` and `redis` to patch
+  them. `promop/sentry.py` names its integrations (Django, Celery, logging) and passes
+  `auto_enabling_integrations=False`; [docs/sentry.md](docs/sentry.md#integrations) says what
+  the others reported (every Redis key, for one). `on_starting` imports `redis` itself, since
+  every request uses it. A library one feature needs (`anthropic`, `sentence_transformers`,
+  `docx`) is imported inside the function that uses it, never at module level, and the first
+  call in a process pays for the import: about 1,460 modules for `anthropic`.
+  `tests/test_startup_imports.py` fails when one is loaded at startup, or when the load
+  passes 2,300 modules.
+- **The image is compiled to bytecode when it is built** (`compileall` in `Dockerfile.gcp`,
+  twice). A CI checkout holds no bytecode and the official Python image deletes the standard
+  library's, so without the steps each fresh instance compiled 169 of the 204 project modules
+  and the 260 standard-library modules it loads, and kept the result in memory. The bytecode
+  is `unchecked-hash`: it is used without being compared to its source, so compiling `/app`
+  is the last command of its stage and nothing after it may change a `.py` there.
 
 <a id="render-api-access"></a>
 ### Render API access (staging and production)
