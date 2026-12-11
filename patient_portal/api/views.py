@@ -4433,7 +4433,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     existing_m.unit_source_value = unit[:50] if unit else None
                                     existing_m.qualifier_source_value = qualifier_source_value
                                     existing_m._skip_patient_record_refresh = True
-                                    existing_m.save()
+                                    # A row of this upload is still pending: the
+                                    # bulk insert below writes it. Saving it here
+                                    # wrote placeholder id 0, a row the next
+                                    # patient's duplicate then took over.
+                                    if not existing_m._state.adding:
+                                        existing_m.save()
                             else:
                                 _m = Measurement(
                                     measurement_id=0,  # placeholder — batch-allocated before bulk_create
