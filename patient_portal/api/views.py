@@ -2217,6 +2217,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # Without 32865 the patient's fact cannot be told apart
                     # from a clinical one; a current-state answer must not
                     # overwrite today's clinical fact. Keep the record value.
+                    # A No is still dated, so an older Yes cannot come back
+                    # over it (#3030).
+                    if (projection.get('affirmative_only')
+                            and patch_data[field] in (False, None, '')):
+                        from omop_core.services.omop_projection import (
+                            record_affirmative_withdrawal,
+                        )
+                        _when = (as_of or {}).get(field)
+                        record_affirmative_withdrawal(
+                            person, field,
+                            as_of=_when[0] if _when else None,
+                            as_of_datetime=_when[1] if _when else None)
                     continue
                 if field in date_only_fields:
                     from omop_core.services.omop_projection import (

@@ -221,7 +221,14 @@ def test_the_write_itself_skips_a_patient_answer_without_the_self_report_type():
     assert clinical.value_as_number == 0.0
     assert Observation.objects.filter(person=person, observation_concept_id=4149022).count() == 1
 
-    # Anyone else writes the recipe's own fact.
+    # Anyone else's unchanged save is an echo, not their answer (#3030).
     apply_patient_form_patch(person, {'mgus': True}, authorship={}, patient_author=False)
     clinical.refresh_from_db()
-    assert clinical.value_as_number == 1.0
+    assert clinical.value_as_number == 0.0
+
+    # Their own answer writes the recipe's own fact.
+    apply_patient_form_patch(person, {'mgus': False}, authorship={}, patient_author=False)
+    apply_patient_form_patch(person, {'mgus': True}, authorship={}, patient_author=False)
+    live = Observation.objects.get(
+        person=person, observation_concept_id=4149022, is_erroneous=False)
+    assert live.value_as_number == 1.0
