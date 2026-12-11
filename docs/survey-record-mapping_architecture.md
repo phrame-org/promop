@@ -164,7 +164,7 @@ evidence exists, not whether this answer left it. A Yes saved without a fact
 (its write failed, or it predates 32865) next to an older import of the same
 concept, or a No whose withdrawal failed next to an older one, can still be
 cleared by an older Unknown applied late. Storing every answer's value and
-moment, Yes included, closes it (tracked separately).
+moment, Yes included, closes it (#3189).
 Without the self-report type concept (32865) a patient's Yes writes no fact:
 a No is still dated, but an older No applied after a newer Yes is not held
 back, and a clear keeps its write-time rule. `igm_multiple_myeloma` has no concept and no projection, so
