@@ -479,7 +479,7 @@ _CONCEPTS = [
     _c(2_100_007_903, 'Bone-only metastasis', 'Observation',
        'HK-Observation', 'Clinical Observation', None, 'hko:bone-only-metastasis',
        source='HealthKey'),
-    # PD-L1 assay clone/version (#3125). Duplicated from migration 0403 so a
+    # PD-L1 assay clone/version (#3125). Duplicated from migration 0405 so a
     # test database has it; the field stores the clone (SP142, 22C3, ...), not
     # the LOINC scoring method 105302-4 that was proposed for it.
     _c(2_100_007_902, 'PD-L1 Assay (Clone/Version)', 'Observation',
