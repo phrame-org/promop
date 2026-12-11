@@ -344,6 +344,8 @@
  "tests/test_wearable_metric_series.py": 71.84,
  "tests/test_wearable_rows.py": 6.53,
  "tests/test_web_startup.py": 0.09,
+ "tests/test_whoop_oauth.py": 0.0,
+ "tests/test_whoop_parser.py": 0.0,
  "tests/test_worker_settings_boot.py": 1.82,
  "tests/test_writable_field_descriptor.py": 3.98
 }

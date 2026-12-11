@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MetricField } from './WearableMetricTools';
+import { MetricField, MetricThumbnail } from './WearableMetricTools';
 import { WearableMetricProvider } from './wearableMetricContext';
 import { resetClinicalTransport, setClinicalTransport } from '@/api/clinicalTransport';
 
@@ -111,24 +111,6 @@ describe('30-day metric tools', () => {
     expect(within(dialog).getByText(/not counted in the aggregate/i)).toBeInTheDocument();
   });
 
-  it('does not move the reader once they have left the tab', async () => {
-    let answer: (value: unknown) => void = () => {};
-    mockGet.mockImplementation((url: string) => (
-      String(url).includes('wearable-metric')
-        ? new Promise((resolve) => { answer = resolve; })
-        : Promise.resolve({ data: {} })
-    ));
-    const open = vi.fn();
-    const { unmount } = renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: /omop rows/i }));
-    await waitFor(() => expect(mockGet).toHaveBeenCalledWith(
-      '/v1/patient-records/7/wearable-metric/', expect.anything()));
-    unmount();
-    answer({ data: series() });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(open).not.toHaveBeenCalled();
-  });
-
   it('says so when no reading is stored', async () => {
     mockGet.mockResolvedValue({ data: series({ days: [], window: null, groups: [] }) });
     renderField(5500);
@@ -146,25 +128,22 @@ describe('30-day metric tools', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not be loaded/i);
   });
 
-  it('has no link to rows where the OMOP tab is not offered', () => {
-    renderField(5500, undefined);
-    expect(screen.queryByRole('button', { name: /omop rows/i })).toBeNull();
-    expect(screen.getByRole('button', { name: /chart/i })).toBeInTheDocument();
-  });
-
-  it('opens the one group holding the rows', async () => {
+  it('has no icon for the rows beside the value: they are reached from the chart', async () => {
     mockGet.mockResolvedValue({ data: series() });
-    const open = vi.fn();
-    renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: 'Show the OMOP rows behind Median Daily Steps' }));
-    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({
-      table: 'observations', concept_id: 3, source_value: null, wearable: true,
-    }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    renderField(5500, vi.fn());
+    expect(screen.queryByRole('button', { name: /omop rows/i })).toBeNull();
   });
 
-  it('lists each group when the rows are in several', async () => {
+  it('lists no rows in the chart where the OMOP tab is not offered', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    renderField(5500, undefined);
+    await userEvent.click(screen.getByRole('button', { name: /chart/i }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('table');
+    expect(within(dialog).queryByText(/omop rows behind it/i)).toBeNull();
+  });
+
+  it('opens a group of rows from the chart', async () => {
     const groups = [
       { table: 'observations', concept_id: 3, concept_name: 'Steps', source_value: null, wearable: true, rows: 3 },
       { table: 'measurements', concept_id: 4, concept_name: 'Step count', source_value: null, wearable: false, rows: 1 },
@@ -172,23 +151,20 @@ describe('30-day metric tools', () => {
     mockGet.mockResolvedValue({ data: series({ groups }) });
     const open = vi.fn();
     renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: /omop rows/i }));
+    await userEvent.click(screen.getByRole('button', { name: /chart/i }));
     const dialog = await screen.findByRole('dialog');
     expect(open).not.toHaveBeenCalled();
     await userEvent.click(await within(dialog).findByRole('button', { name: /Step count/ }));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ table: 'measurements', concept_id: 4 }));
   });
 
-  it('tells a reader there are no rows when none are found', async () => {
+  it('lists no rows in the chart when none are found', async () => {
     mockGet.mockResolvedValue({ data: series({ groups: [] }) });
-    const open = vi.fn();
-    renderField(5500, open);
-    await userEvent.click(screen.getByRole('button', { name: /omop rows/i }));
-    // Said where a sighted reader sees it, not only to a screen reader.
-    const note = await screen.findByText(/no omop rows found/i);
-    expect(note).toBeVisible();
-    expect(note).not.toHaveClass('sr-only');
-    expect(open).not.toHaveBeenCalled();
+    renderField(5500, vi.fn());
+    await userEvent.click(screen.getByRole('button', { name: /chart/i }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('table');
+    expect(within(dialog).queryByText(/omop rows behind it/i)).toBeNull();
   });
 });
 
@@ -233,6 +209,30 @@ describe('a chart for every metric, with the value over it', () => {
     expect(within(chart).getByText('8,500')).toBeInTheDocument();
     expect(within(chart).getByText('Oura Ring')).toBeInTheDocument();
     expect(within(chart).getByText('7,300')).toBeInTheDocument();
+  });
+
+  it('names the device over the chart when only one feeds the metric', async () => {
+    mockGet.mockResolvedValue({ data: series({ sources: [twoDevices().sources![1]] }) });
+    renderInline();
+    const chart = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(within(chart).getByText('Oura Ring')).toBeInTheDocument();
+    // Its value is the number over the chart, not shown a second time.
+    expect(within(chart).queryByText('7,300')).toBeNull();
+  });
+
+  it('gives a device the same colour alone or beside another: Garmin green, Oura purple', async () => {
+    const dot = (chart: HTMLElement, name: string) =>
+      (within(chart).getByText(name).closest('li')!.querySelector('span[aria-hidden]') as HTMLElement).style.background;
+    mockGet.mockResolvedValue({ data: series({ sources: [twoDevices().sources![1]] }) });
+    const alone = renderInline();
+    expect(dot(await screen.findByRole('group', { name: 'Median Daily Steps over time' }), 'Oura Ring'))
+      .toBe('rgb(124, 58, 237)');
+    alone.unmount();
+    mockGet.mockResolvedValue({ data: twoDevices() });
+    renderInline();
+    const both = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(dot(both, 'Garmin')).toBe('rgb(15, 118, 110)');
+    expect(dot(both, 'Oura Ring')).toBe('rgb(124, 58, 237)');
   });
 
   it('draws nothing for a metric with no value, and waits for no request', () => {
@@ -293,5 +293,36 @@ describe('a chart for every metric, with the value over it', () => {
     expect(list).toHaveTextContent('Oura Ring');
     expect(await screen.findByRole('table', { name: /by day and device/ })).toBeInTheDocument();
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  });
+});
+
+describe('a Key Health Metrics thumbnail', () => {
+  beforeEach(() => { mockGet.mockReset(); });
+
+  it('shares one request with the chart of the same field and shows no legend', async () => {
+    mockGet.mockResolvedValue({ data: series({ label: 'Steps (server)' }) });
+    render(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={5400} label="Median Daily Steps" />
+        <MetricField label="Median Daily Steps" name="median_daily_steps_30d" type="number"
+          value={5400} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    const tile = await screen.findByRole('group', { name: 'Median Daily Steps' });
+    await waitFor(() => expect(screen.getByRole('group', { name: /over time/ })).toBeInTheDocument());
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(within(tile).getByText('5400')).toBeInTheDocument();
+    expect(within(tile).queryByText(/Provisional \(no approved/)).toBeNull();
+  });
+
+  it('says so when the metric has no value, and names it by the series when the tab gave no label', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    render(
+      <WearableMetricProvider value={{ personId: 7 }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={null} />
+      </WearableMetricProvider>,
+    );
+    const tile = await screen.findByRole('group', { name: 'Median Daily Steps' });
+    expect(within(tile).getByText('No value')).toBeInTheDocument();
   });
 });

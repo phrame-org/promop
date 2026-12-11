@@ -1230,6 +1230,7 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
 | `garmin` | `Garmin` | the metric key (`steps`) |
 | `apple` | `Apple` | the HealthKit identifier, cut to the 50-character column |
 | `oura` | `Oura` | the metric key behind `oura_` (`oura_hrv_rmssd`), never Garmin's bare spelling; see [Oura Ring Export Upload](#wearables--oura-ring-export-upload) |
+| `whoop` | `Whoop` | the metric key behind `whoop_` (`whoop_hrv_rmssd`), for Oura's reason; see [WHOOP Account by OAuth](#wearables--whoop-account-by-oauth) |
 | `android` | `HealthConnect` | the Health Connect record type (`HEALTH_CONNECT_CODES`; the code of an approved mapping that names the metric wins) |
 
 - **What an import stores.** The approved global mapping for exactly that
@@ -1327,15 +1328,17 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
   whose inventory code each row is filed under (`wearable_metric_series.sources`):
   only an importer's row (wearable type concept 32865) can be a device's, so a
   hospital row spelled like a device code, or one no device holds, is "Other
-  sources". `wearable-metric/` returns a `sources` series per device (empty with
-  fewer than two), each with its own 30-day value computed as the stored field
+  sources". `wearable-metric/` returns a `sources` series per device (one device is named too; empty when no
+  device holds a row), each with its own 30-day value computed as the stored field
   is. The Wearables tab draws every 30-day value's chart in place, the number over
   it, one line per device where several feed it (`inlineCharts` in `MetricContext`;
   the chart dialog does the same). The charts read through `clinicalClient()` (a
   federation host replaces it) and read again when the record's last sync changes
   (`refreshKey`). The stored value is the larger device's day (#3023).
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
-  icon, and a link to its rows where the OMOP tab is offered.
+  icon; the chart's dialog lists its OMOP rows where the OMOP tab is offered (no icon
+  of their own beside the value). The fields of a section can be rearranged by drag or
+  the handle's arrow keys (`SortableMetricGrid`), kept in the browser per section.
   `GET patient-records/<id>/wearable-metric/?field=<30-day field>`
   (`omop_core/services/wearable_metric_series.py`) reads the rows the derivation
   reads (same concept-code or source-value match, bounds, entered-in-error left
@@ -1439,6 +1442,52 @@ spelling), `PatientSourceCodesTab.wearables.test.tsx`,
 
 ---
 
+## Wearables — Section Summaries Written by Claude
+
+Beside each 30-day section's name on the Wearables tab is a text bubble: one or two
+sentence on what the section's numbers show and one or two recommendations.
+`GET /api/v1/patient-records/<id>/wearable-summaries/` (v1 only;
+`omop_core/services/wearable_section_summary.py`) returns
+`{available, sections: {<key>: {summary, recommendations}}}` for every section at once.
+
+- **Written by Claude** (`claude-opus-5-5`, low effort, structured output), with the
+  deployment's `ANTHROPIC_API_KEY`, in the web request: one request per section, all at
+  once (one request for all six took 20 s). A section that fails, is refused, times out
+  (15 s, no retry) or is not back within 18 s of the request is left out; a failure is not
+  asked for again for ten minutes, and a late one is cached for the next read. No key, or
+  none written, is `available: false` and the tab shows no bubble. Neither the values nor the reply are logged.
+- **What is sent**: per section, each field's label and 30-day value and, where both sides
+  have three or more days, the mean of the window's last 7 calendar days against the earlier ones.
+  No name, identifier, date, diagnosis or device. **Approved values only**: the stored
+  record, not the provisional overlay, and accepted days only.
+- **Cached** per section with a digest of the model, the prompt and that section's stored
+  values. A note is served while the digest matches (7 days at most) or it is under twelve
+  hours old: the 30-day figures move a little with every sync. The trend alone changing does not rewrite it.
+- **Who**: whoever may read the record, signed in at the page (`is_interactive_session`);
+  a machine credential or a delegated token is a 403. It costs one `series()` read per
+  field with a value on a miss, about a hundred queries.
+- `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
+  holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
+- The page reads it once per tab and again when the record's last sync changes
+  (`SectionSummary.tsx`); the bubble says it was written by AI and is not medical advice.
+
+Tests: `tests/test_wearable_section_summary.py`, `SectionSummary.test.tsx`.
+
+## Wearables — Key Health Metrics Strip
+
+At the top of the Wearables tab is a strip that holds up to five metrics the reader chose,
+as thumbnails (label, 30-day value, chart without axes): `KeyMetricsStrip.tsx`. A chart is
+added by dragging its handle onto the strip, or by Enter on the handle (which also takes it
+off); each thumbnail has a remove button; a sixth is refused (a full strip takes no drop
+and says "Holds 5"). The handle's drag carries the field name under
+`application/x-promop-metric` and the tab's label under `application/x-promop-metric-label`
+(`keyMetrics.ts`); only names in `wearableMetricKeys.json` are taken. A thumbnail marks a
+provisional value as the field does, draws its chart bare (`bare`: no legend or note), and
+shares the field's own `wearable-metric/` request while it is in flight (`fetchSeries`). The
+choice is kept in this browser (`localStorage['promop-wearable-key-metrics']`, `{name, label}`
+entries), not on the server, like a section's chart order. Tests: `KeyMetricsStrip.test.tsx`,
+`WearableMetricTools.test.tsx`.
+
 ## Wearables — Oura Ring Export Upload
 
 A patient who wears an Oura Ring uploads the data export Oura's Membership
@@ -1519,7 +1568,7 @@ since the phone sync stores them under the same concepts.
 | Metric key | LOINC | Oura | Garmin |
 |---|---|---|---|
 | `sleep_deep_duration`, `sleep_light_duration`, `sleep_rem_duration`, `sleep_awake` | 93831-6, 93830-8, 93829-0, 93828-2 | sleep sessions | `sleeps` push |
-| `hr_24h_mean`, `hr_24h_max`, `hr_24h_min` | 41924-2, 8873-2, 8883-1 | `heartrate` series, last 10 days, complete days only (>= 100 samples) | `dailies` push |
+| `hr_24h_mean`, `hr_24h_max`, `hr_24h_min` | 41924-2, 8873-2, 8883-1 | `heartrate` series, last 10 days, days with >= 100 samples, today included once it has them (UTC days; the next sync reads the last synced day again) | `dailies` push |
 | `sedentary_time` | 87705-0 | `daily_activity` | no |
 | `basal_energy` | phrame-wear-basal-energy | `daily_activity` `total_calories` less `active_calories` | `dailies` push |
 | `flights_climbed`, `body_mass`, `body_bmi`, `body_fat_pct` | 100304-5, 29463-7, 39156-5, 41982-0 | no | `dailies`, `bodyComps` push |
@@ -1555,6 +1604,9 @@ since the phone sync stores them under the same concepts.
   concept in their own units. It does not count toward coverage (`_NOT_WORN_METRICS`). The General
   tab's `height` skips `oura_height` rows (`PROFILE_HEIGHT_SOURCE`): a profile entry is written on
   every sync day.
+- **Two weigh-ins or blood pressures of one day: the later one is the day's.** A push lists both, in no
+  promised order; `read_push` keeps, per metric, the entry with the latest `measurementTimeInSeconds`.
+  Across pushes the last push still replaces the day.
 - **A Garmin activity for a day older than `READINGS_KEPT_DAYS` is not written**: the day's other
   activities are no longer held, and it alone would replace the day's total.
 - **Workout minutes is the mean over days that had a workout**, not over every day: a day without one
@@ -1590,7 +1642,7 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
 | `GET oura/oauth/callback/` | the same browser, back from Oura | stores the connection, redirects to `/?oura=connected\|denied\|error` |
 | `POST oura/sync/` | a signed-in patient | reads their days from Oura and stores them |
 
-- **Configuration, per deployment, on the web service** (a worker needs none):
+- **Configuration, per deployment, on the web service and the worker** (the worker reads Oura in the background, below):
   `OURA_CLIENT_ID`, `OURA_CLIENT_SECRET`, and the token key, which is
   `GARMIN_TOKEN_KEY` (the wearable token key, named for Garmin, which came
   first; `GARMIN_TOKEN_KEY_FALLBACKS` applies). All three or the tab offers
@@ -1667,12 +1719,34 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
   refused unless it is the caller's own. The tab renders the section's account
   part only with `canSyncOwnDevice`.
 - **The tab** (`OuraAccountLink.tsx`) reads the days by itself right after
-  connecting (`?oura=connected`) and when it opens with a last sync older than 12
-  hours; otherwise "Sync now". **Nothing syncs while the tab is closed**: a
-  scheduled or webhook-driven sync is not built (Oura offers webhook
-  subscriptions: `/v2/webhook/subscription`, with the app's id and secret; the
-  patient would have to be matched by Oura's user id, which needs the `personal`
-  scope).
+  connecting (`?oura=connected`) and when it opens with a last sync older than one hour (it was 12:
+  the ring adds to today all day); otherwise "Sync now". A sync that stored something
+  makes the tab's charts read their rows again at once and the record be read again 8 seconds
+  later, after its derivation (`afterSync` in `WearableTab.tsx`; the same for Garmin and WHOOP):
+  the record's last-sync day does not move for a second sync of one day. A webhook-driven sync is not built (Oura offers
+  subscriptions: `/v2/webhook/subscription`).
+- **Read in the background every three hours.** Celery beat, started inside the worker
+  (`--beat` in `start-worker.sh` and `render.yaml`), runs `patient_portal.sync_oura_accounts`
+  every 15 minutes; it queues one `patient_portal.sync_oura_account` task per connection not
+  read in `OURA_BACKGROUND_SYNC_HOURS` (default 3; 0 switches it off), never-read first, two
+  seconds apart, 500 a round at most (`OURA_BACKGROUND_SYNC_MAX_ACCOUNTS`), one round per ten
+  minutes whatever the number of schedulers (a cache lock). **The beat entry must stay short:**
+  beat's clock restarts with the worker, so an entry as long as the interval never fires where
+  deploys are frequent; what is due is decided by `last_sync_at`. Each task is the patient's own
+  sync (`run_sync` in `patient_portal/api/oura_oauth.py`, which the route also calls) with a
+  worker's 90 seconds in place of the request's 12, written as the account that connected: same
+  window, same `replace_daily`, same history row, same record-off and connection-changed
+  checks. It runs only while `connected_by` is set, active and still that record's patient
+  (`PatientUser`), else `unlinked`: a record handed to another account is not fed by its earlier
+  patient's ring. A connection Oura refuses is left for the patient to reconnect and not asked
+  about again for 24 hours (a cache mark keyed to `connected_at`); nothing of the patient's is
+  logged. **The worker needs `OURA_CLIENT_ID`, `OURA_CLIENT_SECRET` and `GARMIN_TOKEN_KEY`**
+  (it refreshes tokens); without them the round logs `skipped=not_configured` and queues
+  nothing. With no `CELERY_BROKER_URL` there is no beat, and the tab's sync on opening is what
+  a deployment gets. Production's worker start command is in `render.yaml`, so it takes a
+  Blueprint sync to gain `--beat`; staging's is `start-worker.sh`. This is a patient's standing
+  connection being read, the one exception to "a sync is the person's own act"; Garmin's saved
+  key and WHOOP are still read only when their patient asks.
 - **Not verified against a live account.** Whether the `sleep` endpoint filters by
   `day` or by bedtime is not known: if by bedtime, the first day of a window could
   return only part of a night and `replace_daily` would replace a correct total.
@@ -1683,6 +1757,104 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
 
 Tests: `tests/test_oura_oauth.py`, `patient_portal.tests.OuraOAuthEndpointTest`,
 `OuraAccountLink.test.tsx`.
+
+## Wearables — WHOOP Account by OAuth
+
+A patient links their WHOOP account once and this server **pulls** their days
+from WHOOP's developer API (v2), as it does for an Oura account: OAuth2, read on
+demand with history, no webhook, nothing while the tab is closed. The **WHOOP**
+section of the Wearables tab sits directly below Oura Ring. It is the Oura
+feature again, and every rule under
+[Oura Account by OAuth](#wearables--oura-account-by-oauth) holds unless stated
+here. Rules in `omop_core/services/whoop_oauth.py`, day rules in
+`omop_core/services/whoop_parser.py`, routes in `patient_portal/api/whoop_oauth.py`,
+on `/api/v1/` only.
+
+| Route | Who | What |
+|---|---|---|
+| `GET whoop/connection/` | a signed-in patient | `{configured, connected, connected_at, last_sync_at, synced_through}`; never a token |
+| `DELETE whoop/connection/` | a signed-in patient | disconnect: access is revoked at WHOOP, the row removed; `{disconnected, whoop_notified}` |
+| `POST whoop/oauth/start/` | a patient signed in to this site | `{authorize_url}`, WHOOP's consent page |
+| `GET whoop/oauth/callback/` | the same browser, back from WHOOP | stores the connection, redirects to `/?whoop=connected\|denied\|error` |
+| `POST whoop/sync/` | a signed-in patient | reads their days from WHOOP and stores them |
+
+- **Configuration, per deployment, on the web service**: `WHOOP_CLIENT_ID`,
+  `WHOOP_CLIENT_SECRET`, and the wearable token key (`GARMIN_TOKEN_KEY`, with
+  its fallbacks). All three or the tab offers nothing. Register the app in
+  WHOOP's developer dashboard with the redirect URL
+  `<APP_BASE_URL>/api/v1/whoop/oauth/callback/` (`WHOOP_REDIRECT_URI` overrides
+  it; it must match the registration).
+- **What differs from Oura's OAuth.** No PKCE: WHOOP's flow is the plain
+  authorization code with the client secret, so the browser binding is the
+  signed state (salt `whoop-oauth-state`, so no other device's state is a WHOOP
+  state) and the session nonce alone. Scopes
+  `offline read:recovery read:cycles read:sleep read:workout` (`SCOPES`);
+  `offline` is what makes WHOOP issue a refresh token, and a refresh asks for it
+  again. Refresh tokens are single use, saved as Oura's are. Revoking is
+  `DELETE /developer/v2/user/access` with the access token, which ends the
+  member's whole grant to this app.
+- **`WhoopConnection`** (system data, one per person, no WHOOP user id): tokens,
+  `connected_at`, `last_sync_at`, `synced_through`. `copy_patient --replace`
+  refuses a person who has one; erasing a record or closing an account revokes
+  at WHOOP first, best effort (`erasure._forget_whoop`).
+- **What a sync reads.** Four collections (`ENDPOINTS`): `v2/cycle`,
+  `v2/recovery`, `v2/activity/sleep`, `v2/activity/workout`, 25 records a page
+  by `nextToken`. WHOOP filters by instant, not by day, so the request runs
+  from the day before the window to two days after it, and only samples whose
+  day falls inside the window are written.
+- **The day rules** (`whoop_parser.samples_from_records`). Only records WHOOP
+  has scored (`score_state` `SCORED`); a 0 or a missing figure is no figure. A
+  day is the record's local day by its `timezone_offset`.
+  - `recovery`: resting heart rate, HRV (**RMSSD**, milliseconds) and SpO2, on
+    its cycle's day.
+  - `cycle`, once ended: the day's mean and highest heart rate. A cycle runs
+    from one sleep onset to the next, so its day is the local date twelve hours
+    after its start; of two cycles on a day the longer one stands.
+  - `sleep`: time asleep, in each stage, awake and in bed, added over the
+    sleeps that **ended** on the day, naps included; breathing rate from the
+    longest sleep that is not a nap.
+  - `workout`: minutes from start to end (12 hours at most), added over the day
+    it began on; a workout needs no score.
+- **Ordinary source codes.** `whoop_<metric>` under the `Whoop` vocabulary
+  (device `whoop`, in `WEARABLE_DEVICE_VOCABULARIES`), so every rule under
+  [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
+  covers it. `seed_wearable_device_mappings` seeds thirteen rows
+  (`origin_system` `phrame-wearables-whoop`) at the concepts Oura's rows for
+  the same metrics use, all **proposed**: a WHOOP reading is provisional or
+  unresolved until a curator approves its mapping. An existing instance needs
+  the command run once, or the next vocabulary load.
+- **Three differences from Oura's sync.** The first sync, and "Re-read", read 30
+  days (`INITIAL_DAYS`): WHOOP pages 25 records at a time and allows the app 100
+  requests a minute and 10,000 a day in all. Days after the server's UTC today
+  are kept (this morning for a patient east of it); only the window's early edge
+  is filtered. Connecting again does **not** revoke the earlier token: WHOOP's
+  revoke names no token and reads as ending the user's whole grant, the new
+  pair included (not verified live).
+- **Otherwise sync behaviour is Oura's**: later syncs start a week
+  before the last, a 12-second budget, `incomplete` and `unavailable` leave
+  `synced_through` where it was, a second sync within five minutes is
+  `skipped: "recent"`, a refused refresh or a 401 is a 409 with
+  `reconnect: true`, a collection WHOOP answers 403 to is left out (all four
+  is a 409), the connection is checked again under the lock before writing, a
+  day's total replaces (`replace_daily=True`), history is one
+  "WHOOP sync <YYYY-MM>" upload per patient per month, and the record is
+  re-derived through the derivation dispatcher.
+- **The tab** (`WhoopAccountLink.tsx`) draws the section itself, only with
+  `canSyncOwnDevice`, and nothing where no app is configured and nothing was
+  ever synced. `/?whoop=<outcome>` opens the settings and is carried to the
+  account's own record, as `?oura=` is.
+- **Not verified against a live account.** The endpoints, fields and the
+  revoke call are WHOOP's documented v2 names, not a captured response: check a
+  first real sync's `unavailable`, `documents_returned` and `samples_read`.
+  Whether a refresh without `scope=offline` still returns a refresh token, and
+  the heart-rate figures of a cycle that is still open, are not known.
+- **Not built**: a file upload (WHOOP's export), body measurements and the
+  profile (`read:body_measurement`, `read:profile` are not asked for), a
+  heart-rate series, webhooks or any scheduled sync, steps, and WHOOP's own
+  scores (recovery, strain, sleep performance), which are proprietary.
+
+Tests: `tests/test_whoop_oauth.py`, `tests/test_whoop_parser.py`,
+`patient_portal.tests.WhoopOAuthEndpointTest`, `WhoopAccountLink.test.tsx`.
 
 ## Wearables — Garmin Connect Sync
 
@@ -2039,7 +2211,12 @@ redirect that would add one.
   `samsung`: the Android SDK reads one store, and on a Galaxy phone that is
   Samsung Health unless the app chose Health Connect) are filed under their
   Health Connect record type (`wearable_rows.HEALTH_CONNECT_CODES`), and the
-  `HealthConnect` mappings are seeded `proposed`. Until a curator approves
+  `HealthConnect` mappings are seeded `proposed`. A metric derived from a
+  record type has the type with a suffix (`SleepSessionRecord#rem`,
+  `ExerciseSessionRecord#minutes`, #3057), seeded proposed by
+  `seed_wearable_device_mappings`; **never the bare metric key, which is
+  Garmin's code**: a new Android metric needs an entry there, and
+  `tests/test_wearable_rows.py` holds every metric the Android reader emits to one. Until a curator approves
   one, an Android phone's days are **counted and stored**, unresolved or
   provisional, and become accepted when the mapping is approved (#2835; see
   [Wearables — Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)).
@@ -2236,12 +2413,41 @@ The reranker (`omop_core/mapping/reranker.py`, #2950) is a self-hosted
 cross-encoder, `BAAI/bge-reranker-v2-m3`, loaded through sentence-transformers
 like the embedding model (baked into `Dockerfile.gcp`, `HF_HUB_OFFLINE=1`; the
 tests stub `_get_model`, an autouse fixture in `conftest.py`). It scores each
-(source text, candidate name and synonyms) pair from 0 to 1 and returns a score
-for every candidate, as Jev does. Its scores are relevance scores, not
+(source, candidate) pair from 0 to 1 and returns a score for every candidate,
+as Jev does. It works from the `source_context` Jev is sent (#3123, "what the
+model reads" in the module), in two ways:
+
+- **Names are its text.** A cross-encoder scores the words two texts share, so
+  the source's text is everything the context knows the source *by*: its
+  description, then up to four other names (the metadata's `code.text` and
+  coding displays, the loaded source concept, UMLS, the SNOMED concept it means
+  at least), and the resource's method and body site. A candidate's text is its
+  name and matched synonyms. Epic's `8716-3` "Vital signs" coding
+  (`GENERIC_CODES`) is not a name of each vital sign, a resource that lists a
+  panel of codings lends only the source code's own display, and an aggregated
+  `text` or `display` counts only when it gives one name.
+- **The expected code system is a rule on its scores.** Where the context
+  expects a code system (`expected_vocabulary`, what Jev is told as "prefer a
+  LOINC candidate that fits"), the pick is the best candidate in that system
+  that scores `MIN_SCORE` or more, else the best overall; the scores themselves
+  are unchanged and the note says when the rule decided.
+
+**Do not write labels into either text**: not the expected code system, the
+candidate's class or domain, the record's table, nor the LOINC axes. Written as
+"Code system: LOINC" on both sides the label lifted every LOINC candidate
+whatever its name (an unrelated pair from 0.001 to 0.9, so the decline stopped
+firing, and an exact name in another code system from 1.0 to 0.02); "clinical
+observation" on a source drew it to LOINC's class of that name; and the axes,
+which the axis rules have already applied to the candidate list, lowered
+agreement with Jev when written out. Units, value types and the category reach
+the ranking through what the pipeline derives from them. The ranker reads no
+database, builds its text inside the same guard as scoring, and cuts each side
+at 700 characters, names giving way first. Its scores are relevance scores, not
 calibrated probabilities, so under **both** it is a *vote*: Jev's pick and
 Jev's probability are the winner and the stored confidence whenever Jev
-answered, and the reranker's own pick wins only when Jev did not answer. A best
-score under 0.30 is a decline. When the model cannot load or score, it returns
+chose a concept and scored it, and the reranker's own pick wins only when Jev
+chose none (it declined, or did not answer); the reranker's score is then
+stored and shown, and is never auto-approved on (#3118). A best score under 0.30 is a decline. When the model cannot load or score, it returns
 the usual "Ranking model unavailable" retrieval fallback, never a verdict.
 Under **both**, `ranking_timings['agreement']` says whether the rankers
 `'agree'` (both answered and chose one concept), `'disagree'` (both answered
@@ -2253,9 +2459,10 @@ ranker did not answer, or both declined).
 A description is often missing or generic: the ETL may send "Vitals" for a code
 that is clearly specific, and Epic adds LOINC `8716-3` "Vital signs" to every
 vital sign. The Source Metadata the mapping dialog shows (usually the FHIR
-resource that carried the code) says what it really is, so both rankers get
-that JSON **in full, de-identified**, as `source_metadata` beside the
-description (#1782, #1786, #1791). The dialog sends its row's metadata with
+resource that carried the code) says what it really is, so Jev and Anthropic
+get that JSON **in full, de-identified**, as `source_metadata` beside the
+description (#1782, #1786, #1791), and the reranker reads the names, method
+and body site in it (#3123). The dialog sends its row's metadata with
 suggest-one, falling back to this table's SCCM row; batch runs use each queue
 row's own. Retrieval never reads it and no other patient's data is consulted.
 
@@ -2577,12 +2784,22 @@ them and `suggest_jobs.execute_run` drives them.
   A score that is not a finite number from 0 to 1 (NaN, infinity, a bool, a
   probability outside the range) does not qualify and never fails the run.
   Below the threshold the row is written as proposed, as before.
-- **Which proposals can qualify.** One a ranker scored: the Anthropic ranker
-  scores its qualitative labels 0.85 / 0.55 / 0.25 (`ANTHROPIC_CONFIDENCE_MAP`),
-  so on its own it never reaches 90 and nothing is auto-approved; Jev's
-  probabilities and "Both" (the higher of the two) can. A UMLS single-concept
-  shortcut and a retrieval fallback carry no ranker score and are never
-  approved. A declined code, a dry run and a row whose approval is refused (a
+- **Which proposals can qualify.** One a ranker scored with a confidence: the
+  Anthropic ranker scores its qualitative labels 0.85 / 0.55 / 0.25
+  (`ANTHROPIC_CONFIDENCE_MAP`), so on its own it never reaches 90 and nothing is
+  auto-approved; Jev's probabilities can, alone or under "Both". **The
+  reranker's score never can** (#3118): it says how alike two texts are, not how
+  likely the mapping is right, so a proposal whose stored score is the
+  reranker's stays proposed whatever the number. The gate fails closed:
+  `qualifies` approves only a score whose ranker (`suggestions.chosen_ranker`)
+  is in `CONFIDENCE_RANKERS` (Jev, Anthropic), so a new ranker approves nothing
+  until it is added there, and a test stub of `rank_candidates_dispatch` must
+  name a ranker on its alternatives. So a run ranked by the reranker alone is
+  `disabled` with reason `reranker_only` (the value sent is still remembered as
+  the curator's), and under "Both" a pick the reranker made because Jev
+  declined or could not be reached is written as a proposal. The score is
+  still stored and shown. A UMLS single-concept shortcut and a retrieval
+  fallback carry no ranker score and are never approved. A declined code, a dry run and a row whose approval is refused (a
   destination concept another curator has locked, an Athena duplicate, the
   approver being the row's proposer under the two-person rule) stay proposed.
   An unexpected failure of one row's approval is rolled back, leaves that row
@@ -2611,7 +2828,7 @@ them and `suggest_jobs.execute_run` drives them.
   disabled there. The run payload says so: `auto_approve: {state: 'disabled',
   reason: 'no_worker'}`, and `reference.suggest_auto_approve.available` is false.
   The states are `on` (with the threshold), `off`, and `disabled` with a reason
-  (`not_approver`, `no_worker`, `dry_run`, `invalid`).
+  (`not_approver`, `no_worker`, `dry_run`, `invalid`, `needs_both`, `reranker_only`).
 - **The run records what it did, as it goes.** `SuggestRun.selection` holds
   `auto_approve_state`, `auto_approve_threshold`, `auto_approve_reason`,
   `auto_approved` and `auto_approve_errors`, and the counts are written as each
@@ -3464,7 +3681,8 @@ its units (`repoint_clinical_rows(units=...)`). Specimen variation is reported
 but cannot be routed.
 
 Counts refresh after each source-code upload for codes seen in two or more
-units, and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
+units (off the request, [below](#the-uploads-two-passes-run-off-the-request-3149)),
+and in bulk with `manage.py refresh_axis_variants`. The bulk walk is a
 worker job, never a migration step: `--queue` (or migration `0303`) records an
 `AxisVariantRefresh` request that `omop_core.refresh_axis_variants` performs.
 Migrations 0300 and 0301 ran it inline and could not finish inside the Cloud
@@ -3484,7 +3702,8 @@ its table, per vocabulary and code, so the order-system and result-system
 codings of one test no longer share the extract's number (#2121); a code
 with no patient rows here keeps its count, and the extract's label-group
 figure is cleared on the rows rebuilt. Each per-patient source-code upload
-runs the same pass for the codes it wrote and removed, and the lookup
+runs the same pass for the codes it wrote and removed, after its response
+([below](#the-uploads-two-passes-run-off-the-request-3149)), and the lookup
 endpoint's sighting (`resolve_source_code_variant(provisional=True)`) adds one
 only while the code has no per-patient rows here, reading the rows once they
 exist (#2123): a lookup is one ask per code per batch, so that count is
@@ -3501,6 +3720,61 @@ which also shows how many patients have source codes since the last walk
 began. A rebuild counts the axis evidence it meets (`axis_evidence.Summary`,
 stored on the request) so the panel can show whether any axis beyond property
 and scale is ever settled or varies across patients (#2051).
+
+#### The upload's two passes run off the request (#3149)
+
+`POST patient-records/<id>/source-codes/` answers once its rows are committed.
+The variant refresh for the codes it wrote (`refresh_multi_unit_codes`) and
+the Seen-count pass for the codes it wrote and removed (`rebuild_seen_counts`)
+are then run by `omop_core/services/source_code_upload_jobs.py`: the task
+`omop_core.source_code_upload_passes` when `CELERY_BROKER_URL` is set, inline
+after commit otherwise, and inline when the queue refuses a batch. The
+response's body and status are what they were.
+
+- **Why.** Both passes read every patient's rows for each code, not the
+  uploading patient's alone. On HealthTree the upload's transaction commits
+  in about 2 s and the passes then held the request: a median upload took
+  44 s, and 7 of 542 on 2026-12-07 ended in a 504 at Cloud Run's 300 s, all
+  `final` chunks, whose key set is the chunk plus everything the prune removed.
+- **Batches of 500 keys** (`BATCH`, the walk's `REFRESH_BATCH`), one task each.
+  The keys are the task's arguments: vocabulary ids and codes, never a patient
+  or a value. The batch bounds the message, and it bounds the statement: each
+  pass matches its keys with one OR of pairs, and PostgreSQL rechecks every
+  row it fetches against the whole OR, so one statement's cost grows with the
+  square of its keys. On a local copy of that shape 10,000 keys took 123 s in
+  one pass and 28 s in 20 batches, with the same result. Do not hand either
+  pass an unbounded key set from a request.
+- **A Seen count or a variant flag trails the upload** by the queue's delay.
+- **A code already waiting in the queue is not queued again** (`_coalesce`).
+  The ETL sends one patient after another and a hospital's patients share
+  most codes; the task runs on the default queue, which derivations and
+  re-points share, and the request no longer holds the ETL back. A cache key
+  per code (a hash of the pair) is set when its task is sent and cleared when
+  that task starts (`release`), before it reads, so an upload that commits
+  while the code waits is covered by the waiting task and one that commits
+  later queues its own. A code waiting for its Seen count alone is queued
+  again when an upload writes it. An unreachable cache, or a per-process one
+  (no `CACHE_URL` and no Redis broker), queues everything. The one way a code
+  is held back wrongly is a task that never starts (a flushed broker): its
+  marker keeps the code out of the queue until it expires, 15 minutes
+  (`PENDING_TTL`).
+- **Idempotent; a pass that raises is retried three times.** Both passes
+  recompute from the rows as stored, so a duplicate, a retry or a task that
+  runs after a later upload's lands on the same values. One mapping's variant
+  refresh that fails is logged and left (`refresh_codes`), and nothing records
+  a batch lost past the retries or sent to a worker on an older release; the
+  next upload that names the code, or the walk, puts it right. Two passes
+  over one code at the same moment can leave the earlier reading in place, as
+  two uploads' requests could before.
+- **Not done: a queue of its own.** It would keep a backlog of these tasks
+  away from derivations entirely, and needs the queue added to every worker
+  command (`deploy-prod.yml`, `deploy-staging.yml`, `start-worker.sh`,
+  `render.yaml`) before the web service routes to it.
+- **A test that reads a count or a flag after an upload** runs the commit
+  callbacks first (`django_capture_on_commit_callbacks(execute=True)`, or
+  `captureOnCommitCallbacks(execute=True)` in a `TestCase`).
+
+Tests: `tests/test_source_code_upload_jobs.py`.
 
 ### Concept embeddings
 
@@ -4125,6 +4399,66 @@ the unit it is stored in.
 - **Push to `main`** triggers deploy (once Render GitHub App access is granted in dashboard).
 - **Admin credentials**: set via `ADMIN_EMAIL` / `ADMIN_PASSWORD` env vars on Render (no hardcoded default)
 - **Hostnames and connection strings**: do not commit them — this is a public repo. Service URLs and database hostnames live in `.env` and the Render/GCP dashboards.
+
+### Cloud Run: the application loads before gunicorn listens
+
+Cloud Run sends an instance traffic once its startup probe passes, and the probe is a TCP
+connect to port 8080. gunicorn binds the port before its workers import the application, so
+`Dockerfile.gcp` starts it with `ops/gunicorn_cloud_run.py` (#3135): `preload_app` and an
+`on_starting` hook import Django and the URLconf in the master, before the bind. "Listening"
+then means "can answer", a rollout keeps traffic on the old revision until the new one has
+loaded, and the import runs once, during startup, when the instance has CPU without a
+request.
+
+- **The import is slow and uneven on a fresh instance**: 22 s at the median, 197 to 242 s on
+  3 of 101 instances in a week, against about 1 s on a developer machine. It waits on file
+  reads: the instance uses about 2% of its CPU and receives nothing from the network while
+  it runs. Those figures are from two workers importing at once after the bind; the single
+  import in front of it has not been measured on Cloud Run. Before #3135 requests sent in that time waited in gunicorn's listen backlog
+  (a four-minute stall after the 2026-12-07 rollout).
+- **Both deploy workflows give the startup probe 600 s** (`--startup-probe`, 120 attempts 5 s
+  apart), Cloud Run's maximum. Keep it with the preload: the default probe gives up at 240 s
+  and would kill an instance whose import ran longer.
+- **Nothing imported at startup may open a database connection or start a thread.** The
+  workers are forked from the master and would share the connection; a thread exists in none
+  of them. `tests/test_gunicorn_cloud_run.py` holds the import to that, and the image and the
+  workflows to the two rules above.
+- **A request with no loaded instance waits in Cloud Run, not in gunicorn.** On a service
+  scaled to zero the first request still waits for the import. Cloud Run holds a request
+  that has no instance for a limited time (its documented rule: 10 s, or 3.5 times the
+  usual startup time if that is longer, about 77 s at a 22 s import) and then fails it,
+  where the request used to wait however long the import took. So on the rare very slow
+  start a caller gets an error and must retry. A minimum of one instance removes the wait.
+- **Production keeps one instance** (`--min 1` in `deploy-prod.yml`), for that reason; staging
+  scales to zero and still has the wait. It is the service's minimum, not a revision's: it is
+  shared by the revisions that have traffic, changes without a new revision, and is billed
+  at the idle rate while nothing is being served. Cloud Run treats it as a target, not a
+  guarantee (an instance can be restarted), and whether a rollout starts the new revision's
+  instance before it moves traffic is not documented, so a deploy can still meet one load.
+- **Sentry is initialised in the gunicorn master** as well as the workers, since settings
+  are imported there, and reports what the master logs (`WORKER TIMEOUT`). The config's
+  `pre_fork` hook flushes it before each fork so a worker never inherits a half-sent event.
+- **A service that sets its own `command`/`args` replaces the image's `CMD`** and must pass
+  `--config ops/gunicorn_cloud_run.py` itself, as `docs/terraform/promop.tf` does. The two
+  HealthTree services set neither.
+- Render is not changed by this: `start.sh` runs gunicorn without the file.
+- **Startup imports only what a request needs (#3150).** The master loads about 1,930
+  modules before the bind; it was 3,641 while the Sentry SDK enabled an integration for every
+  installed library and imported `anthropic`, `httpx`, `huggingface_hub` and `redis` to patch
+  them. `promop/sentry.py` names its integrations (Django, Celery, logging) and passes
+  `auto_enabling_integrations=False`; [docs/sentry.md](docs/sentry.md#integrations) says what
+  the others reported (every Redis key, for one). `on_starting` imports `redis` itself, since
+  every request uses it. A library one feature needs (`anthropic`, `sentence_transformers`,
+  `docx`) is imported inside the function that uses it, never at module level, and the first
+  call in a process pays for the import: about 1,460 modules for `anthropic`.
+  `tests/test_startup_imports.py` fails when one is loaded at startup, or when the load
+  passes 2,300 modules.
+- **The image is compiled to bytecode when it is built** (`compileall` in `Dockerfile.gcp`,
+  twice). A CI checkout holds no bytecode and the official Python image deletes the standard
+  library's, so without the steps each fresh instance compiled 169 of the 204 project modules
+  and the 260 standard-library modules it loads, and kept the result in memory. The bytecode
+  is `unchecked-hash`: it is used without being compared to its source, so compiling `/app`
+  is the last command of its stage and nothing after it may change a `.py` there.
 
 <a id="render-api-access"></a>
 ### Render API access (staging and production)

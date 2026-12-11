@@ -16,7 +16,18 @@ for clinical trial eligibility screening, via two query paths:
 | Path | Mechanism |
 |------|-----------|
 | **PatientRecord** | Single indexed lookup on the `patient_record` table — the fast path used in production |
-| **Raw OMOP** | Reconstructs the same 20 fields live from `person`, `measurement`, `observation`, and `condition_occurrence` using 17 correlated subqueries |
+| **Raw OMOP** | Reconstructs the same 20 fields live from `person`, `measurement`, `observation`, and `condition_occurrence` using 21 correlated subqueries |
+
+Both paths apply the same rules to the same rows, so they return the same fields: age in
+completed years from the birth date, the disease from the latest cancer condition (by concept
+name, or by source value where the row has no concept), the R-ISS stage of a myeloma patient
+before the overall stage group, and blood counts only where the row carries a unit the
+projection can read. The command prints, per field, how many patients each
+path returned a value for and how the two values compare.
+
+`benchmark_projection_costs` (Step 3b) times what the projection costs to keep: re-deriving a
+record, a materialized view as the alternative, bare-SQL reads, storage, and the break-even
+read count.
 
 ### 2. Full PatientRecord benchmark (`benchmark_patient_record`)
 
@@ -47,15 +58,23 @@ pip install -r requirements.txt
 ### 2. Set up a local PostgreSQL database
 
 ```bash
-# macOS — postgresql@14 via Homebrew
-brew services start postgresql@14
+# macOS — postgresql@18 with pgvector via Homebrew, on port 5433 (see AGENTS.md)
+brew install postgresql@18 pgvector
+echo "port = 5433" >> /opt/homebrew/var/postgresql@18/postgresql.conf
+brew services start postgresql@18
 
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U $(whoami) -d postgres \
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+psql -p 5433 -d postgres \
   -c "CREATE ROLE postgres WITH SUPERUSER CREATEDB CREATEROLE LOGIN;"
-
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
-  -c "CREATE DATABASE promop_dev OWNER postgres;"
+psql -p 5433 -U postgres -d postgres \
+  -c "CREATE DATABASE promop_bench OWNER postgres;"
 ```
+
+Use a database of its own for the benchmark, and keep `bench` in its name.
+`benchmark_projection_costs` re-derives every record of the cohort and creates (then drops) a
+materialized view; it and `benchmark_eligibility_search` refuse a database that is not on this
+machine, or whose name has neither `bench` nor `test` as a word of its own (`promop_bench`,
+`test_promop`; not `promop_latest`), unless `--allow-remote` is passed.
 
 ### 3. Apply migrations
 
@@ -66,7 +85,7 @@ PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
 > overhead would land asymmetrically and flatter the ratio.
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py migrate --noinput
 ```
 
@@ -76,17 +95,18 @@ There are two, and Step 1 covers both:
 
 | | Route A — published cohort | Route B — generate locally |
 |---|---|---|
-| Source | Zenodo [10.5281/zenodo.21430170](https://doi.org/10.5281/zenodo.21430170) | Synthea, on your machine |
-| Download | `synthea_bc_1000.json`, ~249 MB | none |
-| Needs the Synthea JAR | no | yes |
+| Source | Zenodo [10.5281/zenodo.25015583](https://doi.org/10.5281/zenodo.25015583) | PRomop's own myeloma generator, on your machine |
+| Download | `synthea_mm_1000.json`, ~270 MB | none |
 | Reproduces published numbers | yes — same 1,000 patients | ratio yes, absolute values no |
 
 **Route A** is the one to use when checking the paper's figures: it is the exact cohort those
-numbers came from. **Route B** needs no download and no citation, and is the better choice for
-adapting the benchmark to a different disease or cohort size. For Route B, see
-[Synthetic patient generation](SYNTHETIC_PATIENT_GENERATION.md) for obtaining
-`synthea-with-dependencies.jar`; pass its location with `--jar-path` if it is not on the
-default search path.
+numbers came from, 1,000 synthetic multiple myeloma patients, and Steps 3, 3b and 3c all run on
+it. **Route B** needs no download and no citation, and is the better choice for adapting the
+benchmark to a different cohort size.
+
+The paper's original submission ran Step 3 on a Synthea breast cancer cohort. That cohort is
+still published; [The breast cancer cohort](#the-breast-cancer-cohort) below says how to load
+it and what Step 3 gives on it.
 
 ---
 
@@ -94,24 +114,43 @@ default search path.
 
 ### Route A — import the published cohort
 
-Download `synthea_bc_1000.json` from the Zenodo record above, then:
+Download `synthea_mm_1000.json` from the Zenodo record above. It is the cohort as
+`export_org_patients` writes it: 1,000 patients, about 224,000 OMOP rows, among them 2,345
+episodes (lines of therapy) and the 9,028 episode events that tie them to drug exposures.
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
-  python manage.py import_org_patients --input synthea_bc_1000.json
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
+  python manage.py import_org_patients --input synthea_mm_1000.json --create-missing-concepts
+
+psql -p 5433 -U postgres -d promop_bench \
+  -c "VACUUM (FULL, ANALYZE) patient_record" -c "ANALYZE"
 ```
 
-The export records the org it came from (`synthea-bc`), so that org is created and
+The export records the org it came from (`synthea-mm`), so that org is created and
 used by default. Pass `--org <slug> --create-org` to load it somewhere else.
 
+The published figures were measured with the OHDSI Athena vocabulary loaded before the import
+(see [concept-mapping.md](concept-mapping.md) for `load_athena_vocabularies`) and on a
+`patient_record` table compacted by the `VACUUM` above.
+[Step 3c](#the-cohort-behind-the-figures) says what the option, the `VACUUM` and the
+vocabulary each change.
+
 **What happens:**
-- Creates the `synthea-bc` organization
+- Creates the `synthea-mm` organization
 - Inserts one `Person` per patient, with all OMOP CDM rows (`Measurement`, `Observation`,
   `ConditionOccurrence`, `DrugExposure`, …) under fresh sequence-backed PKs
 - Derives each `PatientRecord` from those rows via `refresh_patient_record` — the same path
   every other write in the system uses
-- Concept FKs absent from the local `Concept` table are remapped to `concept_id=0`; the
+- Concepts the local `Concept` table lacks are created from the definitions the file carries;
+  without `--create-missing-concepts` their rows are remapped to `concept_id=0`. The
   `*_source_value` fields the benchmarks use as their LOINC fallback are always preserved
+- Episodes and their events, when the file has them, are imported under new ids, each event
+  following its episode and its drug exposure (or other row) to theirs. An event is left out,
+  and counted in the summary, when its row is not in the file or when this database lacks the
+  concept that names its table. Only the episode and its events travel: an export leaves out a
+  line of therapy that was retracted, and carries no line's assertion or patient-reported
+  detail, so a line recorded with no drug exposures arrives as a header the derivation does not
+  count
 
 **Options:**
 
@@ -121,6 +160,7 @@ used by default. Pass `--org <slug> --create-org` to load it somewhere else.
 | `--replace` | Delete and reimport patients whose `person_id` already exists |
 | `--dry-run` | Parse and validate without writing |
 | `--snapshot-patient-record` | Write the exported projection verbatim instead of deriving it |
+| `--create-missing-concepts` | Create a concept this database lacks from the definition the export carries, instead of remapping its rows to `concept_id=0`. The myeloma file needs it for Step 3c; the breast cancer file predates concept definitions and does not take it |
 
 Use `--snapshot-patient-record` only if you need a field that derivation cannot reconstruct —
 one enriched at export time with no OMOP row behind it. Everything the two benchmarks read
@@ -139,29 +179,29 @@ Import complete
 
 ### Route B — generate the cohort locally
 
-`generate_import_enrich_synthea_bc` runs the whole pipeline as one command: generate a
-breast-cancer Synthea bundle, import it into OMOP under a target org, then run the
-breast-cancer enrichment pass so `PatientRecord` can derive its fields from the imported
-OMOP rows.
+`generate_import_enrich_synthea_mm` runs the whole pipeline as one command: generate a
+multiple myeloma FHIR bundle with PRomop's own generator (`generate_fhir_bundle --disease mm`;
+no Synthea JAR is involved, whatever the command's name suggests), import it into OMOP under a
+target org, then run the myeloma enrichment pass, which fills gaps in the condition and
+procedure rows and derives each `PatientRecord` from the imported OMOP rows.
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
-  python manage.py generate_import_enrich_synthea_bc \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
+  python manage.py generate_import_enrich_synthea_mm \
     --count 100 \
-    --output /tmp/synthea_bc_100.json \
-    --org-slug synthea-bc \
+    --output /tmp/synthea_mm_100.json \
+    --org-slug synthea-mm \
     --seed 20260704 \
     --wipe-existing
 ```
 
 **What happens:**
-- Creates the `synthea-bc` organization (`--wipe-existing` first deletes any existing org of
+- Creates the `synthea-mm` organization (`--wipe-existing` first deletes any existing org of
   that slug and cascades to its patients, so the command is safe to re-run)
-- Generates 100 breast-cancer patients as a FHIR R4 Bundle at `--output`
+- Generates 100 multiple myeloma patients as a FHIR R4 Bundle at `--output`
 - Imports the bundle through `import_fhir_bundle`, writing OMOP CDM rows
   (`Measurement`, `Observation`, `ConditionOccurrence`, `DrugExposure`, …)
-- Runs the enrichment pass, after which the signal chain has derived one `PatientRecord`
-  row per patient
+- Runs the enrichment pass, after which each patient has one derived `PatientRecord` row
 - Concept FK values absent from the local `Concept` table resolve to `concept_id=0`; the
   `*_source_value` fields the benchmarks use as fallback are always preserved
 
@@ -170,15 +210,14 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 | Option | Default | Effect |
 |--------|---------|--------|
 | `--count N` | 100 | Cohort size |
-| `--org-slug SLUG` | `synthea-bc` | Org to create and import into |
-| `--seed N` | — | Synthea random seed |
-| `--jar-path PATH` | — | Location of `synthea-with-dependencies.jar` |
+| `--org-slug SLUG` | `synthea-mm` | Org to create and import into |
+| `--seed N` | — | Random seed for the generator |
+| `--rrmm-ratio F` | 0.80 | Fraction of patients with at least one prior line of therapy |
 | `--wipe-existing` | off | Delete the target org and its patients before generating |
 | `--import-batch-size N` | 1 | Patients per import batch |
 
-> **On exact reproducibility with Route B.** Regenerating does not reproduce the published
-> cohort value-for-value: parts of the enrichment step are probabilistic (wearable readings,
-> best-response assignment, some behavioral fields), and absolute latency is hardware- and
+> **On exact reproducibility with Route B.** A cohort generated locally has other patients
+> than the published one, so other values, and absolute latency is hardware- and
 > cache-dependent in any case. Use `--count 1000` to match the published cohort size, which
 > is what governs the ratio. **The reproducible result on Route B is the relative speedup
 > between the `PatientRecord` and raw-OMOP paths**, not the absolute millisecond figures.
@@ -189,29 +228,33 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 ## Step 2 — Verify the cohort
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py shell -c "
 from omop_core.models import PatientRecord
-qs = PatientRecord.objects.filter(organization__slug='synthea-bc')
+qs = PatientRecord.objects.filter(organization__slug='synthea-mm')
 print('Patients:          ', qs.count())
 print('disease set:       ', qs.exclude(disease=None).count())
 print('hemoglobin set:    ', qs.exclude(hemoglobin_g_dl=None).count())
-print('ER status set:     ', qs.exclude(estrogen_receptor_status=None).count())
+print('stage set:         ', qs.exclude(stage=None).count())
 print('ECOG set:          ', qs.exclude(ecog_performance_status=None).count())
 "
 ```
 
-All four counts should be 100.
+In the published Route A cohort all four counts are 1,000. Two things in it decide what both
+benchmark paths can return: its neutrophil counts are filed under LOINC 26499-4, which the
+`anc_thousand_per_ul` field does not read (it reads 751-8), and a myeloma cohort has no
+breast-cancer receptor results. Those four of the 20 fields are empty in this cohort on either
+path.
 
 ---
 
 ## Step 3 — Trial-eligibility benchmark
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py benchmark_trial_eligibility \
-    --org-slugs synthea-bc \
-    --repeat 3 \
+    --org-slugs synthea-mm \
+    --repeat 5 \
     --output trial-eligibility-results.json
 ```
 
@@ -223,16 +266,21 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 | `--person-ids` | — | Override cohort with explicit `person_id` list |
 | `--limit N` | all | Cap cohort size |
 | `--repeat N` | 1 | Repeat timed passes N times (more samples) |
-| `--output FILE` | — | Write raw JSON stats to file |
+| `--order` | `interleaved` | `interleaved`: each pass shuffles the patients and, for each patient, draws at random which path is timed first. `sequential`: every PatientRecord read of a pass, then every raw-OMOP read |
+| `--seed N` | new each run | Seed for the shuffles; printed and written to the JSON, so a run can be repeated in the same order |
+| `--output FILE` | — | Write the results as JSON to this path |
+
+Each path gets one untimed warm-up pass over every patient. In the default order neither path
+is timed as a block, so cache state, background load and thermal drift fall on both alike.
 
 **The 20 eligibility fields and their raw OMOP source:**
 
 | PatientRecord field | OMOP table | Lookup key |
 |---------------------|------------|-----------|
-| `patient_age` | `person` | `year_of_birth` (computed) |
+| `patient_age` | `person` | completed years from `year_of_birth`, `month_of_birth`, `day_of_birth` |
 | `gender` | `person` | `gender_concept.concept_name` |
-| `disease` | `condition_occurrence` | concept name contains cancer/neoplasm/carcinoma/… |
-| `stage` | `measurement` / `observation` | LOINC 21908-9 |
+| `disease` | `condition_occurrence` | concept name, or `condition_source_value` at concept 0, contains cancer/neoplasm/carcinoma/… |
+| `stage` | `measurement` / `observation` | R-ISS (`hko:r-iss-stage`) where the patient has one, else LOINC 21908-9 |
 | `ecog_performance_status` | `observation` | concept name icontains `ecog` |
 | `karnofsky_performance_score` | `observation` | concept name icontains `karnofsky` |
 | `hemoglobin_g_dl` | `measurement` | LOINC 718-7 |
@@ -251,40 +299,293 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 | `progesterone_receptor_status` | `measurement` | LOINC 16113-3 |
 
 The raw OMOP path issues one correlated subquery per field against the
-appropriate table. The PatientRecord path reads all 20 fields in a single
+appropriate table, and four for `stage`: R-ISS and then LOINC 21908-9, each in `measurement`
+and then `observation`. It looks for an R-ISS stage for every patient, also in a cohort that
+has none. Each subquery takes the newest row with the code as stored; it does not skip a
+blank row or one entered in error, as the derivation does. The PatientRecord path reads all 20 fields in a single
 `.values()` call on the indexed `patient_record` table.
 
-**Example output.** Verbatim from a run against the 1,000-patient reference cohort
-(PostgreSQL 14, Apple Silicon, warm cache, `--repeat 3`):
+**Example output.** Verbatim from a run against the 1,000-patient published cohort (Route A)
+with `--repeat 5`, settings loaded with `DEBUG` off:
 
 ```
-Benchmarking 1000 patient(s), 3 repeat pass(es) per path...
+Benchmarking 1000 patient(s), 5 repeat pass(es) per path, order interleaved (seed 1877190106)...
 
-patient_record pull: {'n': 3000, 'mean_ms': 0.313, 'median_ms': 0.294, 'p95_ms': 0.385, 'min_ms': 0.275, 'max_ms': 1.148}
-OMOP pull:           {'n': 3000, 'mean_ms': 11.239, 'median_ms': 11.031, 'p95_ms': 13.07, 'min_ms': 7.381, 'max_ms': 67.685}
+patient_record pull: {'n': 5000, 'mean_ms': 0.599, 'median_ms': 0.605, 'p95_ms': 0.704, 'min_ms': 0.447, 'max_ms': 2.414}
+OMOP pull:           {'n': 5000, 'mean_ms': 17.776, 'median_ms': 17.485, 'p95_ms': 22.971, 'min_ms': 12.646, 'max_ms': 57.045}
 
-patient_record is ~35.9x faster than the OMOP pull (mean 0.313ms vs 11.239ms)
-Avg populated eligibility fields: patient_record=15.0/20, OMOP=15.0/20
+patient_record is ~29.7x faster than the OMOP pull (mean 0.599ms vs 17.776ms; median 0.605ms vs 17.485ms, ~28.9x)
+Per-pass speedup (mean): 28.9x to 30.1x over 5 passes
+Avg populated eligibility fields: patient_record=16.0/20, OMOP=16.0/20
+
+Field coverage and agreement over 1000 patient(s):
+  field                            projection  raw OMOP  equal  rounded  truncated  different
+  patient_age                            1000      1000   1000        0          0          0
+  gender                                 1000      1000   1000        0          0          0
+  disease                                1000      1000    999        0          0          1
+  stage                                  1000      1000   1000        0          0          0
+  ecog_performance_status                1000      1000   1000        0          0          0
+  karnofsky_performance_score            1000      1000   1000        0          0          0
+  hemoglobin_g_dl                        1000      1000   1000        0          0          0
+  platelet_count_thousand_per_ul         1000      1000   1000        0          0          0
+  anc_thousand_per_ul                       0         0      0        0          0          0
+  wbc_count_thousand_per_ul              1000      1000   1000        0          0          0
+  serum_creatinine_mg_dl                 1000      1000   1000        0          0          0
+  creatinine_clearance_ml_min            1000      1000   1000        0          0          0
+  serum_calcium_mg_dl                    1000      1000   1000        0          0          0
+  bilirubin_total_mg_dl                  1000      1000     96      904          0          0
+  ast_u_l                                1000      1000   1000        0          0          0
+  alt_u_l                                1000      1000   1000        0          0          0
+  albumin_g_dl                           1000      1000   1000        0          0          0
+  her2_status                               0         0      0        0          0          0
+  estrogen_receptor_status                  0         0      0        0          0          0
+  progesterone_receptor_status              0         0      0        0          0          0
+  Returned by both paths: 16; projection only: 0 []; raw only: 0 []; neither: 4 ['anc_thousand_per_ul', 'her2_status', 'estrogen_receptor_status', 'progesterone_receptor_status']
+  "rounded" / "truncated": the raw value equals the stored one once rounded (half up) or cut to the decimals the PatientRecord column keeps.
+
+Code 58ff84c1996be4da8f9fbc2039ea0503deb31e24; PostgreSQL 18.4 (Homebrew); Python 3.12.11; Django 5.2.17; Apple M1 Max, 32.0 GB; macOS-26.4.1-arm64-arm-64bit
 ```
 
-This is the measurement behind the paper's headline figure (≈0.30 ms vs ≈11.0 ms, ~37×).
-Cohort size matters here: the ratio grows with the size of the `measurement` table the raw-OMOP
-path has to search, because the `PatientRecord` path is a single indexed row read regardless.
-The 1,000-patient cohort carries ~217k measurement rows; a 100-patient cohort carries ~17k and
-produces a correspondingly smaller ratio. Use `--count 1000` in Step 1 to compare against the
-published number.
+How to read it:
+
+- **mean / median / p95** are over all timed reads of a path (patients × passes). The speedup
+  is given on the means and on the medians, and per pass, since repeated reads of the same
+  patients are not independent samples.
+- **Field coverage and agreement** lists, per field, how many patients each path returned a
+  value for, and for the patients both returned one, whether the values are equal, equal once
+  the raw value is rounded or cut to the decimals the `PatientRecord` column keeps, or
+  different. The bilirubin and albumin columns keep one decimal; `ast_u_l` and `alt_u_l` are
+  integer columns, and the derivation cuts the fraction off rather than rounding it.
+- **The last line** records the code revision, database, interpreter and machine. A run with
+  uncommitted changes says so.
+
+On the published cohort both paths return the same 16 fields. The other four are empty on both:
+the three receptor statuses do not apply to myeloma, and the cohort's neutrophil counts are
+filed under a code the field does not read (Step 2). Of the 16, bilirubin is equal once the raw
+value is rounded to the column's one decimal, and `disease` differs in one patient, who has two
+cancer condition rows: the raw query takes the newest and the projection ranks them.
+
+Latency depends on hardware and on what else the machine is doing, and the ratio moves with
+both: twelve runs of this command on the machine above gave 28.5x to 30.3x on the means, the
+lowest of them while other work was running on it. The figures in the paper's Table 2 are those
+of the run and environment its Supplementary Appendix B names; compare a run of your own with
+its ratio rather than with its milliseconds.
 
 The JSON output (`trial-eligibility-results.json`) has this shape:
 
 ```json
 {
-  "patient_record": {"n": 300, "mean_ms": 1.4, "median_ms": 1.2, "p95_ms": 2.8, "min_ms": 0.9, "max_ms": 6.1},
-  "omop":           {"n": 300, "mean_ms": 9.7, "median_ms": 8.9, "p95_ms": 18.3, "min_ms": 5.4, "max_ms": 42.6},
+  "patient_record": {"n": 5000, "mean_ms": 0.599, "median_ms": 0.605, "p95_ms": 0.704, "min_ms": 0.447, "max_ms": 2.414},
+  "omop":           {"n": 5000, "mean_ms": 17.776, "median_ms": 17.485, "p95_ms": 22.971, "min_ms": 12.646, "max_ms": 57.045},
+  "speedup_mean":   29.7,
+  "speedup_median": 28.9,
+  "passes":         [{"patient_record": {"...": "..."}, "omop": {"...": "..."}, "speedup_mean": 29.9, "speedup_median": 28.0}, "..."],
+  "patients":       1000,
+  "repeat":         5,
+  "order":          "interleaved",
+  "seed":           1877190106,
+  "avg_populated":  {"patient_record": 16, "omop": 16},
+  "fields":         {"bilirubin_total_mg_dl": {"projection_returned": 1000, "raw_returned": 1000, "both_empty": 0, "projection_only": 0, "raw_only": 0, "equal": 96, "equal_at_stored_precision": 904, "equal_truncated": 0, "different": 0, "examples": [["1.4", "1.37000"]]}, "...": {}},
+  "fields_returned_by": {"both": ["patient_age", "..."], "projection_only": [], "raw_only": [], "neither": ["anc_thousand_per_ul", "..."]},
+  "environment":    {"commit": "58ff84c1...", "uncommitted_changes": false, "postgresql": "18.4 (Homebrew)", "python": "3.12.11", "django": "5.2.17", "cpu": "Apple M1 Max", "memory_gb": 32.0, "debug": false, "run_at": "..."},
   "person_ids":     [1001, 1002, "..."],
-  "repeat":         3,
-  "org_slugs":      ["synthea-bc"],
+  "org_slugs":      ["synthea-mm"],
   "criteria_fields": ["patient_age", "gender", "..."]
 }
+```
+
+---
+
+## Step 3b — What the projection costs to keep (`benchmark_projection_costs`)
+
+The read benchmark leaves out everything the projection costs. This command times that side on
+the same cohort and the same 20 fields. **It writes:** it re-derives every record of the cohort
+and creates, then drops, a materialized view, so run it only against the benchmark database.
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
+  python manage.py benchmark_projection_costs \
+    --org-slugs synthea-mm \
+    --repeat 5 \
+    --output projection-costs-results.json
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--org-slugs` | `synthea-mm` | Comma-separated org slugs |
+| `--person-ids` | — | Override cohort with explicit `person_id` list |
+| `--limit N` | all | Cap cohort size |
+| `--repeat N` | 5 | Timed read passes over the cohort, and timed refreshes of the view |
+| `--seed N` | new each run | Seed for the interleaved read order; recorded in the output |
+| `--skip-rederive` | off | Do not time `refresh_patient_record` (then no record is written) |
+| `--allow-remote` | off | Run against a database that is not a local benchmark or test database (see below) |
+| `--output FILE` | — | Write the results as JSON to this path |
+
+The command refuses to run unless the database is on this machine **and** its name has
+`bench` or `test` as a word of its own. The host alone is not enough: a deployment reached through a proxy or a
+tunnel answers on `localhost` too. `benchmark_eligibility_search` (Step 3c) applies the same rule.
+
+What it measures:
+
+| Measure | How |
+|---------|-----|
+| Re-derivation | `refresh_patient_record` once per patient, all columns, timed singly; the total is the sequential time for the cohort |
+| Materialized view | `CREATE MATERIALIZED VIEW` over the raw query's 20 columns for the cohort, then `REFRESH MATERIALIZED VIEW` `--repeat` times. It holds what SQL returns: no unit handling, no rounding, no rule |
+| Reads | The 20 fields for one patient four ways, interleaved in random order: the projection through the Django ORM (the read Step 3 times), the projection in bare SQL, the materialized view in bare SQL, and the raw OMOP query through the ORM |
+| Storage | `patient_record` (rows alone, and with indexes and out-of-line values) against the OMOP clinical tables with their indexes |
+| Break-even | Re-derivation time divided by the time one projection read saves over the raw query: how many reads of a patient repay one re-derivation of that patient |
+
+**Example output.** Verbatim from a run against the published cohort, same machine and revision
+as the example in Step 3:
+
+```
+1000 patient(s), 5 pass(es), seed 360347904
+
+Re-derivation (refresh_patient_record, one patient): {'n': 1000, 'mean_ms': 174.88, 'median_ms': 172.117, 'p95_ms': 245.719, 'min_ms': 85.04, 'max_ms': 339.825, 'total_s': 174.9}
+
+Materialized view over 1000 patient(s): build 0.954 s; full refresh median 0.909 s over 5 (min 0.885, max 0.921)
+
+Reads of the 20 fields for one patient (interleaved):
+  projection_orm           {'n': 5000, 'mean_ms': 0.585, 'median_ms': 0.576, 'p95_ms': 0.716, 'min_ms': 0.439, 'max_ms': 6.999}
+  projection_sql           {'n': 5000, 'mean_ms': 0.265, 'median_ms': 0.255, 'p95_ms': 0.344, 'min_ms': 0.176, 'max_ms': 1.898}
+  materialized_view_sql    {'n': 5000, 'mean_ms': 0.192, 'median_ms': 0.183, 'p95_ms': 0.251, 'min_ms': 0.12, 'max_ms': 5.352}
+  raw_omop_orm             {'n': 5000, 'mean_ms': 17.408, 'median_ms': 17.72, 'p95_ms': 22.473, 'min_ms': 12.24, 'max_ms': 59.249}
+
+Storage: patient_record 2.8 MB of rows, 6.2 MB with indexes and out-of-line values; OMOP clinical tables with indexes 52.5 MB. Re-derivation leaves dead rows until vacuum, so the first figure grows between vacuums.
+
+Break-even: one re-derivation (172.117 ms at the median) is repaid after 10.0 reads of that patient (17.144 ms saved per read at the median; 10.4 reads on means)
+```
+
+Two comparisons in it are easy to misread:
+
+- **Bare SQL against the ORM.** The projection read costs 0.26 ms in bare SQL and 0.58 ms
+  through the ORM: the difference is Django building the query and the row, not the database.
+  Step 3 times the ORM read on both paths, which is what an application pays. A figure for the
+  materialized view is only comparable with the bare-SQL projection read.
+- **Refreshing the view against re-deriving the records.** The view refreshes for the whole
+  cohort in under a second, and re-deriving 1,000 records takes about three minutes. They do
+  different work: the view re-runs one SQL statement over 20 columns, and a re-derivation
+  rebuilds every column of a record through the derivation code (unit handling, rules,
+  composites, provenance). The view also refreshes as a whole, where a record is re-derived
+  alone when its patient's data changes.
+
+---
+
+## Step 3c — A 20-criterion eligibility search (`benchmark_eligibility_search`)
+
+Step 3 fetches 20 fields for one patient at a time. This command times the other use: one
+statement that finds every patient who meets 20 eligibility criteria, the search the paper's
+join-count table describes. It reads only, and it runs over every patient in the database, so
+point it at a database that holds one cohort.
+
+The criteria: age, sex, disease, stage, ECOG, Karnofsky, ten laboratory limits (hemoglobin,
+platelets, white cells, creatinine, creatinine clearance, calcium, bilirubin, AST, ALT,
+albumin), one to three prior lines of therapy, prior daratumumab, prior autologous stem cell
+transplant, and CRAB criteria met. Sixteen are fields Step 3 fetches; the other four reach
+`episode`, `episode_event`, `drug_exposure` and `procedure_occurrence`.
+
+It needs a cohort whose patients have lines of therapy, drug exposures and procedures. The
+published cohort of Step 1 has them. The breast cancer cohort of the original submission has
+none, so no patient there meets the criteria (the command stops and says so).
+
+### The cohort behind the figures
+
+The figures below come from the published cohort of Step 1 (Route A), loaded as that step
+shows into a database that holds nothing else. Three things in those lines matter:
+
+- **`--create-missing-concepts`.** The file defines the 128 concepts its rows name
+  (vocabulary, code, name, domain, class). A concept your database has under the same id, or
+  under another id with the same vocabulary and code, is used as it is; one it lacks is
+  created from the file. The search needs this: the cohort's transplant procedure sits on a
+  concept its source instance created itself (SNOMED 58336002, under that number as its id),
+  which no vocabulary download supplies and which the command names by id. Without the option
+  those rows go to `concept_id=0` and the command stops, naming the missing concept.
+- **The `VACUUM`.** The import writes each `PatientRecord` and then re-derives it, which
+  leaves the table at nearly twice its size; PostgreSQL then reads all of it for the
+  projection's statement (about 1.6 ms here instead of 1.3). The figures were measured on a
+  compact table, which is also what a database in steady use has.
+- **The vocabulary.** The figures were measured with the OHDSI Athena vocabulary loaded
+  (4.4 million concepts, 38 million relationships; see
+  [concept-mapping.md](concept-mapping.md) for `load_athena_vocabularies`). The raw statements
+  join `concept` and `concept_relationship`, so their plans and times depend on those tables.
+  Load it before the import to reproduce the timings. Without it the import still works and
+  all three statements return the same 35 patients, but the raw statements take different
+  times, as the table below shows.
+
+What the same file gave on the machine of the example below, 15 passes each:
+
+| Database | `projection` | `raw_correlated` | `raw_set_based` | Patients found |
+|----------|-------------:|-----------------:|----------------:|---------------:|
+| The cohort's own database (two runs) | 1.31 to 1.32 ms | 142 ms (108×) | 76 ms (57× to 58×) | 35 |
+| Imported from the file, vocabulary loaded | 1.29 ms | 140 ms (109×) | 75 ms (58×) | the same 35 |
+| Imported from the file, no vocabulary | 1.27 ms | 111 ms (88×) | 231 ms (182×) | the same 35 |
+
+A cohort generated locally (`generate_fhir_bundle --disease mm`) has other patients, so other
+counts and times. The command finds the transplant by concept id 58336002, the generator's
+SNOMED code, so it runs only where the generated procedures are filed under a concept of that
+id; where they are not, it stops and names the concept.
+
+### Running it
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
+  python manage.py benchmark_eligibility_search \
+    --repeat 15 \
+    --explain \
+    --output eligibility-search-results.json
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--repeat N` | 5 | Timed passes; each pass runs every statement once, in random order, after one untimed pass |
+| `--seed N` | new each run | Seed for the order; recorded in the output |
+| `--skip NAMES` | — | Leave out `raw_correlated`, `raw_set_based` or both (comma-separated) |
+| `--pg-set NAME=VALUE` | — | A PostgreSQL setting for the session (`work_mem=256MB`, `jit=off`); repeatable, recorded in the output |
+| `--explain` | off | Add each statement's plan figures: buffers, scan nodes, rows read, planning and execution time |
+| `--print-sql` | off | Print the three statements and stop |
+| `--allow-remote` | off | Run against a database that is not a local benchmark or test database (the rule of Step 3b) |
+| `--output FILE` | — | Write the results as JSON to this path |
+
+Three statements are timed, all as bare SQL through one connection:
+
+| Statement | What it is |
+|-----------|------------|
+| `projection` | `SELECT person_id FROM patient_record WHERE` the 20 predicates |
+| `raw_correlated` | The same search over the OMOP tables, one correlated subquery per criterion: the shape a criterion-by-criterion translation produces |
+| `raw_set_based` | The same search rewritten by hand to read each OMOP table once: codes resolved to concept ids once, the newest row per patient and item taken in one pass, then joined |
+
+The raw statements follow the derivation's rules for the rows they read: accepted rows only,
+the newest result per laboratory item by concept code or source value, counts only in a unit
+the projection reads, R-ISS before ISS, lines of therapy backed by an accepted drug exposure,
+and daratumumab matched through its ingredient. They leave out what this cohort never
+exercises: the choice among several cancers, the IMWG fallback for CRAB, a regimen named only
+by concept, and lines under a second cancer. They are also simpler than the derivation in
+three places: ECOG and Karnofsky are read from `observation` alone, a blood count's unit is
+read from `unit_source_value` and not from a UCUM `unit_concept`, and age is computed from
+`current_date`, where the projection holds the age as of its last derivation (re-derive
+before a run so a birthday since then does not move a patient at the limit). A whole-number
+column (AST, ALT, ECOG, Karnofsky) is cut with `trunc()`, as the projection cuts it with
+`int()`.
+
+**The command fails unless all three statements return the same patients**, so a figure is
+only printed for searches that agree. It also fails when no patient meets the criteria,
+because statements that return nobody agree without having been compared, and when the
+database lacks the two concepts the prior-treatment criteria name by id (daratumumab,
+35605744, and the cohort's autologous transplant, 58336002).
+
+The speedup printed beside each raw statement is its median over the projection's median. Cite
+the lower of the two: the set-based form is the faster at 1,000 patients, the correlated form
+at 10,000 under PostgreSQL's default memory settings.
+
+**Example output.** From a run on an Apple M1 Max Mac Studio (32 GB, macOS 26.4.1,
+PostgreSQL 18.4 with default settings) over 1,000 synthetic multiple myeloma patients. Later
+runs on the same database gave 107× to 109× and 56× to 58×:
+
+```
+1000 patients, 35 meet all 20 criteria
+  projection      median      1.317 ms  (min 1.230, max 1.448)  returned 35  tables named 1
+  raw_correlated  median    144.952 ms  (min 143.220, max 180.491)  returned 35  tables named 71  110.1x
+  raw_set_based   median     76.786 ms  (min 75.334, max 80.977)  returned 35  tables named 21  58.3x
 ```
 
 ---
@@ -292,9 +593,9 @@ The JSON output (`trial-eligibility-results.json`) has this shape:
 ## Step 4 — Full PatientRecord benchmark
 
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py benchmark_patient_record \
-    --org-slugs synthea-bc \
+    --org-slugs synthea-mm \
     --disease-filter "" \
     --repeat 3 \
     --output full-patient-record-results.json
@@ -374,6 +675,22 @@ The JSON output (`full-patient-record-results.json`) has this shape:
 
 ## OMOP → PatientRecord field reference
 
+The classification of every column (direct, selected, aggregated, inferred, clinically-derived,
+alias, unit label, entered, metadata), its source and method, the columns whose default is not
+null, and the columns that repeat another column with their unit are generated from the code:
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
+  python manage.py generate_field_appendix --output docs/patientrecord-field-appendix.md
+# only the columns the model had at a given revision, classified by the current code:
+#   --at-revision <git revision>
+# what differs from an existing listing ({section: [[name, type, kind, text], ...]}):
+#   --compare appendix_rows.json
+```
+
+The committed output is [`patientrecord-field-appendix.md`](patientrecord-field-appendix.md).
+The tables below describe the same sources by extractor.
+
 This table documents every OMOP source that feeds a PatientRecord column.
 All "most recent" lookups order by `*_date DESC` and take the first row.
 
@@ -381,7 +698,7 @@ All "most recent" lookups order by `*_date DESC` and take the first row.
 
 | PatientRecord field | OMOP table | Source |
 |---------------------|------------|--------|
-| `patient_age` | `person` | `year_of_birth` (subtracted from current year) |
+| `patient_age` | `person` | Completed years from the birth date, computed when the record is saved |
 | `gender` | `person` | `gender_concept.concept_name` → M/F/U; fallback: `gender_source_value` |
 | `race` | `person` | `race_concept.concept_name`; fallback: `race_source_value` |
 | `ethnicity` | `person` | `ethnicity_concept.concept_name`; fallback: `ethnicity_source_value` |
@@ -409,25 +726,30 @@ All "most recent" lookups order by `*_date DESC` and take the first row.
 
 ### Treatment lines — `_get_treatment_data`
 
-Primary path uses `episode` + `episode_event` (OMOP Oncology extension) when
-available; fallback groups `drug_exposure` rows into regimen windows.
+Lines of therapy are projected from the stored `episode` + `episode_event` rows (OMOP
+Oncology extension) of the patient's primary cancer. A refresh builds no line from
+`drug_exposure`: a patient with drug exposures and no stored episode has no therapy-line
+fields. Episodes are written by the therapy-line editor and import, by reviewed ARTEMIS
+output, and by the rule-based service that runs when a FHIR bundle is imported
+(`infer_lot`), which is where drug exposures are grouped into lines.
 
 | PatientRecord field | OMOP table | Source |
 |---------------------|------------|--------|
-| `first_line_therapy` | `drug_exposure` / `episode` | Regimen name for episode_number=1 (or earliest drug window) |
+| `first_line_therapy` | `episode` | Regimen name of the stored line with episode_number=1 |
 | `first_line_therapy_id` | `episode` / `concept` | HemOnc concept_id for the regimen |
-| `first_line_date` | `episode` / `drug_exposure` | `episode_start_date` or `drug_exposure_start_date` |
+| `first_line_date` | `episode` | `episode_start_date` |
 | `first_line_start_date` | `episode` | `episode_start_date` |
 | `first_line_end_date` | `episode` | `episode_end_date` |
-| `second_line_therapy` | `drug_exposure` / `episode` | Regimen name for episode_number=2 |
+| `second_line_therapy` | `episode` | Regimen name of the stored line with episode_number=2 |
 | `second_line_therapy_id` | `episode` / `concept` | HemOnc concept_id |
-| `second_line_date` | `episode` / `drug_exposure` | Start date |
+| `second_line_date` | `episode` | Start date |
 | `second_line_start_date` | `episode` | `episode_start_date` |
 | `second_line_end_date` | `episode` | `episode_end_date` |
-| `later_therapy` | `drug_exposure` / `episode` | First regimen with episode_number ≥ 3 |
-| `later_date` | `episode` / `drug_exposure` | Start date of first later-line regimen |
-| `later_therapies` | `drug_exposure` / `episode` | JSON array of all regimens with episode_number ≥ 3 |
+| `later_therapy` | `episode` | First stored line with episode_number ≥ 3 |
+| `later_date` | `episode` | Start date of the first later line |
+| `later_therapies` | `episode` | JSON array of all stored lines with episode_number ≥ 3 |
 | `later_therapy_ids` | `episode` / `concept` | JSON array of HemOnc concept_ids |
+| `line_of_therapy`, `therapy_lines_count` | `episode` | Wording for, and count of, the stored lines |
 | `concomitant_medications` | `drug_exposure` | Up to 5 most-recent drug concept names |
 
 ### Vitals — `_get_vitals_data`
@@ -466,7 +788,7 @@ same measurement row.)
 
 | PatientRecord field | OMOP table | LOINC |
 |---------------------|------------|-------|
-| `stage` | `measurement` / `observation` | 21908-9 (overall clinical stage) |
+| `stage` | `measurement` / `observation` | R-ISS (`hko:r-iss-stage`, no LOINC code) where present, else 21908-9 (overall clinical stage) |
 | `tumor_stage` | `measurement` / `observation` | 21905-5 (T-stage) |
 | `nodes_stage` | `measurement` / `observation` | 21906-3 (N-stage) |
 | `distant_metastasis_stage` | `measurement` / `observation` | 21901-4 (M-stage) |
@@ -622,8 +944,8 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 |---------------------|------------|-------|
 | `plasma_cell_leukemia` | `measurement` / `observation` | SNOMED 95210003 |
 | `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:bone-lesions` |
-| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria` |
-| `meets_slim` | — | derived from `kappa_flc`, `lambda_flc`, `clonal_plasma_cells` |
+| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria`; without one, IMWG 2014 CRAB from the newest results (hemoglobin, calcium, creatinine, clearance or eGFR) and recorded bone lesions: True if any criterion is met, False only if all are assessed and unmet, else null |
+| `meets_slim` | — | derived from `clonal_plasma_cells`, `kappa_flc`, `lambda_flc`, `kappa_lambda_ratio`; null unless a criterion is met or both are assessed |
 
 ### CLL-specific — `_get_cll_data`
 
@@ -693,18 +1015,97 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 
 ---
 
+## The breast cancer cohort
+
+The paper's original submission ran Step 3 on 1,000 Synthea breast cancer patients. That
+cohort is still published as `synthea_bc_1000.json` (~249 MB) at Zenodo
+[10.5281/zenodo.21430170](https://doi.org/10.5281/zenodo.21430170). Load it into a database of
+its own, since Step 3c runs over every patient of a database:
+
+```bash
+psql -p 5433 -U postgres -d postgres -c "CREATE DATABASE promop_bench_bc OWNER postgres;"
+
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=dev-only-secret \
+  python manage.py migrate --noinput
+
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=dev-only-secret \
+  python manage.py import_org_patients --input synthea_bc_1000.json
+
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=dev-only-secret \
+  python manage.py benchmark_trial_eligibility --org-slugs synthea-bc --repeat 5
+```
+
+The file predates concept definitions, so it takes no `--create-missing-concepts`: it holds no
+vocabulary concepts (every concept is 0 after the import), no measurement units and no
+`episode` rows. Both paths return the same 14 of the 20 fields on it. The other six are empty
+on both: the export has no ECOG, Karnofsky or creatinine-clearance rows, and its platelet,
+neutrophil and white-cell results carry no unit, which both paths require. On the machine and
+at the code of the Step 3 example two runs gave 29.8x and 30.4x on the means (0.594 ms
+against 17.682 ms in the first). Step 3b runs on it with `--org-slugs synthea-bc`; Step 3c does not, since it has
+no lines of therapy.
+
+### Generating a breast cancer cohort locally
+
+`generate_import_enrich_synthea_bc` runs the whole pipeline as one command: generate a
+breast-cancer Synthea bundle, import it into OMOP under a target org, then run the
+breast-cancer enrichment pass so `PatientRecord` can derive its fields from the imported
+OMOP rows.
+
+```bash
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=dev-only-secret \
+  python manage.py generate_import_enrich_synthea_bc \
+    --count 100 \
+    --output /tmp/synthea_bc_100.json \
+    --org-slug synthea-bc \
+    --seed 20260704 \
+    --wipe-existing
+```
+
+**What happens:**
+- Creates the `synthea-bc` organization (`--wipe-existing` first deletes any existing org of
+  that slug and cascades to its patients, so the command is safe to re-run)
+- Generates 100 breast-cancer patients as a FHIR R4 Bundle at `--output`
+- Imports the bundle through `import_fhir_bundle`, writing OMOP CDM rows
+  (`Measurement`, `Observation`, `ConditionOccurrence`, `DrugExposure`, …)
+- Runs the enrichment pass, after which the signal chain has derived one `PatientRecord`
+  row per patient
+- Concept FK values absent from the local `Concept` table resolve to `concept_id=0`; the
+  `*_source_value` fields the benchmarks use as fallback are always preserved
+
+**Useful options:**
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `--count N` | 100 | Cohort size |
+| `--org-slug SLUG` | `synthea-bc` | Org to create and import into |
+| `--seed N` | — | Synthea random seed |
+| `--jar-path PATH` | — | Location of `synthea-with-dependencies.jar` |
+| `--wipe-existing` | off | Delete the target org and its patients before generating |
+| `--import-batch-size N` | 1 | Patients per import batch |
+
+This route needs the Synthea JAR: see
+[Synthetic patient generation](SYNTHETIC_PATIENT_GENERATION.md) for obtaining
+`synthea-with-dependencies.jar`, and pass its location with `--jar-path` if it is not on the
+default search path. Parts of the enrichment step are probabilistic (wearable readings,
+best-response assignment, some behavioral fields), so regenerating does not reproduce the
+published breast cancer cohort value for value.
+
+---
+
 ## Running the steps separately
 
-`generate_import_enrich_synthea_bc` is a wrapper. To run its three stages individually — to
-import a bundle you already have, for instance:
+`generate_import_enrich_synthea_bc` is a wrapper, and `generate_import_enrich_synthea_mm` is
+one of the same shape (its first stage is `generate_fhir_bundle --disease mm`). To run the
+stages of the breast cancer one individually — to import a bundle you already have, for
+instance:
 
 ```bash
 # Generate only
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=dev-only-secret \
   python manage.py generate_synthea_bc --count 100 --output /tmp/synthea_bc_100.json
 
 # Import an existing FHIR Bundle into OMOP under an org (creates the org if needed)
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=dev-only-secret \
   python manage.py import_fhir_bundle \
     --file /tmp/synthea_bc_100.json \
     --org synthea-bc \
@@ -720,19 +1121,27 @@ DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-on
 
 **`No matching patients found` from a benchmark command** — verify the import:
 ```bash
-DATABASE_URL="postgresql://postgres@localhost:5432/promop_dev" SECRET_KEY=dev-only-secret \
+DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench" SECRET_KEY=dev-only-secret \
   python manage.py shell -c "
 from omop_core.models import PatientRecord
-print(PatientRecord.objects.filter(organization__slug='synthea-bc').count())
+print(PatientRecord.objects.filter(organization__slug='synthea-mm').count())
 "
 ```
 
 **High concept remapping count during import** — expected on a fresh DB with
-no Athena vocabulary loaded. The benchmarks use `*_source_value` as fallback
-for all LOINC lookups, so concept remapping does not affect benchmark validity.
+no Athena vocabulary loaded. Both benchmark paths fall back to `*_source_value`
+for LOINC lookups and for the disease name, so they read the same rows either way.
 
-**Absolute latency higher than published numbers** — query latency is
-hardware- and cache-dependent. The published numbers used an Apple M-series
-MacBook Pro with PostgreSQL 14 and a warm cache (`--repeat 3`). The
-**relative speedup ratio** between the two paths is the reproducible result;
-absolute millisecond values will vary.
+**Absolute latency differs from the published numbers** — query latency is
+hardware- and cache-dependent, and the ratio between the paths moves with the
+machine as well (28.5x to 30.3x on the Apple M1 Max of the examples above). The
+paper's Supplementary Appendix B names the environment of its Table 2. Every
+run prints its own code revision, database version and machine, and writes
+them to the JSON: quote those with any figure you report.
+
+**The ratio changes from run to run** — use the default `--order interleaved`.
+With `--order sequential` each path is timed as a block. Measured on the machine above with
+the breast cancer cohort and an earlier revision, the PatientRecord block then read slower
+(0.90 and 1.08 ms on the mean in two runs, against 0.59 to 0.60 ms interleaved) while the
+raw-OMOP block did not change, which put the ratio at 17.8x and 15.1x where interleaved runs
+gave 27x to 28x. A run reports its order; do not compare ratios across orders.

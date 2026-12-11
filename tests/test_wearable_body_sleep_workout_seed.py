@@ -114,3 +114,30 @@ def test_an_untouched_oura_row_at_the_intensity_code_is_moved_and_its_rows_queue
         'approved', ACTIVITY, 'activity_time')
     # Stored rows at the old concept, and unresolved ones, are queued to move.
     assert set(seeded.deferred_repoint_concept_ids) == {0, intensity.pk}
+
+
+def test_health_connects_sleep_stages_and_workouts_are_seeded_proposed_under_their_own_codes(concepts):
+    """An Android phone's derived metrics (#3057): a code of their own, never
+    Garmin's bare key, at the concept the other devices' rows use."""
+    for code in ('93829-0', '93831-6', '93830-8'):
+        ConceptFactory(vocabulary_id='LOINC', concept_code=code, concept_name=code,
+                       domain_id='Measurement', standard_concept='S')
+    ConceptFactory(vocabulary_id='phrame-wearable', concept_code='phrame-wear-workout-count',
+                   concept_name='Workout sessions', domain_id='Measurement', standard_concept=None)
+    call_command('seed_wearable_device_mappings', verbosity=0)
+    expected = {
+        'SleepSessionRecord#rem': ('93829-0', 'sleep_rem_duration', 'observation'),
+        'SleepSessionRecord#deep': ('93831-6', 'sleep_deep_duration', 'observation'),
+        'SleepSessionRecord#light': ('93830-8', 'sleep_light_duration', 'observation'),
+        'ExerciseSessionRecord#minutes': ('101691-4', 'workout_minutes', 'measurement'),
+        'ExerciseSessionRecord#count': ('phrame-wear-workout-count', 'workout_count', 'measurement'),
+    }
+    for code, (target, metric, table) in expected.items():
+        mapping = row('HealthConnect', code)
+        assert mapping.status == 'proposed', code
+        assert mapping.target_concept.concept_code == target, code
+        assert (mapping.metric_key, mapping.omop_table) == (metric, table), code
+        assert mapping.category and mapping.measure_class, code
+    assert not SCCM.objects.filter(
+        source_vocabulary_id='HealthConnect',
+        source_code__in=[metric for _target, metric, _table in expected.values()]).exists()

@@ -717,6 +717,17 @@ OURA_CLIENT_ID = os.environ.get('OURA_CLIENT_ID', '')
 OURA_CLIENT_SECRET = os.environ.get('OURA_CLIENT_SECRET', '')
 OURA_REDIRECT_URI = os.environ.get('OURA_REDIRECT_URI', '')
 
+# WHOOP API app: a patient links their WHOOP account by OAuth and this server
+# reads their days. Register the app at https://developer-dashboard.whoop.com.
+#   WHOOP_CLIENT_ID / WHOOP_CLIENT_SECRET: the app's client id and secret.
+# Tokens are stored under GARMIN_TOKEN_KEY (the wearable token key), so it must
+# be set as well. The redirect URL registered with WHOOP is
+# <APP_BASE_URL>/api/v1/whoop/oauth/callback/ unless WHOOP_REDIRECT_URI says
+# otherwise; it must match the registration exactly.
+WHOOP_CLIENT_ID = os.environ.get('WHOOP_CLIENT_ID', '')
+WHOOP_CLIENT_SECRET = os.environ.get('WHOOP_CLIENT_SECRET', '')
+WHOOP_REDIRECT_URI = os.environ.get('WHOOP_REDIRECT_URI', '')
+
 # Open Wearables SDK routes (#2810): a phone app built on the Open Wearables
 # SDK syncs HealthKit and Health Connect straight to this deployment. Needs no
 # credentials; set to false to answer 404 on the routes and hide the panel.
@@ -1004,6 +1015,22 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 }
 # How long a caller can still poll a finished task id.
 CELERY_RESULT_EXPIRES = int(os.environ.get('CELERY_RESULT_EXPIRES', '86400'))
+
+# Reading connected Oura accounts in the background, so a patient's days arrive
+# without the Wearables tab being opened. Run by Celery beat, which the worker
+# starts with --beat; 0 hours switches it off. A deployment with no worker has
+# no beat, and the tab's own sync on opening is what it gets.
+OURA_BACKGROUND_SYNC_HOURS = float(os.environ.get('OURA_BACKGROUND_SYNC_HOURS', '3'))
+OURA_BACKGROUND_SYNC_MAX_ACCOUNTS = int(os.environ.get('OURA_BACKGROUND_SYNC_MAX_ACCOUNTS', '500'))
+CELERY_BEAT_SCHEDULE = {}
+if OURA_BACKGROUND_SYNC_HOURS > 0:
+    CELERY_BEAT_SCHEDULE['oura-background-sync'] = {
+        'task': 'patient_portal.sync_oura_accounts',
+        # Asked every quarter hour; the task queues only accounts not read in
+        # OURA_BACKGROUND_SYNC_HOURS. Beat's clock restarts with the worker, so
+        # an entry as long as the interval would never fire where deploys are frequent.
+        'schedule': 15 * 60,
+    }
 
 
 # ── Firebase Admin SDK ────────────────────────────────────────────────────

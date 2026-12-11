@@ -43,16 +43,19 @@ from omop_core.services.source_vocabularies import WEARABLE_DEVICE_VOCABULARIES
 logger = logging.getLogger(__name__)
 
 # The source vocabulary each upload device's codes are mapped under.
-DEVICE_VOCABULARY = {'apple': 'Apple', 'garmin': 'Garmin', 'android': 'HealthConnect', 'oura': 'Oura'}
+DEVICE_VOCABULARY = {'apple': 'Apple', 'garmin': 'Garmin', 'android': 'HealthConnect', 'oura': 'Oura',
+                    'whoop': 'Whoop'}
 VOCABULARY_DEVICE = {vocabulary: device for device, vocabulary in DEVICE_VOCABULARY.items()}
 DEVICE_VOCABULARIES = WEARABLE_DEVICE_VOCABULARIES
 SOURCE_LABELS = {'apple': 'Apple Health', 'garmin': 'Garmin', 'android': 'Health Connect',
-                 'oura': 'Oura Ring'}
+                 'oura': 'Oura Ring', 'whoop': 'WHOOP'}
 
 # Oura's codes are the metric key behind a prefix. A bare ``steps`` is Garmin's,
 # and a person who held one spelling under two device vocabularies would have
 # one device's mapping answer for, and sweep, the other's rows.
 OURA_CODE_PREFIX = 'oura_'
+# WHOOP's likewise, for the same reason.
+WHOOP_CODE_PREFIX = 'whoop_'
 
 NO_MATCHING_CONCEPT_ID = 0
 ORIGIN_SYSTEM = 'wearable-import'
@@ -82,6 +85,15 @@ HEALTH_CONNECT_CODES = {
     'body_mass': 'WeightRecord',
     'sleep_duration': 'SleepSessionRecord',
     'distance': 'DistanceRecord',
+    # Derived from a record type, as Apple's are from a HealthKit identifier
+    # (``...SleepAnalysis#rem``, ``HKWorkoutType#minutes``). Never the bare
+    # metric key: that is Garmin's code, and one spelling held under two
+    # device vocabularies makes one device's rows the other's (#3057).
+    'sleep_rem_duration': 'SleepSessionRecord#rem',
+    'sleep_deep_duration': 'SleepSessionRecord#deep',
+    'sleep_light_duration': 'SleepSessionRecord#light',
+    'workout_minutes': 'ExerciseSessionRecord#minutes',
+    'workout_count': 'ExerciseSessionRecord#count',
 }
 
 
@@ -133,6 +145,8 @@ def device_codes(device_type, metric_keys) -> dict:
         codes = {metric: metric for metric in metric_keys}
     elif device_type == 'oura':
         codes = {metric: OURA_CODE_PREFIX + metric for metric in metric_keys}
+    elif device_type == 'whoop':
+        codes = {metric: WHOOP_CODE_PREFIX + metric for metric in metric_keys}
     elif device_type == 'apple':
         apple = _apple_codes()
         codes = {metric: apple[metric] for metric in metric_keys if metric in apple}
@@ -149,9 +163,14 @@ def device_codes(device_type, metric_keys) -> dict:
 
     if device_type == 'android':
         # The approved row that names the metric, under whatever code it holds.
+        # Not one under the bare metric key when the metric has a record type:
+        # that spelling is Garmin's, and a row queued under it before the
+        # metric had its code (#3057) must not put the rows back there.
         for mapping in mappings:
             if (mapping.status == 'approved' and mapping.target_concept_id
-                    and mapping.metric_key in codes):
+                    and mapping.metric_key in codes
+                    and not (mapping.source_code == mapping.metric_key
+                             and mapping.metric_key in HEALTH_CONNECT_CODES)):
                 codes[mapping.metric_key] = mapping.source_code
 
     by_code = {}
@@ -357,6 +376,8 @@ def _metric_of(vocabulary, source_code, apple, health_connect, mapping_metrics) 
         return source_code
     if vocabulary == 'Oura':
         return source_code.removeprefix(OURA_CODE_PREFIX)
+    if vocabulary == 'Whoop':
+        return source_code.removeprefix(WHOOP_CODE_PREFIX)
     if vocabulary == 'Apple':
         return apple.get(source_code, '')
     return mapping_metrics.get(source_code) or health_connect.get(source_code, '')

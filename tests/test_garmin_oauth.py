@@ -599,6 +599,34 @@ def test_a_scale_gives_body_water_muscle_and_bone_mass_in_percent_and_kilograms(
     }
 
 
+def _weigh_in(at, grams, **more):
+    return {'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+            'weightInGrams': grams, **more}
+
+
+def test_two_weigh_ins_of_one_day_keep_the_later_one_whatever_order_they_arrive_in():
+    early, late = _weigh_in(1_795_176_000, 90170), _weigh_in(1_795_179_780, 93710)
+    for body in ([early, late], [late, early]):
+        assert values(read({'bodyComps': body})) == {('body_mass', DAY): 93.71}
+
+
+def test_an_earlier_weigh_in_still_gives_what_the_later_one_did_not_measure():
+    # Each metric is the latest measurement that has it.
+    push = read({'bodyComps': [
+        _weigh_in(1_795_179_780, 93710),
+        _weigh_in(1_795_176_000, 90170, bodyFatInPercent=21.5),
+    ]})
+    assert values(push) == {('body_mass', DAY): 93.71, ('body_fat_pct', DAY): 21.5}
+
+
+def test_two_blood_pressures_of_one_day_keep_the_later_one():
+    def reading(at, systolic, diastolic):
+        return {'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+                'systolic': systolic, 'diastolic': diastolic}
+    push = read({'bloodPressures': [reading(1_795_179_780, 121, 79), reading(1_795_176_000, 135, 88)]})
+    assert values(push) == {('bp_systolic', DAY): 121.0, ('bp_diastolic', DAY): 79.0}
+
+
 def test_a_days_activities_are_added_across_pushes_and_one_sent_again_counts_once():
     first = read({'activities': [
         {'userId': USER, 'summaryId': 'a1', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,

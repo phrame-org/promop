@@ -49,6 +49,51 @@ def test_the_reranker_chooses_the_best_pair_and_scores_every_candidate(monkeypat
     assert 'Glu' in model.pairs[0][1], 'a candidate is shown with its synonyms'
 
 
+def test_a_synonym_is_shown_as_its_text_not_as_the_dict_that_holds_it(monkeypatch):
+    """``enrich_candidates`` stores a synonym as ``{'text', 'language_concept_id'}`` (#3116)."""
+    model = FakeModel([0.9, 0.2])
+    monkeypatch.setattr(reranker, '_get_model', lambda: model)
+    candidates = [
+        {'concept_id': 1, 'concept_name': 'Leukocytes [#/volume] in Blood', 'matched_synonyms': [
+            {'text': 'WBC', 'language_concept_id': 4180186},
+            {'text': '  ', 'language_concept_id': 4180186},
+            {'language_concept_id': 4180186},
+            None,
+            {'text': 'White blood cells', 'language_concept_id': 4180186},
+            'Leucocytes',
+            {'text': 'A fourth synonym', 'language_concept_id': 4180186},
+        ]},
+        {'concept_id': 2, 'concept_name': 'White blood cell count', 'matched_synonyms': []},
+    ]
+
+    reranker.rank_candidates_reranker('WBC', candidates, 'WBC')
+
+    assert [text for _query, text in model.pairs] == [
+        'Leukocytes [#/volume] in Blood; WBC; White blood cells; Leucocytes',
+        'White blood cell count',
+    ], 'the first three synonyms that have text, and nothing of the dict around them'
+
+
+def test_the_reranker_reads_the_synonyms_enrichment_attaches(monkeypatch, pick):
+    """The shape is taken from ``enrich_candidates`` itself, not restated here."""
+    from omop_core.mapping.suggestion_context import enrich_candidates
+    from omop_core.models import ConceptSynonym
+    from tests.factories import ConceptFactory
+
+    language = ConceptFactory(concept_code='LANG-EN', concept_name='English')
+    ConceptSynonym.objects.create(
+        concept=pick, concept_synonym_name='Distinctive source assay', language_concept=language)
+    model = FakeModel([0.9])
+    monkeypatch.setattr(reranker, '_get_model', lambda: model)
+
+    enriched = enrich_candidates(
+        [as_candidate(pick)], 'Distinctive source assay', None, min_similarity=0.3)
+    assert enriched[0]['matched_synonyms'], 'the synonym matched'
+    reranker.rank_candidates_reranker('X1', enriched, 'Distinctive source assay')
+
+    assert model.pairs[0][1] == 'Model pick; Distinctive source assay'
+
+
 def test_raw_logits_become_scores_between_zero_and_one(monkeypatch):
     monkeypatch.setattr(reranker, '_get_model', lambda: FakeModel([-4.0, 3.0]))
     chosen, _note, alternatives = reranker.rank_candidates_reranker('GLU', CANDIDATES)
@@ -177,13 +222,119 @@ def test_the_reranker_alone_is_a_ranking_model(monkeypatch):
     assert 'reranker' in suggestions.RANKING_MODELS
 
 
+# --- a relevance score is not a confidence (#3118) -----------------------------------
+
+def test_the_stored_score_names_the_ranker_it_came_from(monkeypatch):
+    chosen, _note, alternatives, _t = both(monkeypatch, DECLINE, verdict(2, 0.95, 'reranker'))
+    assert suggestions.chosen_ranker(chosen, alternatives) == 'reranker'
+    chosen, _note, alternatives, _t = both(
+        monkeypatch, verdict(1, 0.9, 'jev'), verdict(1, 0.99, 'reranker'))
+    assert suggestions.chosen_ranker(chosen, alternatives) == 'jev', 'the score stored is Jev\'s'
+    assert suggestions.chosen_ranker(chosen, [{'concept_id': 1, 'confidence': 0.9}]) is None
+    assert suggestions.chosen_ranker(None, alternatives) is None
+    assert suggestions.chosen_ranker(chosen, None) is None
+
+
+def threshold_run(monkeypatch, concept, user, *, model, jev, rerank_score, threshold=90):
+    """A real dispatch through *model* at a percent threshold: only the two rankers are stubbed."""
+    candidate = as_candidate(concept)
+    monkeypatch.setattr(suggestions, 'umls_candidates', lambda *a: ([candidate], 'C1'))
+    scored = lambda score, ranker: (candidate, f'{ranker} ranked', [  # noqa: E731
+        {'concept_id': candidate['concept_id'], 'concept_name': candidate['concept_name'],
+         'confidence': score, 'ranker': ranker}])
+    jev_verdict = {
+        # As the real ranker does: a declining Jev still scores every candidate it was
+        # shown, here above the threshold, so only the order of the two rankers' entries
+        # keeps its number from being read as the score of the reranker's pick.
+        'declines': (None, 'No suitable concept: nothing fits', scored(0.97, 'jev')[2]),
+        'unavailable': (candidate, 'Best-match fallback. Ranking model unavailable. Details: x', None),
+        # Jev chose the concept and gave no probability for it.
+        'unscored': (candidate, 'jev ranked', []),
+    }.get(jev) or scored(jev, 'jev')
+    stub_rankers(monkeypatch, jev_verdict, scored(rerank_score, 'reranker'))
+    return suggestions.suggest_mappings(
+        'condition', strategies=['umls'], min_occurrences=1,
+        auto_approve_threshold=threshold, approve_as=user, ranking_model=model)
+
+
+@pytest.mark.parametrize('model, jev, threshold', [
+    ('both', 'declines', 90),       # Jev found nothing suitable; the reranker's pick wins
+    ('both', 'unavailable', 90),    # Jev could not be reached; the reranker answers alone
+    ('both', 'unscored', 90),       # Jev's pick, but the only score for it is the reranker's
+    ('both', 'unscored', suggest_auto_approve.ON_AGREEMENT),  # ... and they agree
+    ('reranker', 'declines', 90),   # Jev is not asked
+    ('reranker', 'declines', 100),  # not even a score of exactly 1.0
+])
+def test_a_reranker_score_never_clears_a_percent_threshold(monkeypatch, pick, staff, model, jev, threshold):
+    row = queue_row()
+
+    [entry] = threshold_run(monkeypatch, pick, staff, model=model, jev=jev, rerank_score=1.0,
+                            threshold=threshold)
+
+    row.refresh_from_db()
+    assert row.target_concept_id == pick.pk and row.status == 'proposed', 'written, for a person to decide'
+    assert row.suggestion_confidence == 1.0, 'the score is still shown; it is only not approved on'
+    assert not entry.get('auto_approved') and not row.suggestion_auto_approved
+    assert row.origin_system == suggestions.SUGGESTION_PROVENANCE
+
+
+def test_jevs_confidence_still_clears_the_threshold_under_both(monkeypatch, pick, staff):
+    row = queue_row()
+
+    [entry] = threshold_run(monkeypatch, pick, staff, model='both', jev=0.95, rerank_score=0.4)
+
+    row.refresh_from_db()
+    assert entry['auto_approved'] is True and row.status == 'approved'
+    assert row.suggestion_confidence == 0.95 and row.auto_approved_confidence == 0.95
+
+
+def test_only_a_ranker_known_to_give_a_confidence_qualifies(pick):
+    row = queue_row(suggestion_confidence=0.95, target_concept=pick)
+    for ranker in ('jev', 'anthropic'):
+        assert suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by=ranker)
+    # Fails closed: the reranker, a ranker added later, and a score nobody can attribute.
+    for ranker in ('reranker', 'some-new-ranker', None, ''):
+        assert not suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by=ranker), ranker
+        assert not suggest_auto_approve.qualifies(
+            row, suggest_auto_approve.ON_AGREEMENT, concept=pick, agreement='agree', scored_by=ranker)
+
+
+def test_a_reranker_only_run_is_told_before_it_starts(pick, staff):
+    queue_row()
+    response, dispatcher = post(staff, ranking_model='reranker', auto_approve_threshold=95)
+    assert response.status_code == 202, response.data
+    [(_run, params)] = dispatcher.calls
+    assert params['auto_approve_threshold'] is None and params['auto_approve_reason'] == 'reranker_only'
+    assert response.data['auto_approve'] == {
+        'state': 'disabled', 'threshold': None, 'mode': 'threshold', 'reason': 'reranker_only'}
+    staff.refresh_from_db()
+    assert staff.suggest_auto_approve_threshold == 95, 'the value is the curator\'s, and is still kept'
+
+
+def test_the_worker_holds_to_it_whatever_the_params_say(monkeypatch, pick, staff):
+    """Params outlive the request; one that pairs a threshold with the reranker approves nothing."""
+    row = queue_row()
+    candidate = as_candidate(pick)
+    monkeypatch.setattr(suggestions, 'umls_candidates', lambda *a: ([candidate], 'C1'))
+    monkeypatch.setattr(suggestions, 'rank_candidates_reranker', lambda *a, **k: (candidate, 'ranked', [
+        {'concept_id': candidate['concept_id'], 'concept_name': 'x', 'confidence': 0.99, 'ranker': 'reranker'}]))
+
+    run = execute(staff, ranking_model='reranker', auto_approve_threshold=90)
+
+    row.refresh_from_db()
+    assert row.status == 'proposed' and row.target_concept_id == pick.pk
+    assert run.selection['auto_approve_state'] == 'disabled'
+    assert run.selection['auto_approve_reason'] == suggest_auto_approve.REASON_RERANKER_ONLY
+    assert run.selection['auto_approved'] == 0
+
+
 # --- Auto-approve on agreement -------------------------------------------------------
 
 def rank_with(monkeypatch, concept, confidence, agreement):
     candidate = as_candidate(concept)
     monkeypatch.setattr(suggestions, 'umls_candidates', lambda *a: ([candidate], 'C1'))
     monkeypatch.setattr(suggestions, 'rank_candidates_dispatch', lambda *a, **kw: (
-        candidate, 'ranked', [{'concept_id': concept.concept_id, 'confidence': confidence}],
+        candidate, 'ranked', [{'concept_id': concept.concept_id, 'confidence': confidence, 'ranker': 'jev'}],
         {'agreement': agreement}))
 
 
@@ -237,11 +388,11 @@ def test_without_a_real_agreement_the_row_stays_proposed(monkeypatch, pick, staf
 def test_agreement_mode_reads_no_threshold(monkeypatch, pick, staff):
     mapping = type('M', (), {'suggestion_fallback': False, 'suggestion_confidence': 0.6})()
     on = suggest_auto_approve.ON_AGREEMENT
-    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree') is True
-    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick, agreement='agree') is False
-    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='disagree') is False
+    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree', scored_by='jev') is True
+    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick, agreement='agree', scored_by='jev') is False
+    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='disagree', scored_by='jev') is False
     mapping.suggestion_fallback = True
-    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree') is False
+    assert suggest_auto_approve.qualifies(mapping, on, concept=pick, agreement='agree', scored_by='jev') is False
 
 
 def test_a_later_run_replaces_the_flag(monkeypatch, pick, staff):

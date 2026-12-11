@@ -1974,7 +1974,11 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     def field_provenance(self, request, pk=None, field_name=None):
         """GET /api/v1/patient-records/{person_id}/field-provenance/{field_name}/
 
-        Return the OMOP source rows that produced a specific PatientRecord field.
+        Return the OMOP rows behind a specific PatientRecord field. They are
+        candidate rows: ``selected`` is true only on a row confirmed to supply
+        the current value, so a response may have none (``sct_date`` and the
+        genomic fields mark the stored history's winner or asserted finding;
+        see ``provenance_service``). Also served on /api/patient-info/.
         """
         person, patient_info, err = self._resolve_patient_with_auth(request, pk)
         if err:
@@ -2000,7 +2004,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     def field_provenance_bulk(self, request, pk=None):
         """GET /api/v1/patient-records/{person_id}/field-provenance/?fields=f1,f2
 
-        Bulk provenance lookup for multiple fields.
+        Bulk provenance lookup for multiple fields. Each is shaped as the
+        single-field response: ``selected`` is true only on rows confirmed to
+        supply the current value, not on every candidate row.
         """
         person, patient_info, err = self._resolve_patient_with_auth(request, pk)
         if err:
@@ -7095,6 +7101,23 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
 
     omop_grouped = True
 
+    @action(detail=True, methods=['get'], url_path='source-row-fields',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def source_row_fields(self, request, pk=None):
+        """GET /api/v1/patient-records/{person_id}/source-row-fields/
+
+        The fields that have an OMOP source lookup, so a page can offer
+        ``field-provenance/{field}/`` only where it can answer (#3081). The
+        list does not say which of them hold rows for this patient.
+        """
+        _, _, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+
+        from omop_core.services.provenance_service import traceable_fields
+
+        return Response({'fields': traceable_fields()})
+
     @staticmethod
     def _row_page_params(request: Request):
         """``(cursor, limit)`` from the query string, or a 400 Response."""
@@ -7240,6 +7263,31 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         anchor = timezone.localtime(synced).date() if synced else None
         response = Response(metric_series.series(
             person, field, anchor, include_groups=_is_admin_actor(request)))
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    @action(detail=True, methods=['get'], url_path='wearable-summaries',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def wearable_summaries(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../wearable-summaries/
+
+        The note beside each Wearables section: a summary of its 30-day values
+        and what to do about them, written by Claude
+        (``omop_core.services.wearable_section_summary``). For a person at the
+        page who may read the record; the approved values only, so a proposed
+        one is never sent out.
+        """
+        from omop_core.services import wearable_section_summary
+
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        synced = patient_info.wearable_last_sync_at
+        anchor = timezone.localtime(synced).date() if synced else None
+        response = Response(wearable_section_summary.summaries(person, patient_info, anchor))
         response['Cache-Control'] = 'no-store'
         return response
 
@@ -7562,26 +7610,19 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
                     upload_id, person.person_id, deleted,
                 )
 
-        # A code that now arrives in two units may imply two LOINC tests; the
-        # queue flags it. Evidence only, so a failure here never fails the upload.
+        # The rows are committed, and the response does not wait for what
+        # follows from them (#3149): the codes' axis-variant flags (a code that
+        # now arrives in two units may imply two LOINC tests) and their Seen
+        # counts, which become what the per-patient rows now say (#2123). Both
+        # read every patient's rows for these codes, so a job runs them: a
+        # worker where there is one, here after commit otherwise. Evidence
+        # only, so a failure never fails the upload.
         keys = {(svid, sv) for sv, svid, _ot in request_keys}
         try:
-            from omop_core.mapping.axis_variants import refresh_multi_unit_codes
-            refresh_multi_unit_codes(keys)
+            from omop_core.services import source_code_upload_jobs
+            source_code_upload_jobs.queue_passes(keys, removed_keys)
         except Exception:  # noqa: BLE001
-            logger.warning('Axis variant refresh after source-code upload failed.', exc_info=True)
-        # The codes' Seen counts become what their per-patient rows now say,
-        # replacing the provisional count a lookup kept while no rows existed
-        # (#2123); a mapping stored under a vocabulary's canonical id is
-        # reached through it as well.
-        try:
-            from omop_core.mapping.axis_variants import rebuild_seen_counts
-            from omop_core.services.source_vocabularies import canonical_source_vocabulary
-            touched = keys | removed_keys
-            touched |= {(canonical_source_vocabulary(svid), sv) for svid, sv in touched}
-            rebuild_seen_counts(touched)
-        except Exception:  # noqa: BLE001
-            logger.warning('Seen count rebuild after source-code upload failed.', exc_info=True)
+            logger.warning('Could not queue the passes after a source-code upload.', exc_info=True)
 
         result: dict = {'created': created, 'updated': updated}
         if replace or final:
@@ -16756,7 +16797,7 @@ def code_mapping_suggest(request):
     # and so does a deployment with no worker to do the re-point an approval queues.
     auto_approve = suggest_auto_approve.plan(
         request.user, request.data.get('auto_approve_threshold'), dry_run=dry_run,
-        on_agreement=on_agreement)
+        on_agreement=on_agreement, ranking_model=ranking_model)
 
     from omop_core.services.suggest_jobs import selection_summary
     params = {
