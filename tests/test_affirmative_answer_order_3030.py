@@ -593,3 +593,105 @@ def test_conflicting_answers_of_one_instant_keep_the_current_value_on_replay(
         for response in responses:
             srm.apply_response(SurveyResponse.objects.get(pk=response.pk))
             assert _values(record)[SMM] is expected
+
+
+# --- round 5: scope to the pinned recipes (option A) ---------------------------
+
+def test_an_unchanged_shared_form_answer_is_not_made_pending(patient):
+    """An echo is written but not protected: a pin would keep a value nobody
+    asserted now from later derivation, as for an ECOG echo."""
+    from omop_core.services.patient_form import apply_patient_form_patch
+    record, _ = patient
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: True, 'user_edited_fields': []})
+
+    apply_patient_form_patch(record.person, {SMM: True}, patient_author=True,
+                             authorship={'type_concept_id': 32865})
+
+    assert SMM not in PatientRecord.objects.get(pk=record.pk).user_edited_fields
+
+
+def test_an_unchanged_shared_form_answer_keeps_a_pin_it_already_had(patient):
+    from omop_core.services.patient_form import apply_patient_form_patch
+    record, _ = patient
+    PatientRecord.objects.filter(pk=record.pk).update(**{SMM: True, 'user_edited_fields': [SMM]})
+
+    apply_patient_form_patch(record.person, {SMM: True}, patient_author=True,
+                             authorship={'type_concept_id': 32865})
+
+    assert SMM in PatientRecord.objects.get(pk=record.pk).user_edited_fields
+
+
+@pytest.fixture
+def mapped_as_numbers(settings, tmp_path):
+    """The same questionnaire, its answers mapped to 1 / 0 as a mapping may."""
+    loose = json.loads(json.dumps(MAPPING))
+    for row in loose['record']:
+        row['values'] = {key: (None if value is None else int(value))
+                         for key, value in row['values'].items()}
+    (tmp_path / 'disorders.json').write_text(json.dumps(loose))
+    settings.PROLOG_RECORD_MAPPING_DIRS = [str(tmp_path)]
+    settings.CELERY_BROKER_URL = ''
+    srm.reset_cache()
+    yield load_definition(json.loads(json.dumps(DEFINITION)), activate=True).version
+    srm.reset_cache()
+
+
+def test_an_answer_mapped_to_1_is_ordered_as_the_yes_it_is_stored_as(mapped_as_numbers, patient):
+    """A No and a Yes of the same instant: the Yes is held back by the No's
+    withdrawal whether the mapping says True or 1. Read raw, 1 was not a Yes
+    to the witness and the record became True."""
+    record, _ = patient
+    at = _days_ago(2)
+    srm.apply_response(response_at(mapped_as_numbers, record, NO, at))
+
+    srm.apply_response(response_at(mapped_as_numbers, record, YES, at))
+
+    assert _values(record)[SMM] is False
+
+
+def test_without_the_self_report_type_a_newer_unknown_clears_an_older_no(mapped, patient):
+    """A backfill applies Monday's No, then Tuesday's Unknown. The No's
+    revision is written at apply time, after Tuesday; its withdrawal is dated
+    Monday whether or not 32865 is loaded, so the Unknown is newer and clears."""
+    record, _ = patient
+    Concept.objects.filter(concept_id=32865).delete()
+    older_no = response_at(mapped, record, NO, _days_ago(5))
+    newer_unknown = response_at(mapped, record, UNSURE, _days_ago(4))
+
+    srm.apply_response(older_no)
+    srm.apply_response(newer_unknown)
+
+    assert _values(record)[SMM] is None
+
+
+# bone_imaging_result is affirmative_only (#3176) but not pinned: #3030's
+# ordering does not apply to it, and its answers keep #3176's behaviour (#3179).
+from tests.test_bone_imaging_performed_3066 import (  # noqa: E402
+    FIELD as BONE, ROOT_ID, _correct, _fresh_hierarchy, _patch, _run, concepts,  # noqa: F401
+)
+
+
+def test_a_carried_bone_imaging_yes_gets_its_procedure_when_the_form_is_saved(concepts, settings):
+    """0403 carries a Yes without a procedure; the next save of the answer
+    writes it (#3176). #3030's echo rule would have dropped that save."""
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(**{BONE: True, 'user_edited_fields': []})
+    _run('carry_answers')
+
+    assert _patch(record, {BONE: True}, shared_form=True).status_code == 200
+
+    from omop_core.models import ProcedureOccurrence
+    assert ProcedureOccurrence.objects.filter(
+        person=record.person, procedure_concept_id=ROOT_ID, is_erroneous=False).exists()
+
+
+def test_a_bone_imaging_no_is_not_dated_by_a_withdrawal_mark(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {BONE: True}).status_code == 200
+
+    assert _patch(record, {BONE: False}).status_code == 200
+
+    assert not AffirmativeAnswerRetraction.objects.filter(
+        person=record.person, field_name=BONE).exists()

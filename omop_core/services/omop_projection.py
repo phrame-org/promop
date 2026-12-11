@@ -496,9 +496,12 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     # rows an earlier Yes wrote are withdrawn, or derivation would keep
     # reading a fact the record no longer asserts.
     if projection.get('affirmative_only') and (value is False or _is_empty(value)):
-        _retract_affirmative_facts(
-            person, projection, type_concept_id, field_name=field_name,
-            as_of=as_of, as_of_datetime=as_of_datetime)
+        if orders_current_state_answer(field_name, projection):
+            _retract_affirmative_facts(
+                person, projection, type_concept_id, field_name=field_name,
+                as_of=as_of, as_of_datetime=as_of_datetime)
+        else:
+            _retract_affirmative_facts(person, projection, type_concept_id)
         return False
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -612,7 +615,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
             # A typed current-state answer is given now: reusing its author's
             # row of the day must still record when (#3030). Unchanged echoes
             # never reach here (the shared form drops them).
-            typed_answer = (projection.get('affirmative_only') and hasattr(instance, datetime_field)
+            typed_answer = (orders_current_state_answer(field_name, projection)
+                            and hasattr(instance, datetime_field)
                             and fact_date is None and as_of is None and as_of_datetime is None)
             moment_agrees = not typed_answer and (
                 as_of_datetime is None
@@ -674,7 +678,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                     setattr(instance, datetime_field, as_of_datetime)
             elif scope and any(value is not None for value in scope.values()):
                 setattr(instance, f'{target}_datetime', timezone.now())
-            elif (projection.get('affirmative_only') and hasattr(model, datetime_field)
+            elif (orders_current_state_answer(field_name, projection)
+                  and hasattr(model, datetime_field)
                   and fact_date is None and as_of is None):
                 # A typed current-state Yes is an answer given now: its moment
                 # orders it against a questionnaire answer of the same day, as
@@ -693,6 +698,22 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     except Exception:
         logger.warning('OMOP value projection failed; edit remains pending')
         return False
+
+
+def orders_current_state_answer(field_name, projection):
+    """Whether *field_name*'s answers are ordered by #3030's rules.
+
+    The pinned current-state recipes (the myeloma-related disorders): a dated
+    withdrawal mark for a No or an Unknown, a moment on a typed Yes, and an
+    unchanged shared-form answer that neither writes nor withdraws.
+    ``bone_imaging_result`` is ``affirmative_only`` too, but its answers are a
+    procedure with its own carry-over (#3176); it keeps that behaviour until it
+    is ordered on its own terms (#3179).
+    """
+    from omop_core.services.write_descriptor import PINNED_PROJECTION_FIELDS
+
+    return (field_name in PINNED_PROJECTION_FIELDS
+            and bool(projection and projection.get('affirmative_only')))
 
 
 def answer_is_after(day, moment, other_day, other_moment):

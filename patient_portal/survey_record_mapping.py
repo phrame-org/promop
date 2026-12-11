@@ -573,7 +573,7 @@ def apply_response(response) -> Applied | None:
     from omop_core.services.disease_episodes import primary_disease_slug
     from omop_core.services.episode_service import author_therapy_line
     from omop_core.services.omop_projection import (
-        affirmative_answer_is_dated, patient_self_report_type,
+        affirmative_answer_is_dated, orders_current_state_answer, patient_self_report_type,
     )
     from omop_core.services.patient_record_service import refresh_patient_record
     from omop_core.services.therapy_errors import TherapyLineValidationError
@@ -616,6 +616,12 @@ def apply_response(response) -> Applied | None:
     lines = therapy_lines(mapping, answers, submitted_on)
     witness = _with_pair_canonicals(patch)
     descriptors, projections = _projected_fields(witness)
+    # A current-state answer is ordered as the boolean it is stored as: the
+    # record serializer reads 1 or "true" as Yes, so the witness must too, or
+    # it would order a Yes as a No (#3030).
+    for field, projection in projections.items():
+        if field in patch and orders_current_state_answer(field, projection):
+            patch[field] = witness[field] = _as_tri_state(patch[field])
     groups = _answer_groups(mapping)
     with transaction.atomic():
         # The witnesses and the write see the same row: a correction committed
@@ -627,12 +633,16 @@ def apply_response(response) -> Applied | None:
         # Only an answer that left a dated witness can drop the write-time
         # rule: without 32865 a patient's Yes writes no fact to order by, and
         # a Yes whose fact write failed (or predates 32865) has none either.
+        # A No or an Unknown is dated by its withdrawal mark, which is kept
+        # with or without 32865; only a Yes needs the self-report type.
+        self_report = patient_self_report_type()
         ordered = frozenset(
             field for field, projection in projections.items()
-            if projection.get('affirmative_only')
+            if orders_current_state_answer(field, projection)
+            and (self_report or getattr(record, field, None) is not True)
             and affirmative_answer_is_dated(
                 person, field, projection, getattr(record, field, None))
-        ) if patient_self_report_type() else frozenset()
+        )
         patch = _own_clears_only(mapping, patch, record, account.identity,
                                  response.submitted_at, ordered)
         newer = _newer_fields(
@@ -1024,6 +1034,7 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     The fields that travel with a dropped one go with it (``_answer_groups``).
     """
     from omop_core.models import RecordRevision
+    from omop_core.services.omop_projection import orders_current_state_answer
 
     newer: set[str] = set()
     if record is not None:
@@ -1038,7 +1049,7 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     # reader's row still orders it (a pair's unit column, a legacy alias).
     for field in set(projections) | (set(patch) & set(lab_rows)):
         projection = projections.get(field)
-        affirmative = bool(projection and projection.get('affirmative_only'))
+        affirmative = orders_current_state_answer(field, projection)
         # A clear is ordered by `_own_clears_only`, except a current-state
         # Unknown, which the withdrawal witness below orders (#3030).
         if field in newer or (patch.get(field) is None and not affirmative):
@@ -1087,6 +1098,23 @@ def _release_companion_pins(record, patch) -> None:
     if released:
         record.user_edited_fields = sorted(pending - released)
         record.save(update_fields=['user_edited_fields'])
+
+
+def _as_tri_state(value):
+    """*value* as the record serializer stores a yes/no answer: True, False or None.
+
+    Anything the serializer would not read as a boolean is left as it is, for
+    the serializer to refuse."""
+    from rest_framework.fields import BooleanField
+
+    if isinstance(value, (str, int, bool)) or value is None:
+        if value in BooleanField.NULL_VALUES:
+            return None
+        if value in BooleanField.TRUE_VALUES:
+            return True
+        if value in BooleanField.FALSE_VALUES:
+            return False
+    return value
 
 
 def _own_clears_only(mapping: dict[str, Any], patch: dict[str, Any], record, identity, submitted_at,

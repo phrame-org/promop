@@ -141,8 +141,9 @@ backfill) is held back per field by two witnesses:
 A same-day fact with no moment cannot be ordered and does not hold the answer
 back (#3019); a fact on a later day always does.
 
-A current-state answer (an `affirmative_only` recipe: the myeloma-related
-disorders, and `bone_imaging_result` since #3066) writes a fact for a Yes only,
+A current-state answer (a pinned `affirmative_only` recipe: the myeloma-related
+disorders; `bone_imaging_result`, `affirmative_only` since #3066, keeps #3176's
+behaviour, #3179) writes a fact for a Yes only,
 so it has its own witness (#3030). A
 No or an Unknown keeps its day and moment per person and field
 (`AffirmativeAnswerRetraction`, moved only forward), and a dated No withdraws
@@ -152,11 +153,12 @@ moments compare as instants. When either side has none, evidence of the same
 day cannot be ordered and keeps the current value, the reverse of the rule
 above (the clinical owner's decision on #3030). Evidence at the answer's very
 instant holds back only a conflicting answer (a withdrawal holds a Yes back, a
-fact a No or an Unknown), so a replay of the same answer still applies. A typed
+fact a No or an Unknown), so a replay of the same answer still applies; a No and an Unknown of the same
+instant are both withdrawals and are not told apart (#3189). A typed
 answer is dated when it was saved (in the client's calendar; the instant
 decides), also when it reuses its author's row of the day. An unchanged
 shared-form save is no author's answer: it neither writes nor withdraws a fact,
-whoever saves the form. An Unknown is ordered by this witness too, and keeps the
+and does not make the field pending, whoever saves the form. An Unknown is ordered by this witness too, and keeps the
 ownership rule of a clear; it drops the write-time rule only when the record's
 current answer left its evidence (`affirmative_answer_is_dated`: a live fact for
 a Yes, a withdrawal for a No). **Known limit:** that check asks whether such
@@ -167,7 +169,8 @@ cleared by an older Unknown applied late. Storing every answer's value and
 moment, Yes included, closes it (#3189).
 Without the self-report type concept (32865) a patient's Yes writes no fact:
 a No is still dated, but an older No applied after a newer Yes is not held
-back, and a clear keeps its write-time rule. `igm_multiple_myeloma` has no concept and no projection, so
+back; a clear is ordered by the No's withdrawal, and a Yes keeps the write-time
+rule. An answer given as `1` or `"true"` is ordered as the Yes it is stored as. `igm_multiple_myeloma` has no concept and no projection, so
 only an ordered backfill orders it. A field and the fields that are the same answer
 travel together — a score with its assessment day — so half an answer is never
 written. The record witness and the write read the record under its row lock,
