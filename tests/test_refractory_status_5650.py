@@ -327,3 +327,48 @@ class TestRefreshFromLines:
         assert record.therapy_lines_count == 1
         assert record.first_line_outcome is None
         assert record.treatment_refractory_status == UNKNOWN
+
+    def test_the_later_slot_reads_the_outcome_of_its_own_line(self, person):
+        # The later slot is the first counted line >= 3: its outcome must not
+        # be borrowed from line 4 when line 3 has none.
+        self._line(person, 1, outcome='Complete Response')
+        self._line(person, 2, outcome='Complete Response')
+        self._line(person, 3)
+        self._line(person, 4, outcome='Complete Response', progression_date=date(2028, 6, 1))
+        record = refresh_patient_record(person)
+        assert record.later_therapy == 'line 3'
+        assert record.later_outcome is None
+        assert record.later_progression_date is None
+        assert record.treatment_refractory_status == UNKNOWN
+
+    def test_a_retracted_third_line_does_not_hand_the_later_slot_another_lines_outcome(self, person):
+        self._line(person, 1, outcome='Complete Response')
+        self._line(person, 2, outcome='Complete Response')
+        third = self._line(person, 3, outcome='Minimal Residual Disease Negativity')
+        self._line(person, 4)
+        self._line(person, 5, outcome='Complete Response')
+        retract_therapy_line(person, third.episode)
+        record = refresh_patient_record(person)
+        assert record.later_therapy == 'line 4'
+        assert record.later_outcome is None
+        assert record.treatment_refractory_status == UNKNOWN
+
+    def _unlinked_outcome(self, person, n, value):
+        ObservationFactory(person=person, value_as_string=value, observation_source_value=f'LOT-{n}-outcome',
+                           observation_date=date(2026, 1, 1), observation_event_id=None)
+
+    def test_an_unlinked_outcome_of_a_retracted_line_is_not_read(self, person):
+        self._line(person, 1, outcome='Complete Response')
+        second = self._line(person, 2)
+        retract_therapy_line(person, second.episode)
+        self._unlinked_outcome(person, 2, 'Progressive Disease')
+        record = refresh_patient_record(person)
+        assert record.second_line_outcome is None
+        assert record.treatment_refractory_status == 'Not Refractory'
+
+    def test_an_unlinked_outcome_of_a_line_without_an_episode_is_read(self, person):
+        self._line(person, 1, outcome='Complete Response')
+        self._unlinked_outcome(person, 2, 'Progressive Disease')
+        record = refresh_patient_record(person)
+        assert record.second_line_outcome == 'Progressive Disease'
+        assert record.treatment_refractory_status == 'Primary Refractory'

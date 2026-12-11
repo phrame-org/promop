@@ -2856,9 +2856,9 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         data['first_line_outcome'] = lot_outcomes[1]
     if 2 in lot_outcomes:
         data['second_line_outcome'] = lot_outcomes[2]
-    later_lots = sorted(k for k in lot_outcomes if k >= 3)
-    if later_lots:
-        data['later_outcome'] = lot_outcomes[later_lots[0]]
+    later_line = _later_slot_line(therapy_line_numbers, lot_outcomes)
+    if later_line in lot_outcomes:
+        data['later_outcome'] = lot_outcomes[later_line]
 
     # ── Per-line progression dates from LOT-N-progression Observations ────
     lot_progression_dates: dict = {}
@@ -2897,9 +2897,9 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         data['first_line_progression_date'] = lot_progression_dates[1]
     if 2 in lot_progression_dates:
         data['second_line_progression_date'] = lot_progression_dates[2]
-    later_prog = sorted(k for k in lot_progression_dates if k >= 3)
-    if later_prog:
-        data['later_progression_date'] = lot_progression_dates[later_prog[0]]
+    later_line = _later_slot_line(therapy_line_numbers, lot_progression_dates)
+    if later_line in lot_progression_dates:
+        data['later_progression_date'] = lot_progression_dates[later_line]
 
     # ── POD24: progression within 24 months of first-line start ───────────
     # POD24 is an FL-specific prognostic marker; only compute for FL patients.
@@ -2927,6 +2927,21 @@ def _treatment_assertion_value(row):
         or getattr(row, 'value_as_string', None)
         or getattr(row, 'value_source_value', None)
     )
+
+
+def _later_slot_line(counted_line_numbers, by_line):
+    """The line the flat ``later_*`` slot stands for.
+
+    It is the first counted line >= 3, whose therapy the slot already carries:
+    its outcome or progression is that line's, and absent when that line has
+    none, never another line's (cancerbot#5650: a received line without an
+    outcome is unknown). With no counted line >= 3, the lowest line >= 3 that
+    has a row, as before.
+    """
+    counted = [n for n in counted_line_numbers if n >= 3]
+    if counted:
+        return min(counted)
+    return min((n for n in by_line if n >= 3), default=None)
 
 
 def _belongs_to_lines(obs, line_ids) -> bool:
