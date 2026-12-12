@@ -669,15 +669,17 @@ def test_the_migration_orders_revisions_by_time_not_id():
     record = PatientRecordFactory()
     PatientRecord.objects.filter(pk=record.pk).update(
         bone_imaging_result=False, user_edited_fields=[])
-    older_yes = RecordRevision.objects.create(
-        patient_record_id=record.pk, field=FIELD, changed_by='42',
-        old_value='False', new_value='True')
+    # The newer answer is inserted first, so it has the lower id while the
+    # older one keeps the older timestamp: id order alone would pick the Yes.
     newer_no = RecordRevision.objects.create(
         patient_record_id=record.pk, field=FIELD, changed_by='42',
         old_value='True', new_value='False')
+    older_yes = RecordRevision.objects.create(
+        patient_record_id=record.pk, field=FIELD, changed_by='42',
+        old_value='False', new_value='True')
+    RecordRevision.objects.filter(pk=newer_no.pk).update(changed_at=timezone.now())
     RecordRevision.objects.filter(pk=older_yes.pk).update(
         changed_at=timezone.now() - timedelta(days=1))
-    RecordRevision.objects.filter(pk=newer_no.pk).update(changed_at=timezone.now())
 
     _run('carry_answers')
 
