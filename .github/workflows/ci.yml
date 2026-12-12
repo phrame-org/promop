@@ -176,6 +176,9 @@ jobs:
           # The seed is part of a usable install, and a migration that quietly
           # skips it is not a pass.
           python manage.py shell -c "from omop_core.models import FieldChoice, FieldConceptMapping, FieldFormula; assert FieldConceptMapping.objects.count() >= 317; assert FieldChoice.objects.count() >= 271; assert FieldFormula.objects.count() >= 9; print('seeded', FieldConceptMapping.objects.count(), 'mappings')"
+          # cb-v2 disease taxonomy: exact nine Disease rows, seven categories,
+          # 98 tab-seed pairs and both breast columns (#2968).
+          python manage.py check_taxonomy_seed
 
   athena_browser:
     name: Athena browser runtime
