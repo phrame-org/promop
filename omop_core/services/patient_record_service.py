@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 34
+DERIVATION_VERSION = 35
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -2802,6 +2802,24 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         '182842009': 'Progressive Disease',
     }
     lot_outcomes: dict = {}
+    # An outcome marks its line received (cancerbot#5650), so a retracted line,
+    # or a header #1924 does not count, must not come back through the rows it
+    # keeps. A row linked to an Episode is read only when that Episode was
+    # counted; an unlinked (pre-#1739) row only when its line number is not
+    # one of an uncounted Episode alone. A line number with no Episode at all
+    # is read as before.
+    counted_episode_ids = {
+        episode.episode_id for episode, *_ in episode_rows if episode.episode_number is not None
+    }
+    uncounted_line_numbers = {
+        e.episode_number for e in episodes if e.episode_number is not None
+    } - therapy_line_numbers
+
+    def _of_counted_line(obs, lot_n):
+        event_id = getattr(obs, 'observation_event_id', None)
+        if event_id is not None:
+            return event_id in counted_episode_ids
+        return lot_n not in uncounted_line_numbers
     # A LOT-N-outcome row is this line's when it is linked to one of these
     # Episodes, or (written before #1739) linked to none.
     line_ids = {getattr(e, 'episode_id', None) for e in episodes}
@@ -2833,6 +2851,8 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         try:
             lot_n = int(src.split('-')[1])
         except (IndexError, ValueError):
+            continue
+        if not _of_counted_line(obs, lot_n):
             continue
         concept_code = obs.observation_concept.concept_code if obs.observation_concept else None
         outcome = obs.value_as_string or response_code_map.get(concept_code)
@@ -2874,6 +2894,8 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         try:
             lot_n = int(src.split('-')[1])
         except (IndexError, ValueError):
+            continue
+        if not _of_counted_line(obs, lot_n):
             continue
         if obs.observation_date:
             lot_progression_dates[lot_n] = obs.observation_date
