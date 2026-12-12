@@ -22,11 +22,13 @@ Three changes:
   was done". So a False is cleared to unknown (with its pending marker, if it
   had one), and a True is marked as a pending patient answer: it has no OMOP
   fact behind it, and without the marker the next refresh would clear it like
-  any derived value with no evidence. A False the patient had entered (it
-  carries the marker) is cleared too: "No" to the old question did not say no
-  imaging was done, and an abnormal result even implies it was. The migration
-  logs the two kinds of False separately. The carried True is not projected
-  here; it becomes a procedure when the answer is saved again.
+  any derived value with no evidence. A False the patient had entered is
+  cleared too (it carries the marker, or the field history records it when a
+  successful projection had already cleared the marker): "No" to the old
+  question did not say no imaging was done, and an abnormal result even implies
+  it was. The migration logs the two kinds of False separately. The carried
+  True is not projected here; it becomes a procedure when the answer is saved
+  again.
 
 There is no reverse for the data: the old meaning was wrong for the field, and
 a cleared default cannot be told apart from a cleared answer. Rather than
@@ -37,7 +39,7 @@ every procedure-derived True as pending.
 import logging
 
 from django.db import migrations, models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 logger = logging.getLogger(__name__)
 
@@ -139,10 +141,17 @@ def carry_answers(apps, schema_editor):
 
     cleared_default = cleared_answer = carried = 0
     revisions = []
+    # A No is not always pending: a successful projection through the old
+    # Observation mapping cleared its marker at write time. The field history
+    # is then the only trace of an authored No, and it tells it apart from the
+    # column's old default, which was never an answer (#3205).
+    authored_no = RecordRevision.objects.using(alias).filter(
+        patient_record_id=OuterRef('pk'), field=FIELD, new_value='False')
     # Locked: the pending list is rewritten whole, so a concurrent PATCH that
     # adds another field's marker between the read and the save must wait.
     rows = (PatientRecord.objects.using(alias).select_for_update()
             .filter(**{f'{FIELD}__isnull': False})
+            .annotate(authored_no=Exists(authored_no))
             .only('pk', FIELD, 'user_edited_fields'))
     for record in rows.iterator(chunk_size=500):
         edited = list(record.user_edited_fields or [])
@@ -154,7 +163,7 @@ def carry_answers(apps, schema_editor):
         else:
             old_value = getattr(record, FIELD)
             setattr(record, FIELD, None)
-            if FIELD in edited:
+            if FIELD in edited or record.authored_no:
                 # An explicit "No" to the old question: it did not say no
                 # imaging was done either (an abnormal result implies imaging).
                 cleared_answer += 1
@@ -178,8 +187,8 @@ def carry_answers(apps, schema_editor):
         RecordRevision.objects.using(alias).bulk_create(revisions, batch_size=500)
     if cleared_default or cleared_answer or carried:
         logger.info(
-            '%s: cleared to unknown %d default False value(s) and %d False '
-            'answer(s) the patient had entered; kept %d True answer(s) as '
+            '%s: cleared to unknown %d default False value(s) and %d authored '
+            'False answer(s); kept %d True answer(s) as '
             'pending patient answers (#3066)',
             FIELD, cleared_default, cleared_answer, carried,
         )

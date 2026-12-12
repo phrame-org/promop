@@ -632,6 +632,22 @@ def test_the_migration_records_a_cleared_answer_in_the_history():
     assert not RecordRevision.objects.filter(patient_record_id=default_false.pk, field=FIELD).exists()
 
 
+def test_the_migration_records_an_authored_no_whose_marker_was_cleared():
+    """A No that projected successfully has no marker; its history is the trace."""
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+    RecordRevision.objects.create(
+        patient_record_id=record.pk, field=FIELD, changed_by='42',
+        old_value='True', new_value='False')
+
+    _run('carry_answers')
+
+    revision = RecordRevision.objects.get(
+        patient_record_id=record.pk, field=FIELD, changed_by='migration:0403')
+    assert (revision.old_value, revision.new_value) == ('False', None)
+
+
 def test_the_reverse_refuses_once_an_answer_exists():
     record = PatientRecordFactory()
     PatientRecord.objects.filter(pk=record.pk).update(
