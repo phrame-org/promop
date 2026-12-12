@@ -4818,14 +4818,25 @@ def _latest_local_pdl1_assay(snapshot: OmopSnapshot):
     A clear carries ``None`` as its answer. Priority 1 makes a direct answer
     win a same-day tie with an imported question, the record-first rule.
     """
+    def _indexed(by_code, by_source):
+        # A local row carries the mint as its concept code or source value;
+        # the indexes hold exactly those rows, so the full lists are not
+        # scanned. ``_pdl1_local_matches`` still applies the LOINC veto.
+        rows = {}
+        for row in ((by_code or {}).get(PDL1_ASSAY_CONCEPT_CODE) or []):
+            rows[id(row)] = row
+        for row in ((by_source or {}).get(PDL1_ASSAY_CONCEPT_CODE) or []):
+            rows[id(row)] = row
+        return list(rows.values())
+
     best = None
     for rows, table, is_clear, date_attr, id_attr in (
-        (snapshot.observations, 'observation', False,
-         'observation_date', 'observation_id'),
+        (_indexed(snapshot.obs_by_code, snapshot.obs_by_source), 'observation',
+         False, 'observation_date', 'observation_id'),
         (snapshot.cleared_observations, 'observation', True,
          'observation_date', 'observation_id'),
-        (snapshot.measurements, 'measurement', False,
-         'measurement_date', 'measurement_id'),
+        (_indexed(snapshot.meas_by_code, snapshot.meas_by_source), 'measurement',
+         False, 'measurement_date', 'measurement_id'),
         (snapshot.cleared_measurements, 'measurement', True,
          'measurement_date', 'measurement_id'),
     ):
