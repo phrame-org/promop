@@ -174,13 +174,17 @@ def _pdl1_unlinked_mapping_row(snapshot, target, mapping, source_value):
     ownership follow-up, so the recipe's unlinked answer must still be found.
     """
     from omop_core.services.patient_record_service import _pdl1_unlinked
+    # Every row under the recipe's key carries its source, so the source
+    # index holds them all.
     if target == 'observation':
         rows, concept, source, date_field, id_field = (
-            snapshot.observations, 'observation_concept_id',
+            snapshot.obs_by_source.get(source_value) or [],
+            'observation_concept_id',
             'observation_source_value', 'observation_date', 'observation_id')
     elif target == 'measurement':
         rows, concept, source, date_field, id_field = (
-            snapshot.measurements, 'measurement_concept_id',
+            snapshot.meas_by_source.get(source_value) or [],
+            'measurement_concept_id',
             'measurement_source_value', 'measurement_date', 'measurement_id')
     else:
         return None
@@ -223,7 +227,6 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         _latest_blood_count_measurements,
         _latest_loinc_measurement,
         _PDL1_ASSAY_BY_LOINC,
-        _PDL1_NUMERIC_SCORE_CODES,
         _pdl1_assay_winner,
     )
     from omop_core.services.clinical_units import (
@@ -286,7 +289,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         status='approved', field_name__in=readable_fields,
     ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name__in=_DIRECT_MULTI_FIELDS).values(
         'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
-        'value_kind', 'unit',
+        'value_kind', 'unit', 'concept__vocabulary_id',
     )
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
@@ -304,6 +307,17 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             continue
         target = mapping_target_for(mapping['omop_table'])
         if target not in indexed:
+            continue
+        if name == 'pd_l1_assay' and (
+                mapping['concept__vocabulary_id'] == 'LOINC'
+                and mapping['concept__concept_code'] in _PDL1_ASSAY_BY_LOINC):
+            # A recipe on a clone question is not used for writes, so every
+            # row under it is an import, which the import selector already
+            # ranks at import priority. Reading it here as well would give an
+            # import the local tie-break.
+            winner = _pdl1_assay_winner(snapshot)
+            if winner is not None:
+                values['pd_l1_assay'] = winner[1]
             continue
         if name == 'pd_l1_assay':
             # The extractor has already selected the newest imported or
@@ -332,19 +346,6 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             mapped_key = (row_date or date.min, 1, row.pk)
             if winner is not None and winner[0] > mapped_key:
                 values['pd_l1_assay'] = winner[1]
-                continue
-            mapping_code = mapping['concept__concept_code']
-            if mapping_code in _PDL1_ASSAY_BY_LOINC:
-                if mapping_code in _PDL1_NUMERIC_SCORE_CODES:
-                    has_text = bool(
-                        getattr(row, 'value_as_string', None)
-                        or getattr(row, 'value_as_concept_id', None))
-                    if (getattr(row, 'value_as_number', None) is not None
-                            or not has_text):
-                        continue
-                # The row's code identifies the clone; its value is an
-                # expression result, not the assay answer.
-                values['pd_l1_assay'] = _PDL1_ASSAY_BY_LOINC[mapping_code]
                 continue
         else:
             row = indexed[target].get((mapping['concept_id'], source_value))

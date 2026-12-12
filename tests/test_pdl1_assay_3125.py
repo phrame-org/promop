@@ -882,3 +882,182 @@ def test_a_later_clone_question_recipe_is_not_used_for_writes():
     assert entry['target'] == 'patient_record'
     assert 'projection' not in entry
     assert 'clone question' in entry['reason']
+
+
+# --- #3136 round-2 review ------------------------------------------------
+
+
+def _clone_recipe(code, status='approved'):
+    concept = ConceptFactory(concept_code=code, vocabulary_id='LOINC')
+    FieldConceptMapping.objects.create(
+        field_name='pd_l1_assay', concept=concept, vocabulary_id='LOINC',
+        concept_code=code, omop_table='measurement', source_value=code,
+        value_kind='string', type_concept_id=32817, status=status,
+        provenance='reviewer@example.com')
+    return concept
+
+
+def test_the_migration_moves_a_clone_recipe_answer_to_the_mint():
+    """An answer the old recipe projected must not read back as its code's clone."""
+    concept = _clone_recipe('85147-7')
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        answer = MeasurementFactory(
+            person=person, measurement_concept=concept,
+            measurement_source_value='85147-7', value_as_string='SP142',
+            measurement_date='2026-03-01')
+        report = MeasurementFactory(
+            person=person, measurement_concept=concept,
+            measurement_source_value='85147-7', value_as_string='Positive',
+            measurement_date='2026-01-01')
+        linked = _linked_measurement(
+            person, '85147-7', value_as_string='SP263',
+            measurement_date='2026-04-01')
+
+    _seed_historical()
+
+    answer.refresh_from_db()
+    report.refresh_from_db()
+    linked.refresh_from_db()
+    assert (answer.measurement_concept_id, answer.measurement_source_value,
+            str(answer.measurement_date)) == (
+        _concept().concept_id, CONCEPT_CODE, '2026-03-01')
+    assert report.measurement_source_value == '85147-7'
+    assert linked.measurement_source_value == '85147-7'
+    assert not _assay_facts(person).exists()
+    assert refresh_patient_record(person).pd_l1_assay == 'SP142'
+
+
+def test_a_newer_report_still_replaces_a_moved_answer():
+    concept = _clone_recipe('85147-7')
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        MeasurementFactory(
+            person=person, measurement_concept=concept,
+            measurement_source_value='85147-7', value_as_string='SP142',
+            measurement_date='2026-01-01')
+        MeasurementFactory(
+            person=person, measurement_concept=_clone_concept('83057-0'),
+            measurement_source_value='83057-0', value_as_string='Positive',
+            measurement_date='2026-02-01')
+        MeasurementFactory(
+            person=person, measurement_concept=_clone_concept('99064-8'),
+            measurement_source_value='99064-8', value_as_string='Positive',
+            measurement_date='2026-03-01')
+
+    _seed_historical()
+
+    assert refresh_patient_record(person).pd_l1_assay == 'SP263'
+
+
+@pytest.mark.parametrize('status', ['rejected', 'proposed'])
+def test_a_non_approved_clone_question_recipe_is_kept(status):
+    _clone_recipe('85147-7', status=status)
+
+    _seed()
+
+    mapping = FieldConceptMapping.objects.get(field_name='pd_l1_assay')
+    assert (mapping.concept_code, mapping.status) == ('85147-7', status)
+
+
+def test_the_seed_does_not_give_two_choices_one_spelling():
+    coded = FieldChoice.objects.create(
+        field_name='pd_l1_assay', display='Ventana', code='ventana_sp142',
+        value='VENTANA-SP142')
+    owner = FieldChoice.objects.create(
+        field_name='pd_l1_assay', display='Clone SP142', code='clone_b',
+        value='B')
+    FieldChoiceAlias.objects.create(
+        choice=owner, field_name='pd_l1_assay', context_key='',
+        alias='SP142', alias_key='sp142', source='curator')
+
+    _seed()
+
+    coded.refresh_from_db()
+    assert coded.value == 'VENTANA-SP142'
+    from omop_core.services.field_choices import resolve
+    assert resolve('pd_l1_assay', 'SP142').pk == owner.pk
+
+
+def test_a_later_clone_recipe_does_not_give_an_import_the_local_tie_break():
+    _seed()
+    concept = _preserve_mapping_to('85147-7')
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        local = ObservationFactory(
+            person=person, observation_concept=_concept(),
+            observation_source_value=CONCEPT_CODE, value_as_string='SP142',
+            observation_date='2026-02-01')
+        # An id above the observation's, so a same-day tie broken on ids
+        # would go to the import.
+        report = MeasurementFactory(
+            measurement_id=local.pk + 1_000_000,
+            person=person, measurement_concept=concept,
+            measurement_source_value='85147-7', value_as_string='Positive',
+            measurement_date='2026-02-01')
+    assert report.pk > local.pk
+
+    assert refresh_patient_record(person).pd_l1_assay == 'SP142'
+
+
+def test_a_non_loinc_recipe_with_a_clone_like_code_keeps_its_projection():
+    _seed()
+    _ehr_type_concept()
+    concept = ConceptFactory(
+        concept_code='85147-7',
+        vocabulary=VocabularyFactory(vocabulary_id='HOSP-LAB'))
+    FieldConceptMapping.objects.filter(field_name='pd_l1_assay').update(
+        concept=concept, vocabulary_id='HOSP-LAB', concept_code='85147-7',
+        omop_table='measurement', source_value='85147-7', value_kind='string',
+        type_concept_id=32817, status='approved',
+        provenance='reviewer@example.com')
+
+    entry = build_writable_field_descriptor()['pd_l1_assay']
+
+    assert entry['projection']['concept_id'] == concept.concept_id
+
+
+@pytest.mark.parametrize(('raw', 'expected'), [('Positive', '28-8'), ('5 %', None)])
+def test_a_qualitative_result_in_the_source_value_names_the_clone(raw, expected):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=_clone_concept('83055-4'),
+        measurement_source_value='83055-4', value_as_number=None,
+        value_as_string=None, value_source_value=raw)
+
+    assert _get_biomarker_data(person).get('pd_l1_assay') == expected
+
+
+def _witness(person):
+    from patient_portal import survey_record_mapping as srm
+    found = srm._latest_field_fact(person, 'pd_l1_assay', {}, [])
+    return found and str(found[0])
+
+
+def test_the_witness_sees_a_text_clone_report():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=_clone_concept('85147-7'),
+        measurement_source_value='85147-7', value_as_string='Positive',
+        measurement_date='2026-05-01')
+
+    assert _witness(person) == '2026-05-01'
+
+
+def test_the_witness_ignores_rows_the_reader_ignores():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=_clone_concept('83054-7'),
+        measurement_source_value='83054-7', value_as_number=12,
+        measurement_date='2026-05-01')
+    _linked_measurement(person, '83052-1', value_as_string='positive',
+                        measurement_date='2026-05-02')
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(
+            concept_code='12345-6', vocabulary_id='LOINC'),
+        measurement_source_value='85147-7', value_as_string='positive',
+        measurement_date='2026-05-03')
+
+    assert _witness(person) is None
+    assert 'pd_l1_assay' not in _get_biomarker_data(person)

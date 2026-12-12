@@ -8,7 +8,10 @@ gets a local HK-Observation concept and its five CancerBot answers.
 
 Existing patient answers are left exactly as they are: the answers below use
 the same stored values ("SP142", "22C3", ...), so a record written before this
-migration still resolves. The migration writes no OMOP fact for them. Before
+migration still resolves. The migration adds no OMOP fact for them. The one
+fact change: when it replaces an approved recipe on a clone question, that
+recipe's own answers move to the local concept with their date, type and
+value (``_move_recipe_answers``). Before
 this mapping the field was written to the record only, so a user's answer is a
 pending edit (``user_edited_fields``) and keeps protecting itself through a
 refresh. The migration saves historical models, so the approval signal does not
@@ -72,6 +75,46 @@ CLONE_CODES = (
     '83055-4', '83056-2', '85148-5',
     '83057-0', '85149-3', '99064-8',
 )
+
+
+def _answer_keys():
+    """Every spelling of a ``pd_l1_assay`` answer, folded."""
+    return {_fold(spelling)
+            for display, value, code, aliases in ANSWERS
+            for spelling in (display, value, code, *aliases)}
+
+
+def _move_recipe_answers(apps, recipe, concept):
+    """Move a clone-question recipe's own answers to the local mint.
+
+    A row under the recipe's concept/source key whose value is one of this
+    field's answers ("SP142") was written by the field's recipe; an import
+    under a clone question carries a result ("Positive", a score), never a
+    clone name. Left under the clone code, the answer would read back as that
+    code's clone. Only the concept and source key change: the row keeps its
+    date, type and value, so no fact is added and none is dated by the
+    migration. Rows linked to an event are left alone, as the reader skips
+    them. A result row stays where it is and is read as an import.
+    """
+    source = recipe.source_value or recipe.concept_code
+    if not recipe.concept_id or not source:
+        return
+    keys = _answer_keys()
+    for model_name, concept_field, source_field, event_fields in (
+            ('Measurement', 'measurement_concept_id', 'measurement_source_value',
+             ('measurement_event_id', 'meas_event_field_concept')),
+            ('Observation', 'observation_concept_id', 'observation_source_value',
+             ('observation_event_id', 'obs_event_field_concept'))):
+        model = apps.get_model('omop_core', model_name)
+        rows = model.objects.filter(**{
+            concept_field: recipe.concept_id, source_field: source,
+            **{f'{name}__isnull': True for name in event_fields},
+        }).exclude(value_as_string__isnull=True).exclude(value_as_string='')
+        moved = [pk for pk, text in rows.values_list('pk', 'value_as_string')
+                 if _fold(text) in keys]
+        if moved:
+            model.objects.filter(pk__in=moved).update(**{
+                concept_field: concept.concept_id, source_field: CONCEPT_CODE})
 
 
 def seed_pdl1_assay_concept(apps, schema_editor):
@@ -181,10 +224,11 @@ def seed_pdl1_assay_concept(apps, schema_editor):
     )
     # A clone question's code, not the value under it, names the clone: an
     # answer written under it would read back as that code's clone (SP142
-    # saved under 85147-7 reads as 22C3). Its imported rows are still read by
-    # the clone reader after the re-point.
+    # saved under 85147-7 reads as 22C3). Only an approved recipe was used for
+    # writes; a rejected or curator-proposed one is a curator's decision.
     is_clone_question = (
         existing is not None
+        and existing.status == 'approved'
         and existing.vocabulary_id == 'LOINC'
         and existing.concept_code in CLONE_CODES
     )
@@ -193,6 +237,8 @@ def seed_pdl1_assay_concept(apps, schema_editor):
         and (not existing.provenance
              or existing.provenance == 'system_generated')
     )
+    if is_clone_question:
+        _move_recipe_answers(apps, existing, concept)
     if (existing is None or is_local_mint or is_scoring_method
             or is_clone_question or is_seed_proposal):
         FieldConceptMapping.objects.update_or_create(
@@ -234,11 +280,13 @@ def seed_pdl1_assay_concept(apps, schema_editor):
             # scope and retirement, canonicalise the stored value to the short
             # clone label the reader emits, and keep an earlier value as an
             # alias so old data still resolves.
-            if choice.value and choice.value != value:
-                aliases.append(choice.value)
-            FieldChoice.objects.filter(pk=choice.pk).update(
-                value=value, value_type='text')
-            choice.value = value
+            if choice.value != value and _spelling_owner(
+                    _fold(value), choice.pk) is None:
+                if choice.value:
+                    aliases.append(choice.value)
+                FieldChoice.objects.filter(pk=choice.pk).update(
+                    value=value, value_type='text')
+                choice.value = value
         else:
             choice = base.filter(display=display).order_by('pk').first()
             if choice is not None and (
@@ -254,12 +302,15 @@ def seed_pdl1_assay_concept(apps, schema_editor):
             elif choice is not None:
                 # A curator's identity wins; the provider key and the short
                 # stored spelling become aliases, and the old value stays
-                # resolvable.
-                if choice.value and choice.value != value:
-                    aliases.append(choice.value)
-                FieldChoice.objects.filter(pk=choice.pk).update(
-                    value=value, value_type='text')
-                choice.value = value
+                # resolvable. A spelling another choice already answers to is
+                # left with it rather than made ambiguous.
+                if choice.value != value and _spelling_owner(
+                        _fold(value), choice.pk) is None:
+                    if choice.value:
+                        aliases.append(choice.value)
+                    FieldChoice.objects.filter(pk=choice.pk).update(
+                        value=value, value_type='text')
+                    choice.value = value
                 aliases.extend([code, value])
             else:
                 owner_pk = None

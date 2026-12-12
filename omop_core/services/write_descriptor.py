@@ -1924,7 +1924,14 @@ def build_writable_field_descriptor():
     # for writes, and the answer stays on the record.
     from omop_core.services.patient_record_service import _PDL1_ASSAY_BY_LOINC
     pdl1 = descriptor.get('pd_l1_assay') or {}
-    if (pdl1.get('projection') or {}).get('concept_code') in _PDL1_ASSAY_BY_LOINC:
+    pdl1_projection = pdl1.get('projection') or {}
+    # Only a LOINC question names a clone; another vocabulary's code that
+    # happens to read the same is an ordinary recipe. The query runs only for
+    # a code in the clone list.
+    if (pdl1_projection.get('concept_code') in _PDL1_ASSAY_BY_LOINC
+            and Concept.objects.filter(
+                concept_id=pdl1_projection.get('concept_id'),
+                vocabulary_id='LOINC').exists()):
         entry = {key: value for key, value in pdl1.items() if key != 'projection'}
         entry['reason'] = (
             'Written directly to PatientRecord. The approved recipe is a PD-L1 '

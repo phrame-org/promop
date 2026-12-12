@@ -4718,6 +4718,26 @@ _PDL1_ASSAY_BY_LOINC = {
 _PDL1_NUMERIC_SCORE_CODES = frozenset({'83054-7', '83055-4'})
 
 
+def _pdl1_row_states_clone(row, code):
+    """Whether a row under clone question *code* states that clone (#3125).
+
+    Under the two codes that also carry a CPS/IC score projection only a
+    textual or coded result is the clone question; a number, including one
+    whose unit normalization cleared it, is a score and names no assay. Raw
+    answer text kept only in ``value_source_value`` counts when it holds no
+    digit, so a score string left there is still not read as the clone.
+    """
+    if code not in _PDL1_NUMERIC_SCORE_CODES:
+        return True
+    if getattr(row, 'value_as_number', None) is not None:
+        return False
+    if (getattr(row, 'value_as_string', None)
+            or getattr(row, 'value_as_concept_id', None)):
+        return True
+    raw = (getattr(row, 'value_source_value', None) or '').strip()
+    return bool(raw) and not any(ch.isdigit() for ch in raw)
+
+
 def _pdl1_unlinked(row, table):
     """A row not tied to a diagnosis stays the legacy primary fallback (#3125).
 
@@ -4775,17 +4795,8 @@ def _latest_imported_pdl1_clone(snapshot: OmopSnapshot):
                 row_code = _pdl1_resolved_code(row, concept_attr, source_attr)
                 if row_code is None:
                     continue
-                if row_code in _PDL1_NUMERIC_SCORE_CODES:
-                    # This code also carries a CPS/IC score projection. Only a
-                    # textual or coded result is the clone question; a number,
-                    # including one whose unit normalization cleared it, is a
-                    # score and names no assay.
-                    has_text = bool(
-                        getattr(row, 'value_as_string', None)
-                        or getattr(row, 'value_as_concept_id', None))
-                    if (getattr(row, 'value_as_number', None) is not None
-                            or not has_text):
-                        continue
+                if not _pdl1_row_states_clone(row, row_code):
+                    continue
                 key = (getattr(row, date_attr, None) or date.min, 0,
                        getattr(row, id_attr, 0) or 0)
                 if best is None or key > best[0]:
@@ -4870,9 +4881,6 @@ def _pdl1_assay_winner(snapshot: OmopSnapshot):
         if candidate is not None and (best is None or candidate[0] > best[0]):
             best = candidate
     return best
-
-
-
 
 
 def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:

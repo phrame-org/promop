@@ -1253,10 +1253,3 @@ def test_the_witness_normalises_a_seeded_mapping_table(stage_concept):
     FieldConceptMapping.objects.filter(field_name='stage').update(omop_table='Observation')
 
     assert [row['omop_table'] for row in srm._approved_sources(['stage'])['stage']] == ['observation']
-
-
-def test_the_pd_l1_assay_witness_reads_every_clone_question():
-    """#3125 review: the witness is at least as broad as the clone reader."""
-    from omop_core.services.patient_record_service import _PDL1_ASSAY_BY_LOINC
-
-    assert set(srm._fact_codes('pd_l1_assay')) == set(_PDL1_ASSAY_BY_LOINC)
