@@ -8,11 +8,16 @@ gets a local HK-Observation concept and its five CancerBot answers.
 
 Existing patient answers are left exactly as they are: the answers below use
 the same stored values ("SP142", "22C3", ...), so a record written before this
-migration still resolves. Where no clone-specific question explains a stored
-answer, the migration writes an undated local fact for it, so a refresh keeps
-it and a later clone question replaces it by date. A record the clone
-questions or the active recipe already explain is left alone and re-derives
-from them.
+migration still resolves. The migration writes no OMOP fact for them. Before
+this mapping the field was written to the record only, so a user's answer is a
+pending edit (``user_edited_fields``) and keeps protecting itself through a
+refresh. The migration saves historical models, so the approval signal does not
+fire and such an edit is not projected; an operator runs
+``omop_core.project_field_to_omop`` on the approved mapping after deploy, as for
+0396 and 0402, and the projected answer then competes with imports by date. A
+stored value without the marker is not a user's answer (stale derived text, a
+demo-profile fallback, or text the old reader copied from a linked 83052-1 row)
+and re-derives on the next refresh.
 
 Imported records are read from clone-specific LOINC questions where the LOINC
 name identifies the clone; the explicit list lives in
@@ -28,7 +33,7 @@ import re
 from datetime import date
 
 from django.db import migrations
-from django.db.models import Max, Q
+from django.db.models import Max
 
 
 def _slug(text):
@@ -39,17 +44,7 @@ def _fold(text):
     return ' '.join(str(text or '').split()).casefold()
 
 
-def _db_connection(schema_editor):
-    if schema_editor is not None:
-        return schema_editor.connection
-    from django.db import connection
-    return connection
-
 LOCAL_CONCEPT_ID_MIN = 2_000_000_000
-
-#: A cleared OMOP row, as ``patient_record_service`` reads it.
-CLEAR_VALUE = 'PatientRecord:cleared'
-
 
 CONCEPT_ID = 2_100_007_902
 CONCEPT_CODE = 'hko:pd-l1-assay-clone-version'
@@ -70,8 +65,8 @@ ANSWERS = (
     ('Other', 'Other', 'other', ()),
 )
 
-#: The clone-specific LOINC questions the reader recognises. Kept here so the
-#: migration can tell an unbacked record value from one an import explains.
+#: The clone-specific LOINC questions the reader recognises
+#: (``patient_record_service._PDL1_ASSAY_BY_LOINC``).
 CLONE_CODES = (
     '83052-1', '83054-7', '85147-7',
     '83055-4', '83056-2', '85148-5',
@@ -94,9 +89,6 @@ def seed_pdl1_assay_concept(apps, schema_editor):
     FieldConceptMapping = apps.get_model('omop_core', 'FieldConceptMapping')
     FieldChoice = apps.get_model('omop_core', 'FieldChoice')
     FieldChoiceAlias = apps.get_model('omop_core', 'FieldChoiceAlias')
-    PatientRecord = apps.get_model('omop_core', 'PatientRecord')
-    Measurement = apps.get_model('omop_core', 'Measurement')
-    Observation = apps.get_model('omop_core', 'Observation')
 
     def _spelling_owner(key, except_pk):
         """Another choice in this field/context that already answers to *key*."""
@@ -171,9 +163,10 @@ def seed_pdl1_assay_concept(apps, schema_editor):
             invalid_reason=None,
         )
 
-    # Replace the auto-proposed scoring-method recipe, but not an independently
-    # approved clone recipe: its concept/source key is where that curator's
-    # projected answers already point.
+    # Replace the auto-proposed scoring-method recipe and a recipe on a clone
+    # question, but not another independently curated recipe: its
+    # concept/source key is where that curator's projected answers already
+    # point.
     existing = FieldConceptMapping.objects.filter(field_name='pd_l1_assay').first()
     is_local_mint = (
         existing is not None
@@ -184,13 +177,24 @@ def seed_pdl1_assay_concept(apps, schema_editor):
         existing is not None
         and existing.vocabulary_id == 'LOINC'
         and existing.concept_code == '105302-4'
+        and existing.status == 'proposed'
+    )
+    # A clone question's code, not the value under it, names the clone: an
+    # answer written under it would read back as that code's clone (SP142
+    # saved under 85147-7 reads as 22C3). Its imported rows are still read by
+    # the clone reader after the re-point.
+    is_clone_question = (
+        existing is not None
+        and existing.vocabulary_id == 'LOINC'
+        and existing.concept_code in CLONE_CODES
     )
     is_seed_proposal = (
         existing is not None and existing.status == 'proposed'
         and (not existing.provenance
              or existing.provenance == 'system_generated')
     )
-    if existing is None or is_local_mint or is_scoring_method or is_seed_proposal:
+    if (existing is None or is_local_mint or is_scoring_method
+            or is_clone_question or is_seed_proposal):
         FieldConceptMapping.objects.update_or_create(
             field_name='pd_l1_assay',
             defaults=dict(
@@ -289,136 +293,6 @@ def seed_pdl1_assay_concept(apps, schema_editor):
                 choice=choice, field_name='pd_l1_assay', context_key='',
                 alias=alias, alias_key=alias_key, source='migration',
             )
-
-    # The field was not writable before this mapping, and an existing answer
-    # may have no fact under the new concept. Project it as an undated local
-    # fact so a refresh keeps it and a later clone question replaces it by
-    # date. A record the clone questions or the active recipe already explain
-    # is left alone; the reader derives it.
-    def _clone_evidence(model, table, person_id):
-        """Whether a row the reader would accept as a clone question exists."""
-        event_field = (
-            'meas_event_field_concept_id' if table == 'measurement'
-            else 'obs_event_field_concept_id'
-        )
-        rows = model.objects.filter(
-            person_id=person_id, is_erroneous=False, confidence__isnull=True,
-        ).filter(
-            Q(**{f'{table}_source_value__in': CLONE_CODES})
-            | Q(**{f'{table}_concept__concept_code__in': CLONE_CODES})
-        ).select_related(f'{table}_concept').order_by(
-            f'-{table}_date', f'-{table}_id')
-        # The refresh hides a clear and everything it clears for the same
-        # concept/source/event key; a row it hides is not evidence.
-        cleared_keys = set()
-        for row in rows.iterator():
-            event = getattr(row, f'{table}_event_id', None)
-            kind = getattr(row, event_field, None)
-            key = (getattr(row, f'{table}_concept_id'),
-                   getattr(row, f'{table}_source_value'), event, kind)
-            if getattr(row, 'value_source_value', None) == CLEAR_VALUE:
-                cleared_keys.add(key)
-                continue
-            if key in cleared_keys:
-                continue
-            if event is not None or kind is not None:
-                # A diagnosis-linked fact is not read by this change; keep the
-                # legacy answer pending rather than lose it.
-                continue
-            concept = getattr(row, f'{table}_concept')
-            resolved = getattr(concept, 'concept_code', None)
-            if getattr(concept, 'vocabulary_id', None) == 'LOINC' and resolved:
-                code = resolved if resolved in CLONE_CODES else None
-            else:
-                code = getattr(row, f'{table}_source_value')
-                code = code if code in CLONE_CODES else None
-            if code is None:
-                continue
-            if code in ('83054-7', '83055-4'):
-                has_text = bool(
-                    getattr(row, 'value_as_string', None)
-                    or getattr(row, 'value_as_concept_id', None))
-                if (getattr(row, 'value_as_number', None) is not None
-                        or not has_text):
-                    continue
-            return True
-        return False
-
-    active_mapping = (
-        FieldConceptMapping.objects.filter(field_name='pd_l1_assay')
-        .select_related('concept').first()
-    )
-
-    def _mapping_backed(model, table, person_id):
-        """An answer or clear already exists under the active recipe's key."""
-        if active_mapping is None or not active_mapping.concept_id:
-            return False
-        if (active_mapping.omop_table or '').lower() != table:
-            return False
-        source = (
-            active_mapping.source_value
-            or (active_mapping.concept.concept_code
-                if active_mapping.concept_id else '')
-        )
-        if not source:
-            return False
-        event_field = (
-            'meas_event_field_concept_id' if table == 'measurement'
-            else 'obs_event_field_concept_id'
-        )
-        return model.objects.filter(
-            person_id=person_id, is_erroneous=False, confidence__isnull=True,
-            **{
-                f'{table}_concept_id': active_mapping.concept_id,
-                f'{table}_source_value': source,
-                f'{table}_event_id__isnull': True,
-                f'{event_field}__isnull': True,
-            },
-        ).exists()
-
-    connection = _db_connection(schema_editor)
-
-    def _undated_fact(concept, person_id, value):
-        """Project an undated legacy answer as the local mint's own fact.
-
-        The reader treats an undated local answer as older than any dated
-        import, so a later clone question replaces it; the fact also keeps the
-        answer through a refresh without a pending marker.
-        """
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT setval('observation_observation_id_seq', GREATEST("
-                "(SELECT last_value FROM observation_observation_id_seq), "
-                "(SELECT COALESCE(MAX(observation_id), 0) FROM observation)), true)"
-            )
-            cursor.execute("SELECT nextval('observation_observation_id_seq')")
-            observation_id = cursor.fetchone()[0]
-        Observation.objects.create(
-            observation_id=observation_id,
-            person_id=person_id,
-            observation_concept_id=concept.concept_id,
-            observation_date=date(1970, 1, 1),
-            observation_type_concept_id=_EHR_TYPE_CONCEPT_ID,
-            value_as_string=str(value)[:60],
-            observation_source_value=CONCEPT_CODE,
-        )
-
-    if PatientRecord.objects.exclude(
-            pd_l1_assay__isnull=True).exclude(pd_l1_assay='').exists():
-        if not Concept.objects.filter(pk=_EHR_TYPE_CONCEPT_ID).exists():
-            raise RuntimeError(
-                'Cannot preserve existing pd_l1_assay answers: type concept '
-                f'{_EHR_TYPE_CONCEPT_ID} is not loaded.'
-            )
-        for record in PatientRecord.objects.exclude(
-                pd_l1_assay__isnull=True).exclude(pd_l1_assay='').iterator():
-            person_id = record.person_id
-            if (_clone_evidence(Measurement, 'measurement', person_id)
-                    or _clone_evidence(Observation, 'observation', person_id)
-                    or _mapping_backed(Measurement, 'measurement', person_id)
-                    or _mapping_backed(Observation, 'observation', person_id)):
-                continue
-            _undated_fact(concept, person_id, record.pd_l1_assay)
 
 
 class Migration(migrations.Migration):
