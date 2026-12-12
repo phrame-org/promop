@@ -678,24 +678,39 @@ def test_an_answer_still_withdraws_after_the_mapping_moves_away(
     assert (FIELD in (record.user_edited_fields or [])) is pending
 
 
-def test_the_unknown_marker_migration_releases_only_an_unknown_answer():
+def test_the_unknown_marker_migration_releases_only_an_unknown_answer(concepts):
     unknown = PatientRecordFactory()
     no = PatientRecordFactory()
     yes = PatientRecordFactory()
+    # The old writer could save Unknown while leaving the Yes procedure live;
+    # an imported procedure of another source value is not the answer's.
+    answer = _procedure(unknown.person, concepts['root'])
+    ProcedureOccurrence.objects.filter(pk=answer.pk).update(
+        procedure_source_value=_answer_source_value())
+    imported = _procedure(unknown.person, concepts['child'])
     PatientRecord.objects.filter(pk=unknown.pk).update(
-        bone_imaging_result=None, user_edited_fields=[FIELD, 'tumor_stage'])
+        bone_imaging_result=None, user_edited_fields=[FIELD, 'tumor_stage'],
+        derivation_version=52)
     PatientRecord.objects.filter(pk=no.pk).update(
-        bone_imaging_result=False, user_edited_fields=[FIELD])
+        bone_imaging_result=False, user_edited_fields=[FIELD], derivation_version=52)
     PatientRecord.objects.filter(pk=yes.pk).update(
-        bone_imaging_result=True, user_edited_fields=[FIELD])
+        bone_imaging_result=True, user_edited_fields=[FIELD], derivation_version=52)
 
     _run('release_unknown_markers', migration=UNKNOWN_MARKER_MIGRATION)
 
     for record in (unknown, no, yes):
         record.refresh_from_db()
+    answer.refresh_from_db()
+    imported.refresh_from_db()
     assert unknown.user_edited_fields == ['tumor_stage']
     assert no.user_edited_fields == [FIELD]
     assert yes.user_edited_fields == [FIELD]
+    assert answer.is_erroneous is True
+    assert imported.is_erroneous is False
+    # The released record is re-derived by the default backfill cohort.
+    assert unknown.derivation_version == 0
+    assert no.derivation_version == 52
+    assert refresh_patient_record(unknown.person).bone_imaging_result is True
 
 
 def test_a_second_read_of_the_hierarchy_costs_no_query(concepts, django_assert_num_queries):
