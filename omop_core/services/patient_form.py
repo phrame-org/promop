@@ -1505,6 +1505,13 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         if best_effort or scalar_projection:
             from omop_core.services.omop_projection import projection_for_descriptor
             side_effect_projections[name] = projection_for_descriptor(entry)
+        if name not in side_effect_projections and entry.get('kind') == 'direct':
+            # A No or Unknown still withdraws the answer an earlier Yes wrote
+            # when no mapping can write one now (#3184).
+            from omop_core.services.omop_projection import retract_only_projection
+            cleanup = retract_only_projection(name)
+            if cleanup is not None:
+                side_effect_projections[name] = cleanup
         if ((not entry.get('projection') or best_effort or scalar_projection
                 or profile_projection or occurrence_projection)
                 and entry.get('kind') == 'direct'):

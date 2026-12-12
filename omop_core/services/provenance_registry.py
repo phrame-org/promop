@@ -464,9 +464,11 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         selection_rule="boolean",
         description=(
             "True when a performed ProcedureOccurrence (not entered in error, "
-            "not dated in the future) is a descendant of SNOMED 1343575007 "
-            "(Imaging of skeletal system). No such procedure leaves it unknown; "
-            "only the patient's answer can make it No (#3066)."
+            "not dated in the future -- except the answer's own row, source value "
+            "patient-record:bone_imaging_result, which states the imaging happened "
+            "rather than scheduling it, #3184) is a descendant of SNOMED "
+            "1343575007 (Imaging of skeletal system). No such procedure leaves it "
+            "unknown; only the patient's answer can make it No (#3066)."
         ),
     ),
 

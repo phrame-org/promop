@@ -865,7 +865,9 @@ def _own_affirmative_rows(person, projection, type_concept_id=None):
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
     source_value = projection.get('source_value')
-    if target not in _TARGET_CONFIG or concept_id is None or not source_value:
+    # A withdrawal by answer key needs no concept: the key names the rows.
+    if (target not in _TARGET_CONFIG or not source_value
+            or (concept_id is None and not projection.get('retract_by_answer_key'))):
         return None
     model, _pk, concept_field, _date, type_field, src_field, _num, _str = _TARGET_CONFIG[target]
     if projection.get('retract_by_answer_key'):
@@ -944,6 +946,29 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None, *, fiel
         logger.warning('Could not retract the earlier affirmative fact; edit remains pending')
         return False
     return True
+
+
+def retract_only_projection(field_name):
+    """The minimal projection that withdraws a performed-procedure answer.
+
+    A Yes needs the approved mapping to write its procedure, but a No or an
+    Unknown only cleans up what an earlier Yes wrote, and the answer's fixed
+    key names those rows. The writers use this when the descriptor has no
+    projection -- a curator rejected the mapping or moved it outside the
+    hierarchy the reader uses -- so the answer can still withdraw its own
+    procedure (#3184). None for any other field.
+    """
+    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+
+    if field_name not in PERFORMED_PROCEDURE_ROOT_CODES:
+        return None
+    return {
+        'omop_table': 'procedure',
+        'source_value': pinned_projection_source_value(field_name),
+        'affirmative_only': True,
+        'retract_by_answer_key': True,
+    }
 
 
 def patient_self_report_type():

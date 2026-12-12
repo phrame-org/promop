@@ -138,6 +138,7 @@ def carry_answers(apps, schema_editor):
     RecordRevision = apps.get_model('omop_core', 'RecordRevision')
 
     cleared_default = cleared_answer = carried = 0
+    revisions = []
     # Locked: the pending list is rewritten whole, so a concurrent PATCH that
     # adds another field's marker between the read and the save must wait.
     rows = (PatientRecord.objects.using(alias).select_for_update()
@@ -157,18 +158,24 @@ def carry_answers(apps, schema_editor):
                 # An explicit "No" to the old question: it did not say no
                 # imaging was done either (an abnormal result implies imaging).
                 cleared_answer += 1
+                # The cleared answer leaves no trace in the record, so keep it
+                # in the field history like 0321, 0346 and 0388 do. The column's
+                # old default False was never an answer and is not history.
+                revisions.append(RecordRevision(
+                    patient_record_id=record.pk, field=FIELD, changed_by=ACTOR,
+                    old_value=str(old_value), new_value=None,
+                ))
             else:
                 cleared_default += 1
-            # The cleared value leaves no trace in the record, so keep it in the
-            # field history like 0321, 0346 and 0388 do.
-            RecordRevision.objects.using(alias).create(
-                patient_record_id=record.pk, field=FIELD, changed_by=ACTOR,
-                old_value=str(old_value), new_value=None,
-            )
             edited = [name for name in edited if name != FIELD]
         record.user_edited_fields = edited
         # Historical models: no save() override, no refresh signal.
         record.save(update_fields=[FIELD, 'user_edited_fields'])
+        if len(revisions) >= 500:
+            RecordRevision.objects.using(alias).bulk_create(revisions, batch_size=500)
+            revisions = []
+    if revisions:
+        RecordRevision.objects.using(alias).bulk_create(revisions, batch_size=500)
     if cleared_default or cleared_answer or carried:
         logger.info(
             '%s: cleared to unknown %d default False value(s) and %d False '

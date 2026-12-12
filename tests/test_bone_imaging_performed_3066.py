@@ -35,6 +35,7 @@ from tests.factories import (
 pytestmark = pytest.mark.django_db
 
 MIGRATION = '0403_bone_imaging_performed_3066'
+UNKNOWN_MARKER_MIGRATION = '0405_bone_imaging_unknown_marker_3184'
 FIELD = 'bone_imaging_result'
 ROOT_CODE = '1343575007'
 ROOT_ID = 1076439
@@ -93,11 +94,11 @@ def _stale_mapping(concepts):
     )
 
 
-def _run(function):
+def _run(function, migration=MIGRATION):
     """Run a RunPython against historical models, as ``migrate`` does."""
     with override_settings(MIGRATION_MODULES={}):
-        state = MigrationLoader(connection).project_state([('omop_core', MIGRATION)])
-    module = importlib.import_module(f'omop_core.migrations.{MIGRATION}')
+        state = MigrationLoader(connection).project_state([('omop_core', migration)])
+    module = importlib.import_module(f'omop_core.migrations.{migration}')
     getattr(module, function)(state.apps, SimpleNamespace(connection=connection))
 
 
@@ -537,6 +538,25 @@ def test_a_no_never_withdraws_an_imported_procedure(concepts, settings):
     assert imported.is_erroneous is False
 
 
+def test_a_native_yes_is_acknowledged_so_a_shared_form_echo_writes_nothing(
+        concepts, settings, monkeypatch):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}).status_code == 200
+    record.refresh_from_db()
+    # Both write paths agree: the procedure backs the answer, so it is not pending.
+    assert FIELD not in (record.user_edited_fields or [])
+
+    tomorrow = timezone.localdate() + timedelta(days=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(timezone, 'localdate', lambda: tomorrow)
+        response = _patch(record, {FIELD: True}, shared_form=True)
+
+    assert response.status_code == 200, response.data
+    assert ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).count() == 1
+
+
 def test_an_echo_of_a_derived_yes_writes_no_second_procedure(concepts, settings):
     _correct(concepts, settings)
     record = PatientRecordFactory()
@@ -597,14 +617,19 @@ def test_an_explicit_unknown_does_not_hide_an_imported_procedure(concepts, setti
 
 def test_the_migration_records_a_cleared_answer_in_the_history():
     marked_false = PatientRecordFactory()
+    default_false = PatientRecordFactory()
     PatientRecord.objects.filter(pk=marked_false.pk).update(
         bone_imaging_result=False, user_edited_fields=[FIELD])
+    PatientRecord.objects.filter(pk=default_false.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
 
     _run('carry_answers')
 
     revision = RecordRevision.objects.get(patient_record_id=marked_false.pk, field=FIELD)
     assert (revision.old_value, revision.new_value) == ('False', None)
     assert revision.changed_by == 'migration:0403'
+    # The column's old default was never an answer: no history row for it.
+    assert not RecordRevision.objects.filter(patient_record_id=default_false.pk, field=FIELD).exists()
 
 
 def test_the_reverse_refuses_once_an_answer_exists():
@@ -628,6 +653,49 @@ def test_the_reverse_is_wired_to_the_migration():
                 if isinstance(op, migrations.RunPython)]
 
     assert reverses == [migrations.RunPython.noop, module.refuse_reverse]
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+@pytest.mark.parametrize('answer, pending', [(False, True), (None, False)], ids=['no', 'unknown'])
+def test_an_answer_still_withdraws_after_the_mapping_moves_away(
+        concepts, settings, shared_form, answer, pending):
+    """Creating a procedure needs the mapping; cleaning up one already written does not."""
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}, shared_form=shared_form).status_code == 200
+    mapping = FieldConceptMapping.objects.get(field_name=FIELD)
+    mapping.concept = concepts['other']
+    mapping.concept_code = '399208008'
+    mapping.save()
+    assert 'projection' not in build_writable_field_descriptor()[FIELD]
+
+    response = _patch(record, {FIELD: answer}, shared_form=shared_form)
+
+    assert response.status_code == 200, response.data
+    assert not ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).exists()
+    record.refresh_from_db()
+    assert (FIELD in (record.user_edited_fields or [])) is pending
+
+
+def test_the_unknown_marker_migration_releases_only_an_unknown_answer():
+    unknown = PatientRecordFactory()
+    no = PatientRecordFactory()
+    yes = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=unknown.pk).update(
+        bone_imaging_result=None, user_edited_fields=[FIELD, 'tumor_stage'])
+    PatientRecord.objects.filter(pk=no.pk).update(
+        bone_imaging_result=False, user_edited_fields=[FIELD])
+    PatientRecord.objects.filter(pk=yes.pk).update(
+        bone_imaging_result=True, user_edited_fields=[FIELD])
+
+    _run('release_unknown_markers', migration=UNKNOWN_MARKER_MIGRATION)
+
+    for record in (unknown, no, yes):
+        record.refresh_from_db()
+    assert unknown.user_edited_fields == ['tumor_stage']
+    assert no.user_edited_fields == [FIELD]
+    assert yes.user_edited_fields == [FIELD]
 
 
 def test_a_second_read_of_the_hierarchy_costs_no_query(concepts, django_assert_num_queries):
