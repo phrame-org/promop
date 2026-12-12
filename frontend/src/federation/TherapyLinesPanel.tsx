@@ -1,7 +1,7 @@
 import { useContext, useId, useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 
-import { diseaseToDiseaseCode } from '@/api/therapyContext';
+import { diseaseToDiseaseCode, isNamedDisease } from '@/api/therapyContext';
 import {
   retractTherapyLine,
   setTherapyHistoryCompleteness,
@@ -54,7 +54,14 @@ export default function TherapyLinesPanel({ store, readOnly = false, onChanged, 
   const lastRecordedLine = lines.reduce(
     (max, line) => Math.max(max, Number(line.line) || 0), 0);
   const nextLine = lastRecordedLine + 1;
-  const diseaseCode = diseaseToDiseaseCode(state.values.disease);
+  const diseaseName = state.values.disease;
+  const diseaseCode = diseaseToDiseaseCode(
+    diseaseName, 'other',
+    state.values.disease_catalog_code as string | null | undefined,
+    state.values.disease_catalog_for as string | null | undefined);
+  // A named diagnosis with no catalog is not "no disease" (#3098).
+  const namedDisease = isNamedDisease(diseaseName);
+  const diseaseUnsupported = namedDisease && !diseaseCode;
   const complete = state.values.therapy_history_complete === true;
   const editable = !readOnly && state.writable && personId !== null;
 
@@ -196,6 +203,7 @@ export default function TherapyLinesPanel({ store, readOnly = false, onChanged, 
       defaultLineNumber={nextLine}
       line={dialog.mode === 'edit' ? dialog.line : undefined}
       diseaseCode={diseaseCode}
+      diseaseUnsupported={diseaseUnsupported}
       connection={connection}
       onClose={() => setDialog(null)}
       onAuthored={() => {

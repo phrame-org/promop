@@ -408,6 +408,14 @@ _SERIALIZER_COMPUTED = {
         'Identifies the regimen-detection release that produced the therapy '
         'fields; set by that process, not by hand.'
     ),
+    'disease_catalog_code': (
+        'The exact catalog code the record disease resolves to, or null when '
+        'it is a diagnosis the catalog does not support (#3098).'
+    ),
+    'disease_catalog_for': (
+        'The disease text the catalog code was resolved for, so a client edit '
+        'can tell that a previous code no longer applies (#3098).'
+    ),
 }
 
 

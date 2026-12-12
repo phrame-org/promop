@@ -23,10 +23,17 @@ def regimen_list_payload(query_params):
     search = (query_params.get('search') or '').strip()
 
     queryset = TherapyRegimen.objects.all().order_by('title')
+    if disease_code:
+        from omop_core.services.treatment_catalog import (
+            catalog_supported, disease_filter,
+        )
+        # An unsupported diagnosis has no catalog of its own; it must not
+        # inherit a parent's regimens by substring or legacy category (#3098).
+        if not catalog_supported(disease_code):
+            return []
     if disease_code or round_code:
         links = DiseaseTherapyRegimen.objects.all()
         if disease_code:
-            from omop_core.services.treatment_catalog import disease_filter
             links = links.filter(disease_filter(disease_code))
         if round_code:
             links = links.filter(round__code=round_code)

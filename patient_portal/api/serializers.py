@@ -427,6 +427,9 @@ class PatientListSerializer(serializers.ModelSerializer):
         # read the approved lists, and the proposed items are the record read's.
         instance, marks = overlay(instance, lists=False, custom=False)
         data = super().to_representation(instance)
+        if self.context.get('skip_disease_catalog'):
+            data.pop('disease_catalog_code', None)
+            data.pop('disease_catalog_for', None)
         if marks:
             data['provisional_fields'] = marks
         # A reader without curation access -- a demo-org browse by an
@@ -562,6 +565,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
     later_therapy_display = serializers.SerializerMethodField()
     lines_of_therapy = serializers.SerializerMethodField()
     therapy_release_id = serializers.SerializerMethodField()
+    disease_catalog_code = serializers.SerializerMethodField()
+    disease_catalog_for = serializers.SerializerMethodField()
 
     class Meta:
         model = PatientRecord
@@ -573,7 +578,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         read_only_fields = (
             'organization', 'person', 'created_at', 'updated_at',
             'first_line_therapy_display', 'second_line_therapy_display', 'later_therapy_display',
-            'lines_of_therapy', 'therapy_release_id',
+            'lines_of_therapy', 'therapy_release_id', 'disease_catalog_code',
+            'disease_catalog_for',
             # Derivation versioning — set only by refresh_patient_record, never by client.
             'derivation_version', 'derived_at',
             # Tracks fields with direct user edits not yet backed by OMOP facts;
@@ -583,6 +589,28 @@ class PatientRecordSerializer(serializers.ModelSerializer):
             # Every cancer on the record; derived, never edited (#2182).
             'disease_slugs',
         )
+
+    def get_disease_catalog_code(self, obj):
+        """The exact catalog code the record's disease resolves to (#3098).
+
+        The server owns disease identity, so the standalone and federated
+        therapy surfaces ask with this code instead of duplicating the legacy
+        spelling table. ``None`` means the record names no supported diagnosis.
+        """
+        if self.context.get('skip_disease_catalog'):
+            return None
+        from omop_core.services.treatment_catalog import catalog_code
+        return catalog_code(obj.disease)
+
+    def get_disease_catalog_for(self, obj):
+        """The disease text `disease_catalog_code` was resolved for (#3098).
+
+        A client editing `disease` compares this before trusting the code; the
+        previous disease's code must not survive the edit.
+        """
+        if self.context.get('skip_disease_catalog'):
+            return None
+        return obj.disease
 
     def to_internal_value(self, data):
         """Accept the historical misspelling on writes during API migration."""
@@ -1059,6 +1087,9 @@ class PatientRecordSerializer(serializers.ModelSerializer):
             if concept_ids else {}
         )
         data = super().to_representation(instance)
+        if self.context.get('skip_disease_catalog'):
+            data.pop('disease_catalog_code', None)
+            data.pop('disease_catalog_for', None)
         # Server-managed bookkeeping, not a clinical value the client reads or
         # writes (#2426). `fields = '__all__'` would otherwise expose it.
         data.pop('pending_source_pair_dates', None)
@@ -2142,6 +2173,9 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
         from omop_core.services import disease_profiles
         from omop_core.models import FieldDiseaseMembership
         data = super().to_representation(instance)
+        if self.context.get('skip_disease_catalog'):
+            data.pop('disease_catalog_code', None)
+            data.pop('disease_catalog_for', None)
         data['diseases'] = sorted(FieldDiseaseMembership.objects.filter(
             field_name=instance.field_name).values_list('disease', flat=True))
         data['scope'] = disease_profiles.scope_of(data['diseases'])
@@ -2759,6 +2793,9 @@ class FieldChoiceSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if self.context.get('skip_disease_catalog'):
+            data.pop('disease_catalog_code', None)
+            data.pop('disease_catalog_for', None)
         data['retired'] = instance.retired_at is not None
         data['aliases'] = sorted(a.alias for a in instance.aliases.all())
         data['diseases'] = sorted(d.disease for d in instance.disease_scope.all())

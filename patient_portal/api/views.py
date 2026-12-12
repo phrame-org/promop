@@ -6740,7 +6740,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
 
         rows = PatientRecordSerializer(queryset, many=True,
-                                       context={'request': request, 'withhold_identifiers': withheld}).data
+                                       context={'request': request, 'withhold_identifiers': withheld,
+                                                'skip_disease_catalog': True}).data
         columns = list(rows[0].keys()) if rows else ['person_id']
 
         buffer = StringIO()

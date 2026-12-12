@@ -8,6 +8,8 @@ from django.utils import timezone
 from functools import lru_cache
 from pathlib import Path
 
+from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
+
 
 @lru_cache(maxsize=1)
 def catalog():
@@ -71,21 +73,28 @@ def disease_code(value):
     aliases = {
         'bc': 'BC', 'breast': 'BC', 'breast cancer': 'BC',
         'mm': 'MM', 'myeloma': 'MM', 'multiple myeloma': 'MM',
+        'multiple myeloma (disorder)': 'MM',
         'fl': 'FL', 'lymphoma': 'FL', 'follicular lymphoma': 'FL',
+        'follicular lymphoma (disorder)': 'FL',
         'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
         'cll': 'CLL', 'chronic lymphocytic leukemia': 'CLL',
         'chronic lymphocytic leukaemia': 'CLL',
+        'chronic lymphocytic leukemia (disorder)': 'CLL',
+        'chronic lymphocytic leukaemia (disorder)': 'CLL',
+        'dlbcl': 'DLBCL', 'diffuse large b cell lymphoma': 'DLBCL',
     }
     code = aliases.get(key)
     if code:
         return code
-    # Fallback: consult the DiseaseCategoryMapping table
+    # Fallback: consult the DiseaseCategoryMapping table for a category that is
+    # still one disease. MM/FL/CLL now hold subtypes, so a name mapped there is
+    # not evidence for the parent and gets no set until Phase 2 aliases it.
     try:
         from omop_core.models import DiseaseCategoryMapping
         row = DiseaseCategoryMapping.objects.filter(
             disease_name__iexact=(value or '').strip(),
         ).values_list('category', flat=True).first()
-        if row and row != 'Other':
+        if row and row != 'Other' and row not in UNSAFE_CATEGORY_PROMOTIONS:
             return row
     except DatabaseError:
         pass  # Table may not exist during early migrations

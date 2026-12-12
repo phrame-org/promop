@@ -329,6 +329,10 @@ export interface PatientInfo {
   disease_slugs?: string[];
   /** The Disease Categories whose extension the record has, primary first. Sent only when the record has more than one cancer. */
   disease_categories?: string[];
+  /** The exact catalog code the server resolved for `disease` (#3098); null when unsupported. */
+  disease_catalog_code?: string | null;
+  /** The disease text `disease_catalog_code` was resolved for (#3098). */
+  disease_catalog_for?: string | null;
   validated?: boolean | null;
   validated_by?: string | null;
   validation_date?: string | null;

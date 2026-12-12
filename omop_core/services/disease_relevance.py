@@ -240,5 +240,31 @@ def patient_diseases(person) -> list[str]:
     known = set(diseases())
     primary = disease_code(record.disease) if record else None
     others = {disease_code(key) for key in disease_keys_on_record(person)}
-    others = sorted(c for c in others if c in known and c != primary)
-    return ([primary] if primary in known else []) + others
+    # A condition whose name derivation flattened to the primary's old parent
+    # (PCL -> MM, SMM -> MM) must not add that parent set back (#3098). The
+    # record's own exact identity is `primary`; derivation's flattening stays
+    # the Phase 7 case.
+    parent = _unsafe_parent(record.disease) if record else None
+    others = {
+        c for c in others
+        if not (parent and c == parent)
+        and c in known and c != primary
+    }
+    return ([primary] if primary in known else []) + sorted(others)
+
+
+def _unsafe_parent(value) -> str | None:
+    """The legacy category a subtype is filed under, when it is unsafe (#3098)."""
+    from omop_core.models import DiseaseCategoryMapping
+    from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
+
+    text = str(value or '').strip()
+    if not text:
+        return None
+    category = (
+        DiseaseCategoryMapping.objects
+        .filter(disease_name__iexact=text)
+        .values_list('category', flat=True)
+        .first()
+    )
+    return category if category in UNSAFE_CATEGORY_PROMOTIONS else None

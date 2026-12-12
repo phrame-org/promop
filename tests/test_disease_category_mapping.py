@@ -296,16 +296,21 @@ class TestDiseaseCategoryChoicePermissions:
 
 @pytest.mark.django_db
 class TestDiseaseCategoryWiring:
-    def test_genomics_disease_code_fallback(self):
-        """genomics_catalog.disease_code() consults the table for unknown names."""
+    def test_genomics_disease_code_is_exact(self):
+        """A subtype is not promoted to the category's set (#3098)."""
         from omop_core.services.genomics_catalog import disease_code
         # Known alias — handled by hardcoded dict
         assert disease_code('breast cancer') == 'BC'
-        # Unknown name — no mapping yet
+        assert disease_code('Diffuse large B-cell lymphoma') == 'DLBCL'
+        # A subtype the 25-disease list makes its own diagnosis, not its parent
         assert disease_code('Smoldering myeloma') is None
-        # Add a mapping
-        DiseaseCategoryMapping.objects.create(disease_name='Smoldering myeloma', category='MM')
-        assert disease_code('Smoldering myeloma') == 'MM'
+        DiseaseCategoryMapping.objects.create(
+            disease_name='Smoldering myeloma', category='MM')
+        assert disease_code('Smoldering myeloma') is None
+        # A category with no finer diagnosis in the list still resolves
+        DiseaseCategoryMapping.objects.create(
+            disease_name='Atypical teratoid/rhabdoid tumor', category='PANC')
+        assert disease_code('Atypical teratoid/rhabdoid tumor') == 'PANC'
 
     def test_canonicalize_disease_fallback(self):
         """_canonicalize_disease() consults the table for unknown names."""
@@ -320,24 +325,31 @@ class TestDiseaseCategoryWiring:
         )
         assert _canonicalize_disease('Chronic lymphoid leukemia, disease') == 'Chronic Lymphocytic Leukemia'
 
-    def test_treatment_disease_code_fallback(self):
-        """treatment_catalog.disease_code() consults the table for unknown names."""
+    def test_treatment_disease_code_is_exact(self):
+        """No substring match and no legacy category promotion (#3098)."""
         from omop_core.services.treatment_catalog import disease_code
-        # Known alias — substring 'breast' matches the hardcoded pattern
+        # Exact legacy spelling
         assert disease_code('breast') == 'C9335'
-        # Unknown name — no hardcoded pattern match, no mapping row yet
+        # Not a substring of 'follicular lymphoma', and the category table does
+        # not promote it to FL
         assert disease_code('Marginal zone lymphoma') == 'Marginal zone lymphoma'
-        # Add a mapping
-        DiseaseCategoryMapping.objects.create(disease_name='Marginal zone lymphoma', category='FL')
-        assert disease_code('Marginal zone lymphoma') == 'C3209'
+        DiseaseCategoryMapping.objects.create(
+            disease_name='Marginal zone lymphoma', category='FL')
+        assert disease_code('Marginal zone lymphoma') == 'Marginal zone lymphoma'
+        assert disease_code('Smoldering Multiple Myeloma') == 'Smoldering Multiple Myeloma'
+        assert disease_code('Plasma Cell Leukemia') == 'Plasma Cell Leukemia'
+        # An exact Disease row still resolves, for the Phase 2 seeds
+        from omop_core.models import Disease
+        Disease.objects.create(code='C4341', title='Marginal Zone Lymphoma')
+        assert disease_code('Marginal Zone Lymphoma') == 'C4341'
 
     def test_other_category_not_returned_as_code(self):
         """genomics_catalog.disease_code() returns None for 'Other' category."""
         from omop_core.services.genomics_catalog import disease_code
         DiseaseCategoryMapping.objects.create(
-            disease_name='Diffuse large B-cell lymphoma', category='Other',
+            disease_name='Burkitt lymphoma', category='Other',
         )
-        assert disease_code('Diffuse large B-cell lymphoma') is None
+        assert disease_code('Burkitt lymphoma') is None
 
 
 # ---------------------------------------------------------------------------

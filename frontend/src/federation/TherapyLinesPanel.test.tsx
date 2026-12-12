@@ -40,6 +40,21 @@ describe('therapy lines editor', () => {
     expect(input).toHaveValue(1);
   });
 
+  it('says an unsupported diagnosis has no disease-specific regimens', async () => {
+    const { store } = await setup({
+      disease: 'Smoldering Multiple Myeloma',
+      therapy_lines_count: '0',
+      lines_of_therapy: [],
+    });
+
+    render(<TherapyLinesPanel store={store} readOnly={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /Add therapy line/i }));
+
+    expect(await screen.findByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+  });
+
   it('lists the recorded lines with their date range', async () => {
     const { store } = await setup({
       therapy_lines_count: '2',
