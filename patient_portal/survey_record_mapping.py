@@ -155,6 +155,10 @@ def _fact_codes(field: str) -> tuple[str, ...]:
     if field == _KARNOFSKY_FIELD:
         from omop_core.services.patient_record_service import _KARNOFSKY_LOINC
         return (_KARNOFSKY_LOINC,)
+    if field == 'pd_l1_assay':
+        # The assay reader reads the clone-specific LOINC questions (#3125).
+        from omop_core.services.patient_record_service import _PDL1_ASSAY_BY_LOINC
+        return tuple(_PDL1_ASSAY_BY_LOINC)
     return ()
 
 # The tables a fact's date is the date it was observed in. An occurrence's date
