@@ -12,7 +12,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from django.db import connection
+from django.db import connection, migrations
 from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 from django.utils import timezone
@@ -20,12 +20,13 @@ from rest_framework.test import APIClient
 
 from omop_core.models import (
     Concept, ConceptAncestor, FieldConceptMapping, PatientRecord, ProcedureOccurrence,
+    RecordRevision,
 )
 from omop_core.services.patient_record_service import (
     clear_descendant_cache, refresh_patient_record,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
-from patient_portal.models import Identity
+from patient_portal.models import Identity, PatientUser
 from tests.conftest import FIELD_CURATION_FIXTURE
 from tests.factories import (
     ConceptFactory, DomainFactory, PatientRecordFactory, VocabularyFactory,
@@ -34,6 +35,7 @@ from tests.factories import (
 pytestmark = pytest.mark.django_db
 
 MIGRATION = '0403_bone_imaging_performed_3066'
+UNKNOWN_MARKER_MIGRATION = '0405_bone_imaging_unknown_marker_3184'
 FIELD = 'bone_imaging_result'
 ROOT_CODE = '1343575007'
 ROOT_ID = 1076439
@@ -92,11 +94,11 @@ def _stale_mapping(concepts):
     )
 
 
-def _run(function):
+def _run(function, migration=MIGRATION):
     """Run a RunPython against historical models, as ``migrate`` does."""
     with override_settings(MIGRATION_MODULES={}):
-        state = MigrationLoader(connection).project_state([('omop_core', MIGRATION)])
-    module = importlib.import_module(f'omop_core.migrations.{MIGRATION}')
+        state = MigrationLoader(connection).project_state([('omop_core', migration)])
+    module = importlib.import_module(f'omop_core.migrations.{migration}')
     getattr(module, function)(state.apps, SimpleNamespace(connection=connection))
 
 
@@ -127,6 +129,22 @@ def _patch(record, payload, *, shared_form=False):
         f'/api/v1/patient-records/{record.person_id}/', payload, format='json',
         **({'HTTP_X_PATIENT_FORM': '1'} if shared_form else {}),
     )
+
+
+def _patient_patch(record, payload, *, shared_form=False):
+    identity = Identity.objects.create_user(
+        email=f'bone-imaging-patient-{record.pk}@example.test')
+    PatientUser.objects.create(identity=identity, person=record.person)
+    client = APIClient()
+    client.force_authenticate(identity)
+    return client.patch(
+        f'/api/v1/patient-records/{record.person_id}/', payload, format='json',
+        **({'HTTP_X_PATIENT_FORM': '1'} if shared_form else {}),
+    )
+
+
+def _answer_source_value():
+    return 'patient-record:bone_imaging_result'
 
 
 # -- The mapping ---------------------------------------------------------------
@@ -189,6 +207,7 @@ def test_descriptor_projects_an_affirmative_only_procedure(concepts, settings):
     assert projection['concept_id'] == ROOT_ID
     assert projection['affirmative_only'] is True
     assert projection['best_effort'] is True
+    assert projection['retract_by_answer_key'] is True
     assert projection['source_value'] == 'patient-record:bone_imaging_result'
 
     from omop_core.services.patient_form import patient_form_descriptors
@@ -448,3 +467,260 @@ def test_the_migration_reaches_the_single_cb_v2_leaf():
         graph = MigrationLoader(None).graph
     leaf, = graph.leaf_nodes('omop_core')
     assert ('omop_core', MIGRATION) in graph.forwards_plan(leaf)
+
+
+# -- Review follow-ups (#3184) -------------------------------------------------
+
+
+def test_a_yes_dated_on_the_clients_next_day_is_not_read_as_future(concepts, settings, monkeypatch):
+    """A patient east of UTC saves on their day, which is the server's tomorrow."""
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    tomorrow = timezone.localdate() + timedelta(days=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(timezone, 'localdate', lambda: tomorrow)
+        # The shared form drops the pending marker as soon as the answer is
+        # acknowledged, so nothing but the reader can bring the answer back.
+        assert _patch(record, {FIELD: True}, shared_form=True).status_code == 200
+    record.refresh_from_db()
+    assert FIELD not in (record.user_edited_fields or [])
+
+    fact = ProcedureOccurrence.objects.get(person=record.person, is_erroneous=False)
+    assert fact.procedure_date == tomorrow
+    # A refresh outside that request (a Celery worker, an ETL pass) runs on the
+    # server's clock and must still read the answer.
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+def test_the_answer_row_counts_even_dated_tomorrow(concepts):
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'], days_ago=-1)
+    ProcedureOccurrence.objects.filter(person=record.person).update(
+        procedure_source_value=_answer_source_value())
+
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+def test_a_staff_no_withdraws_the_patients_yes(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patient_patch(record, {FIELD: True}).status_code == 200
+    assert ProcedureOccurrence.objects.filter(person=record.person, is_erroneous=False).exists()
+
+    assert _patch(record, {FIELD: False}).status_code == 200
+
+    assert not ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).exists()
+    assert ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=True,
+        procedure_source_value=_answer_source_value()).exists()
+
+
+def test_a_patients_no_withdraws_the_staff_yes(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}).status_code == 200
+
+    assert _patient_patch(record, {FIELD: False}).status_code == 200
+
+    assert not ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).exists()
+
+
+def test_a_no_never_withdraws_an_imported_procedure(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    imported = _procedure(record.person, concepts['root'], days_ago=30)
+
+    assert _patient_patch(record, {FIELD: False}).status_code == 200
+
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+
+
+def test_a_native_yes_is_acknowledged_so_a_shared_form_echo_writes_nothing(
+        concepts, settings, monkeypatch):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}).status_code == 200
+    record.refresh_from_db()
+    # Both write paths agree: the procedure backs the answer, so it is not pending.
+    assert FIELD not in (record.user_edited_fields or [])
+
+    tomorrow = timezone.localdate() + timedelta(days=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(timezone, 'localdate', lambda: tomorrow)
+        response = _patch(record, {FIELD: True}, shared_form=True)
+
+    assert response.status_code == 200, response.data
+    assert ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).count() == 1
+
+
+def test_an_echo_of_a_derived_yes_writes_no_second_procedure(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'])
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+    record.refresh_from_db()
+
+    response = _patch(record, {FIELD: True}, shared_form=True)
+
+    assert response.status_code == 200, response.data
+    assert ProcedureOccurrence.objects.filter(person=record.person).count() == 1
+    record.refresh_from_db()
+    assert FIELD not in (record.user_edited_fields or [])
+
+
+def test_an_echo_of_unknown_does_not_pin_the_field(concepts, settings):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+
+    assert _patch(record, {FIELD: None}, shared_form=True).status_code == 200
+
+    record.refresh_from_db()
+    assert FIELD not in (record.user_edited_fields or [])
+    _procedure(record.person, concepts['child'])
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+def test_an_explicit_unknown_withdraws_the_yes_and_adds_no_marker(concepts, settings, shared_form):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}, shared_form=shared_form).status_code == 200
+
+    assert _patch(record, {FIELD: None}, shared_form=shared_form).status_code == 200
+
+    assert not ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).exists()
+    refreshed = refresh_patient_record(record.person)
+    assert refreshed.bone_imaging_result is None
+    assert FIELD not in (refreshed.user_edited_fields or [])
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+def test_an_explicit_unknown_does_not_hide_an_imported_procedure(concepts, settings, shared_form):
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'])
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+    record.refresh_from_db()
+
+    assert _patch(record, {FIELD: None}, shared_form=shared_form).status_code == 200
+
+    record.refresh_from_db()
+    assert FIELD not in (record.user_edited_fields or [])
+    # Unknown means no evidence, so the recorded procedure still answers the field.
+    assert refresh_patient_record(record.person).bone_imaging_result is True
+
+
+def test_the_migration_records_a_cleared_answer_in_the_history():
+    marked_false = PatientRecordFactory()
+    default_false = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=marked_false.pk).update(
+        bone_imaging_result=False, user_edited_fields=[FIELD])
+    PatientRecord.objects.filter(pk=default_false.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+
+    _run('carry_answers')
+
+    revision = RecordRevision.objects.get(patient_record_id=marked_false.pk, field=FIELD)
+    assert (revision.old_value, revision.new_value) == ('False', None)
+    assert revision.changed_by == 'migration:0403'
+    # The column's old default was never an answer: no history row for it.
+    assert not RecordRevision.objects.filter(patient_record_id=default_false.pk, field=FIELD).exists()
+
+
+def test_the_reverse_refuses_once_an_answer_exists():
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=True, user_edited_fields=[FIELD])
+
+    with pytest.raises(RuntimeError, match='Refusing'):
+        _run('refuse_reverse')
+
+
+def test_the_reverse_is_safe_with_no_answers():
+    PatientRecordFactory()
+
+    _run('refuse_reverse')  # does not raise
+
+
+def test_the_reverse_is_wired_to_the_migration():
+    module = importlib.import_module(f'omop_core.migrations.{MIGRATION}')
+    reverses = [op.reverse_code for op in module.Migration.operations
+                if isinstance(op, migrations.RunPython)]
+
+    assert reverses == [migrations.RunPython.noop, module.refuse_reverse]
+
+
+@pytest.mark.parametrize('shared_form', [False, True], ids=['native', 'shared-form'])
+@pytest.mark.parametrize('answer, pending', [(False, True), (None, False)], ids=['no', 'unknown'])
+def test_an_answer_still_withdraws_after_the_mapping_moves_away(
+        concepts, settings, shared_form, answer, pending):
+    """Creating a procedure needs the mapping; cleaning up one already written does not."""
+    _correct(concepts, settings)
+    record = PatientRecordFactory()
+    assert _patch(record, {FIELD: True}, shared_form=shared_form).status_code == 200
+    mapping = FieldConceptMapping.objects.get(field_name=FIELD)
+    mapping.concept = concepts['other']
+    mapping.concept_code = '399208008'
+    mapping.save()
+    assert 'projection' not in build_writable_field_descriptor()[FIELD]
+
+    response = _patch(record, {FIELD: answer}, shared_form=shared_form)
+
+    assert response.status_code == 200, response.data
+    assert not ProcedureOccurrence.objects.filter(
+        person=record.person, is_erroneous=False).exists()
+    record.refresh_from_db()
+    assert (FIELD in (record.user_edited_fields or [])) is pending
+
+
+def test_the_unknown_marker_migration_releases_only_an_unknown_answer(concepts):
+    unknown = PatientRecordFactory()
+    no = PatientRecordFactory()
+    yes = PatientRecordFactory()
+    # An old marker cannot tell a real Unknown answer from one added without
+    # an answer, so the migration leaves the procedure rows alone.
+    answer = _procedure(unknown.person, concepts['root'])
+    ProcedureOccurrence.objects.filter(pk=answer.pk).update(
+        procedure_source_value=_answer_source_value())
+    imported = _procedure(unknown.person, concepts['child'])
+    PatientRecord.objects.filter(pk=unknown.pk).update(
+        bone_imaging_result=None, user_edited_fields=[FIELD, 'tumor_stage'],
+        derivation_version=52)
+    PatientRecord.objects.filter(pk=no.pk).update(
+        bone_imaging_result=False, user_edited_fields=[FIELD], derivation_version=52)
+    PatientRecord.objects.filter(pk=yes.pk).update(
+        bone_imaging_result=True, user_edited_fields=[FIELD], derivation_version=52)
+
+    _run('release_unknown_markers', migration=UNKNOWN_MARKER_MIGRATION)
+
+    for record in (unknown, no, yes):
+        record.refresh_from_db()
+    answer.refresh_from_db()
+    imported.refresh_from_db()
+    assert unknown.user_edited_fields == ['tumor_stage']
+    assert no.user_edited_fields == [FIELD]
+    assert yes.user_edited_fields == [FIELD]
+    assert answer.is_erroneous is False
+    assert imported.is_erroneous is False
+    # The released record is re-derived by the default backfill cohort.
+    assert unknown.derivation_version == 0
+    assert no.derivation_version == 52
+    assert refresh_patient_record(unknown.person).bone_imaging_result is True
+
+
+def test_a_second_read_of_the_hierarchy_costs_no_query(concepts, django_assert_num_queries):
+    from omop_core.services.patient_record_service import (
+        _build_snapshot, _get_performed_procedure_data,
+    )
+    record = PatientRecordFactory()
+    _procedure(record.person, concepts['child'])
+    snapshot = _build_snapshot(record.person)
+    assert _get_performed_procedure_data(record.person, snapshot)[FIELD] is True
+
+    with django_assert_num_queries(0):
+        assert _get_performed_procedure_data(record.person, snapshot)[FIELD] is True
