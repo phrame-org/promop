@@ -915,10 +915,11 @@ def _pdl1_clone_match(table: str, concept_field: str, source_field: str) -> 'Q':
         return ((loinc & Q(**{f'{concept_field}__concept_code__in': codes}))
                 | (~loinc & Q(**{f'{source_field}__in': codes})))
 
+    # Concept 0 is "no matching concept", which the reader's truthiness
+    # check rejects too.
     states_clone = Q(value_as_number__isnull=True) & (
         (Q(value_as_string__isnull=False) & ~Q(value_as_string=''))
-        | Q(value_as_concept__isnull=False)
-        | Q(value_source_value__regex=r'^\D*[^\d\s]\D*$'))
+        | (Q(value_as_concept__isnull=False) & ~Q(value_as_concept_id=0)))
     event_id, event_concept = _PDL1_EVENT_COLUMNS[table]
     return (names(list(_PDL1_ASSAY_BY_LOINC))
             & (~names(list(_PDL1_NUMERIC_SCORE_CODES)) | states_clone)

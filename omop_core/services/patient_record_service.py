@@ -4723,19 +4723,14 @@ def _pdl1_row_states_clone(row, code):
 
     Under the two codes that also carry a CPS/IC score projection only a
     textual or coded result is the clone question; a number, including one
-    whose unit normalization cleared it, is a score and names no assay. Raw
-    answer text kept only in ``value_source_value`` counts when it holds no
-    digit, so a score string left there is still not read as the clone.
+    whose unit normalization cleared it, is a score and names no assay.
     """
     if code not in _PDL1_NUMERIC_SCORE_CODES:
         return True
     if getattr(row, 'value_as_number', None) is not None:
         return False
-    if (getattr(row, 'value_as_string', None)
-            or getattr(row, 'value_as_concept_id', None)):
-        return True
-    raw = (getattr(row, 'value_source_value', None) or '').strip()
-    return bool(raw) and not any(ch.isdigit() for ch in raw)
+    return bool(getattr(row, 'value_as_string', None)
+                or getattr(row, 'value_as_concept_id', None))
 
 
 def _pdl1_unlinked(row, table):

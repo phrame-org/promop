@@ -750,7 +750,7 @@ def test_an_existing_alias_prevents_a_duplicate_choice():
 # --- #3125 review (adamblum, 2026-12-10) ---------------------------------
 
 
-def _seed_historical():
+def _seed_historical(saves_mapping=True):
     """Run the seed as a deploy does: no mapping-approval signal.
 
     ``_seed`` passes the live app registry, so saving the mapping fires
@@ -761,7 +761,7 @@ def _seed_historical():
 
     with mock.patch('omop_core.signals._project_field_sync') as project:
         _seed()
-    assert project.called, 'the seed no longer saves an approved mapping'
+    assert project.called is saves_mapping, 'mapping save expectation'
 
 
 def test_the_migration_writes_no_fact_and_keeps_a_pending_answer():
@@ -897,59 +897,6 @@ def _clone_recipe(code, status='approved'):
     return concept
 
 
-def test_the_migration_moves_a_clone_recipe_answer_to_the_mint():
-    """An answer the old recipe projected must not read back as its code's clone."""
-    concept = _clone_recipe('85147-7')
-    person = PersonFactory()
-    with suppress_patient_record_refresh():
-        answer = MeasurementFactory(
-            person=person, measurement_concept=concept,
-            measurement_source_value='85147-7', value_as_string='SP142',
-            measurement_date='2026-03-01')
-        report = MeasurementFactory(
-            person=person, measurement_concept=concept,
-            measurement_source_value='85147-7', value_as_string='Positive',
-            measurement_date='2026-01-01')
-        linked = _linked_measurement(
-            person, '85147-7', value_as_string='SP263',
-            measurement_date='2026-04-01')
-
-    _seed_historical()
-
-    answer.refresh_from_db()
-    report.refresh_from_db()
-    linked.refresh_from_db()
-    assert (answer.measurement_concept_id, answer.measurement_source_value,
-            str(answer.measurement_date)) == (
-        _concept().concept_id, CONCEPT_CODE, '2026-03-01')
-    assert report.measurement_source_value == '85147-7'
-    assert linked.measurement_source_value == '85147-7'
-    assert not _assay_facts(person).exists()
-    assert refresh_patient_record(person).pd_l1_assay == 'SP142'
-
-
-def test_a_newer_report_still_replaces_a_moved_answer():
-    concept = _clone_recipe('85147-7')
-    person = PersonFactory()
-    with suppress_patient_record_refresh():
-        MeasurementFactory(
-            person=person, measurement_concept=concept,
-            measurement_source_value='85147-7', value_as_string='SP142',
-            measurement_date='2026-01-01')
-        MeasurementFactory(
-            person=person, measurement_concept=_clone_concept('83057-0'),
-            measurement_source_value='83057-0', value_as_string='Positive',
-            measurement_date='2026-02-01')
-        MeasurementFactory(
-            person=person, measurement_concept=_clone_concept('99064-8'),
-            measurement_source_value='99064-8', value_as_string='Positive',
-            measurement_date='2026-03-01')
-
-    _seed_historical()
-
-    assert refresh_patient_record(person).pd_l1_assay == 'SP263'
-
-
 @pytest.mark.parametrize('status', ['rejected', 'proposed'])
 def test_a_non_approved_clone_question_recipe_is_kept(status):
     _clone_recipe('85147-7', status=status)
@@ -1017,17 +964,6 @@ def test_a_non_loinc_recipe_with_a_clone_like_code_keeps_its_projection():
     assert entry['projection']['concept_id'] == concept.concept_id
 
 
-@pytest.mark.parametrize(('raw', 'expected'), [('Positive', '28-8'), ('5 %', None)])
-def test_a_qualitative_result_in_the_source_value_names_the_clone(raw, expected):
-    person = PersonFactory()
-    MeasurementFactory(
-        person=person, measurement_concept=_clone_concept('83055-4'),
-        measurement_source_value='83055-4', value_as_number=None,
-        value_as_string=None, value_source_value=raw)
-
-    assert _get_biomarker_data(person).get('pd_l1_assay') == expected
-
-
 def _witness(person):
     from patient_portal import survey_record_mapping as srm
     found = srm._latest_field_fact(person, 'pd_l1_assay', {}, [])
@@ -1061,3 +997,48 @@ def test_the_witness_ignores_rows_the_reader_ignores():
 
     assert _witness(person) is None
     assert 'pd_l1_assay' not in _get_biomarker_data(person)
+
+
+def test_an_approved_clone_recipe_with_rows_is_kept(capsys):
+    """Its rows may be its own answers and clears; re-pointing would strand them."""
+    concept = _clone_recipe('85147-7')
+    person = PersonFactory()
+    with suppress_patient_record_refresh():
+        row = MeasurementFactory(
+            person=person, measurement_concept=concept,
+            measurement_source_value='85147-7', value_as_string='SP142',
+            measurement_date='2026-03-01')
+
+    _seed_historical(saves_mapping=False)
+
+    mapping = FieldConceptMapping.objects.get(field_name='pd_l1_assay')
+    assert (mapping.concept_code, mapping.status) == ('85147-7', 'approved')
+    row.refresh_from_db()
+    assert (row.measurement_concept_id, row.measurement_source_value) == (
+        concept.concept_id, '85147-7')
+    assert 'not re-pointed' in capsys.readouterr().out
+
+
+def test_a_raw_text_only_score_row_states_no_clone():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=_clone_concept('83055-4'),
+        measurement_source_value='83055-4', value_as_number=None,
+        value_as_string=None, value_source_value='Positive')
+
+    assert 'pd_l1_assay' not in _get_biomarker_data(person)
+    assert _witness(person) is None
+
+
+def test_the_witness_ignores_a_no_matching_concept_value():
+    ConceptFactory(
+        concept_id=0, concept_code='0', concept_name='No matching concept',
+        vocabulary=VocabularyFactory(vocabulary_id='None'))
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=_clone_concept('83054-7'),
+        measurement_source_value='83054-7', value_as_number=None,
+        value_as_string=None, value_as_concept_id=0)
+
+    assert 'pd_l1_assay' not in _get_biomarker_data(person)
+    assert _witness(person) is None
