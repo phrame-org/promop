@@ -1965,7 +1965,12 @@ _DESCENDANT_CACHE: dict[str, set[int] | None] = {}
 
 
 def clear_descendant_cache() -> None:
-    """Clear the SNOMED descendant cache (for tests)."""
+    """Clear the SNOMED descendant cache.
+
+    Called by vocabulary loaders after a successful load so that the next
+    derivation reads fresh hierarchy from the database.  Also called by
+    tests between cases to prevent cross-test pollution.
+    """
     _DESCENDANT_CACHE.clear()
 
 

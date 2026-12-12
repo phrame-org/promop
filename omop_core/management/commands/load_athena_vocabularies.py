@@ -794,6 +794,11 @@ class Command(EmbeddingLoadCommand):
             )
             self._log('  WARNING: field mappings were not resolved; '
                       'run manage.py resolve_field_concept_mappings.')
+            # The main vocabulary load already committed, so SNOMED concepts
+            # may be present even though field-mapping resolution failed.
+            # Clear the descendant cache unconditionally so the next
+            # derivation re-reads from the database.
+            clear_descendant_cache()
             return
         # SNOMED concepts may have arrived or changed: clear the per-process
         # descendant cache so that the next derivation reads fresh hierarchy.
