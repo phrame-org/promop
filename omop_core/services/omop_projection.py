@@ -497,11 +497,17 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     # reading a fact the record no longer asserts.
     if projection.get('affirmative_only') and (value is False or _is_empty(value)):
         if orders_current_state_answer(field_name, projection):
-            _retract_affirmative_facts(
+            retracted = _retract_affirmative_facts(
                 person, projection, type_concept_id, field_name=field_name,
                 as_of=as_of, as_of_datetime=as_of_datetime)
         else:
-            _retract_affirmative_facts(person, projection, type_concept_id)
+            retracted = _retract_affirmative_facts(person, projection, type_concept_id)
+        # An explicit Unknown says there is no evidence, so it is not a pin: with
+        # this answer's own rows withdrawn, derivation decides, and the record
+        # keeps no marker that would hide a recorded procedure (#3184). A No
+        # still stays pending: an occurrence cannot express it.
+        if projection.get('retract_by_answer_key') and _is_empty(value):
+            return retracted
         return False
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -851,7 +857,10 @@ def _own_affirmative_rows(person, projection, type_concept_id=None):
     Found by the recipe's own source value, so an imported diagnosis with the
     same concept is never one of them. The author rule is
     project_single_value's: a patient's rows are self-report, anyone else's are
-    the rest. None when the recipe cannot have written any.
+    the rest. A performed-procedure answer is the exception: its key alone
+    proves the row is the field's answer, so a No withdraws it whatever its
+    author type or the concept it was written under (#3184). None when the
+    recipe cannot have written any.
     """
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -859,6 +868,10 @@ def _own_affirmative_rows(person, projection, type_concept_id=None):
     if target not in _TARGET_CONFIG or concept_id is None or not source_value:
         return None
     model, _pk, concept_field, _date, type_field, src_field, _num, _str = _TARGET_CONFIG[target]
+    if projection.get('retract_by_answer_key'):
+        return model.objects.filter(
+            person=person, is_erroneous=False, **{src_field: source_value},
+        )
     fact_type = type_concept_id or projection.get('type_concept_id') or 32817
     rows = model.objects.filter(
         person=person, is_erroneous=False,
@@ -889,6 +902,9 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None, *, fiel
     A typed answer passes neither and is now. The withdrawal itself is kept
     (``_record_withdrawal``) so a later-applied older Yes can be ordered
     against it.
+
+    Returns whether the retraction was applied, which is what lets an explicit
+    Unknown release the field's pending marker (#3184).
     """
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -910,7 +926,7 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None, *, fiel
                          | Q(**{f'{datetime_field}__isnull': True, f'{date_field}__lt': as_of}))
             rows = rows.filter(older)
     if rows is None and not field_name:
-        return
+        return False
     try:
         with transaction.atomic():
             # The same lock the Yes path takes, so a No cannot evaluate its
@@ -926,6 +942,8 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None, *, fiel
                 del row._skip_patient_record_refresh
     except Exception:
         logger.warning('Could not retract the earlier affirmative fact; edit remains pending')
+        return False
+    return True
 
 
 def patient_self_report_type():

@@ -2260,10 +2260,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # A pinned current-state answer is never read back from
                     # OMOP, so it stays pending here as it does on the shared
                     # form; the two write paths must agree on what pending means.
-                    if (projection['omop_table'] in ('measurement', 'observation')
-                            and projection.get('value_kind') != 'json'
-                            and field not in PINNED_PROJECTION_FIELDS):
+                    # An explicit Unknown of a performed-procedure answer is
+                    # different: its rows are withdrawn and derivation decides,
+                    # so it must not keep a marker that hides a procedure
+                    # (#3184).
+                    unknown_answer = (projection.get('retract_by_answer_key')
+                                      and patch_data[field] is None)
+                    structured = (projection['omop_table'] in ('measurement', 'observation')
+                                  and projection.get('value_kind') != 'json'
+                                  and field not in PINNED_PROJECTION_FIELDS)
+                    if structured or unknown_answer:
                         projected.add(field)
+                    if structured:
                         from omop_core.services.omop_projection import projected_fact_id
                         fact_id = projected_fact_id(
                             person, field, patch_data[field], projection,

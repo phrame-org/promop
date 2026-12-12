@@ -985,6 +985,10 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
             # only the rows an earlier Yes wrote, never an imported procedure
             # coded with the same SNOMED code. Derivation reads by concept.
             entry['projection']['source_value'] = pinned_projection_source_value(row.field_name)
+            # The key alone identifies the answer's row: a No withdraws it
+            # whatever its author type or the concept a curator later mapped
+            # (#3184), and an Unknown keeps no marker.
+            entry['projection']['retract_by_answer_key'] = True
         if row.value_vocabulary and row.field_name not in _TAB_OWNED_ANSWER_SETS:
             options = titles.get(row.value_vocabulary) or ()
             if options:

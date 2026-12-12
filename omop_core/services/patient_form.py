@@ -1733,6 +1733,18 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     and direct[name] == previous_direct.get(name)):
                 side_effect_projections.pop(name)
                 current_state_echoes.add(name)
+        # A performed-procedure answer echoed unchanged is not an answer given
+        # now either: projecting it would write another procedure for a value
+        # nobody edited, and an Unknown echo would pin the field against a
+        # later import. A pending answer is a failed projection and is
+        # retried (#3184).
+        answer_echoes = set()
+        for name, projection in list(side_effect_projections.items()):
+            if (projection.get('retract_by_answer_key') and name in direct
+                    and name not in fact_dates and name not in pending_fields
+                    and direct[name] == previous_direct.get(name)):
+                side_effect_projections.pop(name)
+                answer_echoes.add(name)
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
@@ -1757,7 +1769,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         ecog_echoes = {'ecog_performance_status'} if ecog_echo else set()
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
-            - ecog_echoes - current_state_echoes
+            - ecog_echoes - current_state_echoes - answer_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1777,7 +1789,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
-            | current_state_echoes)
+            | current_state_echoes | answer_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))

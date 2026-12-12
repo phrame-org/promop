@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 51
+DERIVATION_VERSION = 52
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -3338,15 +3338,21 @@ def _get_performed_procedure_data(person: Person, snapshot: OmopSnapshot = None)
     """True for each field whose procedure hierarchy holds a performed procedure.
 
     A procedure counts when it is not entered in error and is not dated in the
-    future (a scheduled study has not been performed). Nothing is returned for
-    a field whose root is not in the loaded vocabulary, nor for a field with no
-    matching procedure: both leave the field unknown, never No.
+    future (a scheduled study has not been performed). The patient's own answer
+    is exempt from that gate: it is dated on the client's calendar day, which
+    can be the server's tomorrow, and it states the imaging happened rather than
+    scheduling it (#3184). Nothing is returned for a field whose root is not in
+    the loaded vocabulary, nor for a field with no matching procedure: both
+    leave the field unknown, never No.
     """
     snapshot = snapshot or _build_snapshot(person)
     today = timezone.localdate()
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+    answer_keys = {pinned_projection_source_value(f) for f in PERFORMED_PROCEDURE_ROOT_CODES}
     performed = [
         proc for proc in snapshot.procedures
-        if not proc.is_erroneous and proc.procedure_date and proc.procedure_date <= today
+        if not proc.is_erroneous and proc.procedure_date
+        and (proc.procedure_date <= today or proc.procedure_source_value in answer_keys)
     ]
     data = {}
     for field, root_code in PERFORMED_PROCEDURE_ROOT_CODES.items():
