@@ -149,10 +149,12 @@ def carry_answers(apps, schema_editor):
     # is then the only trace of an authored No, and it tells it apart from the
     # column's old default, which was never an answer (#3205). Only the latest
     # revision counts: a No the patient later corrected to Yes says nothing
-    # about a False that an import brought back afterwards.
+    # about a False that an import brought back afterwards. Ordered by time,
+    # not id: a copied patient keeps the original ``changed_at`` but gets new
+    # ids newest-first.
     latest_answer = (RecordRevision.objects.using(alias)
                      .filter(patient_record_id=OuterRef('pk'), field=FIELD)
-                     .order_by('-pk').values('new_value')[:1])
+                     .order_by('-changed_at', '-pk').values('new_value')[:1])
     # Locked: the pending list is rewritten whole, so a concurrent PATCH that
     # adds another field's marker between the read and the save must wait.
     rows = (PatientRecord.objects.using(alias).select_for_update()

@@ -664,6 +664,27 @@ def test_the_migration_ignores_a_no_the_patient_corrected_to_yes():
         patient_record_id=record.pk, changed_by='migration:0403').exists()
 
 
+def test_the_migration_orders_revisions_by_time_not_id():
+    """A copied patient keeps changed_at but gets ids newest-first."""
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+    older_yes = RecordRevision.objects.create(
+        patient_record_id=record.pk, field=FIELD, changed_by='42',
+        old_value='False', new_value='True')
+    newer_no = RecordRevision.objects.create(
+        patient_record_id=record.pk, field=FIELD, changed_by='42',
+        old_value='True', new_value='False')
+    RecordRevision.objects.filter(pk=older_yes.pk).update(
+        changed_at=timezone.now() - timedelta(days=1))
+    RecordRevision.objects.filter(pk=newer_no.pk).update(changed_at=timezone.now())
+
+    _run('carry_answers')
+
+    assert RecordRevision.objects.filter(
+        patient_record_id=record.pk, changed_by='migration:0403').exists()
+
+
 def test_the_reverse_refuses_once_an_answer_exists():
     record = PatientRecordFactory()
     PatientRecord.objects.filter(pk=record.pk).update(
