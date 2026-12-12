@@ -1089,7 +1089,10 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     lab_rows = _selected_lab_rows(person, patch)
     # A lab column the answer names need not carry a descriptor projection: the
     # reader's row still orders it (a pair's unit column, a legacy alias).
-    for field in set(projections) | (set(patch) & set(lab_rows)):
+    # pd_l1_assay's imported clones are read whatever its write recipe, so its
+    # fact witness runs without a projection too (#3125).
+    for field in (set(projections) | (set(patch) & set(lab_rows))
+                  | (set(patch) & {'pd_l1_assay'})):
         projection = projections.get(field)
         affirmative = orders_current_state_answer(field, projection)
         # A clear is ordered by `_own_clears_only`, except a current-state
@@ -1106,7 +1109,7 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                 newer.add(field)
             continue
         fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))
-                if projection else None)
+                if projection or field == 'pd_l1_assay' else None)
         row = lab_rows.get(field)
         if row is not None:
             # The row the field's own reader selects, which may be unusable in

@@ -999,7 +999,7 @@ def test_the_witness_ignores_rows_the_reader_ignores():
     assert 'pd_l1_assay' not in _get_biomarker_data(person)
 
 
-def test_an_approved_clone_recipe_with_rows_is_kept(capsys):
+def test_an_approved_clone_recipe_with_rows_is_kept(caplog):
     """Its rows may be its own answers and clears; re-pointing would strand them."""
     concept = _clone_recipe('85147-7')
     person = PersonFactory()
@@ -1016,7 +1016,7 @@ def test_an_approved_clone_recipe_with_rows_is_kept(capsys):
     row.refresh_from_db()
     assert (row.measurement_concept_id, row.measurement_source_value) == (
         concept.concept_id, '85147-7')
-    assert 'not re-pointed' in capsys.readouterr().out
+    assert 'not re-pointed' in caplog.text
 
 
 def test_a_raw_text_only_score_row_states_no_clone():
@@ -1042,3 +1042,51 @@ def test_the_witness_ignores_a_no_matching_concept_value():
 
     assert 'pd_l1_assay' not in _get_biomarker_data(person)
     assert _witness(person) is None
+
+
+@pytest.mark.parametrize(('concept_code', 'stored_code', 're_pointed'), [
+    ('85147-7', '105302-4', True),    # the concept is a clone question
+    ('105302-4', '85147-7', False),   # only the stale column says so
+])
+def test_the_recipe_is_classified_by_its_concept(concept_code, stored_code, re_pointed):
+    concept = ConceptFactory(concept_code=concept_code, vocabulary_id='LOINC')
+    FieldConceptMapping.objects.create(
+        field_name='pd_l1_assay', concept=concept, vocabulary_id='LOINC',
+        concept_code=stored_code, omop_table='measurement',
+        source_value=concept_code, value_kind='string', type_concept_id=32817,
+        status='approved', provenance='reviewer@example.com')
+
+    _seed()
+
+    mapping = FieldConceptMapping.objects.get(field_name='pd_l1_assay')
+    assert (mapping.concept_code == CONCEPT_CODE) is re_pointed
+
+
+def test_score_rows_do_not_keep_a_recipe_on_a_score_code():
+    concept = _clone_recipe('83054-7')
+    with suppress_patient_record_refresh():
+        MeasurementFactory(
+            person=PersonFactory(), measurement_concept=concept,
+            measurement_source_value='83054-7', value_as_number=12)
+
+    _seed()
+
+    assert FieldConceptMapping.objects.get(
+        field_name='pd_l1_assay').concept_code == CONCEPT_CODE
+
+
+def test_a_newer_clone_import_holds_back_a_questionnaire_without_a_projection():
+    """A kept clone recipe has no write projection; the witness still runs."""
+    from patient_portal import survey_record_mapping as srm
+    from datetime import date, datetime, timezone as dt_timezone
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person, measurement_concept=_clone_concept('85147-7'),
+        measurement_source_value='85147-7', value_as_string='Positive',
+        measurement_date='2026-05-01')
+
+    newer = srm._newer_fields(
+        {'pd_l1_assay': 'SP142'}, {}, {}, person, None, date(2026, 4, 1),
+        datetime(2026, 4, 1, tzinfo=dt_timezone.utc))
+
+    assert newer == {'pd_l1_assay'}

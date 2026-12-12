@@ -1920,8 +1920,9 @@ def build_writable_field_descriptor():
     # A recipe on a PD-L1 clone question (#3125): the question's code, not the
     # value under it, names the clone, so an answer stored there reads back as
     # that code's clone (SP142 under 85147-7 reads as 22C3). The 0405 migration
-    # re-points such a recipe to the local mint; one approved later is not used
-    # for writes, and the answer stays on the record.
+    # re-points such a recipe with no fact rows to the local mint; one it kept
+    # because it had rows, or one approved later, is not used for writes, and
+    # the answer stays on the record.
     from omop_core.services.patient_record_service import _PDL1_ASSAY_BY_LOINC
     pdl1 = descriptor.get('pd_l1_assay') or {}
     pdl1_projection = pdl1.get('projection') or {}

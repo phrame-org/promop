@@ -311,10 +311,12 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         if name == 'pd_l1_assay' and (
                 mapping['concept__vocabulary_id'] == 'LOINC'
                 and mapping['concept__concept_code'] in _PDL1_ASSAY_BY_LOINC):
-            # A recipe on a clone question is not used for writes, so every
-            # row under it is an import, which the import selector already
-            # ranks at import priority. Reading it here as well would give an
-            # import the local tie-break.
+            # A recipe on a clone question is not used for writes, so a row
+            # under it is read as an import, which the import selector already
+            # ranks at import priority; reading it here as well would give an
+            # import the local tie-break. Known exception: a recipe 0405 kept
+            # because it already had rows, whose own earlier answers read as
+            # the code's clone until they are moved (#3199).
             winner = _pdl1_assay_winner(snapshot)
             if winner is not None:
                 values['pd_l1_assay'] = winner[1]

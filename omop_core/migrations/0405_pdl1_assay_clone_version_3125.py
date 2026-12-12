@@ -29,11 +29,14 @@ mapping reads it back. The mapping and concept stay on rollback: deleting
 them would leave stored patient facts pointing at a concept that no longer
 exists.
 """
+import logging
 import re
 from datetime import date
 
 from django.db import migrations
 from django.db.models import Max
+
+logger = logging.getLogger(__name__)
 
 
 def _slug(text):
@@ -74,16 +77,28 @@ CLONE_CODES = (
 )
 
 
-def _recipe_rows(apps, recipe):
-    """How many fact rows sit under *recipe*'s own concept/source key."""
-    source = recipe.source_value or recipe.concept.concept_code
+#: Clone questions that also carry the CPS/IC score projection
+#: (``patient_record_service._PDL1_NUMERIC_SCORE_CODES``).
+SCORE_CODES = ('83054-7', '83055-4')
+
+
+def _recipe_rows(apps, recipe, code):
+    """How many fact rows under *recipe*'s concept/source key could be answers.
+
+    A numeric row under a score code is another field's CPS/IC score, which
+    the assay reader ignores, so it does not hold the recipe back.
+    """
+    source = recipe.source_value or code
     count = 0
     for model_name, concept_field, source_field in (
             ('Measurement', 'measurement_concept_id', 'measurement_source_value'),
             ('Observation', 'observation_concept_id', 'observation_source_value')):
         model = apps.get_model('omop_core', model_name)
-        count += model.objects.filter(**{
-            concept_field: recipe.concept_id, source_field: source}).count()
+        rows = model.objects.filter(**{
+            concept_field: recipe.concept_id, source_field: source})
+        if code in SCORE_CODES:
+            rows = rows.filter(value_as_number__isnull=True)
+        count += rows.count()
     return count
 
 
@@ -176,8 +191,9 @@ def seed_pdl1_assay_concept(apps, schema_editor):
             invalid_reason=None,
         )
 
-    # Replace the auto-proposed scoring-method recipe and a recipe on a clone
-    # question, but not another independently curated recipe: its
+    # Replace the auto-proposed scoring-method recipe and an approved recipe on
+    # a clone question with no fact rows, but not another independently
+    # curated recipe: its
     # concept/source key is where that curator's projected answers already
     # point.
     existing = FieldConceptMapping.objects.filter(field_name='pd_l1_assay').first()
@@ -196,26 +212,36 @@ def seed_pdl1_assay_concept(apps, schema_editor):
     # answer written under it would read back as that code's clone (SP142
     # saved under 85147-7 reads as 22C3). Only an approved recipe was used for
     # writes; a rejected or curator-proposed one is a curator's decision. The
-    # concept itself is read, as the write descriptor and reader do.
+    # concept itself is read, as the write descriptor and reader do; a row
+    # whose concept is not loaded falls back to its stored vocabulary/code.
+    if existing is not None and existing.concept_id is not None:
+        recipe_vocabulary = existing.concept.vocabulary_id
+        recipe_code = existing.concept.concept_code
+    elif existing is not None:
+        recipe_vocabulary, recipe_code = existing.vocabulary_id, existing.concept_code
+    else:
+        recipe_vocabulary = recipe_code = None
     is_clone_question = (
         existing is not None
         and existing.status == 'approved'
-        and existing.concept_id is not None
-        and existing.concept.vocabulary_id == 'LOINC'
-        and existing.concept.concept_code in CLONE_CODES
+        and recipe_vocabulary == 'LOINC'
+        and recipe_code in CLONE_CODES
     )
-    if is_clone_question:
-        rows = _recipe_rows(apps, existing)
+    if is_clone_question and existing.concept_id is not None:
+        rows = _recipe_rows(apps, existing, recipe_code)
         if rows:
             # Rows under the recipe may be answers it wrote or imported
             # reports, and they cannot be told apart safely here. Re-pointing
-            # would leave its answers and clears behind, so the recipe stays;
-            # it is no longer used for writes, and its rows read as imports.
-            print(
+            # would leave its answers and clears behind, so the recipe stays
+            # (#3199). It is no longer used for writes, and its rows read as
+            # imports, so an answer it wrote reads as the code's clone.
+            message = (
                 f'pd_l1_assay: the approved recipe on clone question '
-                f'{existing.concept.concept_code} has {rows} fact row(s); it is '
-                f'not re-pointed. Audit them before moving answers (#3125).'
+                f'{recipe_code} has {rows} fact row(s); it is not re-pointed. '
+                f'Audit them before moving answers (#3199).'
             )
+            logger.warning(message)
+            print(message)
             is_clone_question = False
     is_seed_proposal = (
         existing is not None and existing.status == 'proposed'
