@@ -632,6 +632,61 @@ def test_the_migration_records_a_cleared_answer_in_the_history():
     assert not RecordRevision.objects.filter(patient_record_id=default_false.pk, field=FIELD).exists()
 
 
+def test_the_migration_records_an_authored_no_whose_marker_was_cleared():
+    """A No that projected successfully has no marker; its history is the trace."""
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+    RecordRevision.objects.create(
+        patient_record_id=record.pk, field=FIELD, changed_by='42',
+        old_value='True', new_value='False')
+
+    _run('carry_answers')
+
+    revision = RecordRevision.objects.get(
+        patient_record_id=record.pk, field=FIELD, changed_by='migration:0403')
+    assert (revision.old_value, revision.new_value) == ('False', None)
+
+
+def test_the_migration_ignores_a_no_the_patient_corrected_to_yes():
+    """Only the latest revision describes the current False."""
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+    for old, new in (('True', 'False'), ('False', 'True')):
+        RecordRevision.objects.create(
+            patient_record_id=record.pk, field=FIELD, changed_by='42',
+            old_value=old, new_value=new)
+
+    _run('carry_answers')
+
+    assert not RecordRevision.objects.filter(
+        patient_record_id=record.pk, changed_by='migration:0403').exists()
+
+
+def test_the_migration_orders_revisions_by_time_not_id():
+    """A copied patient keeps changed_at but gets ids newest-first."""
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+    # The newer answer is inserted first, so it has the lower id while the
+    # older one keeps the older timestamp: id order alone would pick the Yes.
+    newer_no = RecordRevision.objects.create(
+        patient_record_id=record.pk, field=FIELD, changed_by='42',
+        old_value='True', new_value='False')
+    older_yes = RecordRevision.objects.create(
+        patient_record_id=record.pk, field=FIELD, changed_by='42',
+        old_value='False', new_value='True')
+    RecordRevision.objects.filter(pk=newer_no.pk).update(changed_at=timezone.now())
+    RecordRevision.objects.filter(pk=older_yes.pk).update(
+        changed_at=timezone.now() - timedelta(days=1))
+
+    _run('carry_answers')
+
+    assert RecordRevision.objects.filter(
+        patient_record_id=record.pk, changed_by='migration:0403').exists()
+
+
 def test_the_reverse_refuses_once_an_answer_exists():
     record = PatientRecordFactory()
     PatientRecord.objects.filter(pk=record.pk).update(
