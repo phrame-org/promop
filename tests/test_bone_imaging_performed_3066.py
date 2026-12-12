@@ -648,6 +648,22 @@ def test_the_migration_records_an_authored_no_whose_marker_was_cleared():
     assert (revision.old_value, revision.new_value) == ('False', None)
 
 
+def test_the_migration_ignores_a_no_the_patient_corrected_to_yes():
+    """Only the latest revision describes the current False."""
+    record = PatientRecordFactory()
+    PatientRecord.objects.filter(pk=record.pk).update(
+        bone_imaging_result=False, user_edited_fields=[])
+    for old, new in (('True', 'False'), ('False', 'True')):
+        RecordRevision.objects.create(
+            patient_record_id=record.pk, field=FIELD, changed_by='42',
+            old_value=old, new_value=new)
+
+    _run('carry_answers')
+
+    assert not RecordRevision.objects.filter(
+        patient_record_id=record.pk, changed_by='migration:0403').exists()
+
+
 def test_the_reverse_refuses_once_an_answer_exists():
     record = PatientRecordFactory()
     PatientRecord.objects.filter(pk=record.pk).update(
