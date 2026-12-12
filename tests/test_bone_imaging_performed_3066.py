@@ -682,8 +682,8 @@ def test_the_unknown_marker_migration_releases_only_an_unknown_answer(concepts):
     unknown = PatientRecordFactory()
     no = PatientRecordFactory()
     yes = PatientRecordFactory()
-    # The old writer could save Unknown while leaving the Yes procedure live;
-    # an imported procedure of another source value is not the answer's.
+    # An old marker cannot tell a real Unknown answer from one added without
+    # an answer, so the migration leaves the procedure rows alone.
     answer = _procedure(unknown.person, concepts['root'])
     ProcedureOccurrence.objects.filter(pk=answer.pk).update(
         procedure_source_value=_answer_source_value())
@@ -705,7 +705,7 @@ def test_the_unknown_marker_migration_releases_only_an_unknown_answer(concepts):
     assert unknown.user_edited_fields == ['tumor_stage']
     assert no.user_edited_fields == [FIELD]
     assert yes.user_edited_fields == [FIELD]
-    assert answer.is_erroneous is True
+    assert answer.is_erroneous is False
     assert imported.is_erroneous is False
     # The released record is re-derived by the default backfill cohort.
     assert unknown.derivation_version == 0
