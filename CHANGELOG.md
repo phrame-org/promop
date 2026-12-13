@@ -8,6 +8,15 @@ All notable changes to PRomop are documented here.
 
 ### Added
 
+- **`own_patient_person_id` on `GET /api/v1/user/` (security-relevant)** — the
+  `person_id` of the identity's own active `PatientUser` link, whatever else it is
+  (staff, org admin, doctor, analyst); null without a link, and nothing is ever
+  created for the asking. It lets the PHRAME phone apps offer the patient
+  experience (wearable code, summaries) to a provider's own record. `person_id`,
+  `is_patient` and `patient_person_for` are unchanged (still null for providers), so
+  routing and `PatientSelfScopePermission` treat providers as before; the field
+  grants no access, and the endpoints it leads to authorise as they always did.
+  Tests: `tests/test_own_patient_person_id.py`.
 - **Patient-only sign-up for an organization** — `Organization.allows_patient_only_signup`
   (org settings: "Allow patient sign-up (own record only)") lists the org in
   `signup-directory` and lets anyone register through `patient-signup/` with ONLY the
