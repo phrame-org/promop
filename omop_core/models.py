@@ -83,6 +83,15 @@ class Organization(models.Model):
         default=False,
         help_text="When true, patients may self-register via the org's public page.",
     )
+    allows_patient_only_signup = models.BooleanField(
+        default=False,
+        help_text="When true, anyone may self-register as a patient of this org "
+                  "(listed in the sign-up directory the mobile apps read) and "
+                  "receives ONLY the 'patient' role: their own record, never the "
+                  "org's other patients. Safe for a real org, unlike "
+                  "allows_patient_signup (public demo), which makes every signup "
+                  "a doctor. The two are mutually exclusive.",
+    )
     requires_signup_declarations = models.BooleanField(
         default=False,
         help_text="When true, a member accepting an invitation to a record of this org must "

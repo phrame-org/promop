@@ -15785,6 +15785,87 @@ class OrgPatientSignupTest(TestCase):
         self.assertIn(existing_record.id, visible_ids)
         self.assertGreaterEqual(len(visible_ids), 2)
 
+    def test_patient_only_signup_gets_patient_role_and_own_record_only(self):
+        from patient_portal.models import PatientUser
+        org = Organization.objects.create(
+            name='Real Org', slug='real-org', allows_patient_only_signup=True,
+        )
+        other = PatientRecord.objects.create(
+            person=Person.objects.create(person_id=77901), organization=org,
+        )
+        client = APIClient()
+        directory = client.get('/api/v1/orgs/signup-directory/')
+        self.assertIn({'name': 'Real Org', 'slug': 'real-org'}, directory.data)
+        resp = client.post('/api/v1/orgs/real-org/patient-signup/', {
+            'email': 'only-patient@test.com',
+            'password': 'Str0ng!Pass99',
+            'given_name': 'Own',
+            'family_name': 'Record',
+        })
+        self.assertEqual(resp.status_code, 201)
+        self.assertTrue(resp.data['email_verification_required'])
+        identity = Identity.objects.get(email='only-patient@test.com')
+        grants = GroupAccess.objects.filter(identity=identity, org=org)
+        self.assertEqual(list(grants.values_list('role', flat=True)), ['patient'])
+        self.assertFalse(GroupAccess.objects.filter(identity=identity, role='doctor').exists())
+        own = PatientUser.objects.get(identity=identity).person
+        client.force_authenticate(user=identity)
+        list_resp = client.get('/api/patient-info/')
+        self.assertEqual(list_resp.status_code, 200)
+        results = (
+            list_resp.data.get('results', list_resp.data)
+            if isinstance(list_resp.data, dict) else list_resp.data
+        )
+        visible = {r['id'] for r in results}
+        self.assertNotIn(other.id, visible)
+        self.assertEqual(visible, {PatientRecord.objects.get(person=own).id})
+        self.assertEqual(client.get(f'/api/patient-info/{other.id}/').status_code, 404)
+
+    def test_patient_only_signup_stays_patient_after_email_verification(self):
+        from patient_portal.api.email_verification import promote_trusted_domain_grants
+        org = Organization.objects.create(
+            name='Real Org', slug='real-org', allows_patient_only_signup=True,
+        )
+        APIClient().post('/api/v1/orgs/real-org/patient-signup/', {
+            'email': 'verify-me@test.com', 'password': 'Str0ng!Pass99',
+        })
+        identity = Identity.objects.get(email='verify-me@test.com')
+        self.assertEqual(promote_trusted_domain_grants(identity), 0)
+        self.assertTrue(GroupAccess.objects.filter(
+            identity=identity, org=org, role='patient').exists())
+
+    def test_patient_only_flag_wins_over_demo_flag_at_signup(self):
+        # The serializer refuses both together; a row set directly still
+        # gets 'patient'.
+        Organization.objects.create(
+            name='Both', slug='both-org', allows_patient_signup=True,
+            allows_patient_only_signup=True,
+        )
+        resp = APIClient().post('/api/v1/orgs/both-org/patient-signup/', {
+            'email': 'both@test.com', 'password': 'Str0ng!Pass99',
+        })
+        self.assertEqual(resp.status_code, 201)
+        roles = GroupAccess.objects.filter(
+            identity__email='both@test.com').values_list('role', flat=True)
+        self.assertEqual(list(roles), ['patient'])
+
+    def test_org_with_neither_flag_absent_from_directory(self):
+        directory = APIClient().get('/api/v1/orgs/signup-directory/')
+        self.assertNotIn(self.no_signup_org.slug, [o['slug'] for o in directory.data])
+
+    def test_serializer_refuses_both_signup_flags(self):
+        from patient_portal.api.serializers import OrganizationSerializer
+        ser = OrganizationSerializer(
+            self.org, data={'allows_patient_only_signup': True}, partial=True,
+        )
+        self.assertFalse(ser.is_valid())
+        ser = OrganizationSerializer(
+            self.org,
+            data={'allows_patient_only_signup': True, 'allows_patient_signup': False},
+            partial=True,
+        )
+        self.assertTrue(ser.is_valid(), ser.errors)
+
     def test_signup_disabled_returns_403(self):
         resp = APIClient().post('/api/v1/orgs/no-signup-org/patient-signup/', {
             'email': 'blocked@test.com',
