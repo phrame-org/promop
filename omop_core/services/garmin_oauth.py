@@ -346,6 +346,55 @@ def deregister(access_token, *, session=None):
           headers=_bearer(access_token), expect_json=False)
 
 
+# ── Backfill: history, pushed to the webhook ────────────────────────────────
+
+#: The longest span one Garmin backfill request may cover.
+BACKFILL_MAX_DAYS = 90
+
+#: The permission a patient granted -> the summary types this server reads from
+#: it (``_READERS``), named as Garmin's backfill route names them.
+BACKFILL_TYPES = {
+    'HEALTH_EXPORT': ('dailies', 'sleeps', 'hrv', 'pulseOx', 'respiration', 'bodyComps',
+                      'bloodPressures', 'userMetrics', 'healthSnapshot'),
+    'ACTIVITY_EXPORT': ('activities',),
+}
+
+
+def backfill_types(permissions):
+    """The summary types to ask for, given what the patient allowed."""
+    allowed = set(permissions or [])
+    return [kind for permission, kinds in BACKFILL_TYPES.items() if permission in allowed for kind in kinds]
+
+
+def request_backfill(access_token, permissions, *, days=BACKFILL_MAX_DAYS, now=None, session=None):
+    """Ask Garmin to push the last ``days`` days of each summary type to the webhook.
+
+    Garmin answers each request with 202 and sends the history later, in the
+    same pushes as new data, so nothing is stored here. Returns
+    ``(requested, failed)``: the types Garmin accepted and those it refused
+    (a range already asked for is refused, which is harmless).
+    """
+    days = max(1, min(int(days), BACKFILL_MAX_DAYS))
+    end = int((now or timezone.now()).timestamp())
+    start = end - days * 86400
+    own = session is None
+    session = session or _session()
+    requested, failed = [], []
+    try:
+        for kind in backfill_types(permissions):
+            try:
+                _call('POST', f'{API_BASE}/backfill/{kind}', session=session, expect_json=False,
+                      headers=_bearer(access_token),
+                      params={'summaryStartTimeInSeconds': start, 'summaryEndTimeInSeconds': end})
+                requested.append(kind)
+            except GarminOAuthError:
+                failed.append(kind)
+    finally:
+        if own:
+            session.close()
+    return requested, failed
+
+
 # ── Tokens at rest ──────────────────────────────────────────────────────────
 
 def _fernet():
