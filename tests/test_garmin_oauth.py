@@ -661,54 +661,41 @@ def test_a_health_snapshots_sdrr_is_sdnn_and_a_days_snapshots_are_averaged():
 
 # ── Backfill: asking Garmin to push history ─────────────────────────────────
 
-def test_backfill_asks_for_each_type_the_patient_allowed_over_the_last_ninety_days():
+def test_backfill_asks_for_one_type_over_the_window_with_the_bearer_token():
     now = timezone.now()
-    kinds = go.backfill_types(['HEALTH_EXPORT'])
-    session = FakeSession(*[FakeResponse(202) for _ in kinds])
-    requested, failed = go.request_backfill(ACCESS, ['HEALTH_EXPORT'], now=now, session=session)
-    assert requested == kinds and failed == []
-    assert 'dailies' in kinds and 'bloodPressures' in kinds and 'bodyComps' in kinds
-    first = session.calls[0]
-    assert first.method == 'POST'
-    assert first.url == f'{go.API_BASE}/backfill/{kinds[0]}'
-    assert first.headers['Authorization'] == f'Bearer {ACCESS}'
-    end = int(now.timestamp())
-    assert first.params == {'summaryStartTimeInSeconds': end - 90 * 86400, 'summaryEndTimeInSeconds': end}
+    start, end = go.backfill_window(now=now)
+    session = FakeSession(FakeResponse(202))
+    go.request_backfill_type(ACCESS, 'dailies', start, end, session=session)
+    call = session.calls[0]
+    assert call.method == 'POST'
+    assert call.url == f'{go.API_BASE}/backfill/dailies'
+    assert call.headers['Authorization'] == f'Bearer {ACCESS}'
+    assert call.params == {'summaryStartTimeInSeconds': int(now.timestamp()) - 90 * 86400,
+                           'summaryEndTimeInSeconds': int(now.timestamp())}
     assert not session.closed   # a session passed in is the caller's to close
 
 
-def test_backfill_never_asks_for_more_than_ninety_days_or_less_than_one():
+def test_the_window_is_never_more_than_ninety_days_or_less_than_one():
     now = timezone.now()
     for asked, expected in ((500, 90), (0, 1), (30, 30)):
-        session = FakeSession(*[FakeResponse(202) for _ in go.backfill_types(['ACTIVITY_EXPORT'])])
-        go.request_backfill(ACCESS, ['ACTIVITY_EXPORT'], days=asked, now=now, session=session)
-        end = int(now.timestamp())
-        assert session.calls[0].params['summaryStartTimeInSeconds'] == end - expected * 86400
+        start, end = go.backfill_window(asked, now=now)
+        assert end - start == expected * 86400
 
 
 def test_backfill_asks_only_for_what_the_permissions_cover():
     assert go.backfill_types([]) == []
     assert go.backfill_types(['MCT_EXPORT']) == []
     assert go.backfill_types(['ACTIVITY_EXPORT']) == ['activities']
-    assert set(go.backfill_types(['HEALTH_EXPORT', 'ACTIVITY_EXPORT'])) >= {'dailies', 'sleeps', 'activities'}
+    both = go.backfill_types(['HEALTH_EXPORT', 'ACTIVITY_EXPORT'])
+    assert {'dailies', 'sleeps', 'bloodPressures', 'bodyComps', 'activities'} <= set(both)
 
 
-def test_a_type_garmin_refuses_is_reported_and_the_rest_are_still_asked():
-    kinds = go.backfill_types(['HEALTH_EXPORT'])
-    answers = [FakeResponse(409 if i == 1 else 202) for i in range(len(kinds))]   # 409: already asked for
-    requested, failed = go.request_backfill(ACCESS, ['HEALTH_EXPORT'], session=FakeSession(*answers))
-    assert failed == [kinds[1]]
-    assert requested == [k for i, k in enumerate(kinds) if i != 1]
+def test_a_refusal_carries_garmins_own_status_so_a_busy_account_can_be_told_from_a_duplicate():
+    for status in (409, 429, 502):
+        with pytest.raises(go.GarminOAuthError) as caught:
+            go.request_backfill_type(ACCESS, 'dailies', 1, 2, session=FakeSession(FakeResponse(status)))
+        assert caught.value.upstream == status
 
 
-def test_backfill_with_no_permission_calls_nothing():
-    session = FakeSession()
-    assert go.request_backfill(ACCESS, [], session=session) == ([], [])
-    assert session.calls == []
-
-
-def test_backfill_closes_the_session_it_made(monkeypatch):
-    session = FakeSession()
-    monkeypatch.setattr(go, '_session', lambda: session)
-    go.request_backfill(ACCESS, [])
-    assert session.closed
+def test_requests_a_minute_apart_stay_inside_garmins_allowance():
+    assert go.BACKFILL_SPACING_SECONDS >= 60

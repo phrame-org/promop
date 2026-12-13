@@ -35927,66 +35927,122 @@ class GarminOAuthEndpointTest(TestCase):
     # ── Backfill: asking Garmin for history ─────────────────────────────────
 
     BACKFILL = '/api/v1/garmin/backfill/'
+    QUEUE = 'patient_portal.tasks.garmin_backfill_type_task.apply_async'
 
     def test_backfill_needs_a_connected_garmin_account(self):
         response = self._as(self.identity).post(self.BACKFILL, {}, format='json')
         self.assertEqual(response.status_code, 404)
 
-    def test_backfill_asks_garmin_for_the_history_of_the_callers_own_connection(self):
+    def test_backfill_queues_one_task_per_type_a_minute_apart(self):
         from unittest import mock
+        from omop_core.services import garmin_oauth
         self._connect()
-        with mock.patch('omop_core.services.garmin_oauth.request_backfill',
-                        return_value=(['dailies', 'sleeps'], ['hrv'])) as ask:
+        with mock.patch(self.QUEUE) as queue:
             response = self._as(self.identity).post(self.BACKFILL, {'days': 30}, format='json')
         self.assertEqual(response.status_code, 202, response.data)
-        self.assertEqual(response.data, {'requested': ['dailies', 'sleeps'], 'failed': ['hrv'], 'days': 30})
-        args, kwargs = ask.call_args
-        self.assertEqual(args[0], 'access-AAAA')
-        self.assertEqual(args[1], ['HEALTH_EXPORT'])
-        self.assertEqual(kwargs['days'], 30)
+        kinds = garmin_oauth.backfill_types(['HEALTH_EXPORT'])
+        self.assertEqual(response.data['requested'], kinds)
+        self.assertEqual(response.data['days'], 30)
+        self.assertEqual(queue.call_count, len(kinds))
+        delays = [c.kwargs['countdown'] for c in queue.call_args_list]
+        self.assertEqual(delays, [i * garmin_oauth.BACKFILL_SPACING_SECONDS for i in range(len(kinds))])
+        person_id, kind, start, end = queue.call_args_list[0].kwargs['args']
+        self.assertEqual((person_id, kind), (self.person.person_id, kinds[0]))
+        self.assertEqual(end - start, 30 * 86400)
 
     def test_backfill_defaults_to_ninety_days(self):
         from unittest import mock
         self._connect()
-        with mock.patch('omop_core.services.garmin_oauth.request_backfill', return_value=(['dailies'], [])) as ask:
+        with mock.patch(self.QUEUE) as queue:
             response = self._as(self.identity).post(self.BACKFILL, {}, format='json')
         self.assertEqual(response.data['days'], 90)
-        self.assertEqual(ask.call_args.kwargs['days'], 90)
+        _, _, start, end = queue.call_args_list[0].kwargs['args']
+        self.assertEqual(end - start, 90 * 86400)
 
     def test_backfill_refuses_a_span_garmin_would_not_take(self):
-        self._connect()
         from django.core.cache import cache
+        from unittest import mock
+        self._connect()
         for days in (0, 91, 'many', -5):
             cache.clear()   # the hourly limit counts refused asks too
-            response = self._as(self.identity).post(self.BACKFILL, {'days': days}, format='json')
+            with mock.patch(self.QUEUE) as queue:
+                response = self._as(self.identity).post(self.BACKFILL, {'days': days}, format='json')
             self.assertEqual(response.status_code, 400, days)
+            queue.assert_not_called()
 
-    def test_backfill_is_limited_to_a_few_asks_an_hour(self):
+    def test_backfill_without_a_data_permission_says_so_and_queues_nothing(self):
         from unittest import mock
-        self._connect()
-        with mock.patch('omop_core.services.garmin_oauth.request_backfill', return_value=(['dailies'], [])):
-            codes = [self._as(self.identity).post(self.BACKFILL, {}, format='json').status_code for _ in range(4)]
-        self.assertEqual(codes, [202, 202, 202, 429])
-
-    def test_backfill_that_garmin_refuses_entirely_is_a_bad_gateway(self):
-        from unittest import mock
-        self._connect()
-        with mock.patch('omop_core.services.garmin_oauth.request_backfill', return_value=([], ['dailies'])):
+        self._connect(permissions=['MCT_EXPORT'])
+        with mock.patch(self.QUEUE) as queue:
             response = self._as(self.identity).post(self.BACKFILL, {}, format='json')
-        self.assertEqual(response.status_code, 502)
-        self.assertIn('did not accept', response.data['error'])
+        self.assertEqual(response.status_code, 400)
+        queue.assert_not_called()
 
     def test_backfill_never_touches_another_patients_connection(self):
         from unittest import mock
         self._connect(person=self.other_person, garmin_user='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
-        with mock.patch('omop_core.services.garmin_oauth.request_backfill') as ask:
+        with mock.patch(self.QUEUE) as queue:
             response = self._as(self.identity).post(self.BACKFILL, {}, format='json')
         self.assertEqual(response.status_code, 404)
-        ask.assert_not_called()
+        queue.assert_not_called()
 
     def test_backfill_is_not_for_anonymous_callers_or_providers(self):
         self.assertIn(APIClient().post(self.BACKFILL, {}, format='json').status_code, (401, 403))
         self.assertEqual(self._as(self.provider).post(self.BACKFILL, {}, format='json').status_code, 403)
+
+    def test_backfill_is_limited_to_a_few_asks_an_hour(self):
+        from unittest import mock
+        self._connect()
+        with mock.patch(self.QUEUE):
+            codes = [self._as(self.identity).post(self.BACKFILL, {}, format='json').status_code for _ in range(4)]
+        self.assertEqual(codes, [202, 202, 202, 429])
+
+    # What each queued task does with Garmin's answer.
+
+    def _run_task(self, side_effect=None):
+        from unittest import mock
+        from patient_portal.tasks import garmin_backfill_type_task as task
+        with mock.patch('omop_core.services.garmin_oauth.request_backfill_type', side_effect=side_effect) as ask, \
+                mock.patch.object(task, 'retry', side_effect=RuntimeError('retry')) as retry:
+            try:
+                result = task.run(self.person.person_id, 'dailies', 100, 200)
+            except RuntimeError as exc:
+                result = str(exc)
+        return result, ask, retry
+
+    def _garmin_error(self, upstream):
+        from omop_core.services.garmin_oauth import GarminOAuthError
+        return GarminOAuthError('no', 502, upstream=upstream)
+
+    def test_a_task_asks_garmin_with_the_patients_token(self):
+        self._connect()
+        result, ask, _ = self._run_task()
+        self.assertEqual(result, 'requested')
+        self.assertEqual(ask.call_args.args, ('access-AAAA', 'dailies', 100, 200))
+
+    def test_a_task_does_nothing_for_a_patient_who_disconnected(self):
+        result, ask, _ = self._run_task()
+        self.assertEqual(result, 'disconnected')
+        ask.assert_not_called()
+
+    def test_a_task_waits_and_tries_again_when_garmin_says_too_many_requests_or_errs(self):
+        self._connect()
+        for upstream in (429, 502, 500):
+            result, _, retry = self._run_task(side_effect=self._garmin_error(upstream))
+            self.assertEqual(result, 'retry', upstream)
+            self.assertEqual(retry.call_args.kwargs['countdown'], 90)
+
+    def test_a_task_treats_a_range_garmin_already_has_as_done(self):
+        self._connect()
+        result, _, retry = self._run_task(side_effect=self._garmin_error(409))
+        self.assertEqual(result, 'already_requested')
+        retry.assert_not_called()
+
+    def test_a_task_gives_up_on_a_real_refusal(self):
+        self._connect()
+        result, _, retry = self._run_task(side_effect=self._garmin_error(403))
+        self.assertEqual(result, 'refused')
+        retry.assert_not_called()
 
     # ── Status and start ────────────────────────────────────────────────────
 

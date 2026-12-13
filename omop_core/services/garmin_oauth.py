@@ -89,10 +89,12 @@ UNEXPECTED = 'Garmin Connect returned an answer this server could not read.'
 class GarminOAuthError(Exception):
     """A step that cannot go on. The message is fixed wording, safe to show."""
 
-    def __init__(self, message, status=502):
+    def __init__(self, message, status=502, upstream=None):
         super().__init__(message)
         self.message = message
         self.status = status
+        # Garmin's own status code, when the error is its refusal (None otherwise).
+        self.upstream = upstream
 
 
 @dataclass(frozen=True)
@@ -242,7 +244,8 @@ def _call(method, url, *, session=None, expect_json=True, **kwargs):
         if not 200 <= response.status_code < 300:
             logger.warning('garmin_oauth_refused url=%s status=%s', url, response.status_code)
             status = 400 if response.status_code in (400, 401, 403) else 502
-            raise GarminOAuthError(DENIED if status == 400 else UNREACHABLE, status)
+            raise GarminOAuthError(DENIED if status == 400 else UNREACHABLE, status,
+                                   upstream=response.status_code)
         if not expect_json:
             return None
         try:
@@ -366,33 +369,29 @@ def backfill_types(permissions):
     return [kind for permission, kinds in BACKFILL_TYPES.items() if permission in allowed for kind in kinds]
 
 
-def request_backfill(access_token, permissions, *, days=BACKFILL_MAX_DAYS, now=None, session=None):
-    """Ask Garmin to push the last ``days`` days of each summary type to the webhook.
+#: Garmin limits how much history one account may ask for per minute, and answers
+#: 429 beyond it: one 90-day request a minute is inside it, ten at once is not.
+BACKFILL_SPACING_SECONDS = 70
 
-    Garmin answers each request with 202 and sends the history later, in the
-    same pushes as new data, so nothing is stored here. Returns
-    ``(requested, failed)``: the types Garmin accepted and those it refused
-    (a range already asked for is refused, which is harmless).
-    """
+
+def backfill_window(days=BACKFILL_MAX_DAYS, now=None):
+    """(start, end) in epoch seconds for the last ``days`` days (1 to 90)."""
     days = max(1, min(int(days), BACKFILL_MAX_DAYS))
     end = int((now or timezone.now()).timestamp())
-    start = end - days * 86400
-    own = session is None
-    session = session or _session()
-    requested, failed = [], []
-    try:
-        for kind in backfill_types(permissions):
-            try:
-                _call('POST', f'{API_BASE}/backfill/{kind}', session=session, expect_json=False,
-                      headers=_bearer(access_token),
-                      params={'summaryStartTimeInSeconds': start, 'summaryEndTimeInSeconds': end})
-                requested.append(kind)
-            except GarminOAuthError:
-                failed.append(kind)
-    finally:
-        if own:
-            session.close()
-    return requested, failed
+    return end - days * 86400, end
+
+
+def request_backfill_type(access_token, kind, start, end, *, session=None):
+    """Ask Garmin to push one summary type for [start, end] to the webhook.
+
+    Garmin answers 202 and sends the history later, in the same pushes as new
+    data, so nothing is stored here. Raises GarminOAuthError; its ``upstream``
+    is Garmin's status (409: that range was already asked for; 429: too many
+    requests this minute).
+    """
+    _call('POST', f'{API_BASE}/backfill/{kind}', session=session, expect_json=False,
+          headers=_bearer(access_token),
+          params={'summaryStartTimeInSeconds': start, 'summaryEndTimeInSeconds': end})
 
 
 # ── Tokens at rest ──────────────────────────────────────────────────────────
