@@ -16,7 +16,10 @@ All notable changes to PRomop are documented here.
   this is how history arrives. The caller must be signed in as a patient and have a
   connected Garmin account; it stores nothing itself, the history comes through the
   same webhook and reader as new data, and a day sent twice is not counted twice.
-  Limited to 3 asks an hour. Tests: `tests/test_garmin_oauth.py` (what is sent to
+  Garmin limits the history one account may ask for per minute (it answers 429 to ten
+  90-day requests at once), so one background task per type is queued a minute apart
+  (about ten minutes for everything), each retrying on Garmin's 429. Limited to 3 asks
+  an hour. Tests: `tests/test_garmin_oauth.py` (what is sent to
   Garmin) and `GarminOAuthEndpointTest` (who may ask, and the answers).
 - **`own_patient_person_id` on `GET /api/v1/user/` (security-relevant)** — the
   `person_id` of the identity's own active `PatientUser` link, whatever else it is

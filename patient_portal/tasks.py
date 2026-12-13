@@ -125,3 +125,46 @@ def sync_oura_account_task(connection_id: int) -> str:
             outcome = f'refused-{code}'
     log.info('oura_background_sync connection_id=%s outcome=%s', connection_id, outcome)
     return outcome
+
+
+@shared_task(name='patient_portal.garmin_backfill_type', bind=True, max_retries=6)
+def garmin_backfill_type_task(self, person_id: int, kind: str, start: int, end: int) -> str:
+    """Ask Garmin for one summary type of a patient's history (patient_portal.api.garmin_oauth.backfill).
+
+    One type per task, queued a minute apart: Garmin answers 429 when an account
+    asks for more history than its per-minute allowance. A 429 or a Garmin error
+    is tried again after a minute and a half; a range Garmin already has (409)
+    is done; any other refusal is logged and given up. Returns what happened.
+    """
+    import logging
+
+    from django.db import transaction
+
+    from omop_core.models import GarminConnection
+    from omop_core.services import garmin_oauth
+
+    logger = logging.getLogger(__name__)
+    with transaction.atomic():
+        row = GarminConnection.objects.select_for_update().filter(person_id=person_id).first()
+        if row is None:
+            return 'disconnected'
+        try:
+            access = garmin_oauth.usable_access_token(row)
+        except garmin_oauth.GarminOAuthError:
+            logger.warning('garmin_backfill_token person_id=%s kind=%s', person_id, kind)
+            return 'no_token'
+    try:
+        garmin_oauth.request_backfill_type(access, kind, start, end)
+    except garmin_oauth.GarminOAuthError as exc:
+        upstream = exc.upstream
+        if upstream == 409:
+            return 'already_requested'
+        if upstream == 429 or upstream is None or upstream >= 500:
+            if self.request.retries < self.max_retries:
+                raise self.retry(exc=exc, countdown=90)
+            logger.warning('garmin_backfill_gave_up person_id=%s kind=%s upstream=%s', person_id, kind, upstream)
+            return 'gave_up'
+        logger.warning('garmin_backfill_refused person_id=%s kind=%s upstream=%s', person_id, kind, upstream)
+        return 'refused'
+    logger.info('garmin_backfill_requested person_id=%s kind=%s', person_id, kind)
+    return 'requested'

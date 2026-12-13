@@ -165,9 +165,12 @@ def backfill(request):
     """Ask Garmin to send the caller's history (up to 90 days) to the webhook.
 
     Garmin answers at once and pushes the summaries over the next minutes, as
-    it does new data, so this stores nothing itself. JSON body (optional):
-    ``days``, 1 to 90 (default 90). Answers 202 with the summary types Garmin
-    accepted; 404 when no Garmin account is connected.
+    it does new data, so this stores nothing itself. Garmin limits how much an
+    account may ask for per minute, so one task per summary type is queued a
+    minute apart (``patient_portal.tasks.garmin_backfill_type_task``) and the
+    history arrives over about ``minutes``. JSON body (optional): ``days``, 1 to
+    90 (default 90). Answers 202 with the types queued; 404 when no Garmin
+    account is connected.
     """
     person, refusal = _own_person(request)
     if refusal is not None:
@@ -180,24 +183,24 @@ def backfill(request):
         return Response({'error': 'days must be a whole number from 1 to 90.'}, status=status.HTTP_400_BAD_REQUEST)
     if not 1 <= days <= garmin_oauth.BACKFILL_MAX_DAYS:
         return Response({'error': 'days must be a whole number from 1 to 90.'}, status=status.HTTP_400_BAD_REQUEST)
-    # The row is locked across the token refresh, as everywhere a token is used.
-    with transaction.atomic():
-        row = GarminConnection.objects.select_for_update().filter(person=person).first()
-        if row is None:
-            return Response({'error': 'Connect your Garmin account first.'}, status=status.HTTP_404_NOT_FOUND)
-        try:
-            access = garmin_oauth.usable_access_token(row)
-        except garmin_oauth.GarminOAuthError as exc:
-            return Response({'error': exc.message}, status=exc.status)
-        permissions = list(row.permissions or [])
-    requested, failed = garmin_oauth.request_backfill(access, permissions, days=days)
-    logger.info('garmin_backfill person_id=%s days=%s requested=%s failed=%s',
-                person.person_id, days, len(requested), len(failed))
-    if not requested:
-        message = ('Your Garmin account did not allow health or activity data to be shared.'
-                   if not failed else 'Garmin did not accept the request. It may already be sending this history; try again later.')
-        return Response({'error': message, 'requested': [], 'failed': failed}, status=status.HTTP_502_BAD_GATEWAY)
-    return Response({'requested': requested, 'failed': failed, 'days': days}, status=status.HTTP_202_ACCEPTED)
+    row = GarminConnection.objects.filter(person=person).first()
+    if row is None:
+        return Response({'error': 'Connect your Garmin account first.'}, status=status.HTTP_404_NOT_FOUND)
+    kinds = garmin_oauth.backfill_types(row.permissions)
+    if not kinds:
+        return Response({'error': 'Your Garmin account did not allow health or activity data to be shared.'},
+                        status=status.HTTP_400_BAD_REQUEST)
+    # One task per type, a minute apart: Garmin limits the history an account may ask for per minute.
+    from patient_portal.tasks import garmin_backfill_type_task
+
+    start, end = garmin_oauth.backfill_window(days)
+    for i, kind in enumerate(kinds):
+        garmin_backfill_type_task.apply_async(
+            args=[person.person_id, kind, start, end], countdown=i * garmin_oauth.BACKFILL_SPACING_SECONDS)
+    minutes = max(1, round(len(kinds) * garmin_oauth.BACKFILL_SPACING_SECONDS / 60))
+    logger.info('garmin_backfill_queued person_id=%s days=%s types=%s', person.person_id, days, len(kinds))
+    return Response({'requested': kinds, 'failed': [], 'days': days, 'minutes': minutes},
+                    status=status.HTTP_202_ACCEPTED)
 
 
 def _back(outcome):
