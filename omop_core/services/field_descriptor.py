@@ -70,7 +70,7 @@ _EDITABLE_TREATMENT_FIELDS = frozenset({
     'supportive_therapies', 'supportive_therapy_start_date',
     'supportive_therapy_end_date', 'supportive_therapy_intent',
     'supportive_therapy_date',
-    # Concomitant medication (editable; no_concomitant_medication_status is computed)
+    # Concomitant medication (editable; no_concomitant_medication_status is not)
     'concomitant_medication_date', 'concomitant_medications',
     'concomitant_medication_details',
     # Other editable treatment fields
@@ -137,7 +137,9 @@ _COMPUTED_THERAPY_EXPLANATIONS = {
     'refractory_status': 'Computed from therapy line outcomes',
     'washout_period_duration': 'Computed from last therapy received',
     'line_of_therapy': 'Derived from therapy line Episode records',
-    'no_concomitant_medication_status': 'Computed negation of concomitant medication presence',
+    # Reserved for a computed negation; nothing derives it yet, so it is null
+    # (unknown) unless a row was written directly.
+    'no_concomitant_medication_status': 'Not derived in the current code; null unless written directly',
     'english_speak': 'Derived from PersonLanguageSkill rows for this language',
     'english_read': 'Derived from PersonLanguageSkill rows for this language',
     'english_write': 'Derived from PersonLanguageSkill rows for this language',

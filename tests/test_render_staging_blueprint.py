@@ -29,7 +29,9 @@ def test_staging_reuses_existing_web_settings_and_shares_broker():
     assert web_env['CELERY_BROKER_URL'] == worker_env['CELERY_BROKER_URL']
     assert web_env['CELERY_RESULT_BACKEND'] == worker_env['CELERY_RESULT_BACKEND']
     assert web_env['DEBUG']['value'] == 'False'
-    assert web_env['ALLOWED_HOSTS']['value'] == 'promop-staging.onrender.com'
+    # Dashboard-managed: a value here would be put back by every Blueprint
+    # sync and drop the custom domain staging also answers on.
+    assert web_env['ALLOWED_HOSTS'] == {'key': 'ALLOWED_HOSTS', 'sync': False}
     # Staging itself, and the phr installation it hosts identity for (phr#43).
     assert web_env['CORS_ALLOWED_ORIGINS']['value'] == (
         'https://promop-staging.onrender.com,https://phr-7kf7.onrender.com'

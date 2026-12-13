@@ -942,3 +942,55 @@ def test_a_disease_tab_count_ignores_a_field_the_page_never_lists(world):
     FieldConceptMapping.objects.filter(pk=hidden.mapping_id).update(status='approved')
     assert custom_field_values.shown_to_patient(['shown_note'], 'Diffuse large B-cell lymphoma') == ['shown_note']
     assert shown.pk
+
+
+# --- a reject-only PATCH of a created field (#3063) ---------------------------------------
+
+def reject_only(client, name='frailty_note'):
+    return client.patch(ME, {'custom_fields': {name: None}, 'rejected_proposals': [f'custom_fields.{name}'],
+                             'reject_only': True}, format='json')
+
+
+def test_a_reject_only_patch_rejects_a_proposed_created_field(world):
+    person, record = world
+    created = field('frailty_note')
+    with suppress_patient_record_refresh():
+        observed(person, created, 'frail')
+    derive(person)
+    client = signed_in(person, record.organization)
+
+    response = reject_only(client)
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == []
+    assert ProposalRejection.objects.filter(person=person, field_name=MARK).exists()
+    assert client.get(ME).json()['patient_info']['provisional_fields'] == {}
+
+
+def test_a_reject_only_patch_keeps_a_created_value_approved_since(world):
+    person, record = world
+    created = field('frailty_note')
+    with suppress_patient_record_refresh():
+        observed(person, created, 'frail')
+    derive(person)
+    PatientRecord.objects.filter(person=person).update(custom_fields={'frailty_note': 'approved'})
+    client = signed_in(person, record.organization)
+
+    response = reject_only(client)
+
+    assert response.status_code == 200, response.content
+    assert response.json()['not_rejected'] == [MARK]
+    assert PatientRecord.objects.get(person=person).custom_fields == {'frailty_note': 'approved'}
+    assert not ProposalRejection.objects.exists()
+
+
+def test_a_reject_only_patch_names_each_created_field_it_blanks(world):
+    person, record = world
+    field('frailty_note')
+    client = signed_in(person, record.organization)
+
+    response = client.patch(ME, {'custom_fields': {'frailty_note': None}, 'rejected_proposals': ['stage'],
+                                 'stage': None, 'reject_only': True}, format='json')
+
+    assert response.status_code == 400
+    assert 'custom_fields' in response.json()

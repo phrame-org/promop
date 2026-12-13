@@ -30,7 +30,9 @@ Output structure (JSON mode):
                     "note_nlp": [...],
                     "condition_eras": [...],
                     "drug_eras": [...],
-                    "dose_eras": [...]
+                    "dose_eras": [...],
+                    "episodes": [...],
+                    "episode_events": [{episode_id, event_id, episode_event_field_concept_id, event_table}]
                 },
                 "documents": [...],
                 "trial_enrollments": [...],
@@ -40,7 +42,23 @@ Output structure (JSON mode):
         ]
     }
 
-JSONL mode writes one patient JSON object per line (no metadata wrapper).
+The document also carries "concepts": for every concept id a row refers to,
+its vocabulary, code, name, domain, class and standing. Concept ids are not the
+same on every instance (a concept created locally has an id of its own), so an
+import resolves a concept the target lacks by vocabulary and code, and can
+create it from this entry (import_org_patients --create-missing-concepts).
+
+Lines of therapy travel as their episode and its events only. A line whose
+assertion was retracted (TherapyLineAssertion) is left out, and no line's
+assertion or patient-reported detail (TherapyLineDetail) is exported.
+
+Episodes (lines of therapy) are exported with the events that tie them to drug
+exposures and other rows. An event names its row by id alone; "event_table"
+says which exported list that id belongs to, read from the event's field
+concept, so an import can follow the row to its new id.
+
+JSONL mode writes one patient JSON object per line (no metadata wrapper, and
+so no "concepts").
 
 Note: all OMOP data for the org is fetched in bulk (one query per table) to avoid
 N+1 queries, then grouped by person_id in Python before writing.
@@ -53,6 +71,7 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand, CommandError
 
 from omop_core.models import (
+    Concept,
     ConditionEra,
     ConditionOccurrence,
     Death,
@@ -74,6 +93,22 @@ from omop_core.models import (
     VisitDetail,
     VisitOccurrence,
 )
+from omop_oncology.models import Episode, EpisodeEvent, TherapyLineAssertion
+
+# An episode event names a clinical row by id and says which table through its
+# field concept, whose name is "<table>.<column>". Table -> the export list
+# that table's rows are written under.
+EVENT_TABLE_KEYS = {
+    'drug_exposure': 'drug_exposures',
+    'procedure_occurrence': 'procedure_occurrences',
+    'condition_occurrence': 'condition_occurrences',
+    'measurement': 'measurements',
+    'observation': 'observations',
+    'visit_occurrence': 'visit_occurrences',
+    'visit_detail': 'visit_details',
+    'specimen': 'specimens',
+    'note': 'notes',
+}
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +173,58 @@ def _prolog_survey_responses(person_ids):
             'answers': answers.get(response.id, []),
         })
     return groups
+
+
+def _episode_events(episodes_by_person):
+    """Each person's episode events, with the list each event's row is exported under."""
+    owner = {episode.episode_id: person_id
+             for person_id, episodes in episodes_by_person.items() for episode in episodes}
+    events = list(EpisodeEvent.objects.filter(episode_id__in=owner).order_by('episode_id', 'event_id'))
+    field_names = dict(
+        Concept.objects
+        .filter(concept_id__in={event.episode_event_field_concept_id for event in events})
+        .values_list('concept_id', 'concept_name'))
+    groups = defaultdict(list)
+    for event in events:
+        table = (field_names.get(event.episode_event_field_concept_id) or '').partition('.')[0]
+        groups[owner[event.episode_id]].append({
+            'episode_id': event.episode_id,
+            'event_id': event.event_id,
+            'episode_event_field_concept_id': event.episode_event_field_concept_id,
+            'event_table': EVENT_TABLE_KEYS.get(table),
+        })
+    return groups
+
+
+def referenced_concept_ids(patients):
+    """Every non-zero concept id the exported rows refer to."""
+    ids = set()
+
+    def scan(row):
+        if isinstance(row, dict):
+            ids.update(value for key, value in row.items()
+                       if key.endswith('_concept_id') and isinstance(value, int) and value > 0)
+
+    for patient in patients:
+        scan(patient.get('person'))
+        for rows in (patient.get('omop') or {}).values():
+            for row in (rows if isinstance(rows, list) else [rows]):
+                scan(row)
+        for skill in patient.get('language_skills') or []:
+            scan(skill)
+    return ids
+
+
+def _concept_definitions(concept_ids):
+    """What an import needs to find, or create, each concept on another instance."""
+    return {
+        str(row['concept_id']): {key: row[key] for key in (
+            'vocabulary_id', 'concept_code', 'concept_name', 'domain_id', 'concept_class_id',
+            'standard_concept')}
+        for row in Concept.objects.filter(concept_id__in=concept_ids).values(
+            'concept_id', 'vocabulary_id', 'concept_code', 'concept_name', 'domain_id',
+            'concept_class_id', 'standard_concept')
+    }
 
 
 def _group_by_person(qs):
@@ -246,6 +333,7 @@ class Command(BaseCommand):
             ('condition_eras',         ConditionEra,            _group_by_person,          {'person_id__in': person_ids}),
             ('drug_eras',              DrugEra,                 _group_by_person,          {'person_id__in': person_ids}),
             ('dose_eras',              DoseEra,                 _group_by_person,          {'person_id__in': person_ids}),
+            ('episodes',               Episode,                 _group_by_person,          {'person_id__in': person_ids}),
         ]
         related_tables = [
             ('documents',         PatientDocument,        _group_by_person),
@@ -273,6 +361,24 @@ class Command(BaseCommand):
             fetched_omop[key] = grouped
             label = f'  {key}'
             self.stdout.write(f'{label:<30} {row_count:>8,} rows')
+
+        # A retracted line was entered in error. Its assertion does not travel,
+        # so the episode would arrive as a live line: leave it out.
+        retracted = set(
+            TherapyLineAssertion.objects
+            .filter(episode__person_id__in=person_ids, state=TherapyLineAssertion.RETRACTED)
+            .values_list('episode_id', flat=True))
+        if retracted:
+            for person_id, episodes in fetched_omop['episodes'].items():
+                fetched_omop['episodes'][person_id] = [
+                    episode for episode in episodes if episode.episode_id not in retracted]
+            total_omop_rows -= len(retracted)
+            self.stdout.write(f'  (left out {len(retracted):,} retracted line(s) of therapy)')
+        episode_events = _episode_events(fetched_omop['episodes'])
+        event_count = sum(len(rows) for rows in episode_events.values())
+        total_omop_rows += event_count
+        label = '  episode_events'
+        self.stdout.write(f'{label:<30} {event_count:>8,} rows')
 
         self.stdout.write('')
         self.stdout.write('Fetching related tables:')
@@ -330,6 +436,8 @@ class Command(BaseCommand):
                     'condition_eras':        _rows(fetched_omop['condition_eras'], pid),
                     'drug_eras':             _rows(fetched_omop['drug_eras'], pid),
                     'dose_eras':             _rows(fetched_omop['dose_eras'], pid),
+                    'episodes':              _rows(fetched_omop['episodes'], pid),
+                    'episode_events':        episode_events.get(pid, []),
                 },
                 'documents':         _rows(fetched_related['documents'], pid),
                 'trial_enrollments': _rows(fetched_related['trial_enrollments'], pid),
@@ -361,6 +469,7 @@ class Command(BaseCommand):
                     'total_omop_rows': total_omop_rows,
                     'total_related_rows': total_related_rows,
                 },
+                'concepts': _concept_definitions(referenced_concept_ids(patient_docs)),
                 'patients': patient_docs,
             }
             with open(output_path, 'w') as fh:
