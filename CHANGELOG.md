@@ -8,6 +8,16 @@ All notable changes to PRomop are documented here.
 
 ### Added
 
+- **`POST /api/v1/garmin/backfill/` — a Garmin "full sync"** — asks Garmin to push the
+  last 1 to 90 days (default 90) of each summary type this server reads (dailies,
+  sleeps, HRV, pulse ox, respiration, body composition, blood pressure, user
+  metrics, health snapshot; activities) to the Garmin webhook, according to what
+  the patient allowed. Garmin only pushes new data after a connection is made, so
+  this is how history arrives. The caller must be signed in as a patient and have a
+  connected Garmin account; it stores nothing itself, the history comes through the
+  same webhook and reader as new data, and a day sent twice is not counted twice.
+  Limited to 3 asks an hour. Tests: `tests/test_garmin_oauth.py` (what is sent to
+  Garmin) and `GarminOAuthEndpointTest` (who may ask, and the answers).
 - **`own_patient_person_id` on `GET /api/v1/user/` (security-relevant)** — the
   `person_id` of the identity's own active `PatientUser` link, whatever else it is
   (staff, org admin, doctor, analyst); null without a link, and nothing is ever
