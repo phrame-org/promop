@@ -13,6 +13,14 @@ org-scoped routes, and land directly on their own patient record.
 `Organization.allows_patient_signup` controls whether public patient self-registration is
 enabled for an org.
 
+`Organization.allows_patient_only_signup` opens a real org to public self-registration
+that yields **only** the `patient` role (own record, never the org's other patients). The
+org appears in `GET /api/v1/orgs/signup-directory/` and `patient-signup/` accepts it;
+email verification is still required. It is mutually exclusive with
+`allows_patient_signup`: `OrganizationSerializer` refuses both, and if both were ever set
+the patient-only flag wins at signup. An org admin ticks "Allow patient sign-up (own record
+only)" on the org's settings page.
+
 `GroupAccess(role='patient')` links a patient identity to an org without granting
 provider-level record access. Provider roles remain `org_admin`, `doctor`, and `analyst`.
 
@@ -43,6 +51,7 @@ The role a self-signup receives depends on why the org was offered to that visit
 | Org is reachable because | `GroupAccess` role |
 |---|---|
 | `allows_patient_signup` (public demo org) | `doctor` (#2416; `analyst` before) |
+| `allows_patient_only_signup` (real org open to its own patients, e.g. the mobile apps) | `patient` only, never promoted by email verification |
 | it trusts the email domain (`OrgTrust.trusted_domain`) | `patient`, promoted to `doctor` when the address is verified (#2416; `analyst` before) |
 | a pending `OrgInvitation` only | `patient` |
 
@@ -80,7 +89,7 @@ patient memberships retain their role.
 The link is a signed value bound to the account *and* the address, valid 3 days;
 nothing is stored. A mail failure never fails a signup.
 
-Org serializers expose `allows_patient_signup` so admins can enable or disable public
+Org serializers expose `allows_patient_signup` and `allows_patient_only_signup` so admins can enable or disable public
 signup. User responses include the org data needed for org-scoped patient routing.
 
 ## Frontend Routes
