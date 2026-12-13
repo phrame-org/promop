@@ -115,3 +115,16 @@ application.
 
 The older patient invitation route remains in place as a fallback while new invites use
 the org-scoped flow.
+
+## `own_patient_person_id`: a provider's own record in the phone apps
+
+`GET /api/v1/user/` returns `own_patient_person_id`: the person of the identity's
+active `PatientUser` link regardless of roles (null if none). `person_id` and
+`is_patient` are unchanged and stay null for staff and for holders of an active
+provider grant, because `patient_person_for` still means "acting as a patient"
+for routing and `PatientSelfScopePermission`. The new field is informational and
+grants nothing: wearable routes authorise as before (`open-wearables/*` use
+`PatientUser` directly; `patient-records/<id>/...` use `can_access_patient`, whose
+self-access path covers a provider's own person and no other). Nothing creates a
+record for a staff or provider account automatically; an existing link is
+required (created by an admin). Tests: `tests/test_own_patient_person_id.py`.
