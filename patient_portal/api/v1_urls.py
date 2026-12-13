@@ -253,6 +253,7 @@ urlpatterns = [
     # A Garmin account linked by OAuth, and Garmin's push (#2802).
     path('garmin/connection/', garmin_oauth.connection, name='v1-garmin-connection'),
     path('garmin/oauth/start/', garmin_oauth.oauth_start, name='v1-garmin-oauth-start'),
+    path('garmin/backfill/', garmin_oauth.backfill, name='v1-garmin-backfill'),
     # With or without the final slash: these two are called by Garmin with
     # exactly the URL registered there, and the site's catch-all would answer
     # the other spelling with the app's page.
