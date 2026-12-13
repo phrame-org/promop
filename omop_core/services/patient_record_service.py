@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 33
+DERIVATION_VERSION = 34
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -886,7 +886,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     conditions = list(
         ConditionOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, is_erroneous=False)
         .select_related('condition_concept', 'condition_status_concept')
         .order_by('-condition_start_date')
     )
@@ -898,7 +898,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     procedures = list(
         ProcedureOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, is_erroneous=False)
         .select_related('procedure_concept')
         .order_by('-procedure_date')
     )
@@ -1965,7 +1965,12 @@ _DESCENDANT_CACHE: dict[str, set[int] | None] = {}
 
 
 def clear_descendant_cache() -> None:
-    """Clear the SNOMED descendant cache (for tests)."""
+    """Clear the SNOMED descendant cache.
+
+    Called by vocabulary loaders after a successful load so that the next
+    derivation reads fresh hierarchy from the database.  Also called by
+    tests between cases to prevent cross-test pollution.
+    """
     _DESCENDANT_CACHE.clear()
 
 
@@ -1978,7 +1983,10 @@ def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
     than treating an incomplete vocabulary load as a negative finding.
 
     Results are cached at module level because the SNOMED hierarchy is static
-    within a vocabulary release.
+    within a vocabulary release.  A miss (vocabulary not yet loaded) is
+    intentionally *not* cached so that a later vocabulary load is picked up
+    without a process restart; ``clear_descendant_cache()`` is called by the
+    vocabulary loaders once the concepts are committed.
     """
     if root_code in _DESCENDANT_CACHE:
         return _DESCENDANT_CACHE[root_code]
@@ -1994,7 +2002,6 @@ def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
         .first()
     )
     if root is None:
-        _DESCENDANT_CACHE[root_code] = None
         return None
     descendants = set(
         ConceptAncestor.objects.filter(ancestor_concept_id=root.concept_id)

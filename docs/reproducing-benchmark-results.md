@@ -309,13 +309,13 @@ blank row or one entered in error, as the derivation does. The PatientRecord pat
 with `--repeat 5`, settings loaded with `DEBUG` off:
 
 ```
-Benchmarking 1000 patient(s), 5 repeat pass(es) per path, order interleaved (seed 1877190106)...
+Benchmarking 1000 patient(s), 5 repeat pass(es) per path, order interleaved (seed 2083441513)...
 
-patient_record pull: {'n': 5000, 'mean_ms': 0.599, 'median_ms': 0.605, 'p95_ms': 0.704, 'min_ms': 0.447, 'max_ms': 2.414}
-OMOP pull:           {'n': 5000, 'mean_ms': 17.776, 'median_ms': 17.485, 'p95_ms': 22.971, 'min_ms': 12.646, 'max_ms': 57.045}
+patient_record pull: {'n': 5000, 'mean_ms': 0.326, 'median_ms': 0.324, 'p95_ms': 0.384, 'min_ms': 0.252, 'max_ms': 0.931}
+OMOP pull:           {'n': 5000, 'mean_ms': 9.336, 'median_ms': 9.193, 'p95_ms': 9.87, 'min_ms': 8.804, 'max_ms': 28.282}
 
-patient_record is ~29.7x faster than the OMOP pull (mean 0.599ms vs 17.776ms; median 0.605ms vs 17.485ms, ~28.9x)
-Per-pass speedup (mean): 28.9x to 30.1x over 5 passes
+patient_record is ~28.6x faster than the OMOP pull (mean 0.326ms vs 9.336ms; median 0.324ms vs 9.193ms, ~28.4x)
+Per-pass speedup (mean): 28.2x to 29.0x over 5 passes
 Avg populated eligibility fields: patient_record=16.0/20, OMOP=16.0/20
 
 Field coverage and agreement over 1000 patient(s):
@@ -343,7 +343,7 @@ Field coverage and agreement over 1000 patient(s):
   Returned by both paths: 16; projection only: 0 []; raw only: 0 []; neither: 4 ['anc_thousand_per_ul', 'her2_status', 'estrogen_receptor_status', 'progesterone_receptor_status']
   "rounded" / "truncated": the raw value equals the stored one once rounded (half up) or cut to the decimals the PatientRecord column keeps.
 
-Code 58ff84c1996be4da8f9fbc2039ea0503deb31e24; PostgreSQL 18.4 (Homebrew); Python 3.12.11; Django 5.2.17; Apple M1 Max, 32.0 GB; macOS-26.4.1-arm64-arm-64bit
+Code 58ff84c1996be4da8f9fbc2039ea0503deb31e24; PostgreSQL 18.4 (Homebrew); Python 3.12.14; Django 5.2.17; Apple M5 Pro, 24.0 GB; macOS-26.4.1-arm64-arm-64bit
 ```
 
 How to read it:
@@ -366,8 +366,7 @@ value is rounded to the column's one decimal, and `disease` differs in one patie
 cancer condition rows: the raw query takes the newest and the projection ranks them.
 
 Latency depends on hardware and on what else the machine is doing, and the ratio moves with
-both: twelve runs of this command on the machine above gave 28.5x to 30.3x on the means, the
-lowest of them while other work was running on it. The figures in the paper's Table 2 are those
+both: twelve runs of this command on the machine above gave 27.7x to 29.4x on the means. The figures in the paper's Table 2 are those
 of the run and environment its Supplementary Appendix B names; compare a run of your own with
 its ratio rather than with its milliseconds.
 
@@ -375,19 +374,19 @@ The JSON output (`trial-eligibility-results.json`) has this shape:
 
 ```json
 {
-  "patient_record": {"n": 5000, "mean_ms": 0.599, "median_ms": 0.605, "p95_ms": 0.704, "min_ms": 0.447, "max_ms": 2.414},
-  "omop":           {"n": 5000, "mean_ms": 17.776, "median_ms": 17.485, "p95_ms": 22.971, "min_ms": 12.646, "max_ms": 57.045},
-  "speedup_mean":   29.7,
-  "speedup_median": 28.9,
-  "passes":         [{"patient_record": {"...": "..."}, "omop": {"...": "..."}, "speedup_mean": 29.9, "speedup_median": 28.0}, "..."],
+  "patient_record": {"n": 5000, "mean_ms": 0.326, "median_ms": 0.324, "p95_ms": 0.384, "min_ms": 0.252, "max_ms": 0.931},
+  "omop":           {"n": 5000, "mean_ms": 9.336, "median_ms": 9.193, "p95_ms": 9.87, "min_ms": 8.804, "max_ms": 28.282},
+  "speedup_mean":   28.6,
+  "speedup_median": 28.4,
+  "passes":         [{"patient_record": {"...": "..."}, "omop": {"...": "..."}, "speedup_mean": 29.0, "speedup_median": 28.5}, "..."],
   "patients":       1000,
   "repeat":         5,
   "order":          "interleaved",
-  "seed":           1877190106,
+  "seed":           2083441513,
   "avg_populated":  {"patient_record": 16, "omop": 16},
   "fields":         {"bilirubin_total_mg_dl": {"projection_returned": 1000, "raw_returned": 1000, "both_empty": 0, "projection_only": 0, "raw_only": 0, "equal": 96, "equal_at_stored_precision": 904, "equal_truncated": 0, "different": 0, "examples": [["1.4", "1.37000"]]}, "...": {}},
   "fields_returned_by": {"both": ["patient_age", "..."], "projection_only": [], "raw_only": [], "neither": ["anc_thousand_per_ul", "..."]},
-  "environment":    {"commit": "58ff84c1...", "uncommitted_changes": false, "postgresql": "18.4 (Homebrew)", "python": "3.12.11", "django": "5.2.17", "cpu": "Apple M1 Max", "memory_gb": 32.0, "debug": false, "run_at": "..."},
+  "environment":    {"commit": "58ff84c1...", "uncommitted_changes": false, "postgresql": "18.4 (Homebrew)", "python": "3.12.14", "django": "5.2.17", "cpu": "Apple M5 Pro", "memory_gb": 24.0, "debug": false, "run_at": "..."},
   "person_ids":     [1001, 1002, "..."],
   "org_slugs":      ["synthea-mm"],
   "criteria_fields": ["patient_age", "gender", "..."]
@@ -439,31 +438,31 @@ What it measures:
 as the example in Step 3:
 
 ```
-1000 patient(s), 5 pass(es), seed 360347904
+1000 patient(s), 5 pass(es), seed 1633527839
 
-Re-derivation (refresh_patient_record, one patient): {'n': 1000, 'mean_ms': 174.88, 'median_ms': 172.117, 'p95_ms': 245.719, 'min_ms': 85.04, 'max_ms': 339.825, 'total_s': 174.9}
+Re-derivation (refresh_patient_record, one patient): {'n': 1000, 'mean_ms': 27.36, 'median_ms': 26.455, 'p95_ms': 31.75, 'min_ms': 23.22, 'max_ms': 73.721, 'total_s': 27.4}
 
-Materialized view over 1000 patient(s): build 0.954 s; full refresh median 0.909 s over 5 (min 0.885, max 0.921)
+Materialized view over 1000 patient(s): build 0.337 s; full refresh median 0.331 s over 5 (min 0.33, max 0.34)
 
 Reads of the 20 fields for one patient (interleaved):
-  projection_orm           {'n': 5000, 'mean_ms': 0.585, 'median_ms': 0.576, 'p95_ms': 0.716, 'min_ms': 0.439, 'max_ms': 6.999}
-  projection_sql           {'n': 5000, 'mean_ms': 0.265, 'median_ms': 0.255, 'p95_ms': 0.344, 'min_ms': 0.176, 'max_ms': 1.898}
-  materialized_view_sql    {'n': 5000, 'mean_ms': 0.192, 'median_ms': 0.183, 'p95_ms': 0.251, 'min_ms': 0.12, 'max_ms': 5.352}
-  raw_omop_orm             {'n': 5000, 'mean_ms': 17.408, 'median_ms': 17.72, 'p95_ms': 22.473, 'min_ms': 12.24, 'max_ms': 59.249}
+  projection_orm           {'n': 5000, 'mean_ms': 0.334, 'median_ms': 0.328, 'p95_ms': 0.411, 'min_ms': 0.249, 'max_ms': 1.509}
+  projection_sql           {'n': 5000, 'mean_ms': 0.162, 'median_ms': 0.158, 'p95_ms': 0.198, 'min_ms': 0.113, 'max_ms': 0.578}
+  materialized_view_sql    {'n': 5000, 'mean_ms': 0.12, 'median_ms': 0.117, 'p95_ms': 0.15, 'min_ms': 0.086, 'max_ms': 1.155}
+  raw_omop_orm             {'n': 5000, 'mean_ms': 9.702, 'median_ms': 9.351, 'p95_ms': 10.521, 'min_ms': 8.821, 'max_ms': 33.466}
 
-Storage: patient_record 2.8 MB of rows, 6.2 MB with indexes and out-of-line values; OMOP clinical tables with indexes 52.5 MB. Re-derivation leaves dead rows until vacuum, so the first figure grows between vacuums.
+Storage: patient_record 3.4 MB of rows, 6.3 MB with indexes and out-of-line values; OMOP clinical tables with indexes 52.6 MB. Re-derivation leaves dead rows until vacuum, so the first figure grows between vacuums.
 
-Break-even: one re-derivation (172.117 ms at the median) is repaid after 10.0 reads of that patient (17.144 ms saved per read at the median; 10.4 reads on means)
+Break-even: one re-derivation (26.455 ms at the median) is repaid after 2.9 reads of that patient (9.023 ms saved per read at the median; 2.9 reads on means)
 ```
 
 Two comparisons in it are easy to misread:
 
-- **Bare SQL against the ORM.** The projection read costs 0.26 ms in bare SQL and 0.58 ms
+- **Bare SQL against the ORM.** The projection read costs 0.16 ms in bare SQL and 0.33 ms
   through the ORM: the difference is Django building the query and the row, not the database.
   Step 3 times the ORM read on both paths, which is what an application pays. A figure for the
   materialized view is only comparable with the bare-SQL projection read.
 - **Refreshing the view against re-deriving the records.** The view refreshes for the whole
-  cohort in under a second, and re-deriving 1,000 records takes about three minutes. They do
+  cohort in under a second, and re-deriving 1,000 records takes about half a minute. They do
   different work: the view re-runs one SQL statement over 20 columns, and a re-derivation
   rebuilds every column of a record through the derivation code (unit handling, rules,
   composites, provenance). The view also refreshes as a whole, where a record is re-derived
@@ -502,7 +501,7 @@ shows into a database that holds nothing else. Three things in those lines matte
   those rows go to `concept_id=0` and the command stops, naming the missing concept.
 - **The `VACUUM`.** The import writes each `PatientRecord` and then re-derives it, which
   leaves the table at nearly twice its size; PostgreSQL then reads all of it for the
-  projection's statement (about 1.6 ms here instead of 1.3). The figures were measured on a
+  projection's statement (about 0.68 ms here instead of 0.65). The figures were measured on a
   compact table, which is also what a database in steady use has.
 - **The vocabulary.** The figures were measured with the OHDSI Athena vocabulary loaded
   (4.4 million concepts, 38 million relationships; see
@@ -516,9 +515,8 @@ What the same file gave on the machine of the example below, 15 passes each:
 
 | Database | `projection` | `raw_correlated` | `raw_set_based` | Patients found |
 |----------|-------------:|-----------------:|----------------:|---------------:|
-| The cohort's own database (two runs) | 1.31 to 1.32 ms | 142 ms (108×) | 76 ms (57× to 58×) | 35 |
-| Imported from the file, vocabulary loaded | 1.29 ms | 140 ms (109×) | 75 ms (58×) | the same 35 |
-| Imported from the file, no vocabulary | 1.27 ms | 111 ms (88×) | 231 ms (182×) | the same 35 |
+| Imported from the file, vocabulary loaded | 0.65 ms | 86 ms (133×) | 44 ms (69×) | 35 |
+| Imported from the file, no vocabulary | 0.76 ms | 68 ms (90×) | 137 ms (181×) | the same 35 |
 
 A cohort generated locally (`generate_fhir_bundle --disease mm`) has other patients, so other
 counts and times. The command finds the transplant by concept id 58336002, the generator's
@@ -577,15 +575,15 @@ The speedup printed beside each raw statement is its median over the projection'
 the lower of the two: the set-based form is the faster at 1,000 patients, the correlated form
 at 10,000 under PostgreSQL's default memory settings.
 
-**Example output.** From a run on an Apple M1 Max Mac Studio (32 GB, macOS 26.4.1,
-PostgreSQL 18.4 with default settings) over 1,000 synthetic multiple myeloma patients. Later
-runs on the same database gave 107× to 109× and 56× to 58×:
+**Example output.** From a run on an Apple M5 Pro MacBook Pro (24 GB, macOS 26.4.1,
+PostgreSQL 18.4 with default settings, the Athena vocabulary loaded) over 1,000 synthetic
+multiple myeloma patients. An earlier run on the same database gave 131× and 68×:
 
 ```
 1000 patients, 35 meet all 20 criteria
-  projection      median      1.317 ms  (min 1.230, max 1.448)  returned 35  tables named 1
-  raw_correlated  median    144.952 ms  (min 143.220, max 180.491)  returned 35  tables named 71  110.1x
-  raw_set_based   median     76.786 ms  (min 75.334, max 80.977)  returned 35  tables named 21  58.3x
+  projection      median      0.645 ms  (min 0.538, max 0.706)  returned 35  tables named 1
+  raw_correlated  median     86.081 ms  (min 85.784, max 90.391)  returned 35  tables named 71  133.5x
+  raw_set_based   median     44.280 ms  (min 43.923, max 45.531)  returned 35  tables named 21  68.7x
 ```
 
 ---
@@ -1040,8 +1038,8 @@ vocabulary concepts (every concept is 0 after the import), no measurement units 
 `episode` rows. Both paths return the same 14 of the 20 fields on it. The other six are empty
 on both: the export has no ECOG, Karnofsky or creatinine-clearance rows, and its platelet,
 neutrophil and white-cell results carry no unit, which both paths require. On the machine and
-at the code of the Step 3 example two runs gave 29.8x and 30.4x on the means (0.594 ms
-against 17.682 ms in the first). Step 3b runs on it with `--org-slugs synthea-bc`; Step 3c does not, since it has
+at the code of the Step 3 example three runs gave 23.1x on the means (0.318 ms
+against 7.346 ms in the first). Step 3b runs on it with `--org-slugs synthea-bc`; Step 3c does not, since it has
 no lines of therapy.
 
 ### Generating a breast cancer cohort locally
@@ -1134,14 +1132,14 @@ for LOINC lookups and for the disease name, so they read the same rows either wa
 
 **Absolute latency differs from the published numbers** — query latency is
 hardware- and cache-dependent, and the ratio between the paths moves with the
-machine as well (28.5x to 30.3x on the Apple M1 Max of the examples above). The
+machine as well (27.7x to 29.4x on the Apple M5 Pro of the examples above). The
 paper's Supplementary Appendix B names the environment of its Table 2. Every
 run prints its own code revision, database version and machine, and writes
 them to the JSON: quote those with any figure you report.
 
 **The ratio changes from run to run** — use the default `--order interleaved`.
 With `--order sequential` each path is timed as a block. Measured on the machine above with
-the breast cancer cohort and an earlier revision, the PatientRecord block then read slower
-(0.90 and 1.08 ms on the mean in two runs, against 0.59 to 0.60 ms interleaved) while the
-raw-OMOP block did not change, which put the ratio at 17.8x and 15.1x where interleaved runs
-gave 27x to 28x. A run reports its order; do not compare ratios across orders.
+the breast cancer cohort, the PatientRecord block then read faster
+(0.22 ms on the mean in two runs, against 0.31 to 0.32 ms interleaved) while the
+raw-OMOP block did not change, which put the ratio at 32.6x and 31.9x where interleaved runs
+gave 23.1x. A run reports its order; do not compare ratios across orders.

@@ -47,13 +47,19 @@ spec = importlib.util.spec_from_file_location('gunicorn_cloud_run', sys.argv[1])
 config = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(config)
 config.on_starting(None)
+loaded = {
+    'packages': sorted({name.partition('.')[0] for name in sys.modules}),
+    'modules': len(sys.modules),
+}
+# The master has no Sentry client once it has loaded (#3173); a worker starts
+# its own, and that one is what reports.
+config.post_fork(None, None)
 from django.conf import settings
 import sentry_sdk
 print(json.dumps({
     'sentry': settings.SENTRY_ENABLED,
     'integrations': sorted(sentry_sdk.get_client().integrations),
-    'packages': sorted({name.partition('.')[0] for name in sys.modules}),
-    'modules': len(sys.modules),
+    **loaded,
 }))
 """
 

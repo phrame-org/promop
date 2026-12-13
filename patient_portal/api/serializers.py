@@ -192,8 +192,21 @@ class OrganizationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Organization
-        fields = ['id', 'name', 'slug', 'is_active', 'allows_public_aggregated_data', 'allows_patient_signup', 'clinical_unit_system', 'created_at', 'can_manage_access']
+        fields = ['id', 'name', 'slug', 'is_active', 'allows_public_aggregated_data', 'allows_patient_signup', 'allows_patient_only_signup', 'clinical_unit_system', 'created_at', 'can_manage_access']
         read_only_fields = ['id', 'created_at']
+
+    def validate(self, attrs):
+        # A public demo org gives every signup the doctor role; the
+        # patient-only setting must never share an org with it.
+        demo = attrs.get('allows_patient_signup',
+                         getattr(self.instance, 'allows_patient_signup', False))
+        only = attrs.get('allows_patient_only_signup',
+                         getattr(self.instance, 'allows_patient_only_signup', False))
+        if demo and only:
+            raise serializers.ValidationError(
+                'Public demo access and patient-only sign-up cannot both be on.'
+            )
+        return attrs
 
 
 class PatientInvitationSerializer(serializers.ModelSerializer):

@@ -23,6 +23,7 @@ what a run would do without locking, saving or projecting anything.
 from django.core.management.base import BaseCommand, CommandError
 
 from omop_core.services.field_concept_resolution import resolve_field_concept_mappings
+from omop_core.services.patient_record_service import clear_descendant_cache
 
 
 class Command(BaseCommand):
@@ -41,6 +42,11 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         result = resolve_field_concept_mappings(dry_run=options['dry_run'])
+        if not options['dry_run']:
+            # Clear the per-process SNOMED descendant cache: SNOMED concepts
+            # may have been resolved or changed in the field mappings just
+            # resolved, so the next derivation should re-read the hierarchy.
+            clear_descendant_cache()
 
         if result.unresolved:
             self.stdout.write(self.style.WARNING(f'  ! {result.summary()}'))
