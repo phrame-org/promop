@@ -1523,8 +1523,8 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
   vocabulary load, or `manage.py seed_wearable_device_mappings`, which also
   fills the destination of an Oura code an upload queued before the seed ran
   (still proposed, and only where no destination was chosen).
-- **What is read** (Oura API V2 names): `dailyactivity` (`steps`, high and
-  medium activity time as active minutes, `active_calories`), `sleepmodel`
+- **What is read** (Oura API V2 names): `dailyactivity` (`steps`,
+  `active_calories`), `sleepmodel`
   (sessions of a day added for sleep duration; from the longest session
   `average_hrv` as **RMSSD**, `lowest_heart_rate` as resting heart rate,
   `average_breath`; `deleted` and `rest` sessions are not sleep, and a 0 is no
@@ -1578,7 +1578,6 @@ since the phone sync stores them under the same concepts.
 | `height` (#3048) | 8302-2 | `personal_info` (only the height is kept), as a reading of the sync's day | no (the phone sync reads it) |
 | `workout_minutes` (#3048) | 101691-4 | `workout` documents, start to end, added per day | `activities` push, added across a day's pushes (`SUMMED_READINGS`) |
 | `hrv_sdnn` (#3048) | 80404-7 | no | `healthSnapshot` push, its `sdrr_hrv` summary, a day's snapshots averaged |
-| `activity_time` (#3048) | phrame-wear-activity-time | `daily_activity` high + medium activity time, under the code `oura_active_minutes` | no |
 
 - **Seeds.** The Garmin rows are seeded approved and the Oura rows proposed, by
   `seed_wearable_device_mappings`; the #3048 Oura rows (`APPROVED_ROWS`: sleep latency, time in bed,
@@ -1590,11 +1589,9 @@ since the phone sync stores them under the same concepts.
   were asked for gets `optional_refused` (401 or 403 only) in the sync answer and the tab asks for a
   reconnect; a refusal never holds the window back. Workouts are read before the heart-rate series,
   and workouts cut short by the budget make the sync `incomplete`, so the window is read again. Of the profile only `height` leaves the fetch.
-- **Oura's activity time is not intensity minutes.** Oura's medium and high activity time is
-  movement-based (ordinary brisk walking counts); Garmin's and Apple's `active_minutes` (55411-3) are
-  heart-rate based, and the two can differ many-fold for one person. So `oura_active_minutes` maps to a
-  local concept (migration 0393) with its own field, `activity_minutes_per_day_30d`; the parser still
-  emits the metric as `active_minutes` and the source code is unchanged, so only the mapping moved.
+- **Oura's activity time is not read.** Oura's medium and high activity time is movement-based, not
+  the heart-rate intensity minutes Garmin and Apple report, and only the ring reports it, so it has no
+  field (removed; migration 0400). Migration 0393's `phrame-wear-activity-time` concept stays.
 - **A seed that moves a row (`SUPERSEDED_DESTINATIONS`) queues the re-point** of rows stored at the old
   concept or unresolved (`repoint_jobs.queue_repoint`), and only moves a row nobody proposed, reviewed
   or annotated; one a curator decided is left and reported. A code a push or sync queued before the seed

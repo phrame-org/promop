@@ -46,7 +46,7 @@ MIN_DAYS_TO_COMPARE = 3
 # tests/test_wearable_section_summary.py holds this to WearableTab.tsx.
 SECTIONS = {
     'activity': ('Activity & Energy', (
-        'median_daily_steps_30d', 'active_minutes_per_day_30d', 'activity_minutes_per_day_30d',
+        'median_daily_steps_30d', 'active_minutes_per_day_30d',
         'workout_minutes_per_day_30d', 'activity_trend_30d', 'distance_km_per_day_30d',
         'flights_climbed_per_day_30d', 'active_energy_per_day_30d', 'basal_energy_per_day_30d',
         'sedentary_hours_per_day_30d',

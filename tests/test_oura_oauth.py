@@ -454,7 +454,7 @@ def test_the_apis_documents_become_the_same_days_an_export_gives():
     })
     by_metric = {s.metric_key: s.value for s in samples}
     assert by_metric == {
-        'steps': 8200, 'active_minutes': 30, 'active_energy': 410,
+        'steps': 8200, 'active_energy': 410,
         # Two sessions added; the night's own figures, not the nap's.
         'sleep_duration': 7.5, 'hrv_rmssd': 52, 'resting_hr': 48, 'respiratory_rate': 14.5,
         'spo2': 97.4, 'vo2_max': 38}

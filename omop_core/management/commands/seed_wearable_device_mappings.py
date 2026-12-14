@@ -156,9 +156,6 @@ GARMIN_METRICS = [
 # resting heart rate it reports, and its sleep duration is time asleep.
 OURA_METRICS = [
     ('oura_steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
-    # Movement-based (3 METs and up), so it has a concept of its own, apart from the
-    # heart-rate intensity minutes Garmin and Apple report at 55411-3 (#3048).
-    ('oura_active_minutes', 'Activity time (high and medium activity)', 'min', 'Observation', 'phrame-wearable', 'phrame-wear-activity-time', 'activity_time'),
     ('oura_resting_hr', 'Resting heart rate (lowest heart rate of the night)', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
     ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('oura_spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
@@ -223,7 +220,7 @@ GARMIN_CATEGORIES = by_code({
 })
 
 OURA_CATEGORIES = by_code({
-    'Activity': ('oura_steps', 'oura_active_minutes', 'oura_active_energy', 'oura_sedentary_time',
+    'Activity': ('oura_steps', 'oura_active_energy', 'oura_sedentary_time',
                  'oura_basal_energy', 'oura_distance', 'oura_workout_minutes'),
     'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd', 'oura_hr_24h_mean',
                                'oura_hr_24h_max', 'oura_hr_24h_min'),
@@ -272,7 +269,7 @@ GARMIN_MEASURE_CLASSES = by_code({
 OURA_MEASURE_CLASSES = by_code({
     'Direct measurement': ('oura_spo2', 'oura_respiratory_rate'),
     'Aggregate over interval': (
-        'oura_steps', 'oura_active_minutes', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
+        'oura_steps', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
         'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time'),
     'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy', 'oura_distance',
                              'oura_sleep_deep_duration',
@@ -346,7 +343,7 @@ PROPOSED_ROWS = frozenset({
 # LOINC codes for exactly what the ring reports (#3048).
 APPROVED_ROWS = frozenset({
     ('Oura', 'oura_sleep_latency'), ('Oura', 'oura_sleep_time_in_bed'),
-    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'), ('Oura', 'oura_active_minutes'),
+    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'),
 })
 
 # A seeded row whose destination this seed has since changed: (vocabulary, code)
@@ -354,7 +351,6 @@ APPROVED_ROWS = frozenset({
 # approved, only while nobody has proposed, reviewed or re-pointed it.
 SUPERSEDED_DESTINATIONS = {
     ('Apple', 'HKWorkoutType#minutes'): ('phrame-wearable', 'phrame-wear-workout-min'),
-    ('Oura', 'oura_active_minutes'): ('LOINC', '55411-3'),
 }
 
 

@@ -19270,7 +19270,7 @@ class WearableUploadEndpointTest(TestCase):
             'App Data/heartrate.csv': 'timestamp;bpm\n',
         })
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data['samples_created'], 7)
+        self.assertEqual(resp.data['samples_created'], 6)
 
         upload = WearableUpload.objects.get(person=self.person)
         self.assertEqual(upload.device_type, 'oura')
@@ -19278,32 +19278,32 @@ class WearableUploadEndpointTest(TestCase):
         held = set(PatientSourceCode.objects.filter(
             person=self.person, source_vocabulary_id='Oura').values_list('source_value', flat=True))
         # Under Oura's own spelling: a bare ``steps`` is Garmin's.
-        self.assertEqual(held, {'oura_steps', 'oura_active_minutes', 'oura_active_energy',
+        self.assertEqual(held, {'oura_steps', 'oura_active_energy',
                                 'oura_sleep_duration', 'oura_hrv_rmssd', 'oura_resting_hr',
                                 'oura_respiratory_rate'})
         self.assertTrue(Observation.objects.filter(
             person=self.person, observation_source_value='oura_steps', value_as_number=8200).exists())
         self.assertTrue(Measurement.objects.filter(
             person=self.person, measurement_source_value='oura_hrv_rmssd', value_as_number=52).exists())
-        # Of these codes only activity time is seeded approved (#3048); the rest wait for a curator.
+        # None of these codes is seeded approved; they wait for a curator.
         self.assertEqual(set(SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Oura', status='approved', source_code__in=held,
-        ).values_list('source_code', flat=True)) - {'oura_active_minutes'}, set())
+        ).values_list('source_code', flat=True)), set())
         self.assertTrue(SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Oura', source_code='oura_steps').exists())
 
     def test_oura_csv_alone_is_accepted(self):
         resp = self._post_oura('dailyactivity.csv', self._OURA_ACTIVITY)
         self.assertEqual(resp.status_code, 200, resp.data)
-        self.assertEqual(resp.data['samples_created'], 3)
+        self.assertEqual(resp.data['samples_created'], 2)
 
     def test_oura_upload_twice_stores_each_reading_once(self):
         self._post_oura('dailyactivity.csv', self._OURA_ACTIVITY)
         resp = self._post_oura('dailyactivity.csv', self._OURA_ACTIVITY)
         self.assertEqual(resp.status_code, 200, resp.data)
         self.assertEqual(resp.data['samples_created'], 0)
-        self.assertEqual(resp.data['duplicates_skipped'], 3)
-        self.assertEqual(self._wearable_rows(self.person)[0], 3)
+        self.assertEqual(resp.data['duplicates_skipped'], 2)
+        self.assertEqual(self._wearable_rows(self.person)[0], 2)
 
     def test_oura_upload_refuses_other_file_types_and_unreadable_files(self):
         resp = self._post_oura('oura.fit', 'x')

@@ -94,7 +94,6 @@ const METRIC_LABELS: Record<string, string> = {
   body_bone_mass: 'Bone Mass',
   height: 'Height',
   workout_minutes: 'Workout Minutes',
-  activity_time: 'Activity Time',
 };
 
 /** What the upload history calls the device an upload came from. */
@@ -564,16 +563,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.active_minutes_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Activity Time, Medium + High (min/day)"
-            name="activity_minutes_per_day_30d"
-            descriptor={descriptors.activity_minutes_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.activity_minutes_per_day_30d}
             onChange={() => {}}
           />
           <MetricField
