@@ -238,6 +238,10 @@ export const TAB_LAYOUT: TabLayout = {
           "distant_metastasis_stage"
         ],
         [
+          "Sites of Distant Metastasis",
+          "distant_metastasis_sites"
+        ],
+        [
           "Bone-Only Metastasis",
           "bone_only_metastasis_status"
         ],

@@ -298,7 +298,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 52
+DERIVATION_VERSION = 53
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -370,6 +370,9 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # when a fact exists, and a per-site clear is that answer's explicit empty
     # set, so the record's value is changed only by data written for it.
     'breast_tumor_laterality', 'breast_tumor_location',
+    # Sites of distant metastasis (#3069). User-entered like the breast
+    # attributes: a reviewed per-answer set recipe reads its facts back.
+    'distant_metastasis_sites',
     # Qualitative organ-function answers (#5986). User-entered, never derived:
     # imported labs must not become a Yes/No. Listed for descriptor coverage,
     # not in _OMOP_DERIVED_FIELDS, so a refresh cannot clear an answer.
@@ -1291,6 +1294,9 @@ class OmopSnapshot:
     # Per-refresh memo of the SLiM scan's per-criterion answer, shared by the
     # section extractor and the refresh's explicit recompute argument (#2885).
     slim_components_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+    # Per-refresh dict of approved per-answer set mappings (#3069), read once
+    # in _build_snapshot so the import read-back adds no per-field query.
+    answer_set_mappings: dict | None = None
 
 
 def _first_by_code(snapshot: OmopSnapshot, code: str, table: str = 'measurement'):
@@ -1512,10 +1518,13 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     # The answer-set reader needs a clear row, which the filter below removes.
     # Only the field's own keyed rows are kept: every other observation is of
     # no use to it and would be a second reference to the whole table.
-    from omop_core.services.answer_set_projection import SOURCE_PREFIX as ANSWER_SET_PREFIX
+    from omop_core.services.answer_set_projection import (
+        SOURCE_PREFIXES as ANSWER_SET_PREFIXES, approved_set_mappings,
+    )
+    answer_set_prefixes = tuple(ANSWER_SET_PREFIXES.values())
     answer_set_observations = [
         o for o in observations
-        if (o.observation_source_value or '').startswith(ANSWER_SET_PREFIX)
+        if (o.observation_source_value or '').startswith(answer_set_prefixes)
     ]
     cancer_detail_rows = measurements + observations
     measurements = without_cleared_history(measurements, 'measurement')
@@ -1537,6 +1546,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         cytogenetic_observations=cytogenetic_observations,
         breast_measurements=breast_measurements,
         answer_set_observations=answer_set_observations,
+        answer_set_mappings=approved_set_mappings(),
         clinical_input_observations=clinical_input_observations,
         meas_by_code=meas_by_code,
         obs_by_code=obs_by_code,

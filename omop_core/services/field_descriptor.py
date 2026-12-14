@@ -263,6 +263,7 @@ _TAB_DISEASE = frozenset({
     'oncotype_dx_score', 'test_methodology', 'test_date', 'test_specimen_type',
     'report_interpretation', 'genetic_mutations',
     'breast_tumor_laterality', 'breast_tumor_location',
+    'distant_metastasis_sites', #3069
     # Lymphoma
     'tumor_grade', 'gelf_criteria_status', 'flipi_score', 'flipi_risk_category',
     'flipi_score_options', 'bulky_disease', 'b_symptoms',
