@@ -34,8 +34,9 @@ export default function MultiSelectControl({
   // therapies: "No planned therapy"). It is an answer, not a clear control:
   // selecting it must replace the other answers, and selecting a real choice
   // must remove it.
-  const noneKey = optionKey('none');
-  const hasNone = options.some((o) => optionKey(o.value) === noneKey);
+  // Case-insensitive, so the stored value 'None' and 'none' both count.
+  const noneKey = optionKey('none').toLowerCase();
+  const hasNone = options.some((o) => optionKey(o.value).toLowerCase() === noneKey);
   // Values the record holds but the picker does not offer (an imported
   // "CD5: positive" the server could not map, or a retired option) are kept in
   // the answer but get no toggle of their own; show them as removable rows so
@@ -51,13 +52,15 @@ export default function MultiSelectControl({
     else next.add(k);
 
     if (hasNone) {
-      if (k === noneKey) {
-        if (next.has(noneKey)) {
+      if (k.toLowerCase() === noneKey) {
+        if (next.has(k)) {
           onChange([v]);
           return;
         }
       } else {
-        next.delete(noneKey);
+        for (const selected of [...next]) {
+          if (selected.toLowerCase() === noneKey) next.delete(selected);
+        }
       }
     }
 

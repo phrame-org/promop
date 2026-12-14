@@ -62,24 +62,25 @@ FIELD_MAPPINGS = {
     FIELD: {
         'omop_table': 'observation',
         'source_value': 'distant-metastasis',
-        'value_kind': 'string',
+        'value_kind': 'concept',
         'multiple': True,
         'notes': (
-            'One Observation per selected site, at that site\'s own reviewed '
-            'concept, keyed distant-metastasis:<choice code>; a deselected '
-            'site is cleared by a dated row. The field concept below is the '
-            'recipe gate and the reviewed question; it is not the value of '
-            'every row. This needs the per-answer set reader '
-            '(omop_core.services.answer_set_projection). A site with no '
-            'reviewed concept makes the whole edit stay on the record rather '
-            'than write part of the set. "None" asserts that no site is '
-            'involved and cannot be stored beside a site. Candidate question '
-            'concepts: LOINC 44667-4 "Site of distant metastasis in Breast '
-            'tumor" (breast; answer list LL61-3) and LOINC 21920-4 "Site of '
-            'distant metastasis Cancer" (same answer list, candidate for a '
-            'cross-tumour question); the per-tumour concepts for other solid '
-            'tumours need SME review. Missing information stays unpopulated '
-            'and is never read as "None".'),
+            'One Observation per selected site at the reviewed question '
+            'concept (the field concept below), with the site\'s reviewed '
+            'answer as value_as_concept_id and its text as value_as_string, '
+            'keyed distant-metastasis:<choice code>; a deselected site is '
+            'cleared by a dated row. This is the concept-mode per-answer set '
+            'reader (omop_core.services.answer_set_projection): a LOINC '
+            'answer-list code is a value, never the observation concept. A '
+            'site with no reviewed concept makes the whole edit stay on the '
+            'record rather than write part of the set. "None" asserts that no '
+            'site is involved and cannot be stored beside a site. Candidate '
+            'question concepts: LOINC 44667-4 "Site of distant metastasis in '
+            'Breast tumor" (breast; answer list LL61-3) and LOINC 21920-4 '
+            '"Site of distant metastasis Cancer" (same answer list, candidate '
+            'for a cross-tumour question); the per-tumour concepts for other '
+            'solid tumours need SME review. Missing information stays '
+            'unpopulated and is never read as "None".'),
     },
 }
 

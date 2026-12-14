@@ -112,6 +112,10 @@ def test_the_field_is_a_nullable_multi_answer_column():
 
 
 def test_the_seed_creates_answers_scope_and_a_proposed_mapping():
+    # Prove the migration itself writes the answers and the scope, not the
+    # test fixture: a deployed instance has neither before it runs.
+    FieldChoice.objects.filter(field_name=FIELD).delete()
+    FieldDiseaseMembership.objects.filter(field_name=FIELD).delete()
     run_data_migration('0407_distant_metastasis_answers_3069', 'seed')
 
     choices = list(FieldChoice.objects.filter(field_name=FIELD).order_by('sort_order'))
@@ -129,6 +133,7 @@ def test_the_seed_creates_answers_scope_and_a_proposed_mapping():
     assert mapping.concept_id is None
     assert mapping.omop_table == 'observation'
     assert mapping.multiple is True
+    assert mapping.value_kind == 'concept'
     assert mapping.source_value == 'distant-metastasis'
     assert '44667-4' in mapping.notes
 
@@ -187,6 +192,9 @@ def test_none_cannot_be_combined_with_a_site():
     with pytest.raises(multi_answer.AnswerConflict):
         multi_answer.normalise('None, Lung', field=FIELD)
     assert multi_answer.normalise(['None'], field=FIELD) == 'None'
+    # A null list item is missing input, never the answer None.
+    assert multi_answer.normalise([None], field=FIELD) is None
+    assert multi_answer.normalise(['Bone', None], field=FIELD) == 'Bone'
     # The rule belongs to the field, not to every multi-answer set.
     assert multi_answer.normalise(['None', 'Bone']) == 'None, Bone'
 
@@ -209,6 +217,14 @@ def test_the_api_refuses_none_beside_a_site_and_accepts_none_alone():
     assert response.status_code == 200, response.data
     record_row.refresh_from_db()
     assert record_row.distant_metastasis_sites == 'None'
+
+    # A null item in the list is not the None answer.
+    response = api.patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {FIELD: [None]}, format='json')
+    assert response.status_code == 200, response.data
+    record_row.refresh_from_db()
+    assert record_row.distant_metastasis_sites is None
 
 
 def test_the_shared_form_refuses_none_beside_a_site():
@@ -239,7 +255,7 @@ def sites_recipe(settings):
         field_name=FIELD, concept=question,
         vocabulary_id=question.vocabulary_id, concept_code=question.concept_code,
         omop_table='observation', source_value='distant-metastasis',
-        value_kind='string', multiple=True, status='approved', provenance='test')
+        value_kind='concept', multiple=True, status='approved', provenance='test')
     decide(FIELD, {**sites, 'other': None})
     return question, sites
 
@@ -254,12 +270,16 @@ def test_the_native_patch_writes_one_fact_per_site_and_reads_the_set_back(sites_
     assert response.status_code == 200, response.data
     rows = _sites(record_row.person)
     assert set(rows) == {PREFIX + 'bone', PREFIX + 'lung'}
-    assert rows[PREFIX + 'bone'].observation_concept_id == sites['bone'].pk
+    # The question is the fact's concept; the LOINC answer is its value.
+    assert rows[PREFIX + 'bone'].observation_concept_id == _question.pk
+    assert rows[PREFIX + 'bone'].value_as_concept_id == sites['bone'].pk
     assert rows[PREFIX + 'bone'].value_as_string == 'Bone'
-    assert rows[PREFIX + 'lung'].observation_concept_id == sites['lung'].pk
+    assert rows[PREFIX + 'lung'].observation_concept_id == _question.pk
+    assert rows[PREFIX + 'lung'].value_as_concept_id == sites['lung'].pk
     entry = build_writable_field_descriptor()[FIELD]
     assert entry['multiple'] is True
     assert {'bone', 'lung', 'liver', 'none'} <= set(entry['projection']['choice_projections'])
+    assert entry['projection']['choice_projections']['bone']['value_kind'] == 'concept'
     record_row.refresh_from_db()
     assert FIELD not in record_row.user_edited_fields
     assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Bone, Lung'
@@ -272,7 +292,9 @@ def test_the_shared_form_writes_the_site_set(sites_recipe):
         {FIELD: ['Liver']}, format='json', HTTP_X_PATIENT_FORM='1')
 
     assert response.status_code == 200, response.data
-    assert set(_sites(record_row.person)) == {PREFIX + 'liver'}
+    rows = _sites(record_row.person)
+    assert set(rows) == {PREFIX + 'liver'}
+    assert rows[PREFIX + 'liver'].value_as_concept_id == sites_recipe[1]['liver'].pk
     assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Liver'
 
 
@@ -286,7 +308,8 @@ def test_none_alone_writes_the_none_fact(sites_recipe):
     assert response.status_code == 200, response.data
     rows = _sites(record_row.person)
     assert set(rows) == {PREFIX + 'none'}
-    assert rows[PREFIX + 'none'].observation_concept_id == sites['none'].pk
+    assert rows[PREFIX + 'none'].observation_concept_id == _question.pk
+    assert rows[PREFIX + 'none'].value_as_concept_id == sites['none'].pk
     assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'None'
 
 
@@ -342,3 +365,64 @@ def test_a_site_with_no_reviewed_concept_writes_nothing_and_stays_pending(sites_
     assert record_row.distant_metastasis_sites == 'Bone, Other'
     assert not _observations(record_row.person).exists()
     assert FIELD in record_row.user_edited_fields
+
+
+def test_an_imported_observation_at_the_question_is_read_back(sites_recipe):
+    question, sites = sites_recipe
+    record_row = record()
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() - timedelta(days=3),
+            value_as_concept=sites['lung'], value_as_string='Lung')
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() - timedelta(days=2),
+            value_as_string='Liver')
+
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Lung, Liver'
+
+
+def test_a_contradictory_fact_set_publishes_no_answer(sites_recipe):
+    record_row = record()
+    with suppress_patient_record_refresh():
+        for code, display in (('none', 'None'), ('bone', 'Bone')):
+            ObservationFactory(
+                person=record_row.person,
+                observation_concept=sites_recipe[0],
+                observation_source_value=PREFIX + code,
+                value_as_string=display)
+        record_row.distant_metastasis_sites = 'None'
+        record_row.save()
+
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'None'
+
+
+def test_the_seed_is_additive_and_skips_a_missing_category():
+    FieldChoice.objects.filter(field_name=FIELD).delete()
+    FieldDiseaseMembership.objects.filter(field_name=FIELD).delete()
+    run_data_migration('0407_distant_metastasis_answers_3069', 'seed')
+    FieldChoice.objects.filter(field_name=FIELD, code='bone').update(display='Bone (curated)')
+    run_data_migration('0407_distant_metastasis_answers_3069', 'seed')
+    assert FieldChoice.objects.filter(field_name=FIELD).count() == 10
+    assert FieldChoice.objects.get(field_name=FIELD, code='bone').display == 'Bone (curated)'
+
+    FieldChoice.objects.filter(field_name=FIELD).delete()
+    FieldDiseaseMembership.objects.filter(field_name=FIELD).delete()
+    DiseaseCategoryChoice.objects.filter(code='BC').delete()
+    run_data_migration('0407_distant_metastasis_answers_3069', 'seed')
+    assert FieldChoice.objects.filter(field_name=FIELD).count() == 10
+    assert not FieldDiseaseMembership.objects.filter(field_name=FIELD).exists()
+    DiseaseCategoryChoice.objects.get_or_create(code='BC', defaults={'label': 'Breast Cancer'})
+
+
+def test_a_stored_contradictory_set_is_not_projected(sites_recipe):
+    from omop_core.services.omop_projection import project_single_value
+    record_row = record(distant_metastasis_sites='Bone, None')
+    projection = build_writable_field_descriptor()[FIELD]['projection']
+
+    assert project_single_value(
+        record_row.person, FIELD, 'Bone, None', projection) is False
+    assert not _sites(record_row.person)

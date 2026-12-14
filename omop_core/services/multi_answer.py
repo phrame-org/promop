@@ -20,6 +20,14 @@ EXCLUSIVE_ANSWER = {'distant_metastasis_sites': 'None'}
 class AnswerConflict(ValueError):
     """Two answers of one field that cannot both be true."""
 
+
+def is_exclusive(choice, exclusive):
+    """Whether a FieldChoice stands for the field's exclusive answer."""
+    for text in (choice.display, choice.code, choice.stored_value):
+        if str(text or '').strip().casefold() == exclusive.casefold():
+            return True
+    return False
+
 #: The single-answer fields whose value must be one curated choice. They are
 #: not list fields: a stored value is already the answer, and a comma-joined
 #: pair such as "Left, Right" is not the "Bilateral" answer.
@@ -52,6 +60,9 @@ _IMPORTED_FORM = re.compile(r'^(?P<label>[^:]+):\s*(?P<answer>.+)$')
 
 def _answer(part):
     """The curated spelling of one answer, or None when it is empty."""
+    if part is None:
+        # A null list item is missing input, never the answer "None" (#3069).
+        return None
     text = str(part).strip()
     if not text:
         return None
