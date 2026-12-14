@@ -62,6 +62,7 @@ class FakeSession:
             'hrv': FakeResponse(status=204),
             'sleep': FakeResponse(payload=[]),
             'maxmet': FakeResponse(payload=[]),
+            'weight-service': FakeResponse(payload={}),
         }
         self.routes.update(routes)
         self.posts, self.gets, self.closed = [], [], False
@@ -81,7 +82,7 @@ class FakeSession:
 
     def get(self, url, headers=None, params=None, timeout=None):
         self.gets.append({'url': url, 'headers': headers, 'params': params, 'timeout': timeout})
-        for name in ('dailysummaries', 'hrv', 'sleep', 'maxmet'):
+        for name in ('dailysummaries', 'hrv', 'sleep', 'maxmet', 'weight-service'):
             if name in url:
                 return self._answer(name, {'url': url, 'params': params})
         raise AssertionError(f'unexpected GET {url}')
@@ -183,6 +184,7 @@ def test_each_data_set_is_asked_for_the_range():
         ('/sleep-service/sleep/dailySleepSummariesByDate',
          {'startDate': '2026-11-01', 'endDate': '2026-11-07'}),
         ('/metrics-service/metrics/maxmet/daily/2026-11-01/2026-11-07', None),
+        ('/weight-service/weight/range/2026-11-01/2026-11-07', {'includeAll': 'true'}),
     ]
 
 
@@ -204,6 +206,7 @@ def test_ninety_days_is_one_summary_call_and_28_day_chunks_for_the_rest():
     ]
     assert len([g for g in session.gets if 'hrv-service' in g['url']]) == 4
     assert len([g for g in session.gets if 'maxmet' in g['url']]) == 4
+    assert len([g for g in session.gets if 'weight-service' in g['url']]) == 4
 
 
 def test_chunks_cover_the_range_once():
@@ -357,6 +360,38 @@ def test_the_daily_summaries_are_required(answer, expected, message):
     assert refused.value.message == message
 
 
+def test_a_scales_body_composition_is_read():
+    session = FakeSession(**{'weight-service': FakeResponse(payload={
+        'dateWeightList': [
+            {'calendarDate': '2026-11-02', 'timestampGMT': 1000, 'weight': 80000.0, 'bodyFat': 22.5,
+             'bodyWater': 55.1, 'muscleMass': 36500.0, 'boneMass': 3200.0},
+            # The later weigh-in of the day wins; a figure it lacks is left to the earlier.
+            {'calendarDate': '2026-11-02', 'timestampGMT': 2000, 'bodyFat': 22.0},
+            # A plain weigh-in carries none of them, and 0 is no figure.
+            {'calendarDate': '2026-11-03', 'timestampGMT': 3000, 'weight': 80000.0, 'bodyFat': 0},
+        ],
+        'dailyWeightSummaries': [{'summaryDate': '2026-11-04', 'allWeightMetrics': [
+            {'calendarDate': '2026-11-04', 'timestampGMT': 4000, 'bodyWater': 54.0},
+        ]}],
+    })})
+    samples, failed = fetch(session)
+    assert failed == []
+    assert by_metric(samples) == {
+        ('body_fat_pct', '2026-11-02'): 22.0,
+        ('body_water_pct', '2026-11-02'): 55.1,
+        ('body_muscle_mass', '2026-11-02'): 36.5,      # grams to kg
+        ('body_bone_mass', '2026-11-02'): 3.2,
+        ('body_water_pct', '2026-11-04'): 54.0,
+    }
+
+
+@pytest.mark.parametrize('payload', [None, [], 'x', {'dateWeightList': 'x'}, {'dateWeightList': [None, 1]}])
+def test_a_body_answer_of_another_shape_is_no_data(payload):
+    session = FakeSession(**{'weight-service': FakeResponse(payload=payload)})
+    samples, failed = fetch(session)
+    assert failed == [] and samples == []
+
+
 @pytest.mark.parametrize('answer', [
     FakeResponse(status=500), FakeResponse(status=404), FakeResponse(text='not json'),
     # 403 after the summaries were read: this account lacks the data set.
@@ -401,7 +436,7 @@ def test_the_whole_read_has_a_time_budget():
         dailysummaries=slow({'data': [summary('2026-11-03')]}),
         hrv=slow({'hrvSummaries': []}), sleep=slow([]), maxmet=slow([]))
     samples, failed = fetch(session, clock=lambda: now[0])
-    assert failed == ['vo2_max']
+    assert failed == ['vo2_max', 'body']
     assert by_metric(samples)[('steps', '2026-11-03')] == 8000.0
     # The last call that ran was given what was left, not the full allowance.
     assert session.gets[-1]['timeout'] == pytest.approx((3.0, 5.0))

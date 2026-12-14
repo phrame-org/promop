@@ -138,7 +138,7 @@ def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monoton
     """Daily samples for ``start`` to ``end`` inclusive, and what could not be read.
 
     Returns ``(samples, failed)``: one sample per metric and day, and the names
-    of the optional data sets (``'hrv'``, ``'sleep'``, ``'vo2_max'``) Garmin did
+    of the optional data sets (``'hrv'``, ``'sleep'``, ``'vo2_max'``, ``'body'``) Garmin did
     not return. The daily summaries are the body of the sync, so a failure there
     raises; so does a rejected key or a rate limit from any call, because
     carrying on would only repeat it.
@@ -208,6 +208,7 @@ def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monoton
             ('hrv', client.get_daily_hrv_summaries, _read_hrv),
             ('sleep', client.get_daily_sleep_summaries, _read_sleep),
             ('vo2_max', client.get_daily_vo2_max, _read_vo2_max),
+            ('body', client.get_weight_measurements, _read_body),
         )
         for name, call, parse in optional:
             try:
@@ -372,3 +373,29 @@ def _read_vo2_max(payload, keep):
             if value is not None:
                 keep('vo2_max', entry.get('calendarDate'), value)
                 break
+
+
+def _read_body(payload, keep):
+    """``/weight-service/weight/range``: what a body-composition scale reports (#3048).
+
+    Fat and water are percentages; muscle and bone mass arrive in grams and are
+    kept in kilograms, the unit their LOINC codes take (as the push reader does).
+    A day's weigh-ins are many (``allWeightMetrics``, or one ``dateWeightList``
+    entry each) and the latest one holding a figure stands for the day. Not
+    verified against a live account: a field this does not find is no figure.
+    """
+    if not isinstance(payload, dict):
+        return
+    entries = [e for e in payload.get('dateWeightList') or () if isinstance(e, dict)]
+    for summary in payload.get('dailyWeightSummaries') or ():
+        if isinstance(summary, dict):
+            entries.extend(e for e in summary.get('allWeightMetrics') or () if isinstance(e, dict))
+    # Oldest first, so the latest weigh-in's figure is the one kept.
+    entries.sort(key=lambda e: _number(e.get('timestampGMT') or e.get('date')) or 0)
+    for entry in entries:
+        day = entry.get('calendarDate')
+        keep('body_fat_pct', day, _positive(entry.get('bodyFat')))
+        keep('body_water_pct', day, _positive(entry.get('bodyWater')))
+        for metric, key in (('body_muscle_mass', 'muscleMass'), ('body_bone_mass', 'boneMass')):
+            grams = _positive(entry.get(key))
+            keep(metric, day, None if grams is None else grams / 1000.0)
