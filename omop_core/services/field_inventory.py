@@ -521,14 +521,20 @@ def validate_manifest(manifest):
             raise ValueError('Candidate reference missing from manifest.')
         row_candidates = {str(key) for key in row['candidate_ids']}
         for evidence in row.get('search_evidence') or []:
+            if (evidence.get('method') == 'exact_name_or_synonym_case_sensitive'
+                    and 'selected_ids' not in evidence):
+                raise ValueError('Search evidence selected_ids missing from lexical entry.')
             if 'selected_ids' not in evidence:
                 continue
             selected = evidence['selected_ids']
             matches = evidence.get('matches')
             limit = evidence.get('recorded_limit')
             if (not isinstance(selected, list)
+                    or any(not isinstance(key, int) for key in selected)
                     or any(str(key) not in row_candidates for key in selected)):
                 raise ValueError('Search evidence selected_ids references a candidate missing from its row.')
+            if selected != sorted(set(selected)):
+                raise ValueError('Search evidence selected_ids must be sorted and unique.')
             if (not isinstance(matches, int) or not isinstance(limit, int)
                     or len(selected) != min(matches, limit)):
                 raise ValueError('Search evidence selected_ids disagree with matches and limit.')

@@ -389,13 +389,27 @@ def test_the_inventory_check_allows_an_unmapped_concept_zero_seed(
 
 def test_manifest_validation_checks_selected_search_candidate_references():
     from omop_core.services.field_inventory import validate_manifest
-    manifest = json.loads(MANIFEST.read_text())
-    row = next(r for r in manifest['rows']
-               if any('selected_ids' in e for e in r.get('search_evidence') or []))
-    evidence = next(e for e in row['search_evidence'] if 'selected_ids' in e)
-    evidence['selected_ids'] = [9_999_999_999]
-    with pytest.raises(ValueError, match='selected_ids'):
-        validate_manifest(manifest)
+    base = json.loads(MANIFEST.read_text())
+    row = next(r for r in base['rows']
+               if any(len(e.get('selected_ids') or []) >= 2 for e in r.get('search_evidence') or []))
+    evidence = next(e for e in row['search_evidence'] if len(e.get('selected_ids') or []) >= 2)
+    row_id, term, selected_ids = row['id'], evidence['term'], evidence['selected_ids']
+    mutations = [
+        lambda e: e.__setitem__('selected_ids', [9_999_999_999]),
+        lambda e: e.__setitem__('selected_ids', [e['selected_ids'][0]] * len(e['selected_ids'])),
+        lambda e: e.__setitem__('selected_ids', list(reversed(e['selected_ids']))),
+        lambda e: e.__setitem__('recorded_limit', 0),
+        lambda e: e.__setitem__('matches', len(e['selected_ids']) - 1),
+        lambda e: e.pop('selected_ids'),
+    ]
+    for mutate in mutations:
+        manifest = copy.deepcopy(base)
+        mutated_row = next(r for r in manifest['rows'] if r['id'] == row_id)
+        target = next(e for e in mutated_row['search_evidence']
+                      if e.get('term') == term and e.get('selected_ids') == selected_ids)
+        mutate(target)
+        with pytest.raises(ValueError, match='selected_ids'):
+            validate_manifest(manifest)
 
 
 def test_the_inventory_check_reports_a_fixture_resolved_pair_drift(
