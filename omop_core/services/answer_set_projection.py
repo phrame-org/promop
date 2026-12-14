@@ -418,22 +418,29 @@ def project_selections(person, field, value, projection, *,
     return True
 
 
+def approved_set_mappings():
+    """``{field_name: approved set mapping}``, one query per refresh.
+
+    The snapshot carries this dict so a refresh's query count does not depend
+    on whether the patient holds rows (#3069, RefreshQueryCountTest).
+    """
+    from omop_core.models import FieldConceptMapping
+
+    mappings = {}
+    for mapping in FieldConceptMapping.objects.filter(
+            field_name__in=FIELDS, status='approved', multiple=True,
+            concept__isnull=False):
+        if _gate(mapping):
+            mappings.setdefault(mapping.field_name, mapping)
+    return mappings
+
+
 def _mapping_for_snapshot(field, snapshot):
-    """The approved set mapping of *field*, read once per snapshot."""
-    cache = getattr(snapshot, '_answer_set_mappings', None)
-    if cache is None:
-        from omop_core.models import FieldConceptMapping
-        cache = {}
-        for mapping in FieldConceptMapping.objects.filter(
-                field_name__in=FIELDS, status='approved', multiple=True,
-                concept__isnull=False):
-            if _gate(mapping):
-                cache.setdefault(mapping.field_name, mapping)
-        try:
-            setattr(snapshot, '_answer_set_mappings', cache)
-        except AttributeError:
-            pass
-    return cache.get(field)
+    """The approved set mapping of *field* from the snapshot's per-refresh dict."""
+    mappings = getattr(snapshot, 'answer_set_mappings', None)
+    if mappings is None:
+        mappings = approved_set_mappings()
+    return mappings.get(field)
 
 
 def _imported_active_rows(rows):

@@ -1294,6 +1294,9 @@ class OmopSnapshot:
     # Per-refresh memo of the SLiM scan's per-criterion answer, shared by the
     # section extractor and the refresh's explicit recompute argument (#2885).
     slim_components_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+    # Per-refresh dict of approved per-answer set mappings (#3069), read once
+    # in _build_snapshot so the import read-back adds no per-field query.
+    answer_set_mappings: dict | None = None
 
 
 def _first_by_code(snapshot: OmopSnapshot, code: str, table: str = 'measurement'):
@@ -1515,7 +1518,9 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     # The answer-set reader needs a clear row, which the filter below removes.
     # Only the field's own keyed rows are kept: every other observation is of
     # no use to it and would be a second reference to the whole table.
-    from omop_core.services.answer_set_projection import SOURCE_PREFIXES as ANSWER_SET_PREFIXES
+    from omop_core.services.answer_set_projection import (
+        SOURCE_PREFIXES as ANSWER_SET_PREFIXES, approved_set_mappings,
+    )
     answer_set_prefixes = tuple(ANSWER_SET_PREFIXES.values())
     answer_set_observations = [
         o for o in observations
@@ -1541,6 +1546,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         cytogenetic_observations=cytogenetic_observations,
         breast_measurements=breast_measurements,
         answer_set_observations=answer_set_observations,
+        answer_set_mappings=approved_set_mappings(),
         clinical_input_observations=clinical_input_observations,
         meas_by_code=meas_by_code,
         obs_by_code=obs_by_code,
