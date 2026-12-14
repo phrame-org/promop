@@ -8219,7 +8219,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         whoop = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Whoop', organization=None)
-        self.assertEqual(whoop.count(), 13)
+        self.assertEqual(whoop.count(), 14)
         self.assertEqual(set(whoop.values_list('status', flat=True)), {'proposed'})
         self.assertEqual(set(whoop.values_list('origin_system', flat=True)), {'phrame-wearables-whoop'})
         # The key behind a prefix, never Garmin's or Oura's spelling; RMSSD, never SDNN.
@@ -8240,7 +8240,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(set(resolve_wearable_mappings('whoop')), {'resting_hr'})
         # Seeding again adds nothing.
         call_command('seed_wearable_device_mappings', verbosity=0)
-        self.assertEqual(whoop.count(), 13)
+        self.assertEqual(whoop.count(), 14)
 
     def test_garmin_awake_time_is_seeded_proposed_and_the_rest_of_garmin_approved(self):
         call_command('seed_wearable_device_mappings', verbosity=0)
