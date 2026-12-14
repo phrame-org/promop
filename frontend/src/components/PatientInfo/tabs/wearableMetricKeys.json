@@ -1,7 +1,6 @@
 {
   "active_energy_per_day_30d": "active_energy",
   "active_minutes_per_day_30d": "active_minutes",
-  "activity_minutes_per_day_30d": "activity_time",
   "activity_trend_30d": "steps",
   "awake_hours_avg_30d": "sleep_awake",
   "basal_energy_per_day_30d": "basal_energy",
@@ -30,7 +29,6 @@
   "resting_heart_rate_avg_30d": "resting_hr",
   "sedentary_hours_per_day_30d": "sedentary_time",
   "sleep_duration_hours_avg_30d": "sleep_duration",
-  "sleep_latency_min_avg_30d": "sleep_latency",
   "systolic_bp_avg_30d": "bp_systolic",
   "time_in_bed_hours_avg_30d": "sleep_time_in_bed",
   "vo2_max_avg_30d": "vo2_max",

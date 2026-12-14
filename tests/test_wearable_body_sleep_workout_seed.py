@@ -14,7 +14,6 @@ LOINC = {'55423-8': 'Measurement', '55411-3': 'Measurement', '103212-7': 'Measur
          '8302-2': 'Measurement', '80404-7': 'Measurement'}
 
 EXPECTED = {
-    ('Oura', 'oura_sleep_latency'): ('103212-7', 'observation'),
     ('Oura', 'oura_sleep_time_in_bed'): ('103213-5', 'measurement'),
     ('Oura', 'oura_workout_minutes'): ('101691-4', 'measurement'),
     ('Oura', 'oura_height'): ('8302-2', 'measurement'),
@@ -74,15 +73,6 @@ def test_an_untouched_apple_workout_row_moves_to_loinc_and_a_curators_stays(conc
     assert seeded.status == 'proposed' and seeded.target_concept_id == other.pk
 
 
-def test_a_code_a_sync_queued_first_is_approved_by_the_seed(concepts):
-    queued = SCCM.objects.create(
-        organization=None, source_vocabulary_id='Oura', source_code='oura_sleep_latency',
-        status='proposed', origin_system='wearable-import')
-    call_command('seed_wearable_device_mappings', verbosity=0)
-    queued.refresh_from_db()
-    assert queued.status == 'approved' and queued.target_concept.concept_code == '103212-7'
-
-
 def test_a_garmin_code_a_push_queued_first_is_approved_by_the_seed(concepts):
     # A webhook can arrive between the deploy and the seed.
     queued = SCCM.objects.create(
@@ -91,29 +81,6 @@ def test_a_garmin_code_a_push_queued_first_is_approved_by_the_seed(concepts):
     call_command('seed_wearable_device_mappings', verbosity=0)
     queued.refresh_from_db()
     assert queued.status == 'approved' and queued.target_concept.concept_code == '101684-9'
-
-
-def test_ouras_activity_time_has_a_concept_of_its_own_apart_from_intensity_minutes(concepts):
-    call_command('seed_wearable_device_mappings', verbosity=0)
-    oura, garmin = row('Oura', 'oura_active_minutes'), row('Garmin', 'active_minutes')
-    assert (oura.status, oura.target_concept.concept_code, oura.metric_key) == ('approved', ACTIVITY, 'activity_time')
-    # In the table its stored rows are in, so a re-point finds them.
-    assert oura.omop_table == 'observation'
-    assert (garmin.target_concept.concept_code, garmin.metric_key) == ('55411-3', 'active_minutes')
-
-
-def test_an_untouched_oura_row_at_the_intensity_code_is_moved_and_its_rows_queued_to_follow(concepts):
-    intensity = Concept.objects.get(vocabulary_id='LOINC', concept_code='55411-3')
-    seeded = SCCM.objects.create(
-        organization=None, source_vocabulary_id='Oura', source_code='oura_active_minutes',
-        status='proposed', domain_id='Observation', omop_table='observation', target_concept=intensity,
-        metric_key='active_minutes')
-    call_command('seed_wearable_device_mappings', verbosity=0)
-    seeded.refresh_from_db()
-    assert (seeded.status, seeded.target_concept.concept_code, seeded.metric_key) == (
-        'approved', ACTIVITY, 'activity_time')
-    # Stored rows at the old concept, and unresolved ones, are queued to move.
-    assert set(seeded.deferred_repoint_concept_ids) == {0, intensity.pk}
 
 
 def test_health_connects_sleep_stages_and_workouts_are_seeded_proposed_under_their_own_codes(concepts):

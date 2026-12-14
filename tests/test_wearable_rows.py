@@ -604,17 +604,3 @@ def test_a_profile_height_is_the_general_tabs_only_when_nothing_was_measured():
     assert 'height' not in _get_vitals_data(person)
 
 
-def test_ouras_activity_time_and_intensity_minutes_are_two_fields():
-    person = PatientRecordFactory().person
-    intensity, activity = concept_for('active_minutes'), concept_for('activity_time')
-    today = timezone.now().date()
-    with suppress_patient_record_refresh():
-        for back in range(8):
-            day = today - timedelta(days=back)
-            ObservationFactory(person=person, observation_concept=intensity, observation_date=day,
-                               value_as_number=4, observation_source_value='active_minutes')
-            ObservationFactory(person=person, observation_concept=activity, observation_date=day,
-                               value_as_number=60, observation_source_value='oura_active_minutes')
-    data = _get_wearable_data(person)
-    assert float(data['active_minutes_per_day_30d']) == 4.0
-    assert float(data['activity_minutes_per_day_30d']) == 60.0
