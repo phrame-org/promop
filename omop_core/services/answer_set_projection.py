@@ -31,6 +31,8 @@ clear this recipe wrote is seen.
 """
 from __future__ import annotations
 
+from datetime import date
+
 from django.db import transaction
 
 #: The fields this recipe owns. A field here keeps its PatientRecord-first
@@ -183,7 +185,7 @@ def _recipes(field, mapping=None):
                 'source_value': source_value,
                 'type_concept_id': mapping.type_concept_id or CONCEPT_EHR_TYPE,
                 'value_kind': 'concept',
-                'value_concept_map': {choice.display: concept_id},
+                'value_concept_map': _choice_spellings_map(choice, concept_id),
             }
         else:
             recipes[choice.code] = {
@@ -194,6 +196,19 @@ def _recipes(field, mapping=None):
                 'value_kind': 'string',
             }
     return mapping, choices, recipes
+
+
+def _choice_spellings_map(choice, concept_id):
+    """Every stored spelling of *choice* -> its approved concept.
+
+    The record keeps the spelling the patient chose (a curated alias, a
+    renamed display's stored value), so the map must name each one or the
+    projection would write the concept only for the current display (#3069).
+    """
+    texts = {choice.display, choice.code, choice.stored_value}
+    texts.update(getattr(alias, 'alias', '') for alias in choice.aliases.all())
+    texts.update(getattr(alias, 'alias_key', '') for alias in choice.aliases.all())
+    return {str(text): concept_id for text in texts if text}
 
 
 _UNSET = object()
@@ -340,6 +355,22 @@ def project_selections(person, field, value, projection, *,
             # answer to clear.
             if code not in selected:
                 removed.append(code)
+        imported_clear = []
+        question = next((r['concept_id'] for r in recipes.values()
+                         if r.get('value_kind') == 'concept'), None)
+        if question is not None:
+            raw = list(Observation.objects.filter(
+                person=person, is_erroneous=False, confidence__isnull=True,
+                observation_concept_id=question,
+            ).exclude(observation_source_value__startswith=source_prefix(field)))
+            active, _cleared = _imported_active_rows(raw)
+            concepts = _concepts(field)
+            for row in active:
+                choice = _imported_choice(row, choices, spellings, concepts)
+                if choice is None or choice.code in selected or choice.code in removed:
+                    continue
+                if choice.code not in imported_clear:
+                    imported_clear.append(choice.code)
         author = {
             'type_concept_id': type_concept_id,
             'patient_user_id': patient_user_id,
@@ -349,10 +380,27 @@ def project_selections(person, field, value, projection, *,
         }
         for text, choice in pairs:
             recipe = recipes[choice.code]
-            value = choice.display if recipe.get('value_kind') == 'concept' else text
             if not project_single_value(
-                    person, field, value, recipe, acknowledge_existing=True,
+                    person, field, text, recipe, acknowledge_existing=True,
                     **author):
+                raise ValueError('Answer-set projection failed')
+        for code in imported_clear:
+            # Supersede an imported fact at the question concept with its keyed
+            # clear row: the edit then wins over the older import and a newer
+            # import still counts (read_value orders by date).
+            recipe = recipes.get(code)
+            if recipe is None:
+                recipe = {
+                    'omop_table': 'observation',
+                    'concept_id': question,
+                    'source_value': source_prefix(field) + code,
+                    'type_concept_id': next(
+                        (r.get('type_concept_id') for r in recipes.values()), None),
+                    'value_kind': 'string',
+                }
+            if not project_single_value(
+                    person, field, None, recipe, acknowledge_existing=True,
+                    type_concept_id=type_concept_id, patient_user_id=patient_user_id):
                 raise ValueError('Answer-set projection failed')
         for code in removed:
             row = latest[code]
@@ -370,6 +418,69 @@ def project_selections(person, field, value, projection, *,
     return True
 
 
+def _mapping_for_snapshot(field, snapshot):
+    """The approved set mapping of *field*, read once per snapshot."""
+    cache = getattr(snapshot, '_answer_set_mappings', None)
+    if cache is None:
+        from omop_core.models import FieldConceptMapping
+        cache = {}
+        for mapping in FieldConceptMapping.objects.filter(
+                field_name__in=FIELDS, status='approved', multiple=True,
+                concept__isnull=False):
+            if _gate(mapping):
+                cache.setdefault(mapping.field_name, mapping)
+        try:
+            setattr(snapshot, '_answer_set_mappings', cache)
+        except AttributeError:
+            pass
+    return cache.get(field)
+
+
+def _imported_active_rows(rows):
+    """Imported rows not cleared by a newer CLEAR row of the same concept and source."""
+    from omop_core.services.omop_projection import CLEAR_VALUE
+    ordered = sorted(
+        rows,
+        key=lambda r: (getattr(r, 'observation_date', None) or date.min,
+                       getattr(r, 'observation_id', 0) or 0),
+        reverse=True)
+    cleared, active, saw_clear = set(), [], False
+    for row in ordered:
+        key = (row.observation_concept_id, row.observation_source_value,
+               getattr(row, 'observation_event_id', None),
+               getattr(row, 'obs_event_field_concept_id', None))
+        if row.value_source_value == CLEAR_VALUE:
+            cleared.add(key)
+            saw_clear = True
+        elif key not in cleared:
+            active.append(row)
+    return active, saw_clear
+
+
+def _imported_choice(row, choices, spellings, concepts):
+    """The reviewed choice an imported row names, or None.
+
+    A recognised text wins over a concept, because a concept two choices share
+    cannot say which one the row meant; a live choice wins over a retired one,
+    and a concept-only row with several live matches is left unanswered.
+    """
+    if row.value_as_string:
+        named = spellings.get(_fold(row.value_as_string))
+        if named is not None:
+            return named
+    if row.value_as_concept_id:
+        matches = [choice for choice in choices
+                   if concepts.get(choice.pk) == row.value_as_concept_id]
+        live = [choice for choice in matches if choice.retired_at is None]
+        if len(live) == 1:
+            return live[0]
+        if len(live) > 1:
+            return None
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
 def read_value(field, snapshot):
     """The comma-joined set the field's own facts hold, or None.
 
@@ -377,35 +488,40 @@ def read_value(field, snapshot):
     under the field's key and no imported fact at the approved question. The
     record's own value then stands. An empty string is a **confirmed empty**
     set (every site's newest row is a clear), which a derivation writes, so a
-    final imported clear removes the last site from the record.
+    final clear removes the last site from the record.
 
     Rows are read before the cleared-history filter. The newest row per site
     answers it: its text when it names the site its key names, else its value
-    concept when that is the site's approved concept. A fact imported at the
-    approved question itself (no private key) also answers a choice its value
-    concept or text names, unless keyed history exists for that choice. A
-    contradictory set (the exclusive answer beside a site) is not an answer
-    any write path accepts, so the reader has no opinion rather than publish
-    it (#3069).
+    concept when that is the site's approved concept. For a concept-mode
+    mapping a fact imported at the approved question itself (no private key)
+    also answers a choice its text or value concept names, unless its keyed
+    history is newer. A contradictory set (the exclusive answer beside a
+    site) is not an answer any write path accepts, so the reader has no
+    opinion rather than publish it (#3069).
     """
     from omop_core.services.multi_answer import EXCLUSIVE_ANSWER, is_exclusive
     from omop_core.services.omop_projection import CLEAR_VALUE
 
-    mapping = _mapping(field)
+    prefix = source_prefix(field)
+    keyed = getattr(snapshot, 'answer_set_observations', None)
+    raw_obs = getattr(snapshot, 'cancer_detail_rows', None)
+    if raw_obs is None:
+        raw_obs = getattr(snapshot, 'observations', None) or []
+    if keyed is None:
+        keyed = [
+            row for row in raw_obs
+            if (getattr(row, 'observation_source_value', None) or '').startswith(prefix)
+        ]
+    if not keyed and not raw_obs:
+        return None
+    mapping = _mapping_for_snapshot(field, snapshot)
     if mapping is None:
         return None
-    prefix = source_prefix(field)
-    rows = getattr(snapshot, 'answer_set_observations', None)
-    if rows is None:
-        rows = [
-            row for row in getattr(snapshot, 'observations', None) or []
-            if (row.observation_source_value or '').startswith(prefix)
-        ]
     choices = _choices(field)
     spellings = _spellings(choices)
     concepts = _concepts(field)
     by_code = {choice.code: choice for choice in choices}
-    latest = _latest_rows(rows, prefix)
+    latest = _latest_rows(keyed, prefix)
     decoded, saw_known, saw_clear = {}, False, False
     for code, row in latest.items():
         choice = by_code.get(code)
@@ -419,41 +535,40 @@ def read_value(field, snapshot):
         if text is not None:
             decoded[choice.code] = text
 
-    # Imported facts filed under the approved question itself: their value
-    # concept or text names a reviewed answer. A choice with keyed history is
-    # decided by that history, including a clear.
-    by_concept = {}
-    for choice in choices:
-        concept_id = concepts.get(choice.pk)
-        if concept_id is not None:
-            by_concept.setdefault(concept_id, choice)
-    imported = {}
-    for row in getattr(snapshot, 'observations', None) or []:
-        if mapping.concept_id is None or row.observation_concept_id != mapping.concept_id:
-            continue
-        if (row.observation_source_value or '').startswith(prefix):
-            continue
-        if getattr(row, 'is_erroneous', False) or getattr(row, 'confidence', None) is not None:
-            continue
-        choice = by_concept.get(row.value_as_concept_id)
-        if choice is None and row.value_as_string:
-            choice = spellings.get(_fold(row.value_as_string))
-        if choice is None or choice.code in latest:
-            continue
-        text = _row_answer(row, choice, spellings, concepts)
-        if text is None:
-            continue
-        key = (getattr(row, 'observation_date', None), getattr(row, 'observation_id', 0) or 0)
-        if choice.code not in imported or key >= imported[choice.code][0]:
-            imported[choice.code] = (key, text)
-    for code, (_key, text) in sorted(imported.items()):
-        decoded[code] = text
-        saw_known = True
+    imported_cleared = False
+    if mapping.value_kind == 'concept' and mapping.concept_id is not None:
+        imported_rows = [
+            row for row in raw_obs
+            if getattr(row, 'observation_concept_id', None) == mapping.concept_id
+            and not (getattr(row, 'observation_source_value', None) or '').startswith(prefix)
+        ]
+        active, imported_cleared = _imported_active_rows(imported_rows)
+        imported = {}
+        for row in active:
+            if getattr(row, 'is_erroneous', False) or getattr(row, 'confidence', None) is not None:
+                continue
+            choice = _imported_choice(row, choices, spellings, concepts)
+            if choice is None:
+                continue
+            text = _row_answer(row, choice, spellings, concepts)
+            if text is None:
+                text = choice.stored_value
+            key = (getattr(row, 'observation_date', None), getattr(row, 'observation_id', 0) or 0)
+            if choice.code not in imported or key >= imported[choice.code][0]:
+                imported[choice.code] = (key, text)
+        for code, (key, text) in sorted(imported.items()):
+            keyed_row = latest.get(code)
+            if keyed_row is not None:
+                keyed_date = keyed_row.observation_date
+                if keyed_date is not None and (key[0] is None or key[0] <= keyed_date):
+                    continue
+            decoded[code] = text
+            saw_known = True
 
     if not saw_known:
-        return None
+        return '' if imported_cleared else None
     if not decoded:
-        return '' if saw_clear else None
+        return '' if (saw_clear or imported_cleared) else None
     chosen = [by_code[code] for code in decoded if code in by_code]
     exclusive = EXCLUSIVE_ANSWER.get(field)
     if exclusive and len(chosen) > 1 and any(

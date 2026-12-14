@@ -426,3 +426,109 @@ def test_a_stored_contradictory_set_is_not_projected(sites_recipe):
     assert project_single_value(
         record_row.person, FIELD, 'Bone, None', projection) is False
     assert not _sites(record_row.person)
+
+
+def test_an_edit_supersedes_an_older_import_and_a_newer_import_still_counts(sites_recipe):
+    question, _sites = sites_recipe
+    record_row = record()
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() - timedelta(days=2),
+            value_as_string='Bone')
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Bone'
+
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {FIELD: ['Lung']}, format='json')
+    assert response.status_code == 200, response.data
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Lung'
+
+    # A newer import than the keyed edit counts again.
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() + timedelta(days=1),
+            value_as_string='Bone')
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == (
+        'Bone, Lung')
+
+
+def test_clearing_the_record_supersedes_an_imported_site(sites_recipe):
+    question, _sites = sites_recipe
+    record_row = record(distant_metastasis_sites='Bone')
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() - timedelta(days=2),
+            value_as_string='Bone')
+
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {FIELD: None}, format='json')
+    assert response.status_code == 200, response.data
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == ''
+
+
+def test_an_explicit_clear_of_imported_facts_removes_the_last_site(sites_recipe):
+    from omop_core.services.omop_projection import CLEAR_VALUE
+    question, _sites = sites_recipe
+    record_row = record(distant_metastasis_sites='Bone')
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() - timedelta(days=2),
+            value_as_string='Bone')
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() - timedelta(days=1),
+            value_source_value=CLEAR_VALUE)
+
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == ''
+
+
+def test_a_renamed_label_keeps_the_stored_answer(sites_recipe):
+    choice = FieldChoice.objects.get(field_name=FIELD, code='bone')
+    choice.value = 'Bone'
+    choice.display = 'Bone metastasis'
+    choice.save()
+    record_row = record()
+    response = client().patch(
+        f'/api/v1/patient-records/{record_row.person_id}/',
+        {FIELD: ['Bone']}, format='json')
+
+    assert response.status_code == 200, response.data
+    row = _sites(record_row.person)[PREFIX + 'bone']
+    assert row.value_as_string == 'Bone'
+    assert row.value_as_concept_id == sites_recipe[1]['bone'].pk
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Bone'
+
+
+def test_a_shared_answer_concept_does_not_guess_the_site(sites_recipe):
+    question, sites = sites_recipe
+    skin = FieldChoice.objects.get(field_name=FIELD, code='skin')
+    mapping = fvm.propose(skin, concept_id=sites['bone'].pk)
+    fvm.approve(mapping)
+    record_row = record(distant_metastasis_sites='Liver')
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate() - timedelta(days=1),
+            value_as_concept=sites['bone'])
+    # Two live choices share the concept and the row has no text: no answer.
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Liver'
+
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=record_row.person, observation_concept=question,
+            observation_source_value='44667-4',
+            observation_date=timezone.localdate(),
+            value_as_concept=sites['bone'], value_as_string='Skin')
+    # Text names the choice even though the concept is shared.
+    assert refresh_patient_record(record_row.person).distant_metastasis_sites == 'Skin'
