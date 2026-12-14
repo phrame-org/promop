@@ -1802,6 +1802,14 @@ on `/api/v1/` only.
   by `nextToken`. WHOOP filters by instant, not by day, so the request runs
   from the day before the window to two days after it, and only samples whose
   day falls inside the window are written.
+- **Steps (2026-09-23).** WHOOP added `step_count` to the cycle (`read:cycles`, no new
+  scope, no reconnect). It counts from waking to the next waking, so it is filed on the
+  cycle's day like its heart rate and can differ from a midnight-to-midnight count; today's
+  open cycle holds the steps so far and the next sync replaces it. Null is no figure. It is
+  read as `steps` (`whoop_steps`, mapped where Oura's steps are), so the 30-day steps field
+  takes it. **An existing instance needs `seed_wearable_device_mappings` run once** or the
+  code is stored unresolved. **Blood pressure is not in WHOOP's API** (the app's Blood
+  Pressure Insights has no endpoint or scope), so it cannot be read here.
 - **The day rules** (`whoop_parser.samples_from_records`). Only records WHOOP
   has scored (`score_state` `SCORED`); a 0 or a missing figure is no figure. A
   day is the record's local day by its `timezone_offset`.
@@ -1818,7 +1826,7 @@ on `/api/v1/` only.
 - **Ordinary source codes.** `whoop_<metric>` under the `Whoop` vocabulary
   (device `whoop`, in `WEARABLE_DEVICE_VOCABULARIES`), so every rule under
   [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
-  covers it. `seed_wearable_device_mappings` seeds thirteen rows
+  covers it. `seed_wearable_device_mappings` seeds fourteen rows
   (`origin_system` `phrame-wearables-whoop`) at the concepts Oura's rows for
   the same metrics use, all **proposed**: a WHOOP reading is provisional or
   unresolved until a curator approves its mapping. An existing instance needs
@@ -1850,7 +1858,7 @@ on `/api/v1/` only.
   the heart-rate figures of a cycle that is still open, are not known.
 - **Not built**: a file upload (WHOOP's export), body measurements and the
   profile (`read:body_measurement`, `read:profile` are not asked for), a
-  heart-rate series, webhooks or any scheduled sync, steps, and WHOOP's own
+  heart-rate series, webhooks or any scheduled sync, and WHOOP's own
   scores (recovery, strain, sleep performance), which are proprietary.
 
 Tests: `tests/test_whoop_oauth.py`, `tests/test_whoop_parser.py`,
