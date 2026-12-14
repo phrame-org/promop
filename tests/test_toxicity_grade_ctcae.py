@@ -13,20 +13,35 @@ curator who can review that transition; no clinical fact is relabelled.
 Whether an answer means the highest historical grade or the current unresolved
 one is CancerBot #6126, not this mapping: the reader still takes the latest
 answer and never the highest.
+
+The readback is hardened in #3142. The CTCAE finding's name contains ``adverse
+event``, so the reader names the grade by vocabulary and code, or by a name
+that says it is a grade; a generic adverse event with a number does not answer
+the field. And a clear is ordered against every row that answers the field,
+under whichever source key: a grade cleared through the mapping does not come
+back on refresh because it was imported under another key.
 """
 import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from omop_core.models import FieldConceptMapping, Observation, PatientRecord
 from omop_core.services.field_concept_resolution import resolve_field_concept_mappings
 from omop_core.services.mappings import SUGGESTED_FIELD_CODES
+from omop_core.services.omop_projection import CLEAR_VALUE, without_cleared_history
 from omop_core.services.patient_form import apply_patient_form_patch
-from omop_core.services.patient_record_service import refresh_patient_record
+from omop_core.services.patient_record_service import (
+    TOXICITY_GRADE_CONCEPT, _build_snapshot, _is_toxicity_grade_row,
+    refresh_patient_record,
+)
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity, PatientUser
 from tests.factories import (
@@ -414,3 +429,275 @@ def test_a_newer_answer_with_no_grade_does_not_resurrect_the_highest():
     # The latest answer is the answer. It is not replaced by an older, higher
     # one, and it is not interpreted as "current unresolved" here either.
     assert record.toxicity_grade is None
+
+
+# ── Readback hardening (#3142) ──────────────────────────────────────────────
+
+# Real concepts of the loaded vocabulary: an adverse event that is no grade,
+# the grade rows an earlier import wrote, and one of the CTCAE grades.
+GENERIC_ADVERSE_EVENT = (1030155, 'LOINC', 'LP72057-0', 'Adverse event')
+LEGACY_TOXICITY_GRADE = (37532514, 'CDISC', 'C82528-TOXGR', 'Toxicity Grade')
+CTCAE_GRADE_3 = (763791, 'SNOMED', '446431000124107',
+                 'Common terminology criteria for adverse events grade 3')
+IMPORTED_KEY = 'HOSPITAL-CTCAE'
+# The day the projector is made to write on, so rows can be placed around it.
+CLEAR_DAY = date(2026, 6, 1)
+
+
+def _concept(spec):
+    concept_id, vocabulary_id, code, name = spec
+    return ConceptFactory(
+        concept_id=concept_id, concept_code=code, concept_name=name,
+        vocabulary=VocabularyFactory(
+            vocabulary_id=vocabulary_id, vocabulary_name=vocabulary_id),
+        domain=DomainFactory(domain_id='Observation', domain_name='Observation'),
+    )
+
+
+def _imported_grade(person, day, value=None, source=IMPORTED_KEY):
+    """A grade finding under *source*, as an importer files it."""
+    return ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=source, observation_type_concept_id=32817,
+        observation_date=day, value_as_number=value,
+    )
+
+
+def _patient_record():
+    record = PatientRecordFactory()
+    identity = Identity.objects.create_user(email='toxicity-patient@example.test')
+    PatientUser.objects.create(identity=identity, person=record.person)
+    client = APIClient()
+    client.force_authenticate(identity)
+    return record, client
+
+
+def _patient_patch(client, record, value):
+    with patch('omop_core.services.omop_projection.timezone.localdate',
+               return_value=CLEAR_DAY):
+        response = client.patch(
+            f'/api/v1/patient-records/{record.person_id}/',
+            {'toxicity_grade': value}, format='json',
+        )
+    assert response.status_code == 200, response.data
+
+
+def _clear_row(person, source):
+    row = Observation.objects.get(
+        person=person, observation_source_value=source, value_source_value=CLEAR_VALUE,
+    )
+    assert row.observation_date == CLEAR_DAY
+    return row
+
+
+def test_the_reader_names_the_reviewed_finding():
+    assert TOXICITY_GRADE_CONCEPT == ('SNOMED', NEW_CODE)
+    assert TOXICITY_GRADE_CONCEPT == SUGGESTED_FIELD_CODES['toxicity_grade'][::-1]
+
+
+@pytest.mark.parametrize('spec', [LEGACY_TOXICITY_GRADE, CTCAE_GRADE_3])
+def test_a_row_whose_concept_is_a_grade_still_answers(spec):
+    _types()
+    person = PersonFactory()
+    concept = _concept(spec)
+    ObservationFactory(
+        person=person, observation_concept=concept,
+        observation_source_value=concept.concept_code, observation_type_concept_id=32817,
+        observation_date=date(2026, 1, 1), value_as_number=3,
+    )
+
+    # Legacy "toxicity grade" rows stay readable, and so does a CTCAE grade
+    # named as one.
+    assert refresh_patient_record(person).toxicity_grade == 3
+
+
+def test_the_reviewed_finding_is_recognised_by_vocabulary_and_code():
+    _types()
+    person = PersonFactory()
+    # The code is the reviewed one; the name is not the vocabulary's.
+    renamed = ConceptFactory(
+        concept_id=NEW_ID, concept_code=NEW_CODE, concept_name='CTCAE v5.0 grade',
+        vocabulary=_snomed(),
+        domain=DomainFactory(domain_id='Observation', domain_name='Observation'),
+    )
+    ObservationFactory(
+        person=person, observation_concept=renamed,
+        observation_source_value=IMPORTED_KEY, observation_type_concept_id=32817,
+        observation_date=date(2026, 1, 1), value_as_number=2,
+    )
+
+    assert refresh_patient_record(person).toxicity_grade == 2
+
+
+@pytest.mark.parametrize('name', [
+    'Adverse event', 'Adverse event note', 'Vaccination adverse event',
+    'Adverse event following complementary therapy', 'Recovering from adverse event',
+    'Severity', 'Peripheral sensory neuropathy grade NCICTC',
+])
+def test_a_concept_that_is_no_grade_is_not_read(name):
+    row = SimpleNamespace(observation_concept=SimpleNamespace(
+        vocabulary_id='SNOMED', concept_code='999', concept_name=name))
+
+    assert _is_toxicity_grade_row(row) is False
+
+
+@pytest.mark.parametrize('name', [
+    NEW_NAME, 'Common terminology criteria for adverse events grade 1',
+    'Toxicity Grade', 'toxicity grade assessment',
+])
+def test_a_concept_that_is_a_grade_is_read(name):
+    row = SimpleNamespace(observation_concept=SimpleNamespace(
+        vocabulary_id='SNOMED', concept_code='999', concept_name=name))
+
+    assert _is_toxicity_grade_row(row) is True
+
+
+def test_a_generic_adverse_event_does_not_answer_the_grade():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    _imported_grade(person, date(2026, 1, 1), value=2, source=NEW_CODE)
+    # Newer than the grade, and it carries a number: it is still no grade.
+    adverse = _concept(GENERIC_ADVERSE_EVENT)
+    ObservationFactory(
+        person=person, observation_concept=adverse,
+        observation_source_value=adverse.concept_code, observation_type_concept_id=32817,
+        observation_date=date(2026, 2, 1), value_as_number=7,
+    )
+
+    assert refresh_patient_record(person).toxicity_grade == 2
+
+
+def test_a_generic_adverse_event_alone_leaves_the_grade_empty():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    adverse = _concept(GENERIC_ADVERSE_EVENT)
+    ObservationFactory(
+        person=person, observation_concept=adverse,
+        observation_source_value=adverse.concept_code, observation_type_concept_id=32817,
+        observation_date=date(2026, 2, 1), value_as_number=7,
+    )
+
+    assert refresh_patient_record(person).toxicity_grade is None
+
+
+def test_a_clear_reaches_the_rows_of_another_key():
+    def row(pk, day, source, clear=False):
+        return SimpleNamespace(
+            observation_id=pk, observation_date=day, observation_concept_id=NEW_ID,
+            observation_source_value=source,
+            value_source_value=CLEAR_VALUE if clear else None,
+        )
+
+    later = row(1, date(2026, 6, 2), IMPORTED_KEY)   # after the clear: a later answer
+    own = row(4, CLEAR_DAY, NEW_CODE)               # the clear's key, same day, later id
+    ahead = row(3, CLEAR_DAY, IMPORTED_KEY)         # another key, same day, later id
+    # The projector rewrote this row in place, so its id is the day's lowest
+    # although the clear is the day's latest write.
+    clear = row(2, CLEAR_DAY, NEW_CODE, clear=True)
+    older = row(5, date(2026, 5, 1), IMPORTED_KEY)
+    rows = [later, own, ahead, clear, older]        # newest first, as the snapshot is
+
+    # Under its own key the clear keeps its rule: a row that came later that
+    # day is still an answer. Under another key the whole day is cleared.
+    assert without_cleared_history(rows, 'observation') == [later, own, ahead, older]
+    assert without_cleared_history(
+        rows, 'observation', cross_key=lambda r: True) == [later, own]
+
+
+def test_a_patch_clear_hides_a_grade_imported_under_another_key():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    record, client = _patient_record()
+    # Newer than anything the mapping's key holds: the row a refresh reads.
+    _imported_grade(record.person, date(2026, 5, 1), value=4)
+
+    _patient_patch(client, record, None)
+    assert _clear_row(record.person, NEW_CODE).value_as_number is None
+
+    # The clear is later than the imported grade, so the grade stays cleared.
+    assert refresh_patient_record(record.person).toxicity_grade is None
+
+
+def test_a_same_day_import_does_not_undo_the_clear():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    record, _client = _patient_record()
+    _imported_grade(record.person, date(2026, 5, 1), value=4)
+    _patient_patch(_client, record, None)
+    # Filed after the clear, on its day. A same-day edit through the mapping
+    # wins over an import, and a clear is such an edit.
+    _imported_grade(record.person, CLEAR_DAY, value=3)
+
+    assert refresh_patient_record(record.person).toxicity_grade is None
+
+
+def test_a_grade_imported_after_the_clear_answers_the_field():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    record, client = _patient_record()
+    _imported_grade(record.person, date(2026, 5, 1), value=4)
+    _patient_patch(client, record, None)
+    assert refresh_patient_record(record.person).toxicity_grade is None
+
+    _imported_grade(record.person, date(2026, 6, 2), value=1)
+
+    # A later real answer is not hidden by the earlier clear.
+    assert refresh_patient_record(record.person).toxicity_grade == 1
+
+
+def test_an_answer_entered_after_the_clear_wins_and_stays_the_patients():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    record, client = _patient_record()
+    _imported_grade(record.person, date(2026, 5, 1), value=4)
+    _patient_patch(client, record, None)
+    _patient_patch(client, record, 2)
+
+    assert refresh_patient_record(record.person).toxicity_grade == 2
+    row = Observation.objects.get(person=record.person, observation_source_value=NEW_CODE)
+    assert row.value_source_value != CLEAR_VALUE
+    assert row.observation_type_concept_id == 32865
+
+
+def test_a_clear_through_a_legacy_mapping_hides_an_older_ctcae_grade():
+    _types()
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    # A mapping left at the old concept by migration 0395: its key is no grade
+    # row, and its clear still has to reach the imported grades.
+    _mapping(status='approved', concept=_old_concept(), concept_code=OLD_CODE)
+    _imported_grade(person, date(2026, 5, 1), value=4)
+
+    with patch('omop_core.services.omop_projection.timezone.localdate',
+               return_value=CLEAR_DAY):
+        _saved, _result = apply_patient_form_patch(person, {'toxicity_grade': None})
+    assert _clear_row(person, OLD_CODE).value_as_number is None
+
+    assert refresh_patient_record(person).toxicity_grade is None
+
+    _imported_grade(person, date(2026, 6, 2), value=2)
+
+    assert refresh_patient_record(person).toxicity_grade == 2
+
+
+def test_the_mapping_is_looked_up_only_where_a_clear_can_reach_a_grade():
+    _types()
+    person = PersonFactory()
+    _imported_grade(person, date(2026, 5, 1), value=4)
+
+    with CaptureQueriesContext(connection) as without_clear:
+        _build_snapshot(person)
+    assert not [q for q in without_clear.captured_queries
+                if 'field_concept_mapping' in q['sql']]
+
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    with CaptureQueriesContext(connection) as with_clear:
+        _build_snapshot(person)
+    assert len([q for q in with_clear.captured_queries
+                if 'field_concept_mapping' in q['sql']]) == 1

@@ -1528,7 +1528,8 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     ]
     cancer_detail_rows = measurements + observations
     measurements = without_cleared_history(measurements, 'measurement')
-    observations = without_cleared_history(observations, 'observation')
+    observations = without_cleared_history(
+        observations, 'observation', cross_key=_toxicity_grade_clear_rows(observations))
 
     # Build code/source indexes
     meas_by_code, meas_by_source, obs_by_code, obs_by_source = _code_source_indexes(
@@ -5090,26 +5091,74 @@ def _get_staging_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     return data
 
 
-def _latest_toxicity_observation(snapshot):
-    """The newest observation ``_get_bc_clinical_data`` reads for toxicity_grade.
+# The finding a treatment-related toxicity is graded by (#3104): the CTCAE
+# grade finding, SNOMED 446401000124104 (OMOP 763789).
+TOXICITY_GRADE_CONCEPT = ('SNOMED', '446401000124104')
 
-    The snapshot is newest first, so the first name match is the answer, even
+
+def _is_toxicity_grade_row(observation) -> bool:
+    """Whether *observation* can answer ``toxicity_grade``.
+
+    The CTCAE grade finding by vocabulary and code, so the row is read however
+    the concept is named; or a concept whose name says it is a grade:
+    ``toxicity grade`` (the rows written before #3104) or an adverse event
+    that is a grade. The CTCAE finding's own name contains ``adverse event``,
+    so matching that alone let any adverse-event observation with a number
+    answer the field (#3142).
+    """
+    concept = observation.observation_concept
+    if not concept:
+        return False
+    if (concept.vocabulary_id, concept.concept_code) == TOXICITY_GRADE_CONCEPT:
+        return True
+    name = (concept.concept_name or '').lower()
+    return ('toxicity grade' in name
+            or ('adverse event' in name and 'grade' in name))
+
+
+def _latest_toxicity_observation(snapshot):
+    """The newest observation that can answer ``toxicity_grade``.
+
+    The snapshot is newest first, so the first grade row is the answer, even
     when it carries no value (an empty answer is still the latest one).
     """
-    tox_obs = next(
-        (o for o in snapshot.observations
-         if o.observation_concept and o.observation_concept.concept_name
-         and 'toxicity grade' in o.observation_concept.concept_name.lower()),
-        None,
-    )
-    if tox_obs is None:
-        tox_obs = next(
-            (o for o in snapshot.observations
-             if o.observation_concept and o.observation_concept.concept_name
-             and 'adverse event' in o.observation_concept.concept_name.lower()),
-            None,
-        )
-    return tox_obs
+    return next(
+        (o for o in snapshot.observations if _is_toxicity_grade_row(o)), None)
+
+
+def _toxicity_grade_clear_rows(observations):
+    """The rows a toxicity clear reaches, for ``without_cleared_history``.
+
+    A clear is ordered against the rows of its own key. ``toxicity_grade`` is
+    answered from several: every key an importer files the grade finding
+    under, and the key of an approved mapping at another concept (one left at
+    the old concept by migration 0395). A clear written through the mapping
+    has to hide an older grade under any of them, or a refresh brings back the
+    grade the patient cleared (#3142).
+
+    ``None`` when the person has no grade row or no clear at all, so nothing
+    is looked up for them; otherwise the mapping is read once per snapshot.
+    """
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services.omop_projection import CLEAR_VALUE
+    if not any(o.value_source_value == CLEAR_VALUE for o in observations):
+        return None
+    if not any(_is_toxicity_grade_row(o) for o in observations):
+        return None
+    mapping = (FieldConceptMapping.objects
+               .filter(field_name='toxicity_grade', status='approved', concept__isnull=False)
+               .values('concept_id', 'concept_code', 'source_value')
+               .first())
+    key = None
+    if mapping is not None:
+        key = (mapping['concept_id'], mapping['source_value'] or mapping['concept_code'])
+
+    def answers(row):
+        return (_is_toxicity_grade_row(row)
+                or (key is not None
+                    and (row.observation_concept_id, row.observation_source_value) == key))
+
+    return answers
 
 
 def _get_bc_clinical_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
