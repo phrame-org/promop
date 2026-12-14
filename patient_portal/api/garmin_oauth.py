@@ -193,6 +193,7 @@ def backfill(request):
     # One task per type, a minute apart: Garmin limits the history an account may ask for per minute.
     from patient_portal.tasks import garmin_backfill_type_task
 
+    days = garmin_oauth.backfill_days(days)   # what is really asked of Garmin, shown to the caller
     start, end = garmin_oauth.backfill_window(days)
     for i, kind in enumerate(kinds):
         garmin_backfill_type_task.apply_async(
