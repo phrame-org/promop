@@ -66,6 +66,30 @@ def test_values_are_rounded_to_two_places():
                    ('respiratory_rate', '2026-11-02'): 15.2}
 
 
+# ── Steps ───────────────────────────────────────────────────────────────────
+
+def test_a_cycles_step_count_is_the_days_steps_scored_or_not_and_open_or_not():
+    done = {**cycle(), 'step_count': 8123}
+    today = {**cycle(2, start='2026-11-03T12:00:00.000Z', end=None, state='PENDING_SCORE'), 'step_count': 2400}
+    got = by_metric(samples_from_records({'cycle': [done, today]}))
+    assert got[('steps', '2026-11-02')] == 8123
+    assert got[('steps', '2026-11-03')] == 2400
+    assert ('hr_24h_mean', '2026-11-03') not in got
+
+
+@pytest.mark.parametrize('count', [None, 0, -5, True, 'many'])
+def test_a_missing_zero_or_unreadable_step_count_is_no_figure(count):
+    got = by_metric(samples_from_records({'cycle': [{**cycle(), 'step_count': count}]}))
+    assert not any(metric == 'steps' for metric, _ in got)
+
+
+def test_of_two_cycles_on_one_day_the_larger_step_count_stands():
+    short = {**cycle(1, start='2026-11-02T12:00:00.000Z', end='2026-11-02T14:00:00.000Z'), 'step_count': 9000}
+    long_ = {**cycle(2, start='2026-11-02T13:00:00.000Z', end='2026-11-03T13:00:00.000Z'), 'step_count': 4000}
+    got = by_metric(samples_from_records({'cycle': [short, long_]}))
+    assert got[('steps', '2026-11-02')] == 9000
+
+
 # ── Which day ───────────────────────────────────────────────────────────────
 
 def test_a_cycles_day_is_the_local_date_twelve_hours_after_it_began():

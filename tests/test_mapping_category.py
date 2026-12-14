@@ -196,7 +196,8 @@ def test_codes_for_one_metric_share_its_key_category_and_measure_class():
     # The key is what ties the vocabularies together.
     assert sources('steps') == {
         ('OpenWearables', 'steps'), ('Apple', 'HKQuantityTypeIdentifierStepCount'),
-        ('Garmin', 'steps'), ('HL7-PHR', 'stepCount'), ('HealthConnect', 'StepsRecord')}
+        ('Garmin', 'steps'), ('HL7-PHR', 'stepCount'), ('HealthConnect', 'StepsRecord'),
+        ('Whoop', 'whoop_steps')}
     assert sources('resting_hr') == {
         ('OpenWearables', 'resting_heart_rate'),
         ('Apple', 'HKQuantityTypeIdentifierRestingHeartRate'), ('Garmin', 'resting_hr'),
