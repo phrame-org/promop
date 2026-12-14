@@ -782,3 +782,23 @@ def test_the_mapping_is_looked_up_only_where_a_clear_can_reach_a_grade():
     snapshot = _build_snapshot(person)
     assert len(mapping_queries(snapshot)) == 1
     assert _latest_toxicity_observation(snapshot) is None
+
+
+def test_an_unchanged_empty_grade_is_not_a_clear():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+
+    # The shared form echoes the whole record on every save. A grade that was
+    # already empty is not a clear anybody made.
+    with patch('omop_core.services.omop_projection.timezone.localdate',
+               return_value=CLEAR_DAY):
+        apply_patient_form_patch(person, {'toxicity_grade': None})
+    assert not Observation.objects.filter(
+        person=person, value_source_value=CLEAR_VALUE).exists()
+
+    # A grade the hospital files afterwards, dated before that save.
+    _imported_grade(person, date(2026, 5, 1), value=4)
+
+    assert refresh_patient_record(person).toxicity_grade == 4
