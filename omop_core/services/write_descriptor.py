@@ -37,6 +37,7 @@ from omop_core.services.mappings import (
 )
 from omop_core.services.patient_record_service import (
     DERIVED_LANGUAGE_FIELDS,
+    _ASSERTION_FIELDS,
     PATIENT_RECORD_OMOP_MAPPED_FIELDS,
     PERFORMED_PROCEDURE_ROOT_CODES,
     _LAB_FIELD_ALIASES,
@@ -844,7 +845,7 @@ def mapping_table_is_writable(omop_table):
 _WRITE_RECIPE_INCOMPLETE = {}
 
 def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mappings=None,
-                    genetic_recipes=None, set_mappings=None):
+                    genetic_recipes=None, set_mappings=None, rejected_fields=None):
     """Editable entries built from reviewer-approved concept mappings.
 
     The curation interface records a decision per field; this is what acts on
@@ -867,10 +868,12 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
     # their status, so they are collected into *genomics_recipes* when given.
     fetched = list(
         FieldConceptMapping.objects
-        .filter(Q(status='approved') | Q(field_name__startswith='genomics_')
+        .filter(Q(status='approved') | Q(status='rejected')
+                | Q(field_name__startswith='genomics_')
                 | Q(field_name__in=CLINICAL_INPUT_FIELDS))
         .exclude(wrong_breast_field_mappings())
-        .exclude(Q(omop_table='') & ~Q(field_name__in=CLINICAL_INPUT_FIELDS))
+        .exclude(Q(omop_table='') & ~Q(field_name__in=CLINICAL_INPUT_FIELDS)
+                 & ~Q(status='rejected'))
         .select_related('concept')
     )
     if genomics_recipes is not None:
@@ -889,6 +892,14 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
         set_mappings.update(
             {r.field_name: r for r in fetched
              if r.status == 'approved' and r.field_name in _DIRECT_MULTI_FIELDS})
+    if rejected_fields is not None:
+        # A curator's rejection must also suppress a built-in fallback recipe
+        # that names the same destination (#3070). Collected from the same read
+        # so the descriptor's query count stays flat.
+        for r in fetched:
+            if r.status == 'rejected' and r.concept_code:
+                rejected_fields.setdefault(r.field_name, set()).add(
+                    (r.vocabulary_id, r.concept_code))
     rows = [r for r in fetched if r.status == 'approved']
     # One read per distinct answer vocabulary, not one per field that uses it.
     # Four eligibility fields sharing a set is one query, the same shape the
@@ -1005,6 +1016,14 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
                 and row.vocabulary_id == 'SNOMED' and row.concept_code == '107675007'):
             from omop_core.services.cytogenetics import descriptor as cytogenetic_descriptor
             entry = cytogenetic_descriptor(mapping_approved=True)
+        # The write path inverts a `no_*` assertion (the fact carries the
+        # presence answer the concept names). A descriptor that does not say so
+        # lets a host write the record's stored value unchanged and store the
+        # opposite clinical answer (#3070), which is invisible on the record
+        # itself. Clients that must not guess read this before writing.
+        spec = _ASSERTION_FIELDS.get(source_value) or _ASSERTION_FIELDS.get(row.concept_code)
+        if spec is not None and spec[0] == row.field_name:
+            entry['polarity'] = 'inverse' if spec[1] == 'inverse_boolean' else 'direct'
         entries[row.field_name] = entry
 
     # Attach value_concept_map for concept-valued fields so the projection
@@ -1177,9 +1196,10 @@ def build_writable_field_descriptor():
     genetic_recipes = {}
     clinical_mappings = {}
     set_mappings = {}
+    rejected_mappings = {}
     curated = _curated_writes(
         choice_options, genomics_recipes, clinical_mappings, genetic_recipes,
-        set_mappings)
+        set_mappings, rejected_fields=rejected_mappings)
 
     descriptor = {}
     line_options = None
@@ -1532,6 +1552,13 @@ def build_writable_field_descriptor():
             continue
 
         derived = DERIVED_FIELD_TO_CODE.get(field)
+        if (derived is not None
+                and (derived[1], derived[0]) in rejected_mappings.get(field, ())):
+            # A curator rejected exactly this destination. The built-in recipe is
+            # a second route to it, so without this a later edit would still
+            # write the concept the curator refused (#3070). Another recipe for
+            # the field is independent and still applies.
+            derived = None
         if derived is not None:
             code, vocabulary, extractor = derived
             concept = derived_concepts.get((vocabulary, code))

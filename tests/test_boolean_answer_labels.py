@@ -29,6 +29,11 @@ PAIRS = {
         'Not pregnant or lactating', 'Pregnant or lactating'),
     'no_concomitant_medication_status': (
         'No concomitant medication', 'Takes concomitant medication'),
+    # Self-assessment columns that store the negation (#3070).
+    'no_mental_health_disorder_status': (
+        'No mental health disorder', 'Has a mental health disorder'),
+    'no_tobacco_use_status': ('No tobacco use', 'Uses tobacco'),
+    'no_substance_use_status': ('No recreational drug use', 'Uses recreational drugs'),
 }
 
 NEGATED = ('no_hiv_status', 'no_hepatitis_b_status', 'no_hepatitis_c_status')

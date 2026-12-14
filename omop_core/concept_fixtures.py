@@ -479,6 +479,11 @@ _CONCEPTS = [
     _c(2_100_007_903, 'Bone-only metastasis', 'Observation',
        'HK-Observation', 'Clinical Observation', None, 'hko:bone-only-metastasis',
        source='HealthKey'),
+    # Whether the patient takes concomitant medication (#3070). Duplicated from
+    # migration 0406 so a test database has it.
+    _c(2_100_007_904, 'Takes concomitant medication', 'Observation',
+       'HK-Observation', 'Clinical Observation', None, 'hko:concomitant-medication',
+       source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
     # answers, not attributes: they are what a person's skill in a language IS,

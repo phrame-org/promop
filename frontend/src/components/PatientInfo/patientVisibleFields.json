@@ -163,6 +163,7 @@
     "monoclonal_protein_urine",
     "mrd_status",
     "no_active_infection_status",
+    "no_concomitant_medication_status",
     "no_geographic_exposure_risk",
     "no_mental_health_disorder_status",
     "no_other_active_malignancies",
