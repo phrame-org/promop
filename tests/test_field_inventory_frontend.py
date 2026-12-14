@@ -109,6 +109,23 @@ def test_descriptor_capture_keeps_source_code_separate_from_clinical_approval(mo
     assert all(r['candidate_ids']==[] and r['disposition']=='needs_review' for r in rows)
 
 
+def test_descriptor_capture_keeps_every_code_for_a_shared_option_value(monkeypatch):
+    from omop_core.management.commands.export_field_mapping_inventory import collect_descriptor_options
+    from omop_core.services import write_descriptor
+    monkeypatch.setattr(write_descriptor, 'build_writable_field_descriptor', lambda: {
+        'first_line_therapy': {'options': [
+            {'value': 'Anastrozole', 'code': 'anastrozole', 'label': 'Anastrozole (Arimidex)'},
+            {'value': 'Anastrozole', 'code': 'anastrozole_maintenance',
+             'label': 'Anastrozole (Arimidex) Maintenance'},
+        ]},
+    })
+    rows, source = collect_descriptor_options({})
+    assert source['status'] == 'base_descriptors_captured'
+    assert len(rows) == 1
+    assert [item['option_code'] for item in rows[0]['search_evidence']] == [
+        'anastrozole', 'anastrozole_maintenance']
+
+
 def test_descriptor_lookup_cannot_read_patient_models(monkeypatch):
     from omop_core.management.commands.export_field_mapping_inventory import collect_descriptor_options
     from omop_core.services import write_descriptor

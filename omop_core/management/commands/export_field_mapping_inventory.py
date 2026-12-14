@@ -19,7 +19,7 @@ from omop_core import models
 from omop_core.services.field_inventory import (
     SCHEMA_VERSION, cancerbot_source, canonical_json, coverage, inventory_row,
     fixture_mapping_problems, fixture_shape_divergences, fixture_status_divergences,
-    render_report, screen_candidate, source_revision, validate_live_export,
+    render_report, screen_candidate, source_revision, typed, validate_live_export,
     validate_manifest,
     staging_therapy_coverage,
     apply_live_coverage,
@@ -227,13 +227,24 @@ def collect_descriptor_options(tables):
                if not name.startswith('__')}
     rows = []
     for field, descriptor in records.items():
+        by_value = {}
         for option in descriptor.get('options', []):
             value = option['value']
+            evidence = {'method': 'base_writable_descriptor', 'option_code': option.get('code')}
+            # Several descriptor options can share one typed value while naming
+            # different source codes (therapy line regimens with the same
+            # concept name). The value is the row identity, so keep one row and
+            # retain every code in its evidence instead of emitting duplicates.
+            identity = canonical_json(typed(value))
+            if identity in by_value:
+                by_value[identity]['search_evidence'].append(evidence)
+                continue
             row = inventory_row('descriptor_option', field, value, str(value), field=field, value=value,
                                 role='reference' if descriptor.get('projection_target') == 'person' else 'answer',
-                                evidence=[{'method': 'base_writable_descriptor', 'option_code': option.get('code')}],
+                                evidence=[evidence],
                                 reason='Current base descriptor option; source code and projection do not approve an answer concept.')
             row['field_projection'] = descriptor.get('projection')
+            by_value[identity] = row
             rows.append(row)
     return rows, {'status': 'base_descriptors_captured', 'authorization': 'Patient-specific authorization not captured.',
                   'fields': records}

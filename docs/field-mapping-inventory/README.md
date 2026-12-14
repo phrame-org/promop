@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **7,767 source occurrences**: 420 fields and
-7,347 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,613 source occurrences**: 467 fields and
+8,146 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.
@@ -27,7 +27,7 @@ track inventory acceptance and the dependent implementation and rollout work.
 [cancerbot-reference.json](cancerbot-reference.json) contains the 44 allowlisted
 reference tables captured in one read-only transaction, reviewed provider source,
 file hashes and source revision. [cancerbot-options.json](cancerbot-options.json)
-contains 4,105 reconstructed option occurrences across 118 public lists. Source
+contains 4,145 reconstructed option occurrences across 118 public lists. Source
 code is parsed, never imported or executed. The pinned provider hash requires
 explicit review when CancerBot changes. The recorded checkout revision is not
 an assertion about CancerBot's deployed application revision.
@@ -84,6 +84,10 @@ with `npm ci` in `frontend/`. Configure `DATABASE_URL` separately for the intend
 reference database. Render staging uses `STAGING_DATABASE_URL` from the local
 environment, as documented in [Render staging](../render-staging-celery.md).
 Never put connection strings in the artifacts or command arguments.
+Before exporting, make sure the reference instance carries the checked-in
+curation fixture (`load_field_curation --input omop_core/data/field_curation_v1.json`);
+stale seed rows on the reference database make the exported manifest disagree
+with the fixture and fail `--check`.
 
 ```sh
 python manage.py export_field_mapping_inventory \
@@ -106,12 +110,16 @@ manifest, and reports status and value-shape differences on approved seed rows
 for curator review rather than failing. CI runs it. A field added after the
 snapshot is a completeness gap a full export fills, not a drifted identity.
 
-The checked-in snapshot was refreshed in place for the `toxicity_grade`
-proposal and the approved `planned_therapies`, `disease_activity`, `tumor_grade`
-and `hepatitis_c_status` seed identities, value shapes and descriptors after
-#3104/#3139/#3126; `maps_to` was not refreshed. Its `generated_at` and source
-revisions still describe the 2026-09-14 export. Run the full export above when a
-reference database is available.
+The checked-in snapshot was regenerated in full on 2026-12-14 from a restored
+reference snapshot (PROMOP dump 2026-11-02 with cb-v2 migrations through 0405
+and the checked-in curation fixture). `generated_at`, `source_revisions`,
+`maps_to`, candidates, base descriptors and reference tables describe that
+export, including the 47 fields added since the 2026-09-14 snapshot
+(`b_symptom_*`, pregnancy/breastfeeding and other later fields), and the
+CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
+The curation fixture now carries the resolved concept identities for
+`b_symptom_fever`, `b_symptom_night_sweats`, `b_symptom_weight_loss`,
+`pregnancy_status` and `breastfeeding_status`.
 
 The command starts a PostgreSQL `REPEATABLE READ, READ ONLY` transaction and sets
 a 45-second per-statement timeout. It queries only the explicitly selected
