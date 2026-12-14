@@ -409,7 +409,6 @@ WEARABLE_METRIC_FIELDS = {
     'body_water_pct': (('body_water_pct_avg_30d', 'Body Water (%)'),),
     'body_muscle_mass': (('muscle_mass_kg_avg_30d', 'Muscle Mass (kg)'),),
     'body_bone_mass': (('bone_mass_kg_avg_30d', 'Bone Mass (kg)'),),
-    'height': (('body_height_cm_avg_30d', 'Height (cm)'),),
     'workout_minutes': (('workout_minutes_per_day_30d', 'Workout Minutes (per workout day)'),),
 }
 
@@ -547,7 +546,7 @@ WEARABLE_FIELD_CODES = {
     **WEARABLE_CONCEPT_CODE,
     **{key: WEARABLE_PHONE_METRICS[key]['code']
        for key in ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration',
-                   'height', 'workout_minutes')},
+                   'workout_minutes')},
 }
 
 # Provenance type concept for wearable rows: 32865 'Patient self-report'.

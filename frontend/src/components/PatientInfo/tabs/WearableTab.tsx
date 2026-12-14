@@ -719,16 +719,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
-            label="Height (cm)"
-            name="body_height_cm_avg_30d"
-            descriptor={descriptors.body_height_cm_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.body_height_cm_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
             label="Body Mass Index (kg/m&#178;)"
             name="body_bmi_avg_30d"
             descriptor={descriptors.body_bmi_avg_30d}

@@ -4405,7 +4405,6 @@ class PatientRecord(models.Model):
     body_water_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body water percentage from a scale over last 30 days (%)")
     muscle_mass_kg_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean muscle mass from a scale over last 30 days (kg)")
     bone_mass_kg_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean bone mass from a scale over last 30 days (kg)")
-    body_height_cm_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean body height a device reported over last 30 days (cm)")
     workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
 
     # Remission and washout periods

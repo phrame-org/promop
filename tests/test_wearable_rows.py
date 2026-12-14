@@ -558,7 +558,7 @@ def test_the_phone_heart_rate_range_is_seeded_at_standard_loinc():
     assert (WEARABLE_PHONE_METRICS['heart_rate_max']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_max']['code']) == ('LOINC', '8873-2')
 
 
-# ── #3048: height, and Oura's activity time ──────────────────────────────────
+# ── A height an Oura profile once wrote ──────────────────────────────────
 
 def _height_rows(person, value, source_value, type_concept, days=8, unit='cm'):
     concept = (Concept.objects.filter(vocabulary_id='LOINC', concept_code='8302-2').first()
@@ -579,25 +579,7 @@ def _wearable_type():
             or ConceptFactory(concept_id=WEARABLE_TYPE_CONCEPT_ID))
 
 
-def test_the_wearable_height_reads_a_devices_rows_and_never_a_hospitals():
-    """A hospital records height at the same concept, in its own unit and years apart."""
-    from omop_core.services.patient_record_service import _get_vitals_data
-    person = PatientRecordFactory().person
-    _height_rows(person, 65, 'HEIGHT', ConceptFactory(), days=1, unit='in')
-    assert 'body_height_cm_avg_30d' not in _get_wearable_data(person)
-    # A patient with no device has no wearable window either.
-    assert not _get_wearable_data(person).get('wearable_last_sync_at')
-
-    _height_rows(person, 180, 'oura_height', _wearable_type())
-    data = _get_wearable_data(person)
-    assert float(data['body_height_cm_avg_30d']) == 180.0
-    # A profile's height, written on every sync day, is no sign the ring was worn.
-    assert not data.get('wearable_coverage_ratio_30d')
-    # And the General tab keeps the measured height over the profile's newer rows.
-    assert _get_vitals_data(person)['height'] == 65
-
-
-def test_a_profile_height_is_the_general_tabs_only_when_nothing_was_measured():
+def test_a_profile_height_stored_earlier_is_never_the_general_tabs():
     from omop_core.services.patient_record_service import _get_vitals_data
     person = PatientRecordFactory().person
     _height_rows(person, 180, 'oura_height', _wearable_type(), days=2)
