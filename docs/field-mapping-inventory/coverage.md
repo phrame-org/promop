@@ -1,39 +1,98 @@
 # Field and value reference inventory
 
-Snapshot: 2026-09-14T15:07:52.840817+00:00. Schema: 1.
+Snapshot: 2026-12-14T21:10:37.508934+00:00. Schema: 1.
 
 **Inventory remains incomplete. No candidates are clinically approved by this export.**
 
-7767 source rows; 5906 have no direct scalar-field destination (see source/catalog routing below); 5042 have no attached candidate.
+8667 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5186 have no attached candidate.
 
 | Source | Rows |
 |---|---:|
 | cancerbot_history | 394 |
-| cancerbot_live | 4105 |
+| cancerbot_live | 4145 |
 | cancerbot_source | 175 |
 | cancerbot_static | 82 |
-| descriptor_option | 211 |
-| frontend_constant | 505 |
-| frontend_control | 413 |
-| frontend_provider | 41 |
+| descriptor_option | 907 |
+| frontend_constant | 540 |
+| frontend_control | 457 |
 | genomics_catalog | 42 |
-| promop_catalog | 977 |
-| promop_choice | 262 |
-| promop_field | 420 |
-| promop_model_choice | 140 |
+| promop_catalog | 976 |
+| promop_choice | 303 |
+| promop_field | 468 |
+| promop_model_choice | 178 |
 
 | Disposition | Rows |
 |---|---:|
-| ambiguous | 80 |
-| needs_review | 4097 |
-| not_applicable | 404 |
-| requires_structured_representation | 3186 |
+| ambiguous | 76 |
+| needs_review | 4338 |
+| not_applicable | 406 |
+| requires_structured_representation | 3847 |
+
+## Inventory acceptance evidence
+
+Scope counts overlap; source rows retain their identities and dispositions. Accounting checks do not approve concepts, establish runtime completion or close issues.
+
+Accounting checks pass: False. Review status: `pending_semantic_acceptance`.
+
+| #21 field | Representation | Disposition | Validation flags |
+|---|---|---|---|
+| `tumor_stage` | scoped_question_and_answer | requires_structured_representation | existing_candidate_fails_mechanical_screen, existing_mapping_code_differs_from_read_recipe |
+| `nodes_stage` | scoped_question_and_answer | requires_structured_representation | None recorded |
+| `distant_metastasis_stage` | scoped_question_and_answer | requires_structured_representation | existing_candidate_fails_mechanical_screen, existing_mapping_code_differs_from_read_recipe |
+| `staging_modalities` | assessment_context | requires_structured_representation | existing_candidate_fails_mechanical_screen |
+| `metastatic_status` | canonical_assessment_and_alias | needs_review | existing_mapping_domain_disagrees_with_table |
+| `metastasis_status` | canonical_assessment_and_alias | needs_review | None recorded |
+| `lymph_node_status` | scoped_nodal_assessment | needs_review | existing_mapping_uses_excluded_question_code |
+| `bone_only_metastasis_status` | scoped_extent_assessment | needs_review | existing_candidate_fails_mechanical_screen |
+| `tumor_size` | numeric_measurement | needs_review | existing_mapping_domain_disagrees_with_table |
+| `histologic_type` | question_and_answer_or_occurrence | needs_review | None recorded |
+| `biopsy_grade` | question_and_answer | needs_review | None recorded |
+| `menopausal_status` | question_and_answer | needs_review | existing_candidate_fails_mechanical_screen |
+| `ki67_proliferation_index` | numeric_measurement | needs_review | None recorded |
+| `hr_status` | explicit_or_derived_assessment | needs_review | existing_candidate_fails_mechanical_screen |
+| `hrd_status` | question_and_answer | needs_review | existing_mapping_domain_disagrees_with_table |
+| `ecog_assessment_date` | linked_event_date | needs_review | existing_mapping_domain_disagrees_with_table |
+| `test_date` | linked_event_date | needs_review | None recorded |
+| `test_methodology` | linked_test_metadata | needs_review | existing_mapping_domain_disagrees_with_table |
+| `test_specimen_type` | linked_test_metadata | needs_review | None recorded |
+| `oncotype_dx_score` | scoped_numeric_measurement | needs_review | existing_mapping_domain_disagrees_with_table, existing_mapping_uses_excluded_question_code |
+| `androgen_receptor_status` | question_and_answer | needs_review | None recorded |
+
+| #26 scope | Source bindings | Source occurrences | Missing runtime fields | Owner |
+|---|---:|---:|---|---|
+| MM stage/progression | 2 | 76 | None recorded | #1228 |
+| MM bone lesions | 1 | 17 | None recorded | #1228 |
+| Transplant history/eligibility | 2 | 48 | None recorded | #1228 |
+| Treatment response | 6 | 63 | None recorded | #1228 |
+| FL stage/grade | 2 | 71 | None recorded | #1228 |
+| FLIPI inputs/score/risk | 6 | 19 | None recorded | #1228 |
+| GELF criteria/aggregate | 6 | 30 | None recorded | #1228 |
+| Cytogenetic/molecular markers | 12 | 235 | None recorded | #1229 |
+| BC pathology/TNM/basis | 6 | 189 | None recorded | #1227 |
+| BC receptors/HR/HRD | 5 | 97 | None recorded | #1227 |
+| BC PD-L1 assay/scores | 1 | 10 | None recorded | #1227 |
+| Menopause | 1 | 14 | None recorded | #1227 |
+| Nested genetic catalogs | 8 | 749 | None recorded | #1229 |
+| CLL Rai/Binet | 7 | 76 | None recorded | #1228 |
+| Protein expression/polarity | 2 | 159 | None recorded | #1229 |
+| Richter transformation | 6 | 37 | None recorded | #1228 |
+| Burden/morphology/activity | 13 | 61 | morphologic_variant | #1228 |
+| Managed therapy catalogs/lines | 58 | 3216 | None recorded | #1230 |
+| Pre-existing categories | 2 | 95 | None recorded | #1228 |
+| Neuropathy/toxicity/polarity | 3 | 22 | None recorded | #1228 |
+| Demographic/language/admin lookups | 3 | 71 | None recorded | #1228 |
+| MCL parity | 28 | 553 | bulky_disease_criteria, disease_behavior, disease_subtype, extranodal_sites, high_risk_mcl_criteria, mipi_c_risk, mipi_risk, morphologic_variant | #1228 |
+
+Accounting gaps:
+
+- #26 field evidence missing: MM stage/progression: r_iss_stage
+- Source coverage incomplete: frontend
 
 ## Coverage gaps
 
 - CancerBot: 0 public lists lack reference coverage; 0 planned lists lack source eligibility coverage. Reference membership is distinct from destination and clinical mapping approval.
 - CancerBot source routes are recorded separately from immutable source context; missing destinations and clinical equivalence remain review items. Seed/migration retirement history still requires reconciliation.
-- Frontend: 0 controls and 0 constants lack provider accounting. Descriptor source: base_descriptors_captured. Source routing does not certify destination semantics.
+- Frontend: 16 controls and 1 constants lack provider accounting. Descriptor source: base_descriptors_captured. Source routing does not certify destination semantics.
 - Reference catalogs preserve codes, links and destination candidates; unresolved destination/context is never inferred from labels.
 - Exact labels and synonyms are lexical evidence only; case-sensitive search is not exhaustive and no-equivalent requires separate review.
 - Existing approved statuses are preserved; candidate semantic meaning, destination domains and vocabulary lineage still require review.
@@ -57,12 +116,12 @@ Source/consumer routing assigns implementation work. It does not approve concept
 
 | Destination evidence | Source rows |
 |---|---:|
-| existing_reference_catalog | 977 |
-| field_destination_recorded | 1542 |
-| frontend_consumers_recorded | 290 |
+| existing_reference_catalog | 976 |
+| field_destination_recorded | 2363 |
+| frontend_consumers_recorded | 327 |
 | historical_source_evidence | 394 |
-| retained_source_evidence | 202 |
-| source_consumers_recorded | 4360 |
+| retained_source_evidence | 205 |
+| source_consumers_recorded | 4400 |
 | trial_search_metadata | 2 |
 
 Rows awaiting a source/consumer routing disposition: 0. Missing runtime fields and ambiguous clinical contexts remain explicit even when source routing is known.
@@ -95,17 +154,17 @@ Staging is the authoritative source for these catalogs, as confirmed by the user
 
 | Catalog | Rows |
 |---|---:|
-| regimens | 244 |
+| regimens | 245 |
 | components | 187 |
 | classes | 91 |
-| disease_round_links | 681 |
+| disease_round_links | 682 |
 
 | Public list | Catalog options | Disease code | Round |
 |---|---:|---|---|
-| therapiesAll | 244 | all | all |
+| therapiesAll | 245 | all | all |
 | therapyComponentsAll | 187 | all | all |
 | therapyTypesAll | 91 | all | all |
-| therapiesMm | 111 | C3242 | all |
+| therapiesMm | 112 | C3242 | all |
 | therapiesFl | 86 | C3209 | all |
 | therapiesBc | 124 | C9335 | all |
 | therapiesCll | 89 | C2987 | all |
@@ -131,7 +190,7 @@ Staging is the authoritative source for these catalogs, as confirmed by the user
 | therapiesLaterLineBc | 40 | C9335 | later_line_therapy |
 | therapiesLaterLineCll | 14 | C2987 | later_line_therapy |
 | therapiesLaterLineMcl | 22 | MCL | later_line_therapy |
-| supportiveTherapiesMm | 59 | C3242 | supportive_therapy |
+| supportiveTherapiesMm | 60 | C3242 | supportive_therapy |
 | supportiveTherapiesFl | 56 | C3209 | supportive_therapy |
 | supportiveTherapiesBc | 76 | C9335 | supportive_therapy |
 | supportiveTherapiesCll | 59 | C2987 | supportive_therapy |
@@ -175,31 +234,33 @@ Migration definition accounting complete: True.
 
 | Disease | Fields | Storage incomplete | Source-only parent | Standard parent candidate requiring review |
 |---|---:|---:|---:|---:|
-| BC | 6 | 0 | 6 | 0 |
-| CLL | 8 | 0 | 8 | 0 |
-| FL | 5 | 0 | 5 | 0 |
-| MCL | 16 | 0 | 16 | 0 |
-| MM | 16 | 0 | 16 | 0 |
+| BC | 6 | 0 | 0 | 6 |
+| CLL | 8 | 0 | 4 | 4 |
+| FL | 5 | 0 | 1 | 4 |
+| MCL | 16 | 0 | 8 | 8 |
+| MM | 16 | 0 | 9 | 7 |
 
 ## Reconciliation
 
-Duplicate source identities: 0. Shared destination/value/context groups: 258. These groups are evidence for review, not automatic aliases.
+Duplicate source identities: 0. Shared destination/value/context groups: 260. These groups are evidence for review, not automatic aliases.
 
 | Validation flag | Source rows |
 |---|---:|
-| existing_candidate_fails_mechanical_screen | 361 |
-| existing_mapping_code_differs_from_read_recipe | 10 |
-| existing_mapping_domain_disagrees_with_table | 124 |
+| existing_candidate_fails_mechanical_screen | 374 |
+| existing_mapping_code_differs_from_read_recipe | 5 |
+| existing_mapping_domain_disagrees_with_table | 100 |
+| existing_mapping_uses_excluded_question_code | 2 |
+| read_recipe_candidate_fails_mechanical_screen | 4 |
 
 ## Reference table counts
 
 | Table | Rows |
 |---|---:|
-| custom_patient_field | 0 |
-| disease_therapy_regimen | 681 |
-| field_choice | 262 |
-| field_choice_code | 66 |
-| field_concept_mapping | 314 |
+| custom_patient_field | 1 |
+| disease_therapy_regimen | 682 |
+| field_choice | 303 |
+| field_choice_code | 75 |
+| field_concept_mapping | 336 |
 | field_formula | 12 |
 | field_synonym | 1 |
 | omop_core_therapyoutcome | 7 |
@@ -207,7 +268,7 @@ Duplicate source identities: 0. Shared destination/value/context groups: 258. Th
 | therapy_class | 91 |
 | therapy_component | 187 |
 | therapy_component_class | 490 |
-| therapy_regimen | 244 |
+| therapy_regimen | 245 |
 | therapy_regimen_component | 391 |
 | therapy_round | 5 |
 | vocabulary_binet_stage | 3 |
@@ -243,7 +304,7 @@ Duplicate source identities: 0. Shared destination/value/context groups: 258. Th
 | vocabulary_nodes_stage | 14 |
 | vocabulary_peripheral_neuropathy_grade | 5 |
 | vocabulary_post_transformation_outcome | 6 |
-| vocabulary_pre_existing_condition_category | 11 |
+| vocabulary_pre_existing_condition_category | 9 |
 | vocabulary_progesterone_receptor_status | 3 |
 | vocabulary_protein_expression | 18 |
 | vocabulary_richter_transformation | 5 |

@@ -338,11 +338,15 @@ def test_the_inventory_check_leaves_a_curator_decision_alone(
 
 def test_the_inventory_check_reports_status_divergences_without_failing(
         checked_in_manifest, curation_fixture_rows):
-    divergences = fixture_status_divergences(checked_in_manifest, curation_fixture_rows)
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'toxicity_grade')
+    row['status'] = 'approved'
 
-    assert any('creatinine_clearance_ml_min' in item for item in divergences), divergences
-    assert any('lymph_node_status' in item for item in divergences), divergences
-    assert fixture_mapping_problems(checked_in_manifest, curation_fixture_rows) == []
+    divergences = fixture_status_divergences(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in item for item in divergences), divergences
+    assert fixture_mapping_problems(manifest, curation_fixture_rows) == []
 
 
 def test_the_inventory_check_reports_a_fixture_resolved_pair_drift(
@@ -601,7 +605,12 @@ def test_table_matches_accepts_a_compound_mapping_and_rejects_a_blank_one():
 
 def test_the_check_reports_shape_divergences_on_approved_seed_rows(
         checked_in_manifest, curation_fixture_rows):
-    divergences = fixture_shape_divergences(checked_in_manifest, curation_fixture_rows)
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'ecog_performance_status')
+    row['unit'] = '{score}'
+
+    divergences = fixture_shape_divergences(manifest, curation_fixture_rows)
 
     assert any('ecog_performance_status' in item and "unit=''" in item
                for item in divergences), divergences

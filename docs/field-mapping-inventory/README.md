@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **8,625 source occurrences**: 467 fields and
-8,158 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,667 source occurrences**: 468 fields and
+8,199 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.
@@ -119,7 +119,7 @@ The checked-in snapshot was regenerated in full on 2026-12-14 from a restored
 reference snapshot (PROMOP dump 2026-11-02 with cb-v2 migrations through 0405
 and the checked-in curation fixture). `generated_at`, `source_revisions`,
 `maps_to`, candidates, base descriptors and reference tables describe that
-export, including the 47 fields added since the 2026-09-14 snapshot
+export, including the 48 fields added since the 2026-09-14 snapshot
 (`b_symptom_*`, pregnancy/breastfeeding and other later fields), and the
 CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
 The curation fixture now carries the resolved concept identities for
