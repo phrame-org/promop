@@ -194,7 +194,7 @@ state. Release identities, full vocabulary metadata and version history are
 recorded separately. The snapshot date controls validity checks.
 
 `base_descriptors` captures the current backend's base writable descriptors and
-211 options, with no patient-specific authorization or patient reads. Lookup
+907 options, with no patient-specific authorization or patient reads. Lookup
 model names must belong to the exported reference-table allowlist. Custom-field
 definitions are included without creator identity. The frontend parser retains
 nested gene groups, criterion storage keys/labels and General-tab helper calls;
@@ -243,8 +243,8 @@ PALB1 naming is preserved as source evidence; current PRomop Genomics uses the
 reviewed PALB2 naming correction. Do not silently rename source identities or
 approve variants by label. The frozen Genomics catalog owns runtime findings.
 
-CancerBot has 94 PlannedTherapy entries and 175 eligibility links, separately
-from its 239 Therapy regimens. Planned source eligibility does not establish a
+CancerBot has 94 PlannedTherapy entries and 179 eligibility links, separately
+from its 242 Therapy regimens. Planned source eligibility does not establish a
 mapping to a PRomop regimen or administration status. The existing PRomop
 therapy, component, class, disease/round tables and mapping APIs remain authoritative
 for PRomop. This inventory never writes to them.
