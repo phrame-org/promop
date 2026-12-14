@@ -85,17 +85,32 @@ reference database. Render staging uses `STAGING_DATABASE_URL` from the local
 environment, as documented in [Render staging](../render-staging-celery.md).
 Never put connection strings in the artifacts or command arguments.
 Before exporting from a **disposable restored reference database**, make sure
-it carries the checked-in curation fixture
-(`load_field_curation --input omop_core/data/field_curation_v1.json`), naming
-that disposable database's `DATABASE_URL` explicitly and only after confirming
-it is not a shared instance: `load_field_curation` overwrites mappings and can
-trigger patient-data projection. Never run it against a shared staging,
-production or stand database just to regenerate the inventory. Stale seed rows
-on a reference database make the exported manifest disagree with the fixture
-and fail `--check`.
+it carries the checked-in curation fixture, naming that disposable database's
+`DATABASE_URL` explicitly and only after confirming it is not a shared
+instance: `load_field_curation` overwrites mappings and can trigger patient-data
+projection, and an unset `DATABASE_URL` falls back to `.env`'s production
+database. Never run it against a shared staging, production or stand database
+just to regenerate the inventory. Preview first, then apply to the confirmed
+disposable database:
 
 ```sh
-python manage.py export_field_mapping_inventory \
+DATABASE_URL="${REFERENCE_DATABASE_URL:?set to the disposable restored database}" \
+  python manage.py load_field_curation \
+  --input omop_core/data/field_curation_v1.json --dry-run
+
+# after confirming the target is the disposable restored database
+DATABASE_URL="${REFERENCE_DATABASE_URL:?set to the disposable restored database}" \
+  python manage.py load_field_curation \
+  --input omop_core/data/field_curation_v1.json
+```
+
+Stale seed rows on a reference database make the exported manifest disagree
+with the fixture and fail `--check`.
+
+```sh
+DATABASE_URL="${REFERENCE_DATABASE_URL:?set to the intended reference database}" \
+  SECRET_KEY="$SECRET_KEY" \
+  python manage.py export_field_mapping_inventory \
   --cancerbot-root /path/to/cancerbot \
   --cancerbot-export docs/field-mapping-inventory/cancerbot-options.json \
   --search \
@@ -122,16 +137,14 @@ through 0411 and the checked-in curation fixture). `generated_at`,
 describe that export, including the 48 fields added since the 2026-09-14
 snapshot (`b_symptom_*`, pregnancy/breastfeeding and other later fields), and
 the CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
-The curation fixture now carries the resolved concept identities for
-`b_symptom_fever`, `b_symptom_night_sweats`, `b_symptom_weight_loss`,
-`pregnancy_status` and `breastfeeding_status`.
 
-The export reports `accounting_checks_pass: false` and
-`Source coverage incomplete: frontend`: the reviewed frontend provider rules
-are now `source_changed` against the current frontend files, leaving 16 controls
-and `CAPABILITY_OPTIONS` unresolved. Refreshing those pinned provider rules is
-a separate review; the unresolved rows stay visible in the manifest and
-coverage report.
+The export reports `accounting_checks_pass: false` with two gaps: `#26 field
+evidence missing: MM stage/progression: r_iss_stage` and `Source coverage
+incomplete: frontend`. The reviewed frontend provider rules are now
+`source_changed` against the current frontend files, leaving 16 controls and
+`CAPABILITY_OPTIONS` unresolved. Refreshing those pinned provider rules and
+closing the `r_iss_stage` evidence gap are separate reviews; the unresolved
+rows stay visible in the manifest and coverage report.
 
 The command starts a PostgreSQL `REPEATABLE READ, READ ONLY` transaction and sets
 a 45-second per-statement timeout. It queries only the explicitly selected
@@ -230,10 +243,11 @@ not be replayed.
 `priority_field_coverage` implements the per-disease audit in
 [#1311](https://github.com/healthkey-ai/promop/issues/1311). All 42 effective
 priority gene/marker fields have approved storage recipes across 51 disease
-memberships. The current parent code resolves to Observation, so the established
-Measurement-parent writer uses concept 0. The report distinguishes supported
-source-only storage from compatible standard parent candidates and incomplete
-recipes. It does not approve exact variants or gene answer concepts.
+memberships: 24 have standard Measurement parent candidates requiring review,
+and 18 retain the supported source-only Observation parent (LOINC 81252-9,
+concept 0 retained). The report distinguishes supported source-only storage from
+compatible standard parent candidates and incomplete recipes. It does not
+approve exact variants or gene answer concepts.
 
 ## Live CancerBot reference export
 

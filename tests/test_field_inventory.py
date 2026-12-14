@@ -349,6 +349,15 @@ def test_the_inventory_check_reports_status_divergences_without_failing(
     assert fixture_mapping_problems(manifest, curation_fixture_rows) == []
 
 
+def test_the_inventory_check_uses_the_fixture_code_pair_over_a_stale_id(
+        checked_in_manifest, curation_fixture_rows):
+    fixture = copy.deepcopy(curation_fixture_rows)
+    row = next(r for r in fixture if r['field_name'] == 'toxicity_grade')
+    row['concept_id'] = 4077563
+
+    assert fixture_mapping_problems(checked_in_manifest, fixture) == []
+
+
 def test_the_inventory_check_reports_a_fixture_resolved_pair_drift(
         checked_in_manifest, curation_fixture_rows):
     fixture = copy.deepcopy(curation_fixture_rows)

@@ -303,9 +303,19 @@ def attach_candidates(rows, vocabularies, as_of):
     return candidates
 
 
+def _search_terms(row):
+    """Exact lexical terms for a row: its label, plus a descriptor's stored value."""
+    terms = [row['source_label']] if row.get('source_label') else []
+    if row.get('source') == 'descriptor_option':
+        stored = (row.get('canonical_value') or {}).get('value')
+        if isinstance(stored, str) and stored and stored not in terms:
+            terms.append(stored)
+    return terms
+
+
 def search_candidates(rows, candidates, vocabularies, as_of):
     """Two bounded, batched exact-name searches; never infer semantic equivalence."""
-    terms = sorted({r['source_label'] for r in rows if r['kind'] == 'value' and r['source_label']})
+    terms = sorted({term for r in rows if r['kind'] == 'value' for term in _search_terms(r)})
     found = defaultdict(set)
     for table, column in [('concept', 'concept_name'), ('concept_synonym', 'concept_synonym_name')]:
         with connection.cursor() as cursor:
@@ -322,11 +332,11 @@ def search_candidates(rows, candidates, vocabularies, as_of):
     for row in rows:
         if row['kind'] != 'value':
             continue
-        label = row['source_label']
-        row['candidate_ids'] = sorted(set(row['candidate_ids']) | set(selected.get(label, [])))
-        row['search_evidence'].append({'method': 'exact_name_or_synonym_case_sensitive', 'term': label,
-            'matches': len(found.get(label, [])), 'recorded_limit': 25,
-            'truncated': len(found.get(label, [])) > 25})
+        for label in _search_terms(row):
+            row['candidate_ids'] = sorted(set(row['candidate_ids']) | set(selected.get(label, [])))
+            row['search_evidence'].append({'method': 'exact_name_or_synonym_case_sensitive', 'term': label,
+                'matches': len(found.get(label, [])), 'recorded_limit': 25,
+                'truncated': len(found.get(label, [])) > 25})
 
 
 def attach_relationships(candidates, vocabularies, as_of):

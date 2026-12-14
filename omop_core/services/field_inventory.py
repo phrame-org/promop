@@ -317,6 +317,13 @@ def fixture_mapping_problems(manifest, fixture_rows):
         if mapping.get('status') == 'proposed':
             compared += FIXTURE_SHAPE_COLUMNS
         for column in compared:
+            # The fixture's code pair is the semantic identity that
+            # field_curation_transfer resolves; a stale numeric id beside a
+            # matching pair is not drift (the manifest's own candidate check
+            # still proves its id names that pair).
+            if (column == 'concept_id'
+                    and fixture.get('vocabulary_id') and fixture.get('concept_code')):
+                continue
             expected, actual = fixture.get(column), mapping.get(column)
             if expected != actual:
                 problems.append(

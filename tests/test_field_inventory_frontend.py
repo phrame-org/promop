@@ -136,6 +136,22 @@ def test_descriptor_capture_keeps_distinct_codes_for_a_shared_option_value(monke
     assert 'option_code' not in rows[2]['scope']
 
 
+def test_descriptor_search_terms_include_label_and_stored_value():
+    from omop_core.management.commands.export_field_mapping_inventory import _search_terms
+    assert _search_terms({
+        'source': 'descriptor_option', 'source_label': 'Dara-Pd',
+        'canonical_value': {'type': 'string', 'value': 'Dara-VMP'},
+    }) == ['Dara-Pd', 'Dara-VMP']
+    assert _search_terms({
+        'source': 'descriptor_option', 'source_label': 'Fever',
+        'canonical_value': {'type': 'string', 'value': 'Fever'},
+    }) == ['Fever']
+    assert _search_terms({
+        'source': 'promop_choice', 'source_label': 'More than 2',
+        'canonical_value': {'type': 'string', 'value': 'more than 2'},
+    }) == ['More than 2']
+
+
 def test_descriptor_lookup_cannot_read_patient_models(monkeypatch):
     from omop_core.management.commands.export_field_mapping_inventory import collect_descriptor_options
     from omop_core.services import write_descriptor
