@@ -1,10 +1,10 @@
 # Field and value reference inventory
 
-Snapshot: 2026-12-14T21:10:37.508934+00:00. Schema: 1.
+Snapshot: 2026-12-14T21:22:45.523991+00:00. Schema: 1.
 
 **Inventory remains incomplete. No candidates are clinically approved by this export.**
 
-8667 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5186 have no attached candidate.
+8667 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5604 have no attached candidate.
 
 | Source | Rows |
 |---|---:|
@@ -242,7 +242,7 @@ Migration definition accounting complete: True.
 
 ## Reconciliation
 
-Duplicate source identities: 0. Shared destination/value/context groups: 260. These groups are evidence for review, not automatic aliases.
+Duplicate source identities: 0. Shared destination/value/context groups: 261. These groups are evidence for review, not automatic aliases.
 
 | Validation flag | Source rows |
 |---|---:|
