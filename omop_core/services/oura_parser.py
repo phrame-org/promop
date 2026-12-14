@@ -223,15 +223,6 @@ def _collect_workouts(items, daily) -> None:
             daily['workout_minutes'][day].append(minutes)
 
 
-def _collect_height(items, today, daily) -> None:
-    """The height on the Oura profile (``personal_info``, metres), as a reading
-    of the day it was read: the profile carries no date of its own."""
-    for item in items:
-        metres = _number(item.get('height'))
-        if today is not None and metres and 0.5 <= metres <= 2.5:
-            daily['height'][today] = [metres * 100.0]
-
-
 def _members(file_bytes: bytes, filename: str) -> list[tuple[str, bytes]]:
     """The CSV files of the upload: the file itself, or those in the zip."""
     if filename.lower().endswith('.csv'):
@@ -305,7 +296,6 @@ def samples_from_documents(documents: dict[str, list], today: date | None = None
             _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions)
     _collect_heartrate([i for i in documents.get('heartrate') or () if isinstance(i, dict)], today, daily)
     _collect_workouts([i for i in documents.get('workout') or () if isinstance(i, dict)], daily)
-    _collect_height([i for i in documents.get('personal') or () if isinstance(i, dict)], today, daily)
     return _samples(daily, sleep_sessions)
 
 

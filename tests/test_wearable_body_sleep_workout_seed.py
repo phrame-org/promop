@@ -16,7 +16,6 @@ LOINC = {'55423-8': 'Measurement', '55411-3': 'Measurement', '103212-7': 'Measur
 EXPECTED = {
     ('Oura', 'oura_sleep_time_in_bed'): ('103213-5', 'measurement'),
     ('Oura', 'oura_workout_minutes'): ('101691-4', 'measurement'),
-    ('Oura', 'oura_height'): ('8302-2', 'measurement'),
     ('Garmin', 'body_water_pct'): ('101684-9', 'measurement'),
     ('Garmin', 'body_muscle_mass'): ('73964-9', 'measurement'),
     ('Garmin', 'body_bone_mass'): ('101685-6', 'measurement'),

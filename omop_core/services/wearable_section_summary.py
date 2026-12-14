@@ -57,7 +57,7 @@ SECTIONS = {
         'time_in_bed_hours_avg_30d',
     )),
     'body': ('Body', (
-        'body_mass_avg_30d', 'body_height_cm_avg_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d',
+        'body_mass_avg_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d',
         'body_water_pct_avg_30d', 'muscle_mass_kg_avg_30d', 'bone_mass_kg_avg_30d',
     )),
     'cardiovascular': ('Heart & Breathing', (

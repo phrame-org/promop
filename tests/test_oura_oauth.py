@@ -134,8 +134,9 @@ def test_the_consent_url_carries_the_pkce_challenge_the_scopes_and_no_secret():
     assert params['client_id'] == CLIENT_ID
     assert params['response_type'] == 'code'
     assert params['redirect_uri'] == 'https://promop.example.test/api/v1/oura/oauth/callback/'
-    # ``personal`` is asked for the profile's height alone (#3048).
-    assert params['scope'] == oo.SCOPES and {'workout', 'personal'} <= set(params['scope'].split())
+    # The profile is not read, so ``personal`` is not asked for.
+    assert params['scope'] == oo.SCOPES and 'workout' in params['scope'].split()
+    assert 'personal' not in params['scope'].split()
     assert params['state'] == state and params['code_challenge_method'] == 'S256'
     verifier = oo.read_state(state).verifier
     expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
@@ -307,12 +308,12 @@ def test_a_sync_right_after_another_would_only_repeat_it():
 # ── Reading the API ─────────────────────────────────────────────────────────
 
 def test_each_kind_is_read_from_its_endpoint_with_the_bearer_token_and_the_range():
-    session = FakeSession(page([{'day': '2026-11-02', 'steps': 5}]), page(), page(), page(), page(), page(), page())
+    session = FakeSession(page([{'day': '2026-11-02', 'steps': 5}]), page(), page(), page(), page(), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     urls = [call.url for call in session.calls]
     assert urls == [f'https://api.ouraring.com/v2/usercollection/{path}'
                     for path in ('daily_activity', 'sleep', 'daily_spo2', 'vO2_max',
-                                 'workout', 'personal_info', 'heartrate')]
+                                 'workout', 'heartrate')]
     first = session.calls[0]
     assert first.method == 'GET' and first.headers['Authorization'] == f'Bearer {ACCESS}'
     assert first.headers['User-Agent'] and first.allow_redirects is False
@@ -405,7 +406,7 @@ def test_a_session_it_made_is_closed_and_one_it_was_given_is_not(monkeypatch):
 
 def test_the_heart_rate_series_is_read_last_by_datetime_and_kept_as_documents():
     samples = [{'bpm': 60, 'timestamp': '2026-11-02T08:00:00+00:00'}]
-    session = FakeSession(page(), page(), page(), page(), page(), page(), page(samples))
+    session = FakeSession(page(), page(), page(), page(), page(), page(samples))
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     last = session.calls[-1]
     assert last.url.endswith('/heartrate')
@@ -430,7 +431,7 @@ def test_the_heart_rate_read_reaches_back_to_the_day_the_last_sync_ended_on():
 
 def test_a_refused_heart_rate_series_is_not_a_refused_kind():
     # An account connected before the scope was asked for must not hold the window back.
-    session = FakeSession(page(), page(), page(), page(), page(), page(), FakeResponse(401))
+    session = FakeSession(page(), page(), page(), page(), page(), FakeResponse(401))
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     assert fetched.heartrate_refused and fetched.unavailable == []
     assert fetched.documents['heartrate'] == []
@@ -482,29 +483,28 @@ def test_a_day_repeated_in_the_documents_is_the_later_one():
 
 # ── Workouts and the profile's height (#3048) ────────────────────────────────
 
-def test_workouts_and_the_profiles_height_are_read_after_the_rest_and_only_the_height_is_kept():
+def test_workouts_are_read_after_the_rest():
     workouts = [{'day': '2026-11-02', 'start_datetime': '2026-11-02T08:00:00+00:00',
                  'end_datetime': '2026-11-02T08:45:00+00:00'}]
-    profile = FakeResponse(200, {'id': 'x', 'age': 50, 'weight': 80, 'height': 1.8, 'email': 'a@example.test'})
-    session = FakeSession(page(), page(), page(), page(), page(workouts), profile, page())
+    session = FakeSession(page(), page(), page(), page(), page(workouts), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     assert session.calls[4].params == {'start_date': '2026-11-01', 'end_date': '2026-11-04'}
-    assert session.calls[5].url.endswith('/personal_info')
+    assert not any(call.url.endswith('/personal_info') for call in session.calls)
     assert fetched.documents['workout'] == workouts
-    assert fetched.documents['personal'] == [{'height': 1.8}]
+    assert 'personal' not in fetched.documents
     assert fetched.optional_refused == []
 
 
-def test_refused_workouts_or_profile_hold_nothing_back():
-    # A connection made before these scopes were asked for.
-    session = FakeSession(page(), page(), page(), page(), FakeResponse(401), FakeResponse(403), page())
+def test_refused_workouts_hold_nothing_back():
+    # A connection made before this scope was asked for.
+    session = FakeSession(page(), page(), page(), page(), FakeResponse(401), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
-    assert fetched.optional_refused == ['workout', 'personal']
+    assert fetched.optional_refused == ['workout']
     assert fetched.unavailable == [] and not fetched.incomplete
-    assert fetched.documents['workout'] == [] and fetched.documents['personal'] == []
+    assert fetched.documents['workout'] == []
 
 
-def test_workouts_and_height_become_day_values():
+def test_workouts_become_day_values():
     from datetime import date
     samples = samples_from_documents({
         'workout': [
@@ -513,10 +513,10 @@ def test_workouts_and_height_become_day_values():
             {'day': '2026-11-02', 'start_datetime': '2026-11-02T17:00:00+00:00', 'end_datetime': '2026-11-04T17:30:00+00:00'},
             {'day': '2026-11-02', 'start_datetime': 'junk', 'end_datetime': None},
         ],
-        'personal': [{'height': 1.8}],
+        'personal': [{'height': 1.8}],     # a profile is no longer read
     }, today=date(2026, 11, 5))
     got = {(s.metric_key, s.date.isoformat()): s.value for s in samples}
-    assert got == {('workout_minutes', '2026-11-02'): 75.0, ('height', '2026-11-05'): 180.0}
+    assert got == {('workout_minutes', '2026-11-02'): 75.0}
 
 
 def test_time_in_bed_is_added_over_the_sessions():
