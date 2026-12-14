@@ -1159,13 +1159,27 @@ def _record_patient_provenance(instance, patient_user_id, owned=False):
     )
 
 
-def without_cleared_history(rows, target):
+def without_cleared_history(rows, target, cross_clear=None):
     """Hide cleared results and their predecessors from derivation, not storage.
 
     Input is sorted newest first by date and ID. A later non-empty result is
     retained and becomes current even when a previous day was cleared.
+
+    A clear hides the rows of its own key: concept, source value, event and
+    field. ``cross_clear``, when given, is ``(table, key, day)`` for a clear
+    that reaches further. The rows given here then answer one field under
+    several source keys at once (#3142, the toxicity grade), and the clear was
+    written through the field's mapping: every row under another key (its
+    table, concept, source value, event or field differing), from the clear's
+    day back, is hidden as well, or a grade the patient cleared would return
+    on refresh because an importer filed it under another source value, a
+    linked event, or the other answer table. The clear's day is included,
+    because a same-day edit through the mapping wins over an imported row
+    (#3104). Rows under the clear's own key keep the rule above. The caller
+    passes the rows of that one field, never a table: a row under another
+    field's key is that field's, whatever its concept.
     """
-    _, _, concept_field, _, _, source_field, _, _ = _TARGET_CONFIG[target]
+    _, _, concept_field, date_field, _, source_field, _, _ = _TARGET_CONFIG[target]
     cleared = set()
     result = []
     event = 'measurement_event_id' if target == 'measurement' else 'observation_event_id'
@@ -1175,6 +1189,9 @@ def without_cleared_history(rows, target):
                getattr(row, event, None), getattr(row, kind, None))
         if row.value_source_value == CLEAR_VALUE:
             cleared.add(key)
-        elif key not in cleared:
+        elif key not in cleared and not (
+                cross_clear is not None
+                and (target, key) != (cross_clear[0], cross_clear[1])
+                and (getattr(row, date_field) or date.min) <= cross_clear[2]):
             result.append(row)
     return result

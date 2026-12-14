@@ -664,7 +664,7 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 | PatientRecord field | OMOP table | Concept filter |
 |---------------------|------------|---------------|
 | `peripheral_neuropathy_grade` | `observation` | concept name icontains `peripheral neuropathy` |
-| `toxicity_grade` | `observation` | concept name icontains `toxicity grade` / `adverse event` (the CTCAE grade finding) |
+| `toxicity_grade` | `observation` | SNOMED 446401000124104 by vocabulary and code (the CTCAE grade finding), or a concept name containing `toxicity grade`, or both `adverse event` and `grade` (#3142) |
 | `renal_adequacy_status` | `observation` | concept name icontains `renal adequacy` |
 
 ### Infection — `_get_infection_data`
