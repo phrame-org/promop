@@ -5189,14 +5189,25 @@ def _toxicity_grade_clear(snapshot):
         if table in ('measurement', 'observation'):
             key = (mapping['concept_id'],
                    mapping['source_value'] or mapping['concept__concept_code'])
-            model, _pk, concept_field, date_field, _type, source_field, _num, _str = (
+            model, pk_field, concept_field, date_field, _type, source_field, _num, _str = (
                 _TARGET_CONFIG[table])
-            days = [getattr(row, date_field) for row in raw
-                    if isinstance(row, model) and row.value_source_value == CLEAR_VALUE
-                    and (getattr(row, concept_field), getattr(row, source_field)) == key
-                    and getattr(row, date_field)]
-            if days:
-                clear = (table, key, max(days))
+            event = 'measurement_event_id' if table == 'measurement' else 'observation_event_id'
+            kind = ('meas_event_field_concept_id' if table == 'measurement'
+                    else 'obs_event_field_concept_id')
+            clears = [row for row in raw
+                      if isinstance(row, model) and row.value_source_value == CLEAR_VALUE
+                      and (getattr(row, concept_field), getattr(row, source_field)) == key
+                      and getattr(row, date_field)]
+            if clears:
+                # The clear's own key includes the event and field columns, the
+                # same four the history filter compares: a grade under the
+                # mapping key but another event link is a different key
+                # (#3142), and a later same-day grade under this key stays.
+                row = max(clears, key=lambda r: (getattr(r, date_field) or date.min,
+                                                  getattr(r, pk_field) or 0))
+                clear = (table, (getattr(row, concept_field), getattr(row, source_field),
+                                 getattr(row, event, None), getattr(row, kind, None)),
+                         getattr(row, date_field) or date.min)
     snapshot.toxicity_grade_cache['clear'] = clear
     return clear
 

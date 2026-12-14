@@ -840,3 +840,23 @@ def test_an_unchanged_empty_grade_is_not_a_clear():
     _imported_grade(person, date(2026, 5, 1), value=4)
 
     assert refresh_patient_record(person).toxicity_grade == 4
+
+
+def test_a_same_day_grade_under_the_mapping_key_after_the_clear_wins():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    # A higher id on the same day, under the clear's own key: the ordinary
+    # history rule keeps it, and the cross-key clear must not hide it.
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_as_number=3,
+    )
+
+    assert refresh_patient_record(person).toxicity_grade == 3
