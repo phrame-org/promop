@@ -230,6 +230,26 @@ def _session():
     return requests.Session()
 
 
+def _refusal_detail(response):
+    """A short, credential-free description of a refused reply: its kind, its length and,
+    when it is JSON, the words of its error message (letters, digits and plain punctuation,
+    cut to 120 characters)."""
+    import re
+
+    kind = (response.headers.get('Content-Type') or '').split(';')[0].strip()[:40]
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    message = ''
+    if isinstance(body, dict):
+        for key in ('errorMessage', 'message', 'error', 'reason'):
+            if isinstance(body.get(key), str):
+                message = re.sub(r'[^A-Za-z0-9 .,:;_()/-]', '?', body[key])[:120]
+                break
+    return f'{kind or "unknown"}/{len(response.text or "")}B/{message or "no message"}'
+
+
 def _call(method, url, *, session=None, expect_json=True, **kwargs):
     """One request to Garmin. Raises GarminOAuthError; returns decoded JSON."""
     import requests
@@ -243,6 +263,10 @@ def _call(method, url, *, session=None, expect_json=True, **kwargs):
             allow_redirects=False, **kwargs)
         if not 200 <= response.status_code < 300:
             logger.warning('garmin_oauth_refused url=%s status=%s', url, response.status_code)
+            if '/backfill/' in url:
+                # Why Garmin refused a backfill, from fields that cannot carry a credential.
+                logger.warning('garmin_backfill_refused_reply status=%s detail=%s', response.status_code,
+                               _refusal_detail(response))
             status = 400 if response.status_code in (400, 401, 403) else 502
             raise GarminOAuthError(DENIED if status == 400 else UNREACHABLE, status,
                                    upstream=response.status_code)
