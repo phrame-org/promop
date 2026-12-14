@@ -1106,10 +1106,6 @@ export const TAB_LAYOUT: TabLayout = {
           "body_mass_avg_30d"
         ],
         [
-          "Height (cm)",
-          "body_height_cm_avg_30d"
-        ],
-        [
           "Body Mass Index (kg/m²)",
           "body_bmi_avg_30d"
         ],

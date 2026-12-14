@@ -171,10 +171,9 @@ OURA_METRICS = [
     ('oura_hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
     ('oura_hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
     ('oura_sedentary_time', 'Sedentary time', 'h', 'Observation', 'LOINC', '87705-0', 'sedentary_time'),
-    # Sleep timings, workouts and the profile's height (#3048): seeded approved, see APPROVED_ROWS.
+    # Sleep timings and workouts (#3048): seeded approved, see APPROVED_ROWS.
     ('oura_sleep_time_in_bed', 'Time in bed', 'h', 'Measurement', 'LOINC', '103213-5', 'sleep_time_in_bed'),
     ('oura_workout_minutes', 'Workout time', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
-    ('oura_height', 'Body height', 'cm', 'Measurement', 'LOINC', '8302-2', 'height'),
     ('oura_basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
     ('oura_distance', 'Walking + running distance (estimated from activity)', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
 ]
@@ -224,7 +223,6 @@ OURA_CATEGORIES = by_code({
     'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd', 'oura_hr_24h_mean',
                                'oura_hr_24h_max', 'oura_hr_24h_min'),
     'Blood & Respiratory': ('oura_spo2', 'oura_respiratory_rate'),
-    'Body Composition': ('oura_height',),
     'Fitness': ('oura_vo2_max',),
     'Sleep': ('oura_sleep_duration', 'oura_sleep_deep_duration', 'oura_sleep_light_duration',
               'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_time_in_bed'),
@@ -274,7 +272,7 @@ OURA_MEASURE_CLASSES = by_code({
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
                              'oura_sleep_awake', 'oura_sleep_time_in_bed'),
-    'User-entered or device log': ('oura_workout_minutes', 'oura_height'),
+    'User-entered or device log': ('oura_workout_minutes',),
 })
 
 # {source_code: metric_key}, from the last element of each metric's tuple.
@@ -342,7 +340,7 @@ PROPOSED_ROWS = frozenset({
 # LOINC codes for exactly what the ring reports (#3048).
 APPROVED_ROWS = frozenset({
     ('Oura', 'oura_sleep_time_in_bed'),
-    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'),
+    ('Oura', 'oura_workout_minutes'),
 })
 
 # A seeded row whose destination this seed has since changed: (vocabulary, code)

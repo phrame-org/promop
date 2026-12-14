@@ -8196,7 +8196,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
         from omop_core.management.commands.seed_wearable_device_mappings import APPROVED_ROWS
-        self.assertEqual(oura.count(), 21)
+        self.assertEqual(oura.count(), 20)
         # All proposed but the rows #3048 seeds approved.
         approved = {code for _vocabulary, code in APPROVED_ROWS}
         self.assertEqual(set(oura.filter(status='approved').values_list('source_code', flat=True)), approved)
@@ -8207,7 +8207,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         # Oura's codes are not Garmin's spellings.
         self.assertFalse(oura.filter(source_code='steps').exists())
         self.assertEqual(set(resolve_wearable_mappings('oura')),
-                         {'sleep_time_in_bed', 'workout_minutes', 'height'})
+                         {'sleep_time_in_bed', 'workout_minutes'})
         oura.filter(source_code='oura_steps').update(status='approved')
         self.assertIn('steps', resolve_wearable_mappings('oura'))
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})

@@ -169,12 +169,12 @@ describe('OuraAccountLink', () => {
     expect(text).toHaveTextContent('only part of the range was read');
   });
 
-  it('asks for a reconnect when workouts or height need permissions the connection lacks', async () => {
+  it('asks for a reconnect when workouts need permissions the connection lacks', async () => {
     mockGet.mockResolvedValue(connected());
-    mockPost.mockResolvedValue(synced({ optional_refused: ['workout', 'personal'] }));
+    mockPost.mockResolvedValue(synced({ optional_refused: ['workout'] }));
     render(<OuraAccountLink />);
     await userEvent.click(await screen.findByRole('button', { name: 'Sync now' }));
-    expect(await screen.findByText(/Workouts and height need more permissions from Oura/)).toBeInTheDocument();
+    expect(await screen.findByText(/Workouts need more permissions from Oura/)).toBeInTheDocument();
   });
 
   it('reads the days when the tab opens and the last sync is old', async () => {

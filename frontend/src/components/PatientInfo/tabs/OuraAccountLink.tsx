@@ -118,7 +118,7 @@ function describe(result: SyncResult): string {
       ? ' Heart rate for each day needs one more permission from Oura: disconnect and connect again, leaving every box ticked.'
       : '')
     + ((result.optional_refused ?? []).length > 0
-      ? ' Workouts and height need more permissions from Oura: disconnect and connect again, leaving every box ticked.'
+      ? ' Workouts need more permissions from Oura: disconnect and connect again, leaving every box ticked.'
       : '')
     + (result.incomplete ? ' Oura was slow, so only part of the range was read. Sync again for the rest.' : '');
 }

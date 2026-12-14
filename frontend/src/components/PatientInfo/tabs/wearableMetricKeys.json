@@ -6,7 +6,6 @@
   "basal_energy_per_day_30d": "basal_energy",
   "body_bmi_avg_30d": "body_bmi",
   "body_fat_pct_avg_30d": "body_fat_pct",
-  "body_height_cm_avg_30d": "height",
   "body_mass_avg_30d": "body_mass",
   "body_water_pct_avg_30d": "body_water_pct",
   "bone_mass_kg_avg_30d": "body_bone_mass",
