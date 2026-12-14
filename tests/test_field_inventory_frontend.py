@@ -118,17 +118,22 @@ def test_descriptor_capture_keeps_distinct_codes_for_a_shared_option_value(monke
             {'value': 'Anastrozole', 'code': 'anastrozole_maintenance',
              'label': 'Anastrozole (Arimidex) Maintenance'},
             {'value': 'Anastrozole', 'code': 'anastrozole', 'label': 'Repeated duplicate'},
+            {'value': 'Unknown'},
+            {'value': 'Unknown', 'code': ''},
         ]},
     })
     rows, source = collect_descriptor_options({})
     assert source['status'] == 'base_descriptors_captured'
-    assert len(rows) == 2
-    assert len({row['id'] for row in rows}) == 2
-    assert {row['canonical_value']['value'] for row in rows} == {'Anastrozole'}
-    assert [row['search_evidence'][0]['option_code'] for row in rows] == [
+    assert len(rows) == 3
+    assert len({row['id'] for row in rows}) == 3
+    assert {row['canonical_value']['value'] for row in rows} == {'Anastrozole', 'Unknown'}
+    assert [row['source_label'] for row in rows[:2]] == [
+        'Anastrozole (Arimidex)', 'Anastrozole (Arimidex) Maintenance']
+    assert [row['search_evidence'][0]['option_code'] for row in rows[:2]] == [
         'anastrozole', 'anastrozole_maintenance']
-    assert [row['scope']['option_code'] for row in rows] == [
+    assert [row['scope']['option_code'] for row in rows[:2]] == [
         'anastrozole', 'anastrozole_maintenance']
+    assert 'option_code' not in rows[2]['scope']
 
 
 def test_descriptor_lookup_cannot_read_patient_models(monkeypatch):

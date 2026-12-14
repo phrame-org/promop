@@ -115,16 +115,23 @@ manifest, and reports status and value-shape differences on approved seed rows
 for curator review rather than failing. CI runs it. A field added after the
 snapshot is a completeness gap a full export fills, not a drifted identity.
 
-The checked-in snapshot was regenerated in full on 2026-12-14 from a restored
-reference snapshot (PROMOP dump 2026-11-02 with cb-v2 migrations through 0405
-and the checked-in curation fixture). `generated_at`, `source_revisions`,
-`maps_to`, candidates, base descriptors and reference tables describe that
-export, including the 48 fields added since the 2026-09-14 snapshot
-(`b_symptom_*`, pregnancy/breastfeeding and other later fields), and the
-CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
+The checked-in snapshot was regenerated in full on 2026-12-14 from a disposable
+restored reference snapshot (PROMOP dump 2026-11-02 with cb-v2 migrations
+through 0411 and the checked-in curation fixture). `generated_at`,
+`source_revisions`, `maps_to`, candidates, base descriptors and reference tables
+describe that export, including the 48 fields added since the 2026-09-14
+snapshot (`b_symptom_*`, pregnancy/breastfeeding and other later fields), and
+the CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
 The curation fixture now carries the resolved concept identities for
 `b_symptom_fever`, `b_symptom_night_sweats`, `b_symptom_weight_loss`,
 `pregnancy_status` and `breastfeeding_status`.
+
+The export reports `accounting_checks_pass: false` and
+`Source coverage incomplete: frontend`: the reviewed frontend provider rules
+are now `source_changed` against the current frontend files, leaving 16 controls
+and `CAPABILITY_OPTIONS` unresolved. Refreshing those pinned provider rules is
+a separate review; the unresolved rows stay visible in the manifest and
+coverage report.
 
 The command starts a PostgreSQL `REPEATABLE READ, READ ONLY` transaction and sets
 a 45-second per-statement timeout. It queries only the explicitly selected

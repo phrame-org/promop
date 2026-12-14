@@ -146,8 +146,9 @@ def collect_rows(tables, lookups, frontend):
     for choice in tables['field_choice']:
         if str(choice.get('context_key') or '').startswith('lookup:'):
             continue  # holds decisions about a lookup's entries; the lookup is its own inventory
+        stored = choice.get('value') or choice['display']
         row = inventory_row('promop_choice', choice['field_name'], choice['id'], choice['display'],
-                            field=choice['field_name'], value=choice['display'])
+                            field=choice['field_name'], value=stored)
         row['identity_limitation'] = 'Legacy choice ID is stable only within this source database; display is mutable.'
         row['existing_mappings'] = codes[choice['id']]
         row['field_mapping_key'] = choice['field_name'] if choice['field_name'] in mappings else None
@@ -231,18 +232,20 @@ def collect_descriptor_options(tables):
         for option in descriptor.get('options', []):
             value = option['value']
             code = option.get('code')
+            label = option.get('label')
             evidence = {'method': 'base_writable_descriptor', 'option_code': code}
             # Several descriptor options can share one typed value while naming
             # different source codes (therapy line regimens with the same
             # concept name). Keep the typed value as the canonical value and
             # the option code as scope so each selectable option is its own
             # source occurrence; only genuinely identical options collapse.
-            identity = canonical_json([typed(value), code])
+            scope = {'option_code': code} if code else None
+            identity = canonical_json([typed(value), scope])
             if identity in seen:
                 continue
             seen.add(identity)
-            scope = {'option_code': code} if code else None
-            row = inventory_row('descriptor_option', field, value, str(value), field=field, value=value,
+            row = inventory_row('descriptor_option', field, value,
+                                str(label if label not in (None, '') else value), field=field, value=value,
                                 scope=scope,
                                 role='reference' if descriptor.get('projection_target') == 'person' else 'answer',
                                 evidence=[evidence],
