@@ -1159,46 +1159,36 @@ def _record_patient_provenance(instance, patient_user_id, owned=False):
     )
 
 
-def without_cleared_history(rows, target, cross_key=None):
+def without_cleared_history(rows, target, cross_clear=None):
     """Hide cleared results and their predecessors from derivation, not storage.
 
     Input is sorted newest first by date and ID. A later non-empty result is
     retained and becomes current even when a previous day was cleared.
 
     A clear hides the rows of its own key: concept, source value, event and
-    field. ``cross_key``, when given, is a predicate naming the rows that
-    answer one field under several keys at once (#3142, the toxicity grade).
-    The newest clear among them then hides the other rows it names, from its
-    own day back, whatever their key: a grade the patient cleared must not
-    return on refresh because an importer filed it under another source value.
-    The clear's own day is included, because a same-day edit through the
-    mapping wins over an imported row (#3104). Under the clear's own key the
-    rule above is unchanged.
+    field. ``cross_clear``, when given, is ``(key, day)`` for a clear that
+    reaches further. The rows given here then answer one field under several
+    source keys at once (#3142, the toxicity grade), and the clear was written
+    through the field's mapping: every row under another key, from the clear's
+    day back, is hidden as well, or a grade the patient cleared would return on
+    refresh because an importer filed it under another source value. The
+    clear's day is included, because a same-day edit through the mapping wins
+    over an imported row (#3104). Rows under the clear's own key keep the rule
+    above. The caller passes the rows of that one field, never a table: a row
+    under another field's key is that field's, whatever its concept.
     """
     _, _, concept_field, date_field, _, source_field, _, _ = _TARGET_CONFIG[target]
     cleared = set()
     result = []
     event = 'measurement_event_id' if target == 'measurement' else 'observation_event_id'
     kind = 'meas_event_field_concept_id' if target == 'measurement' else 'obs_event_field_concept_id'
-
-    def key_of(row):
-        return (getattr(row, concept_field), getattr(row, source_field),
-                getattr(row, event, None), getattr(row, kind, None))
-
-    # Rows are newest first, so the first such clear is the latest one.
-    cross_clear = None
-    if cross_key is not None:
-        cross_clear = next(
-            ((key_of(row), getattr(row, date_field) or date.min) for row in rows
-             if row.value_source_value == CLEAR_VALUE and cross_key(row)),
-            None,
-        )
     for row in rows:
-        key = key_of(row)
+        key = (getattr(row, concept_field), getattr(row, source_field),
+               getattr(row, event, None), getattr(row, kind, None))
         if row.value_source_value == CLEAR_VALUE:
             cleared.add(key)
         elif key not in cleared and not (
-                cross_clear is not None and key != cross_clear[0] and cross_key(row)
+                cross_clear is not None and key[:2] != cross_clear[0]
                 and (getattr(row, date_field) or date.min) <= cross_clear[1]):
             result.append(row)
     return result

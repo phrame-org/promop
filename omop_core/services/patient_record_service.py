@@ -35,6 +35,7 @@ from omop_core.services.pk import LOCAL_CONCEPT_MIN_ID
 from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
     CONCEPT_DRUG_EXPOSURE_FIELD,
+    SUGGESTED_FIELD_CODES,
     WEARABLE_CONCEPT_CODE, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
     WEARABLE_TREND_IMPROVING_PCT, WEARABLE_TREND_DECLINING_PCT,
 )
@@ -298,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 53
+DERIVATION_VERSION = 54
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1297,6 +1298,9 @@ class OmopSnapshot:
     # Per-refresh dict of approved per-answer set mappings (#3069), read once
     # in _build_snapshot so the import read-back adds no per-field query.
     answer_set_mappings: dict | None = None
+    # Per-refresh memo of the grade rows toxicity_grade is read from, asked for
+    # by the section extractor and by the curated pass (#3142).
+    toxicity_grade_cache: dict = dataclasses.field(default_factory=dict, compare=False)
 
 
 def _first_by_code(snapshot: OmopSnapshot, code: str, table: str = 'measurement'):
@@ -1528,8 +1532,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     ]
     cancer_detail_rows = measurements + observations
     measurements = without_cleared_history(measurements, 'measurement')
-    observations = without_cleared_history(
-        observations, 'observation', cross_key=_toxicity_grade_clear_rows(observations))
+    observations = without_cleared_history(observations, 'observation')
 
     # Build code/source indexes
     meas_by_code, meas_by_source, obs_by_code, obs_by_source = _code_source_indexes(
@@ -5092,8 +5095,8 @@ def _get_staging_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
 
 # The finding a treatment-related toxicity is graded by (#3104): the CTCAE
-# grade finding, SNOMED 446401000124104 (OMOP 763789).
-TOXICITY_GRADE_CONCEPT = ('SNOMED', '446401000124104')
+# grade finding, SNOMED 446401000124104 (OMOP 763789), as (vocabulary, code).
+TOXICITY_GRADE_CONCEPT = SUGGESTED_FIELD_CODES['toxicity_grade'][::-1]
 
 
 def _is_toxicity_grade_row(observation) -> bool:
@@ -5116,49 +5119,77 @@ def _is_toxicity_grade_row(observation) -> bool:
             or ('adverse event' in name and 'grade' in name))
 
 
+def _toxicity_grade_clear(snapshot):
+    """The newest clear written through the toxicity mapping, as ``(key, day)``.
+
+    Called once the snapshot is known to hold a grade row. A clear hides the
+    rows of its own key; the grade also arrives under other source keys, which
+    that clear has to reach too, or a refresh brings back the grade the
+    patient cleared (#3142). Only this field's clear does: one written through
+    another field's mapping belongs to that field, at the same concept or
+    not. The approved mapping names the key, and the table the projector wrote
+    the clear to. A clear written before the mapping left its old concept
+    (migration 0395) stays under that key, which is no longer the field's.
+
+    ``None`` without such a clear. The mapping is not looked up unless the
+    person has a clear row; the answer stays on the snapshot, because one
+    refresh asks twice.
+    """
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services.omop_projection import CLEAR_VALUE, _TARGET_CONFIG
+    from omop_core.services.write_descriptor import mapping_target_for
+    if 'clear' in snapshot.toxicity_grade_cache:
+        return snapshot.toxicity_grade_cache['clear']
+    clear = None
+    raw = snapshot.cancer_detail_rows
+    if any(row.value_source_value == CLEAR_VALUE for row in raw):
+        mapping = (FieldConceptMapping.objects
+                   .filter(field_name='toxicity_grade', status='approved', concept__isnull=False)
+                   .values('omop_table', 'concept_id', 'concept__concept_code', 'source_value')
+                   .first())
+        table = mapping_target_for(mapping['omop_table']) if mapping else None
+        if table in ('measurement', 'observation'):
+            key = (mapping['concept_id'],
+                   mapping['source_value'] or mapping['concept__concept_code'])
+            model, _pk, concept_field, date_field, _type, source_field, _num, _str = (
+                _TARGET_CONFIG[table])
+            days = [getattr(row, date_field) for row in raw
+                    if isinstance(row, model) and row.value_source_value == CLEAR_VALUE
+                    and (getattr(row, concept_field), getattr(row, source_field)) == key
+                    and getattr(row, date_field)]
+            if days:
+                clear = (key, max(days))
+    snapshot.toxicity_grade_cache['clear'] = clear
+    return clear
+
+
+def _toxicity_grade_rows(snapshot):
+    """The grade rows ``toxicity_grade`` is read from, newest first.
+
+    Only the grade rows, and only for this field: the snapshot keeps every
+    row, so a created field mapped to the grade concept keeps its own answers
+    under its own key (#3142). A grade under another source key that is not
+    later than the field's clear is left out here.
+    """
+    if 'rows' not in snapshot.toxicity_grade_cache:
+        from omop_core.services.omop_projection import without_cleared_history
+        rows = [o for o in snapshot.observations if _is_toxicity_grade_row(o)]
+        if rows:
+            clear = _toxicity_grade_clear(snapshot)
+            if clear is not None:
+                rows = without_cleared_history(rows, 'observation', cross_clear=clear)
+        snapshot.toxicity_grade_cache['rows'] = rows
+    return snapshot.toxicity_grade_cache['rows']
+
+
 def _latest_toxicity_observation(snapshot):
     """The newest observation that can answer ``toxicity_grade``.
 
-    The snapshot is newest first, so the first grade row is the answer, even
-    when it carries no value (an empty answer is still the latest one).
+    The rows are newest first, so the first is the answer, even when it
+    carries no value (an empty answer is still the latest one).
     """
-    return next(
-        (o for o in snapshot.observations if _is_toxicity_grade_row(o)), None)
-
-
-def _toxicity_grade_clear_rows(observations):
-    """The rows a toxicity clear reaches, for ``without_cleared_history``.
-
-    A clear is ordered against the rows of its own key. ``toxicity_grade`` is
-    answered from several: every key an importer files the grade finding
-    under, and the key of an approved mapping at another concept (one left at
-    the old concept by migration 0395). A clear written through the mapping
-    has to hide an older grade under any of them, or a refresh brings back the
-    grade the patient cleared (#3142).
-
-    ``None`` when the person has no grade row or no clear at all, so nothing
-    is looked up for them; otherwise the mapping is read once per snapshot.
-    """
-    from omop_core.models import FieldConceptMapping
-    from omop_core.services.omop_projection import CLEAR_VALUE
-    if not any(o.value_source_value == CLEAR_VALUE for o in observations):
-        return None
-    if not any(_is_toxicity_grade_row(o) for o in observations):
-        return None
-    mapping = (FieldConceptMapping.objects
-               .filter(field_name='toxicity_grade', status='approved', concept__isnull=False)
-               .values('concept_id', 'concept_code', 'source_value')
-               .first())
-    key = None
-    if mapping is not None:
-        key = (mapping['concept_id'], mapping['source_value'] or mapping['concept_code'])
-
-    def answers(row):
-        return (_is_toxicity_grade_row(row)
-                or (key is not None
-                    and (row.observation_concept_id, row.observation_source_value) == key))
-
-    return answers
+    rows = _toxicity_grade_rows(snapshot)
+    return rows[0] if rows else None
 
 
 def _get_bc_clinical_data(person: Person, snapshot: OmopSnapshot = None) -> dict:

@@ -17,9 +17,10 @@ answer and never the highest.
 The readback is hardened in #3142. The CTCAE finding's name contains ``adverse
 event``, so the reader names the grade by vocabulary and code, or by a name
 that says it is a grade; a generic adverse event with a number does not answer
-the field. And a clear is ordered against every row that answers the field,
-under whichever source key: a grade cleared through the mapping does not come
-back on refresh because it was imported under another key.
+the field. And a clear written through the field's mapping is ordered against
+the grades imported under other source keys, for this field alone: a grade
+cleared through the mapping does not come back on refresh because it was
+imported under another key, and another field's rows are left to that field.
 """
 import json
 from datetime import date
@@ -33,14 +34,16 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
-from omop_core.models import FieldConceptMapping, Observation, PatientRecord
+from omop_core.models import (
+    CustomPatientField, FieldConceptMapping, Measurement, Observation, PatientRecord,
+)
 from omop_core.services.field_concept_resolution import resolve_field_concept_mappings
 from omop_core.services.mappings import SUGGESTED_FIELD_CODES
 from omop_core.services.omop_projection import CLEAR_VALUE, without_cleared_history
 from omop_core.services.patient_form import apply_patient_form_patch
 from omop_core.services.patient_record_service import (
     TOXICITY_GRADE_CONCEPT, _build_snapshot, _is_toxicity_grade_row,
-    refresh_patient_record,
+    _latest_toxicity_observation, refresh_patient_record,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity, PatientUser
@@ -492,7 +495,6 @@ def _clear_row(person, source):
 
 def test_the_reader_names_the_reviewed_finding():
     assert TOXICITY_GRADE_CONCEPT == ('SNOMED', NEW_CODE)
-    assert TOXICITY_GRADE_CONCEPT == SUGGESTED_FIELD_CODES['toxicity_grade'][::-1]
 
 
 @pytest.mark.parametrize('spec', [LEGACY_TOXICITY_GRADE, CTCAE_GRADE_3])
@@ -583,27 +585,24 @@ def test_a_generic_adverse_event_alone_leaves_the_grade_empty():
 
 
 def test_a_clear_reaches_the_rows_of_another_key():
-    def row(pk, day, source, clear=False):
+    def row(pk, day, source):
         return SimpleNamespace(
             observation_id=pk, observation_date=day, observation_concept_id=NEW_ID,
-            observation_source_value=source,
-            value_source_value=CLEAR_VALUE if clear else None,
+            observation_source_value=source, value_source_value=None,
         )
 
     later = row(1, date(2026, 6, 2), IMPORTED_KEY)   # after the clear: a later answer
     own = row(4, CLEAR_DAY, NEW_CODE)               # the clear's key, same day, later id
-    ahead = row(3, CLEAR_DAY, IMPORTED_KEY)         # another key, same day, later id
-    # The projector rewrote this row in place, so its id is the day's lowest
-    # although the clear is the day's latest write.
-    clear = row(2, CLEAR_DAY, NEW_CODE, clear=True)
-    older = row(5, date(2026, 5, 1), IMPORTED_KEY)
-    rows = [later, own, ahead, clear, older]        # newest first, as the snapshot is
+    ahead = row(3, CLEAR_DAY, IMPORTED_KEY)         # another key, same day
+    older = row(2, date(2026, 5, 1), IMPORTED_KEY)
+    rows = [later, own, ahead, older]               # newest first, as the snapshot is
+    clear = ((NEW_ID, NEW_CODE), CLEAR_DAY)
 
     # Under its own key the clear keeps its rule: a row that came later that
     # day is still an answer. Under another key the whole day is cleared.
     assert without_cleared_history(rows, 'observation') == [later, own, ahead, older]
     assert without_cleared_history(
-        rows, 'observation', cross_key=lambda r: True) == [later, own]
+        rows, 'observation', cross_clear=clear) == [later, own]
 
 
 def test_a_patch_clear_hides_a_grade_imported_under_another_key():
@@ -682,22 +681,104 @@ def test_a_clear_through_a_legacy_mapping_hides_an_older_ctcae_grade():
     assert refresh_patient_record(person).toxicity_grade == 2
 
 
+def test_a_clear_through_a_measurement_mapping_hides_an_older_ctcae_grade():
+    _types()
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    mapping = _mapping(status='approved', concept=_new_concept())
+    mapping.omop_table = 'Measurement'
+    mapping.save()
+    _imported_grade(person, date(2026, 5, 1), value=4)
+
+    with patch('omop_core.services.omop_projection.timezone.localdate',
+               return_value=CLEAR_DAY):
+        _saved, _result = apply_patient_form_patch(person, {'toxicity_grade': None})
+    marker = Measurement.objects.get(person=person, measurement_source_value=NEW_CODE)
+    assert marker.value_source_value == CLEAR_VALUE
+
+    # The clear is in another table than the grades it has to hide.
+    assert refresh_patient_record(person).toxicity_grade is None
+
+
+def _created_grade_field(name):
+    """A created field that shares the grade concept, under a key of its own."""
+    mapping = FieldConceptMapping.objects.create(
+        field_name=name, concept=_new_concept(), vocabulary_id='SNOMED',
+        concept_code=NEW_CODE, omop_table='Observation', source_value=f'custom:{name}',
+        value_kind='number', status='approved',
+    )
+    return CustomPatientField.objects.create(
+        field_name=name, display_name=name, tab='labs', field_type='number',
+        mode='editable', mapping=mapping,
+    )
+
+
+def test_a_toxicity_clear_leaves_a_grade_field_of_its_own_in_place():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    record, client = _patient_record()
+    _created_grade_field('worst_grade')
+    # The created field's own answer, newer than the import: a newer import
+    # would replace an entered value, as for any created field.
+    ObservationFactory(
+        person=record.person, observation_concept=_new_concept(),
+        observation_source_value='custom:worst_grade', observation_type_concept_id=32817,
+        observation_date=date(2026, 5, 20), value_as_number=3,
+    )
+    _imported_grade(record.person, date(2026, 5, 10), value=4)
+    assert refresh_patient_record(record.person).custom_fields['worst_grade'] == 3
+
+    _patient_patch(client, record, None)
+
+    # The clear is later than both rows, and only the toxicity grade is its
+    # field: the created field keeps its own answer under its own key.
+    record = refresh_patient_record(record.person)
+    assert record.toxicity_grade is None
+    assert record.custom_fields['worst_grade'] == 3
+
+
+def test_another_grade_fields_clear_does_not_clear_the_toxicity_grade():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    _created_grade_field('worst_grade')
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=date(2026, 5, 1), value_as_number=2,
+    )
+    # Clearing the created field in the editor writes this marker, under the
+    # created field's own key.
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value='custom:worst_grade', observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+
+    # A clear reaches other keys only for the field it was written through.
+    assert refresh_patient_record(person).toxicity_grade == 2
+
+
 def test_the_mapping_is_looked_up_only_where_a_clear_can_reach_a_grade():
+    _mapping(status='approved', concept=_new_concept())
     _types()
     person = PersonFactory()
     _imported_grade(person, date(2026, 5, 1), value=4)
 
-    with CaptureQueriesContext(connection) as without_clear:
-        _build_snapshot(person)
-    assert not [q for q in without_clear.captured_queries
-                if 'field_concept_mapping' in q['sql']]
+    def mapping_queries(snapshot):
+        with CaptureQueriesContext(connection) as captured:
+            # One refresh asks the extractor and the curated pass.
+            _latest_toxicity_observation(snapshot)
+            _latest_toxicity_observation(snapshot)
+        return [q for q in captured.captured_queries if 'field_concept_mapping' in q['sql']]
+
+    assert not mapping_queries(_build_snapshot(person))
 
     ObservationFactory(
         person=person, observation_concept=_new_concept(),
         observation_source_value=NEW_CODE, observation_type_concept_id=32817,
         observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
     )
-    with CaptureQueriesContext(connection) as with_clear:
-        _build_snapshot(person)
-    assert len([q for q in with_clear.captured_queries
-                if 'field_concept_mapping' in q['sql']]) == 1
+    snapshot = _build_snapshot(person)
+    assert len(mapping_queries(snapshot)) == 1
+    assert _latest_toxicity_observation(snapshot) is None
