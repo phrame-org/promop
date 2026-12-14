@@ -1,10 +1,10 @@
 # Field and value reference inventory
 
-Snapshot: 2026-12-14T21:22:45.523991+00:00. Schema: 1.
+Snapshot: 2026-12-14T21:27:32.557405+00:00. Schema: 1.
 
 **Inventory remains incomplete. No candidates are clinically approved by this export.**
 
-8667 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5604 have no attached candidate.
+8667 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5190 have no attached candidate.
 
 | Source | Rows |
 |---|---:|
