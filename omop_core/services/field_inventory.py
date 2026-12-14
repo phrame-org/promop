@@ -324,10 +324,12 @@ def fixture_mapping_problems(manifest, fixture_rows):
             # any non-null id names that pair).
             if (column == 'concept_id'
                     and fixture.get('vocabulary_id') and fixture.get('concept_code')):
-                if fixture.get('concept_id') is not None and mapping.get(column) is None:
+                fixture_id = fixture.get('concept_id')
+                if (fixture_id not in (None, 0)
+                        and mapping.get(column) in (None, 0)):
                     problems.append(
-                        f'{field}: fixture concept_id={fixture.get("concept_id")!r} '
-                        'but the manifest has None')
+                        f'{field}: fixture concept_id={fixture_id!r} '
+                        f'but the manifest has {mapping.get(column)!r}')
                 continue
             expected, actual = fixture.get(column), mapping.get(column)
             if expected != actual:
@@ -517,6 +519,19 @@ def validate_manifest(manifest):
     for row in rows:
         if any(str(key) not in manifest['candidates'] for key in row['candidate_ids']):
             raise ValueError('Candidate reference missing from manifest.')
+        row_candidates = {str(key) for key in row['candidate_ids']}
+        for evidence in row.get('search_evidence') or []:
+            if 'selected_ids' not in evidence:
+                continue
+            selected = evidence['selected_ids']
+            matches = evidence.get('matches')
+            limit = evidence.get('recorded_limit')
+            if (not isinstance(selected, list)
+                    or any(str(key) not in row_candidates for key in selected)):
+                raise ValueError('Search evidence selected_ids references a candidate missing from its row.')
+            if (not isinstance(matches, int) or not isinstance(limit, int)
+                    or len(selected) != min(matches, limit)):
+                raise ValueError('Search evidence selected_ids disagree with matches and limit.')
     for relationship in manifest['maps_to']:
         if any(str(relationship[key]) not in manifest['candidates'] for key in ('concept_1_id', 'concept_2_id')):
             raise ValueError('Relationship endpoint missing from manifest.')

@@ -191,8 +191,11 @@ meanings**. Constants and their rendered controls are separate evidence.
   invalid ones as evidence. Relationship targets are also in `candidates`.
 - `search_evidence`: existing exact code/FK resolution and, with `--search`,
   case-sensitive exact name/synonym matches. At most 25 lexical matches per
-  label are attached; total matches and truncation are recorded. This is not
-  exhaustive semantic search. Zero results never creates `no_equivalent`.
+  label are attached; each lexical entry records its sorted, capped (25)
+  concept IDs in `selected_ids`, and total matches and truncation are recorded.
+  A descriptor option searches its display label and its stored canonical value
+  as separate terms. This is not exhaustive semantic search. Zero results never
+  creates `no_equivalent`.
 - `disposition`, `reason`, `owning_issue`: explicit action for every row.
   `needs_review`, `ambiguous`, `no_equivalent`, `not_applicable`,
   `requires_structured_representation`, and `verified_mapping` are separate

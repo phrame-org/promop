@@ -360,15 +360,42 @@ def test_the_inventory_check_uses_the_fixture_code_pair_over_a_stale_id(
 
 def test_the_inventory_check_rejects_a_lost_resolved_seed_fk(
         checked_in_manifest, curation_fixture_rows):
+    for missing in (None, 0):
+        manifest = copy.deepcopy(checked_in_manifest)
+        row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+                   if r['field_name'] == 'toxicity_grade')
+        row['concept_id'] = missing
+
+        problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+        assert any('toxicity_grade' in item and f'manifest has {missing!r}' in item
+                   for item in problems), problems
+
+
+def test_the_inventory_check_allows_an_unmapped_concept_zero_seed(
+        checked_in_manifest, curation_fixture_rows):
     manifest = copy.deepcopy(checked_in_manifest)
-    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
-               if r['field_name'] == 'toxicity_grade')
-    row['concept_id'] = None
+    mapping = next(r for r in manifest['reference_tables']['field_concept_mapping']
+                   if r['field_name'] == 'genomics_atm_atr')
+    mapping['concept_id'] = None
+    field_row = next(r for r in manifest['rows']
+                     if r.get('source') == 'promop_field'
+                     and r.get('destination_path') == 'genomics_atm_atr')
+    field_row['existing_mappings'][0]['concept_id'] = None
+    field_row['candidate_ids'] = []
 
-    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+    assert fixture_mapping_problems(manifest, curation_fixture_rows) == []
 
-    assert any('toxicity_grade' in item and 'manifest has None' in item
-               for item in problems), problems
+
+def test_manifest_validation_checks_selected_search_candidate_references():
+    from omop_core.services.field_inventory import validate_manifest
+    manifest = json.loads(MANIFEST.read_text())
+    row = next(r for r in manifest['rows']
+               if any('selected_ids' in e for e in r.get('search_evidence') or []))
+    evidence = next(e for e in row['search_evidence'] if 'selected_ids' in e)
+    evidence['selected_ids'] = [9_999_999_999]
+    with pytest.raises(ValueError, match='selected_ids'):
+        validate_manifest(manifest)
 
 
 def test_the_inventory_check_reports_a_fixture_resolved_pair_drift(
@@ -503,6 +530,35 @@ def test_the_export_check_rejects_a_fixture_without_mappings(tmp_path):
             'export_field_mapping_inventory', '--check',
             '--fixture', str(fixture_path), stdout=StringIO(),
         )
+
+
+@pytest.mark.django_db
+def test_search_candidates_records_selected_ids_for_each_descriptor_term():
+    from omop_core.models import ConceptSynonym
+    from omop_core.management.commands.export_field_mapping_inventory import search_candidates
+    from tests.factories import ConceptFactory
+    first = ConceptFactory(concept_id=8_000_001, concept_name='Shared Name', concept_code='S1')
+    second = ConceptFactory(concept_id=8_000_002, concept_name='Shared Name', concept_code='S2')
+    synonym_target = ConceptFactory(concept_id=8_000_003, concept_name='Synonym Target', concept_code='S3')
+    language = ConceptFactory(concept_id=8_000_004, concept_name='English', concept_code='en')
+    ConceptSynonym.objects.create(
+        concept=synonym_target, concept_synonym_name='Stored Name', language_concept=language)
+    row = {
+        'source': 'descriptor_option', 'kind': 'value',
+        'source_label': 'Shared Name',
+        'canonical_value': {'type': 'string', 'value': 'Stored Name'},
+        'candidate_ids': [], 'search_evidence': [],
+    }
+    candidates = {}
+    search_candidates(
+        [row], candidates, {'LOINC': {'vocabulary_version': '20260101', 'is_deprecated': False}},
+        date(2026, 12, 14))
+    evidence = {e['term']: e for e in row['search_evidence']
+                if e['method'] == 'exact_name_or_synonym_case_sensitive'}
+    assert evidence['Shared Name']['selected_ids'] == [first.concept_id, second.concept_id]
+    assert evidence['Stored Name']['selected_ids'] == [synonym_target.concept_id]
+    assert row['candidate_ids'] == sorted([
+        first.concept_id, second.concept_id, synonym_target.concept_id])
 
 
 @pytest.mark.django_db
