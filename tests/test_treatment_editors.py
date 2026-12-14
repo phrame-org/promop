@@ -210,9 +210,9 @@ def test_supportive_course_preserves_prior_day_facts_and_replaces_legacy_summary
 
 
 def test_cyclophosphamide_palliative_catalog_gap_is_closed(editor, catalog):
-    migration = import_module('omop_core.migrations.0408_seed_cyclophosphamide_palliative')
-    migration.seed(apps, None)
-    migration.seed(apps, None)
+    from tests.migration_utils import run_data_migration
+    run_data_migration('0408_seed_cyclophosphamide_palliative', 'seed')
+    run_data_migration('0408_seed_cyclophosphamide_palliative', 'seed')
     regimen = TherapyRegimen.objects.get(code='cyclophosphamide_palliative')
     assert regimen.title == 'Cyclophosphamide palliative/salvage'
     assert regimen.concept is None
@@ -230,6 +230,17 @@ def test_cyclophosphamide_palliative_catalog_gap_is_closed(editor, catalog):
         'start_date': '2025-01-01'}, format='json')
     assert response.status_code == 201, response.data
     assert response.data['course']['regimen_code'] == 'cyclophosphamide_palliative'
+
+
+def test_cyclophosphamide_palliative_seed_refuses_a_title_collision(editor, catalog):
+    from tests.migration_utils import run_data_migration
+    TherapyRegimen.objects.create(
+        code='legacy_cyclophosphamide', title='Cyclophosphamide palliative/salvage')
+    with pytest.raises(RuntimeError, match='legacy_cyclophosphamide'):
+        run_data_migration('0408_seed_cyclophosphamide_palliative', 'seed')
+    assert not TherapyRegimen.objects.filter(code='cyclophosphamide_palliative').exists()
+    assert not DiseaseTherapyRegimen.objects.filter(
+        regimen__code='legacy_cyclophosphamide', round__code='supportive_therapy').exists()
 
 
 def test_supportive_catalog_reuses_legacy_disease_codes(editor):

@@ -19,28 +19,33 @@ DISEASE_TITLE = 'Multiple Myeloma'
 
 
 def seed(apps, schema_editor):
+    alias = schema_editor.connection.alias
     Disease = apps.get_model('omop_core', 'Disease')
     Regimen = apps.get_model('omop_core', 'TherapyRegimen')
     Round = apps.get_model('omop_core', 'TherapyRound')
     Link = apps.get_model('omop_core', 'DiseaseTherapyRegimen')
 
-    regimen = (Regimen.objects.filter(code=REGIMEN_CODE).first()
-               or Regimen.objects.filter(title=REGIMEN_TITLE).first())
+    regimen = Regimen.objects.using(alias).filter(code=REGIMEN_CODE).first()
     if regimen is None:
-        regimen = Regimen.objects.create(
+        conflicting = Regimen.objects.using(alias).filter(title=REGIMEN_TITLE).first()
+        if conflicting is not None:
+            raise RuntimeError(
+                f'Cannot seed {REGIMEN_CODE}: title {REGIMEN_TITLE!r} is already used by '
+                f'TherapyRegimen {conflicting.code!r}. Resolve the catalog row before migrating.')
+        regimen = Regimen.objects.using(alias).create(
             code=REGIMEN_CODE,
             title=REGIMEN_TITLE,
             source_name='cancerbot supportive therapy catalog',
         )
 
-    disease = (Disease.objects.filter(code=DISEASE_CODE).first()
-               or Disease.objects.filter(title__iexact=DISEASE_TITLE).first())
+    disease = (Disease.objects.using(alias).filter(code=DISEASE_CODE).first()
+               or Disease.objects.using(alias).filter(title__iexact=DISEASE_TITLE).first())
     if disease is None:
-        disease = Disease.objects.create(code=DISEASE_CODE, title=DISEASE_TITLE)
+        disease = Disease.objects.using(alias).create(code=DISEASE_CODE, title=DISEASE_TITLE)
 
-    therapy_round, _ = Round.objects.get_or_create(
+    therapy_round, _ = Round.objects.using(alias).get_or_create(
         code='supportive_therapy', defaults={'title': 'Supportive Therapy'})
-    Link.objects.get_or_create(
+    Link.objects.using(alias).get_or_create(
         disease=disease, round=therapy_round, regimen=regimen)
 
 
