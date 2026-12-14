@@ -72,10 +72,13 @@ from omop_core.services.multi_answer import (  # noqa: E402
 
 def _multiple_answer_value(name, value, entry, stored):
     """The stored comma-joined form of a list answer (#2574)."""
-    from omop_core.services.multi_answer import normalise, option_values
+    from omop_core.services.multi_answer import AnswerConflict, normalise, option_values
     try:
         return normalise(
-            value, options=option_values(entry.get('options')), stored=stored)
+            value, options=option_values(entry.get('options')), stored=stored,
+            field=name)
+    except AnswerConflict as exc:
+        raise WriteRefused(f'{name}: {exc}') from exc
     except ValueError as exc:
         raise WriteRefused(
             f'{name}: {str(exc)!r} is not one of the listed answers; '

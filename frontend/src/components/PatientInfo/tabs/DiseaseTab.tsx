@@ -11,6 +11,7 @@ import { DiseaseProfileContext } from '../DiseaseProfile';
 import {
   STAGE_OPTIONS, HISTOLOGIC_TYPE_OPTIONS,
   MENOPAUSAL_OPTIONS, BREAST_TUMOR_LATERALITY_OPTIONS, BREAST_TUMOR_LOCATION_OPTIONS,
+  DISTANT_METASTASIS_SITE_OPTIONS,
   TUMOR_STAGE_OPTIONS, NODES_STAGE_OPTIONS,
   STAGING_MODALITIES_OPTIONS, DISTANT_METASTASIS_STAGE_OPTIONS,
   YES_NO_OPTIONS, ER_OPTIONS, PR_OPTIONS, HER2_OPTIONS, HR_OPTIONS, HRD_OPTIONS,
@@ -122,6 +123,9 @@ function BreastCancerSection({ formData, onChange }: Pick<Props, 'formData' | 'o
           <ClinicalField label="Nodes Stage" name="nodes_stage" descriptor={descriptors.nodes_stage} type="select" value={formData?.nodes_stage} options={NODES_STAGE_OPTIONS} onChange={onChange} vocabSource={nodesStageSource} />
           <ClinicalField label="Staging Modalities" name="staging_modalities" descriptor={descriptors.staging_modalities} type="select" value={formData?.staging_modalities} options={STAGING_MODALITIES_OPTIONS} onChange={onChange} vocabSource={stagingModalitySource} />
           <ClinicalField label="Distant Metastasis Stage" name="distant_metastasis_stage" descriptor={descriptors.distant_metastasis_stage} type="select" value={formData?.distant_metastasis_stage} options={DISTANT_METASTASIS_STAGE_OPTIONS} onChange={onChange} vocabSource={distantMetSource} />
+          <div className="sm:col-span-2">
+            <ClinicalField label="Sites of Distant Metastasis" name="distant_metastasis_sites" descriptor={descriptors.distant_metastasis_sites} type="multiselect" value={formData?.distant_metastasis_sites} options={DISTANT_METASTASIS_SITE_OPTIONS} onChange={onChange} />
+          </div>
           <ClinicalField label="Bone-Only Metastasis" name="bone_only_metastasis_status" descriptor={descriptors.bone_only_metastasis_status} type="boolean" value={formData?.bone_only_metastasis_status} onChange={onChange} />
           <ClinicalField label="Measurable Disease by RECIST" name="measurable_disease_by_recist_status" descriptor={descriptors.measurable_disease_by_recist_status} type="boolean" value={formData?.measurable_disease_by_recist_status} onChange={onChange} />
         </div>

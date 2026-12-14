@@ -1465,7 +1465,7 @@ _SOURCE_RECORD_KEY = re.compile(r'[!-~]+')
 def _normalise_answers(data, instance):
     """Normalise every curated answer the write carries, in place (#2574, #2969)."""
     from omop_core.services.multi_answer import (
-        FIELDS, SINGLE_FIELDS, normalise, normalise_single,
+        AnswerConflict, FIELDS, SINGLE_FIELDS, normalise, normalise_single,
     )
     names = (FIELDS | SINGLE_FIELDS) & set(data)
     if not names:
@@ -1479,11 +1479,13 @@ def _normalise_answers(data, instance):
             if field_name in FIELDS:
                 data[field_name] = normalise(
                     data.get(field_name), options=options.get(field_name, ()),
-                    stored=stored)
+                    stored=stored, field=field_name)
             else:
                 data[field_name] = normalise_single(
                     data.get(field_name), options=options.get(field_name, ()),
                     stored=stored)
+        except AnswerConflict as exc:
+            raise serializers.ValidationError({field_name: str(exc)}) from exc
         except ValueError as exc:
             raise serializers.ValidationError({
                 field_name: (

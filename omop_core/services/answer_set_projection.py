@@ -35,15 +35,26 @@ from django.db import transaction
 
 #: The fields this recipe owns. A field here keeps its PatientRecord-first
 #: write and gains a per-answer projection only while its mapping is approved.
-FIELDS = frozenset({'breast_tumor_location'})
+FIELDS = frozenset({'breast_tumor_location', 'distant_metastasis_sites'})
 
 #: The fields whose answers project only from an approved decision, never from
 #: a primary code. Laterality uses the scalar recipe but obeys the same rule.
 DECISION_ONLY_FIELDS = FIELDS | {'breast_tumor_laterality'}
 
-#: Key prefix of one answer's row. The suffix is the choice's stable code,
-#: which a label rename leaves alone; a retired choice still resolves.
-SOURCE_PREFIX = 'breast-location:'
+#: Key prefix of one answer's row, per field. The suffix is the choice's stable
+#: code, which a label rename leaves alone; a retired choice still resolves.
+SOURCE_PREFIXES = {
+    'breast_tumor_location': 'breast-location:',
+    'distant_metastasis_sites': 'distant-metastasis:',
+}
+
+#: The original single-field constant, kept for callers and older tests (#3103).
+SOURCE_PREFIX = SOURCE_PREFIXES['breast_tumor_location']
+
+
+def source_prefix(field):
+    """The key prefix of the field's per-answer rows."""
+    return SOURCE_PREFIXES[field]
 
 
 def _fold(text):
@@ -155,7 +166,7 @@ def _recipes(field, mapping=None):
         concept_id = concepts.get(choice.pk)
         if concept_id is None:
             continue
-        source_value = SOURCE_PREFIX + choice.code
+        source_value = source_prefix(field) + choice.code
         if width is not None and len(source_value) > width:
             continue
         recipes[choice.code] = {
@@ -236,13 +247,13 @@ def _selection_pairs(value, spellings):
     return pairs
 
 
-def _latest_rows(rows):
+def _latest_rows(rows, prefix):
     """``{choice code: newest row}`` for the field's own keyed rows."""
     latest = {}
     for row in sorted(rows, key=lambda r: (r.observation_date, r.observation_id)):
         source = row.observation_source_value or ''
-        if source.startswith(SOURCE_PREFIX):
-            latest[source[len(SOURCE_PREFIX):]] = row
+        if source.startswith(prefix):
+            latest[source[len(prefix):]] = row
     return latest
 
 
@@ -300,9 +311,9 @@ def project_selections(person, field, value, projection, *,
             return False
         rows = list(Observation.objects.filter(
             person=person, is_erroneous=False, confidence__isnull=True,
-            observation_source_value__startswith=SOURCE_PREFIX,
+            observation_source_value__startswith=source_prefix(field),
         ))
-        latest = _latest_rows(rows)
+        latest = _latest_rows(rows, source_prefix(field))
         removed = []
         for code, row in latest.items():
             if row.value_source_value == CLEAR_VALUE:
@@ -359,7 +370,7 @@ def read_value(field, snapshot):
     if rows is None:
         rows = [
             row for row in snapshot.observations
-            if (row.observation_source_value or '').startswith(SOURCE_PREFIX)
+            if (row.observation_source_value or '').startswith(source_prefix(field))
         ]
     if not rows:
         return None
@@ -369,7 +380,7 @@ def read_value(field, snapshot):
     spellings = _spellings(choices)
     concepts = _concepts(field)
     by_code = {choice.code: choice for choice in choices}
-    latest = _latest_rows(rows)
+    latest = _latest_rows(rows, source_prefix(field))
     decoded, saw_known, saw_clear = {}, False, False
     for code, row in latest.items():
         choice = by_code.get(code)

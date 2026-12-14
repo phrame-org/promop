@@ -311,6 +311,7 @@ export interface PatientInfo {
   bone_only_metastasis_status?: boolean;
   breast_tumor_laterality?: string;
   breast_tumor_location?: string;
+  distant_metastasis_sites?: string;
   tumor_size?: number;
   tumor_stage?: string;
   nodes_stage?: string;

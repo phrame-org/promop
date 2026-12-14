@@ -118,6 +118,18 @@ export const BREAST_TUMOR_LOCATION_OPTIONS = [
   'Other Specified Site',
   'Unknown',
 ];
+export const DISTANT_METASTASIS_SITE_OPTIONS = [
+  'Bone',
+  'Lung',
+  'Liver',
+  'Central Nervous System',
+  'Distant Lymph Nodes',
+  'Peritoneum',
+  'Pleura',
+  'Skin',
+  'Other',
+  'None',
+];
 export const FLIPI_RISK_OPTIONS = ['Low', 'Intermediate', 'High'];
 export const FLIPI_FACTOR_OPTIONS = ['Age ≥ 60', 'Stage III/IV', 'Hgb < 12 g/dL', 'Nodal areas > 4', 'Elevated LDH'];
 export const GELF_OPTIONS = ['Met', 'Not Met', 'Unknown'];

@@ -370,6 +370,9 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # when a fact exists, and a per-site clear is that answer's explicit empty
     # set, so the record's value is changed only by data written for it.
     'breast_tumor_laterality', 'breast_tumor_location',
+    # Sites of distant metastasis (#3069). User-entered like the breast
+    # attributes: a reviewed per-answer set recipe reads its facts back.
+    'distant_metastasis_sites',
     # Qualitative organ-function answers (#5986). User-entered, never derived:
     # imported labs must not become a Yes/No. Listed for descriptor coverage,
     # not in _OMOP_DERIVED_FIELDS, so a refresh cannot clear an answer.
@@ -1512,10 +1515,11 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     # The answer-set reader needs a clear row, which the filter below removes.
     # Only the field's own keyed rows are kept: every other observation is of
     # no use to it and would be a second reference to the whole table.
-    from omop_core.services.answer_set_projection import SOURCE_PREFIX as ANSWER_SET_PREFIX
+    from omop_core.services.answer_set_projection import SOURCE_PREFIXES as ANSWER_SET_PREFIXES
+    answer_set_prefixes = tuple(ANSWER_SET_PREFIXES.values())
     answer_set_observations = [
         o for o in observations
-        if (o.observation_source_value or '').startswith(ANSWER_SET_PREFIX)
+        if (o.observation_source_value or '').startswith(answer_set_prefixes)
     ]
     cancer_detail_rows = measurements + observations
     measurements = without_cleared_history(measurements, 'measurement')

@@ -4463,6 +4463,9 @@ class PatientRecord(models.Model):
     breast_tumor_location = models.TextField(
         blank=True, null=True,
         help_text="Anatomical site(s) of the primary breast tumor, comma-separated.")
+    distant_metastasis_sites = models.TextField(
+        blank=True, null=True,
+        help_text="Anatomical site(s) of distant metastasis, comma-separated (#3069).")
     metastatic_status = models.BooleanField(blank=True, null=True)
     toxicity_grade = models.IntegerField(blank=True, null=True)
     planned_therapies = models.TextField(blank=True, null=True)
