@@ -155,8 +155,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
 
     ``dates_out``, when given, receives ``field -> (row_date, row_id)`` for every
     value read, so the caller can order it against an extractor's own pick.
-    ``rows_out`` receives the row itself per field, for a caller that has to
-    check the row against another rule (the toxicity clear).
+    ``rows_out`` receives the indexed candidate row per field, even when a
+    later filter rejects the mapping, for a caller that has to check it against
+    another rule (the toxicity clear).
     """
     from omop_core.services.patient_record_service import (
         PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,

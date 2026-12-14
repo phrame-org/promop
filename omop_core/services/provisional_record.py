@@ -408,6 +408,13 @@ def _after_clears(snapshot, provisional_rows, target):
     model = Measurement if target == 'measurement' else Observation
     date_field, id_field = f'{target}_date', f'{target}_id'
     raw = [row for row in snapshot.cancer_detail_rows if isinstance(row, model)]
+    from omop_core.services.patient_record_service import (
+        _toxicity_clear_hides_row, _toxicity_grade_clear,
+    )
+    clear = _toxicity_grade_clear(snapshot)
+    if clear is not None:
+        provisional_rows = [row for row in provisional_rows
+                            if not _toxicity_clear_hides_row(clear, row)]
     merged = sorted(raw + list(provisional_rows),
                     key=lambda row: (getattr(row, date_field), getattr(row, id_field)), reverse=True)
     visible = {id(row) for row in without_cleared_history(merged, target)}

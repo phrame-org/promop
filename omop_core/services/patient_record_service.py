@@ -1784,17 +1784,10 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
                 extractor_date = tox_row.observation_date or date.min
                 if mapped_date is None or mapped_date < extractor_date:
                     continue
-            else:
-                # No grade row is left: a clear reaches the mapped row too,
-                # even one the snapshot keeps under its own key (a different
-                # event link, another table) (#3142).
-                clear = _toxicity_grade_clear(snapshot)
-                if clear is not None:
-                    mapped = mapped_dates.get(field)
-                    mapped_date = (mapped[0] or date.min) if mapped else None
-                    if mapped_date is not None and mapped_date <= clear[2]:
-                        continue
-            # A grade the extractor kept can still compete with a mapped row
+            # A mapped row can still be hidden by the clear, or compete with a
+            # grade the extractor kept, when it sits under another event link
+            # or table. The curated reader indexes by concept and source alone,
+            # so check its own row by the full key (#3142).
             # under another event link that the clear hid. The curated reader
             # indexes by concept and source alone, so check its own row by the
             # full key before accepting a same-day tie (#3142).
@@ -5256,6 +5249,29 @@ def _toxicity_row_clear_key(row):
             (row.observation_concept_id, row.observation_source_value,
              row.observation_event_id, row.obs_event_field_concept_id),
             row.observation_date)
+
+
+def _toxicity_clear_hides_row(clear, row):
+    """Whether the toxicity clear hides *row*, for the provisional pass.
+
+    The full refresh keeps every row in the shared snapshot and orders only the
+    grade rows in the toxicity reader. The provisional pass filters its own
+    rows first, so it needs the same test: a row under the clear's own full key
+    keeps the ordinary rule, while another key or table at or before the clear
+    day is hidden. A field that writes under its own ``custom:`` or
+    ``patient-record:`` key is not toxicity's to hide (#3142).
+    """
+    if clear is None:
+        return False
+    table, key, day = _toxicity_row_clear_key(row)
+    if (table, key) == (clear[0], clear[1]) or (day or date.min) > clear[2]:
+        return False
+    source = key[1] or ''
+    if source.startswith(('custom:', 'patient-record:')):
+        return False
+    if _is_toxicity_grade_row(row):
+        return True
+    return (key[0], key[1]) == (clear[1][0], clear[1][1])
 
 
 def _latest_toxicity_observation(snapshot):
