@@ -15,7 +15,8 @@ What is read, onto the metric keys the other devices use:
   of the day's longest sleep that is not a nap;
 * ``cycle`` also gives ``steps``: its ``step_count``, from waking to the next
   waking, so it can differ from a midnight-to-midnight count.
-* ``workout``: the minutes from start to end, added over the day they began on.
+* ``workout``: the minutes from start to end, added over the day they began on,
+  and, for a scored one, the minutes in heart-rate zones 3 to 5 as ``active_minutes``.
 
 Only records WHOOP has scored (``score_state`` ``SCORED``) are read; a workout
 needs only its start and end. A 0 or a missing figure is no figure.
@@ -209,6 +210,23 @@ def _collect_sleeps(sleeps, daily) -> None:
                 daily['respiratory_rate'][day].append(main['breath'])
 
 
+# WHOOP's heart-rate zones of a workout (``zone_durations``): zone 3 begins at
+# 70% of the member's maximum heart rate, where moderate effort ends and brisk
+# begins. Time in zones 3 to 5 is what Garmin and Apple call exercise minutes.
+_EXERCISE_ZONES = ('zone_three_milli', 'zone_four_milli', 'zone_five_milli')
+_MS_PER_MINUTE = 60_000.0
+
+
+def _exercise_minutes(workout) -> float | None:
+    """Minutes spent in zones 3 to 5 of a scored workout, else None."""
+    score = _score(workout)
+    zones = score.get('zone_durations') if score else None
+    if not isinstance(zones, dict):
+        return None
+    millis = sum(_figure(zones.get(key)) or 0.0 for key in _EXERCISE_ZONES)
+    return millis / _MS_PER_MINUTE if millis > 0 else None
+
+
 def _collect_workouts(workouts, daily) -> None:
     for workout in workouts:
         start, end = _instant(workout.get('start')), _instant(workout.get('end'))
@@ -218,6 +236,10 @@ def _collect_workouts(workouts, daily) -> None:
         minutes = (end - start).total_seconds() / 60.0
         if day is not None and 0 < minutes <= MAX_WORKOUT_MINUTES:
             daily['workout_minutes'][day].append(minutes)
+            exercise = _exercise_minutes(workout)
+            if exercise is not None:
+                # Never more than the workout lasted.
+                daily['active_minutes'][day].append(min(exercise, minutes))
 
 
 def _records(records, kind) -> list:

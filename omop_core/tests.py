@@ -2752,8 +2752,6 @@ class WearableConceptMappingTest(TestCase):
             'body_fat_pct': ['body fat'],
             # The awake span, not the sleep-stage durations beside it.
             'sleep_awake': ['awakening'],
-            'activity_time': ['activity time'],
-            'sleep_latency': ['falling asleep'],
             'sleep_time_in_bed': ['in bed'],
             'body_water_pct': ['body water'],
             'body_muscle_mass': ['muscle mass'],
@@ -8198,7 +8196,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
         from omop_core.management.commands.seed_wearable_device_mappings import APPROVED_ROWS
-        self.assertEqual(oura.count(), 23)
+        self.assertEqual(oura.count(), 21)
         # All proposed but the rows #3048 seeds approved.
         approved = {code for _vocabulary, code in APPROVED_ROWS}
         self.assertEqual(set(oura.filter(status='approved').values_list('source_code', flat=True)), approved)
@@ -8209,7 +8207,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         # Oura's codes are not Garmin's spellings.
         self.assertFalse(oura.filter(source_code='steps').exists())
         self.assertEqual(set(resolve_wearable_mappings('oura')),
-                         {'sleep_latency', 'sleep_time_in_bed', 'workout_minutes', 'height', 'active_minutes'})
+                         {'sleep_time_in_bed', 'workout_minutes', 'height'})
         oura.filter(source_code='oura_steps').update(status='approved')
         self.assertIn('steps', resolve_wearable_mappings('oura'))
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})
@@ -8219,7 +8217,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         whoop = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Whoop', organization=None)
-        self.assertEqual(whoop.count(), 14)
+        self.assertEqual(whoop.count(), 15)
         self.assertEqual(set(whoop.values_list('status', flat=True)), {'proposed'})
         self.assertEqual(set(whoop.values_list('origin_system', flat=True)), {'phrame-wearables-whoop'})
         # The key behind a prefix, never Garmin's or Oura's spelling; RMSSD, never SDNN.
@@ -8228,8 +8226,11 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertFalse(whoop.filter(source_code__contains='sdnn').exists())
         oura = {row.metric_key: row for row in SourceCodeConceptMapping.objects.filter(
             source_vocabulary_id='Oura', organization=None)}
+        garmin = {row.metric_key: row for row in SourceCodeConceptMapping.objects.filter(
+            source_vocabulary_id='Garmin', organization=None)}
         for row in whoop:
-            twin = oura[row.metric_key]
+            # Exercise minutes are heart-rate based, so they follow Garmin's, not Oura's movement-based time.
+            twin = (garmin if row.metric_key in seed._WHOOP_LIKE_GARMIN else oura)[row.metric_key]
             self.assertEqual(row.source_code, 'whoop_' + row.metric_key)
             self.assertEqual(
                 (row.target_concept_id, row.omop_table, row.domain_id, row.category, row.measure_class),
@@ -8240,7 +8241,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(set(resolve_wearable_mappings('whoop')), {'resting_hr'})
         # Seeding again adds nothing.
         call_command('seed_wearable_device_mappings', verbosity=0)
-        self.assertEqual(whoop.count(), 14)
+        self.assertEqual(whoop.count(), 15)
 
     def test_garmin_awake_time_is_seeded_proposed_and_the_rest_of_garmin_approved(self):
         call_command('seed_wearable_device_mappings', verbosity=0)

@@ -1523,8 +1523,8 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
   vocabulary load, or `manage.py seed_wearable_device_mappings`, which also
   fills the destination of an Oura code an upload queued before the seed ran
   (still proposed, and only where no destination was chosen).
-- **What is read** (Oura API V2 names): `dailyactivity` (`steps`, high and
-  medium activity time as active minutes, `active_calories`), `sleepmodel`
+- **What is read** (Oura API V2 names): `dailyactivity` (`steps`,
+  `active_calories`), `sleepmodel`
   (sessions of a day added for sleep duration; from the longest session
   `average_hrv` as **RMSSD**, `lowest_heart_rate` as resting heart rate,
   `average_breath`; `deleted` and `rest` sessions are not sleep, and a 0 is no
@@ -1573,12 +1573,11 @@ since the phone sync stores them under the same concepts.
 | `basal_energy` | phrame-wear-basal-energy | `daily_activity` `total_calories` less `active_calories` | `dailies` push |
 | `flights_climbed`, `body_mass`, `body_bmi`, `body_fat_pct` | 100304-5, 29463-7, 39156-5, 41982-0 | no | `dailies`, `bodyComps` push |
 | `bp_systolic`, `bp_diastolic` | 8480-6, 8462-4 | no | `bloodPressures` push |
-| `sleep_latency`, `sleep_time_in_bed` (#3048) | 103212-7, 103213-5 | sleep sessions (`latency` of the longest, `time_in_bed` added) | no |
+| `sleep_time_in_bed` (#3048) | 103213-5 | sleep sessions (`time_in_bed` added) | no |
 | `body_water_pct`, `body_muscle_mass`, `body_bone_mass` (#3048) | 101684-9, 73964-9, 101685-6 | no | `bodyComps` push (an Index scale) |
 | `height` (#3048) | 8302-2 | `personal_info` (only the height is kept), as a reading of the sync's day | no (the phone sync reads it) |
 | `workout_minutes` (#3048) | 101691-4 | `workout` documents, start to end, added per day | `activities` push, added across a day's pushes (`SUMMED_READINGS`) |
 | `hrv_sdnn` (#3048) | 80404-7 | no | `healthSnapshot` push, its `sdrr_hrv` summary, a day's snapshots averaged |
-| `activity_time` (#3048) | phrame-wear-activity-time | `daily_activity` high + medium activity time, under the code `oura_active_minutes` | no |
 
 - **Seeds.** The Garmin rows are seeded approved and the Oura rows proposed, by
   `seed_wearable_device_mappings`; the #3048 Oura rows (`APPROVED_ROWS`: sleep latency, time in bed,
@@ -1590,11 +1589,9 @@ since the phone sync stores them under the same concepts.
   were asked for gets `optional_refused` (401 or 403 only) in the sync answer and the tab asks for a
   reconnect; a refusal never holds the window back. Workouts are read before the heart-rate series,
   and workouts cut short by the budget make the sync `incomplete`, so the window is read again. Of the profile only `height` leaves the fetch.
-- **Oura's activity time is not intensity minutes.** Oura's medium and high activity time is
-  movement-based (ordinary brisk walking counts); Garmin's and Apple's `active_minutes` (55411-3) are
-  heart-rate based, and the two can differ many-fold for one person. So `oura_active_minutes` maps to a
-  local concept (migration 0393) with its own field, `activity_minutes_per_day_30d`; the parser still
-  emits the metric as `active_minutes` and the source code is unchanged, so only the mapping moved.
+- **Oura's activity time is not read.** Oura's medium and high activity time is movement-based, not
+  the heart-rate intensity minutes Garmin and Apple report, and only the ring reports it, so it has no
+  field (removed; migration 0400). Migration 0393's `phrame-wear-activity-time` concept stays.
 - **A seed that moves a row (`SUPERSEDED_DESTINATIONS`) queues the re-point** of rows stored at the old
   concept or unresolved (`repoint_jobs.queue_repoint`), and only moves a row nobody proposed, reviewed
   or annotated; one a curator decided is left and reported. A code a push or sync queued before the seed
@@ -1619,7 +1616,8 @@ since the phone sync stores them under the same concepts.
 - **Not verified against live data:** Garmin's `bodyComps`, `bloodPressures` and the new
   `dailies`/`sleeps` field names are Garmin's published Health API names; the Personal API
   reader's `minValue`/`maxValue` and sleep-stage fields are guesses that read as absent when wrong.
-  Sleep latency and time in bed have LOINC codes (103212-7, 103213-5) and are read from Oura; no code
+  Time in bed has a LOINC code (103213-5) and is read from Oura; sleep latency (103212-7) is not read
+  (only Oura reports it, so its field was removed); no code
   exists for sleep efficiency, so it is not read. Garmin
   body water arrives as a percent while LOINC 101683-1 is a mass, so it is not read.
 
@@ -1810,6 +1808,13 @@ on `/api/v1/` only.
   takes it. **An existing instance needs `seed_wearable_device_mappings` run once** or the
   code is stored unresolved. **Blood pressure is not in WHOOP's API** (the app's Blood
   Pressure Insights has no endpoint or scope), so it cannot be read here.
+- **Exercise minutes.** A scored workout's `score.zone_durations` gives the time in each
+  heart-rate zone; zones 3 to 5 (70% of maximum heart rate and up) are added over the day
+  the workout began on and read as `active_minutes`, capped at the workout's own length. It
+  is heart-rate based like Garmin's and Apple's, so `whoop_active_minutes` is seeded at
+  their concept (LOINC 55411-3), not at Oura's movement-based activity time. It counts only
+  time inside logged workouts, so it reads lower than a device that counts the whole day.
+  **An existing instance needs `seed_wearable_device_mappings` run once.**
 - **The day rules** (`whoop_parser.samples_from_records`). Only records WHOOP
   has scored (`score_state` `SCORED`); a 0 or a missing figure is no figure. A
   day is the record's local day by its `timezone_offset`.
@@ -1826,7 +1831,7 @@ on `/api/v1/` only.
 - **Ordinary source codes.** `whoop_<metric>` under the `Whoop` vocabulary
   (device `whoop`, in `WEARABLE_DEVICE_VOCABULARIES`), so every rule under
   [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
-  covers it. `seed_wearable_device_mappings` seeds fourteen rows
+  covers it. `seed_wearable_device_mappings` seeds fifteen rows
   (`origin_system` `phrame-wearables-whoop`) at the concepts Oura's rows for
   the same metrics use, all **proposed**: a WHOOP reading is provisional or
   unresolved until a curator approves its mapping. An existing instance needs
@@ -1979,7 +1984,14 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
 - Every metric the reader returns is stored, under Garmin's own code; what
   its mapping makes of it is in
   [Wearables — Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes).
-  Floors and weight are not read yet (#444).
+  Floors and weight are not read yet (#444). A body-composition scale's **body fat,
+  body water, muscle mass and bone mass** are read from `/weight-service/weight/range`
+  (the optional data set `body`, #3048; percentages, and grams kept as kg), the same metrics the
+  `bodyComps` push stores. Not verified against a live account: the field names
+  (`bodyFat`, `bodyWater`, `muscleMass`, `boneMass`) are the Connect web API's, and a
+  missing one is no figure. Workout minutes (the optional data set `workouts`) come from
+  `/activitylist-service/activities/search/activities`: a day's activities' durations added, on the
+  day each started, 100 per 28-day chunk; also not verified against a live account.
 
 Tests: `tests/test_garmin_connect.py` (Garmin's real client over a fake HTTP
 session), `patient_portal.tests.GarminSyncEndpointTest`,

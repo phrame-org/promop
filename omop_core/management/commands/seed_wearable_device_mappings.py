@@ -156,9 +156,6 @@ GARMIN_METRICS = [
 # resting heart rate it reports, and its sleep duration is time asleep.
 OURA_METRICS = [
     ('oura_steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
-    # Movement-based (3 METs and up), so it has a concept of its own, apart from the
-    # heart-rate intensity minutes Garmin and Apple report at 55411-3 (#3048).
-    ('oura_active_minutes', 'Activity time (high and medium activity)', 'min', 'Observation', 'phrame-wearable', 'phrame-wear-activity-time', 'activity_time'),
     ('oura_resting_hr', 'Resting heart rate (lowest heart rate of the night)', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
     ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('oura_spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
@@ -175,7 +172,6 @@ OURA_METRICS = [
     ('oura_hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
     ('oura_sedentary_time', 'Sedentary time', 'h', 'Observation', 'LOINC', '87705-0', 'sedentary_time'),
     # Sleep timings, workouts and the profile's height (#3048): seeded approved, see APPROVED_ROWS.
-    ('oura_sleep_latency', 'Time to fall asleep', 'min', 'Observation', 'LOINC', '103212-7', 'sleep_latency'),
     ('oura_sleep_time_in_bed', 'Time in bed', 'h', 'Measurement', 'LOINC', '103213-5', 'sleep_time_in_bed'),
     ('oura_workout_minutes', 'Workout time', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
     ('oura_height', 'Body height', 'cm', 'Measurement', 'LOINC', '8302-2', 'height'),
@@ -223,7 +219,7 @@ GARMIN_CATEGORIES = by_code({
 })
 
 OURA_CATEGORIES = by_code({
-    'Activity': ('oura_steps', 'oura_active_minutes', 'oura_active_energy', 'oura_sedentary_time',
+    'Activity': ('oura_steps', 'oura_active_energy', 'oura_sedentary_time',
                  'oura_basal_energy', 'oura_distance', 'oura_workout_minutes'),
     'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd', 'oura_hr_24h_mean',
                                'oura_hr_24h_max', 'oura_hr_24h_min'),
@@ -231,7 +227,7 @@ OURA_CATEGORIES = by_code({
     'Body Composition': ('oura_height',),
     'Fitness': ('oura_vo2_max',),
     'Sleep': ('oura_sleep_duration', 'oura_sleep_deep_duration', 'oura_sleep_light_duration',
-              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
+              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_time_in_bed'),
 })
 
 # How each adapter produces the metric's value, as
@@ -272,12 +268,12 @@ GARMIN_MEASURE_CLASSES = by_code({
 OURA_MEASURE_CLASSES = by_code({
     'Direct measurement': ('oura_spo2', 'oura_respiratory_rate'),
     'Aggregate over interval': (
-        'oura_steps', 'oura_active_minutes', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
+        'oura_steps', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
         'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time'),
     'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy', 'oura_distance',
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
-                             'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
+                             'oura_sleep_awake', 'oura_sleep_time_in_bed'),
     'User-entered or device log': ('oura_workout_minutes', 'oura_height'),
 })
 
@@ -305,14 +301,31 @@ WHOOP_DISPLAY = {
     'sleep_time_in_bed': ('Time in bed', 'h'),
     'workout_minutes': ('Workout time', 'min'),
     'steps': ('Step count (waking to waking)', 'count'),
+    'active_minutes': ('Exercise minutes (workout heart-rate zones 3 to 5)', 'min'),
 }
 _OURA_BY_KEY = {metric[6]: metric for metric in OURA_METRICS}
+_GARMIN_BY_KEY = {metric[6]: metric for metric in GARMIN_METRICS}
+# A WHOOP metric is mapped where Oura's code for it is, except one Oura reads
+# differently: Oura's activity time is movement-based and has a concept of its
+# own, while WHOOP's exercise minutes are heart-rate based, like Garmin's and
+# Apple's, so they go where Garmin's go (LOINC 55411-3).
+_WHOOP_LIKE_GARMIN = frozenset({'active_minutes'})
+
+
+def _whoop_source(key):
+    """(the metric's tuple, its category table, its measure-class table) on the
+    device whose mapping WHOOP's follows."""
+    if key in _WHOOP_LIKE_GARMIN:
+        return _GARMIN_BY_KEY[key], GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES
+    return _OURA_BY_KEY[key], OURA_CATEGORIES, OURA_MEASURE_CLASSES
+
+
 WHOOP_METRICS = [
-    ('whoop_' + key, name, unit, *_OURA_BY_KEY[key][3:6], key)
+    ('whoop_' + key, name, unit, *_whoop_source(key)[0][3:6], key)
     for key, (name, unit) in WHOOP_DISPLAY.items()
 ]
-WHOOP_CATEGORIES = {'whoop_' + key: OURA_CATEGORIES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
-WHOOP_MEASURE_CLASSES = {'whoop_' + key: OURA_MEASURE_CLASSES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
+WHOOP_CATEGORIES = {'whoop_' + key: _whoop_source(key)[1][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
+WHOOP_MEASURE_CLASSES = {'whoop_' + key: _whoop_source(key)[2][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
 WHOOP_METRIC_KEYS = {metric[0]: metric[6] for metric in WHOOP_METRICS}
 
 
@@ -328,8 +341,8 @@ PROPOSED_ROWS = frozenset({
 # Oura rows seeded approved, where the rest of Oura's are proposed: standard
 # LOINC codes for exactly what the ring reports (#3048).
 APPROVED_ROWS = frozenset({
-    ('Oura', 'oura_sleep_latency'), ('Oura', 'oura_sleep_time_in_bed'),
-    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'), ('Oura', 'oura_active_minutes'),
+    ('Oura', 'oura_sleep_time_in_bed'),
+    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'),
 })
 
 # A seeded row whose destination this seed has since changed: (vocabulary, code)
@@ -337,7 +350,6 @@ APPROVED_ROWS = frozenset({
 # approved, only while nobody has proposed, reviewed or re-pointed it.
 SUPERSEDED_DESTINATIONS = {
     ('Apple', 'HKWorkoutType#minutes'): ('phrame-wearable', 'phrame-wear-workout-min'),
-    ('Oura', 'oura_active_minutes'): ('LOINC', '55411-3'),
 }
 
 

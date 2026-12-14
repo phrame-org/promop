@@ -481,7 +481,6 @@ shared writer: the device's own code (the metric key behind `oura_`, so a bare
 | File (any folder, any case, `_` ignored) | Columns | Metric |
 |---|---|---|
 | `dailyactivity` | `steps` | `steps` |
-| | `high_activity_time` + `medium_activity_time` (s) | `active_minutes` |
 | | `active_calories` | `active_energy` |
 | `sleepmodel` | `total_sleep_duration` (s), the day's sessions added | `sleep_duration` |
 | | `average_hrv`, of the longest session | `hrv_rmssd` |
@@ -531,8 +530,8 @@ rules are in `AGENTS.md` ("Wearables — Oura Account by OAuth"); this is the sh
 Every request carries a `User-Agent` (Oura may answer 403 without one). The API
 documents are read through the export parser's day rules, so the metric table
 under [Oura Ring export](#oura-ring-export) holds for both, with the API's
-field names: `daily_activity` (`steps`, `high_activity_time`,
-`medium_activity_time`, `active_calories`), `sleep` (`total_sleep_duration`,
+field names: `daily_activity` (`steps`,
+`active_calories`), `sleep` (`total_sleep_duration`,
 `average_hrv`, `lowest_heart_rate`, `average_breath`, `type`), `daily_spo2`
 (`spo2_percentage.average`), `vO2_max` (`vo2_max`). Both ways write device
 `oura` with `replace_daily=True`, so a later day from either replaces the same
@@ -555,7 +554,8 @@ Rows are written as device `whoop` with `replace_daily=True`, under the code
 from a recovery; `hr_24h_mean` and `hr_24h_max` from an ended cycle;
 `sleep_duration`, the three stages, `sleep_awake`, `sleep_time_in_bed` and
 `respiratory_rate` from sleeps; `workout_minutes` from workouts; `steps` from the
-cycle's `step_count` (waking to waking). The fourteen
+cycle's `step_count` (waking to waking); `active_minutes` from a scored workout's minutes in
+heart-rate zones 3 to 5. The fifteen
 mappings are seeded proposed at the concepts Oura's use. WHOOP's scores,
 body measurements and a heart-rate series are not read. Not verified against a
 live account.

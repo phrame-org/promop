@@ -48,7 +48,6 @@ def test_activity_columns_become_daily_metrics():
     values = by_metric(parse_oura_export(ACTIVITY.encode(), 'dailyactivity.csv'))
     assert values == {
         ('steps', date(2024, 7, 1)): 8200.0,
-        ('active_minutes', date(2024, 7, 1)): 40.0,       # (600 + 1800) s
         ('active_energy', date(2024, 7, 1)): 410.0,
     }
 

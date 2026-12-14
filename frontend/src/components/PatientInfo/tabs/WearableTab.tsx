@@ -87,14 +87,12 @@ const METRIC_LABELS: Record<string, string> = {
   body_fat_pct: 'Body Fat',
   bp_systolic: 'Systolic Blood Pressure',
   bp_diastolic: 'Diastolic Blood Pressure',
-  sleep_latency: 'Time to Fall Asleep',
   sleep_time_in_bed: 'Time in Bed',
   body_water_pct: 'Body Water',
   body_muscle_mass: 'Muscle Mass',
   body_bone_mass: 'Bone Mass',
   height: 'Height',
   workout_minutes: 'Workout Minutes',
-  activity_time: 'Activity Time',
 };
 
 /** What the upload history calls the device an upload came from. */
@@ -567,16 +565,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
-            label="Activity Time, Medium + High (min/day)"
-            name="activity_minutes_per_day_30d"
-            descriptor={descriptors.activity_minutes_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.activity_minutes_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
             label="Workout Minutes (per workout day)"
             name="workout_minutes_per_day_30d"
             descriptor={descriptors.workout_minutes_per_day_30d}
@@ -703,16 +691,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.awake_hours_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Time to Fall Asleep (min)"
-            name="sleep_latency_min_avg_30d"
-            descriptor={descriptors.sleep_latency_min_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.sleep_latency_min_avg_30d}
             onChange={() => {}}
           />
           <MetricField

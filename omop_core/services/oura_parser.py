@@ -8,8 +8,7 @@ never guessed at.
 
 What is read:
 
-* ``dailyactivity``: steps, active minutes (high and medium activity time) and
-  active energy (``active_calories``) and basal energy (``total_calories``
+* ``dailyactivity``: steps, active energy (``active_calories``) and basal energy (``total_calories``
   less ``active_calories``) and distance (``equivalent_walking_distance``, an
   estimate);
 * ``sleepmodel``: sleep duration (the day's sessions added) and, from the
@@ -130,12 +129,10 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             continue
         if kind == 'activity':
             steps = _number(row.get('steps'))
-            seconds = [_number(row.get(name)) for name in ('high_activity_time', 'medium_activity_time')]
-            minutes = sum(v for v in seconds if v) / 60.0 if any(v is not None for v in seconds) else None
             calories = _number(row.get('active_calories'))
             # A day with nothing in it (the ring not worn, today not yet synced)
             # is no reading: stored as 0 it would pull every average down.
-            if not any(value for value in (steps, minutes, calories)):
+            if not any(value for value in (steps, calories)):
                 continue
             # Oura's total_calories is the day's whole expenditure, active
             # energy included, so what is left is the basal part.
@@ -149,7 +146,7 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             if sedentary:
                 daily['sedentary_time'][day] = [sedentary / 3600.0]
             # One row per day: a repeated day is the later row, not a second total.
-            for metric, value in (('steps', steps), ('active_minutes', minutes), ('active_energy', calories)):
+            for metric, value in (('steps', steps), ('active_energy', calories)):
                 if value is not None:
                     daily[metric][day] = [value]
         elif kind == 'sleep':
@@ -282,10 +279,6 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
         if in_bed > 0:
             daily['sleep_time_in_bed'][day].append(in_bed / 3600.0)
         main = max(timed, key=lambda s: s['seconds'])
-        # How long the main sleep took to begin, in minutes. Oura writes 0 where
-        # it has no figure, so a 0 is not stored as falling asleep at once.
-        if main.get('latency'):
-            daily['sleep_latency'][day].append(main['latency'] / 60.0)
         # Oura writes 0 where it has no figure.
         for metric, key in (('hrv_rmssd', 'hrv'), ('resting_hr', 'heart_rate'),
                             ('respiratory_rate', 'breath')):
