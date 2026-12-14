@@ -421,11 +421,22 @@ def backfill_types(permissions):
 BACKFILL_SPACING_SECONDS = 70
 
 
+#: What is actually asked of Garmin. Garmin's stated maximum is 90 days, but a 90-day range ending
+#: this second has failed on prod with a Cloudflare 502 from Garmin's own server on every try, so
+#: the range stays clear of both edges: at most 85 days, ending a minute ago.
+BACKFILL_SAFE_DAYS = 85
+BACKFILL_END_LAG_SECONDS = 60
+
+
+def backfill_days(days=BACKFILL_MAX_DAYS):
+    """How many days are really asked for when ``days`` (1 to 90) is wanted."""
+    return max(1, min(int(days), BACKFILL_MAX_DAYS, BACKFILL_SAFE_DAYS))
+
+
 def backfill_window(days=BACKFILL_MAX_DAYS, now=None):
-    """(start, end) in epoch seconds for the last ``days`` days (1 to 90)."""
-    days = max(1, min(int(days), BACKFILL_MAX_DAYS))
-    end = int((now or timezone.now()).timestamp())
-    return end - days * 86400, end
+    """(start, end) in epoch seconds for the last ``backfill_days(days)`` days, ending a minute ago."""
+    end = int((now or timezone.now()).timestamp()) - BACKFILL_END_LAG_SECONDS
+    return end - backfill_days(days) * 86400, end
 
 
 def request_backfill_type(access_token, kind, start, end, *, session=None):

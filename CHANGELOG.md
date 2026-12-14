@@ -8,6 +8,11 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **The Garmin backfill asks for at most 85 days, ending a minute ago** — a 90-day
+  range ending the same second has failed on prod with a Cloudflare 502 from
+  Garmin's own server (`origin_bad_gateway`) on every try. The endpoint still accepts
+  `days` 1 to 90 and answers with the days really asked.
+
 - **A refused Garmin backfill logs Garmin's reply** — `garmin_backfill_refused_reply`
   (status, content type, length, and a JSON error's field names with the short plain words under them, 12 fields at most, fields that name a credential hidden; never the raw body) beside `garmin_oauth_refused`, for backfill
   calls only; token and sign-in replies are still not logged. Garmin answers 502 to the

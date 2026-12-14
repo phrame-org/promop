@@ -35950,14 +35950,15 @@ class GarminOAuthEndpointTest(TestCase):
         self.assertEqual((person_id, kind), (self.person.person_id, kinds[0]))
         self.assertEqual(end - start, 30 * 86400)
 
-    def test_backfill_defaults_to_ninety_days(self):
+    def test_backfill_defaults_to_the_most_garmin_takes_safely(self):
         from unittest import mock
         self._connect()
         with mock.patch(self.QUEUE) as queue:
             response = self._as(self.identity).post(self.BACKFILL, {}, format='json')
-        self.assertEqual(response.data['days'], 90)
+        # Ninety is the most that can be asked; 85 is what is sent (a 90-day range has failed at Garmin).
+        self.assertEqual(response.data['days'], 85)
         _, _, start, end = queue.call_args_list[0].kwargs['args']
-        self.assertEqual(end - start, 90 * 86400)
+        self.assertEqual(end - start, 85 * 86400)
 
     def test_backfill_refuses_a_span_garmin_would_not_take(self):
         from django.core.cache import cache
