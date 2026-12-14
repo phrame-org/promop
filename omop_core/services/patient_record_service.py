@@ -5169,7 +5169,10 @@ def _is_toxicity_grade_row(observation) -> bool:
 
 
 def _toxicity_grade_clear(snapshot):
-    """The newest clear written through the toxicity mapping, as ``(key, day)``.
+    """The newest clear written through the toxicity mapping, as ``(table, key, day)``.
+
+    ``key`` is the four-part ``(concept, source, event, field)`` key of the
+    clear row, the one ``without_cleared_history`` compares.
 
     Called once the snapshot is known to hold a grade row. A clear hides the
     rows of its own key; the grade also arrives under other source keys, which
