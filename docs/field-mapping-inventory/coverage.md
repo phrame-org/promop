@@ -1,6 +1,6 @@
 # Field and value reference inventory
 
-Snapshot: 2026-12-14T21:27:32.557405+00:00. Schema: 1.
+Snapshot: 2026-12-14T21:31:51.181101+00:00. Schema: 1.
 
 **Inventory remains incomplete. No candidates are clinically approved by this export.**
 
