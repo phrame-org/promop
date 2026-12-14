@@ -671,16 +671,19 @@ def test_backfill_asks_for_one_type_over_the_window_with_the_bearer_token():
     assert call.method == 'POST'
     assert call.url == f'{go.API_BASE}/backfill/dailies'
     assert call.headers['Authorization'] == f'Bearer {ACCESS}'
-    assert call.params == {'summaryStartTimeInSeconds': int(now.timestamp()) - 90 * 86400,
-                           'summaryEndTimeInSeconds': int(now.timestamp())}
+    assert call.params == {'summaryStartTimeInSeconds': int(now.timestamp()) - 60 - 85 * 86400,
+                           'summaryEndTimeInSeconds': int(now.timestamp()) - 60}
     assert not session.closed   # a session passed in is the caller's to close
 
 
-def test_the_window_is_never_more_than_ninety_days_or_less_than_one():
+def test_the_window_stays_clear_of_garmins_edges_and_of_now():
     now = timezone.now()
-    for asked, expected in ((500, 90), (0, 1), (30, 30)):
+    for asked, expected in ((500, 85), (90, 85), (86, 85), (0, 1), (30, 30)):
         start, end = go.backfill_window(asked, now=now)
-        assert end - start == expected * 86400
+        assert end - start == expected * 86400, asked
+        assert end == int(now.timestamp()) - 60        # never the current second
+        assert go.backfill_days(asked) == expected
+    assert go.BACKFILL_SAFE_DAYS < go.BACKFILL_MAX_DAYS
 
 
 def test_backfill_asks_only_for_what_the_permissions_cover():
