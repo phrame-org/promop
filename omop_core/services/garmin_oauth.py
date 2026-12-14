@@ -243,6 +243,11 @@ def _call(method, url, *, session=None, expect_json=True, **kwargs):
             allow_redirects=False, **kwargs)
         if not 200 <= response.status_code < 300:
             logger.warning('garmin_oauth_refused url=%s status=%s', url, response.status_code)
+            if '/backfill/' in url:
+                # Garmin's own words for why a backfill was refused. Only these calls:
+                # the token and sign-in replies are not logged.
+                logger.warning('garmin_backfill_refused_reply status=%s type=%s body=%r', response.status_code,
+                               response.headers.get('Content-Type', ''), (response.text or '')[:300])
             status = 400 if response.status_code in (400, 401, 403) else 502
             raise GarminOAuthError(DENIED if status == 400 else UNREACHABLE, status,
                                    upstream=response.status_code)

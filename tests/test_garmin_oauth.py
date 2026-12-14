@@ -47,6 +47,7 @@ def garmin_settings(settings):
 class FakeResponse:
     def __init__(self, status=200, payload=None, text=None):
         self.status_code = status
+        self.headers = {'Content-Type': 'text/plain'}
         self.text = text if text is not None else ('' if payload is None else json.dumps(payload))
 
     def json(self):
@@ -699,3 +700,20 @@ def test_a_refusal_carries_garmins_own_status_so_a_busy_account_can_be_told_from
 
 def test_requests_a_minute_apart_stay_inside_garmins_allowance():
     assert go.BACKFILL_SPACING_SECONDS >= 60
+
+
+def test_a_refused_backfill_logs_garmins_reply_but_a_refused_token_call_does_not(caplog):
+    import logging
+    start, end = go.backfill_window()
+    refusal = FakeResponse(502, text='gateway says: backfill is not enabled for this app')
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go.request_backfill_type(ACCESS, 'dailies', start, end, session=FakeSession(refusal))
+    assert 'backfill is not enabled for this app' in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go._call('POST', f'{go.API_BASE}/user/id', session=FakeSession(
+                FakeResponse(400, text='secret-looking-refusal')))
+    assert 'garmin_oauth_refused' in caplog.text
+    assert 'secret-looking-refusal' not in caplog.text
