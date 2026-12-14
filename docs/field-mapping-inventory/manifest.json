@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-14T21:31:51.181101+00:00",
+  "generated_at": "2026-12-14T21:36:52.097364+00:00",
   "complete": false,
   "scope": "Reference data and source schema only; no patient values or identity tables queried.",
   "source_revisions": {
     "promop": {
-      "revision": "37e203495d1b0467e3f25362ab5c7979053987c3",
+      "revision": "c833f67037f202f30ed6f5bde8e41ab86f18b016",
       "dirty": false,
       "files": {
         "frontend/src/components/PatientInfo/AddFieldLink.tsx": "726eadf1a72224ab87fb3d3665ffc52e632173e081c796ecad450048637bb8f6",
@@ -68,7 +68,7 @@
         "omop_core/services/cancerbot_static_options.py": "356bd0c683db12d89c8d94bc93bf8df4aa19a6b0a5a4746f35ecf035c72cd030",
         "omop_core/services/demographics.py": "63513df16420710520841e46d52953d93647e74cdf709ad181c78a4a6fdbbd62",
         "omop_core/services/field_descriptor.py": "b4c6d938e88d9e8520bb0b6de888614e8f82448bec115cc9533be5eae8e7f84e",
-        "omop_core/services/field_inventory.py": "8fb2456bde58faaa2cea8b3c3a5a0b18be59b910da8ac1dfd054fb914c0cf778",
+        "omop_core/services/field_inventory.py": "d70a87783b223879c70599ecdc8e5f888933878f8c97b3d06a35f4966ca4f3a4",
         "omop_core/services/field_inventory_acceptance.py": "7d30e52f8e860bb9d3f32fa17cf9b6c41574664f8a6ad9a5ec17a6fd6a2092bf",
         "omop_core/services/field_inventory_contracts.py": "42d7026f0f1ffa16a35794be372f9ccee0e3219016206ddee6346503249fac0c",
         "omop_core/services/field_inventory_crosswalk.py": "4ab361b8f8868001e1a1dc0ff48ed5186f8f6ef46c932b159e3d7646decc760c",
