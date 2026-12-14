@@ -47,6 +47,7 @@ def garmin_settings(settings):
 class FakeResponse:
     def __init__(self, status=200, payload=None, text=None):
         self.status_code = status
+        self.headers = {'Content-Type': 'text/plain'}
         self.text = text if text is not None else ('' if payload is None else json.dumps(payload))
 
     def json(self):
@@ -699,3 +700,45 @@ def test_a_refusal_carries_garmins_own_status_so_a_busy_account_can_be_told_from
 
 def test_requests_a_minute_apart_stay_inside_garmins_allowance():
     assert go.BACKFILL_SPACING_SECONDS >= 60
+
+
+def test_a_refused_backfill_logs_why_in_plain_words_and_never_a_raw_body(caplog):
+    import logging
+    start, end = go.backfill_window()
+    refusal = FakeResponse(502, payload={'errorMessage': 'Backfill is not enabled for this app', 'token': 'tok-123'})
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go.request_backfill_type(ACCESS, 'dailies', start, end, session=FakeSession(refusal))
+    assert 'Backfill is not enabled for this app' in caplog.text
+    assert 'tok-123' not in caplog.text          # only the message field, never the rest of the body
+
+
+def test_a_reply_that_is_not_json_logs_only_its_size_and_kind(caplog):
+    import logging
+    start, end = go.backfill_window()
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go.request_backfill_type(ACCESS, 'dailies', start, end,
+                                     session=FakeSession(FakeResponse(502, text='<html>bearer abc</html>')))
+    assert 'text/plain/23B/no message' in caplog.text
+    assert 'abc' not in caplog.text
+
+
+def test_the_error_message_is_cut_and_stripped_of_odd_characters(caplog):
+    import logging
+    start, end = go.backfill_window()
+    refusal = FakeResponse(502, payload={'message': 'x' * 500 + '\n{"a":1}'})
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go.request_backfill_type(ACCESS, 'dailies', start, end, session=FakeSession(refusal))
+    assert 'x' * 120 in caplog.text and 'x' * 121 not in caplog.text
+
+
+def test_a_refused_token_call_logs_no_reply_at_all(caplog):
+    import logging
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go._call('POST', f'{go.API_BASE}/user/id', session=FakeSession(
+                FakeResponse(400, text='secret-looking-refusal')))
+    assert 'garmin_oauth_refused' in caplog.text
+    assert 'secret-looking-refusal' not in caplog.text and 'refused_reply' not in caplog.text
