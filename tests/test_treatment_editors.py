@@ -6,7 +6,15 @@ from django.apps import apps
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from omop_core.models import Death, Observation, PatientRecord, SupportiveTherapyCourse, TherapyOutcome
+from omop_core.models import (
+    Death,
+    DiseaseTherapyRegimen,
+    Observation,
+    PatientRecord,
+    SupportiveTherapyCourse,
+    TherapyOutcome,
+    TherapyRegimen,
+)
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity, PatientUser
@@ -199,6 +207,29 @@ def test_supportive_course_preserves_prior_day_facts_and_replaces_legacy_summary
     assert rows.filter(pk__in=old_ids, observation_date=yesterday).count() == 5
     assert rows.get(pk__in=old_ids, observation_source_value__endswith=':intent').value_as_string == 'Supportive'
     assert rows.get(observation_date=timezone.localdate(), observation_source_value__endswith=':intent').value_as_string == 'Palliative'
+
+
+def test_cyclophosphamide_palliative_catalog_gap_is_closed(editor, catalog):
+    migration = import_module('omop_core.migrations.0408_seed_cyclophosphamide_palliative')
+    migration.seed(apps, None)
+    migration.seed(apps, None)
+    regimen = TherapyRegimen.objects.get(code='cyclophosphamide_palliative')
+    assert regimen.title == 'Cyclophosphamide palliative/salvage'
+    assert regimen.concept is None
+    assert DiseaseTherapyRegimen.objects.filter(
+        disease__code='C3242', round__code='supportive_therapy', regimen=regimen,
+    ).count() == 1
+    record, client = editor
+    options = client.get('/api/v1/therapy-regimens/', {
+        'disease': 'C3242', 'round': 'supportive_therapy'})
+    assert options.status_code == 200
+    assert any(r['code'] == 'cyclophosphamide_palliative' for r in options.data)
+    response = client.post('/api/v1/supportive-therapies/', {
+        'person': record.person_id,
+        'regimen_code': 'cyclophosphamide_palliative',
+        'start_date': '2025-01-01'}, format='json')
+    assert response.status_code == 201, response.data
+    assert response.data['course']['regimen_code'] == 'cyclophosphamide_palliative'
 
 
 def test_supportive_catalog_reuses_legacy_disease_codes(editor):
