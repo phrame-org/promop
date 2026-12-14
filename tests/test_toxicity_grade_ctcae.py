@@ -860,3 +860,29 @@ def test_a_same_day_grade_under_the_mapping_key_after_the_clear_wins():
     )
 
     assert refresh_patient_record(person).toxicity_grade == 3
+
+
+def test_a_clear_hides_the_other_event_link_grade_in_the_curated_reader():
+    """A clear on the mapping key hides a grade under another event link, even
+    when that hidden row is newer than the grade the extractor keeps."""
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_as_number=3,
+    )
+    hidden = ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_as_number=4,
+    )
+    Observation.objects.filter(pk=hidden.pk).update(observation_event_id=987654)
+
+    assert refresh_patient_record(person).toxicity_grade == 3

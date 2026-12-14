@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 55
+DERIVATION_VERSION = 56
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1763,10 +1763,11 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
     from omop_core.services.omop_projection import curated_values_from_snapshot
     values = {}
     mapped_dates = {}
+    mapped_rows = {}
     for field, value in curated_values_from_snapshot(
         snapshot, confirmed_clinical_fields=confirmed_inputs,
         ecog_reference=ecog_reference, pair_ecog=pair_ecog,
-        dates_out=mapped_dates,
+        dates_out=mapped_dates, rows_out=mapped_rows,
     ).items():
         if seen is not None:
             seen.add(field)
@@ -1793,6 +1794,16 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
                     mapped_date = (mapped[0] or date.min) if mapped else None
                     if mapped_date is not None and mapped_date <= clear[2]:
                         continue
+            # A grade the extractor kept can still compete with a mapped row
+            # under another event link that the clear hid. The curated reader
+            # indexes by concept and source alone, so check its own row by the
+            # full key before accepting a same-day tie (#3142).
+            clear = _toxicity_grade_clear(snapshot)
+            row = mapped_rows.get(field)
+            if clear is not None and row is not None:
+                table, key, day = _toxicity_row_clear_key(row)
+                if (table, key) != (clear[0], clear[1]) and (day or date.min) <= clear[2]:
+                    continue
         if field == 'bone_lesions':
             # The MM extractor owns this field now: it normalizes a count to
             # the 1/2/more than 2 bucket. Letting the generic mapping reader
@@ -5229,6 +5240,19 @@ def _toxicity_grade_rows(snapshot):
                 rows = without_cleared_history(rows, 'observation', cross_clear=clear)
         snapshot.toxicity_grade_cache['rows'] = rows
     return snapshot.toxicity_grade_cache['rows']
+
+
+def _toxicity_row_clear_key(row):
+    """One stored row's ``(table, full key, day)``, as the clear compares them."""
+    if isinstance(row, Measurement):
+        return ('measurement',
+                (row.measurement_concept_id, row.measurement_source_value,
+                 row.measurement_event_id, row.meas_event_field_concept_id),
+                row.measurement_date)
+    return ('observation',
+            (row.observation_concept_id, row.observation_source_value,
+             row.observation_event_id, row.obs_event_field_concept_id),
+            row.observation_date)
 
 
 def _latest_toxicity_observation(snapshot):
