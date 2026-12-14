@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **8,613 source occurrences**: 467 fields and
-8,146 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,625 source occurrences**: 467 fields and
+8,158 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.
@@ -84,10 +84,15 @@ with `npm ci` in `frontend/`. Configure `DATABASE_URL` separately for the intend
 reference database. Render staging uses `STAGING_DATABASE_URL` from the local
 environment, as documented in [Render staging](../render-staging-celery.md).
 Never put connection strings in the artifacts or command arguments.
-Before exporting, make sure the reference instance carries the checked-in
-curation fixture (`load_field_curation --input omop_core/data/field_curation_v1.json`);
-stale seed rows on the reference database make the exported manifest disagree
-with the fixture and fail `--check`.
+Before exporting from a **disposable restored reference database**, make sure
+it carries the checked-in curation fixture
+(`load_field_curation --input omop_core/data/field_curation_v1.json`), naming
+that disposable database's `DATABASE_URL` explicitly and only after confirming
+it is not a shared instance: `load_field_curation` overwrites mappings and can
+trigger patient-data projection. Never run it against a shared staging,
+production or stand database just to regenerate the inventory. Stale seed rows
+on a reference database make the exported manifest disagree with the fixture
+and fail `--check`.
 
 ```sh
 python manage.py export_field_mapping_inventory \

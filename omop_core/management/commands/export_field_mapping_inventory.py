@@ -227,24 +227,27 @@ def collect_descriptor_options(tables):
                if not name.startswith('__')}
     rows = []
     for field, descriptor in records.items():
-        by_value = {}
+        seen = set()
         for option in descriptor.get('options', []):
             value = option['value']
-            evidence = {'method': 'base_writable_descriptor', 'option_code': option.get('code')}
+            code = option.get('code')
+            evidence = {'method': 'base_writable_descriptor', 'option_code': code}
             # Several descriptor options can share one typed value while naming
             # different source codes (therapy line regimens with the same
-            # concept name). The value is the row identity, so keep one row and
-            # retain every code in its evidence instead of emitting duplicates.
-            identity = canonical_json(typed(value))
-            if identity in by_value:
-                by_value[identity]['search_evidence'].append(evidence)
+            # concept name). Keep the typed value as the canonical value and
+            # the option code as scope so each selectable option is its own
+            # source occurrence; only genuinely identical options collapse.
+            identity = canonical_json([typed(value), code])
+            if identity in seen:
                 continue
+            seen.add(identity)
+            scope = {'option_code': code} if code else None
             row = inventory_row('descriptor_option', field, value, str(value), field=field, value=value,
+                                scope=scope,
                                 role='reference' if descriptor.get('projection_target') == 'person' else 'answer',
                                 evidence=[evidence],
                                 reason='Current base descriptor option; source code and projection do not approve an answer concept.')
             row['field_projection'] = descriptor.get('projection')
-            by_value[identity] = row
             rows.append(row)
     return rows, {'status': 'base_descriptors_captured', 'authorization': 'Patient-specific authorization not captured.',
                   'fields': records}

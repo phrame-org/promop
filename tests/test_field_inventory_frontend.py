@@ -109,7 +109,7 @@ def test_descriptor_capture_keeps_source_code_separate_from_clinical_approval(mo
     assert all(r['candidate_ids']==[] and r['disposition']=='needs_review' for r in rows)
 
 
-def test_descriptor_capture_keeps_every_code_for_a_shared_option_value(monkeypatch):
+def test_descriptor_capture_keeps_distinct_codes_for_a_shared_option_value(monkeypatch):
     from omop_core.management.commands.export_field_mapping_inventory import collect_descriptor_options
     from omop_core.services import write_descriptor
     monkeypatch.setattr(write_descriptor, 'build_writable_field_descriptor', lambda: {
@@ -117,12 +117,17 @@ def test_descriptor_capture_keeps_every_code_for_a_shared_option_value(monkeypat
             {'value': 'Anastrozole', 'code': 'anastrozole', 'label': 'Anastrozole (Arimidex)'},
             {'value': 'Anastrozole', 'code': 'anastrozole_maintenance',
              'label': 'Anastrozole (Arimidex) Maintenance'},
+            {'value': 'Anastrozole', 'code': 'anastrozole', 'label': 'Repeated duplicate'},
         ]},
     })
     rows, source = collect_descriptor_options({})
     assert source['status'] == 'base_descriptors_captured'
-    assert len(rows) == 1
-    assert [item['option_code'] for item in rows[0]['search_evidence']] == [
+    assert len(rows) == 2
+    assert len({row['id'] for row in rows}) == 2
+    assert {row['canonical_value']['value'] for row in rows} == {'Anastrozole'}
+    assert [row['search_evidence'][0]['option_code'] for row in rows] == [
+        'anastrozole', 'anastrozole_maintenance']
+    assert [row['scope']['option_code'] for row in rows] == [
         'anastrozole', 'anastrozole_maintenance']
 
 
