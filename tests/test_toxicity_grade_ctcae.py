@@ -938,3 +938,30 @@ def test_a_toxicity_clear_does_not_refill_as_a_provisional_grade(settings):
         person, record, _build_snapshot(person))
 
     assert 'toxicity_grade' not in values
+
+
+def test_a_clear_does_not_crash_on_a_provisional_measurement(settings):
+    """A provisional measurement is not a grade row; the clear must not read
+    observation fields from it (#3142 follow-up)."""
+    from omop_core.services import provisional_record
+    settings.PROVISIONAL_DATA_ENABLED = True
+    settings.CELERY_BROKER_URL = ''
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    lab = MeasurementFactory(
+        person=person, measurement_concept=_new_concept(),
+        measurement_source_value='GLUCOSE', measurement_type_concept_id=32817,
+        measurement_date=date(2026, 5, 1), value_as_number=90, confidence=80,
+    )
+    snapshot = _build_snapshot(person)
+
+    kept = provisional_record._after_clears(
+        snapshot, snapshot.provisional_measurements, 'measurement')
+
+    assert [row.pk for row in kept] == [lab.pk]

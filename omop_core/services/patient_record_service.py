@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 56
+DERIVATION_VERSION = 57
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1788,9 +1788,6 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
             # grade the extractor kept, when it sits under another event link
             # or table. The curated reader indexes by concept and source alone,
             # so check its own row by the full key (#3142).
-            # under another event link that the clear hid. The curated reader
-            # indexes by concept and source alone, so check its own row by the
-            # full key before accepting a same-day tie (#3142).
             clear = _toxicity_grade_clear(snapshot)
             row = mapped_rows.get(field)
             if clear is not None and row is not None:
@@ -5269,7 +5266,7 @@ def _toxicity_clear_hides_row(clear, row):
     source = key[1] or ''
     if source.startswith(('custom:', 'patient-record:')):
         return False
-    if _is_toxicity_grade_row(row):
+    if isinstance(row, Observation) and _is_toxicity_grade_row(row):
         return True
     return (key[0], key[1]) == (clear[1][0], clear[1][1])
 
