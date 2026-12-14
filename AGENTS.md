@@ -1810,6 +1810,13 @@ on `/api/v1/` only.
   takes it. **An existing instance needs `seed_wearable_device_mappings` run once** or the
   code is stored unresolved. **Blood pressure is not in WHOOP's API** (the app's Blood
   Pressure Insights has no endpoint or scope), so it cannot be read here.
+- **Exercise minutes.** A scored workout's `score.zone_durations` gives the time in each
+  heart-rate zone; zones 3 to 5 (70% of maximum heart rate and up) are added over the day
+  the workout began on and read as `active_minutes`, capped at the workout's own length. It
+  is heart-rate based like Garmin's and Apple's, so `whoop_active_minutes` is seeded at
+  their concept (LOINC 55411-3), not at Oura's movement-based activity time. It counts only
+  time inside logged workouts, so it reads lower than a device that counts the whole day.
+  **An existing instance needs `seed_wearable_device_mappings` run once.**
 - **The day rules** (`whoop_parser.samples_from_records`). Only records WHOOP
   has scored (`score_state` `SCORED`); a 0 or a missing figure is no figure. A
   day is the record's local day by its `timezone_offset`.
@@ -1826,7 +1833,7 @@ on `/api/v1/` only.
 - **Ordinary source codes.** `whoop_<metric>` under the `Whoop` vocabulary
   (device `whoop`, in `WEARABLE_DEVICE_VOCABULARIES`), so every rule under
   [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
-  covers it. `seed_wearable_device_mappings` seeds fourteen rows
+  covers it. `seed_wearable_device_mappings` seeds fifteen rows
   (`origin_system` `phrame-wearables-whoop`) at the concepts Oura's rows for
   the same metrics use, all **proposed**: a WHOOP reading is provisional or
   unresolved until a curator approves its mapping. An existing instance needs

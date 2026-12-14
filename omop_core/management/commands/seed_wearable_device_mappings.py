@@ -305,14 +305,31 @@ WHOOP_DISPLAY = {
     'sleep_time_in_bed': ('Time in bed', 'h'),
     'workout_minutes': ('Workout time', 'min'),
     'steps': ('Step count (waking to waking)', 'count'),
+    'active_minutes': ('Exercise minutes (workout heart-rate zones 3 to 5)', 'min'),
 }
 _OURA_BY_KEY = {metric[6]: metric for metric in OURA_METRICS}
+_GARMIN_BY_KEY = {metric[6]: metric for metric in GARMIN_METRICS}
+# A WHOOP metric is mapped where Oura's code for it is, except one Oura reads
+# differently: Oura's activity time is movement-based and has a concept of its
+# own, while WHOOP's exercise minutes are heart-rate based, like Garmin's and
+# Apple's, so they go where Garmin's go (LOINC 55411-3).
+_WHOOP_LIKE_GARMIN = frozenset({'active_minutes'})
+
+
+def _whoop_source(key):
+    """(the metric's tuple, its category table, its measure-class table) on the
+    device whose mapping WHOOP's follows."""
+    if key in _WHOOP_LIKE_GARMIN:
+        return _GARMIN_BY_KEY[key], GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES
+    return _OURA_BY_KEY[key], OURA_CATEGORIES, OURA_MEASURE_CLASSES
+
+
 WHOOP_METRICS = [
-    ('whoop_' + key, name, unit, *_OURA_BY_KEY[key][3:6], key)
+    ('whoop_' + key, name, unit, *_whoop_source(key)[0][3:6], key)
     for key, (name, unit) in WHOOP_DISPLAY.items()
 ]
-WHOOP_CATEGORIES = {'whoop_' + key: OURA_CATEGORIES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
-WHOOP_MEASURE_CLASSES = {'whoop_' + key: OURA_MEASURE_CLASSES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
+WHOOP_CATEGORIES = {'whoop_' + key: _whoop_source(key)[1][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
+WHOOP_MEASURE_CLASSES = {'whoop_' + key: _whoop_source(key)[2][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
 WHOOP_METRIC_KEYS = {metric[0]: metric[6] for metric in WHOOP_METRICS}
 
 

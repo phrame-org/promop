@@ -66,6 +66,34 @@ def test_values_are_rounded_to_two_places():
                    ('respiratory_rate', '2026-11-02'): 15.2}
 
 
+# ── Exercise minutes ────────────────────────────────────────────────────────
+
+def zoned(z3=0, z4=0, z5=0, **over):
+    zones = {'zone_zero_milli': 5 * 60_000, 'zone_one_milli': 10 * 60_000, 'zone_two_milli': 15 * 60_000,
+             'zone_three_milli': z3 * 60_000, 'zone_four_milli': z4 * 60_000, 'zone_five_milli': z5 * 60_000}
+    return workout(score_state='SCORED', score={'strain': 8, 'zone_durations': zones}, **over)
+
+
+def test_a_scored_workouts_minutes_in_zones_three_to_five_are_exercise_minutes():
+    got = by_metric(samples_from_records({'workout': [zoned(z3=10, z4=6, z5=2)]}))
+    assert got[('active_minutes', '2026-11-02')] == 18
+    assert got[('workout_minutes', '2026-11-02')] == 45
+
+
+def test_exercise_minutes_of_a_days_workouts_are_added_and_never_exceed_the_workout():
+    got = by_metric(samples_from_records({'workout': [
+        zoned(z3=10), zoned(z3=5, start='2026-11-02T23:00:00.000Z', end='2026-11-02T23:30:00.000Z'),
+        zoned(z5=90, start='2026-11-02T10:00:00.000Z', end='2026-11-02T10:20:00.000Z')]}))
+    assert got[('active_minutes', '2026-11-02')] == 10 + 5 + 20
+
+
+def test_a_workout_without_a_score_or_zones_gives_no_exercise_minutes():
+    for item in (workout(), zoned(), workout(score_state='SCORED', score={'strain': 8}),
+                 workout(score_state='SCORED', score={'zone_durations': 'x'})):
+        got = by_metric(samples_from_records({'workout': [item]}))
+        assert not any(metric == 'active_minutes' for metric, _ in got)
+
+
 # ── Steps ───────────────────────────────────────────────────────────────────
 
 def test_a_cycles_step_count_is_the_days_steps_scored_or_not_and_open_or_not():
