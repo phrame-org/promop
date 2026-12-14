@@ -63,6 +63,7 @@ class FakeSession:
             'sleep': FakeResponse(payload=[]),
             'maxmet': FakeResponse(payload=[]),
             'weight-service': FakeResponse(payload={}),
+            'activitylist-service': FakeResponse(payload=[]),
         }
         self.routes.update(routes)
         self.posts, self.gets, self.closed = [], [], False
@@ -82,7 +83,7 @@ class FakeSession:
 
     def get(self, url, headers=None, params=None, timeout=None):
         self.gets.append({'url': url, 'headers': headers, 'params': params, 'timeout': timeout})
-        for name in ('dailysummaries', 'hrv', 'sleep', 'maxmet', 'weight-service'):
+        for name in ('dailysummaries', 'hrv', 'sleep', 'maxmet', 'weight-service', 'activitylist-service'):
             if name in url:
                 return self._answer(name, {'url': url, 'params': params})
         raise AssertionError(f'unexpected GET {url}')
@@ -185,6 +186,8 @@ def test_each_data_set_is_asked_for_the_range():
          {'startDate': '2026-11-01', 'endDate': '2026-11-07'}),
         ('/metrics-service/metrics/maxmet/daily/2026-11-01/2026-11-07', None),
         ('/weight-service/weight/range/2026-11-01/2026-11-07', {'includeAll': 'true'}),
+        ('/activitylist-service/activities/search/activities',
+         {'start': 0, 'limit': 100, 'startDate': '2026-11-01', 'endDate': '2026-11-07'}),
     ]
 
 
@@ -207,6 +210,7 @@ def test_ninety_days_is_one_summary_call_and_28_day_chunks_for_the_rest():
     assert len([g for g in session.gets if 'hrv-service' in g['url']]) == 4
     assert len([g for g in session.gets if 'maxmet' in g['url']]) == 4
     assert len([g for g in session.gets if 'weight-service' in g['url']]) == 4
+    assert len([g for g in session.gets if 'activitylist-service' in g['url']]) == 4
 
 
 def test_chunks_cover_the_range_once():
@@ -385,6 +389,26 @@ def test_a_scales_body_composition_is_read():
     }
 
 
+def test_a_days_workout_minutes_are_its_activities_added():
+    session = FakeSession(**{'activitylist-service': FakeResponse(payload=[
+        {'startTimeLocal': '2026-11-02 07:10:00', 'duration': 1800.5},
+        {'startTimeLocal': '2026-11-02 18:00:00', 'duration': 2400},
+        {'startTimeLocal': '2026-11-03 09:00:00', 'duration': 13 * 3600},   # a wrong clock
+        {'startTimeLocal': '2026-11-04 09:00:00', 'duration': 0},
+        {'startTimeLocal': None, 'duration': 600}, {'duration': 600}, None, 'x',
+    ])})
+    samples, failed = fetch(session)
+    assert failed == []
+    assert by_metric(samples) == {('workout_minutes', '2026-11-02'): 70.01}
+
+
+@pytest.mark.parametrize('payload', [None, {}, 'x', [None, 1]])
+def test_a_workouts_answer_of_another_shape_is_no_data(payload):
+    session = FakeSession(**{'activitylist-service': FakeResponse(payload=payload)})
+    samples, failed = fetch(session)
+    assert failed == [] and samples == []
+
+
 @pytest.mark.parametrize('payload', [None, [], 'x', {'dateWeightList': 'x'}, {'dateWeightList': [None, 1]}])
 def test_a_body_answer_of_another_shape_is_no_data(payload):
     session = FakeSession(**{'weight-service': FakeResponse(payload=payload)})
@@ -436,7 +460,7 @@ def test_the_whole_read_has_a_time_budget():
         dailysummaries=slow({'data': [summary('2026-11-03')]}),
         hrv=slow({'hrvSummaries': []}), sleep=slow([]), maxmet=slow([]))
     samples, failed = fetch(session, clock=lambda: now[0])
-    assert failed == ['vo2_max', 'body']
+    assert failed == ['vo2_max', 'body', 'workouts']
     assert by_metric(samples)[('steps', '2026-11-03')] == 8000.0
     # The last call that ran was given what was left, not the full allowance.
     assert session.gets[-1]['timeout'] == pytest.approx((3.0, 5.0))

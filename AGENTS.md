@@ -1984,7 +1984,9 @@ Reader: `omop_core/services/garmin_connect.py`. Writer, shared with
   (the optional data set `body`, #3048; percentages, and grams kept as kg), the same metrics the
   `bodyComps` push stores. Not verified against a live account: the field names
   (`bodyFat`, `bodyWater`, `muscleMass`, `boneMass`) are the Connect web API's, and a
-  missing one is no figure.
+  missing one is no figure. Workout minutes (the optional data set `workouts`) come from
+  `/activitylist-service/activities/search/activities`: a day's activities' durations added, on the
+  day each started, 100 per 28-day chunk; also not verified against a live account.
 
 Tests: `tests/test_garmin_connect.py` (Garmin's real client over a fake HTTP
 session), `patient_portal.tests.GarminSyncEndpointTest`,
