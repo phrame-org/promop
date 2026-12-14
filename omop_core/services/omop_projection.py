@@ -137,7 +137,8 @@ def projection_for_descriptor(entry):
 
 
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
-                                 ecog_reference=None, pair_ecog=False, dates_out=None):
+                                 ecog_reference=None, pair_ecog=False, dates_out=None,
+                                 rows_out=None):
     """Read approved scalar mappings during external OMOP refreshes only.
 
     Direct saves acknowledge successful projections without reading them back.
@@ -154,6 +155,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
 
     ``dates_out``, when given, receives ``field -> (row_date, row_id)`` for every
     value read, so the caller can order it against an extractor's own pick.
+    ``rows_out`` receives the indexed candidate row per field, even when a
+    later filter rejects the mapping, for a caller that has to check it against
+    another rule (the toxicity clear).
     """
     from omop_core.services.patient_record_service import (
         PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,
@@ -243,6 +247,8 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         row = indexed[target].get((mapping['concept_id'], source_value))
         if row is None:
             continue
+        if rows_out is not None:
+            rows_out[name] = row
         row_date = (getattr(row, 'measurement_date', None)
                     or getattr(row, 'observation_date', None))
         selected = assertion_rows.get(name)

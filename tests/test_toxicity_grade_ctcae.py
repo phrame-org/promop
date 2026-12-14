@@ -50,6 +50,7 @@ from patient_portal.models import Identity, PatientUser
 from tests.factories import (
     ConceptFactory,
     DomainFactory,
+    MeasurementFactory,
     ObservationFactory,
     PatientRecordFactory,
     PersonFactory,
@@ -840,3 +841,100 @@ def test_an_unchanged_empty_grade_is_not_a_clear():
     _imported_grade(person, date(2026, 5, 1), value=4)
 
     assert refresh_patient_record(person).toxicity_grade == 4
+
+
+def test_a_same_day_grade_under_the_mapping_key_after_the_clear_wins():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    # A higher id on the same day, under the clear's own key: the ordinary
+    # history rule keeps it, and the cross-key clear must not hide it.
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_as_number=3,
+    )
+
+    assert refresh_patient_record(person).toxicity_grade == 3
+
+
+def test_a_clear_hides_the_other_event_link_grade_in_the_curated_reader():
+    """A clear on the mapping key hides a grade under another event link, even
+    when that hidden row is newer than the grade the extractor keeps."""
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_as_number=3,
+    )
+    hidden = ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_as_number=4,
+    )
+    Observation.objects.filter(pk=hidden.pk).update(observation_event_id=987654)
+
+    assert refresh_patient_record(person).toxicity_grade == 3
+
+
+def test_a_same_day_measurement_grade_under_the_clear_key_stays():
+    """A measurement-table mapping: the clear and a later same-day grade share
+    the key, and the curated reader must keep the grade."""
+    _types()
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    mapping = _mapping(status='approved', concept=_new_concept())
+    mapping.omop_table = 'Measurement'
+    mapping.save()
+    MeasurementFactory(
+        person=person, measurement_concept=_new_concept(),
+        measurement_source_value=NEW_CODE, measurement_type_concept_id=32817,
+        measurement_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    MeasurementFactory(
+        person=person, measurement_concept=_new_concept(),
+        measurement_source_value=NEW_CODE, measurement_type_concept_id=32817,
+        measurement_date=CLEAR_DAY, value_as_number=3,
+    )
+
+    assert refresh_patient_record(person).toxicity_grade == 3
+
+
+def test_a_toxicity_clear_does_not_refill_as_a_provisional_grade(settings):
+    """A provisional grade under another event link sits behind the real clear:
+    the provisional pass must not offer it as a proposal."""
+    from omop_core.services import provisional_record
+    settings.PROVISIONAL_DATA_ENABLED = True
+    settings.CELERY_BROKER_URL = ''
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    person = PersonFactory()
+    record = PatientRecord.objects.get_or_create(person=person)[0]
+    ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_source_value=CLEAR_VALUE,
+    )
+    proposed = ObservationFactory(
+        person=person, observation_concept=_new_concept(),
+        observation_source_value=NEW_CODE, observation_type_concept_id=32817,
+        observation_date=CLEAR_DAY, value_as_number=4, confidence=80,
+    )
+    Observation.objects.filter(pk=proposed.pk).update(observation_event_id=987654)
+
+    values, _confidences = provisional_record.provisional_values(
+        person, record, _build_snapshot(person))
+
+    assert 'toxicity_grade' not in values

@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 55
+DERIVATION_VERSION = 56
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1763,10 +1763,11 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
     from omop_core.services.omop_projection import curated_values_from_snapshot
     values = {}
     mapped_dates = {}
+    mapped_rows = {}
     for field, value in curated_values_from_snapshot(
         snapshot, confirmed_clinical_fields=confirmed_inputs,
         ecog_reference=ecog_reference, pair_ecog=pair_ecog,
-        dates_out=mapped_dates,
+        dates_out=mapped_dates, rows_out=mapped_rows,
     ).items():
         if seen is not None:
             seen.add(field)
@@ -1783,16 +1784,19 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
                 extractor_date = tox_row.observation_date or date.min
                 if mapped_date is None or mapped_date < extractor_date:
                     continue
-            else:
-                # No grade row is left: a clear reaches the mapped row too,
-                # even one the snapshot keeps under its own key (a different
-                # event link, another table) (#3142).
-                clear = _toxicity_grade_clear(snapshot)
-                if clear is not None:
-                    mapped = mapped_dates.get(field)
-                    mapped_date = (mapped[0] or date.min) if mapped else None
-                    if mapped_date is not None and mapped_date <= clear[2]:
-                        continue
+            # A mapped row can still be hidden by the clear, or compete with a
+            # grade the extractor kept, when it sits under another event link
+            # or table. The curated reader indexes by concept and source alone,
+            # so check its own row by the full key (#3142).
+            # under another event link that the clear hid. The curated reader
+            # indexes by concept and source alone, so check its own row by the
+            # full key before accepting a same-day tie (#3142).
+            clear = _toxicity_grade_clear(snapshot)
+            row = mapped_rows.get(field)
+            if clear is not None and row is not None:
+                table, key, day = _toxicity_row_clear_key(row)
+                if (table, key) != (clear[0], clear[1]) and (day or date.min) <= clear[2]:
+                    continue
         if field == 'bone_lesions':
             # The MM extractor owns this field now: it normalizes a count to
             # the 1/2/more than 2 bucket. Letting the generic mapping reader
@@ -5158,7 +5162,10 @@ def _is_toxicity_grade_row(observation) -> bool:
 
 
 def _toxicity_grade_clear(snapshot):
-    """The newest clear written through the toxicity mapping, as ``(key, day)``.
+    """The newest clear written through the toxicity mapping, as ``(table, key, day)``.
+
+    ``key`` is the four-part ``(concept, source, event, field)`` key of the
+    clear row, the one ``without_cleared_history`` compares.
 
     Called once the snapshot is known to hold a grade row. A clear hides the
     rows of its own key; the grade also arrives under other source keys, which
@@ -5189,14 +5196,25 @@ def _toxicity_grade_clear(snapshot):
         if table in ('measurement', 'observation'):
             key = (mapping['concept_id'],
                    mapping['source_value'] or mapping['concept__concept_code'])
-            model, _pk, concept_field, date_field, _type, source_field, _num, _str = (
+            model, pk_field, concept_field, date_field, _type, source_field, _num, _str = (
                 _TARGET_CONFIG[table])
-            days = [getattr(row, date_field) for row in raw
-                    if isinstance(row, model) and row.value_source_value == CLEAR_VALUE
-                    and (getattr(row, concept_field), getattr(row, source_field)) == key
-                    and getattr(row, date_field)]
-            if days:
-                clear = (table, key, max(days))
+            event = 'measurement_event_id' if table == 'measurement' else 'observation_event_id'
+            kind = ('meas_event_field_concept_id' if table == 'measurement'
+                    else 'obs_event_field_concept_id')
+            clears = [row for row in raw
+                      if isinstance(row, model) and row.value_source_value == CLEAR_VALUE
+                      and (getattr(row, concept_field), getattr(row, source_field)) == key
+                      and getattr(row, date_field)]
+            if clears:
+                # The clear's own key includes the event and field columns, the
+                # same four the history filter compares: a grade under the
+                # mapping key but another event link is a different key
+                # (#3142), and a later same-day grade under this key stays.
+                row = max(clears, key=lambda r: (getattr(r, date_field) or date.min,
+                                                  getattr(r, pk_field) or 0))
+                clear = (table, (getattr(row, concept_field), getattr(row, source_field),
+                                 getattr(row, event, None), getattr(row, kind, None)),
+                         getattr(row, date_field) or date.min)
     snapshot.toxicity_grade_cache['clear'] = clear
     return clear
 
@@ -5218,6 +5236,42 @@ def _toxicity_grade_rows(snapshot):
                 rows = without_cleared_history(rows, 'observation', cross_clear=clear)
         snapshot.toxicity_grade_cache['rows'] = rows
     return snapshot.toxicity_grade_cache['rows']
+
+
+def _toxicity_row_clear_key(row):
+    """One stored row's ``(table, full key, day)``, as the clear compares them."""
+    if isinstance(row, Measurement):
+        return ('measurement',
+                (row.measurement_concept_id, row.measurement_source_value,
+                 row.measurement_event_id, row.meas_event_field_concept_id),
+                row.measurement_date)
+    return ('observation',
+            (row.observation_concept_id, row.observation_source_value,
+             row.observation_event_id, row.obs_event_field_concept_id),
+            row.observation_date)
+
+
+def _toxicity_clear_hides_row(clear, row):
+    """Whether the toxicity clear hides *row*, for the provisional pass.
+
+    The full refresh keeps every row in the shared snapshot and orders only the
+    grade rows in the toxicity reader. The provisional pass filters its own
+    rows first, so it needs the same test: a row under the clear's own full key
+    keeps the ordinary rule, while another key or table at or before the clear
+    day is hidden. A field that writes under its own ``custom:`` or
+    ``patient-record:`` key is not toxicity's to hide (#3142).
+    """
+    if clear is None:
+        return False
+    table, key, day = _toxicity_row_clear_key(row)
+    if (table, key) == (clear[0], clear[1]) or (day or date.min) > clear[2]:
+        return False
+    source = key[1] or ''
+    if source.startswith(('custom:', 'patient-record:')):
+        return False
+    if _is_toxicity_grade_row(row):
+        return True
+    return (key[0], key[1]) == (clear[1][0], clear[1][1])
 
 
 def _latest_toxicity_observation(snapshot):

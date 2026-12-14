@@ -288,9 +288,11 @@ LOINC/SNOMED recipes and approved curated mappings, to call
   reuses today's row and removes the marker. The one field read from more than
   one source key is `toxicity_grade` (#3142): its grade finding is also
   imported under other keys, so a clear written through the field's mapping
-  hides the grade rows under any key from the clear's own day back, for that
-  field alone. A grade dated after the clear still answers, and another
-  field's rows under its own key are untouched.
+  hides the grade rows under another key or table from the clear's own day
+  back, for that field alone. Rows under the clear's own full key (concept,
+  source, event and field) keep the ordinary newest-by-date-and-id rule, so a
+  later same-day grade under that key still answers; a grade dated after the
+  clear answers too, and another field's rows under its own key are untouched.
 - Occurrence tables cannot express null or negative answers. Such edits remain
   pending on PatientRecord until an appropriate answer mapping is available.
 - A field whose answer is current state rather than an OMOP-readable result may
