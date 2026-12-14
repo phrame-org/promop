@@ -519,7 +519,7 @@ def test_workouts_and_height_become_day_values():
     assert got == {('workout_minutes', '2026-11-02'): 75.0, ('height', '2026-11-05'): 180.0}
 
 
-def test_time_in_bed_is_added_over_the_sessions_and_latency_is_the_main_sleeps():
+def test_time_in_bed_is_added_over_the_sessions():
     samples = samples_from_documents({'sleep': [
         {'day': '2026-11-02', 'type': 'long_sleep', 'total_sleep_duration': 25200, 'time_in_bed': 28800, 'latency': 600},
         {'day': '2026-11-02', 'type': 'late_nap', 'total_sleep_duration': 1800, 'time_in_bed': 3600, 'latency': 120},
@@ -527,9 +527,8 @@ def test_time_in_bed_is_added_over_the_sessions_and_latency_is_the_main_sleeps()
     ]})
     got = {(s.metric_key, s.date.isoformat()): s.value for s in samples}
     assert got[('sleep_time_in_bed', '2026-11-02')] == 9.0
-    assert got[('sleep_latency', '2026-11-02')] == 10.0
-    # Oura's 0 is "no figure", not falling asleep at once.
-    assert ('sleep_latency', '2026-11-03') not in got and ('sleep_time_in_bed', '2026-11-03') not in got
+    assert ('sleep_latency', '2026-11-02') not in got
+    assert ('sleep_time_in_bed', '2026-11-03') not in got
 
 
 def test_an_oura_error_on_workouts_is_not_a_refusal_and_costs_only_them():

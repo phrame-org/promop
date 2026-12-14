@@ -53,7 +53,7 @@ SECTIONS = {
     )),
     'sleep': ('Sleep', (
         'sleep_duration_hours_avg_30d', 'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d',
-        'rem_sleep_hours_avg_30d', 'awake_hours_avg_30d', 'sleep_latency_min_avg_30d',
+        'rem_sleep_hours_avg_30d', 'awake_hours_avg_30d',
         'time_in_bed_hours_avg_30d',
     )),
     'body': ('Body', (

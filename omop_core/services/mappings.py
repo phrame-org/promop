@@ -308,7 +308,6 @@ WEARABLE_CONCEPT_CODE = {
     'body_fat_pct': '41982-0',
     'bp_systolic': '8480-6',
     'bp_diastolic': '8462-4',
-    'sleep_latency': '103212-7',   # Duration of falling asleep
     'sleep_time_in_bed': '103213-5',   # Duration in bed
     'body_water_pct': '101684-9',   # Percentage of body water
     'body_muscle_mass': '73964-9',   # Body muscle mass Calculated
@@ -329,7 +328,7 @@ WEARABLE_CONCEPT_VOCAB = {
 # reads concept.domain_id directly so it stays correct if a code changes.
 WEARABLE_OBSERVATION_METRICS = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'flights_climbed',
-    'sleep_awake', 'sedentary_time', 'sleep_latency',
+    'sleep_awake', 'sedentary_time',
 })
 
 # Artifact-filter bounds: readings outside [lo, hi] are discarded before aggregation
@@ -361,7 +360,6 @@ WEARABLE_ARTIFACT_BOUNDS = {
     'body_fat_pct': (1.0, 80.0),
     'bp_systolic': (50.0, 300.0),
     'bp_diastolic': (20.0, 200.0),
-    'sleep_latency': (0.0, 600.0),
     'sleep_time_in_bed': (0.0, 24.0),
     'body_water_pct': (10.0, 90.0),
     'body_muscle_mass': (5.0, 150.0),
@@ -407,7 +405,6 @@ WEARABLE_METRIC_FIELDS = {
     'body_fat_pct': (('body_fat_pct_avg_30d', 'Body Fat (%)'),),
     'bp_systolic': (('systolic_bp_avg_30d', 'Avg Systolic Blood Pressure (mmHg)'),),
     'bp_diastolic': (('diastolic_bp_avg_30d', 'Avg Diastolic Blood Pressure (mmHg)'),),
-    'sleep_latency': (('sleep_latency_min_avg_30d', 'Avg Time to Fall Asleep (min)'),),
     'sleep_time_in_bed': (('time_in_bed_hours_avg_30d', 'Avg Time in Bed (hours)'),),
     'body_water_pct': (('body_water_pct_avg_30d', 'Body Water (%)'),),
     'body_muscle_mass': (('muscle_mass_kg_avg_30d', 'Muscle Mass (kg)'),),

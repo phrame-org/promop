@@ -1573,7 +1573,7 @@ since the phone sync stores them under the same concepts.
 | `basal_energy` | phrame-wear-basal-energy | `daily_activity` `total_calories` less `active_calories` | `dailies` push |
 | `flights_climbed`, `body_mass`, `body_bmi`, `body_fat_pct` | 100304-5, 29463-7, 39156-5, 41982-0 | no | `dailies`, `bodyComps` push |
 | `bp_systolic`, `bp_diastolic` | 8480-6, 8462-4 | no | `bloodPressures` push |
-| `sleep_latency`, `sleep_time_in_bed` (#3048) | 103212-7, 103213-5 | sleep sessions (`latency` of the longest, `time_in_bed` added) | no |
+| `sleep_time_in_bed` (#3048) | 103213-5 | sleep sessions (`time_in_bed` added) | no |
 | `body_water_pct`, `body_muscle_mass`, `body_bone_mass` (#3048) | 101684-9, 73964-9, 101685-6 | no | `bodyComps` push (an Index scale) |
 | `height` (#3048) | 8302-2 | `personal_info` (only the height is kept), as a reading of the sync's day | no (the phone sync reads it) |
 | `workout_minutes` (#3048) | 101691-4 | `workout` documents, start to end, added per day | `activities` push, added across a day's pushes (`SUMMED_READINGS`) |
@@ -1616,7 +1616,8 @@ since the phone sync stores them under the same concepts.
 - **Not verified against live data:** Garmin's `bodyComps`, `bloodPressures` and the new
   `dailies`/`sleeps` field names are Garmin's published Health API names; the Personal API
   reader's `minValue`/`maxValue` and sleep-stage fields are guesses that read as absent when wrong.
-  Sleep latency and time in bed have LOINC codes (103212-7, 103213-5) and are read from Oura; no code
+  Time in bed has a LOINC code (103213-5) and is read from Oura; sleep latency (103212-7) is not read
+  (only Oura reports it, so its field was removed); no code
   exists for sleep efficiency, so it is not read. Garmin
   body water arrives as a percent while LOINC 101683-1 is a mass, so it is not read.
 

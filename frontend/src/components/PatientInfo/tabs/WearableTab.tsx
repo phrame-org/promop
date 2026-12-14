@@ -87,7 +87,6 @@ const METRIC_LABELS: Record<string, string> = {
   body_fat_pct: 'Body Fat',
   bp_systolic: 'Systolic Blood Pressure',
   bp_diastolic: 'Diastolic Blood Pressure',
-  sleep_latency: 'Time to Fall Asleep',
   sleep_time_in_bed: 'Time in Bed',
   body_water_pct: 'Body Water',
   body_muscle_mass: 'Muscle Mass',
@@ -692,16 +691,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.awake_hours_avg_30d}
-            onChange={() => {}}
-          />
-          <MetricField
-            label="Avg Time to Fall Asleep (min)"
-            name="sleep_latency_min_avg_30d"
-            descriptor={descriptors.sleep_latency_min_avg_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.sleep_latency_min_avg_30d}
             onChange={() => {}}
           />
           <MetricField

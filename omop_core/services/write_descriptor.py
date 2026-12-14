@@ -257,7 +257,6 @@ _WEARABLE_METRIC = {
     'body_fat_pct_avg_30d': 'body_fat_pct',
     'systolic_bp_avg_30d': 'bp_systolic',
     'diastolic_bp_avg_30d': 'bp_diastolic',
-    'sleep_latency_min_avg_30d': 'sleep_latency',
     'time_in_bed_hours_avg_30d': 'sleep_time_in_bed',
     'body_water_pct_avg_30d': 'body_water_pct',
     'muscle_mass_kg_avg_30d': 'body_muscle_mass',

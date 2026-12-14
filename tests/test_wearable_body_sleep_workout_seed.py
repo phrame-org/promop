@@ -14,7 +14,6 @@ LOINC = {'55423-8': 'Measurement', '55411-3': 'Measurement', '103212-7': 'Measur
          '8302-2': 'Measurement', '80404-7': 'Measurement'}
 
 EXPECTED = {
-    ('Oura', 'oura_sleep_latency'): ('103212-7', 'observation'),
     ('Oura', 'oura_sleep_time_in_bed'): ('103213-5', 'measurement'),
     ('Oura', 'oura_workout_minutes'): ('101691-4', 'measurement'),
     ('Oura', 'oura_height'): ('8302-2', 'measurement'),
@@ -72,15 +71,6 @@ def test_an_untouched_apple_workout_row_moves_to_loinc_and_a_curators_stays(conc
     call_command('seed_wearable_device_mappings', verbosity=0)
     seeded.refresh_from_db()
     assert seeded.status == 'proposed' and seeded.target_concept_id == other.pk
-
-
-def test_a_code_a_sync_queued_first_is_approved_by_the_seed(concepts):
-    queued = SCCM.objects.create(
-        organization=None, source_vocabulary_id='Oura', source_code='oura_sleep_latency',
-        status='proposed', origin_system='wearable-import')
-    call_command('seed_wearable_device_mappings', verbosity=0)
-    queued.refresh_from_db()
-    assert queued.status == 'approved' and queued.target_concept.concept_code == '103212-7'
 
 
 def test_a_garmin_code_a_push_queued_first_is_approved_by_the_seed(concepts):

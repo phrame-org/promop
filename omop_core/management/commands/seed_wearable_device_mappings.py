@@ -172,7 +172,6 @@ OURA_METRICS = [
     ('oura_hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
     ('oura_sedentary_time', 'Sedentary time', 'h', 'Observation', 'LOINC', '87705-0', 'sedentary_time'),
     # Sleep timings, workouts and the profile's height (#3048): seeded approved, see APPROVED_ROWS.
-    ('oura_sleep_latency', 'Time to fall asleep', 'min', 'Observation', 'LOINC', '103212-7', 'sleep_latency'),
     ('oura_sleep_time_in_bed', 'Time in bed', 'h', 'Measurement', 'LOINC', '103213-5', 'sleep_time_in_bed'),
     ('oura_workout_minutes', 'Workout time', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
     ('oura_height', 'Body height', 'cm', 'Measurement', 'LOINC', '8302-2', 'height'),
@@ -228,7 +227,7 @@ OURA_CATEGORIES = by_code({
     'Body Composition': ('oura_height',),
     'Fitness': ('oura_vo2_max',),
     'Sleep': ('oura_sleep_duration', 'oura_sleep_deep_duration', 'oura_sleep_light_duration',
-              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
+              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_time_in_bed'),
 })
 
 # How each adapter produces the metric's value, as
@@ -274,7 +273,7 @@ OURA_MEASURE_CLASSES = by_code({
     'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy', 'oura_distance',
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
-                             'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
+                             'oura_sleep_awake', 'oura_sleep_time_in_bed'),
     'User-entered or device log': ('oura_workout_minutes', 'oura_height'),
 })
 
@@ -342,7 +341,7 @@ PROPOSED_ROWS = frozenset({
 # Oura rows seeded approved, where the rest of Oura's are proposed: standard
 # LOINC codes for exactly what the ring reports (#3048).
 APPROVED_ROWS = frozenset({
-    ('Oura', 'oura_sleep_latency'), ('Oura', 'oura_sleep_time_in_bed'),
+    ('Oura', 'oura_sleep_time_in_bed'),
     ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'),
 })
 

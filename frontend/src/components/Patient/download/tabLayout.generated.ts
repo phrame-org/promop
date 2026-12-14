@@ -1092,10 +1092,6 @@ export const TAB_LAYOUT: TabLayout = {
           "awake_hours_avg_30d"
         ],
         [
-          "Avg Time to Fall Asleep (min)",
-          "sleep_latency_min_avg_30d"
-        ],
-        [
           "Avg Time in Bed (hours)",
           "time_in_bed_hours_avg_30d"
         ]

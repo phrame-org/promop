@@ -279,10 +279,6 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
         if in_bed > 0:
             daily['sleep_time_in_bed'][day].append(in_bed / 3600.0)
         main = max(timed, key=lambda s: s['seconds'])
-        # How long the main sleep took to begin, in minutes. Oura writes 0 where
-        # it has no figure, so a 0 is not stored as falling asleep at once.
-        if main.get('latency'):
-            daily['sleep_latency'][day].append(main['latency'] / 60.0)
         # Oura writes 0 where it has no figure.
         for metric, key in (('hrv_rmssd', 'hrv'), ('resting_hr', 'heart_rate'),
                             ('respiratory_rate', 'breath')):
