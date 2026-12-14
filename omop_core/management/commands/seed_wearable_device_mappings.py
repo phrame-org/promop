@@ -304,6 +304,7 @@ WHOOP_DISPLAY = {
     'sleep_awake': ('Time awake during sleep', 'h'),
     'sleep_time_in_bed': ('Time in bed', 'h'),
     'workout_minutes': ('Workout time', 'min'),
+    'steps': ('Step count (waking to waking)', 'count'),
 }
 _OURA_BY_KEY = {metric[6]: metric for metric in OURA_METRICS}
 WHOOP_METRICS = [
