@@ -13,6 +13,8 @@ What is read, onto the metric keys the other devices use:
 * ``sleep``: time asleep and in each stage, time awake and time in bed, added
   over the sleeps that ended on a day (naps included), and the breathing rate
   of the day's longest sleep that is not a nap;
+* ``cycle`` also gives ``steps``: its ``step_count``, from waking to the next
+  waking, so it can differ from a midnight-to-midnight count.
 * ``workout``: the minutes from start to end, added over the day they began on.
 
 Only records WHOOP has scored (``score_state`` ``SCORED``) are read; a workout
@@ -24,7 +26,8 @@ to the next, so it begins the evening before the day it describes: its day is
 the local date twelve hours after its start.
 
 Not read: WHOOP's own scores (recovery, strain, sleep performance), skin
-temperature, energy, the body measurements and profile, and steps.
+temperature, energy, and the body measurements and profile. Blood pressure is not
+in WHOOP's API at all.
 """
 import re
 from collections import defaultdict
@@ -129,6 +132,22 @@ def _collect_cycles(cycles, daily) -> None:
                 daily[metric][day] = [value]
 
 
+def _collect_steps(cycles, daily) -> None:
+    """A cycle's ``step_count`` (WHOOP added it to the cycle on 2026-09-23, under
+    the ``read:cycles`` scope). It counts from waking to the next waking, so it
+    is filed on the cycle's day like the heart rate, and it needs neither a score
+    nor an end: today's cycle holds the steps so far, which the next sync
+    replaces. Null (the strap was not worn) and 0 are no figure. Of two cycles
+    on one day the larger count stands."""
+    for cycle in cycles:
+        steps, start = _figure(cycle.get('step_count')), _instant(cycle.get('start'))
+        day = _local_day(start, _offset(cycle.get('timezone_offset')), CYCLE_DAY_SHIFT) if start else None
+        if steps is None or day is None:
+            continue
+        if not daily['steps'][day] or daily['steps'][day][0] < steps:
+            daily['steps'][day] = [steps]
+
+
 def _collect_recoveries(recoveries, cycle_days, sleep_days, daily) -> None:
     for recovery in recoveries:
         score = _score(recovery)
@@ -213,6 +232,7 @@ def samples_from_records(records: dict[str, list]) -> list[WearableSample]:
     daily: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
     cycles = _records(records, 'cycle')
     _collect_cycles(cycles, daily)
+    _collect_steps(cycles, daily)
     sleeps = _records(records, 'sleep')
     _collect_recoveries(_records(records, 'recovery'), _cycle_days(cycles), _sleep_days(sleeps), daily)
     _collect_sleeps(sleeps, daily)
