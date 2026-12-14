@@ -37,5 +37,12 @@ BOOLEAN_ANSWERS = {
     # The column stores the negation; True means no concomitant medication.
     'no_concomitant_medication_status': (
         'No concomitant medication', 'Takes concomitant medication'),
+    # The other self-assessment columns store the negation too (#3070). A bare
+    # Yes/No over the stored `no_*` meaning reads as the opposite of the
+    # question, so each pair spells out both answers.
+    'no_mental_health_disorder_status': (
+        'No mental health disorder', 'Has a mental health disorder'),
+    'no_tobacco_use_status': ('No tobacco use', 'Uses tobacco'),
+    'no_substance_use_status': ('No recreational drug use', 'Uses recreational drugs'),
 }
 

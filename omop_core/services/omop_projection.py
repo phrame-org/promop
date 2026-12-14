@@ -283,6 +283,22 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             values.update(blood_count_projection(count_field, row))
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
+        # A reviewed assertion code reads through the same strict boolean
+        # decoder as the extractor: a numeric 2 is not "yes", and the negation
+        # of `bool(2)` would turn unknown into a definite answer (#3070).
+        assertion = None
+        is_assertion = False
+        try:
+            from omop_core.services.patient_record_service import (
+                _ASSERTION_FIELDS, _assertion_value,
+            )
+            spec = (_ASSERTION_FIELDS.get(source_value)
+                    or _ASSERTION_FIELDS.get(mapping['concept__concept_code']))
+            if spec is not None and spec[0] == name:
+                is_assertion = True
+                assertion = _assertion_value(row, spec[1])
+        except ImportError:
+            is_assertion = False
         if (target == 'measurement' and mapping['unit']
                 and _is_length_unit(mapping['unit'])):
             # A curated unit is the field's display unit, not the unit the row
@@ -304,15 +320,22 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 answers_by_concept = answer_values_by_concept(
                     {m['field_name'] for m in mappings if m['value_kind'] == 'concept'})
             value = answers_by_concept.get(name, {}).get(row.value_as_concept_id)
-        if value is None:
+        if is_assertion:
+            if assertion is None:
+                # The reviewed answer cannot be decoded (a numeric 2, an empty
+                # or unparseable string): unknown, not a negation of bool().
+                continue
+            value = assertion
+        elif value is None:
             continue
         try:
             # The stored row carries the source answer. Invert only when the
             # mapping is the reviewed inverse code for this field; another
             # approved concept already describes the field directly.
-            value = _invert_inverse_assertion(
-                name, value, source_value, mapping['concept__concept_code'])
-            value = readable_fields[name].to_python(value)
+            if not is_assertion:
+                value = _invert_inverse_assertion(
+                    name, value, source_value, mapping['concept__concept_code'])
+                value = readable_fields[name].to_python(value)
             if name == 'cytogenetic_markers':
                 from omop_core.services.cytogenetics import (
                     normalise_cytogenetic_markers, read_cytogenetic_summary,

@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 54
+DERIVATION_VERSION = 55
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1119,11 +1119,36 @@ _BEHAVIOR_MEASUREMENT_FIELDS = {
 _ASSERTION_FIELDS = {
     '2106-3': ('pregnancy_test_result_value', 'string'),
     '8659-8': ('contraceptive_use', 'boolean'),
-    '75985-6': ('consent_capability', 'boolean'),
     '74014-2': ('caregiver_availability_status', 'boolean'),
+    '82593-5': ('no_geographic_exposure_risk', 'inverse_boolean'),
+    # Lifestyle and self-assessment answers (#3070, cancerbot#5925). The three
+    # LOINC codes this registry used before (75985-6, 75618-3, 74204-0) are not
+    # in the vocabulary, so no reviewed mapping could point at them; the SME
+    # decision replaced them with these concepts. They stay below as read-only
+    # legacy aliases: a fact an import wrote with one of those source values
+    # still answers the field, while the editor can only write the new concept.
+    #
+    # `consent_capability` asks whether the patient can consent, and SNOMED
+    # 4231836 (Self consent) says consent is the patient's own: a Yes answers
+    # the question directly, a No says consent is not self-given. Only a value
+    # a patient actually answered is written (CB migrates an answered False),
+    # so the fact never invents a refusal for someone who was never asked.
+    '405627000': ('consent_capability', 'boolean'),
+    # The stored columns are the negations; each fact carries the presence
+    # answer the concept names, hence `inverse_boolean`.
+    '74732009': ('no_mental_health_disorder_status', 'inverse_boolean'),
+    '424848002': ('no_substance_use_status', 'inverse_boolean'),
+    '110483000': ('no_tobacco_use_status', 'inverse_boolean'),
+    # Locally minted (#3070, migration 0410): no standard concept asserts
+    # "takes concomitant medication" as a Yes/No answer. The drug-name text
+    # field (LOINC 52418-1) cannot be derived from a bare Yes, so it keeps its
+    # own mapping and this one answers the presence question.
+    'hko:concomitant-medication': ('no_concomitant_medication_status', 'inverse_boolean'),
+    # Legacy read aliases (#5925): invalid LOINC codes, kept so a fact an
+    # import wrote under one is still read instead of silently dropped.
+    '75985-6': ('consent_capability', 'boolean'),
     '75618-3': ('no_mental_health_disorder_status', 'inverse_boolean'),
     '74204-0': ('no_substance_use_status', 'inverse_boolean'),
-    '82593-5': ('no_geographic_exposure_risk', 'inverse_boolean'),
     # Locally minted (#785, migrations 0180/0181). No Athena code says which
     # drug class the disease is refractory to, so these are the curated answer
     # to that question. _get_cll_data still infers the same fields from drug
@@ -1152,6 +1177,9 @@ _CURATED_REFRACTORY_CODES = {
 }
 
 _ASSERTION_DETAIL_FIELDS = {
+    # The note beside the recreational-drug answer, on the same fact (#3070).
+    '424848002': 'substance_use_details',
+    # Legacy alias (#5925), same row shape.
     '74204-0': 'substance_use_details',
     '82593-5': 'geographic_exposure_risk_details',
 }
@@ -5453,8 +5481,20 @@ def _get_assertion_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if field == 'pregnancy_test_result_value' and value is not None:
             value = _answer_line(field, value)
         if value is None:
+            # The newest reviewed answer is present but unusable (a cleared or
+            # unparseable value). It means unknown, so for tobacco it supersedes
+            # the older questionnaire answer this field gets from
+            # `_get_behavior_data` (72166-2, #3070) instead of being skipped.
+            # Other assertions keep omitting the field as before.
+            if field == 'no_tobacco_use_status':
+                data[field] = None
+                data['tobacco_use_details'] = None
             continue
         data[field] = value
+        if field == 'no_tobacco_use_status':
+            # The reviewed answer decides the flag; an older questionnaire's
+            # "Current smoker" detail must not be shown beside it (#3070).
+            data['tobacco_use_details'] = None
         detail_field = _ASSERTION_DETAIL_FIELDS.get(code)
         if detail_field:
             detail = _assertion_detail(row)

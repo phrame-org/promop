@@ -134,6 +134,7 @@ _OMOP_DERIVED_FIELDS = [
     'pregnancy_test_date', 'pregnancy_test_result_value',
     'contraceptive_use', 'consent_capability', 'caregiver_availability_status',
     'no_mental_health_disorder_status', 'no_substance_use_status',
+    'no_concomitant_medication_status',
     'no_geographic_exposure_risk',
     # Staging
     'stage', 'tumor_stage', 'nodes_stage', 'distant_metastasis_stage', 'staging_modalities',
