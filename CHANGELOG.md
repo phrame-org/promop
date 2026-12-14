@@ -9,7 +9,7 @@ All notable changes to PRomop are documented here.
 ### Changed
 
 - **A refused Garmin backfill logs Garmin's reply** — `garmin_backfill_refused_reply`
-  (status, content type, first 300 characters) beside `garmin_oauth_refused`, for backfill
+  (status, content type, length, and the words of a JSON error message cut to 120 characters, never the raw body) beside `garmin_oauth_refused`, for backfill
   calls only; token and sign-in replies are still not logged. Garmin answers 502 to the
   backfill on prod and the status alone does not say why.
 
