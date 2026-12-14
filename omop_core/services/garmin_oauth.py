@@ -230,24 +230,47 @@ def _session():
     return requests.Session()
 
 
-def _refusal_detail(response):
-    """A short, credential-free description of a refused reply: its kind, its length and,
-    when it is JSON, the words of its error message (letters, digits and plain punctuation,
-    cut to 120 characters)."""
+_CREDENTIAL_NAMES = ('token', 'secret', 'key', 'password', 'pass', 'auth', 'bearer', 'cookie', 'credential', 'signature')
+
+
+def _plain(text):
     import re
 
+    return re.sub(r'[^A-Za-z0-9 .,:;_()/-]', '?', str(text))[:80]
+
+
+def _flatten(value, path='', out=None, depth=0):
+    """Up to 12 ``name=words`` pairs from a JSON error: short text, numbers and booleans under
+    keys that do not name a credential, and the names of everything else."""
+    out = [] if out is None else out
+    if len(out) >= 12 or depth > 3:
+        return out
+    if isinstance(value, dict):
+        for key, item in value.items():
+            name = (path + '.' + _plain(key)) if path else _plain(key)
+            if any(word in str(key).lower() for word in _CREDENTIAL_NAMES):
+                out.append(name + '=<hidden>')
+            else:
+                _flatten(item, name, out, depth + 1)
+    elif isinstance(value, list):
+        for item in value[:3]:
+            _flatten(item, path + '[]', out, depth + 1)
+    elif isinstance(value, (str, int, float, bool)) or value is None:
+        out.append(f'{path}={_plain(value)}')
+    return out[:12]
+
+
+def _refusal_detail(response):
+    """A short, credential-free description of a refused reply: its kind, its length and,
+    when it is JSON, its field names with the short plain words under them (never a field
+    that names a credential, nothing past 80 characters a field, 12 fields)."""
     kind = (response.headers.get('Content-Type') or '').split(';')[0].strip()[:40]
     try:
         body = response.json()
     except ValueError:
         body = None
-    message = ''
-    if isinstance(body, dict):
-        for key in ('errorMessage', 'message', 'error', 'reason'):
-            if isinstance(body.get(key), str):
-                message = re.sub(r'[^A-Za-z0-9 .,:;_()/-]', '?', body[key])[:120]
-                break
-    return f'{kind or "unknown"}/{len(response.text or "")}B/{message or "no message"}'
+    fields = ' '.join(_flatten(body)) if body is not None else ''
+    return f'{kind or "unknown"}/{len(response.text or "")}B/{fields or "no fields"}'
 
 
 def _call(method, url, *, session=None, expect_json=True, **kwargs):

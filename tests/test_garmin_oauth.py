@@ -720,18 +720,33 @@ def test_a_reply_that_is_not_json_logs_only_its_size_and_kind(caplog):
         with pytest.raises(go.GarminOAuthError):
             go.request_backfill_type(ACCESS, 'dailies', start, end,
                                      session=FakeSession(FakeResponse(502, text='<html>bearer abc</html>')))
-    assert 'text/plain/23B/no message' in caplog.text
+    assert 'text/plain/23B/no fields' in caplog.text
     assert 'abc' not in caplog.text
 
 
-def test_the_error_message_is_cut_and_stripped_of_odd_characters(caplog):
+def test_a_nested_error_shows_its_fields_and_hides_anything_that_names_a_credential(caplog):
     import logging
     start, end = go.backfill_window()
-    refusal = FakeResponse(502, payload={'message': 'x' * 500 + '\n{"a":1}'})
+    refusal = FakeResponse(502, payload={'errors': [{'code': 1042, 'detail': 'Backfill not enabled', 'accessToken': 'tok-9'}],
+                                         'client_secret': 's-9', 'status': 502})
     with caplog.at_level(logging.WARNING):
         with pytest.raises(go.GarminOAuthError):
             go.request_backfill_type(ACCESS, 'dailies', start, end, session=FakeSession(refusal))
-    assert 'x' * 120 in caplog.text and 'x' * 121 not in caplog.text
+    assert 'errors[].code=1042' in caplog.text and 'errors[].detail=Backfill not enabled' in caplog.text
+    assert 'status=502' in caplog.text
+    assert 'tok-9' not in caplog.text and 's-9' not in caplog.text
+    assert 'errors[].accessToken=<hidden>' in caplog.text and 'client_secret=<hidden>' in caplog.text
+
+
+def test_long_or_odd_values_and_many_fields_are_cut():
+    flat = go._flatten({'a': 'x' * 500 + '\n{"b":1}', **{f'k{i}': i for i in range(30)}})
+    assert len(flat) == 12
+    assert flat[0] == 'a=' + 'x' * 80
+
+
+def test_a_reply_that_is_a_bare_list_or_string_is_still_summarised():
+    assert go._flatten(['oops']) == ['[]=oops']
+    assert go._flatten('oops') == ['=oops']
 
 
 def test_a_refused_token_call_logs_no_reply_at_all(caplog):
