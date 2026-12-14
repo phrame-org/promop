@@ -335,8 +335,8 @@ def search_candidates(rows, candidates, vocabularies, as_of):
         for label in _search_terms(row):
             row['candidate_ids'] = sorted(set(row['candidate_ids']) | set(selected.get(label, [])))
             row['search_evidence'].append({'method': 'exact_name_or_synonym_case_sensitive', 'term': label,
-                'matches': len(found.get(label, [])), 'recorded_limit': 25,
-                'truncated': len(found.get(label, [])) > 25})
+                'matches': len(found.get(label, [])), 'selected_ids': selected.get(label, []),
+                'recorded_limit': 25, 'truncated': len(found.get(label, [])) > 25})
 
 
 def attach_relationships(candidates, vocabularies, as_of):

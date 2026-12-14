@@ -358,6 +358,19 @@ def test_the_inventory_check_uses_the_fixture_code_pair_over_a_stale_id(
     assert fixture_mapping_problems(checked_in_manifest, fixture) == []
 
 
+def test_the_inventory_check_rejects_a_lost_resolved_seed_fk(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'toxicity_grade')
+    row['concept_id'] = None
+
+    problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in item and 'manifest has None' in item
+               for item in problems), problems
+
+
 def test_the_inventory_check_reports_a_fixture_resolved_pair_drift(
         checked_in_manifest, curation_fixture_rows):
     fixture = copy.deepcopy(curation_fixture_rows)

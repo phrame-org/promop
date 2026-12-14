@@ -319,10 +319,15 @@ def fixture_mapping_problems(manifest, fixture_rows):
         for column in compared:
             # The fixture's code pair is the semantic identity that
             # field_curation_transfer resolves; a stale numeric id beside a
-            # matching pair is not drift (the manifest's own candidate check
-            # still proves its id names that pair).
+            # matching pair is not drift, but a snapshot that lost the
+            # resolved FK still is (the manifest's own candidate check proves
+            # any non-null id names that pair).
             if (column == 'concept_id'
                     and fixture.get('vocabulary_id') and fixture.get('concept_code')):
+                if fixture.get('concept_id') is not None and mapping.get(column) is None:
+                    problems.append(
+                        f'{field}: fixture concept_id={fixture.get("concept_id")!r} '
+                        'but the manifest has None')
                 continue
             expected, actual = fixture.get(column), mapping.get(column)
             if expected != actual:

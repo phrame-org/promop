@@ -109,7 +109,6 @@ with the fixture and fail `--check`.
 
 ```sh
 DATABASE_URL="${REFERENCE_DATABASE_URL:?set to the intended reference database}" \
-  SECRET_KEY="$SECRET_KEY" \
   python manage.py export_field_mapping_inventory \
   --cancerbot-root /path/to/cancerbot \
   --cancerbot-export docs/field-mapping-inventory/cancerbot-options.json \
