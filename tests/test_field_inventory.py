@@ -505,6 +505,29 @@ def test_the_export_check_rejects_a_fixture_without_mappings(tmp_path):
         )
 
 
+@pytest.mark.django_db
+def test_promop_choice_canonical_value_uses_stored_value_or_display_fallback():
+    from omop_core.management.commands.export_field_mapping_inventory import collect_rows
+    tables = {
+        'field_concept_mapping': [], 'field_formula': [], 'field_synonym': [],
+        'field_choice_code': [],
+        'field_choice': [
+            {'id': 297, 'field_name': 'bone_lesions', 'display': 'More than 2',
+             'value': 'more than 2', 'context_key': ''},
+            {'id': 298, 'field_name': 'bone_lesions', 'display': 'Unknown',
+             'value': '', 'context_key': ''},
+        ],
+        'vocabulary_toxicity_grade': [], 'omop_core_therapyoutcome': [],
+    }
+    frontend = {'files': {}, 'constants': [], 'controls': [], 'unresolved': []}
+    rows = collect_rows(tables, [], frontend)
+    choices = {row['source_key']['value']: row for row in rows if row['source'] == 'promop_choice'}
+    assert choices[297]['source_label'] == 'More than 2'
+    assert choices[297]['canonical_value'] == {'type': 'string', 'value': 'more than 2'}
+    assert choices[298]['source_label'] == 'Unknown'
+    assert choices[298]['canonical_value'] == {'type': 'string', 'value': 'Unknown'}
+
+
 def test_the_inventory_check_reports_a_reference_table_drift(
         checked_in_manifest, curation_fixture_rows):
     manifest = copy.deepcopy(checked_in_manifest)
