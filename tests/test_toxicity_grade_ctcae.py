@@ -596,13 +596,18 @@ def test_a_clear_reaches_the_rows_of_another_key():
     ahead = row(3, CLEAR_DAY, IMPORTED_KEY)         # another key, same day
     older = row(2, date(2026, 5, 1), IMPORTED_KEY)
     rows = [later, own, ahead, older]               # newest first, as the snapshot is
-    clear = ((NEW_ID, NEW_CODE), CLEAR_DAY)
+    clear = ('observation', (NEW_ID, NEW_CODE, None, None), CLEAR_DAY)
 
     # Under its own key the clear keeps its rule: a row that came later that
     # day is still an answer. Under another key the whole day is cleared.
     assert without_cleared_history(rows, 'observation') == [later, own, ahead, older]
     assert without_cleared_history(
         rows, 'observation', cross_clear=clear) == [later, own]
+    # A clear in another table is no row's own key here, even with the same
+    # concept and source value.
+    in_measurements = ('measurement', (NEW_ID, NEW_CODE, None, None), CLEAR_DAY)
+    assert without_cleared_history(
+        rows, 'observation', cross_clear=in_measurements) == [later]
 
 
 def test_a_patch_clear_hides_a_grade_imported_under_another_key():
@@ -696,8 +701,41 @@ def test_a_clear_through_a_measurement_mapping_hides_an_older_ctcae_grade():
     marker = Measurement.objects.get(person=person, measurement_source_value=NEW_CODE)
     assert marker.value_source_value == CLEAR_VALUE
 
-    # The clear is in another table than the grades it has to hide.
+    # The clear is in another table than the grades it has to hide, and the
+    # grade shares the clear's concept and source value.
     assert refresh_patient_record(person).toxicity_grade is None
+
+
+def test_a_clear_hides_a_grade_sharing_its_key_in_another_table():
+    _types()
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    mapping = _mapping(status='approved', concept=_new_concept())
+    mapping.omop_table = 'Measurement'
+    mapping.save()
+    _imported_grade(person, date(2026, 5, 1), value=4, source=NEW_CODE)
+
+    with patch('omop_core.services.omop_projection.timezone.localdate',
+               return_value=CLEAR_DAY):
+        _saved, _result = apply_patient_form_patch(person, {'toxicity_grade': None})
+    assert Measurement.objects.get(
+        person=person, measurement_source_value=NEW_CODE).value_source_value == CLEAR_VALUE
+
+    assert refresh_patient_record(person).toxicity_grade is None
+
+
+def test_a_clear_hides_a_grade_with_its_key_and_another_event_link():
+    _mapping(status='approved', concept=_new_concept())
+    _types()
+    record, client = _patient_record()
+    _imported_grade(record.person, date(2026, 5, 1), value=2, source=NEW_CODE)
+    _patient_patch(client, record, None)
+    # The same key as the clear, and dated earlier, but linked to another
+    # encounter: the ordinary history filter keeps the two keys apart.
+    imported = _imported_grade(record.person, date(2026, 4, 1), value=4, source=NEW_CODE)
+    Observation.objects.filter(pk=imported.pk).update(observation_event_id=987654)
+
+    assert refresh_patient_record(record.person).toxicity_grade is None
 
 
 def _created_grade_field(name):

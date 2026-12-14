@@ -1755,6 +1755,16 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
                 extractor_date = tox_row.observation_date or date.min
                 if mapped_date is None or mapped_date < extractor_date:
                     continue
+            else:
+                # No grade row is left: a clear reaches the mapped row too,
+                # even one the snapshot keeps under its own key (a different
+                # event link, another table) (#3142).
+                clear = _toxicity_grade_clear(snapshot)
+                if clear is not None:
+                    mapped = mapped_dates.get(field)
+                    mapped_date = (mapped[0] or date.min) if mapped else None
+                    if mapped_date is not None and mapped_date <= clear[2]:
+                        continue
         if field == 'bone_lesions':
             # The MM extractor owns this field now: it normalizes a count to
             # the 1/2/more than 2 bucket. Letting the generic mapping reader
@@ -5158,7 +5168,7 @@ def _toxicity_grade_clear(snapshot):
                     and (getattr(row, concept_field), getattr(row, source_field)) == key
                     and getattr(row, date_field)]
             if days:
-                clear = (key, max(days))
+                clear = (table, key, max(days))
     snapshot.toxicity_grade_cache['clear'] = clear
     return clear
 
