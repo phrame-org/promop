@@ -486,7 +486,7 @@ _CONCEPTS = [
        'HK-Observation', 'Clinical Observation', None,
        'hko:pd-l1-assay-clone-version', source='HealthKey'),
     # Whether the patient takes concomitant medication (#3070). Duplicated from
-    # migration 0406 so a test database has it.
+    # migration 0410 so a test database has it.
     _c(2_100_007_904, 'Takes concomitant medication', 'Observation',
        'HK-Observation', 'Clinical Observation', None, 'hko:concomitant-medication',
        source='HealthKey'),
