@@ -42,6 +42,8 @@ def mark_legacy_cohort(apps, schema_editor):
         backed_person_ids.update(
             model.objects.using(alias).filter(
                 query, is_erroneous=False, confidence__isnull=True)
+            .exclude(**{f'{source_field}__startswith': 'custom:'})
+            .exclude(**{f'{source_field}__startswith': 'patient-record:'})
             .values_list('person_id', flat=True)
         )
 
