@@ -104,16 +104,28 @@ def _confidence_names() -> frozenset[str]:
 
 def _view(snapshot, measurements, observations, lab_routing_cache=None):
     """A snapshot of only the given provisional rows, readable by the real extractors."""
+    from omop_core.services.omop_projection import CLEAR_VALUE
     from omop_core.services.patient_record_service import _code_source_indexes
     meas_by_code, meas_by_source, obs_by_code, obs_by_source = _code_source_indexes(
         measurements, observations)
+    # A real clear still outranks an older proposal, even under another source
+    # key: the assertion reader compares rows across keys, so the clear must be
+    # present in the view. Approved answers are not; only their tombstones are.
+    assertion_rows = list(measurements) + list(observations) + [
+        row for row in (snapshot.assertion_rows or ())
+        if row.value_source_value == CLEAR_VALUE
+    ]
     return dataclasses.replace(
         snapshot,
         measurements=measurements, observations=observations,
         conditions=snapshot.provisional_conditions,
         drug_exposures=snapshot.provisional_drug_exposures,
         procedures=snapshot.provisional_procedures,
-        death=None, death_date_assertion=None, cancer_detail_rows=[],
+        death=None, death_date_assertion=None,
+        # The provisional rows (including a proposed clear) and the real
+        # clear tombstones are the only assertion rows this view may read.
+        assertion_rows=assertion_rows,
+        cancer_detail_rows=[],
         cytogenetic_observations=[], breast_measurements=[], clinical_input_observations=[],
         meas_by_code=meas_by_code, meas_by_source=meas_by_source,
         obs_by_code=obs_by_code, obs_by_source=obs_by_source,

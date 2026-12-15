@@ -1737,6 +1737,19 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # edit made now. A pin it already had stays.
         from omop_core.services.omop_projection import orders_current_state_answer
         current_state_echoes = set()
+        from omop_core.services.legacy_answer_preservation import (
+            preserved_fields as legacy_preserved_fields,
+        )
+        legacy_fields = legacy_preserved_fields(record)
+        legacy_echoes = {
+            name for name in direct
+            if name in legacy_fields
+            and name not in fact_dates
+            and direct[name] == previous_direct.get(name)
+        }
+        for name in list(side_effect_projections):
+            if name in legacy_echoes:
+                side_effect_projections.pop(name)
         for name, projection in list(side_effect_projections.items()):
             if (orders_current_state_answer(name, projection) and name in direct
                     and name not in fact_dates
@@ -1794,6 +1807,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
             - ecog_echoes - current_state_echoes - answer_echoes - empty_echoes
+            - legacy_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1804,16 +1818,19 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         record.user_edited_fields = sorted(
             set(record.user_edited_fields or [])
             | (clinical_direct - pair_derived) | pair_pending)
+        from omop_core.services.legacy_answer_preservation import release as release_legacy
+        legacy_released = release_legacy(record, clinical_direct)
         remember_dates(record, pair_date_values)
         record.save(update_fields=sorted(set(direct) | unit_fields)
-                    + ['user_edited_fields', 'pending_source_pair_dates'])
+                    + ['user_edited_fields', 'pending_source_pair_dates']
+                    + (['legacy_preserved_fields'] if legacy_released else []))
         from omop_core.services.patient_record_revisions import write_record_revisions
         write_record_revisions(record, previous_direct, changed_by=changed_by)
         # An echo was written (it just matched what was there); report it as
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
-            | current_state_echoes | answer_echoes | empty_echoes)
+            | current_state_echoes | answer_echoes | empty_echoes | legacy_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))
