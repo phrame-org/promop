@@ -39,6 +39,7 @@ REFERENCE_COLUMNS = {
     'reviewed_at', 'formula', 'is_active', 'synonym_text', 'source',
     'regimen_id', 'component_id', 'therapy_class_id', 'disease_id', 'round_id', 'therapyoutcome_id',
     'display_name', 'field_type', 'tab', 'mode', 'mapping_id',
+    'label', 'disease_name', 'category',
 }
 RELEASE_COLUMNS = {
     'id', 'release_id', 'schema_version', 'scope', 'corpus_scope', 'build_timestamp',
@@ -95,6 +96,7 @@ def collect_reference_tables():
                         models.FieldConceptMapping, models.FieldChoice, models.FieldChoiceCode,
                         models.FieldSynonym, models.FieldFormula,
                         models.CustomPatientField,
+                        models.DiseaseCategoryChoice, models.DiseaseCategoryMapping,
                         models.TherapyRegimenComponent, models.TherapyComponentClassLink,
                         models.DiseaseTherapyRegimen, models.TherapyOutcome.diseases.through]
     tables = {m._meta.db_table: read_table(m._meta.db_table, REFERENCE_COLUMNS) for m in reference_models}

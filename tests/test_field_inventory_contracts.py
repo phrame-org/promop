@@ -10,6 +10,18 @@ def field(name, category='needs-concept-set'):
     return row
 
 
+def test_frontend_catalog_provider_rows_route_to_reference_catalog():
+    row = inventory_row('frontend_provider', 'GeneralTab.tsx:map', 'MM', 'Multiple Myeloma',
+                        value='MM', owner='#1228')
+    row['reference_table'] = 'disease_category_mapping'
+    result = implementation_contracts([row], {}, [], {})
+    assert row['implementation_contract']['status'] == 'existing_reference_catalog'
+    assert row['implementation_contract']['destinations'] == ['reference_tables.disease_category_mapping']
+    assert row['implementation_contract']['implementation_owners'] == ['#1228']
+    assert row['disposition'] == 'needs_review'
+    assert result['unresolved_row_ids'] == []
+
+
 def test_shared_fragment_keeps_typed_identity_and_all_source_context_routes():
     row = inventory_row('cancerbot_source', 'stages:literal:0', 0, 'Unknown', value=0)
     original = deepcopy(row)

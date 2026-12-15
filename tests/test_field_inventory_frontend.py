@@ -94,25 +94,77 @@ def test_reviewed_provider_changes_remain_unresolved(tmp_path,failure):
 
 
 
-def test_checked_in_provider_rules_match_current_sources_and_cover_parser_gaps():
-    deps = ROOT / 'frontend/node_modules'
-    if not (deps / 'typescript').exists():
-        pytest.skip('TypeScript parser dependency required')
-    export = json.loads(subprocess.check_output(
-        ['node', str(ROOT / 'scripts/inventory-frontend-options.cjs'), str(ROOT)], text=True))
-    tables = {name: [] for name in (
-        'vocabulary_histologic_type', 'vocabulary_post_transformation_outcome',
-        'vocabulary_myeloma_type', 'vocabulary_stem_cell_transplant',
-        'vocabulary_sct_eligibility')}
-    reconcile_frontend_providers(ROOT, export, tables)
-    assert all(r['status'] == 'source_provider_accounted_for'
-               for r in export['provider_reconciliation'])
-    constants = {c['name'] for c in export['constants']}
-    dynamic = [c for c in export['controls']
-               if c['expression'] and c['options'] is None
-               and not c.get('provider_resolution') and c['constant'] not in constants]
-    assert dynamic == []
-    assert [c for c in export['unresolved'] if not c.get('provider_resolution')] == []
+def test_catalog_options_provider_captures_managed_rows_and_scopes(tmp_path):
+    source = tmp_path / 'frontend/tabs/GeneralTab.tsx'
+    source.parent.mkdir(parents=True)
+    source.write_text('reviewed source')
+    rule = {
+        'file': 'frontend/tabs/GeneralTab.tsx',
+        'expression': 'categoryDiseaseOptions.map((d) => ({ value: d, label: d }))',
+        'kind': 'catalog_options',
+        'table': 'disease_category_mapping',
+        'value_column': 'disease_name',
+        'label_column': 'disease_name',
+        'scope_column': 'category',
+        'reason': 'Managed disease catalog; selection is not a clinical fact.',
+        'sources': {'frontend/tabs/GeneralTab.tsx': hashlib.sha256(source.read_bytes()).hexdigest()},
+    }
+    data = tmp_path / 'omop_core/data'
+    data.mkdir(parents=True)
+    (data / 'field_inventory_frontend_providers.json').write_text(json.dumps({'rules': [rule]}))
+    frontend = {
+        'files': {rule['file']: rule['sources'][rule['file']]},
+        'controls': [{'file': rule['file'], 'expression': rule['expression'], 'field': None}],
+        'unresolved': [],
+    }
+    tables = {'disease_category_mapping': [
+        {'id': 1, 'disease_name': 'Multiple Myeloma', 'category': 'MM'},
+        {'id': 2, 'disease_name': 'Myeloma kidney', 'category': 'MM'},
+    ]}
+    rows = reconcile_frontend_providers(tmp_path, frontend, tables)
+    assert [r['canonical_value']['value'] for r in rows] == ['Multiple Myeloma', 'Myeloma kidney']
+    assert {r['scope']['disease'] for r in rows} == {'MM'}
+    assert {r['reference_table'] for r in rows} == {'disease_category_mapping'}
+    assert rows[0]['search_evidence'][0]['source_record']['scope'] == {'disease': 'MM'}
+    assert frontend['controls'][0]['provider_resolution']['table'] == 'disease_category_mapping'
+
+
+def test_checked_in_provider_rules_match_current_sources_and_manifest():
+    manifest = json.loads((ROOT / 'docs/field-mapping-inventory/manifest.json').read_text())
+    config = json.loads((ROOT / 'omop_core/data/field_inventory_frontend_providers.json').read_text())
+    frontend = manifest['frontend']
+    source_files = {
+        str(p.relative_to(ROOT)): p
+        for p in sorted((ROOT / 'frontend/src/components/PatientInfo').rglob('*'))
+        if p.is_file() and p.suffix in {'.ts', '.tsx'}
+        and '.test.' not in p.name and '.spec.' not in p.name
+    }
+    assert set(frontend['files']) == set(source_files)
+    for path, digest in frontend['files'].items():
+        assert hashlib.sha256(source_files[path].read_bytes()).hexdigest() == digest, path
+    watched = {
+        'omop_core/data/field_inventory_frontend_providers.json',
+        'omop_core/services/field_inventory_frontend.py',
+        'scripts/inventory-frontend-options.cjs',
+    }
+    source_revisions = manifest['source_revisions']['promop']['files']
+    for path in watched:
+        assert hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == source_revisions[path], path
+    for rule in config['rules']:
+        for path, digest in rule['sources'].items():
+            assert hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == digest, path
+
+    def identity(item):
+        return (item['file'], item['expression'], item['kind'], item['reason'],
+                json.dumps(item['sources'], sort_keys=True))
+
+    reconciled = {identity(r): r['status'] for r in frontend['provider_reconciliation']}
+    assert set(reconciled) == {identity(r) for r in config['rules']}
+    assert set(reconciled.values()) == {'source_provider_accounted_for'}
+    frontend_coverage = manifest['totals']['source_coverage']['frontend']
+    assert frontend_coverage['coverage'] == 'source_providers_accounted_for'
+    assert frontend_coverage['dynamic_controls'] == []
+    assert frontend_coverage['unresolved_constants'] == []
 
 
 def test_descriptor_capture_keeps_source_code_separate_from_clinical_approval(monkeypatch):

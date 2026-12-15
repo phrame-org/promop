@@ -104,6 +104,11 @@ def implementation_contracts(rows, crosswalk, bindings, frontend, decisions=(), 
             owners.add(row['owning_issue'])
             status = 'existing_reference_catalog'
             reason = 'Curate the existing reference row and its relationships; catalog selection alone does not create a clinical fact.'
+        elif row['source'] == 'frontend_provider' and row.get('reference_table'):
+            targets.add('reference_tables.' + row['reference_table'])
+            owners.add(row['owning_issue'])
+            status = 'existing_reference_catalog'
+            reason = row['reason']
         elif row['source'] == 'frontend_constant' and not field:
             file, name = row['option_list'].split(':', 1)
             root_name = name.split('[', 1)[0]
