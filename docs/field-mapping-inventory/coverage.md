@@ -1,10 +1,10 @@
 # Field and value reference inventory
 
-Snapshot: 2026-12-14T21:40:39.297690+00:00. Schema: 1.
+Snapshot: 2026-12-15T15:30:03.861393+00:00. Schema: 1.
 
 **Inventory remains incomplete. No candidates are clinically approved by this export.**
 
-8667 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5190 have no attached candidate.
+8678 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5199 have no attached candidate.
 
 | Source | Rows |
 |---|---:|
@@ -12,20 +12,20 @@ Snapshot: 2026-12-14T21:40:39.297690+00:00. Schema: 1.
 | cancerbot_live | 4145 |
 | cancerbot_source | 175 |
 | cancerbot_static | 82 |
-| descriptor_option | 907 |
+| descriptor_option | 912 |
 | frontend_constant | 540 |
 | frontend_control | 457 |
 | genomics_catalog | 42 |
 | promop_catalog | 976 |
-| promop_choice | 303 |
-| promop_field | 468 |
+| promop_choice | 308 |
+| promop_field | 469 |
 | promop_model_choice | 178 |
 
 | Disposition | Rows |
 |---|---:|
 | ambiguous | 76 |
-| needs_review | 4338 |
-| not_applicable | 406 |
+| needs_review | 4348 |
+| not_applicable | 407 |
 | requires_structured_representation | 3847 |
 
 ## Inventory acceptance evidence
@@ -70,7 +70,7 @@ Accounting checks pass: False. Review status: `pending_semantic_acceptance`.
 | Cytogenetic/molecular markers | 12 | 235 | None recorded | #1229 |
 | BC pathology/TNM/basis | 6 | 189 | None recorded | #1227 |
 | BC receptors/HR/HRD | 5 | 97 | None recorded | #1227 |
-| BC PD-L1 assay/scores | 1 | 10 | None recorded | #1227 |
+| BC PD-L1 assay/scores | 1 | 20 | None recorded | #1227 |
 | Menopause | 1 | 14 | None recorded | #1227 |
 | Nested genetic catalogs | 8 | 749 | None recorded | #1229 |
 | CLL Rai/Binet | 7 | 76 | None recorded | #1228 |
@@ -117,7 +117,7 @@ Source/consumer routing assigns implementation work. It does not approve concept
 | Destination evidence | Source rows |
 |---|---:|
 | existing_reference_catalog | 976 |
-| field_destination_recorded | 2363 |
+| field_destination_recorded | 2374 |
 | frontend_consumers_recorded | 327 |
 | historical_source_evidence | 394 |
 | retained_source_evidence | 205 |
@@ -242,15 +242,15 @@ Migration definition accounting complete: True.
 
 ## Reconciliation
 
-Duplicate source identities: 0. Shared destination/value/context groups: 261. These groups are evidence for review, not automatic aliases.
+Duplicate source identities: 0. Shared destination/value/context groups: 266. These groups are evidence for review, not automatic aliases.
 
 | Validation flag | Source rows |
 |---|---:|
-| existing_candidate_fails_mechanical_screen | 374 |
+| existing_candidate_fails_mechanical_screen | 375 |
 | existing_mapping_code_differs_from_read_recipe | 5 |
-| existing_mapping_domain_disagrees_with_table | 100 |
+| existing_mapping_domain_disagrees_with_table | 99 |
 | existing_mapping_uses_excluded_question_code | 2 |
-| read_recipe_candidate_fails_mechanical_screen | 4 |
+| read_recipe_candidate_fails_mechanical_screen | 5 |
 
 ## Reference table counts
 
@@ -258,7 +258,7 @@ Duplicate source identities: 0. Shared destination/value/context groups: 261. Th
 |---|---:|
 | custom_patient_field | 1 |
 | disease_therapy_regimen | 682 |
-| field_choice | 303 |
+| field_choice | 308 |
 | field_choice_code | 75 |
 | field_concept_mapping | 336 |
 | field_formula | 12 |

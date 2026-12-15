@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-14T21:40:39.297690+00:00",
+  "generated_at": "2026-12-15T15:30:03.861393+00:00",
   "complete": false,
   "scope": "Reference data and source schema only; no patient values or identity tables queried.",
   "source_revisions": {
     "promop": {
-      "revision": "c20605e578da0b8932c27da7927dbd11c264a145",
+      "revision": "319338e13bcd54128caed139a2a4f5a99e322519",
       "dirty": false,
       "files": {
         "frontend/src/components/PatientInfo/AddFieldLink.tsx": "726eadf1a72224ab87fb3d3665ffc52e632173e081c796ecad450048637bb8f6",
@@ -63,11 +63,11 @@
         "omop_core/management/commands/export_cancerbot_reference_options.py": "7f02d74d67345501b30a31a381122abeac3e7e49185cedf70c52d191f05f7973",
         "omop_core/management/commands/export_field_mapping_inventory.py": "7931c49a1bce14e11b8da890f496c02fc3e2016ddcf143890cc6cdeaa08479ca",
         "omop_core/management/commands/import_field_inventory_reference_options.py": "379ddb7c08139b876924f0d20b5c141ed68979b5aaaa35b2e81780ce7310c753",
-        "omop_core/models.py": "03911e2b29090587be89121948a09a8c015e4ad515f18966e8e4ccc6327196d1",
+        "omop_core/models.py": "59d9f2f787889aea22cd174d4d3e263b396c015a0c0298892d8929e54ca7c585",
         "omop_core/services/cancerbot_reference_options.py": "c7a87ab88f784835d1b2ba7ff1afeb474e37fe32510beabad5dbb0235905ba2c",
         "omop_core/services/cancerbot_static_options.py": "356bd0c683db12d89c8d94bc93bf8df4aa19a6b0a5a4746f35ecf035c72cd030",
         "omop_core/services/demographics.py": "63513df16420710520841e46d52953d93647e74cdf709ad181c78a4a6fdbbd62",
-        "omop_core/services/field_descriptor.py": "b4c6d938e88d9e8520bb0b6de888614e8f82448bec115cc9533be5eae8e7f84e",
+        "omop_core/services/field_descriptor.py": "ad138f9e51b9ea01685770121f75dc8210f662329276fa5961294d8952abfd92",
         "omop_core/services/field_inventory.py": "8ccc97efb1b7913f4ece66647a6ef5bd5576b7fe0e6def39663e453e5bffb186",
         "omop_core/services/field_inventory_acceptance.py": "7d30e52f8e860bb9d3f32fa17cf9b6c41574664f8a6ad9a5ec17a6fd6a2092bf",
         "omop_core/services/field_inventory_contracts.py": "42d7026f0f1ffa16a35794be372f9ccee0e3219016206ddee6346503249fac0c",
@@ -79,10 +79,10 @@
         "omop_core/services/field_inventory_priority.py": "73bb2483e45bc29b37b5eafae665a9c800e2944e7c8d26019c549b218dfa6c00",
         "omop_core/services/field_inventory_repairs.py": "c9d4408fd8785f2131565aba6f01b0b7a847fb77de61e5bb1d30eb25b8f0d45a",
         "omop_core/services/genomics_catalog.py": "10044fc2480de6b9d952dcb4b138c84d3e64151bdc8074749527a0117dbb1caf",
-        "omop_core/services/mappings.py": "feae82279cd6295455aa99b96e572348bba2846aed3fd373291bf48e0e242713",
+        "omop_core/services/mappings.py": "02555de3820d23da804b57066159ad61916c7b8c29859cc155a249b1dca8320e",
         "omop_core/services/provenance_registry.py": "a5a65af73144f8a84654d6e01b393e9a966aae5119efca8eaf0e2dacaa57ac5f",
         "omop_core/services/treatment_catalog.py": "933dc70c70688b251c2c276deafeafa32dd6b3ee9eb30e0af6fe17e599694b67",
-        "omop_core/services/write_descriptor.py": "ca58db6c30a1f86425b9da669bfad3350b0da5a0798e1f43bddc487f09c90aec",
+        "omop_core/services/write_descriptor.py": "ab41b94cf1b0b0985d7997d2e746846d6c26b3ecfa05dd46a45f1d46352bff04",
         "scripts/inventory-frontend-options.cjs": "7ea15a7f6acb242bf3cfe350b24cb452d4a469f71ab98911aa96617115f571d1"
       }
     },
@@ -386178,6 +386178,403 @@
       "validation_flags": []
     },
     {
+      "id": "4e805dc45fac539c281e5cd8",
+      "kind": "value",
+      "source": "descriptor_option",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "string",
+        "value": "22C3"
+      },
+      "source_label": "22C3",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "22C3"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "base_writable_descriptor",
+          "option_code": null
+        },
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "22C3",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "field_projection": {
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
+        "concept_id": 2100007902,
+        "concept_code": "hko:pd-l1-assay-clone-version",
+        "type_concept_id": 32817,
+        "source_value": "hko:pd-l1-assay-clone-version"
+      },
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "76e6d135d5ae1029e7bf6382",
+      "kind": "value",
+      "source": "descriptor_option",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "string",
+        "value": "SP142"
+      },
+      "source_label": "SP142",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "SP142"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "base_writable_descriptor",
+          "option_code": null
+        },
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "SP142",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "field_projection": {
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
+        "concept_id": 2100007902,
+        "concept_code": "hko:pd-l1-assay-clone-version",
+        "type_concept_id": 32817,
+        "source_value": "hko:pd-l1-assay-clone-version"
+      },
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "dda9d1942a8e5ed133237d3e",
+      "kind": "value",
+      "source": "descriptor_option",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "string",
+        "value": "28-8"
+      },
+      "source_label": "28-8",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "28-8"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "base_writable_descriptor",
+          "option_code": null
+        },
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "28-8",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "field_projection": {
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
+        "concept_id": 2100007902,
+        "concept_code": "hko:pd-l1-assay-clone-version",
+        "type_concept_id": 32817,
+        "source_value": "hko:pd-l1-assay-clone-version"
+      },
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "eefe58dc7b77126aa97e8141",
+      "kind": "value",
+      "source": "descriptor_option",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "string",
+        "value": "Other"
+      },
+      "source_label": "Other",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "Other"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [
+        9177,
+        1032802,
+        3040314,
+        21498861,
+        35211293,
+        35911085,
+        35913478,
+        35936565,
+        35940251,
+        35940292,
+        35940454,
+        35940560,
+        35940670,
+        35940688,
+        35940780,
+        35940790,
+        35940874,
+        35940878,
+        35940933,
+        35940955,
+        35941030,
+        35941151,
+        35941213,
+        35941227,
+        35941328
+      ],
+      "search_evidence": [
+        {
+          "method": "base_writable_descriptor",
+          "option_code": null
+        },
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "Other",
+          "matches": 33,
+          "selected_ids": [
+            9177,
+            1032802,
+            3040314,
+            21498861,
+            35211293,
+            35911085,
+            35913478,
+            35936565,
+            35940251,
+            35940292,
+            35940454,
+            35940560,
+            35940670,
+            35940688,
+            35940780,
+            35940790,
+            35940874,
+            35940878,
+            35940933,
+            35940955,
+            35941030,
+            35941151,
+            35941213,
+            35941227,
+            35941328
+          ],
+          "recorded_limit": 25,
+          "truncated": true
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "field_projection": {
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
+        "concept_id": 2100007902,
+        "concept_code": "hko:pd-l1-assay-clone-version",
+        "type_concept_id": 32817,
+        "source_value": "hko:pd-l1-assay-clone-version"
+      },
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "fe72f4b93cda66a15801bd9d",
+      "kind": "value",
+      "source": "descriptor_option",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "string",
+        "value": "SP263"
+      },
+      "source_label": "SP263",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "SP263"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "base_writable_descriptor",
+          "option_code": null
+        },
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "SP263",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "field_projection": {
+        "omop_table": "observation",
+        "endpoint": "POST /api/v1/observations/",
+        "concept_id": 2100007902,
+        "concept_code": "hko:pd-l1-assay-clone-version",
+        "type_concept_id": 32817,
+        "source_value": "hko:pd-l1-assay-clone-version"
+      },
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
       "id": "01d7de4ed672acb2359fbf8d",
       "kind": "value",
       "source": "descriptor_option",
@@ -571768,6 +572165,353 @@
       "validation_flags": []
     },
     {
+      "id": "140b6ff14b8a9ec38302d5ce",
+      "kind": "value",
+      "source": "promop_choice",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "integer",
+        "value": 317
+      },
+      "source_label": "Other",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "Other"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [
+        9177,
+        1032802,
+        3040314,
+        21498861,
+        35211293,
+        35911085,
+        35913478,
+        35936565,
+        35940251,
+        35940292,
+        35940454,
+        35940560,
+        35940670,
+        35940688,
+        35940780,
+        35940790,
+        35940874,
+        35940878,
+        35940933,
+        35940955,
+        35941030,
+        35941151,
+        35941213,
+        35941227,
+        35941328
+      ],
+      "search_evidence": [
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "Other",
+          "matches": 33,
+          "selected_ids": [
+            9177,
+            1032802,
+            3040314,
+            21498861,
+            35211293,
+            35911085,
+            35913478,
+            35936565,
+            35940251,
+            35940292,
+            35940454,
+            35940560,
+            35940670,
+            35940688,
+            35940780,
+            35940790,
+            35940874,
+            35940878,
+            35940933,
+            35940955,
+            35941030,
+            35941151,
+            35941213,
+            35941227,
+            35941328
+          ],
+          "recorded_limit": 25,
+          "truncated": true
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "identity_limitation": "Legacy choice ID is stable only within this source database; display is mutable.",
+      "field_mapping_key": "pd_l1_assay",
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "2448bf89a7e94867f87c8b54",
+      "kind": "value",
+      "source": "promop_choice",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "integer",
+        "value": 316
+      },
+      "source_label": "28-8",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "28-8"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "28-8",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "identity_limitation": "Legacy choice ID is stable only within this source database; display is mutable.",
+      "field_mapping_key": "pd_l1_assay",
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "7ea91594330b77d11d3e84bc",
+      "kind": "value",
+      "source": "promop_choice",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "integer",
+        "value": 315
+      },
+      "source_label": "SP263",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "SP263"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "SP263",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "identity_limitation": "Legacy choice ID is stable only within this source database; display is mutable.",
+      "field_mapping_key": "pd_l1_assay",
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "cf36ec7db5d8877106cff9d5",
+      "kind": "value",
+      "source": "promop_choice",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "integer",
+        "value": 313
+      },
+      "source_label": "SP142",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "SP142"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "SP142",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "identity_limitation": "Legacy choice ID is stable only within this source database; display is mutable.",
+      "field_mapping_key": "pd_l1_assay",
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
+      "id": "ea3573ee9cd8ff67def8f4af",
+      "kind": "value",
+      "source": "promop_choice",
+      "option_list": "pd_l1_assay",
+      "source_key": {
+        "type": "integer",
+        "value": 314
+      },
+      "source_label": "22C3",
+      "destination_path": "pd_l1_assay",
+      "canonical_value": {
+        "type": "string",
+        "value": "22C3"
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "answer",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [
+        {
+          "method": "exact_name_or_synonym_case_sensitive",
+          "term": "22C3",
+          "matches": 0,
+          "selected_ids": [],
+          "recorded_limit": 25,
+          "truncated": false
+        }
+      ],
+      "disposition": "needs_review",
+      "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+      "reviewer": null,
+      "owning_issue": "#1227",
+      "retired": null,
+      "replacement_aliases": [],
+      "identity_limitation": "Legacy choice ID is stable only within this source database; display is mutable.",
+      "field_mapping_key": "pd_l1_assay",
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "pd_l1_assay"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1227"
+        ],
+        "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
+    },
+    {
       "id": "1a75778119d9d7a6c1358559",
       "kind": "value",
       "source": "promop_choice",
@@ -583585,6 +584329,58 @@
         ],
         "owning_issue": "#1311"
       }
+    },
+    {
+      "id": "1caf3f5cd718599d878b0cf8",
+      "kind": "field",
+      "source": "promop_field",
+      "option_list": "PatientRecord",
+      "source_key": {
+        "type": "string",
+        "value": "legacy_preserved_fields"
+      },
+      "source_label": "legacy_preserved_fields",
+      "destination_path": "legacy_preserved_fields",
+      "canonical_value": {
+        "type": "null",
+        "value": null
+      },
+      "aliases": [],
+      "scope": {
+        "disease": null,
+        "system": null,
+        "edition": null,
+        "basis": null,
+        "method": null
+      },
+      "mapping_role": "question",
+      "existing_mappings": [],
+      "candidate_ids": [],
+      "search_evidence": [],
+      "disposition": "not_applicable",
+      "reason": "Existing descriptor category: internal. Clinical answer mapping is a separate review.",
+      "reviewer": null,
+      "owning_issue": "#1223",
+      "retired": null,
+      "replacement_aliases": [],
+      "descriptor_category": "internal",
+      "model_type": "JSONField",
+      "recipe": null,
+      "formula": null,
+      "implementation_contract": {
+        "status": "field_destination_recorded",
+        "destinations": [
+          "legacy_preserved_fields"
+        ],
+        "missing_destinations": [],
+        "route_keys": [],
+        "implementation_owners": [
+          "#1228"
+        ],
+        "reason": "Existing internal ownership; preserve its resource, event companion or derivation instead of inventing a scalar question.",
+        "semantic_approval": false
+      },
+      "validation_flags": []
     },
     {
       "id": "1eaee2df27835fee0386a6c7",
@@ -597987,6 +598783,7 @@
         }
       ],
       "candidate_ids": [
+        3030354,
         40764999
       ],
       "search_evidence": [
@@ -597999,6 +598796,20 @@
           "resolved_id": 40764999,
           "stored_id": 40764999,
           "identity_conflict": false
+        },
+        {
+          "method": "read_recipe_exact_code",
+          "vocabulary_code": [
+            "LOINC",
+            "33914-3"
+          ],
+          "context": {},
+          "role": "question",
+          "candidate_ids": [
+            3030354
+          ],
+          "resolution": "resolved",
+          "clinical_approval": false
         },
         {
           "method": "read_recipe_exact_code",
@@ -598027,6 +598838,7 @@
         "omop_table": "Measurement",
         "lookup_strategy": "loinc",
         "concept_codes": [
+          "33914-3",
           "62238-1"
         ],
         "concept_name_patterns": null,
@@ -598035,7 +598847,7 @@
         ],
         "extractor": "_get_laboratory_data",
         "selection_rule": "latest",
-        "description": "Latest Measurement by LOINC 62238-1",
+        "description": "Latest Measurement by LOINC 33914-3, 62238-1",
         "constituent_fields": []
       },
       "formula": null,
@@ -598052,7 +598864,9 @@
         "reason": "Use the existing field owner and scoped question/answer recipe; a recorded destination does not approve its attached concept candidates.",
         "semantic_approval": false
       },
-      "validation_flags": []
+      "validation_flags": [
+        "read_recipe_candidate_fails_mechanical_screen"
+      ]
     },
     {
       "id": "77168f5b646173271a001169",
@@ -608829,34 +609643,34 @@
         {
           "id": 167,
           "field_name": "pd_l1_assay",
-          "vocabulary_id": "LOINC",
-          "concept_code": "105302-4",
+          "vocabulary_id": "HK-Observation",
+          "concept_code": "hko:pd-l1-assay-clone-version",
           "unit": "",
-          "omop_table": "Observation",
-          "status": "proposed",
-          "reviewed_at": "2026-09-03 16:51:09.697072+00:00",
-          "concept_id": 1091989,
+          "omop_table": "observation",
+          "status": "approved",
+          "reviewed_at": null,
+          "concept_id": 2100007902,
           "multiple": false,
-          "source_value": "",
-          "type_concept_id": null,
-          "value_kind": "",
+          "source_value": "hko:pd-l1-assay-clone-version",
+          "type_concept_id": 32817,
+          "value_kind": "string",
           "value_vocabulary": "",
-          "provenance": "system_generated",
+          "provenance": "curator",
           "tab": ""
         }
       ],
       "candidate_ids": [
-        1091989
+        2100007902
       ],
       "search_evidence": [
         {
           "method": "existing_exact_code_or_fk",
           "vocabulary_code": [
-            "LOINC",
-            "105302-4"
+            "HK-Observation",
+            "hko:pd-l1-assay-clone-version"
           ],
-          "resolved_id": 1091989,
-          "stored_id": 1091989,
+          "resolved_id": 2100007902,
+          "stored_id": 2100007902,
           "identity_conflict": false
         }
       ],
@@ -608884,7 +609698,7 @@
         "semantic_approval": false
       },
       "validation_flags": [
-        "existing_mapping_domain_disagrees_with_table"
+        "existing_candidate_fails_mechanical_screen"
       ]
     },
     {
@@ -629958,42 +630772,42 @@
     }
   ],
   "totals": {
-    "total_rows": 8667,
+    "total_rows": 8678,
     "by_kind": {
-      "field": 468,
-      "value": 8199
+      "field": 469,
+      "value": 8209
     },
     "by_source": {
       "cancerbot_history": 394,
       "cancerbot_live": 4145,
       "cancerbot_source": 175,
       "cancerbot_static": 82,
-      "descriptor_option": 907,
+      "descriptor_option": 912,
       "frontend_constant": 540,
       "frontend_control": 457,
       "genomics_catalog": 42,
       "promop_catalog": 976,
-      "promop_choice": 303,
-      "promop_field": 468,
+      "promop_choice": 308,
+      "promop_field": 469,
       "promop_model_choice": 178
     },
     "by_disposition": {
       "ambiguous": 76,
-      "needs_review": 4338,
-      "not_applicable": 406,
+      "needs_review": 4348,
+      "not_applicable": 407,
       "requires_structured_representation": 3847
     },
     "by_owner": {
-      "#1223": 204,
+      "#1223": 205,
       "#1224": 153,
-      "#1227": 393,
+      "#1227": 403,
       "#1228": 2433,
       "#1229": 1297,
       "#1230": 3982,
       "#1231": 205
     },
     "without_destination": 5985,
-    "without_candidate": 5190,
+    "without_candidate": 5199,
     "duplicate_source_ids": [],
     "shared_destination_identities": [
       [
@@ -630705,6 +631519,26 @@
         "b16f390e890f58d35b844027"
       ],
       [
+        "4e805dc45fac539c281e5cd8",
+        "ea3573ee9cd8ff67def8f4af"
+      ],
+      [
+        "2448bf89a7e94867f87c8b54",
+        "dda9d1942a8e5ed133237d3e"
+      ],
+      [
+        "140b6ff14b8a9ec38302d5ce",
+        "eefe58dc7b77126aa97e8141"
+      ],
+      [
+        "76e6d135d5ae1029e7bf6382",
+        "cf36ec7db5d8877106cff9d5"
+      ],
+      [
+        "7ea91594330b77d11d3e84bc",
+        "fe72f4b93cda66a15801bd9d"
+      ],
+      [
         "3d3ca66748af3a0ff6158472",
         "6ea6baf8785fb846a1979ddc",
         "a15b80b6a5e32349eab1c7d1"
@@ -631113,7 +631947,7 @@
       },
       "base_descriptors": {
         "coverage": "base_descriptors_captured",
-        "option_rows": 907
+        "option_rows": 912
       },
       "promop_reference": {
         "coverage": "exported",
@@ -631167,7 +632001,7 @@
           "vocabulary_toxicity_grade": 5,
           "omop_core_therapyoutcome": 7,
           "field_concept_mapping": 336,
-          "field_choice": 303,
+          "field_choice": 308,
           "field_choice_code": 75,
           "field_synonym": 1,
           "field_formula": 12,
@@ -641964,19 +642798,19 @@
       {
         "id": 167,
         "field_name": "pd_l1_assay",
-        "vocabulary_id": "LOINC",
-        "concept_code": "105302-4",
+        "vocabulary_id": "HK-Observation",
+        "concept_code": "hko:pd-l1-assay-clone-version",
         "unit": "",
-        "omop_table": "Observation",
-        "status": "proposed",
-        "reviewed_at": "2026-09-03 16:51:09.697072+00:00",
-        "concept_id": 1091989,
+        "omop_table": "observation",
+        "status": "approved",
+        "reviewed_at": null,
+        "concept_id": 2100007902,
         "multiple": false,
-        "source_value": "",
-        "type_concept_id": null,
-        "value_kind": "",
+        "source_value": "hko:pd-l1-assay-clone-version",
+        "type_concept_id": 32817,
+        "value_kind": "string",
         "value_vocabulary": "",
-        "provenance": "system_generated",
+        "provenance": "curator",
         "tab": ""
       },
       {
@@ -647518,6 +648352,46 @@
         "sort_order": 9,
         "code": "none",
         "value": ""
+      },
+      {
+        "id": 313,
+        "field_name": "pd_l1_assay",
+        "display": "SP142",
+        "sort_order": 0,
+        "code": "ventana_sp142",
+        "value": "SP142"
+      },
+      {
+        "id": 314,
+        "field_name": "pd_l1_assay",
+        "display": "22C3",
+        "sort_order": 1,
+        "code": "dako_22c3_pharm_dx",
+        "value": "22C3"
+      },
+      {
+        "id": 315,
+        "field_name": "pd_l1_assay",
+        "display": "SP263",
+        "sort_order": 2,
+        "code": "sp263",
+        "value": "SP263"
+      },
+      {
+        "id": 316,
+        "field_name": "pd_l1_assay",
+        "display": "28-8",
+        "sort_order": 3,
+        "code": "28_8",
+        "value": "28-8"
+      },
+      {
+        "id": 317,
+        "field_name": "pd_l1_assay",
+        "display": "Other",
+        "sort_order": 4,
+        "code": "other",
+        "value": "Other"
       }
     ],
     "field_choice_code": [
@@ -675882,7 +676756,38 @@
         "kind": "direct",
         "writable": true,
         "target": "patient_record",
-        "value_kind": "string"
+        "value_kind": "string",
+        "curated": true,
+        "projection": {
+          "omop_table": "observation",
+          "endpoint": "POST /api/v1/observations/",
+          "concept_id": 2100007902,
+          "concept_code": "hko:pd-l1-assay-clone-version",
+          "type_concept_id": 32817,
+          "source_value": "hko:pd-l1-assay-clone-version"
+        },
+        "options": [
+          {
+            "value": "SP142",
+            "code": null
+          },
+          {
+            "value": "22C3",
+            "code": null
+          },
+          {
+            "value": "SP263",
+            "code": null
+          },
+          {
+            "value": "28-8",
+            "code": null
+          },
+          {
+            "value": "Other",
+            "code": null
+          }
+        ]
       },
       "pd_l1_combined_positive_score": {
         "kind": "direct",
@@ -685991,7 +686896,7 @@
   "implementation_contracts": {
     "counts": {
       "existing_reference_catalog": 976,
-      "field_destination_recorded": 2363,
+      "field_destination_recorded": 2374,
       "frontend_consumers_recorded": 327,
       "historical_source_evidence": 394,
       "retained_source_evidence": 205,
@@ -708848,34 +709753,6 @@
       "provenance_verified": false,
       "vocabulary_version": "LOINC 2.80"
     },
-    "1091989": {
-      "concept_id": 1091989,
-      "concept_name": "Immune stain PD-L1 scoring method - Tissue",
-      "concept_code": "105302-4",
-      "vocabulary_id": "LOINC",
-      "domain_id": "Measurement",
-      "concept_class_id": "Lab Test",
-      "standard_concept": "S",
-      "invalid_reason": null,
-      "valid_start_date": "2024-08-06",
-      "valid_end_date": "2099-12-31",
-      "source": null,
-      "checks": {
-        "standard": true,
-        "not_invalid": true,
-        "valid_dates": true,
-        "external_number_range": true,
-        "external_source_convention": true,
-        "external_vocabulary": true,
-        "vocabulary_metadata_present": true,
-        "vocabulary_not_synthetic": true,
-        "vocabulary_not_deprecated": true
-      },
-      "passes_mechanical_screen": true,
-      "semantic_approval": false,
-      "provenance_verified": false,
-      "vocabulary_version": "LOINC 2.80"
-    },
     "1092026": {
       "concept_id": 1092026,
       "concept_name": "Tumor area infiltrated with PD-L1 expressing immune cells/Total tumor area [Area Fraction] in Tissue by Immune stain",
@@ -714220,6 +715097,34 @@
         "vocabulary_not_deprecated": true
       },
       "passes_mechanical_screen": true,
+      "semantic_approval": false,
+      "provenance_verified": false,
+      "vocabulary_version": "LOINC 2.80"
+    },
+    "3030354": {
+      "concept_id": 3030354,
+      "concept_name": "Glomerular filtration rate [Volume Rate/Area] in Serum or Plasma by Creatinine-based formula (MDRD)/1.73 sq M",
+      "concept_code": "33914-3",
+      "vocabulary_id": "LOINC",
+      "domain_id": "Measurement",
+      "concept_class_id": "Lab Test",
+      "standard_concept": null,
+      "invalid_reason": "U",
+      "valid_start_date": "2018-06-14",
+      "valid_end_date": "2018-06-15",
+      "source": null,
+      "checks": {
+        "standard": false,
+        "not_invalid": false,
+        "valid_dates": false,
+        "external_number_range": true,
+        "external_source_convention": true,
+        "external_vocabulary": true,
+        "vocabulary_metadata_present": true,
+        "vocabulary_not_synthetic": true,
+        "vocabulary_not_deprecated": true
+      },
+      "passes_mechanical_screen": false,
       "semantic_approval": false,
       "provenance_verified": false,
       "vocabulary_version": "LOINC 2.80"
@@ -752724,6 +753629,34 @@
       "provenance_verified": false,
       "vocabulary_version": "LOINC 2.80"
     },
+    "46236952": {
+      "concept_id": 46236952,
+      "concept_name": "Glomerular filtration rate [Volume Rate/Area] in Serum, Plasma or Blood by Creatinine-based formula (MDRD)/1.73 sq M",
+      "concept_code": "77147-7",
+      "vocabulary_id": "LOINC",
+      "domain_id": "Measurement",
+      "concept_class_id": "Lab Test",
+      "standard_concept": "S",
+      "invalid_reason": null,
+      "valid_start_date": "2015-05-15",
+      "valid_end_date": "2099-12-31",
+      "source": null,
+      "checks": {
+        "standard": true,
+        "not_invalid": true,
+        "valid_dates": true,
+        "external_number_range": true,
+        "external_source_convention": true,
+        "external_vocabulary": true,
+        "vocabulary_metadata_present": true,
+        "vocabulary_not_synthetic": true,
+        "vocabulary_not_deprecated": true
+      },
+      "passes_mechanical_screen": true,
+      "semantic_approval": false,
+      "provenance_verified": false,
+      "vocabulary_version": "LOINC 2.80"
+    },
     "46237095": {
       "concept_id": 46237095,
       "concept_name": "CO",
@@ -755300,6 +756233,34 @@
       "provenance_verified": false,
       "vocabulary_version": "1.0"
     },
+    "2100007902": {
+      "concept_id": 2100007902,
+      "concept_name": "PD-L1 Assay (Clone/Version)",
+      "concept_code": "hko:pd-l1-assay-clone-version",
+      "vocabulary_id": "HK-Observation",
+      "domain_id": "Observation",
+      "concept_class_id": "Clinical Observation",
+      "standard_concept": null,
+      "invalid_reason": null,
+      "valid_start_date": "1970-01-01",
+      "valid_end_date": "2099-12-31",
+      "source": "HealthKey",
+      "checks": {
+        "standard": false,
+        "not_invalid": true,
+        "valid_dates": true,
+        "external_number_range": false,
+        "external_source_convention": false,
+        "external_vocabulary": false,
+        "vocabulary_metadata_present": true,
+        "vocabulary_not_synthetic": true,
+        "vocabulary_not_deprecated": true
+      },
+      "passes_mechanical_screen": false,
+      "semantic_approval": false,
+      "provenance_verified": false,
+      "vocabulary_version": "1.0"
+    },
     "2100007903": {
       "concept_id": 2100007903,
       "concept_name": "Bone-only metastasis",
@@ -755406,15 +756367,6 @@
     {
       "concept_1_id": 1091621,
       "concept_2_id": 1091621,
-      "relationship_id": "Maps to",
-      "valid_start_date": "2024-08-06",
-      "valid_end_date": "2099-12-31",
-      "invalid_reason": null,
-      "currently_valid": true
-    },
-    {
-      "concept_1_id": 1091989,
-      "concept_2_id": 1091989,
       "relationship_id": "Maps to",
       "valid_start_date": "2024-08-06",
       "valid_end_date": "2099-12-31",
@@ -757235,6 +758187,15 @@
       "concept_2_id": 3028792,
       "relationship_id": "Maps to",
       "valid_start_date": "1970-01-01",
+      "valid_end_date": "2099-12-31",
+      "invalid_reason": null,
+      "currently_valid": true
+    },
+    {
+      "concept_1_id": 3030354,
+      "concept_2_id": 46236952,
+      "relationship_id": "Maps to",
+      "valid_start_date": "2018-06-15",
       "valid_end_date": "2099-12-31",
       "invalid_reason": null,
       "currently_valid": true
@@ -773216,19 +774177,29 @@
         ],
         "source_row_ids": [
           "0a0e0f51e5b5a49d582766cf",
+          "140b6ff14b8a9ec38302d5ce",
+          "2448bf89a7e94867f87c8b54",
           "2dc69afdb5273e9f151d031d",
+          "4e805dc45fac539c281e5cd8",
           "65ae227e0828712390f27d6f",
+          "76e6d135d5ae1029e7bf6382",
+          "7ea91594330b77d11d3e84bc",
           "8c50b74262c79991c929bfa4",
           "a124fddecd4b4c0805185e26",
           "a966253d763874a0f2d214bf",
           "bdde5620850a030d44f155a2",
           "cdc47f20184c1dcd2db6dd27",
+          "cf36ec7db5d8877106cff9d5",
           "dcc61bfe4a47a130530a85a9",
-          "f13f521ca796470d97d15a34"
+          "dda9d1942a8e5ed133237d3e",
+          "ea3573ee9cd8ff67def8f4af",
+          "eefe58dc7b77126aa97e8141",
+          "f13f521ca796470d97d15a34",
+          "fe72f4b93cda66a15801bd9d"
         ],
         "missing_runtime_destinations": [],
         "dispositions": {
-          "needs_review": 10
+          "needs_review": 20
         }
       },
       {

@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **8,667 source occurrences**: 468 fields and
-8,199 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,678 source occurrences**: 469 fields and
+8,209 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.
@@ -129,13 +129,16 @@ manifest, and reports status and value-shape differences on approved seed rows
 for curator review rather than failing. CI runs it. A field added after the
 snapshot is a completeness gap a full export fills, not a drifted identity.
 
-The checked-in snapshot was regenerated in full on 2026-12-14 from a disposable
+The checked-in snapshot was regenerated in full on 2026-12-15 from a disposable
 restored reference snapshot (PROMOP dump 2026-11-02 with cb-v2 migrations
-through 0411 and the checked-in curation fixture). `generated_at`,
+through 0413 and the checked-in curation fixture). `generated_at`,
 `source_revisions`, `maps_to`, candidates, base descriptors and reference tables
-describe that export, including the 48 fields added since the 2026-09-14
-snapshot (`b_symptom_*`, pregnancy/breastfeeding and other later fields), and
-the CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
+describe that export, including the 49 fields added since the 2026-09-14
+snapshot (`b_symptom_*`, pregnancy/breastfeeding and other later fields,
+including the internal `legacy_preserved_fields` from #3242), the `pd_l1_assay`
+clone/version mapping and answers from #3136, and the approved `33914-3` LOINC
+extractor alias for `egfr_ml_min_173m2` present in the reference database. The
+CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
 
 The export reports `accounting_checks_pass: false` with two gaps: `#26 field
 evidence missing: MM stage/progression: r_iss_stage` and `Source coverage
@@ -216,7 +219,7 @@ state. Release identities, full vocabulary metadata and version history are
 recorded separately. The snapshot date controls validity checks.
 
 `base_descriptors` captures the current backend's base writable descriptors and
-907 options, with no patient-specific authorization or patient reads. Lookup
+912 options, with no patient-specific authorization or patient reads. Lookup
 model names must belong to the exported reference-table allowlist. Custom-field
 definitions are included without creator identity. The frontend parser retains
 nested gene groups, criterion storage keys/labels and General-tab helper calls;
