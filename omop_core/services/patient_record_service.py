@@ -5556,13 +5556,21 @@ def _latest_assertion_rows(snapshot: OmopSnapshot) -> dict:
         obs_by_source = getattr(snapshot, 'obs_by_source', {})
         for code in _assertion_codes:
             for m in meas_by_code.get(code, ()):
-                rows.append((m.measurement_date, m.measurement_id, code, m))
+                if not (m.measurement_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((m.measurement_date, m.measurement_id, code, m))
             for m in meas_by_source.get(code, ()):
-                rows.append((m.measurement_date, m.measurement_id, code, m))
+                if not (m.measurement_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((m.measurement_date, m.measurement_id, code, m))
             for o in obs_by_code.get(code, ()):
-                rows.append((o.observation_date, o.observation_id, code, o))
+                if not (o.observation_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((o.observation_date, o.observation_id, code, o))
             for o in obs_by_source.get(code, ()):
-                rows.append((o.observation_date, o.observation_id, code, o))
+                if not (o.observation_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((o.observation_date, o.observation_id, code, o))
     # Deduplicate by (table, id) since a row could appear in both code and source indexes
     seen = set()
     deduped = []

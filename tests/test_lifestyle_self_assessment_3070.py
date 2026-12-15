@@ -469,6 +469,90 @@ def test_a_created_fields_clear_does_not_hide_the_reviewed_tobacco_answer():
     assert _get_assertion_data(person, view).get('no_tobacco_use_status') is False
 
 
+@pytest.mark.parametrize('value', [CLEAR_VALUE, 'maybe'])
+def test_a_concomitant_clear_or_unusable_assertion_releases_the_legacy_answer(value):
+    _type_concepts()
+    concept = ConceptFactory(
+        vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'),
+        concept_code='hko:concomitant-medication',
+        concept_name='Concomitant medication',
+    )
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, no_concomitant_medication_status=True,
+        legacy_preserved_fields=['no_concomitant_medication_status'],
+    )
+    Observation.objects.create(
+        observation_id=1, person=person, observation_concept=concept,
+        observation_date=date(2026, 2, 1), observation_type_concept_id=32817,
+        observation_source_value='hko:concomitant-medication',
+        value_as_string=None if value == CLEAR_VALUE else value,
+        value_source_value=value,
+    )
+
+    record = refresh_patient_record(person)
+
+    assert record.no_concomitant_medication_status is None
+    assert record.legacy_preserved_fields == []
+
+
+def test_a_reviewed_clear_hides_an_older_imported_answer_in_the_other_table():
+    """A clear written through the reviewed key also retires an older imported
+    Measurement under the same concept."""
+    from tests.factories import MeasurementFactory
+
+    _type_concepts()
+    concept = ConceptFactory(
+        concept_code='405627000', concept_name='Self consent',
+        vocabulary=VocabularyFactory(vocabulary_id='SNOMED'),
+    )
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    MeasurementFactory(
+        person=person, measurement_concept=concept,
+        measurement_source_value='405627000', measurement_date=date(2026, 1, 1),
+        value_as_number=1,
+    )
+    Observation.objects.create(
+        observation_id=1, person=person, observation_concept=concept,
+        observation_date=date(2026, 2, 1), observation_type_concept_id=32865,
+        observation_source_value='405627000', value_source_value=CLEAR_VALUE,
+    )
+
+    assert refresh_patient_record(person).consent_capability is None
+
+    Observation.objects.create(
+        observation_id=2, person=person, observation_concept=concept,
+        observation_date=date(2026, 3, 1), observation_type_concept_id=32865,
+        observation_source_value='405627000', value_as_string='True',
+    )
+    assert refresh_patient_record(person).consent_capability is True
+
+
+def test_the_native_patch_releases_the_legacy_answer():
+    from patient_portal.models import Identity
+    from rest_framework.test import APIClient
+
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, no_concomitant_medication_status=True,
+        legacy_preserved_fields=['no_concomitant_medication_status'],
+    )
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email='legacy-concomitant@example.test', is_staff=True))
+
+    response = client.patch(
+        f'/api/v1/patient-records/{person.person_id}/',
+        {'no_concomitant_medication_status': False}, format='json')
+
+    assert response.status_code == 200, response.content
+    record = PatientRecord.objects.get(person=person)
+    assert record.no_concomitant_medication_status is False
+    assert record.legacy_preserved_fields == []
+    assert refresh_patient_record(person).no_concomitant_medication_status is False
+
+
 def test_a_newer_reviewed_tobacco_answer_wins_over_an_older_clear():
     _type_concepts()
     person = PersonFactory()
