@@ -4734,7 +4734,7 @@ class PatientRecord(models.Model):
         ),
     )
     legacy_preserved_fields = models.JSONField(
-        default=list, blank=True,
+        default=list, blank=True, null=True,
         help_text=(
             "Server-managed: fields whose pre-derivation value is carried over "
             "until an OMOP fact, clear or authored edit supersedes it (#3070). "

@@ -74,7 +74,7 @@ class Migration(migrations.Migration):
             model_name='patientrecord',
             name='legacy_preserved_fields',
             field=models.JSONField(
-                blank=True, default=list,
+                blank=True, default=list, null=True,
                 help_text=(
                     'Server-managed: fields whose pre-derivation value is carried over '
                     'until an OMOP fact, clear or authored edit supersedes it (#3070). '
