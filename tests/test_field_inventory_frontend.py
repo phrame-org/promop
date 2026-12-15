@@ -164,6 +164,15 @@ def test_catalog_options_missing_table_or_columns_stays_unresolved(tmp_path, tab
     assert frontend['provider_reconciliation'][0]['status'] == 'reference_table_missing'
 
 
+def test_disease_category_fallback_matches_backend_enum():
+    from omop_core.models import DiseaseCategory
+    config = json.loads((ROOT / 'omop_core/data/field_inventory_frontend_providers.json').read_text())
+    rule = next(r for r in config['rules']
+                if r.get('kind') == 'catalog_options' and r.get('table') == 'disease_category_choice')
+    assert rule['fallback_values'] == [
+        {'value': choice.value, 'label': choice.label} for choice in DiseaseCategory]
+
+
 def test_checked_in_provider_rules_match_current_sources_and_manifest():
     manifest = json.loads((ROOT / 'docs/field-mapping-inventory/manifest.json').read_text())
     config = json.loads((ROOT / 'omop_core/data/field_inventory_frontend_providers.json').read_text())
