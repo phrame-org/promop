@@ -5541,6 +5541,11 @@ def _latest_assertion_rows(snapshot: OmopSnapshot) -> dict:
                 row_date, row_id = row.observation_date, row.observation_id
                 concept_code = getattr(row.observation_concept, 'concept_code', None)
                 source_value = row.observation_source_value
+            # A created or pinned field writes under its own key. It may share
+            # the assertion concept, but its answer (or clear) is not this
+            # field's: do not let it answer or hide a reviewed assertion.
+            if (source_value or '').startswith(('custom:', 'patient-record:')):
+                continue
             for code in (concept_code, source_value):
                 if code in _assertion_codes:
                     rows.append((row_date, row_id, code, row))
