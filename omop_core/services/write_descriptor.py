@@ -710,6 +710,7 @@ PINNED_PROJECTION_SOURCE_VALUES = frozenset(
 _LIFECYCLE_FIELDS = frozenset({
     'id', 'person', 'organization', 'created_at', 'updated_at',
     'derived_at', 'derivation_version', 'user_edited_fields', 'therapy_overrides',
+    'legacy_preserved_fields',
 })
 
 
@@ -1091,6 +1092,8 @@ def get_serializer_read_only_fields():
     # pending source pair was entered. The pair write paths maintain it.
     from omop_core.services.source_pair_dates import FIELD as _PAIR_DATES_FIELD
     read_only.add(_PAIR_DATES_FIELD)
+    from omop_core.services.legacy_answer_preservation import FIELD as _LEGACY_FIELD
+    read_only.add(_LEGACY_FIELD)
     # KIND_COMPUTED: episode-derived line fields
     read_only |= _EPISODE_COMPUTED_FIELDS
     # KIND_COMPUTED: wearable aggregates + KIND_UNMAPPED: wearable metadata

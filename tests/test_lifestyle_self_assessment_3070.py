@@ -18,6 +18,7 @@ import pytest
 from django.apps import apps as global_apps
 
 from omop_core.models import Concept, FieldConceptMapping, Observation
+from omop_core.services.omop_projection import CLEAR_VALUE
 from omop_core.services.field_write_service import apply_field_writes
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.write_descriptor import build_writable_field_descriptor
@@ -349,3 +350,182 @@ def test_the_legacy_tobacco_audit_sees_the_reviewed_fact_as_support():
     call_command('audit_legacy_pregnancy_tobacco', stdout=out)
 
     assert 'unattributed_true' not in out.getvalue()
+
+
+@pytest.mark.parametrize('table', ['observation', 'measurement'])
+def test_a_real_tobacco_clear_suppresses_the_questionnaire(table):
+    """A tombstone is a reviewed answer: it keeps the older 72166-2 answer out."""
+    _type_concepts()
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    smoking = ConceptFactory(
+        concept_code='72166-2', concept_name='Smoking status',
+        vocabulary=VocabularyFactory(vocabulary_id='LOINC'),
+    )
+    current = ConceptFactory(
+        concept_code='LA18976-3', concept_name='Current smoker',
+        vocabulary=VocabularyFactory(vocabulary_id='LOINC'),
+    )
+    tobacco_user = ConceptFactory(
+        concept_code='110483000', concept_name='Tobacco user',
+        vocabulary=VocabularyFactory(vocabulary_id='SNOMED'),
+    )
+    Observation.objects.create(
+        observation_id=1, person=person, observation_concept=smoking,
+        observation_date=date(2026, 1, 1), observation_type_concept_id=32817,
+        observation_source_value='72166-2', value_as_concept=current,
+    )
+    if table == 'observation':
+        Observation.objects.create(
+            observation_id=2, person=person, observation_concept=tobacco_user,
+            observation_date=date(2026, 2, 1), observation_type_concept_id=32865,
+            observation_source_value='110483000', value_source_value=CLEAR_VALUE,
+        )
+    else:
+        from tests.factories import MeasurementFactory
+        MeasurementFactory(
+            person=person, measurement_concept=tobacco_user,
+            measurement_date=date(2026, 2, 1), measurement_source_value='110483000',
+            value_source_value=CLEAR_VALUE,
+        )
+
+    record = refresh_patient_record(person)
+
+    assert record.no_tobacco_use_status is None
+    assert record.tobacco_use_details is None
+
+
+def test_a_newer_reviewed_tobacco_answer_wins_over_an_older_clear():
+    _type_concepts()
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    tobacco_user = ConceptFactory(
+        concept_code='110483000', concept_name='Tobacco user',
+        vocabulary=VocabularyFactory(vocabulary_id='SNOMED'),
+    )
+    Observation.objects.create(
+        observation_id=1, person=person, observation_concept=tobacco_user,
+        observation_date=date(2026, 1, 1), observation_type_concept_id=32865,
+        observation_source_value='110483000', value_source_value=CLEAR_VALUE,
+    )
+    Observation.objects.create(
+        observation_id=2, person=person, observation_concept=tobacco_user,
+        observation_date=date(2026, 2, 1), observation_type_concept_id=32865,
+        observation_source_value='110483000', value_as_string='True',
+    )
+
+    assert refresh_patient_record(person).no_tobacco_use_status is False
+
+
+def test_a_legacy_concomitant_answer_survives_repeated_refreshes_without_becoming_pending():
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, no_concomitant_medication_status=True,
+        legacy_preserved_fields=['no_concomitant_medication_status'],
+    )
+
+    first = refresh_patient_record(person)
+    second = refresh_patient_record(person)
+
+    assert first.no_concomitant_medication_status is True
+    assert second.no_concomitant_medication_status is True
+    assert second.user_edited_fields == []
+    assert second.legacy_preserved_fields == ['no_concomitant_medication_status']
+
+
+def test_a_reviewed_concomitant_fact_supersedes_the_legacy_answer():
+    _type_concepts()
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, no_concomitant_medication_status=True,
+        legacy_preserved_fields=['no_concomitant_medication_status'],
+    )
+    concept = ConceptFactory(
+        vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'),
+        concept_code='hko:concomitant-medication',
+        concept_name='Concomitant medication',
+    )
+    Observation.objects.create(
+        observation_id=1, person=person, observation_concept=concept,
+        observation_date=date(2026, 2, 1), observation_type_concept_id=32817,
+        observation_source_value='hko:concomitant-medication',
+        value_as_string='True',
+    )
+
+    record = refresh_patient_record(person)
+
+    assert record.no_concomitant_medication_status is False
+    assert record.legacy_preserved_fields == []
+
+
+def test_a_pending_concomitant_edit_is_not_overwritten_by_the_legacy_answer():
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, no_concomitant_medication_status=True,
+        user_edited_fields=['no_concomitant_medication_status'],
+        legacy_preserved_fields=['no_concomitant_medication_status'],
+    )
+    record = refresh_patient_record(person)
+    record.no_concomitant_medication_status = False
+    record.user_edited_fields = ['no_concomitant_medication_status']
+    record.save(update_fields=['no_concomitant_medication_status', 'user_edited_fields'])
+
+    refreshed = refresh_patient_record(person)
+
+    assert refreshed.no_concomitant_medication_status is False
+    assert refreshed.user_edited_fields == ['no_concomitant_medication_status']
+    assert refreshed.legacy_preserved_fields == []
+
+
+def test_an_authored_clear_releases_the_legacy_concomitant_answer():
+    from omop_core.services.patient_form import apply_patient_form_patch
+
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, no_concomitant_medication_status=True,
+        legacy_preserved_fields=['no_concomitant_medication_status'],
+    )
+
+    saved, result = apply_patient_form_patch(
+        person, {'no_concomitant_medication_status': None})
+
+    assert 'no_concomitant_medication_status' in result.applied
+    assert saved.no_concomitant_medication_status is None
+    assert saved.legacy_preserved_fields == []
+    assert refresh_patient_record(person).no_concomitant_medication_status is None
+
+
+def test_the_migration_marks_only_the_unbacked_unpending_legacy_cohort():
+    import importlib
+    from types import SimpleNamespace
+
+    _type_concepts()
+    concept = ConceptFactory(
+        vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'),
+        concept_code='hko:concomitant-medication',
+        concept_name='Concomitant medication',
+    )
+    unbacked = PatientRecordFactory(no_concomitant_medication_status=True)
+    backed = PatientRecordFactory(no_concomitant_medication_status=True)
+    pending = PatientRecordFactory(
+        no_concomitant_medication_status=False,
+        user_edited_fields=['no_concomitant_medication_status'],
+    )
+    Observation.objects.create(
+        observation_id=1, person=backed.person, observation_concept=concept,
+        observation_date=date(2026, 2, 1), observation_type_concept_id=32817,
+        observation_source_value='hko:concomitant-medication',
+        value_as_string='True',
+    )
+
+    migration = importlib.import_module(
+        'omop_core.migrations.0412_preserve_legacy_concomitant_answer_3070')
+    migration.mark_legacy_cohort(
+        global_apps, SimpleNamespace(connection=SimpleNamespace(alias='default')))
+
+    for record in (unbacked, backed, pending):
+        record.refresh_from_db()
+    assert unbacked.legacy_preserved_fields == ['no_concomitant_medication_status']
+    assert backed.legacy_preserved_fields == []
+    assert pending.legacy_preserved_fields == []
+    assert pending.user_edited_fields == ['no_concomitant_medication_status']

@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 57
+DERIVATION_VERSION = 58
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -1317,6 +1317,10 @@ class OmopSnapshot:
     # Raw source-input history, including tombstones. Generic filtering is keyed
     # by concept+source and cannot clear an older legacy SCT concept by source.
     clinical_input_observations: list | None = None
+    # Assertion rows before cleared-history filtering: a real clear tombstone
+    # must still tell the assertion reader that the reviewed answer was cleared
+    # (and suppress a legacy questionnaire answer, #3070 follow-up).
+    assertion_rows: list | None = None
     cancer_detail_rows: list = dataclasses.field(default_factory=list, compare=False)
     # Per-refresh memo of the LOINC → lab field routing (``_lab_routing``).
     lab_routing_cache: dict = dataclasses.field(default_factory=dict, compare=False)
@@ -1559,6 +1563,17 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         if (o.observation_source_value or '').startswith(answer_set_prefixes)
     ]
     cancer_detail_rows = measurements + observations
+    assertion_codes = frozenset(_ASSERTION_FIELDS)
+    assertion_rows = []
+    for row in cancer_detail_rows:
+        if isinstance(row, Measurement):
+            concept_code = getattr(row.measurement_concept, 'concept_code', None)
+            source_value = row.measurement_source_value
+        else:
+            concept_code = getattr(row.observation_concept, 'concept_code', None)
+            source_value = row.observation_source_value
+        if concept_code in assertion_codes or source_value in assertion_codes:
+            assertion_rows.append(row)
     measurements = without_cleared_history(measurements, 'measurement')
     observations = without_cleared_history(observations, 'observation')
 
@@ -1575,6 +1590,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         death=death,
         death_date_assertion=death_date_assertion,
         cancer_detail_rows=cancer_detail_rows,
+        assertion_rows=assertion_rows,
         cytogenetic_observations=cytogenetic_observations,
         breast_measurements=breast_measurements,
         answer_set_observations=answer_set_observations,
@@ -1848,6 +1864,15 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         pending_custom = custom_field_values.pending_values(patient_info)
         previous_custom_fields = dict(patient_info.custom_fields or {})
         previous_user_edited = list(patient_info.user_edited_fields or [])
+        from omop_core.services.legacy_answer_preservation import (
+            PRESERVED_FIELDS as _LEGACY_PRESERVED_FIELDS,
+            preserved_fields as _legacy_preserved_fields,
+        )
+        legacy_values = {
+            field: getattr(patient_info, field)
+            for field in _legacy_preserved_fields(patient_info)
+            if hasattr(patient_info, field)
+        }
         # A pending clearance of the count supersedes the count facts it clears
         # until the projection lands; they may still say "2". Presence-only
         # facts are not superseded and still answer the bone arm.
@@ -2093,6 +2118,26 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             patient_info.ecog_assessment_date = None
         patient_info.user_edited_fields = sorted(
             (set(still_orphaned) - course_values.keys()) | pending_custom_keys)
+
+        # Carry legacy unbacked answers through derivation, separately from
+        # pending edits: a derived fact, an explicit clear/unusable assertion
+        # or an authored edit supersedes the carried value and releases it.
+        assertion_clears = {
+            field for field, (_row_date, _row_id, code, row)
+            in _latest_assertion_rows(snapshot).items()
+            if _assertion_value(row, _ASSERTION_FIELDS[code][1]) is None
+        }
+        remaining_legacy = []
+        for field, previous_value in legacy_values.items():
+            if (field not in _LEGACY_PRESERVED_FIELDS
+                    or field in user_edited
+                    or field in derived_fields
+                    or field in assertion_clears):
+                continue
+            if previous_value is not None:
+                setattr(patient_info, field, previous_value)
+                remaining_legacy.append(field)
+        patient_info.legacy_preserved_fields = sorted(remaining_legacy)
 
         patient_info.derivation_version = DERIVATION_VERSION
         patient_info.derived_at = timezone.now()
@@ -5481,22 +5526,38 @@ def _latest_assertion_rows(snapshot: OmopSnapshot) -> dict:
     suppress an older valid one rather than resurrecting it. Held separately so
     the curated reader can apply the same precedence without parsing twice.
     """
-    # Only collect rows matching known assertion codes (O(K) instead of O(N))
+    # Only collect rows matching known assertion codes (O(K) instead of O(N)).
+    # The snapshot's raw assertion rows keep clear tombstones, which the
+    # cleared-history filter removes from the indexes.
     _assertion_codes = set(_ASSERTION_FIELDS.keys())
-    meas_by_code = getattr(snapshot, 'meas_by_code', {})
-    meas_by_source = getattr(snapshot, 'meas_by_source', {})
-    obs_by_code = getattr(snapshot, 'obs_by_code', {})
-    obs_by_source = getattr(snapshot, 'obs_by_source', {})
     rows = []
-    for code in _assertion_codes:
-        for m in meas_by_code.get(code, ()):
-            rows.append((m.measurement_date, m.measurement_id, code, m))
-        for m in meas_by_source.get(code, ()):
-            rows.append((m.measurement_date, m.measurement_id, code, m))
-        for o in obs_by_code.get(code, ()):
-            rows.append((o.observation_date, o.observation_id, code, o))
-        for o in obs_by_source.get(code, ()):
-            rows.append((o.observation_date, o.observation_id, code, o))
+    if getattr(snapshot, 'assertion_rows', None) is not None:
+        for row in snapshot.assertion_rows:
+            if isinstance(row, Measurement):
+                row_date, row_id = row.measurement_date, row.measurement_id
+                concept_code = getattr(row.measurement_concept, 'concept_code', None)
+                source_value = row.measurement_source_value
+            else:
+                row_date, row_id = row.observation_date, row.observation_id
+                concept_code = getattr(row.observation_concept, 'concept_code', None)
+                source_value = row.observation_source_value
+            for code in (concept_code, source_value):
+                if code in _assertion_codes:
+                    rows.append((row_date, row_id, code, row))
+    else:
+        meas_by_code = getattr(snapshot, 'meas_by_code', {})
+        meas_by_source = getattr(snapshot, 'meas_by_source', {})
+        obs_by_code = getattr(snapshot, 'obs_by_code', {})
+        obs_by_source = getattr(snapshot, 'obs_by_source', {})
+        for code in _assertion_codes:
+            for m in meas_by_code.get(code, ()):
+                rows.append((m.measurement_date, m.measurement_id, code, m))
+            for m in meas_by_source.get(code, ()):
+                rows.append((m.measurement_date, m.measurement_id, code, m))
+            for o in obs_by_code.get(code, ()):
+                rows.append((o.observation_date, o.observation_id, code, o))
+            for o in obs_by_source.get(code, ()):
+                rows.append((o.observation_date, o.observation_id, code, o))
     # Deduplicate by (table, id) since a row could appear in both code and source indexes
     seen = set()
     deduped = []

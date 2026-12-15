@@ -1804,9 +1804,12 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         record.user_edited_fields = sorted(
             set(record.user_edited_fields or [])
             | (clinical_direct - pair_derived) | pair_pending)
+        from omop_core.services.legacy_answer_preservation import release as release_legacy
+        legacy_released = release_legacy(record, clinical_direct)
         remember_dates(record, pair_date_values)
         record.save(update_fields=sorted(set(direct) | unit_fields)
-                    + ['user_edited_fields', 'pending_source_pair_dates'])
+                    + ['user_edited_fields', 'pending_source_pair_dates']
+                    + (['legacy_preserved_fields'] if legacy_released else []))
         from omop_core.services.patient_record_revisions import write_record_revisions
         write_record_revisions(record, previous_direct, changed_by=changed_by)
         # An echo was written (it just matched what was there); report it as

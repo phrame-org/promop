@@ -38,6 +38,7 @@ from omop_core.services.formula_evaluator import validate_formula
 _INTERNAL_FIELDS = frozenset({
     'id', 'person', 'organization', 'created_at', 'updated_at',
     'derivation_version', 'derived_at', 'user_edited_fields',
+    'legacy_preserved_fields',
     # Redundant generic therapy fields — duplicated by per-line fields.
     'therapy_intent', 'reason_for_discontinuation',
     # Renamed field — replaced by remission_duration.

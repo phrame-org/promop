@@ -4733,6 +4733,14 @@ class PatientRecord(models.Model):
             "(#2426). Never written by clients."
         ),
     )
+    legacy_preserved_fields = models.JSONField(
+        default=list, blank=True,
+        help_text=(
+            "Server-managed: fields whose pre-derivation value is carried over "
+            "until an OMOP fact, clear or authored edit supersedes it (#3070). "
+            "Separate from user_edited_fields; never written by clients."
+        ),
+    )
     # Values for administrator-defined fields.  Runtime definitions cannot be
     # Django columns (that would require a schema migration for every field), so
     # the durable projection is a keyed JSON object instead.
@@ -5032,8 +5040,9 @@ UNPLACED_TAB = 'omop'
 PROVISIONAL_EXCLUDED_COLUMNS = frozenset({
     'id', 'person', 'derivation_version', 'derived_at', 'created_at', 'updated_at',
     # Pending-edit bookkeeping, not a value: the day a pending source pair was
-    # entered goes with user_edited_fields.
-    'user_edited_fields', 'pending_source_pair_dates',
+    # entered goes with user_edited_fields. The legacy carry-over marker is
+    # bookkeeping for the real row only.
+    'user_edited_fields', 'pending_source_pair_dates', 'legacy_preserved_fields',
 })
 
 
