@@ -562,7 +562,9 @@ DERIVED_FIELD_TO_CODE = {
     # older FHIR assertion of the same concept. Only the two DIRECT booleans here; the inverse_boolean
     # no_* fields need write-side inversion, deferred to healthkey-ai/promop#699.
     'contraceptive_use':             ('8659-8',    'LOINC',  '_get_assertion_data'),
-    'consent_capability':            ('75985-6',   'LOINC',  '_get_assertion_data'),
+    # consent_capability has no built-in recipe (#3070): the reviewed mapping
+    # (SNOMED 405627000, migration 0410) is its only route to projection, so a
+    # mapping the migration skipped or a curator rejected cannot be bypassed.
 }
 
 # Curator-oriented concept suggestions for fields NOT in DERIVED_FIELD_TO_CODE
@@ -749,7 +751,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'languages_skills':              ('61909002',  'SNOMED'),  # Language
 
     # Behavioral
-    'consent_capability':            ('405193005', 'SNOMED'),  # Ability to consent
+    'consent_capability':            ('405627000', 'SNOMED'),  # Self consent (#3070)
     'contraceptive_use':             ('13197004',  'SNOMED'),  # Contraception
     'geographic_exposure_risk_details': ('420008001', 'SNOMED'),  # Travel
     'substance_use_details':         ('66214007',  'SNOMED'),  # Substance abuse

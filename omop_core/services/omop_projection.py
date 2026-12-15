@@ -203,7 +203,8 @@ def _pdl1_unlinked_mapping_row(snapshot, target, mapping, source_value):
 
 
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
-                                 ecog_reference=None, pair_ecog=False, dates_out=None):
+                                 ecog_reference=None, pair_ecog=False, dates_out=None,
+                                 rows_out=None):
     """Read approved scalar mappings during external OMOP refreshes only.
 
     Direct saves acknowledge successful projections without reading them back.
@@ -220,6 +221,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
 
     ``dates_out``, when given, receives ``field -> (row_date, row_id)`` for every
     value read, so the caller can order it against an extractor's own pick.
+    ``rows_out`` receives the indexed candidate row per field, even when a
+    later filter rejects the mapping, for a caller that has to check it against
+    another rule (the toxicity clear).
     """
     from omop_core.services.patient_record_service import (
         PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,
@@ -314,7 +318,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             # A recipe on a clone question is not used for writes, so a row
             # under it is read as an import, which the import selector already
             # ranks at import priority; reading it here as well would give an
-            # import the local tie-break. Known exception: a recipe 0405 kept
+            # import the local tie-break. Known exception: a recipe 0413 kept
             # because it already had rows, whose own earlier answers read as
             # the code's clone until they are moved (#3199).
             winner = _pdl1_assay_winner(snapshot)
@@ -357,6 +361,8 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                             or getattr(row, 'observation_date', None))
         if row is None:
             continue
+        if rows_out is not None:
+            rows_out[name] = row
         selected = assertion_rows.get(name)
         if selected is not None:
             # Only a strictly older approved mapping is suppressed. A mapped
@@ -395,6 +401,22 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             values.update(blood_count_projection(count_field, row))
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
+        # A reviewed assertion code reads through the same strict boolean
+        # decoder as the extractor: a numeric 2 is not "yes", and the negation
+        # of `bool(2)` would turn unknown into a definite answer (#3070).
+        assertion = None
+        is_assertion = False
+        try:
+            from omop_core.services.patient_record_service import (
+                _ASSERTION_FIELDS, _assertion_value,
+            )
+            spec = (_ASSERTION_FIELDS.get(source_value)
+                    or _ASSERTION_FIELDS.get(mapping['concept__concept_code']))
+            if spec is not None and spec[0] == name:
+                is_assertion = True
+                assertion = _assertion_value(row, spec[1])
+        except ImportError:
+            is_assertion = False
         if (target == 'measurement' and mapping['unit']
                 and _is_length_unit(mapping['unit'])):
             # A curated unit is the field's display unit, not the unit the row
@@ -416,15 +438,22 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 answers_by_concept = answer_values_by_concept(
                     {m['field_name'] for m in mappings if m['value_kind'] == 'concept'})
             value = answers_by_concept.get(name, {}).get(row.value_as_concept_id)
-        if value is None:
+        if is_assertion:
+            if assertion is None:
+                # The reviewed answer cannot be decoded (a numeric 2, an empty
+                # or unparseable string): unknown, not a negation of bool().
+                continue
+            value = assertion
+        elif value is None:
             continue
         try:
             # The stored row carries the source answer. Invert only when the
             # mapping is the reviewed inverse code for this field; another
             # approved concept already describes the field directly.
-            value = _invert_inverse_assertion(
-                name, value, source_value, mapping['concept__concept_code'])
-            value = readable_fields[name].to_python(value)
+            if not is_assertion:
+                value = _invert_inverse_assertion(
+                    name, value, source_value, mapping['concept__concept_code'])
+                value = readable_fields[name].to_python(value)
             if name == 'cytogenetic_markers':
                 from omop_core.services.cytogenetics import (
                     normalise_cytogenetic_markers, read_cytogenetic_summary,
@@ -609,11 +638,17 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     # reading a fact the record no longer asserts.
     if projection.get('affirmative_only') and (value is False or _is_empty(value)):
         if orders_current_state_answer(field_name, projection):
-            _retract_affirmative_facts(
+            retracted = _retract_affirmative_facts(
                 person, projection, type_concept_id, field_name=field_name,
                 as_of=as_of, as_of_datetime=as_of_datetime)
         else:
-            _retract_affirmative_facts(person, projection, type_concept_id)
+            retracted = _retract_affirmative_facts(person, projection, type_concept_id)
+        # An explicit Unknown says there is no evidence, so it is not a pin: with
+        # this answer's own rows withdrawn, derivation decides, and the record
+        # keeps no marker that would hide a recorded procedure (#3184). A No
+        # still stays pending: an occurrence cannot express it.
+        if projection.get('retract_by_answer_key') and _is_empty(value):
+            return retracted
         return False
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -979,14 +1014,23 @@ def _own_affirmative_rows(person, projection, type_concept_id=None):
     Found by the recipe's own source value, so an imported diagnosis with the
     same concept is never one of them. The author rule is
     project_single_value's: a patient's rows are self-report, anyone else's are
-    the rest. None when the recipe cannot have written any.
+    the rest. A performed-procedure answer is the exception: its key alone
+    proves the row is the field's answer, so a No withdraws it whatever its
+    author type or the concept it was written under (#3184). None when the
+    recipe cannot have written any.
     """
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
     source_value = projection.get('source_value')
-    if target not in _TARGET_CONFIG or concept_id is None or not source_value:
+    # A withdrawal by answer key needs no concept: the key names the rows.
+    if (target not in _TARGET_CONFIG or not source_value
+            or (concept_id is None and not projection.get('retract_by_answer_key'))):
         return None
     model, _pk, concept_field, _date, type_field, src_field, _num, _str = _TARGET_CONFIG[target]
+    if projection.get('retract_by_answer_key'):
+        return model.objects.filter(
+            person=person, is_erroneous=False, **{src_field: source_value},
+        )
     fact_type = type_concept_id or projection.get('type_concept_id') or 32817
     rows = model.objects.filter(
         person=person, is_erroneous=False,
@@ -1017,6 +1061,9 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None, *, fiel
     A typed answer passes neither and is now. The withdrawal itself is kept
     (``_record_withdrawal``) so a later-applied older Yes can be ordered
     against it.
+
+    Returns whether the retraction was applied, which is what lets an explicit
+    Unknown release the field's pending marker (#3184).
     """
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -1038,7 +1085,7 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None, *, fiel
                          | Q(**{f'{datetime_field}__isnull': True, f'{date_field}__lt': as_of}))
             rows = rows.filter(older)
     if rows is None and not field_name:
-        return
+        return False
     try:
         with transaction.atomic():
             # The same lock the Yes path takes, so a No cannot evaluate its
@@ -1054,6 +1101,31 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None, *, fiel
                 del row._skip_patient_record_refresh
     except Exception:
         logger.warning('Could not retract the earlier affirmative fact; edit remains pending')
+        return False
+    return True
+
+
+def retract_only_projection(field_name):
+    """The minimal projection that withdraws a performed-procedure answer.
+
+    A Yes needs the approved mapping to write its procedure, but a No or an
+    Unknown only cleans up what an earlier Yes wrote, and the answer's fixed
+    key names those rows. The writers use this when the descriptor has no
+    projection -- a curator rejected the mapping or moved it outside the
+    hierarchy the reader uses -- so the answer can still withdraw its own
+    procedure (#3184). None for any other field.
+    """
+    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+
+    if field_name not in PERFORMED_PROCEDURE_ROOT_CODES:
+        return None
+    return {
+        'omop_table': 'procedure',
+        'source_value': pinned_projection_source_value(field_name),
+        'affirmative_only': True,
+        'retract_by_answer_key': True,
+    }
 
 
 def patient_self_report_type():
@@ -1244,13 +1316,27 @@ def _record_patient_provenance(instance, patient_user_id, owned=False):
     )
 
 
-def without_cleared_history(rows, target):
+def without_cleared_history(rows, target, cross_clear=None):
     """Hide cleared results and their predecessors from derivation, not storage.
 
     Input is sorted newest first by date and ID. A later non-empty result is
     retained and becomes current even when a previous day was cleared.
+
+    A clear hides the rows of its own key: concept, source value, event and
+    field. ``cross_clear``, when given, is ``(table, key, day)`` for a clear
+    that reaches further. The rows given here then answer one field under
+    several source keys at once (#3142, the toxicity grade), and the clear was
+    written through the field's mapping: every row under another key (its
+    table, concept, source value, event or field differing), from the clear's
+    day back, is hidden as well, or a grade the patient cleared would return
+    on refresh because an importer filed it under another source value, a
+    linked event, or the other answer table. The clear's day is included,
+    because a same-day edit through the mapping wins over an imported row
+    (#3104). Rows under the clear's own key keep the rule above. The caller
+    passes the rows of that one field, never a table: a row under another
+    field's key is that field's, whatever its concept.
     """
-    _, _, concept_field, _, _, source_field, _, _ = _TARGET_CONFIG[target]
+    _, _, concept_field, date_field, _, source_field, _, _ = _TARGET_CONFIG[target]
     cleared = set()
     result = []
     event = 'measurement_event_id' if target == 'measurement' else 'observation_event_id'
@@ -1260,6 +1346,9 @@ def without_cleared_history(rows, target):
                getattr(row, event, None), getattr(row, kind, None))
         if row.value_source_value == CLEAR_VALUE:
             cleared.add(key)
-        elif key not in cleared:
+        elif key not in cleared and not (
+                cross_clear is not None
+                and (target, key) != (cross_clear[0], cross_clear[1])
+                and (getattr(row, date_field) or date.min) <= cross_clear[2]):
             result.append(row)
     return result

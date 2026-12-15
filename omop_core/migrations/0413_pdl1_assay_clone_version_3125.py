@@ -357,7 +357,7 @@ def seed_pdl1_assay_concept(apps, schema_editor):
 
 class Migration(migrations.Migration):
 
-    dependencies = [('omop_core', '0404_affirmative_answer_retraction_3030')]
+    dependencies = [('omop_core', '0412_preserve_legacy_concomitant_answer_3070')]
 
     operations = [
         migrations.RunPython(seed_pdl1_assay_concept, migrations.RunPython.noop),

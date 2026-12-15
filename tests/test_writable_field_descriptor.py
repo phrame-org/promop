@@ -657,6 +657,7 @@ _LIFECYCLE = {
     'id', 'person', 'organization', 'created_at', 'updated_at',
     'derived_at', 'derivation_version', 'user_edited_fields', 'custom_fields',
     'therapy_overrides', 'pending_source_pair_dates',
+    'legacy_preserved_fields',
 }
 
 
@@ -855,3 +856,56 @@ class TestSuggestedUnits:
         # the LOINC table carries must not offer a brace-only marker either.
         for code, unit in suggested.items():
             assert not (unit.strip().startswith('{') and unit.strip().endswith('}')), (code, unit)
+
+
+def test_a_rejected_mapping_suppresses_the_built_in_recipe():
+    """A curator's rejection must stop the fallback route to the same concept."""
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services.write_descriptor import (
+        KIND_DIRECT, build_writable_field_descriptor,
+    )
+
+    concept = ConceptFactory(concept_code='405627000', concept_name='Self consent')
+    FieldConceptMapping.objects.create(
+        field_name='consent_capability', concept=concept,
+        vocabulary_id='SNOMED', concept_code='405627000',
+        omop_table='observation', source_value='405627000',
+        value_kind='boolean', status='rejected',
+    )
+
+    entry = build_writable_field_descriptor()['consent_capability']
+
+    # The curator rejected the mapping, not the patient's ability to answer.
+    assert entry['kind'] == KIND_DIRECT
+    assert entry['writable'] is True
+    assert entry['target'] == 'patient_record'
+    assert 'projection' not in entry
+
+
+def test_an_unusable_numeric_assertion_stays_unknown_through_the_curated_read():
+    """A numeric 2 is not yes; the curated pass must not turn it into a No."""
+    from datetime import date as _date
+
+    from omop_core.models import FieldConceptMapping, Observation
+    from omop_core.services.patient_record_service import refresh_patient_record
+    from tests.factories import PersonFactory, PatientRecordFactory
+
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    concept = ConceptFactory(
+        vocabulary=VocabularyFactory(vocabulary_id='SNOMED'),
+        concept_code='74732009', concept_name='Mental disorder',
+    )
+    FieldConceptMapping.objects.create(
+        field_name='no_mental_health_disorder_status', concept=concept,
+        vocabulary_id='SNOMED', concept_code='74732009',
+        omop_table='observation', source_value='74732009',
+        value_kind='boolean', status='approved',
+    )
+    Observation.objects.create(
+        observation_id=1, person=person, observation_concept=concept,
+        observation_date=_date(2026, 2, 1), observation_type_concept_id=32817,
+        observation_source_value='74732009', value_as_number=2,
+    )
+
+    assert refresh_patient_record(person).no_mental_health_disorder_status is None

@@ -72,10 +72,13 @@ from omop_core.services.multi_answer import (  # noqa: E402
 
 def _multiple_answer_value(name, value, entry, stored):
     """The stored comma-joined form of a list answer (#2574)."""
-    from omop_core.services.multi_answer import normalise, option_values
+    from omop_core.services.multi_answer import AnswerConflict, normalise, option_values
     try:
         return normalise(
-            value, options=option_values(entry.get('options')), stored=stored)
+            value, options=option_values(entry.get('options')), stored=stored,
+            field=name)
+    except AnswerConflict as exc:
+        raise WriteRefused(f'{name}: {exc}') from exc
     except ValueError as exc:
         raise WriteRefused(
             f'{name}: {str(exc)!r} is not one of the listed answers; '
@@ -1505,6 +1508,13 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         if best_effort or scalar_projection:
             from omop_core.services.omop_projection import projection_for_descriptor
             side_effect_projections[name] = projection_for_descriptor(entry)
+        if name not in side_effect_projections and entry.get('kind') == 'direct':
+            # A No or Unknown still withdraws the answer an earlier Yes wrote
+            # when no mapping can write one now (#3184).
+            from omop_core.services.omop_projection import retract_only_projection
+            cleanup = retract_only_projection(name)
+            if cleanup is not None:
+                side_effect_projections[name] = cleanup
         if ((not entry.get('projection') or best_effort or scalar_projection
                 or profile_projection or occurrence_projection)
                 and entry.get('kind') == 'direct'):
@@ -1727,12 +1737,51 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # edit made now. A pin it already had stays.
         from omop_core.services.omop_projection import orders_current_state_answer
         current_state_echoes = set()
+        from omop_core.services.legacy_answer_preservation import (
+            preserved_fields as legacy_preserved_fields,
+        )
+        legacy_fields = legacy_preserved_fields(record)
+        legacy_echoes = {
+            name for name in direct
+            if name in legacy_fields
+            and name not in fact_dates
+            and direct[name] == previous_direct.get(name)
+        }
+        for name in list(side_effect_projections):
+            if name in legacy_echoes:
+                side_effect_projections.pop(name)
         for name, projection in list(side_effect_projections.items()):
             if (orders_current_state_answer(name, projection) and name in direct
                     and name not in fact_dates
                     and direct[name] == previous_direct.get(name)):
                 side_effect_projections.pop(name)
                 current_state_echoes.add(name)
+        # A performed-procedure answer echoed unchanged is not an answer given
+        # now either: projecting it would write another procedure for a value
+        # nobody edited, and an Unknown echo would pin the field against a
+        # later import. A pending answer is a failed projection and is
+        # retried (#3184).
+        answer_echoes = set()
+        for name, projection in list(side_effect_projections.items()):
+            if (projection.get('retract_by_answer_key') and name in direct
+                    and name not in fact_dates and name not in pending_fields
+                    and direct[name] == previous_direct.get(name)):
+                side_effect_projections.pop(name)
+                answer_echoes.add(name)
+        # An unchanged empty scalar is not a clear anybody made: the shared
+        # form echoes the whole record, so a field already empty would write a
+        # clear dated today. A clear now reaches the field's answers under
+        # other source keys for the fields that read more than one key
+        # (toxicity_grade, #3142), so an echo must not hide a real answer. A
+        # pending edit is a failed projection and is retried.
+        empty_echoes = set()
+        for name, projection in list(side_effect_projections.items()):
+            if (projection and projection.get('omop_table') in ('measurement', 'observation')
+                    and name in direct and name not in fact_dates
+                    and name not in pending_fields and direct[name] in (None, '')
+                    and direct[name] == previous_direct.get(name)):
+                side_effect_projections.pop(name)
+                empty_echoes.add(name)
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
@@ -1757,7 +1806,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         ecog_echoes = {'ecog_performance_status'} if ecog_echo else set()
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
-            - ecog_echoes - current_state_echoes
+            - ecog_echoes - current_state_echoes - answer_echoes - empty_echoes
+            - legacy_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1768,16 +1818,19 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         record.user_edited_fields = sorted(
             set(record.user_edited_fields or [])
             | (clinical_direct - pair_derived) | pair_pending)
+        from omop_core.services.legacy_answer_preservation import release as release_legacy
+        legacy_released = release_legacy(record, clinical_direct)
         remember_dates(record, pair_date_values)
         record.save(update_fields=sorted(set(direct) | unit_fields)
-                    + ['user_edited_fields', 'pending_source_pair_dates'])
+                    + ['user_edited_fields', 'pending_source_pair_dates']
+                    + (['legacy_preserved_fields'] if legacy_released else []))
         from omop_core.services.patient_record_revisions import write_record_revisions
         write_record_revisions(record, previous_direct, changed_by=changed_by)
         # An echo was written (it just matched what was there); report it as
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
-            | current_state_echoes)
+            | current_state_echoes | answer_echoes | empty_echoes | legacy_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author))

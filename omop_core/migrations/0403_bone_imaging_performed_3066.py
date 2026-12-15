@@ -22,20 +22,31 @@ Three changes:
   was done". So a False is cleared to unknown (with its pending marker, if it
   had one), and a True is marked as a pending patient answer: it has no OMOP
   fact behind it, and without the marker the next refresh would clear it like
-  any derived value with no evidence. A False the patient had entered (it
-  carries the marker) is cleared too: "No" to the old question did not say no
-  imaging was done, and an abnormal result even implies it was. The migration
-  logs the two kinds of False separately. The carried True is not projected
-  here; it becomes a procedure when the answer is saved again.
+  any derived value with no evidence. A False the patient had entered is
+  cleared too (it carries the marker, or the field history records it when a
+  successful projection had already cleared the marker): "No" to the old
+  question did not say no imaging was done, and an abnormal result even implies
+  it was. The migration logs the two kinds of False separately. Known limit: a
+  dated No against a value that was already False changes nothing, so it leaves
+  neither a marker nor a revision, and is still read as the default; the OMOP
+  row it projected cannot tell it apart from an imported result under the same
+  concept. The carried True is not projected here; it becomes a procedure when
+  the answer is saved again.
 
 There is no reverse for the data: the old meaning was wrong for the field, and
-a cleared default cannot be told apart from a cleared answer.
+a cleared default cannot be told apart from a cleared answer. Rather than
+silently no-op, the reverse refuses once answers exist (as 0347 does): a
+reverse followed by a forward run would clear every pending False and mark
+every procedure-derived True as pending.
 """
 import logging
 
 from django.db import migrations, models
+from django.db.models import OuterRef, Q, Subquery
 
 logger = logging.getLogger(__name__)
+
+ACTOR = 'migration:0403'
 
 FIELD = 'bone_imaging_result'
 OLD_PAIR = ('LOINC', '24646-7')
@@ -127,13 +138,28 @@ def correct_mapping(apps, schema_editor):
 
 
 def carry_answers(apps, schema_editor):
+    alias = schema_editor.connection.alias
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
+    RecordRevision = apps.get_model('omop_core', 'RecordRevision')
 
     cleared_default = cleared_answer = carried = 0
+    revisions = []
+    # A No is not always pending: a successful projection through the old
+    # Observation mapping cleared its marker at write time. The field history
+    # is then the only trace of an authored No, and it tells it apart from the
+    # column's old default, which was never an answer (#3205). Only the latest
+    # revision counts: a No the patient later corrected to Yes says nothing
+    # about a False that an import brought back afterwards. Ordered by time,
+    # not id: a copied patient keeps the original ``changed_at`` but gets new
+    # ids newest-first.
+    latest_answer = (RecordRevision.objects.using(alias)
+                     .filter(patient_record_id=OuterRef('pk'), field=FIELD)
+                     .order_by('-changed_at', '-pk').values('new_value')[:1])
     # Locked: the pending list is rewritten whole, so a concurrent PATCH that
     # adds another field's marker between the read and the save must wait.
-    rows = (PatientRecord.objects.select_for_update()
+    rows = (PatientRecord.objects.using(alias).select_for_update()
             .filter(**{f'{FIELD}__isnull': False})
+            .annotate(latest_answer=Subquery(latest_answer))
             .only('pk', FIELD, 'user_edited_fields'))
     for record in rows.iterator(chunk_size=500):
         edited = list(record.user_edited_fields or [])
@@ -143,24 +169,59 @@ def carry_answers(apps, schema_editor):
             edited.append(FIELD)
             carried += 1
         else:
+            old_value = getattr(record, FIELD)
             setattr(record, FIELD, None)
-            if FIELD in edited:
+            if FIELD in edited or record.latest_answer == 'False':
                 # An explicit "No" to the old question: it did not say no
                 # imaging was done either (an abnormal result implies imaging).
                 cleared_answer += 1
+                # The cleared answer leaves no trace in the record, so keep it
+                # in the field history like 0321, 0346 and 0388 do. The column's
+                # old default False was never an answer and is not history.
+                revisions.append(RecordRevision(
+                    patient_record_id=record.pk, field=FIELD, changed_by=ACTOR,
+                    old_value=str(old_value), new_value=None,
+                ))
             else:
                 cleared_default += 1
             edited = [name for name in edited if name != FIELD]
         record.user_edited_fields = edited
         # Historical models: no save() override, no refresh signal.
         record.save(update_fields=[FIELD, 'user_edited_fields'])
+        if len(revisions) >= 500:
+            RecordRevision.objects.using(alias).bulk_create(revisions, batch_size=500)
+            revisions = []
+    if revisions:
+        RecordRevision.objects.using(alias).bulk_create(revisions, batch_size=500)
     if cleared_default or cleared_answer or carried:
         logger.info(
-            '%s: cleared to unknown %d default False value(s) and %d False '
-            'answer(s) the patient had entered; kept %d True answer(s) as '
+            '%s: cleared to unknown %d default False value(s) and %d authored '
+            'False answer(s); kept %d True answer(s) as '
             'pending patient answers (#3066)',
             FIELD, cleared_default, cleared_answer, carried,
         )
+
+
+def refuse_reverse(apps, schema_editor):
+    """Refuse to reverse once an answer exists.
+
+    The forward pass cannot be undone: it cleared answers and added markers it
+    did not record. A reverse that no-ops would let the next forward run apply
+    the legacy rule again, clearing every pending False (now a real "no imaging
+    performed") and marking every procedure-derived True as pending. Mirrors
+    0347.refuse_if_nulls: stop instead of rewriting answers silently.
+    """
+    alias = schema_editor.connection.alias
+    PatientRecord = apps.get_model('omop_core', 'PatientRecord')
+    with schema_editor.connection.cursor() as cursor:
+        cursor.execute('LOCK TABLE public.patient_record IN ACCESS EXCLUSIVE MODE')
+    answered = PatientRecord.objects.using(alias).filter(
+        Q(**{f'{FIELD}__isnull': False}) | Q(user_edited_fields__contains=[FIELD])
+    )
+    if answered.exists():
+        raise RuntimeError(
+            f'Refusing to reverse {FIELD}: answers exist, and the next forward '
+            'run would clear them or mark them pending.')
 
 
 class Migration(migrations.Migration):
@@ -176,5 +237,5 @@ class Migration(migrations.Migration):
             field=models.PositiveSmallIntegerField(blank=True, null=True),
         ),
         migrations.RunPython(correct_mapping, migrations.RunPython.noop),
-        migrations.RunPython(carry_answers, migrations.RunPython.noop),
+        migrations.RunPython(carry_answers, refuse_reverse),
     ]

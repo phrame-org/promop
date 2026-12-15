@@ -53,7 +53,7 @@ from omop_core.services.pre_existing_conditions import suppress_attestation_with
 # them would put a line on every record and say nothing about its values.
 IGNORED_FIELDS = frozenset({
     'id', 'person', 'organization', 'derivation_version', 'derived_at',
-    'created_at', 'updated_at',
+    'created_at', 'updated_at', 'legacy_preserved_fields',
 })
 
 # The preview prints no values, stored or re-derived: only which field of

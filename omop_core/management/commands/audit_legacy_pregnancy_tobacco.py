@@ -98,7 +98,8 @@ def source_state_for(field, person_id, source_states,
             state = combined
     return state
 
-_TOBACCO_CODES = ('72166-2', '266919005', '8517006', '77176002')
+# 110483000 Tobacco user (#3070): the reviewed presence answer, inverted on read.
+_TOBACCO_CODES = ('72166-2', '266919005', '8517006', '77176002', '110483000')
 _PREGNANCY_CODES = ('2106-3',)
 
 def _revisions(field_name, ids=None):
@@ -159,6 +160,20 @@ def _tobacco_supports_true(row):
     source code; a recognised conflict is not evidence of True (it becomes a
     source conflict).
     """
+    if '110483000' in (row['concept_code'], row['source_value']):
+        # The reviewed concept carries the presence answer: True = tobacco user.
+        # Same precedence as the derivation's decoder: string, coded answer,
+        # then a FHIR valueBoolean number.
+        for raw in (row['string'], row.get('answer_code'), row.get('answer_name'),
+                    row.get('number')):
+            if raw in (None, ''):
+                continue
+            text = str(raw).strip().casefold()
+            if text in ('true', 'yes', '1') or raw == 1:
+                return False
+            if text in ('false', 'no', '0') or raw == 0:
+                return True
+        return None
     answer = _TOBACCO_ANSWER_STATE.get(row['answer_code'])
     if answer is not None:
         return answer
@@ -230,9 +245,37 @@ def _source_state(ids=None):
             'person_id', 'observation_date', 'observation_id',
             'observation_concept__concept_code', 'observation_source_value',
             'value_as_concept__concept_code', 'value_as_concept__concept_name',
-            'value_as_string',
+            'value_as_string', 'value_as_number',
         )
     )
+    # FHIR ingestion stores its coded answers as Measurement rows, so a reviewed
+    # tobacco answer can live in either table (#3070).
+    from omop_core.models import Measurement
+    measurement_rows = (
+        Measurement.objects.filter(is_erroneous=False)
+        .filter(
+            Q(measurement_concept__concept_code__in=_TOBACCO_CODES)
+            | Q(measurement_source_value__in=_TOBACCO_CODES)
+        )
+    )
+    if ids is not None:
+        measurement_rows = measurement_rows.filter(person_id__in=list(ids))
+    for row in measurement_rows.values(
+            'person_id', 'measurement_date', 'measurement_id',
+            'measurement_concept__concept_code', 'measurement_source_value',
+            'value_as_concept__concept_code', 'value_as_concept__concept_name',
+            'value_as_string', 'value_as_number'):
+        tobacco_rows.append({
+            'person_id': row['person_id'],
+            'observation_date': row['measurement_date'],
+            'observation_id': row['measurement_id'],
+            'observation_concept__concept_code': row['measurement_concept__concept_code'],
+            'observation_source_value': row['measurement_source_value'],
+            'value_as_concept__concept_code': row['value_as_concept__concept_code'],
+            'value_as_concept__concept_name': row['value_as_concept__concept_name'],
+            'value_as_string': row['value_as_string'],
+            'value_as_number': row['value_as_number'],
+        })
     tobacco = {
         person: _tobacco_supports_true({
             'concept_code': row['observation_concept__concept_code'],
@@ -240,6 +283,7 @@ def _source_state(ids=None):
             'answer_code': row['value_as_concept__concept_code'],
             'answer_name': row['value_as_concept__concept_name'],
             'string': row['value_as_string'],
+            'number': row.get('value_as_number'),
         })
         for person, row in _latest_by_person([
             {**row, 'date': row['observation_date'], 'id': row['observation_id']}

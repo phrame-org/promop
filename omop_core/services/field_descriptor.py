@@ -38,6 +38,7 @@ from omop_core.services.formula_evaluator import validate_formula
 _INTERNAL_FIELDS = frozenset({
     'id', 'person', 'organization', 'created_at', 'updated_at',
     'derivation_version', 'derived_at', 'user_edited_fields',
+    'legacy_preserved_fields',
     # Redundant generic therapy fields — duplicated by per-line fields.
     'therapy_intent', 'reason_for_discontinuation',
     # Renamed field — replaced by remission_duration.
@@ -263,6 +264,7 @@ _TAB_DISEASE = frozenset({
     'oncotype_dx_score', 'test_methodology', 'test_date', 'test_specimen_type',
     'report_interpretation', 'genetic_mutations',
     'breast_tumor_laterality', 'breast_tumor_location',
+    'distant_metastasis_sites', #3069
     # Lymphoma
     'tumor_grade', 'gelf_criteria_status', 'flipi_score', 'flipi_risk_category',
     'flipi_score_options', 'bulky_disease', 'b_symptoms',

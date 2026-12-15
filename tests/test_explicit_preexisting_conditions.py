@@ -275,3 +275,93 @@ def test_ordinary_patch_refuses_a_removed_category(editor):
 
     assert response.status_code == 400
     assert 'no longer offered' in str(response.data)
+
+
+# --- the request-free service an embedding host calls (cancerbot#5925) -------------
+
+def test_store_answer_records_categories_without_a_request():
+    """CB's migration writes through the shared writer, not a copied one."""
+    from omop_core.api.preexisting_conditions import store_answer
+    from omop_core.models import RecordRevision
+
+    record = PatientRecordFactory(no_pre_existing_conditions=None, preexisting_conditions=None)
+    PreExistingConditionCategory.objects.get_or_create(code='cardiacIssues', defaults={'title': 'Cardiac Issues'})
+
+    stored = store_answer(
+        record, action='set_categories', categories=['cardiacIssues'],
+        source='host-explicit', changed_by='cb-migration:5925',
+    )
+
+    assert stored.preexisting_conditions == ['cardiacIssues']
+    assert stored.no_pre_existing_conditions is None
+    assert RecordRevision.objects.filter(
+        patient_record=record, field='preexisting_conditions',
+        changed_by='cb-migration:5925',
+    ).exists()
+
+
+def test_store_answer_records_a_blanket_none_answer():
+    from omop_core.api.preexisting_conditions import store_answer
+
+    record = PatientRecordFactory(no_pre_existing_conditions=None, preexisting_conditions=None)
+
+    stored = store_answer(record, action='set_none', source='host-explicit',
+                          changed_by='cb-migration:5925')
+
+    assert stored.no_pre_existing_conditions is True
+    assert PreexistingConditionsAttestation.objects.get(person=record.person).source == 'host-explicit'
+
+
+def test_store_answer_refuses_an_unknown_or_removed_category():
+    from rest_framework import serializers
+
+    from omop_core.api.preexisting_conditions import store_answer
+
+    record = PatientRecordFactory(no_pre_existing_conditions=None, preexisting_conditions=None)
+
+    with pytest.raises(serializers.ValidationError):
+        store_answer(record, action='set_categories', categories=['notACategory'],
+                     source='host-explicit', changed_by='cb-migration:5925')
+    with pytest.raises(serializers.ValidationError):
+        store_answer(record, action='set_categories', categories=['performanceStatus'],
+                     source='host-explicit', changed_by='cb-migration:5925')
+
+
+def test_store_answer_refuses_an_unknown_action_before_touching_the_record():
+    from rest_framework import serializers
+
+    from omop_core.api.preexisting_conditions import store_answer
+
+    record = PatientRecordFactory(no_pre_existing_conditions=True, preexisting_conditions=[])
+    with pytest.raises(serializers.ValidationError):
+        store_answer(record, action='set_nonee', source='host-explicit',
+                     changed_by='cb-migration:5925')
+    record.refresh_from_db()
+    assert record.no_pre_existing_conditions is True
+
+
+def test_store_answer_compares_each_supplied_expectation():
+    from omop_core.api.preexisting_conditions import AnswerChanged, store_answer
+
+    record = PatientRecordFactory(no_pre_existing_conditions=True, preexisting_conditions=[])
+    with pytest.raises(AnswerChanged):
+        store_answer(record, action='confirm_none', source='host-explicit',
+                     changed_by='x', expected_flag=False)
+    with pytest.raises(AnswerChanged):
+        store_answer(record, action='confirm_none', source='host-explicit',
+                     changed_by='x', expected_categories=['cardiacIssues'])
+
+
+def test_store_answer_refuses_a_non_list_category_payload():
+    from rest_framework import serializers
+
+    from omop_core.api.preexisting_conditions import store_answer
+
+    record = PatientRecordFactory(no_pre_existing_conditions=None, preexisting_conditions=None)
+    PreExistingConditionCategory.objects.get_or_create(code='cardiacIssues', defaults={'title': 'Cardiac Issues'})
+    for bad in ({'cardiacIssues': False}, ['cardiacIssues', 3]):
+        with pytest.raises(serializers.ValidationError):
+            store_answer(record, action='set_categories', categories=bad,
+                         source='host-explicit', changed_by='cb-migration:5925')
+    record.refresh_from_db()
+    assert record.preexisting_conditions in (None, [])

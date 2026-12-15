@@ -35,6 +35,7 @@ from omop_core.services.pk import LOCAL_CONCEPT_MIN_ID
 from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
     CONCEPT_DRUG_EXPOSURE_FIELD,
+    SUGGESTED_FIELD_CODES,
     WEARABLE_CONCEPT_CODE, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
     WEARABLE_TREND_IMPROVING_PCT, WEARABLE_TREND_DECLINING_PCT,
 )
@@ -298,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 52
+DERIVATION_VERSION = 59
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -370,6 +371,9 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # when a fact exists, and a per-site clear is that answer's explicit empty
     # set, so the record's value is changed only by data written for it.
     'breast_tumor_laterality', 'breast_tumor_location',
+    # Sites of distant metastasis (#3069). User-entered like the breast
+    # attributes: a reviewed per-answer set recipe reads its facts back.
+    'distant_metastasis_sites',
     # Qualitative organ-function answers (#5986). User-entered, never derived:
     # imported labs must not become a Yes/No. Listed for descriptor coverage,
     # not in _OMOP_DERIVED_FIELDS, so a refresh cannot clear an answer.
@@ -1115,11 +1119,36 @@ _BEHAVIOR_MEASUREMENT_FIELDS = {
 _ASSERTION_FIELDS = {
     '2106-3': ('pregnancy_test_result_value', 'string'),
     '8659-8': ('contraceptive_use', 'boolean'),
-    '75985-6': ('consent_capability', 'boolean'),
     '74014-2': ('caregiver_availability_status', 'boolean'),
+    '82593-5': ('no_geographic_exposure_risk', 'inverse_boolean'),
+    # Lifestyle and self-assessment answers (#3070, cancerbot#5925). The three
+    # LOINC codes this registry used before (75985-6, 75618-3, 74204-0) are not
+    # in the vocabulary, so no reviewed mapping could point at them; the SME
+    # decision replaced them with these concepts. They stay below as read-only
+    # legacy aliases: a fact an import wrote with one of those source values
+    # still answers the field, while the editor can only write the new concept.
+    #
+    # `consent_capability` asks whether the patient can consent, and SNOMED
+    # 4231836 (Self consent) says consent is the patient's own: a Yes answers
+    # the question directly, a No says consent is not self-given. Only a value
+    # a patient actually answered is written (CB migrates an answered False),
+    # so the fact never invents a refusal for someone who was never asked.
+    '405627000': ('consent_capability', 'boolean'),
+    # The stored columns are the negations; each fact carries the presence
+    # answer the concept names, hence `inverse_boolean`.
+    '74732009': ('no_mental_health_disorder_status', 'inverse_boolean'),
+    '424848002': ('no_substance_use_status', 'inverse_boolean'),
+    '110483000': ('no_tobacco_use_status', 'inverse_boolean'),
+    # Locally minted (#3070, migration 0410): no standard concept asserts
+    # "takes concomitant medication" as a Yes/No answer. The drug-name text
+    # field (LOINC 52418-1) cannot be derived from a bare Yes, so it keeps its
+    # own mapping and this one answers the presence question.
+    'hko:concomitant-medication': ('no_concomitant_medication_status', 'inverse_boolean'),
+    # Legacy read aliases (#5925): invalid LOINC codes, kept so a fact an
+    # import wrote under one is still read instead of silently dropped.
+    '75985-6': ('consent_capability', 'boolean'),
     '75618-3': ('no_mental_health_disorder_status', 'inverse_boolean'),
     '74204-0': ('no_substance_use_status', 'inverse_boolean'),
-    '82593-5': ('no_geographic_exposure_risk', 'inverse_boolean'),
     # Locally minted (#785, migrations 0180/0181). No Athena code says which
     # drug class the disease is refractory to, so these are the curated answer
     # to that question. _get_cll_data still infers the same fields from drug
@@ -1148,6 +1177,9 @@ _CURATED_REFRACTORY_CODES = {
 }
 
 _ASSERTION_DETAIL_FIELDS = {
+    # The note beside the recreational-drug answer, on the same fact (#3070).
+    '424848002': 'substance_use_details',
+    # Legacy alias (#5925), same row shape.
     '74204-0': 'substance_use_details',
     '82593-5': 'geographic_exposure_risk_details',
 }
@@ -1291,12 +1323,22 @@ class OmopSnapshot:
     # Raw source-input history, including tombstones. Generic filtering is keyed
     # by concept+source and cannot clear an older legacy SCT concept by source.
     clinical_input_observations: list | None = None
+    # Assertion rows before cleared-history filtering: a real clear tombstone
+    # must still tell the assertion reader that the reviewed answer was cleared
+    # (and suppress a legacy questionnaire answer, #3070 follow-up).
+    assertion_rows: list | None = None
     cancer_detail_rows: list = dataclasses.field(default_factory=list, compare=False)
     # Per-refresh memo of the LOINC → lab field routing (``_lab_routing``).
     lab_routing_cache: dict = dataclasses.field(default_factory=dict, compare=False)
     # Per-refresh memo of the SLiM scan's per-criterion answer, shared by the
     # section extractor and the refresh's explicit recompute argument (#2885).
     slim_components_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+    # Per-refresh dict of approved per-answer set mappings (#3069), read once
+    # in _build_snapshot so the import read-back adds no per-field query.
+    answer_set_mappings: dict | None = None
+    # Per-refresh memo of the grade rows toxicity_grade is read from, asked for
+    # by the section extractor and by the curated pass (#3142).
+    toxicity_grade_cache: dict = dataclasses.field(default_factory=dict, compare=False)
 
 
 def _first_by_code(snapshot: OmopSnapshot, code: str, table: str = 'measurement'):
@@ -1526,12 +1568,26 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     # The answer-set reader needs a clear row, which the filter below removes.
     # Only the field's own keyed rows are kept: every other observation is of
     # no use to it and would be a second reference to the whole table.
-    from omop_core.services.answer_set_projection import SOURCE_PREFIX as ANSWER_SET_PREFIX
+    from omop_core.services.answer_set_projection import (
+        SOURCE_PREFIXES as ANSWER_SET_PREFIXES, approved_set_mappings,
+    )
+    answer_set_prefixes = tuple(ANSWER_SET_PREFIXES.values())
     answer_set_observations = [
         o for o in observations
-        if (o.observation_source_value or '').startswith(ANSWER_SET_PREFIX)
+        if (o.observation_source_value or '').startswith(answer_set_prefixes)
     ]
     cancer_detail_rows = measurements + observations
+    assertion_codes = frozenset(_ASSERTION_FIELDS)
+    assertion_rows = []
+    for row in cancer_detail_rows:
+        if isinstance(row, Measurement):
+            concept_code = getattr(row.measurement_concept, 'concept_code', None)
+            source_value = row.measurement_source_value
+        else:
+            concept_code = getattr(row.observation_concept, 'concept_code', None)
+            source_value = row.observation_source_value
+        if concept_code in assertion_codes or source_value in assertion_codes:
+            assertion_rows.append(row)
     measurements = without_cleared_history(measurements, 'measurement')
     observations = without_cleared_history(observations, 'observation')
 
@@ -1548,11 +1604,13 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
         death=death,
         death_date_assertion=death_date_assertion,
         cancer_detail_rows=cancer_detail_rows,
+        assertion_rows=assertion_rows,
         cytogenetic_observations=cytogenetic_observations,
         breast_measurements=breast_measurements,
         answer_set_observations=answer_set_observations,
         cleared_observations=cleared_observations,
         cleared_measurements=cleared_measurements,
+        answer_set_mappings=approved_set_mappings(),
         clinical_input_observations=clinical_input_observations,
         meas_by_code=meas_by_code,
         obs_by_code=obs_by_code,
@@ -1737,10 +1795,11 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
     from omop_core.services.omop_projection import curated_values_from_snapshot
     values = {}
     mapped_dates = {}
+    mapped_rows = {}
     for field, value in curated_values_from_snapshot(
         snapshot, confirmed_clinical_fields=confirmed_inputs,
         ecog_reference=ecog_reference, pair_ecog=pair_ecog,
-        dates_out=mapped_dates,
+        dates_out=mapped_dates, rows_out=mapped_rows,
     ).items():
         if seen is not None:
             seen.add(field)
@@ -1756,6 +1815,16 @@ def _curated_values(patient_info, snapshot, lab_derived_fields, confirmed_inputs
                 mapped_date = (mapped[0] or date.min) if mapped else None
                 extractor_date = tox_row.observation_date or date.min
                 if mapped_date is None or mapped_date < extractor_date:
+                    continue
+            # A mapped row can still be hidden by the clear, or compete with a
+            # grade the extractor kept, when it sits under another event link
+            # or table. The curated reader indexes by concept and source alone,
+            # so check its own row by the full key (#3142).
+            clear = _toxicity_grade_clear(snapshot)
+            row = mapped_rows.get(field)
+            if clear is not None and row is not None:
+                table, key, day = _toxicity_row_clear_key(row)
+                if (table, key) != (clear[0], clear[1]) and (day or date.min) <= clear[2]:
                     continue
         if field == 'bone_lesions':
             # The MM extractor owns this field now: it normalizes a count to
@@ -1811,6 +1880,15 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         pending_custom = custom_field_values.pending_values(patient_info)
         previous_custom_fields = dict(patient_info.custom_fields or {})
         previous_user_edited = list(patient_info.user_edited_fields or [])
+        from omop_core.services.legacy_answer_preservation import (
+            PRESERVED_FIELDS as _LEGACY_PRESERVED_FIELDS,
+            preserved_fields as _legacy_preserved_fields,
+        )
+        legacy_values = {
+            field: getattr(patient_info, field)
+            for field in _legacy_preserved_fields(patient_info)
+            if hasattr(patient_info, field)
+        }
         # A pending clearance of the count supersedes the count facts it clears
         # until the projection lands; they may still say "2". Presence-only
         # facts are not superseded and still answer the bone arm.
@@ -2056,6 +2134,26 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             patient_info.ecog_assessment_date = None
         patient_info.user_edited_fields = sorted(
             (set(still_orphaned) - course_values.keys()) | pending_custom_keys)
+
+        # Carry legacy unbacked answers through derivation, separately from
+        # pending edits: a derived fact, an explicit clear/unusable assertion
+        # or an authored edit supersedes the carried value and releases it.
+        assertion_clears = {
+            field for field, (_row_date, _row_id, code, row)
+            in _latest_assertion_rows(snapshot).items()
+            if _assertion_value(row, _ASSERTION_FIELDS[code][1]) is None
+        }
+        remaining_legacy = []
+        for field, previous_value in legacy_values.items():
+            if (field not in _LEGACY_PRESERVED_FIELDS
+                    or field in user_edited
+                    or field in derived_fields
+                    or field in assertion_clears):
+                continue
+            if previous_value is not None:
+                setattr(patient_info, field, previous_value)
+                remaining_legacy.append(field)
+        patient_info.legacy_preserved_fields = sorted(remaining_legacy)
 
         patient_info.derivation_version = DERIVATION_VERSION
         patient_info.derived_at = timezone.now()
@@ -3354,15 +3452,21 @@ def _get_performed_procedure_data(person: Person, snapshot: OmopSnapshot = None)
     """True for each field whose procedure hierarchy holds a performed procedure.
 
     A procedure counts when it is not entered in error and is not dated in the
-    future (a scheduled study has not been performed). Nothing is returned for
-    a field whose root is not in the loaded vocabulary, nor for a field with no
-    matching procedure: both leave the field unknown, never No.
+    future (a scheduled study has not been performed). The patient's own answer
+    is exempt from that gate: it is dated on the client's calendar day, which
+    can be the server's tomorrow, and it states the imaging happened rather than
+    scheduling it (#3184). Nothing is returned for a field whose root is not in
+    the loaded vocabulary, nor for a field with no matching procedure: both
+    leave the field unknown, never No.
     """
     snapshot = snapshot or _build_snapshot(person)
     today = timezone.localdate()
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+    answer_keys = {pinned_projection_source_value(f) for f in PERFORMED_PROCEDURE_ROOT_CODES}
     performed = [
         proc for proc in snapshot.procedures
-        if not proc.is_erroneous and proc.procedure_date and proc.procedure_date <= today
+        if not proc.is_erroneous and proc.procedure_date
+        and (proc.procedure_date <= today or proc.procedure_source_value in answer_keys)
     ]
     data = {}
     for field, root_code in PERFORMED_PROCEDURE_ROOT_CODES.items():
@@ -5281,26 +5385,152 @@ def _get_staging_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     return data
 
 
-def _latest_toxicity_observation(snapshot):
-    """The newest observation ``_get_bc_clinical_data`` reads for toxicity_grade.
+# The finding a treatment-related toxicity is graded by (#3104): the CTCAE
+# grade finding, SNOMED 446401000124104 (OMOP 763789), as (vocabulary, code).
+TOXICITY_GRADE_CONCEPT = SUGGESTED_FIELD_CODES['toxicity_grade'][::-1]
 
-    The snapshot is newest first, so the first name match is the answer, even
-    when it carries no value (an empty answer is still the latest one).
+
+def _is_toxicity_grade_row(observation) -> bool:
+    """Whether *observation* can answer ``toxicity_grade``.
+
+    The CTCAE grade finding by vocabulary and code, so the row is read however
+    the concept is named; or a concept whose name says it is a grade:
+    ``toxicity grade`` (the rows written before #3104) or an adverse event
+    that is a grade. The CTCAE finding's own name contains ``adverse event``,
+    so matching that alone let any adverse-event observation with a number
+    answer the field (#3142).
     """
-    tox_obs = next(
-        (o for o in snapshot.observations
-         if o.observation_concept and o.observation_concept.concept_name
-         and 'toxicity grade' in o.observation_concept.concept_name.lower()),
-        None,
-    )
-    if tox_obs is None:
-        tox_obs = next(
-            (o for o in snapshot.observations
-             if o.observation_concept and o.observation_concept.concept_name
-             and 'adverse event' in o.observation_concept.concept_name.lower()),
-            None,
-        )
-    return tox_obs
+    concept = observation.observation_concept
+    if not concept:
+        return False
+    if (concept.vocabulary_id, concept.concept_code) == TOXICITY_GRADE_CONCEPT:
+        return True
+    name = (concept.concept_name or '').lower()
+    return ('toxicity grade' in name
+            or ('adverse event' in name and 'grade' in name))
+
+
+def _toxicity_grade_clear(snapshot):
+    """The newest clear written through the toxicity mapping, as ``(table, key, day)``.
+
+    ``key`` is the four-part ``(concept, source, event, field)`` key of the
+    clear row, the one ``without_cleared_history`` compares.
+
+    Called once the snapshot is known to hold a grade row. A clear hides the
+    rows of its own key; the grade also arrives under other source keys, which
+    that clear has to reach too, or a refresh brings back the grade the
+    patient cleared (#3142). Only this field's clear does: one written through
+    another field's mapping belongs to that field, at the same concept or
+    not. The approved mapping names the key, and the table the projector wrote
+    the clear to. A clear written before the mapping left its old concept
+    (migration 0395) stays under that key, which is no longer the field's.
+
+    ``None`` without such a clear. The mapping is not looked up unless the
+    person has a clear row; the answer stays on the snapshot, because one
+    refresh asks twice.
+    """
+    from omop_core.models import FieldConceptMapping
+    from omop_core.services.omop_projection import CLEAR_VALUE, _TARGET_CONFIG
+    from omop_core.services.write_descriptor import mapping_target_for
+    if 'clear' in snapshot.toxicity_grade_cache:
+        return snapshot.toxicity_grade_cache['clear']
+    clear = None
+    raw = snapshot.cancer_detail_rows
+    if any(row.value_source_value == CLEAR_VALUE for row in raw):
+        mapping = (FieldConceptMapping.objects
+                   .filter(field_name='toxicity_grade', status='approved', concept__isnull=False)
+                   .values('omop_table', 'concept_id', 'concept__concept_code', 'source_value')
+                   .first())
+        table = mapping_target_for(mapping['omop_table']) if mapping else None
+        if table in ('measurement', 'observation'):
+            key = (mapping['concept_id'],
+                   mapping['source_value'] or mapping['concept__concept_code'])
+            model, pk_field, concept_field, date_field, _type, source_field, _num, _str = (
+                _TARGET_CONFIG[table])
+            event = 'measurement_event_id' if table == 'measurement' else 'observation_event_id'
+            kind = ('meas_event_field_concept_id' if table == 'measurement'
+                    else 'obs_event_field_concept_id')
+            clears = [row for row in raw
+                      if isinstance(row, model) and row.value_source_value == CLEAR_VALUE
+                      and (getattr(row, concept_field), getattr(row, source_field)) == key
+                      and getattr(row, date_field)]
+            if clears:
+                # The clear's own key includes the event and field columns, the
+                # same four the history filter compares: a grade under the
+                # mapping key but another event link is a different key
+                # (#3142), and a later same-day grade under this key stays.
+                row = max(clears, key=lambda r: (getattr(r, date_field) or date.min,
+                                                  getattr(r, pk_field) or 0))
+                clear = (table, (getattr(row, concept_field), getattr(row, source_field),
+                                 getattr(row, event, None), getattr(row, kind, None)),
+                         getattr(row, date_field) or date.min)
+    snapshot.toxicity_grade_cache['clear'] = clear
+    return clear
+
+
+def _toxicity_grade_rows(snapshot):
+    """The grade rows ``toxicity_grade`` is read from, newest first.
+
+    Only the grade rows, and only for this field: the snapshot keeps every
+    row, so a created field mapped to the grade concept keeps its own answers
+    under its own key (#3142). A grade under another source key that is not
+    later than the field's clear is left out here.
+    """
+    if 'rows' not in snapshot.toxicity_grade_cache:
+        from omop_core.services.omop_projection import without_cleared_history
+        rows = [o for o in snapshot.observations if _is_toxicity_grade_row(o)]
+        if rows:
+            clear = _toxicity_grade_clear(snapshot)
+            if clear is not None:
+                rows = without_cleared_history(rows, 'observation', cross_clear=clear)
+        snapshot.toxicity_grade_cache['rows'] = rows
+    return snapshot.toxicity_grade_cache['rows']
+
+
+def _toxicity_row_clear_key(row):
+    """One stored row's ``(table, full key, day)``, as the clear compares them."""
+    if isinstance(row, Measurement):
+        return ('measurement',
+                (row.measurement_concept_id, row.measurement_source_value,
+                 row.measurement_event_id, row.meas_event_field_concept_id),
+                row.measurement_date)
+    return ('observation',
+            (row.observation_concept_id, row.observation_source_value,
+             row.observation_event_id, row.obs_event_field_concept_id),
+            row.observation_date)
+
+
+def _toxicity_clear_hides_row(clear, row):
+    """Whether the toxicity clear hides *row*, for the provisional pass.
+
+    The full refresh keeps every row in the shared snapshot and orders only the
+    grade rows in the toxicity reader. The provisional pass filters its own
+    rows first, so it needs the same test: a row under the clear's own full key
+    keeps the ordinary rule, while another key or table at or before the clear
+    day is hidden. A field that writes under its own ``custom:`` or
+    ``patient-record:`` key is not toxicity's to hide (#3142).
+    """
+    if clear is None:
+        return False
+    table, key, day = _toxicity_row_clear_key(row)
+    if (table, key) == (clear[0], clear[1]) or (day or date.min) > clear[2]:
+        return False
+    source = key[1] or ''
+    if source.startswith(('custom:', 'patient-record:')):
+        return False
+    if isinstance(row, Observation) and _is_toxicity_grade_row(row):
+        return True
+    return (key[0], key[1]) == (clear[1][0], clear[1][1])
+
+
+def _latest_toxicity_observation(snapshot):
+    """The newest observation that can answer ``toxicity_grade``.
+
+    The rows are newest first, so the first is the answer, even when it
+    carries no value (an empty answer is still the latest one).
+    """
+    rows = _toxicity_grade_rows(snapshot)
+    return rows[0] if rows else None
 
 
 def _get_bc_clinical_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -5503,22 +5733,51 @@ def _latest_assertion_rows(snapshot: OmopSnapshot) -> dict:
     suppress an older valid one rather than resurrecting it. Held separately so
     the curated reader can apply the same precedence without parsing twice.
     """
-    # Only collect rows matching known assertion codes (O(K) instead of O(N))
+    # Only collect rows matching known assertion codes (O(K) instead of O(N)).
+    # The snapshot's raw assertion rows keep clear tombstones, which the
+    # cleared-history filter removes from the indexes.
     _assertion_codes = set(_ASSERTION_FIELDS.keys())
-    meas_by_code = getattr(snapshot, 'meas_by_code', {})
-    meas_by_source = getattr(snapshot, 'meas_by_source', {})
-    obs_by_code = getattr(snapshot, 'obs_by_code', {})
-    obs_by_source = getattr(snapshot, 'obs_by_source', {})
     rows = []
-    for code in _assertion_codes:
-        for m in meas_by_code.get(code, ()):
-            rows.append((m.measurement_date, m.measurement_id, code, m))
-        for m in meas_by_source.get(code, ()):
-            rows.append((m.measurement_date, m.measurement_id, code, m))
-        for o in obs_by_code.get(code, ()):
-            rows.append((o.observation_date, o.observation_id, code, o))
-        for o in obs_by_source.get(code, ()):
-            rows.append((o.observation_date, o.observation_id, code, o))
+    if getattr(snapshot, 'assertion_rows', None) is not None:
+        for row in snapshot.assertion_rows:
+            if isinstance(row, Measurement):
+                row_date, row_id = row.measurement_date, row.measurement_id
+                concept_code = getattr(row.measurement_concept, 'concept_code', None)
+                source_value = row.measurement_source_value
+            else:
+                row_date, row_id = row.observation_date, row.observation_id
+                concept_code = getattr(row.observation_concept, 'concept_code', None)
+                source_value = row.observation_source_value
+            # A created or pinned field writes under its own key. It may share
+            # the assertion concept, but its answer (or clear) is not this
+            # field's: do not let it answer or hide a reviewed assertion.
+            if (source_value or '').startswith(('custom:', 'patient-record:')):
+                continue
+            for code in (concept_code, source_value):
+                if code in _assertion_codes:
+                    rows.append((row_date, row_id, code, row))
+    else:
+        meas_by_code = getattr(snapshot, 'meas_by_code', {})
+        meas_by_source = getattr(snapshot, 'meas_by_source', {})
+        obs_by_code = getattr(snapshot, 'obs_by_code', {})
+        obs_by_source = getattr(snapshot, 'obs_by_source', {})
+        for code in _assertion_codes:
+            for m in meas_by_code.get(code, ()):
+                if not (m.measurement_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((m.measurement_date, m.measurement_id, code, m))
+            for m in meas_by_source.get(code, ()):
+                if not (m.measurement_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((m.measurement_date, m.measurement_id, code, m))
+            for o in obs_by_code.get(code, ()):
+                if not (o.observation_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((o.observation_date, o.observation_id, code, o))
+            for o in obs_by_source.get(code, ()):
+                if not (o.observation_source_value or '').startswith(
+                        ('custom:', 'patient-record:')):
+                    rows.append((o.observation_date, o.observation_id, code, o))
     # Deduplicate by (table, id) since a row could appear in both code and source indexes
     seen = set()
     deduped = []
@@ -5554,8 +5813,20 @@ def _get_assertion_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         if field == 'pregnancy_test_result_value' and value is not None:
             value = _answer_line(field, value)
         if value is None:
+            # The newest reviewed answer is present but unusable (a cleared or
+            # unparseable value). It means unknown, so for tobacco it supersedes
+            # the older questionnaire answer this field gets from
+            # `_get_behavior_data` (72166-2, #3070) instead of being skipped.
+            # Other assertions keep omitting the field as before.
+            if field == 'no_tobacco_use_status':
+                data[field] = None
+                data['tobacco_use_details'] = None
             continue
         data[field] = value
+        if field == 'no_tobacco_use_status':
+            # The reviewed answer decides the flag; an older questionnaire's
+            # "Current smoker" detail must not be shown beside it (#3070).
+            data['tobacco_use_details'] = None
         detail_field = _ASSERTION_DETAIL_FIELDS.get(code)
         if detail_field:
             detail = _assertion_detail(row)

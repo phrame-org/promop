@@ -4463,6 +4463,9 @@ class PatientRecord(models.Model):
     breast_tumor_location = models.TextField(
         blank=True, null=True,
         help_text="Anatomical site(s) of the primary breast tumor, comma-separated.")
+    distant_metastasis_sites = models.TextField(
+        blank=True, null=True,
+        help_text="Anatomical site(s) of distant metastasis, comma-separated (#3069).")
     metastatic_status = models.BooleanField(blank=True, null=True)
     toxicity_grade = models.IntegerField(blank=True, null=True)
     planned_therapies = models.TextField(blank=True, null=True)
@@ -4728,6 +4731,14 @@ class PatientRecord(models.Model):
             "Server-managed: the clinical day (YYYY-MM-DD) each pending source "
             "pair was entered for, so a newer imported result retires the pair "
             "(#2426). Never written by clients."
+        ),
+    )
+    legacy_preserved_fields = models.JSONField(
+        default=list, blank=True, null=True,
+        help_text=(
+            "Server-managed: fields whose pre-derivation value is carried over "
+            "until an OMOP fact, clear or authored edit supersedes it (#3070). "
+            "Separate from user_edited_fields; never written by clients."
         ),
     )
     # Values for administrator-defined fields.  Runtime definitions cannot be
@@ -5029,8 +5040,9 @@ UNPLACED_TAB = 'omop'
 PROVISIONAL_EXCLUDED_COLUMNS = frozenset({
     'id', 'person', 'derivation_version', 'derived_at', 'created_at', 'updated_at',
     # Pending-edit bookkeeping, not a value: the day a pending source pair was
-    # entered goes with user_edited_fields.
-    'user_edited_fields', 'pending_source_pair_dates',
+    # entered goes with user_edited_fields. The legacy carry-over marker is
+    # bookkeeping for the real row only.
+    'user_edited_fields', 'pending_source_pair_dates', 'legacy_preserved_fields',
 })
 
 

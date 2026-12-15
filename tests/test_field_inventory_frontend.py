@@ -109,6 +109,49 @@ def test_descriptor_capture_keeps_source_code_separate_from_clinical_approval(mo
     assert all(r['candidate_ids']==[] and r['disposition']=='needs_review' for r in rows)
 
 
+def test_descriptor_capture_keeps_distinct_codes_for_a_shared_option_value(monkeypatch):
+    from omop_core.management.commands.export_field_mapping_inventory import collect_descriptor_options
+    from omop_core.services import write_descriptor
+    monkeypatch.setattr(write_descriptor, 'build_writable_field_descriptor', lambda: {
+        'first_line_therapy': {'options': [
+            {'value': 'Anastrozole', 'code': 'anastrozole', 'label': 'Anastrozole (Arimidex)'},
+            {'value': 'Anastrozole', 'code': 'anastrozole_maintenance',
+             'label': 'Anastrozole (Arimidex) Maintenance'},
+            {'value': 'Anastrozole', 'code': 'anastrozole', 'label': 'Repeated duplicate'},
+            {'value': 'Unknown'},
+            {'value': 'Unknown', 'code': ''},
+        ]},
+    })
+    rows, source = collect_descriptor_options({})
+    assert source['status'] == 'base_descriptors_captured'
+    assert len(rows) == 3
+    assert len({row['id'] for row in rows}) == 3
+    assert {row['canonical_value']['value'] for row in rows} == {'Anastrozole', 'Unknown'}
+    assert [row['source_label'] for row in rows[:2]] == [
+        'Anastrozole (Arimidex)', 'Anastrozole (Arimidex) Maintenance']
+    assert [row['search_evidence'][0]['option_code'] for row in rows[:2]] == [
+        'anastrozole', 'anastrozole_maintenance']
+    assert [row['scope']['option_code'] for row in rows[:2]] == [
+        'anastrozole', 'anastrozole_maintenance']
+    assert 'option_code' not in rows[2]['scope']
+
+
+def test_descriptor_search_terms_include_label_and_stored_value():
+    from omop_core.management.commands.export_field_mapping_inventory import _search_terms
+    assert _search_terms({
+        'source': 'descriptor_option', 'source_label': 'Dara-Pd',
+        'canonical_value': {'type': 'string', 'value': 'Dara-VMP'},
+    }) == ['Dara-Pd', 'Dara-VMP']
+    assert _search_terms({
+        'source': 'descriptor_option', 'source_label': 'Fever',
+        'canonical_value': {'type': 'string', 'value': 'Fever'},
+    }) == ['Fever']
+    assert _search_terms({
+        'source': 'promop_choice', 'source_label': 'More than 2',
+        'canonical_value': {'type': 'string', 'value': 'more than 2'},
+    }) == ['More than 2']
+
+
 def test_descriptor_lookup_cannot_read_patient_models(monkeypatch):
     from omop_core.management.commands.export_field_mapping_inventory import collect_descriptor_options
     from omop_core.services import write_descriptor

@@ -754,21 +754,21 @@
     {
       "field_name": "consent_capability",
       "concept_vocabulary_id": "SNOMED",
-      "concept_code_resolved": "405193005",
-      "concept_id": 4226675,
-      "provenance": "system_generated",
+      "concept_code_resolved": "405627000",
+      "concept_id": 4231836,
+      "provenance": "migration 0410",
       "vocabulary_id": "SNOMED",
-      "concept_code": "405193005",
+      "concept_code": "405627000",
       "unit": "",
-      "omop_table": "Observation",
-      "source_value": "",
-      "value_kind": "",
-      "type_concept_id": null,
+      "omop_table": "observation",
+      "source_value": "405627000",
+      "value_kind": "boolean",
+      "type_concept_id": 32817,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "SNOMED 405627000 Self consent (#3070). Direct polarity: Yes = consent is the patient's own. Replaces invalid LOINC 75985-6 and the proposed SNOMED 405193005 Caregiver wellbeing, which describes the caregiver."
     },
     {
       "field_name": "contraceptive_use",
@@ -4570,7 +4570,6 @@
       "reviewed_at": "2026-09-04 11:19:54.244965+00:00",
       "notes": "Auto-proposed from field suggestion."
     },
-
     {
       "field_name": "psa_ng_ml",
       "concept_vocabulary_id": "LOINC",

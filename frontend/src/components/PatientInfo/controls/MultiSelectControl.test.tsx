@@ -56,3 +56,28 @@ describe('recorded values the picker does not offer', () => {
     expect(onChange).toHaveBeenLastCalledWith(['CD19 +ve']);
   });
 });
+
+describe('a capitalised None answer (#3069)', () => {
+  const sites = [
+    { value: 'Bone', label: 'Bone' },
+    { value: 'None', label: 'None' },
+  ];
+
+  async function chooseSite(selected: string[], choice: string) {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<MultiSelectControl options={sites} selectedValues={selected}
+      display={selected.join(', ') || 'Select…'} onChange={onChange} />);
+    await user.click(screen.getByRole('button'));
+    await user.click(screen.getByText(choice));
+    return onChange;
+  }
+
+  it('replaces a selected site when None is chosen', async () => {
+    expect(await chooseSite(['Bone'], 'None')).toHaveBeenLastCalledWith(['None']);
+  });
+
+  it('is removed when a site is chosen', async () => {
+    expect(await chooseSite(['None'], 'Bone')).toHaveBeenLastCalledWith(['Bone']);
+  });
+});

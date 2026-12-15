@@ -688,11 +688,14 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 | set(getattr(serializer, '_source_pairs', ()))
             )
             patient_info.user_edited_fields = sorted(edited)
+            from omop_core.services.legacy_answer_preservation import release as release_legacy
+            legacy_released = release_legacy(patient_info, clinical_fields)
             from omop_core.services.source_pair_dates import remember_dates
             remember_dates(
                 patient_info, _authored_pair_dates(serializer, fact_dates, as_of))
             patient_info.save(update_fields=[
-                'user_edited_fields', 'pending_source_pair_dates'])
+                'user_edited_fields', 'pending_source_pair_dates']
+                + (['legacy_preserved_fields'] if legacy_released else []))
         # A typed ECOG date sent with the score is replaced by the fact's own
         # day in this same save (#2988). Defer its revision row so the history
         # records the value that was stored, not an intermediate one.
@@ -2209,6 +2212,11 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             if field == 'medication_contexts':
                 continue  # Per-exposure attributes have their dedicated forward projector.
             projection = projection_for_descriptor(descriptors.get(field))
+            if not projection:
+                # A No or Unknown still withdraws the answer an earlier Yes
+                # wrote when no mapping can write one now (#3184).
+                from omop_core.services.omop_projection import retract_only_projection
+                projection = retract_only_projection(field)
             if projection:
                 if authorship is None:
                     patient_author, authorship = _patient_author(actor, person)
@@ -2260,10 +2268,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # A pinned current-state answer is never read back from
                     # OMOP, so it stays pending here as it does on the shared
                     # form; the two write paths must agree on what pending means.
-                    if (projection['omop_table'] in ('measurement', 'observation')
-                            and projection.get('value_kind') != 'json'
-                            and field not in PINNED_PROJECTION_FIELDS):
+                    # A performed-procedure answer is read back by derivation,
+                    # so a successful write (a Yes) or withdrawal (an Unknown)
+                    # is acknowledged here too -- the shared form does the same
+                    # -- and only a No keeps its marker, since an occurrence
+                    # cannot say No (#3184).
+                    structured = (projection['omop_table'] in ('measurement', 'observation')
+                                  and projection.get('value_kind') != 'json'
+                                  and field not in PINNED_PROJECTION_FIELDS)
+                    if structured or projection.get('retract_by_answer_key'):
                         projected.add(field)
+                    if structured:
                         from omop_core.services.omop_projection import projected_fact_id
                         fact_id = projected_fact_id(
                             person, field, patch_data[field], projection,
