@@ -1062,6 +1062,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         # Server-managed bookkeeping, not a clinical value the client reads or
         # writes (#2426). `fields = '__all__'` would otherwise expose it.
         data.pop('pending_source_pair_dates', None)
+        data.pop('legacy_preserved_fields', None)
         # A record seen through ``overlay`` says which items of a list it holds
         # are proposals; the views add the field marks (``provisional_fields``).
         proposed_items = getattr(instance, 'provisional_items', None)

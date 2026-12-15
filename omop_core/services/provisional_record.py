@@ -113,7 +113,12 @@ def _view(snapshot, measurements, observations, lab_routing_cache=None):
         conditions=snapshot.provisional_conditions,
         drug_exposures=snapshot.provisional_drug_exposures,
         procedures=snapshot.provisional_procedures,
-        death=None, death_date_assertion=None, cancer_detail_rows=[],
+        death=None, death_date_assertion=None,
+        # The approved rows' assertion list does not describe this view; the
+        # provisional rows (including a proposed clear) are the only ones it
+        # may read.
+        assertion_rows=list(measurements) + list(observations),
+        cancer_detail_rows=[],
         cytogenetic_observations=[], breast_measurements=[], clinical_input_observations=[],
         meas_by_code=meas_by_code, meas_by_source=meas_by_source,
         obs_by_code=obs_by_code, obs_by_source=obs_by_source,
