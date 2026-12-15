@@ -338,11 +338,78 @@ def test_the_inventory_check_leaves_a_curator_decision_alone(
 
 def test_the_inventory_check_reports_status_divergences_without_failing(
         checked_in_manifest, curation_fixture_rows):
-    divergences = fixture_status_divergences(checked_in_manifest, curation_fixture_rows)
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'toxicity_grade')
+    row['status'] = 'approved'
 
-    assert any('creatinine_clearance_ml_min' in item for item in divergences), divergences
-    assert any('lymph_node_status' in item for item in divergences), divergences
-    assert fixture_mapping_problems(checked_in_manifest, curation_fixture_rows) == []
+    divergences = fixture_status_divergences(manifest, curation_fixture_rows)
+
+    assert any('toxicity_grade' in item for item in divergences), divergences
+    assert fixture_mapping_problems(manifest, curation_fixture_rows) == []
+
+
+def test_the_inventory_check_uses_the_fixture_code_pair_over_a_stale_id(
+        checked_in_manifest, curation_fixture_rows):
+    fixture = copy.deepcopy(curation_fixture_rows)
+    row = next(r for r in fixture if r['field_name'] == 'toxicity_grade')
+    row['concept_id'] = 4077563
+
+    assert fixture_mapping_problems(checked_in_manifest, fixture) == []
+
+
+def test_the_inventory_check_rejects_a_lost_resolved_seed_fk(
+        checked_in_manifest, curation_fixture_rows):
+    for missing in (None, 0):
+        manifest = copy.deepcopy(checked_in_manifest)
+        row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+                   if r['field_name'] == 'toxicity_grade')
+        row['concept_id'] = missing
+
+        problems = fixture_mapping_problems(manifest, curation_fixture_rows)
+
+        assert any('toxicity_grade' in item and f'manifest has {missing!r}' in item
+                   for item in problems), problems
+
+
+def test_the_inventory_check_allows_an_unmapped_concept_zero_seed(
+        checked_in_manifest, curation_fixture_rows):
+    manifest = copy.deepcopy(checked_in_manifest)
+    mapping = next(r for r in manifest['reference_tables']['field_concept_mapping']
+                   if r['field_name'] == 'genomics_atm_atr')
+    mapping['concept_id'] = None
+    field_row = next(r for r in manifest['rows']
+                     if r.get('source') == 'promop_field'
+                     and r.get('destination_path') == 'genomics_atm_atr')
+    field_row['existing_mappings'][0]['concept_id'] = None
+    field_row['candidate_ids'] = []
+
+    assert fixture_mapping_problems(manifest, curation_fixture_rows) == []
+
+
+def test_manifest_validation_checks_selected_search_candidate_references():
+    from omop_core.services.field_inventory import validate_manifest
+    base = json.loads(MANIFEST.read_text())
+    row = next(r for r in base['rows']
+               if any(len(e.get('selected_ids') or []) >= 2 for e in r.get('search_evidence') or []))
+    evidence = next(e for e in row['search_evidence'] if len(e.get('selected_ids') or []) >= 2)
+    row_id, term, selected_ids = row['id'], evidence['term'], evidence['selected_ids']
+    mutations = [
+        lambda e: e.__setitem__('selected_ids', [9_999_999_999]),
+        lambda e: e.__setitem__('selected_ids', [e['selected_ids'][0]] * len(e['selected_ids'])),
+        lambda e: e.__setitem__('selected_ids', list(reversed(e['selected_ids']))),
+        lambda e: e.__setitem__('recorded_limit', 0),
+        lambda e: e.__setitem__('matches', len(e['selected_ids']) - 1),
+        lambda e: e.pop('selected_ids'),
+    ]
+    for mutate in mutations:
+        manifest = copy.deepcopy(base)
+        mutated_row = next(r for r in manifest['rows'] if r['id'] == row_id)
+        target = next(e for e in mutated_row['search_evidence']
+                      if e.get('term') == term and e.get('selected_ids') == selected_ids)
+        mutate(target)
+        with pytest.raises(ValueError, match='selected_ids'):
+            validate_manifest(manifest)
 
 
 def test_the_inventory_check_reports_a_fixture_resolved_pair_drift(
@@ -479,6 +546,58 @@ def test_the_export_check_rejects_a_fixture_without_mappings(tmp_path):
         )
 
 
+@pytest.mark.django_db
+def test_search_candidates_records_selected_ids_for_each_descriptor_term():
+    from omop_core.models import ConceptSynonym
+    from omop_core.management.commands.export_field_mapping_inventory import search_candidates
+    from tests.factories import ConceptFactory
+    first = ConceptFactory(concept_id=8_000_001, concept_name='Shared Name', concept_code='S1')
+    second = ConceptFactory(concept_id=8_000_002, concept_name='Shared Name', concept_code='S2')
+    synonym_target = ConceptFactory(concept_id=8_000_003, concept_name='Synonym Target', concept_code='S3')
+    language = ConceptFactory(concept_id=8_000_004, concept_name='English', concept_code='en')
+    ConceptSynonym.objects.create(
+        concept=synonym_target, concept_synonym_name='Stored Name', language_concept=language)
+    row = {
+        'source': 'descriptor_option', 'kind': 'value',
+        'source_label': 'Shared Name',
+        'canonical_value': {'type': 'string', 'value': 'Stored Name'},
+        'candidate_ids': [], 'search_evidence': [],
+    }
+    candidates = {}
+    search_candidates(
+        [row], candidates, {'LOINC': {'vocabulary_version': '20260101', 'is_deprecated': False}},
+        date(2026, 12, 14))
+    evidence = {e['term']: e for e in row['search_evidence']
+                if e['method'] == 'exact_name_or_synonym_case_sensitive'}
+    assert evidence['Shared Name']['selected_ids'] == [first.concept_id, second.concept_id]
+    assert evidence['Stored Name']['selected_ids'] == [synonym_target.concept_id]
+    assert row['candidate_ids'] == sorted([
+        first.concept_id, second.concept_id, synonym_target.concept_id])
+
+
+@pytest.mark.django_db
+def test_promop_choice_canonical_value_uses_stored_value_or_display_fallback():
+    from omop_core.management.commands.export_field_mapping_inventory import collect_rows
+    tables = {
+        'field_concept_mapping': [], 'field_formula': [], 'field_synonym': [],
+        'field_choice_code': [],
+        'field_choice': [
+            {'id': 297, 'field_name': 'bone_lesions', 'display': 'More than 2',
+             'value': 'more than 2', 'context_key': ''},
+            {'id': 298, 'field_name': 'bone_lesions', 'display': 'Unknown',
+             'value': '', 'context_key': ''},
+        ],
+        'vocabulary_toxicity_grade': [], 'omop_core_therapyoutcome': [],
+    }
+    frontend = {'files': {}, 'constants': [], 'controls': [], 'unresolved': []}
+    rows = collect_rows(tables, [], frontend)
+    choices = {row['source_key']['value']: row for row in rows if row['source'] == 'promop_choice'}
+    assert choices[297]['source_label'] == 'More than 2'
+    assert choices[297]['canonical_value'] == {'type': 'string', 'value': 'more than 2'}
+    assert choices[298]['source_label'] == 'Unknown'
+    assert choices[298]['canonical_value'] == {'type': 'string', 'value': 'Unknown'}
+
+
 def test_the_inventory_check_reports_a_reference_table_drift(
         checked_in_manifest, curation_fixture_rows):
     manifest = copy.deepcopy(checked_in_manifest)
@@ -601,7 +720,12 @@ def test_table_matches_accepts_a_compound_mapping_and_rejects_a_blank_one():
 
 def test_the_check_reports_shape_divergences_on_approved_seed_rows(
         checked_in_manifest, curation_fixture_rows):
-    divergences = fixture_shape_divergences(checked_in_manifest, curation_fixture_rows)
+    manifest = copy.deepcopy(checked_in_manifest)
+    row = next(r for r in manifest['reference_tables']['field_concept_mapping']
+               if r['field_name'] == 'ecog_performance_status')
+    row['unit'] = '{score}'
+
+    divergences = fixture_shape_divergences(manifest, curation_fixture_rows)
 
     assert any('ecog_performance_status' in item and "unit=''" in item
                for item in divergences), divergences

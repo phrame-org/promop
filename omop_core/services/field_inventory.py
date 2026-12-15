@@ -317,6 +317,20 @@ def fixture_mapping_problems(manifest, fixture_rows):
         if mapping.get('status') == 'proposed':
             compared += FIXTURE_SHAPE_COLUMNS
         for column in compared:
+            # The fixture's code pair is the semantic identity that
+            # field_curation_transfer resolves; a stale numeric id beside a
+            # matching pair is not drift, but a snapshot that lost the
+            # resolved FK still is (the manifest's own candidate check proves
+            # any non-null id names that pair).
+            if (column == 'concept_id'
+                    and fixture.get('vocabulary_id') and fixture.get('concept_code')):
+                fixture_id = fixture.get('concept_id')
+                if (fixture_id not in (None, 0)
+                        and mapping.get(column) in (None, 0)):
+                    problems.append(
+                        f'{field}: fixture concept_id={fixture_id!r} '
+                        f'but the manifest has {mapping.get(column)!r}')
+                continue
             expected, actual = fixture.get(column), mapping.get(column)
             if expected != actual:
                 problems.append(
@@ -505,6 +519,25 @@ def validate_manifest(manifest):
     for row in rows:
         if any(str(key) not in manifest['candidates'] for key in row['candidate_ids']):
             raise ValueError('Candidate reference missing from manifest.')
+        row_candidates = {str(key) for key in row['candidate_ids']}
+        for evidence in row.get('search_evidence') or []:
+            if (evidence.get('method') == 'exact_name_or_synonym_case_sensitive'
+                    and 'selected_ids' not in evidence):
+                raise ValueError('Search evidence selected_ids missing from lexical entry.')
+            if 'selected_ids' not in evidence:
+                continue
+            selected = evidence['selected_ids']
+            matches = evidence.get('matches')
+            limit = evidence.get('recorded_limit')
+            if (not isinstance(selected, list)
+                    or any(not isinstance(key, int) for key in selected)
+                    or any(str(key) not in row_candidates for key in selected)):
+                raise ValueError('Search evidence selected_ids references a candidate missing from its row.')
+            if selected != sorted(set(selected)):
+                raise ValueError('Search evidence selected_ids must be sorted and unique.')
+            if (not isinstance(matches, int) or not isinstance(limit, int)
+                    or len(selected) != min(matches, limit)):
+                raise ValueError('Search evidence selected_ids disagree with matches and limit.')
     for relationship in manifest['maps_to']:
         if any(str(relationship[key]) not in manifest['candidates'] for key in ('concept_1_id', 'concept_2_id')):
             raise ValueError('Relationship endpoint missing from manifest.')
