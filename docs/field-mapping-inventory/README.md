@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **8,678 source occurrences**: 469 fields and
-8,209 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,873 source occurrences**: 469 fields and
+8,404 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.
@@ -136,17 +136,21 @@ through 0413 and the checked-in curation fixture). `generated_at`,
 describe that export, including the 49 fields added since the 2026-09-14
 snapshot (`b_symptom_*`, pregnancy/breastfeeding and other later fields,
 including the internal `legacy_preserved_fields` from #3242), the `pd_l1_assay`
-clone/version mapping and answers from #3136, and the approved `33914-3` LOINC
-extractor alias for `egfr_ml_min_173m2` present in the reference database. The
-CancerBot option snapshot was refreshed from the 2026-10-29 CancerBot dump.
+clone/version mapping and answers from #3136, the approved `33914-3` LOINC
+extractor alias for `egfr_ml_min_173m2` present in the reference database, and
+the managed disease category and disease-category mapping catalogs (including
+the `DiseaseCategory` enum fallback for an empty category table). The CancerBot
+option snapshot was refreshed from the 2026-10-29 CancerBot dump at pinned
+revision `a840f8d9`.
 
-The export reports `accounting_checks_pass: false` with two gaps: `#26 field
-evidence missing: MM stage/progression: r_iss_stage` and `Source coverage
-incomplete: frontend`. The reviewed frontend provider rules are now
-`source_changed` against the current frontend files, leaving 16 controls and
-`CAPABILITY_OPTIONS` unresolved. Refreshing those pinned provider rules and
-closing the `r_iss_stage` evidence gap are separate reviews; the unresolved
-rows stay visible in the manifest and coverage report.
+The export reports `accounting_checks_pass: false` with one remaining gap:
+`#26 field evidence missing: MM stage/progression: r_iss_stage`. The pinned
+frontend provider rules were re-reviewed on 2026-12-15 and are
+`source_provider_accounted_for`, accounting for all 16 dynamic controls
+(including the managed disease category catalogs) and the `CAPABILITY_OPTIONS`
+unresolved constant, so frontend source coverage is
+`source_providers_accounted_for`. Closing the `r_iss_stage` evidence gap is a
+separate review.
 
 The command starts a PostgreSQL `REPEATABLE READ, READ ONLY` transaction and sets
 a 45-second per-statement timeout. It queries only the explicitly selected

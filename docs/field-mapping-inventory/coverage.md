@@ -1,10 +1,10 @@
 # Field and value reference inventory
 
-Snapshot: 2026-12-15T15:30:03.861393+00:00. Schema: 1.
+Snapshot: 2026-12-15T16:13:48.800321+00:00. Schema: 1.
 
 **Inventory remains incomplete. No candidates are clinically approved by this export.**
 
-8678 source rows; 5985 have no direct scalar-field destination (see source/catalog routing below); 5199 have no attached candidate.
+8873 source rows; 5998 have no direct scalar-field destination (see source/catalog routing below); 5247 have no attached candidate.
 
 | Source | Rows |
 |---|---:|
@@ -15,6 +15,7 @@ Snapshot: 2026-12-15T15:30:03.861393+00:00. Schema: 1.
 | descriptor_option | 912 |
 | frontend_constant | 540 |
 | frontend_control | 457 |
+| frontend_provider | 195 |
 | genomics_catalog | 42 |
 | promop_catalog | 976 |
 | promop_choice | 308 |
@@ -24,9 +25,9 @@ Snapshot: 2026-12-15T15:30:03.861393+00:00. Schema: 1.
 | Disposition | Rows |
 |---|---:|
 | ambiguous | 76 |
-| needs_review | 4348 |
+| needs_review | 4539 |
 | not_applicable | 407 |
-| requires_structured_representation | 3847 |
+| requires_structured_representation | 3851 |
 
 ## Inventory acceptance evidence
 
@@ -62,13 +63,13 @@ Accounting checks pass: False. Review status: `pending_semantic_acceptance`.
 |---|---:|---:|---|---|
 | MM stage/progression | 2 | 76 | None recorded | #1228 |
 | MM bone lesions | 1 | 17 | None recorded | #1228 |
-| Transplant history/eligibility | 2 | 48 | None recorded | #1228 |
+| Transplant history/eligibility | 2 | 55 | None recorded | #1228 |
 | Treatment response | 6 | 63 | None recorded | #1228 |
 | FL stage/grade | 2 | 71 | None recorded | #1228 |
 | FLIPI inputs/score/risk | 6 | 19 | None recorded | #1228 |
 | GELF criteria/aggregate | 6 | 30 | None recorded | #1228 |
 | Cytogenetic/molecular markers | 12 | 235 | None recorded | #1229 |
-| BC pathology/TNM/basis | 6 | 189 | None recorded | #1227 |
+| BC pathology/TNM/basis | 6 | 201 | None recorded | #1227 |
 | BC receptors/HR/HRD | 5 | 97 | None recorded | #1227 |
 | BC PD-L1 assay/scores | 1 | 20 | None recorded | #1227 |
 | Menopause | 1 | 14 | None recorded | #1227 |
@@ -86,13 +87,12 @@ Accounting checks pass: False. Review status: `pending_semantic_acceptance`.
 Accounting gaps:
 
 - #26 field evidence missing: MM stage/progression: r_iss_stage
-- Source coverage incomplete: frontend
 
 ## Coverage gaps
 
 - CancerBot: 0 public lists lack reference coverage; 0 planned lists lack source eligibility coverage. Reference membership is distinct from destination and clinical mapping approval.
 - CancerBot source routes are recorded separately from immutable source context; missing destinations and clinical equivalence remain review items. Seed/migration retirement history still requires reconciliation.
-- Frontend: 16 controls and 1 constants lack provider accounting. Descriptor source: base_descriptors_captured. Source routing does not certify destination semantics.
+- Frontend: 0 controls and 0 constants lack provider accounting. Descriptor source: base_descriptors_captured. Source routing does not certify destination semantics.
 - Reference catalogs preserve codes, links and destination candidates; unresolved destination/context is never inferred from labels.
 - Exact labels and synonyms are lexical evidence only; case-sensitive search is not exhaustive and no-equivalent requires separate review.
 - Existing approved statuses are preserved; candidate semantic meaning, destination domains and vocabulary lineage still require review.
@@ -116,8 +116,8 @@ Source/consumer routing assigns implementation work. It does not approve concept
 
 | Destination evidence | Source rows |
 |---|---:|
-| existing_reference_catalog | 976 |
-| field_destination_recorded | 2374 |
+| existing_reference_catalog | 989 |
+| field_destination_recorded | 2556 |
 | frontend_consumers_recorded | 327 |
 | historical_source_evidence | 394 |
 | retained_source_evidence | 205 |
@@ -242,7 +242,7 @@ Migration definition accounting complete: True.
 
 ## Reconciliation
 
-Duplicate source identities: 0. Shared destination/value/context groups: 266. These groups are evidence for review, not automatic aliases.
+Duplicate source identities: 0. Shared destination/value/context groups: 283. These groups are evidence for review, not automatic aliases.
 
 | Validation flag | Source rows |
 |---|---:|
@@ -257,6 +257,8 @@ Duplicate source identities: 0. Shared destination/value/context groups: 266. Th
 | Table | Rows |
 |---|---:|
 | custom_patient_field | 1 |
+| disease_category_choice | 7 |
+| disease_category_mapping | 141 |
 | disease_therapy_regimen | 682 |
 | field_choice | 308 |
 | field_choice_code | 75 |
