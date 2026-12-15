@@ -36,7 +36,8 @@ from omop_core.services import omop_row_pages
 from omop_core.models import PatientSourceCode
 from omop_core.services.source_vocabularies import WEARABLE_DEVICE_VOCABULARIES
 from omop_core.services.mappings import (
-    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS, WEARABLE_TYPE_CONCEPT_ID,
+    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_VOCAB, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS,
+    WEARABLE_PHONE_METRICS, WEARABLE_TYPE_CONCEPT_ID,
 )
 
 # The newest days returned. A wearable adds a row per metric per day, so a
@@ -86,6 +87,22 @@ def _build_fields() -> dict:
 FIELD_METRICS = _build_fields()
 
 _ALL_CODES = frozenset(WEARABLE_FIELD_CODES.values())
+
+
+def standard_code(metric):
+    """The code a metric is stored under, as ``{'system', 'code'}``, or None if it has none.
+
+    The system is the code's vocabulary (``LOINC``). A metric with no standard code carries a
+    Promop-internal one (``phrame-wear-...``), which is not a code a reader can look up, so it
+    is reported as ``system: None`` and the caller shows "no standard code".
+    """
+    code = WEARABLE_FIELD_CODES.get(metric)
+    if code is None:
+        return None
+    system = WEARABLE_CONCEPT_VOCAB.get(metric) or (WEARABLE_PHONE_METRICS.get(metric) or {}).get('vocab')
+    if system is None or system == 'phrame-wearable' or code.startswith('phrame-'):
+        return {'system': None, 'code': None}
+    return {'system': system, 'code': code}
 
 # Per table: the concept's code column and the source value a row is matched by.
 _TABLES = {
