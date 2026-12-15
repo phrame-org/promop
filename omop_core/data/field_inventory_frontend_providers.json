@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "review_basis": "Source review on 2026-09-14; literal values and declared provider routing only, no clinical mapping approval.",
+  "review_basis": "Source review on 2026-09-14, re-reviewed on 2026-12-15; literal values and declared provider routing only, no clinical mapping approval.",
   "rules": [
     {
       "file": "frontend/src/components/PatientInfo/ClinicalField.tsx",
       "expression": "choices",
       "kind": "descriptor_or_prop",
       "sources": {
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "cbe8d01ff077c12efc86360d94e7e25d832d27419641a546433c90e4f7bf79dc"
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0"
       },
       "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence."
     },
@@ -16,17 +16,17 @@
       "expression": "optionObjects",
       "kind": "forwarded_options",
       "sources": {
-        "frontend/src/components/PatientInfo/Field.tsx": "99f55c10825d0ec0b190dab093b69b690e1456f572c9c372a8c8c32e87d90d81",
-        "frontend/src/components/PatientInfo/utils.ts": "b5631d4c62194df11d490f0ec2a6b96004a29ec5bc97c3fd6ecc69e4b8aafa9d"
+        "frontend/src/components/PatientInfo/Field.tsx": "09804b1396594956b48c5c900468da5386423519d7266a722aec019ba2f21737",
+        "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9"
       },
-      "reason": "stringsToOptions preserves string values and labels supplied by the caller; this wrapper owns no additional mutable catalog."
+      "reason": "optionsToObjects preserves string values and labels supplied by the caller, and object value/label/code without adding a catalog; this wrapper owns no additional mutable catalog."
     },
     {
       "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
       "expression": "extra.options",
       "kind": "helper_calls",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "6877a5ea610b7a671124bc71a1e450e60b040057d891902ffb070d2245c0e22c"
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c"
       },
       "reason": "The field helper passes literal call-site name/type/options to ClinicalField. Call sites are enumerated separately by the TypeScript parser."
     },
@@ -35,8 +35,8 @@
       "expression": "histOptions",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "95e97061f0becba9132c7d91cb766f69c3fd62d94ba905b2a0104b78292b5e01",
-        "frontend/src/hooks/useVocabulary.ts": "26391291c44ef0169c3d50b27594cdfe786210ffe6b3756fa067def44366af44"
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "histologic_type",
       "table": "vocabulary_histologic_type",
@@ -48,8 +48,8 @@
       "expression": "txOutcomeOptions.length ? txOutcomeOptions.map((o: { value: string }) => o.value) : []",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "95e97061f0becba9132c7d91cb766f69c3fd62d94ba905b2a0104b78292b5e01",
-        "frontend/src/hooks/useVocabulary.ts": "26391291c44ef0169c3d50b27594cdfe786210ffe6b3756fa067def44366af44"
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "post_transformation_outcome",
       "table": "vocabulary_post_transformation_outcome",
@@ -61,8 +61,8 @@
       "expression": "myelomaTypeOptions.length ? myelomaTypeOptions.map((o: { value: string }) => o.value) : MYELOMA_TYPE_OPTIONS",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "95e97061f0becba9132c7d91cb766f69c3fd62d94ba905b2a0104b78292b5e01",
-        "frontend/src/hooks/useVocabulary.ts": "26391291c44ef0169c3d50b27594cdfe786210ffe6b3756fa067def44366af44"
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "myeloma_type",
       "table": "vocabulary_myeloma_type",
@@ -74,8 +74,8 @@
       "expression": "sctTypeOptions.length ? sctTypeOptions.map((o: { value: string }) => o.value) : STEM_CELL_TRANSPLANT_OPTIONS",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "95e97061f0becba9132c7d91cb766f69c3fd62d94ba905b2a0104b78292b5e01",
-        "frontend/src/hooks/useVocabulary.ts": "26391291c44ef0169c3d50b27594cdfe786210ffe6b3756fa067def44366af44"
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "stem_cell_transplant_history",
       "table": "vocabulary_stem_cell_transplant",
@@ -87,8 +87,8 @@
       "expression": "sctEligibilityOptions.length ? sctEligibilityOptions.map((o: { value: string }) => o.value) : SCT_ELIGIBILITY_OPTIONS",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "95e97061f0becba9132c7d91cb766f69c3fd62d94ba905b2a0104b78292b5e01",
-        "frontend/src/hooks/useVocabulary.ts": "26391291c44ef0169c3d50b27594cdfe786210ffe6b3756fa067def44366af44"
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "sct_eligibility",
       "table": "vocabulary_sct_eligibility",
@@ -100,7 +100,7 @@
       "expression": "CAPABILITY_OPTIONS",
       "kind": "language_capabilities",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/BehaviorTab.tsx": "252cc1e2c142d66caf94ef1701b8048c11c4c648160ad90c4d7625eb45268853",
+        "frontend/src/components/PatientInfo/tabs/BehaviorTab.tsx": "549a7f614f46729a4333e49af596a71962015890ef764510a17b0869b02b5c5b",
         "frontend/src/api/clinicalFacts.ts": "bb06e69b192f751e2c15e9a92e0e789b03102c5d473eca473dd6d96a9144cec2"
       },
       "values": [
@@ -123,6 +123,54 @@
       ],
       "destination": "PersonLanguageSkill.skill_level",
       "reason": "LANGUAGE_CAPABILITIES mapped through CAPABILITY_LABELS; per-language structured capability selections, not CancerBot fluency levels."
+    },
+    {
+      "file": "frontend/src/components/PatientInfo/ClinicalField.tsx",
+      "expression": "options",
+      "kind": "forwarded_options",
+      "sources": {
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0",
+        "frontend/src/federation/PatientFieldEditor.tsx": "28943906c6fcc3bdf78c67ae3ba0bd113b872fa838f9196503fb2e81a0798f56"
+      },
+      "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog."
+    },
+    {
+      "file": "frontend/src/components/PatientInfo/CustomPatientFields.tsx",
+      "expression": "options",
+      "kind": "forwarded_options",
+      "sources": {
+        "frontend/src/components/PatientInfo/CustomPatientFields.tsx": "ab66748f1cd062e1f868e592b390a1c088eb02aa1cb3d2e55e28c94644239a8d"
+      },
+      "reason": "Created dropdown answers come from the server's field.options or descriptor.options; this component only forwards them to Field and owns no catalog."
+    },
+    {
+      "file": "frontend/src/components/PatientInfo/controls/BooleanControl.tsx",
+      "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: \"Unknown\" }] : []),\n      ]",
+      "kind": "boolean_options",
+      "sources": {
+        "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "520c455eab65572042a3b593bf73039234aa816dcbf0c8ef1a32890b4df2360c"
+      },
+      "reason": "BooleanControl renders the fixed true/false answers with the caller labels and an optional tri-state Unknown; the conditional literal owns no clinical catalog."
+    },
+    {
+      "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
+      "expression": "categories.map((c) => ({ value: c.value, label: c.label }))",
+      "kind": "api_catalog",
+      "sources": {
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+        "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
+      },
+      "reason": "Disease category choices are the managed /v1/disease-categories/ catalog read by useCategoryObjects; GeneralTab only maps them to value/label options."
+    },
+    {
+      "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
+      "expression": "categoryDiseaseOptions.map((d) => ({ value: d, label: d }))",
+      "kind": "api_catalog",
+      "sources": {
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+        "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
+      },
+      "reason": "Disease choices are the managed /v1/disease-category-mappings/ catalog grouped by category in useAllDiseaseMappings; GeneralTab only filters by the selected category and maps names to value/label options."
     }
   ]
 }

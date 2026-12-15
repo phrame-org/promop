@@ -94,6 +94,27 @@ def test_reviewed_provider_changes_remain_unresolved(tmp_path,failure):
 
 
 
+def test_checked_in_provider_rules_match_current_sources_and_cover_parser_gaps():
+    deps = ROOT / 'frontend/node_modules'
+    if not (deps / 'typescript').exists():
+        pytest.skip('TypeScript parser dependency required')
+    export = json.loads(subprocess.check_output(
+        ['node', str(ROOT / 'scripts/inventory-frontend-options.cjs'), str(ROOT)], text=True))
+    tables = {name: [] for name in (
+        'vocabulary_histologic_type', 'vocabulary_post_transformation_outcome',
+        'vocabulary_myeloma_type', 'vocabulary_stem_cell_transplant',
+        'vocabulary_sct_eligibility')}
+    reconcile_frontend_providers(ROOT, export, tables)
+    assert all(r['status'] == 'source_provider_accounted_for'
+               for r in export['provider_reconciliation'])
+    constants = {c['name'] for c in export['constants']}
+    dynamic = [c for c in export['controls']
+               if c['expression'] and c['options'] is None
+               and not c.get('provider_resolution') and c['constant'] not in constants]
+    assert dynamic == []
+    assert [c for c in export['unresolved'] if not c.get('provider_resolution')] == []
+
+
 def test_descriptor_capture_keeps_source_code_separate_from_clinical_approval(monkeypatch):
     from omop_core.management.commands.export_field_mapping_inventory import collect_descriptor_options
     from omop_core.services import write_descriptor
