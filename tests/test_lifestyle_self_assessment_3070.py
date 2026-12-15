@@ -395,6 +395,42 @@ def test_a_real_tobacco_clear_suppresses_the_questionnaire(table):
     assert record.tobacco_use_details is None
 
 
+def test_a_real_clear_still_hides_an_older_provisional_tobacco_answer():
+    """The provisional pass must not propose an answer a newer real clear removed,
+    even when the proposed row is filed under another source key."""
+    from omop_core.services.patient_record_service import (
+        _build_snapshot, _get_assertion_data,
+    )
+    from omop_core.services.provisional_record import _view
+    from omop_core.signals import suppress_patient_record_refresh
+
+    _type_concepts()
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    tobacco_user = ConceptFactory(
+        concept_code='110483000', concept_name='Tobacco user',
+        vocabulary=VocabularyFactory(vocabulary_id='SNOMED'),
+    )
+    with suppress_patient_record_refresh():
+        Observation.objects.create(
+            observation_id=1, person=person, observation_concept=tobacco_user,
+            observation_date=date(2026, 3, 1), observation_type_concept_id=32865,
+            observation_source_value='110483000', value_source_value=CLEAR_VALUE,
+        )
+        Observation.objects.create(
+            observation_id=2, person=person, observation_concept=tobacco_user,
+            observation_date=date(2026, 2, 1), observation_type_concept_id=32865,
+            observation_source_value='HOSP-TOBACCO', value_as_string='True',
+            confidence=60,
+        )
+
+    snapshot = _build_snapshot(person)
+    view = _view(snapshot, snapshot.provisional_measurements,
+                 snapshot.provisional_observations)
+
+    assert _get_assertion_data(person, view).get('no_tobacco_use_status') is None
+
+
 def test_a_newer_reviewed_tobacco_answer_wins_over_an_older_clear():
     _type_concepts()
     person = PersonFactory()
