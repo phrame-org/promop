@@ -159,11 +159,37 @@
       "table": "disease_category_choice",
       "value_column": "code",
       "label_column": "label",
+      "fallback_values": [
+        {
+          "value": "BC",
+          "label": "Breast Cancer"
+        },
+        {
+          "value": "MM",
+          "label": "Multiple Myeloma"
+        },
+        {
+          "value": "FL",
+          "label": "Follicular Lymphoma"
+        },
+        {
+          "value": "CLL",
+          "label": "Chronic Lymphocytic Leukemia"
+        },
+        {
+          "value": "MCL",
+          "label": "Mantle Cell Lymphoma"
+        },
+        {
+          "value": "Other",
+          "label": "Other"
+        }
+      ],
       "sources": {
         "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
         "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
       },
-      "reason": "Disease category choices are the managed disease_category_choice catalog read by useCategoryObjects; GeneralTab only maps them to value/label options."
+      "reason": "Disease category choices come from the managed disease_category_choice catalog read by useCategoryObjects, with the DiseaseCategory enum as the empty-table fallback; GeneralTab only maps them to value/label options."
     },
     {
       "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
@@ -173,11 +199,12 @@
       "value_column": "disease_name",
       "label_column": "disease_name",
       "scope_column": "category",
+      "destination": "disease",
       "sources": {
         "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
         "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
       },
-      "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab only filters by the selected category and maps names to value/label options."
+      "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab filters by the selected category and maps the selected name to the disease field."
     }
   ]
 }

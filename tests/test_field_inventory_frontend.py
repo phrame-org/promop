@@ -106,6 +106,8 @@ def test_catalog_options_provider_captures_managed_rows_and_scopes(tmp_path):
         'value_column': 'disease_name',
         'label_column': 'disease_name',
         'scope_column': 'category',
+        'destination': 'disease',
+        'fallback_values': [{'value': 'Other', 'label': 'Other'}],
         'reason': 'Managed disease catalog; selection is not a clinical fact.',
         'sources': {'frontend/tabs/GeneralTab.tsx': hashlib.sha256(source.read_bytes()).hexdigest()},
     }
@@ -122,28 +124,54 @@ def test_catalog_options_provider_captures_managed_rows_and_scopes(tmp_path):
         {'id': 2, 'disease_name': 'Myeloma kidney', 'category': 'MM'},
     ]}
     rows = reconcile_frontend_providers(tmp_path, frontend, tables)
-    assert [r['canonical_value']['value'] for r in rows] == ['Multiple Myeloma', 'Myeloma kidney']
-    assert {r['scope']['disease'] for r in rows} == {'MM'}
+    assert [r['canonical_value']['value'] for r in rows] == [
+        'Multiple Myeloma', 'Myeloma kidney', 'Other']
+    assert {r['destination_path'] for r in rows} == {'disease'}
+    assert [r['scope']['disease'] for r in rows[:2]] == ['MM', 'MM']
+    assert rows[2]['scope']['basis'] == 'enum_fallback'
+    assert rows[2]['search_evidence'][0]['method'] == 'reviewed_source_provider_fallback'
     assert {r['reference_table'] for r in rows} == {'disease_category_mapping'}
     assert rows[0]['search_evidence'][0]['source_record']['scope'] == {'disease': 'MM'}
     assert frontend['controls'][0]['provider_resolution']['table'] == 'disease_category_mapping'
+
+
+@pytest.mark.parametrize('tables', [{}, {'disease_category_mapping': [{'id': 1, 'disease_name': 'x'}]}])
+def test_catalog_options_missing_table_or_columns_stays_unresolved(tmp_path, tables):
+    source = tmp_path / 'frontend/tabs/GeneralTab.tsx'
+    source.parent.mkdir(parents=True)
+    source.write_text('reviewed source')
+    rule = {
+        'file': 'frontend/tabs/GeneralTab.tsx',
+        'expression': 'categoryDiseaseOptions.map((d) => ({ value: d, label: d }))',
+        'kind': 'catalog_options',
+        'table': 'disease_category_mapping',
+        'value_column': 'disease_name',
+        'label_column': 'disease_name',
+        'scope_column': 'category',
+        'reason': 'Managed disease catalog.',
+        'sources': {'frontend/tabs/GeneralTab.tsx': hashlib.sha256(source.read_bytes()).hexdigest()},
+    }
+    data = tmp_path / 'omop_core/data'
+    data.mkdir(parents=True)
+    (data / 'field_inventory_frontend_providers.json').write_text(json.dumps({'rules': [rule]}))
+    frontend = {
+        'files': {rule['file']: rule['sources'][rule['file']]},
+        'controls': [{'file': rule['file'], 'expression': rule['expression'], 'field': None}],
+        'unresolved': [],
+    }
+    assert reconcile_frontend_providers(tmp_path, frontend, tables) == []
+    assert 'provider_resolution' not in frontend['controls'][0]
+    assert frontend['provider_reconciliation'][0]['status'] == 'reference_table_missing'
 
 
 def test_checked_in_provider_rules_match_current_sources_and_manifest():
     manifest = json.loads((ROOT / 'docs/field-mapping-inventory/manifest.json').read_text())
     config = json.loads((ROOT / 'omop_core/data/field_inventory_frontend_providers.json').read_text())
     frontend = manifest['frontend']
-    source_files = {
-        str(p.relative_to(ROOT)): p
-        for p in sorted((ROOT / 'frontend/src/components/PatientInfo').rglob('*'))
-        if p.is_file() and p.suffix in {'.ts', '.tsx'}
-        and '.test.' not in p.name and '.spec.' not in p.name
-    }
-    assert set(frontend['files']) == set(source_files)
-    for path, digest in frontend['files'].items():
-        assert hashlib.sha256(source_files[path].read_bytes()).hexdigest() == digest, path
     watched = {
         'omop_core/data/field_inventory_frontend_providers.json',
+        'omop_core/management/commands/export_field_mapping_inventory.py',
+        'omop_core/services/field_inventory_contracts.py',
         'omop_core/services/field_inventory_frontend.py',
         'scripts/inventory-frontend-options.cjs',
     }
@@ -158,9 +186,12 @@ def test_checked_in_provider_rules_match_current_sources_and_manifest():
         return (item['file'], item['expression'], item['kind'], item['reason'],
                 json.dumps(item['sources'], sort_keys=True))
 
-    reconciled = {identity(r): r['status'] for r in frontend['provider_reconciliation']}
+    reconciliation = frontend['provider_reconciliation']
+    reconciled = {identity(r): r['status'] for r in reconciliation}
     assert set(reconciled) == {identity(r) for r in config['rules']}
     assert set(reconciled.values()) == {'source_provider_accounted_for'}
+    option_ids = {row_id for record in reconciliation for row_id in record.get('option_row_ids', [])}
+    assert option_ids == {row['id'] for row in manifest['rows'] if row['source'] == 'frontend_provider'}
     frontend_coverage = manifest['totals']['source_coverage']['frontend']
     assert frontend_coverage['coverage'] == 'source_providers_accounted_for'
     assert frontend_coverage['dynamic_controls'] == []

@@ -11,14 +11,21 @@ def field(name, category='needs-concept-set'):
 
 
 def test_frontend_catalog_provider_rows_route_to_reference_catalog():
-    row = inventory_row('frontend_provider', 'GeneralTab.tsx:map', 'MM', 'Multiple Myeloma',
-                        value='MM', owner='#1228')
-    row['reference_table'] = 'disease_category_mapping'
-    result = implementation_contracts([row], {}, [], {})
-    assert row['implementation_contract']['status'] == 'existing_reference_catalog'
-    assert row['implementation_contract']['destinations'] == ['reference_tables.disease_category_mapping']
-    assert row['implementation_contract']['implementation_owners'] == ['#1228']
-    assert row['disposition'] == 'needs_review'
+    category = inventory_row('frontend_provider', 'GeneralTab.tsx:map', 'BC', 'Breast Cancer',
+                             value='BC', owner='#1228')
+    category['reference_table'] = 'disease_category_choice'
+    disease = inventory_row('frontend_provider', 'GeneralTab.tsx:map', 'Other', 'Other',
+                            field='disease', value='Other', owner='#1228')
+    disease['reference_table'] = 'disease_category_mapping'
+    result = implementation_contracts([category, disease], {}, [], {})
+    assert category['implementation_contract']['status'] == 'existing_reference_catalog'
+    assert category['implementation_contract']['destinations'] == ['reference_tables.disease_category_choice']
+    assert category['implementation_contract']['implementation_owners'] == ['#1228']
+    assert category['disposition'] == 'needs_review'
+    assert disease['implementation_contract']['status'] == 'field_destination_recorded'
+    assert disease['implementation_contract']['destinations'] == [
+        'disease', 'reference_tables.disease_category_mapping']
+    assert disease['implementation_contract']['implementation_owners'] == ['#1228']
     assert result['unresolved_row_ids'] == []
 
 
