@@ -1951,6 +1951,30 @@ def build_writable_field_descriptor():
                 'reason': f'Written directly to PatientRecord. OMOP recipe issue: {reason}',
             }
 
+    # A recipe on a PD-L1 clone question (#3125): the question's code, not the
+    # value under it, names the clone, so an answer stored there reads back as
+    # that code's clone (SP142 under 85147-7 reads as 22C3). The 0413 migration
+    # re-points such a recipe with no fact rows to the local mint; one it kept
+    # because it had rows, or one approved later, is not used for writes, and
+    # the answer stays on the record.
+    from omop_core.services.patient_record_service import _PDL1_ASSAY_BY_LOINC
+    pdl1 = descriptor.get('pd_l1_assay') or {}
+    pdl1_projection = pdl1.get('projection') or {}
+    # Only a LOINC question names a clone; another vocabulary's code that
+    # happens to read the same is an ordinary recipe. The query runs only for
+    # a code in the clone list.
+    if (pdl1_projection.get('concept_code') in _PDL1_ASSAY_BY_LOINC
+            and Concept.objects.filter(
+                concept_id=pdl1_projection.get('concept_id'),
+                vocabulary_id='LOINC').exists()):
+        entry = {key: value for key, value in pdl1.items() if key != 'projection'}
+        entry['reason'] = (
+            'Written directly to PatientRecord. The approved recipe is a PD-L1 '
+            'clone question, whose code names the clone, so an answer cannot '
+            'be stored under it.'
+        )
+        descriptor['pd_l1_assay'] = entry
+
     for computed, reason in _SERIALIZER_COMPUTED.items():
         descriptor.setdefault(computed, {
             'kind': KIND_COMPUTED,

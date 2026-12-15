@@ -888,6 +888,44 @@ def _approved_sources(fields) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
+_PDL1_EVENT_COLUMNS = {
+    'measurement': ('measurement_event_id', 'meas_event_field_concept'),
+    'observation': ('observation_event_id', 'obs_event_field_concept'),
+}
+
+
+def _pdl1_clone_match(table: str, concept_field: str, source_field: str) -> 'Q':
+    """The rows the PD-L1 assay reader takes as an imported clone (#3125).
+
+    The same rules as ``_latest_imported_pdl1_clone``: the resolved LOINC
+    names the clone (a non-clone LOINC vetoes a stale source code), a row
+    linked to an event is not read, and under the two codes that also carry a
+    CPS/IC score only a non-numeric result counts
+    (``_pdl1_row_states_clone``).
+    """
+    from django.db.models import Q
+    from omop_core.services.patient_record_service import (
+        _PDL1_ASSAY_BY_LOINC, _PDL1_NUMERIC_SCORE_CODES,
+    )
+
+    loinc = Q(**{f'{concept_field}__vocabulary_id': 'LOINC'}) & ~Q(
+        **{f'{concept_field}__concept_code': ''})
+
+    def names(codes):
+        return ((loinc & Q(**{f'{concept_field}__concept_code__in': codes}))
+                | (~loinc & Q(**{f'{source_field}__in': codes})))
+
+    # Concept 0 is "no matching concept", which the reader's truthiness
+    # check rejects too.
+    states_clone = Q(value_as_number__isnull=True) & (
+        (Q(value_as_string__isnull=False) & ~Q(value_as_string=''))
+        | (Q(value_as_concept__isnull=False) & ~Q(value_as_concept_id=0)))
+    event_id, event_concept = _PDL1_EVENT_COLUMNS[table]
+    return (names(list(_PDL1_ASSAY_BY_LOINC))
+            & (~names(list(_PDL1_NUMERIC_SCORE_CODES)) | states_clone)
+            & Q(**{f'{event_id}__isnull': True, f'{event_concept}__isnull': True}))
+
+
 def _fact_matches(field: str, projection: dict[str, Any],
                   approved: list[dict[str, Any]]) -> dict[str, Q]:
     """A ``Q`` per fact table selecting every row that can answer *field*.
@@ -945,6 +983,10 @@ def _fact_matches(field: str, projection: dict[str, Any],
             match |= (Q(**{f'{concept_field}__concept_code': code})
                       | Q(**{source_field: code})) & numeric
             matches[table] = match
+    if field == 'pd_l1_assay':
+        for table in _FACT_TABLES:
+            matches[table] = (matches.get(table) or Q(pk__in=[])) | _pdl1_clone_match(
+                table, *models[table][1:3])
     if name:
         for table, match in matches.items():
             _, concept_field, _, _, _ = models[table]
@@ -1047,7 +1089,10 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
     lab_rows = _selected_lab_rows(person, patch)
     # A lab column the answer names need not carry a descriptor projection: the
     # reader's row still orders it (a pair's unit column, a legacy alias).
-    for field in set(projections) | (set(patch) & set(lab_rows)):
+    # pd_l1_assay's imported clones are read whatever its write recipe, so its
+    # fact witness runs without a projection too (#3125).
+    for field in (set(projections) | (set(patch) & set(lab_rows))
+                  | (set(patch) & {'pd_l1_assay'})):
         projection = projections.get(field)
         affirmative = orders_current_state_answer(field, projection)
         # A clear is ordered by `_own_clears_only`, except a current-state
@@ -1064,7 +1109,7 @@ def _newer_fields(patch: dict[str, Any], projections: dict[str, dict[str, Any]],
                 newer.add(field)
             continue
         fact = (_latest_field_fact(person, field, projection, approved.get(field, ()))
-                if projection else None)
+                if projection or field == 'pd_l1_assay' else None)
         row = lab_rows.get(field)
         if row is not None:
             # The row the field's own reader selects, which may be unusable in
