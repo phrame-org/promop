@@ -36762,6 +36762,37 @@ class OpenWearablesEndpointTest(TestCase):
         auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
         self.assertEqual(APIClient().get(other, **auth).status_code, 403)
 
+    def test_section_summaries_are_given_to_a_phone_by_its_own_token(self):
+        from unittest import mock
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summaries/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        notes = {'available': True, 'sections': {'activity': {'summary': 'Steady.', 'recommendations': ['Walk.']}}}
+        with mock.patch('omop_core.services.wearable_section_summary.summaries', return_value=notes) as written:
+            answer = APIClient().get(url, **auth)
+        self.assertEqual(answer.status_code, 200, answer.content)
+        self.assertEqual(answer.json(), notes)
+        self.assertEqual(answer['Cache-Control'], 'no-store')
+        # It is this phone's own record that is written from.
+        self.assertEqual(written.call_args.args[0].pk, self.person.pk)
+
+    def test_section_summaries_need_the_phones_own_token(self):
+        import uuid
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summaries/'
+        self.assertEqual(APIClient().get(url).status_code, 401)
+        other = f'/api/v1/sdk/users/{uuid.uuid4()}/wearable-summaries/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        self.assertEqual(APIClient().get(other, **auth).status_code, 403)
+
+    def test_section_summaries_are_off_when_the_record_is_switched_off(self):
+        from unittest import mock
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summaries/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
+            self.assertEqual(APIClient().get(url, **auth).status_code, 403)
+
     def test_a_code_is_eight_characters_shown_once_and_stored_as_a_digest(self):
         from omop_core.models import OpenWearablesConnection
         made = self._as(self.identity).post(self.CODE, {'time_zone': 'Europe/Warsaw'}, format='json')

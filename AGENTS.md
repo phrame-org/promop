@@ -1464,7 +1464,10 @@ sentence on what the section's numbers show and one or two recommendations.
   values. A note is served while the digest matches (7 days at most) or it is under twelve
   hours old: the 30-day figures move a little with every sync. The trend alone changing does not rewrite it.
 - **Who**: whoever may read the record, signed in at the page (`is_interactive_session`);
-  a machine credential or a delegated token is a 403. It costs one `series()` read per
+  a machine credential or a delegated token is a 403. The phone app has its own route,
+  `GET /api/v1/sdk/users/<user_id>/wearable-summaries/` (`open_wearables.wearable_section_summaries`),
+  asked with its bearer token like `wearable-summary/`: same answer, same cache, that token's own
+  record, so the notes do not depend on a web session that can lapse. It costs one `series()` read per
   field with a value on a miss, about a hundred queries.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
