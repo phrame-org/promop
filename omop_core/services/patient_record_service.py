@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 59
+DERIVATION_VERSION = 60
 
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
@@ -324,6 +324,9 @@ from omop_core.services.genomics_catalog import patient_fields as _genomic_patie
 #: mapping must not read a stored fact back into the answer on refresh.
 RECORD_ONLY_ANSWER_FIELDS = frozenset({
     'hepatic_adequacy_status', 'haematological_adequacy_status',
+    # cancerbot-org/cancerbot#5651: iwCLL is a patient-entered yes/no/unknown
+    # answer, not an OMOP-derived verdict. No mapping may recreate it.
+    'measurable_disease_iwcll',
 })
 
 PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
@@ -5890,10 +5893,20 @@ def _get_infection_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 _SLIM_FLC_RATIO = Decimal('100')
 _SLIM_INVOLVED_FLC_MG_L = Decimal('100')
 
+#: IMWG measurable-disease FLC window and absolute threshold (CB #858).
+_FLC_RATIO_NORMAL_LOW = Decimal('0.26')
+_FLC_RATIO_NORMAL_HIGH = Decimal('1.65')
+_FLC_IMWG_ABSOLUTE_MG_L = Decimal('100')
+
 # Sentinel for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) did not have a chance
-# to attach the FLC pair, so they keep the old field-based behaviour.
+# to attach the FLC pair/component, so they keep the old field-based behaviour.
 _FLC_PAIR_UNSET = object()
+_FLC_COMPONENT_UNSET = object()
+# An event that cannot establish the FLC component (skip to an older event), and
+# an event whose complete pair is invalid (blocks every older event, as before).
+_FLC_COMPONENT_UNKNOWN = object()
+_FLC_COMPONENT_STOP = object()
 
 
 def _lab_field_for_measurement(
@@ -5961,23 +5974,21 @@ def _flc_event_observed_at(measurement):
     return (event_date, 0, 0, 0, 0, 0)
 
 
-def _select_flc_pair_with_ratio(
-    measurements, code_fields: Mapping[str, tuple[str, Callable]] | None = None,
+def _flc_events(
+    measurements, code_fields: Mapping[str, tuple[str, Callable]],
 ):
-    """Return the newest complete kappa/lambda pair and its same-event ratio.
+    """FLC rows grouped by same lab event, newest collection time first.
 
-    A ratio must not combine kappa from one draw with lambda from another. The
-    newest event that contains both chains decides; if its units cannot be
-    converted, the pair is unknown rather than falling back to an older event.
-    Events with only one chain are skipped because they cannot form a ratio.
-    The reported ratio is included only when it belongs to the selected event.
+    OMOP Measurement has no specimen identifier in this schema, so the grouping
+    key is the best available event identity (qualified measurement_event_id,
+    visit + timestamp/date, then timestamp/date). Rows without any key never
+    join a pair. Grouping shares one event's kappa, lambda and reported ratio,
+    so values from separate draws are never combined.
 
     The snapshot is ordered by date and row id, not collection time. Sort the
     grouped events explicitly so a later draw on the same day wins even when
     its rows were inserted first.
     """
-    if code_fields is None:
-        code_fields = resolve_lab_code_fields(measurements)
     events = {}
     for measurement in measurements:
         if measurement.value_as_number is None:
@@ -5995,11 +6006,124 @@ def _select_flc_pair_with_ratio(
             event['observed_at'], _flc_event_observed_at(measurement),
         )
         event['rows'].setdefault(field, measurement)
-
-    ordered_events = sorted(
+    return sorted(
         events.values(), key=lambda event: event['observed_at'], reverse=True,
     )
-    for event in ordered_events:
+
+
+def _flc_reported_ratio(rows):
+    """The event's own reported kappa/lambda ratio, or None when unusable."""
+    ratio_row = rows.get('kappa_lambda_ratio')
+    if ratio_row is None:
+        return None
+    try:
+        candidate = Decimal(str(ratio_row.value_as_number))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if candidate.is_finite() and candidate > 0:
+        return candidate
+    return None
+
+
+def _flc_concentration(row):
+    """A convertible, finite, non-negative chain result in mg/L, else None."""
+    value = flc_to_canonical(row.value_as_number, row.unit_source_value)
+    if value is None or not value.is_finite() or value < 0:
+        return None
+    return value
+
+
+def _flc_component_for_event(event):
+    """Evaluate the IMWG FLC component from one lab event's own results.
+
+    A complete convertible pair is evaluated with the reviewed window and
+    absolute threshold. When one chain is missing, the same laboratory report
+    still settles the criterion only when its own reported ratio is normal
+    (ratio not abnormal), or when the abnormal ratio plus the available chain
+    proves the absolute threshold for the involved side. Anything less leaves
+    the component unknown rather than inventing a negative from missing data.
+    """
+    rows = event['rows']
+    kappa_row = rows.get('kappa_flc')
+    lambda_row = rows.get('lambda_flc')
+    if kappa_row is not None and lambda_row is not None:
+        kappa = _flc_concentration(kappa_row)
+        lam = _flc_concentration(lambda_row)
+        if kappa is None or lam is None or lam == 0:
+            # The newest complete pair is unusable; an older draw cannot
+            # resurrect a stale threshold result.
+            return _FLC_COMPONENT_STOP
+        ratio = kappa / lam
+        if not (ratio < _FLC_RATIO_NORMAL_LOW or ratio > _FLC_RATIO_NORMAL_HIGH):
+            return False
+        return (kappa >= _FLC_IMWG_ABSOLUTE_MG_L
+                or lam >= _FLC_IMWG_ABSOLUTE_MG_L)
+
+    ratio = _flc_reported_ratio(rows)
+    if ratio is None:
+        return _FLC_COMPONENT_UNKNOWN
+    if not (ratio < _FLC_RATIO_NORMAL_LOW or ratio > _FLC_RATIO_NORMAL_HIGH):
+        # A normal ratio cannot satisfy the FLC criterion, even without the
+        # individual chain values.
+        return False
+
+    kappa = _flc_concentration(kappa_row) if kappa_row is not None else None
+    lam = _flc_concentration(lambda_row) if lambda_row is not None else None
+    if kappa_row is not None and kappa is None:
+        return _FLC_COMPONENT_UNKNOWN
+    if lambda_row is not None and lam is None:
+        return _FLC_COMPONENT_UNKNOWN
+    if ratio > _FLC_RATIO_NORMAL_HIGH:
+        if kappa is not None:
+            return kappa >= _FLC_IMWG_ABSOLUTE_MG_L
+        if lam is not None and lam * _FLC_RATIO_NORMAL_HIGH >= _FLC_IMWG_ABSOLUTE_MG_L:
+            # kappa > 1.65 * lambda, so kappa is above the threshold too.
+            return True
+        return _FLC_COMPONENT_UNKNOWN
+    if lam is not None:
+        return lam >= _FLC_IMWG_ABSOLUTE_MG_L
+    if (kappa is not None
+            and kappa / _FLC_RATIO_NORMAL_LOW >= _FLC_IMWG_ABSOLUTE_MG_L):
+        # lambda > kappa / 0.26, so lambda is above the threshold too.
+        return True
+    return _FLC_COMPONENT_UNKNOWN
+
+
+def _select_flc_component(
+    measurements, code_fields: Mapping[str, tuple[str, Callable]] | None = None,
+):
+    """The IMWG FLC component from the newest event that can evaluate it.
+
+    An incomplete report without enough same-report evidence is skipped so an
+    older complete same-event pair still answers; an unusable complete pair
+    stops the search (unknown), matching the pair selector.
+    """
+    if code_fields is None:
+        code_fields = resolve_lab_code_fields(measurements)
+    for event in _flc_events(measurements, code_fields):
+        outcome = _flc_component_for_event(event)
+        if outcome is _FLC_COMPONENT_UNKNOWN:
+            continue
+        if outcome is _FLC_COMPONENT_STOP:
+            return None
+        return outcome
+    return None
+
+
+def _select_flc_pair_with_ratio(
+    measurements, code_fields: Mapping[str, tuple[str, Callable]] | None = None,
+):
+    """Return the newest complete kappa/lambda pair and its same-event ratio.
+
+    A ratio must not combine kappa from one draw with lambda from another. The
+    newest event that contains both chains decides; if its units cannot be
+    converted, the pair is unknown rather than falling back to an older event.
+    Events with only one chain are skipped because they cannot form a ratio.
+    The reported ratio is included only when it belongs to the selected event.
+    """
+    if code_fields is None:
+        code_fields = resolve_lab_code_fields(measurements)
+    for event in _flc_events(measurements, code_fields):
         rows = event['rows']
         kappa_row = rows.get('kappa_flc')
         lambda_row = rows.get('lambda_flc')
@@ -6015,17 +6139,7 @@ def _select_flc_pair_with_ratio(
             return None
         if not kappa.is_finite() or not lam.is_finite() or kappa < 0 or lam < 0:
             return None
-
-        ratio = None
-        ratio_row = rows.get('kappa_lambda_ratio')
-        if ratio_row is not None:
-            try:
-                candidate = Decimal(str(ratio_row.value_as_number))
-            except (InvalidOperation, TypeError, ValueError):
-                candidate = None
-            if candidate is not None and candidate.is_finite() and candidate > 0:
-                ratio = candidate
-        return kappa, lam, ratio
+        return kappa, lam, _flc_reported_ratio(rows)
     return None
 
 
@@ -7163,8 +7277,11 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
 
     # The ratio-bearing values must come from one lab event, not the newest
     # kappa and the newest lambda independently. The individual fields above
-    # remain useful for display; this transient pair is what IMWG/SLiM consume.
+    # remain useful for display; this transient pair is what SLiM consumes, and
+    # the component carries the same-event IMWG evaluation (including partial
+    # same-report confirmation) for the derived verdict.
     data['_flc_pair'] = _select_flc_pair(measurements, code_fields)
+    data['_flc_component'] = _select_flc_component(measurements, code_fields)
 
     # --- New UI fields via LOINC concept code (primary path) ---
     # Lazy unit_system: queried at most once, outside the per-measurement loop.
@@ -8353,23 +8470,24 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True)
 
     serum_threshold = Decimal('0.5')
     urine_threshold = Decimal('200')
-    flc_low = Decimal('0.26')
-    flc_high = Decimal('1.65')
-    flc_high_absolute = Decimal('100')
 
     serum_dec = _decimal(serum_mp)
     urine_dec = _decimal(urine_mp)
     serum_component = None if serum_dec is None else serum_dec >= serum_threshold
     urine_component = None if urine_dec is None else urine_dec >= urine_threshold
-    kappa_dec, lam_dec = _decimal(kappa), _decimal(lam)
-    if kappa_dec is None or lam_dec is None or lam_dec == 0:
-        flc_component = None
-    else:
-        ratio = kappa_dec / lam_dec
-        if not (ratio < flc_low or ratio > flc_high):
-            flc_component = False
+    flc_component = getattr(patient_info, '_flc_component', _FLC_COMPONENT_UNSET)
+    if flc_component is _FLC_COMPONENT_UNSET:
+        kappa_dec, lam_dec = _decimal(kappa), _decimal(lam)
+        if kappa_dec is None or lam_dec is None or lam_dec == 0:
+            flc_component = None
         else:
-            flc_component = kappa_dec >= flc_high_absolute or lam_dec >= flc_high_absolute
+            ratio = kappa_dec / lam_dec
+            if not (ratio < _FLC_RATIO_NORMAL_LOW
+                    or ratio > _FLC_RATIO_NORMAL_HIGH):
+                flc_component = False
+            else:
+                flc_component = (kappa_dec >= _FLC_IMWG_ABSOLUTE_MG_L
+                                 or lam_dec >= _FLC_IMWG_ABSOLUTE_MG_L)
 
     components = [serum_component, urine_component, flc_component]
     if any(component is True for component in components):
@@ -8380,23 +8498,10 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True)
         imwg = None
     patient_info.measurable_disease_imwg = imwg
 
-    # Use the canonical LOINC-derived column (10³/µL) for the iwCLL 5.0
-    # threshold.  absolute_lymphocyte_count is no longer derived (issue #544).
-    alc = patient_info.alc_thousand_per_ul
-    lns = patient_info.largest_lymph_node_size
-    spleen = patient_info.splenomegaly
-    liver = patient_info.hepatomegaly
-
-    has_any_iwcll_data = any(v is not None for v in (alc, lns, spleen, liver))
-    if has_any_iwcll_data:
-        patient_info.measurable_disease_iwcll = bool(
-            (alc is not None and float(alc) >= 5.0)
-            or (lns is not None and float(lns) >= 1.5)
-            or spleen is True
-            or liver is True
-        )
-    else:
-        patient_info.measurable_disease_iwcll = None
+    # measurable_disease_iwcll is a patient-entered yes/no/unknown answer, not
+    # a derived verdict (cancerbot-org/cancerbot#5651). Refresh must not
+    # calculate or overwrite it; an automatic iwCLL calculation is a separate,
+    # clinically reviewed post-migration enhancement.
 
     patient_info.tp53_disruption = tp53_disruption_from_findings(patient_info.genetic_mutations)
 

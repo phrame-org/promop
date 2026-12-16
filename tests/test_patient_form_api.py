@@ -303,10 +303,6 @@ def test_legacy_descriptor_is_not_narrowed_by_shared_form_restrictions():
             'monoclonal_protein_serum', 'monoclonal_protein_urine',
             'kappa_flc', 'lambda_flc',
         ],
-        'measurable_disease_iwcll': [
-            'alc_thousand_per_ul', 'largest_lymph_node_size',
-            'splenomegaly', 'hepatomegaly',
-        ],
         'metastatic_status': ['distant_metastasis_stage'],
         'renal_adequacy_status': ['date_of_birth', 'gender', 'serum_creatinine_mg_dl',
                                   'creatinine_clearance_ml_min'],
@@ -316,6 +312,12 @@ def test_legacy_descriptor_is_not_narrowed_by_shared_form_restrictions():
         assert legacy[name]['kind'] == 'computed', name
         assert legacy[name]['writable'] is False, name
         assert shared[name]['inputs'] == inputs, name
+    # cancerbot-org/cancerbot#5651: iwCLL is a patient-entered answer, not a
+    # computed derivation.
+    iwcll = shared['measurable_disease_iwcll']
+    assert iwcll['kind'] == 'direct'
+    assert iwcll['writable'] is True
+    assert iwcll['tri_state'] is True
     # #5666: the two derived negatives are explicit answers, not computed
     # columns, and keep their source input list for the editor.
     for name, inputs in (

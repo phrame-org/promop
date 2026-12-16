@@ -572,17 +572,6 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
             "kappa_flc", "lambda_flc",
         ],
     ),
-    "measurable_disease_iwcll": FieldProvenance(
-        omop_table="Observation",
-        lookup_strategy="composite",
-        extractor="_compute_derived_fields",
-        selection_rule="composite",
-        description="iwCLL measurable disease based on ALC, node size, spleen, liver",
-        constituent_fields=[
-            "alc_thousand_per_ul", "largest_lymph_node_size",
-            "splenomegaly", "hepatomegaly",
-        ],
-    ),
     "meets_crab": FieldProvenance(
         omop_table="Measurement,Observation,ConditionOccurrence",
         lookup_strategy="composite",
