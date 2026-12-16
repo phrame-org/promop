@@ -3833,6 +3833,11 @@ class OpenWearablesDay(models.Model):
     total = models.FloatField(default=0)
     count = models.PositiveIntegerField(default=0)
     seen = models.JSONField(default=dict, blank=True)
+    #: ``{source: [total, count]}``: what each writer (iPhone, watch, a ring that
+    #: writes into Health) sent for the day. A cumulative metric's day value is
+    #: the largest of these, not their sum. A day counted before sources were
+    #: kept is empty here, and its ``total`` stands.
+    by_source = models.JSONField(default=dict, blank=True)
     closed = models.BooleanField(default=False)
     updated_at = models.DateTimeField(default=timezone.now)
 
