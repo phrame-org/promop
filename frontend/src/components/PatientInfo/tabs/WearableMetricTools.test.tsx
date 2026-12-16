@@ -211,6 +211,20 @@ describe('a chart for every metric, with the value over it', () => {
     expect(within(chart).getByText('7,300')).toBeInTheDocument();
   });
 
+  it('does not clip the hover tooltip: a day with three devices is taller than the small chart', async () => {
+    const third = {
+      source: 'Whoop', label: 'WHOOP', value: 6900,
+      days: [{ date: '2026-11-20', value: 7000, rows: 1, provisional_rows_excluded: 0, status: 'accepted', in_window: true, counted: true }],
+    };
+    mockGet.mockResolvedValue({ data: series({ sources: [...twoDevices().sources!, third] }) });
+    renderInline();
+    const chart = await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    // The tooltip is drawn inside this box and runs past the 112 px chart.
+    expect(chart.className).not.toMatch(/overflow-(hidden|clip)/);
+    // All three devices feed the chart, so the tooltip has three lines to show.
+    expect(within(chart).getAllByRole('listitem')).toHaveLength(3);
+  });
+
   it('names the device over the chart when only one feeds the metric', async () => {
     mockGet.mockResolvedValue({ data: series({ sources: [twoDevices().sources![1]] }) });
     renderInline();

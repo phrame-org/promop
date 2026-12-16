@@ -188,6 +188,7 @@ _PERCENT_METRICS = frozenset({'spo2', 'walking_double_support_pct', 'walking_asy
 
 _OFFSET_RE = re.compile(r'([+-])(\d{2}):?(\d{2})')
 _MAX_NAMES = 20
+_MAX_SOURCE_CHARS = 120
 _MAX_NAME_CHARS = 64
 
 
@@ -268,6 +269,8 @@ class Reading(NamedTuple):
     day: date
     key: str        # short digest of the record's identity
     value: float
+    #: Who wrote the record (HealthKit: app and device); '' when the phone does not say.
+    source: str = ''
 
 
 class Batch(NamedTuple):
@@ -336,6 +339,21 @@ def _name(value):
     if not isinstance(value, str) or not value.strip():
         return '(no type)'
     return ''.join(ch for ch in value if ch.isprintable())[:_MAX_NAME_CHARS]
+
+
+def _source(record):
+    """Who wrote a record: its ``source`` app and device, or '' when it names none.
+
+    HealthKit keeps a person's steps from their iPhone, their watch and any app
+    that writes into Health (a ring) side by side, and the same steps are
+    often in more than one of them. Health's own totals merge those; a plain
+    sum counts them twice or more.
+    """
+    source = record.get('source')
+    if not isinstance(source, dict):
+        return ''
+    parts = [str(source.get(k) or '').strip() for k in ('appId', 'name')]
+    return '|'.join(p for p in parts if p)[:_MAX_SOURCE_CHARS]
 
 
 class _Reader:
@@ -445,7 +463,8 @@ class _Reader:
             self.rejected += 1
             return
         self._seen_time(end or start)
-        self._keep(Reading(metric_key, day, self._key(record, kind, start, end, number), number))
+        self._keep(Reading(metric_key, day, self._key(record, kind, start, end, number), number,
+                           _source(record)))
 
     def _duration(self, record, kind):
         """A category record whose value is how long it lasted (a mindful session)."""
@@ -461,7 +480,7 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         self._keep(Reading(_APPLE_PHONE_DURATION_TYPES[kind], day,
-                           self._key(record, kind, start, end, minutes), minutes))
+                           self._key(record, kind, start, end, minutes), minutes, _source(record)))
 
     def workout(self, record):
         """A workout is a day's minutes and one more session, not a row of its own.
@@ -484,8 +503,8 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         key = self._key(record, 'workout', start, end, minutes)
-        self._keep(Reading('workout_minutes', day, key, minutes))
-        self._keep(Reading('workout_count', day, key, 1.0))
+        self._keep(Reading('workout_minutes', day, key, minutes, _source(record)))
+        self._keep(Reading('workout_count', day, key, 1.0, _source(record)))
 
     def sleep(self, record):
         if not isinstance(record, dict):
@@ -506,11 +525,13 @@ class _Reader:
             return
         hours = (end - start).total_seconds() / 3600.0
         self._seen_time(end)
-        self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours))
+        self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours,
+                           _source(record)))
         stage_metric = SLEEP_STAGE_METRICS.get(stage.strip().lower())
         if stage_metric is not None:
             self._keep(Reading(stage_metric, day,
-                               self._key(record, 'sleep:' + stage_metric, start, end, hours), hours))
+                               self._key(record, 'sleep:' + stage_metric, start, end, hours), hours,
+                               _source(record)))
 
 
 def read_sync(body, device_type, *, time_zone='', today=None):
@@ -582,6 +603,20 @@ class Applied(NamedTuple):
     late: int           # records for a day that is closed, or already full
 
 
+def day_value(metric_key, row):
+    """What a stored day stands for: one source's total, or the mean of its records.
+
+    A day's total (steps, sleep, energy...) is what ONE source recorded: the
+    largest, when the phone holds several (iPhone, watch, a ring writing into
+    Health) that overlap. Summing them counts the same steps twice. A mean
+    (heart rate, SpO2) takes every record, as before.
+    """
+    if metric_key not in CUMULATIVE_METRICS:
+        return row.total / row.count
+    totals = [t for t, _n in (row.by_source or {}).values()]
+    return max(totals) if totals else row.total
+
+
 def apply_readings(connection, device_type, readings, now=None):
     """Count each reading once into its day and return the days that changed.
 
@@ -622,9 +657,14 @@ def apply_readings(connection, device_type, readings, now=None):
             late += len(items)
             continue
         seen = dict(row.seen) if isinstance(row.seen, dict) else {}
+        by_source = dict(row.by_source) if isinstance(row.by_source, dict) else {}
+        if not by_source and row.count:
+            # A day counted before sources were kept: all of it is one unnamed source.
+            by_source[''] = [row.total, row.count]
         added = 0
         for reading in items:
             value = round(reading.value, 4)
+            held = by_source.setdefault(reading.source, [0.0, 0])
             if reading.key in seen:
                 if seen[reading.key] == value:
                     repeated += 1
@@ -634,21 +674,25 @@ def apply_readings(connection, device_type, readings, now=None):
                 # a night re-staged once the watch has synced). The day moves
                 # by the difference. HealthKit samples never change.
                 row.total += value - seen[reading.key]
+                held[0] += value - seen[reading.key]
             elif len(seen) >= MAX_SEEN_PER_DAY:
                 late += 1
                 continue
             else:
                 row.total += value
                 row.count += 1
+                held[0] += value
+                held[1] += 1
             seen[reading.key] = value
             added += 1
         if not added:
             continue
         counted += added
         row.seen = seen
+        row.by_source = by_source
         row.updated_at = now
         (created if is_new else updated).append(row)
-        value = row.total if metric_key in CUMULATIVE_METRICS else row.total / row.count
+        value = day_value(metric_key, row)
         samples.append(WearableSample(metric_key=metric_key, date=day, value=round(value, 2)))
     for (extreme, day), ((fn, source),) in sorted(derived.items(), key=lambda kv: kv[0]):
         values = [round(r.value, 4) for r in grouped[source, day]]
@@ -669,7 +713,7 @@ def apply_readings(connection, device_type, readings, now=None):
     if created:
         OpenWearablesDay.objects.bulk_create(created)
     if updated:
-        OpenWearablesDay.objects.bulk_update(updated, ['total', 'count', 'seen', 'updated_at'])
+        OpenWearablesDay.objects.bulk_update(updated, ['total', 'count', 'seen', 'by_source', 'updated_at'])
     samples.sort(key=lambda sample: (sample.metric_key, sample.date))
     return Applied(samples, counted, repeated, late)
 
