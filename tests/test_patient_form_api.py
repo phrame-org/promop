@@ -301,7 +301,7 @@ def test_legacy_descriptor_is_not_narrowed_by_shared_form_restrictions():
     expected_inputs = {
         'measurable_disease_imwg': [
             'monoclonal_protein_serum', 'monoclonal_protein_urine',
-            'kappa_flc', 'lambda_flc',
+            'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
         ],
         'metastatic_status': ['distant_metastasis_stage'],
         'renal_adequacy_status': ['date_of_birth', 'gender', 'serum_creatinine_mg_dl',

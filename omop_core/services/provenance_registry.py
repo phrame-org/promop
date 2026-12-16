@@ -569,7 +569,7 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         description="IMWG measurable disease based on M-spike, FLC ratio",
         constituent_fields=[
             "monoclonal_protein_serum", "monoclonal_protein_urine",
-            "kappa_flc", "lambda_flc",
+            "kappa_flc", "lambda_flc", "kappa_lambda_ratio",
         ],
     ),
     "meets_crab": FieldProvenance(

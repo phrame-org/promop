@@ -509,7 +509,7 @@ _COMPUTED_INPUTS = {
     ],
     'measurable_disease_imwg': [
         'monoclonal_protein_serum', 'monoclonal_protein_urine',
-        'kappa_flc', 'lambda_flc',
+        'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
     ],
     'metastatic_status': ['distant_metastasis_stage'],
     'renal_adequacy_status': ['egfr_ml_min_173m2', 'serum_creatinine_mg_dl'],

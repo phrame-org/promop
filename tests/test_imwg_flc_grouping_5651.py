@@ -50,9 +50,13 @@ def _measure(
     visit=None,
     event=None,
     event_field=None,
+    operator=None,
 ):
     from tests.test_mm_lab_loinc_mapping import _loinc
 
+    kwargs = {}
+    if operator is not None:
+        kwargs['operator_concept'] = ConceptFactory(concept_code=operator)
     return MeasurementFactory(
         person=person,
         measurement_concept=_loinc(code),
@@ -64,6 +68,7 @@ def _measure(
         visit_occurrence_id=visit,
         measurement_event_id=event,
         meas_event_field_concept_id=event_field,
+        **kwargs,
     )
 
 
@@ -260,6 +265,54 @@ def test_partial_report_without_enough_same_report_evidence_stays_unknown(
         kappa=kappa, lambda_flc=lambda_flc, ratio=ratio)
     assert data['_flc_component'] is None
     assert record.measurable_disease_imwg is None
+
+
+def test_bounded_partial_results_do_not_establish_a_definitive_verdict():
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    _measure(person, SERUM_MP, 0.1, unit='g/dL')
+    _measure(person, URINE_MP, 50, unit='mg/24h')
+    _measure(person, KAPPA, 150, unit='mg/L')
+    # A reported ratio <1.0 is a bound, not an exact normal ratio.
+    _measure(person, RATIO, 1.0, unit=None, operator='<')
+    assert refresh_patient_record(person).measurable_disease_imwg is None
+
+    # Similarly, kappa <100 with an abnormal ratio cannot prove >=100 mg/L.
+    other = PersonFactory()
+    PatientRecord.objects.get_or_create(person=other)
+    _measure(other, SERUM_MP, 0.1, unit='g/dL')
+    _measure(other, URINE_MP, 50, unit='mg/24h')
+    _measure(other, KAPPA, 100, unit='mg/L', operator='<')
+    _measure(other, RATIO, 2.0, unit=None)
+    assert refresh_patient_record(other).measurable_disease_imwg is None
+
+
+def test_same_report_verdict_survives_an_unrelated_direct_edit():
+    from omop_core.services.patient_record_service import recompute_patient_record_fields
+    person = PersonFactory()
+    _measure(person, KAPPA, 150)
+    _measure(person, RATIO, 2.0, unit=None)
+    refresh_patient_record(person)
+    # A later direct edit loads a fresh record without the transient pair.
+    loaded = PatientRecord.objects.get(person=person)
+    assert loaded.measurable_disease_imwg is True
+    recompute_patient_record_fields(loaded, changed_fields={'weight'})
+    assert loaded.measurable_disease_imwg is True
+
+
+def test_direct_edit_of_the_reported_ratio_uses_the_same_partial_rule():
+    from omop_core.services.patient_record_service import recompute_patient_record_fields
+    person = PersonFactory()
+    _measure(person, SERUM_MP, 0.1, unit='g/dL')
+    _measure(person, URINE_MP, 50, unit='mg/24h')
+    _measure(person, KAPPA, 150)
+    _measure(person, RATIO, 2.0, unit=None)
+    refresh_patient_record(person)
+    loaded = PatientRecord.objects.get(person=person)
+    assert loaded.measurable_disease_imwg is True
+    loaded.kappa_lambda_ratio = Decimal('1.0')
+    recompute_patient_record_fields(loaded, changed_fields={'kappa_lambda_ratio'})
+    assert loaded.measurable_disease_imwg is False
 
 
 def test_unknown_does_not_become_no_even_when_other_components_are_negative():

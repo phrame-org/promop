@@ -2603,7 +2603,17 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     _vals = [getattr(patient_info, f) for f in _b_symptom_fields]
     if any(f in changed_fields for f in _b_symptom_fields) or any(v is not None for v in _vals):
         patient_info.b_symptoms = combine_b_symptoms(_vals)
-    _compute_derived_fields(patient_info, apply_formulas=False)
+    imwg_has_transient_evidence = (
+        getattr(patient_info, '_flc_component', _FLC_COMPONENT_UNSET)
+        is not _FLC_COMPONENT_UNSET
+    )
+    recompute_imwg = (
+        imwg_has_transient_evidence
+        or not changed_fields
+        or bool(IMWG_INPUT_FIELDS.intersection(changed_fields))
+    )
+    _compute_derived_fields(patient_info, apply_formulas=False,
+                            recompute_imwg=recompute_imwg)
     # A direct edit that cleared both independent answers states that nothing
     # is recorded now; the legacy combined answer must not survive it. The
     # derivation keeps a record that never answered the two questions as it
@@ -5903,6 +5913,13 @@ _FLC_IMWG_ABSOLUTE_MG_L = Decimal('100')
 # to attach the FLC pair/component, so they keep the old field-based behaviour.
 _FLC_PAIR_UNSET = object()
 _FLC_COMPONENT_UNSET = object()
+#: Record inputs that decide the IMWG measurable-disease verdict. A direct edit
+#: to none of them must keep the stored same-event verdict instead of rebuilding
+#: it from display fields that may come from different draws.
+IMWG_INPUT_FIELDS = frozenset({
+    'monoclonal_protein_serum', 'monoclonal_protein_urine',
+    'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
+})
 # An event that cannot establish the FLC component (skip to an older event), and
 # an event whose complete pair is invalid (blocks every older event, as before).
 _FLC_COMPONENT_UNKNOWN = object()
@@ -6014,7 +6031,7 @@ def _flc_events(
 def _flc_reported_ratio(rows):
     """The event's own reported kappa/lambda ratio, or None when unusable."""
     ratio_row = rows.get('kappa_lambda_ratio')
-    if ratio_row is None:
+    if ratio_row is None or _operator_is_bounded(ratio_row):
         return None
     try:
         candidate = Decimal(str(ratio_row.value_as_number))
@@ -6027,6 +6044,8 @@ def _flc_reported_ratio(rows):
 
 def _flc_concentration(row):
     """A convertible, finite, non-negative chain result in mg/L, else None."""
+    if _operator_is_bounded(row):
+        return None
     value = flc_to_canonical(row.value_as_number, row.unit_source_value)
     if value is None or not value.is_finite() or value < 0:
         return None
@@ -6089,6 +6108,48 @@ def _flc_component_for_event(event):
     return _FLC_COMPONENT_UNKNOWN
 
 
+def _flc_component_from_values(kappa, lam, ratio):
+    """Evaluate the FLC component from stored record values (direct edits).
+
+    A fresh record has no transient per-event rows, so the same thresholds and
+    partial-ratio rule run over its stored canonical chain values and reported
+    ratio. A complete pair still uses the computed ratio; when one chain is
+    missing the recorded ratio may settle the component as on refresh.
+    """
+    kappa_dec = _decimal_or_none(kappa)
+    lam_dec = _decimal_or_none(lam)
+    ratio_dec = _decimal_or_none(ratio)
+    if ratio_dec is not None and ratio_dec <= 0:
+        ratio_dec = None
+    if kappa_dec is not None and lam_dec is not None:
+        if lam_dec == 0:
+            return None
+        computed = kappa_dec / lam_dec
+        if not (computed < _FLC_RATIO_NORMAL_LOW
+                or computed > _FLC_RATIO_NORMAL_HIGH):
+            return False
+        return (kappa_dec >= _FLC_IMWG_ABSOLUTE_MG_L
+                or lam_dec >= _FLC_IMWG_ABSOLUTE_MG_L)
+    if ratio_dec is None:
+        return None
+    if not (ratio_dec < _FLC_RATIO_NORMAL_LOW
+            or ratio_dec > _FLC_RATIO_NORMAL_HIGH):
+        return False
+    if ratio_dec > _FLC_RATIO_NORMAL_HIGH:
+        if kappa_dec is not None:
+            return kappa_dec >= _FLC_IMWG_ABSOLUTE_MG_L
+        if (lam_dec is not None
+                and lam_dec * _FLC_RATIO_NORMAL_HIGH >= _FLC_IMWG_ABSOLUTE_MG_L):
+            return True
+        return None
+    if lam_dec is not None:
+        return lam_dec >= _FLC_IMWG_ABSOLUTE_MG_L
+    if (kappa_dec is not None
+            and kappa_dec / _FLC_RATIO_NORMAL_LOW >= _FLC_IMWG_ABSOLUTE_MG_L):
+        return True
+    return None
+
+
 def _select_flc_component(
     measurements, code_fields: Mapping[str, tuple[str, Callable]] | None = None,
 ):
@@ -6129,6 +6190,8 @@ def _select_flc_pair_with_ratio(
         lambda_row = rows.get('lambda_flc')
         if kappa_row is None or lambda_row is None:
             continue
+        if _operator_is_bounded(kappa_row) or _operator_is_bounded(lambda_row):
+            return None
         kappa = flc_to_canonical(
             kappa_row.value_as_number, kappa_row.unit_source_value,
         )
@@ -8385,7 +8448,8 @@ def attested_negative_fields(patient_info):
     return patient_info._attested_negative_fields
 
 
-def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True) -> None:
+def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
+                            recompute_imwg=True) -> None:
     """Compute fields that depend on other PatientRecord fields being set."""
     # #5666: an explicit confirmation is an attestation, not a formula output.
     # While it exists it wins; withdrawing it removes the row and the source
@@ -8471,32 +8535,24 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True)
     serum_threshold = Decimal('0.5')
     urine_threshold = Decimal('200')
 
-    serum_dec = _decimal(serum_mp)
-    urine_dec = _decimal(urine_mp)
-    serum_component = None if serum_dec is None else serum_dec >= serum_threshold
-    urine_component = None if urine_dec is None else urine_dec >= urine_threshold
-    flc_component = getattr(patient_info, '_flc_component', _FLC_COMPONENT_UNSET)
-    if flc_component is _FLC_COMPONENT_UNSET:
-        kappa_dec, lam_dec = _decimal(kappa), _decimal(lam)
-        if kappa_dec is None or lam_dec is None or lam_dec == 0:
-            flc_component = None
-        else:
-            ratio = kappa_dec / lam_dec
-            if not (ratio < _FLC_RATIO_NORMAL_LOW
-                    or ratio > _FLC_RATIO_NORMAL_HIGH):
-                flc_component = False
-            else:
-                flc_component = (kappa_dec >= _FLC_IMWG_ABSOLUTE_MG_L
-                                 or lam_dec >= _FLC_IMWG_ABSOLUTE_MG_L)
+    if recompute_imwg:
+        serum_dec = _decimal(serum_mp)
+        urine_dec = _decimal(urine_mp)
+        serum_component = None if serum_dec is None else serum_dec >= serum_threshold
+        urine_component = None if urine_dec is None else urine_dec >= urine_threshold
+        flc_component = getattr(patient_info, '_flc_component', _FLC_COMPONENT_UNSET)
+        if flc_component is _FLC_COMPONENT_UNSET:
+            flc_component = _flc_component_from_values(
+                kappa, lam, getattr(patient_info, 'kappa_lambda_ratio', None))
 
-    components = [serum_component, urine_component, flc_component]
-    if any(component is True for component in components):
-        imwg = True
-    elif all(component is False for component in components):
-        imwg = False
-    else:
-        imwg = None
-    patient_info.measurable_disease_imwg = imwg
+        components = [serum_component, urine_component, flc_component]
+        if any(component is True for component in components):
+            imwg = True
+        elif all(component is False for component in components):
+            imwg = False
+        else:
+            imwg = None
+        patient_info.measurable_disease_imwg = imwg
 
     # measurable_disease_iwcll is a patient-entered yes/no/unknown answer, not
     # a derived verdict (cancerbot-org/cancerbot#5651). Refresh must not
