@@ -2328,6 +2328,19 @@ redirect that would add one.
   `...Record` Health Connect, else the value itself) and in the chart's
   combined series (`_merge_days(summed=True)`). Rows of one device still add.
   Means (heart rate, SpO2, HRV) still average across devices.
+- **One source's total within a phone.** A phone's Health app holds the same
+  steps and the same night from several sources side by side (iPhone, watch, a ring that
+  writes into Health), and the SDK sends every raw sample with its `source`. The sync used
+  to add them all, so Apple Health read 2 to 8 times what the person's Oura recorded. A
+  day (`OpenWearablesDay`) now keeps `by_source` (`{source: [total, count]}`, the source
+  being the record's `appId|name`), and a summed metric's day value is the **largest single
+  source's total** (`open_wearables.day_value`); a mean still takes every record. Records
+  with no source (Health Connect) are one source, as before. Not changed: a day counted
+  before `by_source` existed keeps its total, and the writer's `keep_larger` stops a
+  corrected day from going below what it stored, so an inflated history is repaired by
+  clearing that connection's `open_wearables_day` rows and the phone's apple-sync values
+  and sending everything again; and the Apple Health export parser still sums raw records.
+  Where the iPhone and the watch each cover different hours the largest source is a little low.
 - **Not verified against a live phone.** The shapes are read from the SDK's
   and the server's source, not from a captured request. Check a first real
   sync's `rejected` and `unrecognized` before relying on it.

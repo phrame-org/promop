@@ -357,8 +357,8 @@ def connection(db):
     return OpenWearablesConnection.objects.create(person=PersonFactory(), user_id=uuid.uuid4())
 
 
-def reading(metric='steps', day=date(2026, 11, 20), key='a', value=100.0):
-    return ow.Reading(metric, day, key, value)
+def reading(metric='steps', day=date(2026, 11, 20), key='a', value=100.0, source=''):
+    return ow.Reading(metric, day, key, value, source)
 
 
 def test_a_days_readings_are_summed_or_averaged_as_the_export_parser_does(connection):
@@ -371,6 +371,51 @@ def test_a_days_readings_are_summed_or_averaged_as_the_export_parser_does(connec
         WearableSample('steps', date(2026, 11, 20), 5500.0),
     ]
     assert (applied.counted, applied.repeated, applied.late) == (4, 0, 0)
+
+
+def test_the_same_steps_from_two_sources_are_one_days_steps_not_two(connection):
+    """An iPhone, a watch and a ring writing into Health hold overlapping steps."""
+    applied = ow.apply_readings(connection, ow.APPLE, [
+        reading(key='w1', value=4000, source='watch'), reading(key='w2', value=6000, source='watch'),
+        reading(key='p1', value=7000, source='phone'),
+        reading(key='o1', value=9000, source='ring'), reading(key='o2', value=3000, source='ring')])
+    # The largest single source stands: the watch's 10,000, the ring's 12,000 is larger.
+    assert applied.samples == [WearableSample('steps', date(2026, 11, 20), 12000.0)]
+    row = OpenWearablesDay.objects.get()
+    assert row.by_source == {'watch': [10000.0, 2], 'phone': [7000.0, 1], 'ring': [12000.0, 2]}
+    assert (row.total, row.count) == (29000.0, 5)       # everything counted, as before
+    # Later records add to their own source only.
+    later = ow.apply_readings(connection, ow.APPLE, [reading(key='w3', value=5000, source='watch')])
+    assert later.samples == [WearableSample('steps', date(2026, 11, 20), 15000.0)]
+
+
+def test_records_with_no_source_still_add_up(connection):
+    ow.apply_readings(connection, ow.ANDROID, [reading(key='a', value=100), reading(key='b', value=50)])
+    again = ow.apply_readings(connection, ow.ANDROID, [reading(key='c', value=25, source='')])
+    assert again.samples[0].value == 175.0
+
+
+def test_a_mean_still_takes_every_source(connection):
+    applied = ow.apply_readings(connection, ow.APPLE, [
+        reading('resting_hr', key='a', value=50, source='watch'),
+        reading('resting_hr', key='b', value=60, source='ring')])
+    assert applied.samples == [WearableSample('resting_hr', date(2026, 11, 20), 55.0)]
+
+
+def test_a_day_counted_before_sources_were_kept_keeps_its_total(connection):
+    OpenWearablesDay.objects.create(connection=connection, device_type=ow.APPLE, metric_key='steps',
+                                    day=date(2026, 11, 20), total=9000.0, count=3, seen={'a': 9000.0})
+    # Its records are repeats; a new source smaller than that total does not lower the day.
+    applied = ow.apply_readings(connection, ow.APPLE, [reading(key='n', value=2000, source='watch')])
+    assert applied.samples == [WearableSample('steps', date(2026, 11, 20), 9000.0)]
+    assert OpenWearablesDay.objects.get().by_source == {'': [9000.0, 3], 'watch': [2000.0, 1]}
+
+
+def test_the_record_says_who_wrote_it():
+    batch = read([record(value=500, source={'appId': 'com.apple.health.ABC', 'name': "Lisa's Apple Watch"}),
+                  record(value=700, id='b', start='2026-11-20T19:00:00Z'),
+                  record(value=900, id='c', start='2026-11-20T20:00:00Z', source='not a dict')])
+    assert [r.source for r in batch.readings] == ["com.apple.health.ABC|Lisa's Apple Watch", '', '']
 
 
 def test_a_reading_is_counted_once_across_batches_and_within_one(connection):
