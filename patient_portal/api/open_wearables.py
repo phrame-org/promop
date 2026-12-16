@@ -675,6 +675,39 @@ def wearable_summary(request, user_id):
     })
 
 
+@require_http_methods(['GET'])
+def wearable_section_summaries(request, user_id):
+    """The note Claude wrote beside each Wearables section, for the phone.
+
+    The same answer as ``GET patient-records/<id>/wearable-summaries/`` gives a
+    person signed in at the page, but asked with the phone's own bearer token,
+    which the app refreshes by itself, so the notes do not stop when a web
+    session lapses. A token names one record, so this is that patient's own
+    record and no other. Written from the approved values only, with the same
+    cache and the same off-switch (no key, or none written: ``available:
+    false``).
+    """
+    from omop_core.models import PatientRecord
+    from omop_core.services import wearable_section_summary
+
+    if not open_wearables.enabled():
+        return _off()
+    device, refused = _device(request, user_id)
+    if refused is not None:
+        return refused
+    person = Person.objects.filter(open_wearables_connection=device.connection_id).first()
+    if person is None:
+        return _json({'detail': NOT_SIGNED_IN}, 401)
+    if not record_permitted(person):
+        return _json({'detail': 'This record is switched off.'}, 403)
+    record = PatientRecord.objects.filter(person=person).first()
+    if record is None:
+        return _json({'available': False, 'sections': {}})
+    synced = record.wearable_last_sync_at
+    anchor = timezone.localtime(synced).date() if synced else None
+    return _json(wearable_section_summary.summaries(person, record, anchor))
+
+
 @csrf_exempt
 @require_POST
 def logs(request, user_id):
