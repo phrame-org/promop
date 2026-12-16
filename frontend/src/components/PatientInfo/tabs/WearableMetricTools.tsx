@@ -117,6 +117,17 @@ function useMetricSeries(personId: number | undefined, field: string, enabled: b
   return { series, state };
 }
 
+/**
+ * A chart's tooltip is taller than the small charts it sits on (a 3-device day
+ * is a heading and three lines, in a 112 px or 48 px chart), so it is allowed
+ * out of the chart's box and drawn above what is around it. The container does
+ * not clip it either (see InlineChart); it never takes the pointer.
+ */
+const TOOLTIP_FRAME = {
+  allowEscapeViewBox: { x: true, y: true },
+  wrapperStyle: { zIndex: 50, pointerEvents: 'none' as const },
+};
+
 const DAY_MS = 86_400_000;
 const toTime = (iso: string) => new Date(`${iso}T00:00:00Z`).getTime();
 
@@ -179,6 +190,7 @@ function Chart({ series, compact = false, bare = false, lineColor = '#64748b' }:
               />
             )}
             <Tooltip
+              {...TOOLTIP_FRAME}
               labelFormatter={(time) => dayLabel(new Date(Number(time)).toISOString().slice(0, 10))}
               formatter={(value) => [String(value), series.label]}
             />
@@ -331,6 +343,7 @@ function MultiChart({ series, sources, compact = false, bare = false }: {
                 fill="#0f766e" fillOpacity={0.08} ifOverflow="extendDomain" />
             )}
             <Tooltip
+              {...TOOLTIP_FRAME}
               labelFormatter={(time) => dayLabel(new Date(Number(time)).toISOString().slice(0, 10))}
               formatter={(value, name) => [String(value), String(name)]}
             />
@@ -374,7 +387,7 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
   const named = series.sources ?? [];
   const several = named.length > 1;
   return (
-    <div className="relative mt-2 overflow-hidden rounded-md border border-border bg-muted/20"
+    <div className="relative mt-2 rounded-md border border-border bg-muted/20"
       role="group" aria-label={`${label} over time`}>
       <div className="pointer-events-none absolute left-3 top-2 z-10">
         <div className="text-2xl font-semibold leading-none text-foreground/80">{String(value)}</div>
