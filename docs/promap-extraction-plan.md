@@ -305,4 +305,55 @@ No new abstractions, no interfaces, no caches. ProMap and promop share a databas
 
 ---
 
+## 9. Performance: Move Vector Retrieval to HNSW
+
+The current vector retrieval in `semantic_candidates()` does an **exact cosine scan** over
+all 1.5M rows of `ConceptEmbedding` using pgvector's `<=>` operator. It costs ~0.3s per
+code. Switching to an **HNSW (Hierarchical Navigable Small World) approximate nearest-
+neighbour index** cuts this to ~5–15ms per code — a 20–50× speedup.
+
+### What to do
+
+```sql
+-- Drop the existing exact index (if any) and create an HNSW index.
+-- m=16, ef_construction=64 are pgvector defaults; tune upward for better recall.
+CREATE INDEX CONCURRENTLY ix_concept_embedding_hnsw
+    ON concept_embedding
+    USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
+```
+
+```python
+# In semantic_candidates(), set ef_search before the query to control recall/speed trade-off.
+# 40 is the pgvector default; 100 gives better recall at modest extra cost.
+cursor.execute("SET LOCAL hnsw.ef_search = 100")
+```
+
+A Django migration wraps the `CREATE INDEX CONCURRENTLY` via `SeparateDatabaseAndState` so
+it does not block the table during the build (~10–20 minutes on 1.5M rows).
+
+### Trade-offs
+
+| | Exact (current) | HNSW |
+|---|---|---|
+| Latency per code | ~300ms | ~5–15ms |
+| Recall | 100% | ~95–98% (tunable via `ef_search`) |
+| Index build time | — | ~10–20 min, non-blocking |
+| Index size | — | ~3–6 GB additional |
+| Re-build needed when | — | New embeddings added (incremental insert supported by pgvector ≥0.6) |
+
+Recall loss at 95–98% means 2–5% of Suggest runs miss the optimal vector candidate. The
+UMLS bridge, lexical trigram retrieval, and curator priority already cover most of those
+cases. The ranker (Jev / cross-encoder) sees a merged pool from all retrieval paths, so a
+missed vector candidate rarely changes the final answer.
+
+### When to do this
+
+Phase 1 of the ProMap extraction (§6, feature parity). ProMap owns vocabulary management
+including `ConceptEmbedding`, so the migration and the `ef_search` setting live in ProMap.
+The index is on the shared DB; both ProMap's Suggest and any future promop vector reads
+benefit automatically.
+
+---
+
 *Last updated: 2026-12-16*
