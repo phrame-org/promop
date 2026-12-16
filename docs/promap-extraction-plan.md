@@ -254,35 +254,48 @@ patient-data tests pass. ProMap is the sole curator UI.
 
 ---
 
-## 7. Open Questions
+## 7. Role model
 
-1. **Authentication.** Does ProMap reuse promop's `Identity` / `GroupAccess` via the
-   shared DB, or does it manage its own users? Reusing promop's tables is simplest and
-   consistent with PRism/PROlog. Downside: ProMap can't be deployed without a promop
-   instance's user table. For now, reuse promop's identity tables.
+ProMap reuses promop's shared `Identity` and `GroupAccess` tables. Accounts and org
+membership are created in promop and read by ProMap — no second identity store.
 
-2. **Co-occurring labs.** `co_occurring_labs.py` reads `PatientSourceCode` (patient data
+The login gateway enforces project scope: analysts hold a `GroupAccess` row in the
+shared DB but **cannot log into promop**. They log into ProMap only. This means the
+two projects' different approval rules never surface to the same user, so there is no
+behavioural conflict.
+
+| Role | ProMap permissions |
+|---|---|
+| `org_admin` | propose, approve, manage invitations (same as promop) |
+| `analyst` | propose and **approve** (broader than promop's analyst, which is propose-only) |
+| `doctor` | propose only |
+
+ProMap's permission helpers (`_can_approve_mappings`, `_can_manage_mappings`) are
+implemented fresh in ProMap's own codebase; they are not imported from promop. The
+divergence — analysts can approve in ProMap but not in promop — is enforced by which
+app the user can reach, not by DB-level role differences.
+
+---
+
+## 8. Open Questions
+
+1. **Co-occurring labs.** `co_occurring_labs.py` reads `PatientSourceCode` (patient data
    that stays in promop). ProMap running against the shared DB can read these tables
    directly — patient data access controls permitting. The question is whether ProMap
    should have read access to patient tables at all, or whether co-occurring labs should
    be served by promop's API and embedded in ProMap's UI via iframe or API call. Simplest
    path: ProMap reads these tables directly (same DB, same ORM).
 
-3. **Celery tasks.** ProMap's Suggest runs and embedding builds are queued to promop's
+2. **Celery tasks.** ProMap's Suggest runs and embedding builds are queued to promop's
    broker and consumed by promop's worker. This means promop's worker must have ProMap's
    code installed. If ProMap is a Django app within promop (Option C), this is automatic.
    If ProMap is a separate package, promop's worker's Docker image must include it.
 
-4. **ProMap's own schema migrations.** If ProMap ever needs new tables (audit log,
+3. **ProMap's own schema migrations.** If ProMap ever needs new tables (audit log,
    ProMap-specific settings), who runs those migrations? Options: (a) they live in
    promop's `omop_core/migrations/` and are deployed with promop; (b) ProMap runs its
    own migrations on startup via its own Django app. Option (b) is cleaner for
    separation. The shared tables always stay in promop's migrations.
-
-5. **Closed-source boundary.** The ProMap GitHub repo is private. The promop repo is
-   public. If ProMap is Option C (a Django app within promop), the mapping code stays
-   in the public repo. To make mapping code closed-source, ProMap must be Option A or B
-   (a separate repo). Decide the closed-source boundary before Phase 0.
 
 ---
 
