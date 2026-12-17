@@ -16,7 +16,7 @@ Endpoints are registered in urls.py as:
 import logging
 import secrets
 from django.conf import settings
-from django.core.mail import send_mail
+from promop.mail import send_mail
 from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
@@ -53,16 +53,16 @@ def _send_invitation_email(invitation) -> None:
     # so the accept page (and its post-accept redirect) never runs. The token alone
     # identifies the invitation and its org; the slug is not needed here.
     accept_url = f"{settings.APP_BASE_URL}/accept-invite?token={invitation.token}"
-    subject = f"You've been invited to join {invitation.org.name} on PROMOP"
+    subject = f"You've been invited to join {invitation.org.name} on PHRAME"
     body = (
         f"Hi,\n\n"
         f"You've been invited to join {invitation.org.name} as a {invitation.get_role_display()}.\n\n"
         f"Click the link below to accept your invitation:\n\n"
         f"  {accept_url}\n\n"
-        f"This link expires in 7 days. If you don't have a PROMOP account yet, "
+        f"This link expires in 7 days. If you don't have a PHRAME account yet, "
         f"please contact your administrator — account creation requires admin approval.\n\n"
         f"If you weren't expecting this invitation, you can ignore this email.\n\n"
-        f"— The PROMOP team"
+        f"— The PHRAME Team"
     )
     if settings.DEBUG:
         logger.info(
