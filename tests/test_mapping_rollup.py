@@ -728,3 +728,40 @@ def test_a_group_whose_unit_concept_is_not_loaded_names_no_unit(concept_pair):
     assert found[0]['destination_unit_code'] == ''
     assert found[0]['destination_unit_name'] == ''
     assert found[0]['mixed_destination_units'] is False
+
+
+def _export(user, **params):
+    from rest_framework.test import APIRequestFactory, force_authenticate
+    from patient_portal.api.views import code_mapping_label_groups_export
+    request = APIRequestFactory().get('/api/v1/code-mappings/label-groups-export/', {
+        'section': 'Unmapped', 'queue_sections': '1', **params})
+    force_authenticate(request, user=user)
+    return code_mapping_label_groups_export(request)
+
+
+def test_label_groups_export_is_one_line_per_label():
+    import csv
+    import io
+    from patient_portal.models import Identity
+    for i, spelling in enumerate(['Albumin', 'ALBUMIN']):
+        row(f'EPIC#{i}', spelling, seen=100, omop_table='measurement')
+    row('EPIC#9', 'Glucose', seen=5)
+    user = Identity.objects.create_user(email='export@example.test', is_staff=True)
+    response = _export(user)
+    assert response.status_code == 200
+    assert 'attachment' in response['Content-Disposition']
+    text = response.content.decode('utf-8-sig')
+    lines = list(csv.reader(io.StringIO(text)))
+    assert lines[0][:4] == ['Label group', 'Status', 'Source codes', 'Seen']
+    body = {line[0].lower(): line for line in lines[1:]}
+    assert body['albumin'][2:4] == ['2', '200']
+    assert body['albumin'][8] == 'Measurement'
+    assert len(lines) == 3
+
+
+def test_label_groups_export_rejects_unknown_section_and_unauthorised():
+    from patient_portal.models import Identity
+    user = Identity.objects.create_user(email='export2@example.test', is_staff=True)
+    assert _export(user, section='Nope').status_code == 400
+    nobody = Identity.objects.create_user(email='nobody@example.test')
+    assert _export(nobody).status_code == 403

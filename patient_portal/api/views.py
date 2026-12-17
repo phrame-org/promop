@@ -18173,6 +18173,43 @@ def field_mapping_export(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+def code_mapping_label_groups_export(request):
+    """One section's label groups as a CSV, one line per label (#3268).
+
+    GET /api/v1/code-mappings/label-groups-export/?section=Unmapped&source=<tab>&queue_sections=1
+
+    Takes the filters the browse takes (tab, search, provenance, organization,
+    Seen, notes, auto-approved, disagreements, source systems) and the group
+    endpoint's ``section``, and writes the groups the grouped queue shows.
+    Reference data only; whoever may read the mapping pages may download it.
+    """
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
+    from django.http import HttpResponse
+    from omop_core.services.athena_mapping_guard import without_icd10_athena_duplicates
+    from omop_core.services.label_group_export import to_csv
+    from omop_core.services.mapping_browse import section_filters, visible_rows
+
+    filters = section_filters(request.query_params)
+    section = request.query_params.get('section', 'Unmapped')
+    if section not in filters:
+        return Response({'detail': 'Unknown section.'}, status=status.HTTP_400_BAD_REQUEST)
+    mappings = without_icd10_athena_duplicates(SourceCodeConceptMapping.objects.all())
+    rows = filters[section](visible_rows(mappings, request.query_params, section=section))
+    try:
+        body = to_csv(rows)
+    except ValueError as exc:
+        return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    stamp = timezone.now().strftime('%Y-%m-%d')
+    safe = ''.join(ch if ch.isalnum() else '-' for ch in section.lower())
+    response = HttpResponse(body, content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="label-groups-{safe}-{stamp}.csv"'
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def wearable_mapping_export(request):
     """Every mapping on the Wearables tab as one file, for use outside the app.
 

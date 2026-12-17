@@ -15,7 +15,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Download, Pencil, Plus, Search, S
 import api from "@/api/axios";
 import { useAuth } from "@/hooks/useAuth";
 import { CuratorNoteMark } from "./CuratorNoteMark";
-import { saveBlob } from "@/utils/download";
+import { blobErrorMessage, filenameFromDisposition, saveBlob } from "@/utils/download";
 import { AxisVariantFlag, AxisVariantList } from "./LoincAxisChips";
 import WearableSourceSystemSelect from "./WearableSourceSystemSelect";
 import WearableVoteShare from "./WearableVoteShare";
@@ -902,6 +902,37 @@ export default function CodeMappingPage() {
   const provenanceOptions = browse?.provenances ?? [];
   const organizationOptions = browse?.organizations ?? [];
   const provenanceValue = (origin: string) => origin || BLANK_PROVENANCE;
+
+  // One section's label groups as a CSV, under the filters the list shows (#3268).
+  const [labelExportBusy, setLabelExportBusy] = useState<string | null>(null);
+  const [labelExportError, setLabelExportError] = useState<string | null>(null);
+  const downloadLabelGroups = async (section: MappingSection) => {
+    setLabelExportBusy(section);
+    setLabelExportError(null);
+    try {
+      const response = await api.get<Blob>("/v1/code-mappings/label-groups-export/", {
+        responseType: "blob",
+        params: {
+          section, queue_sections: "1",
+          seen_only: seenOnly ? "1" : "0",
+          ...(withNotes ? { with_notes: "1" } : {}),
+          ...(autoApprovedFilter ? { auto_approved: "1" } : {}),
+          ...(disagreementsFilter ? { disagreements: "1" } : {}),
+          ...(onWearablesTab && sourceSystems.length ? { source_systems: sourceSystems.join(",") } : {}),
+          ...(selectedVocabulary !== null ? { source: selectedVocabulary } : {}),
+          ...(debouncedSearch ? { search: debouncedSearch } : {}),
+          ...(provenanceFilter ? { provenance: provenanceFilter } : {}),
+          ...(organizationFilter ? { organization: organizationFilter } : {}),
+        },
+      });
+      saveBlob(response.data, filenameFromDisposition(
+        response.headers?.["content-disposition"], `label-groups-${section.toLowerCase()}.csv`));
+    } catch (err) {
+      setLabelExportError((await blobErrorMessage(err)) ?? "Could not download the label groups. Try again.");
+    } finally {
+      setLabelExportBusy(null);
+    }
+  };
 
   // `scope` is one label's codes, or one source code system's (a section
   // sorted by source system).
@@ -2146,6 +2177,15 @@ export default function CodeMappingPage() {
               <span className="font-normal text-slate-500">({browse?.pages[section]?.total ?? sectionRows.length}{browse?.rollup ? " groups" : ""})</span>
             </button>
             <DownloadMenu rows={sectionRows} section={section} />
+            {browse?.rollup && (
+              <button type="button" onClick={() => void downloadLabelGroups(section as MappingSection)}
+                disabled={labelExportBusy !== null}
+                title="Download this section as one line per label group (CSV)"
+                className="ml-2 inline-flex items-center gap-1 text-xs font-normal normal-case tracking-normal text-slate-500 hover:text-slate-700 disabled:opacity-50">
+                <Download size={12} /> {labelExportBusy === section ? "Preparing…" : "Label groups CSV"}
+              </button>
+            )}
+            {labelExportError && <span role="alert" className="ml-2 text-xs text-red-600">{labelExportError}</span>}
             {!collapsed && renderTable(sectionRows, withNotes
               ? `No ${section.toLowerCase()} mappings with a curator note here. Uncheck "with notes" to see every code.`
               : autoApprovedFilter
