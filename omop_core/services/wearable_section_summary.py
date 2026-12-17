@@ -25,10 +25,13 @@ logger = logging.getLogger(__name__)
 
 MODEL = 'claude-opus-5-5'
 CACHE_SECONDS = 7 * 24 * 3600
-# Each section is its own request, all at once, inside the web request that
-# asked: one request for every section took 20 seconds, too near the web
-# server's 30.
-TIMEOUT_SECONDS = 15
+# Each section is its own request, all at once, started inside the web request
+# that asked: one request for every section took 20 seconds, too near the web
+# server's 30. The request to Claude may run on past DEADLINE_SECONDS (a long
+# section, such as Heart & Breathing, can take longer than the web request will
+# wait): it is cached when it ends and the next read has it. A 15-second limit
+# on the request itself meant those sections never finished at all.
+TIMEOUT_SECONDS = 60
 CONNECT_SECONDS = 3
 # How long the web request waits for the sections in all; one still unwritten
 # then is left out of this answer.
@@ -37,7 +40,7 @@ DEADLINE_SECONDS = 18
 # the 30-day figures shift a little with every sync.
 MIN_REWRITE_SECONDS = 12 * 3600
 # A section that could not be written is not asked for again for this long.
-RETRY_SECONDS = 10 * 60
+RETRY_SECONDS = 2 * 60
 RECENT_DAYS = 7
 # Fewer days than this on either side is no comparison.
 MIN_DAYS_TO_COMPARE = 3
@@ -82,16 +85,26 @@ mean of the last 7 days against the mean of the days before. For the section wri
 - summary: one plain sentence, 35 words at most, on what the numbers show: where they sit against typical \
 adult ranges and what has changed lately. Quote the figures that matter. Say nothing about a \
 metric that has no figure.
-- recommendations: one or two things the person can do, each a single sentence of 20 words \
-at most that starts with a verb and is specific to these numbers. When a figure is somewhere a clinician would \
-want to know about (for example resting blood pressure at or above 140/90, oxygen saturation \
-dipping below 90%, a resting heart rate that has climbed by ten beats, weight that has moved \
-by several percent in a month), make the first recommendation to raise it with the care team.
+- recommendations: two or three things the person can do this week, most important first. The \
+first is their one thing to focus on: the metric furthest from a healthy range or moving the \
+wrong way. Each is one sentence of 30 words at most that starts with a verb and says what to do, \
+how much, when and why it helps, using a number taken from these figures. Good: "Add a ten-minute \
+walk after lunch and dinner to lift your 3,200 daily steps toward 4,500; it eases stiffness and \
+lifts energy." Good: "Go to bed 30 minutes earlier at a set time to close the gap from 5.8 hours \
+of sleep; a steady schedule deepens sleep." Not enough: "Stay active", "Get more rest", "Keep \
+monitoring". Name a concrete habit (a walk, a bedtime, a stretch, slow breathing, water, a \
+protein-rich snack, standing up each hour), never a generic goal. When the figures are already \
+healthy, say what to keep doing and the one small step to build on it. When a figure is \
+somewhere a clinician would want to know about (for example resting blood pressure at or above \
+140/90, oxygen saturation dipping below 90%, a resting heart rate that has climbed by ten beats, \
+weight that has moved by several percent in a month), make the first recommendation to raise it \
+with the care team and put the lifestyle steps after it.
 
-Write to the person as "you". Do not diagnose, name a disease, or suggest starting, stopping \
-or changing a medicine. Do not tell someone in treatment to push through fatigue. A wearable's \
-figures are estimates: do not treat one as a clinical measurement. No headings, lists inside \
-sentences, emoji or exclamation marks."""
+Write to the person as "you". Keep every step gentle and achievable for someone who may be \
+tired: small steps, not training plans, and rest counts. Do not diagnose, name a disease, or \
+suggest starting, stopping or changing a medicine or a supplement. Do not tell someone in \
+treatment to push through fatigue. A wearable's figures are estimates: do not treat one as a \
+clinical measurement. No headings, lists inside sentences, emoji or exclamation marks."""
 
 _SCHEMA = {
     'type': 'object',
@@ -183,7 +196,7 @@ def _write(client, evidence: dict) -> dict | None:
     try:
         response = client.messages.create(
             model=MODEL,
-            max_tokens=4000,
+            max_tokens=2000,
             system=_SYSTEM,
             output_config={
                 'effort': 'low',
@@ -192,7 +205,8 @@ def _write(client, evidence: dict) -> dict | None:
             messages=[{'role': 'user', 'content': json.dumps(evidence)}],
         )
         if response.stop_reason != 'end_turn':
-            logger.warning('wearable_section_summary_unusable stop_reason=%s', response.stop_reason)
+            logger.warning('wearable_section_summary_unusable stop_reason=%s section=%s',
+                           response.stop_reason, evidence.get('section'))
             return None
         text = next((block.text for block in response.content if block.type == 'text'), '')
         answer = json.loads(text)
@@ -205,8 +219,8 @@ def _write(client, evidence: dict) -> dict | None:
                                 if str(item).strip()][:3],
         }
     except Exception as exc:  # noqa: BLE001 - the tab shows no bubble; never the values or the reply
-        logger.warning('wearable_section_summary_failed kind=%s status=%s',
-                       type(exc).__name__, getattr(exc, 'status_code', None))
+        logger.warning('wearable_section_summary_failed kind=%s status=%s section=%s',
+                       type(exc).__name__, getattr(exc, 'status_code', None), evidence.get('section'))
         return None
 
 
@@ -225,7 +239,7 @@ def summaries(person, record, anchor) -> dict:
     written from, or it is under twelve hours old. The others are written at
     once, each by its own request, and kept as each arrives. One that fails or
     is not back by the deadline is left out; a failure is not tried again for
-    ten minutes.
+    two minutes.
     """
     if not configured():
         return {'available': False, 'sections': {}}
