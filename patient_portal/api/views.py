@@ -735,7 +735,8 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
 
         if clinical_fields:
             from omop_core.services.patient_record_service import (
-                recompute_patient_record_fields, slim_components_for_edit,
+                imwg_flc_component_for_edit, recompute_patient_record_fields,
+                slim_components_for_edit,
             )
 
             projection_data = dict(serializer.validated_data)
@@ -786,6 +787,13 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             # projection, so its verdict matches the next refresh (#2885).
             slim_components = slim_components_for_edit(
                 person, trigger_fields=clinical_fields)
+            changed_imwg_inputs = {
+                name for name in clinical_fields
+                if (previous_values.get(name) != getattr(patient_info, name)
+                    or name in fact_dates or name in (as_of or {}))
+            }
+            imwg_flc_component = imwg_flc_component_for_edit(
+                person, trigger_fields=changed_imwg_inputs)
             recompute_patient_record_fields(
                 patient_info,
                 changed_fields=clinical_fields,
@@ -798,6 +806,8 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                     if previous_values.get(name) != getattr(patient_info, name)
                 },
                 slim_components=slim_components,
+                imwg_flc_component=imwg_flc_component,
+                imwg_trigger_fields=changed_imwg_inputs,
             )
             patient_info.refresh_from_db()
         elif profile_projected or custom_edits:

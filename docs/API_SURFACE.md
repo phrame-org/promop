@@ -1282,7 +1282,7 @@ OMOP table save / delete
                     _get_cll_data            ← Measurement + Observation + ConditionOccurrence
                     _get_lymphoma_data       ← Observation + Measurement
                     _get_prior_procedures    ← ProcedureOccurrence
-               3. _compute_derived_fields   (measurable_disease_imwg, measurable_disease_iwcll, tp53_disruption)
+               3. _compute_derived_fields   (measurable_disease_imwg, tp53_disruption)
                4. PatientRecord.save()
 ```
 

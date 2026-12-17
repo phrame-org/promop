@@ -509,11 +509,7 @@ _COMPUTED_INPUTS = {
     ],
     'measurable_disease_imwg': [
         'monoclonal_protein_serum', 'monoclonal_protein_urine',
-        'kappa_flc', 'lambda_flc',
-    ],
-    'measurable_disease_iwcll': [
-        'alc_thousand_per_ul', 'largest_lymph_node_size',
-        'splenomegaly', 'hepatomegaly',
+        'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
     ],
     'metastatic_status': ['distant_metastasis_stage'],
     'renal_adequacy_status': ['egfr_ml_min_173m2', 'serum_creatinine_mg_dl'],
@@ -1918,6 +1914,21 @@ def build_writable_field_descriptor():
         'reason': (
             'Clinician-confirmed Lugano criteria (PET/CT and bone-marrow '
             'assessment), entered directly on the record.'
+        ),
+    }
+
+    # cancerbot-org/cancerbot#5651: iwCLL is a patient-entered yes/no/unknown
+    # answer in CancerBot, not a derived verdict. Keep it writable on the record
+    # only, and do not project or read it back from OMOP facts.
+    descriptor['measurable_disease_iwcll'] = {
+        'kind': KIND_DIRECT,
+        'writable': True,
+        'target': 'patient_record',
+        'value_kind': 'boolean',
+        'tri_state': True,
+        'reason': (
+            'Patient-reported measurable disease (iwCLL) answer. Stored on the '
+            'patient record only; automatic iwCLL calculation is not implemented.'
         ),
     }
 

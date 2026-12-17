@@ -17,7 +17,7 @@ from omop_core.services.patient_record_service import (
     MEETS_SLIM_INPUT_FIELDS,
     refresh_patient_record,
     recompute_patient_record_fields,
-    slim_components_for_edit,
+    imwg_flc_component_for_edit, slim_components_for_edit,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from omop_core.services.write_refusal import WriteRefused
@@ -1939,6 +1939,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # pending (#2885).
         slim_components = slim_components_for_edit(
             person, trigger_fields=trigger_fields)
+        imwg_flc_component = imwg_flc_component_for_edit(
+            person, trigger_fields=recompute_fields)
         record = recompute_patient_record_fields(
             PatientRecord.objects.select_for_update().get(pk=record.pk),
             changed_fields=(
@@ -1949,6 +1951,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             crab_trigger_fields=recompute_fields,
             presence_trigger_fields=recompute_fields,
             combined_trigger_fields=combined_fields,
+            imwg_flc_component=imwg_flc_component,
+            imwg_trigger_fields=recompute_fields,
         )
         if therapy_overrides_applied:
             # Active formulas run after the save; reapply the explicit answers

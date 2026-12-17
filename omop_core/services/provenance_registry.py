@@ -569,18 +569,7 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         description="IMWG measurable disease based on M-spike, FLC ratio",
         constituent_fields=[
             "monoclonal_protein_serum", "monoclonal_protein_urine",
-            "kappa_flc", "lambda_flc",
-        ],
-    ),
-    "measurable_disease_iwcll": FieldProvenance(
-        omop_table="Observation",
-        lookup_strategy="composite",
-        extractor="_compute_derived_fields",
-        selection_rule="composite",
-        description="iwCLL measurable disease based on ALC, node size, spleen, liver",
-        constituent_fields=[
-            "alc_thousand_per_ul", "largest_lymph_node_size",
-            "splenomegaly", "hepatomegaly",
+            "kappa_flc", "lambda_flc", "kappa_lambda_ratio",
         ],
     ),
     "meets_crab": FieldProvenance(

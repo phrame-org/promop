@@ -719,7 +719,6 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'autoimmune_cytopenias_refractory_to_steroids': ('439478003', 'SNOMED'),  # Autoimmune cytopenia
     'btk_inhibitor_refractory':      ('182854000', 'SNOMED'),  # Treatment refractory
     'bcl2_inhibitor_refractory':     ('182854000', 'SNOMED'),  # Treatment refractory
-    'measurable_disease_iwcll':      ('711259004', 'SNOMED'),  # Measurable disease
     'measurable_disease_imwg':       ('711259004', 'SNOMED'),  # Measurable disease
     'post_transformation_outcome':   ('91860004',  'SNOMED'),  # Richter / transformation
     'dlbcl_transformation_date':     ('91860004',  'SNOMED'),  # Richter / transformation

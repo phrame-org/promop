@@ -166,6 +166,8 @@ const TRI_STATE_FIELDS = new Set([
   // Computed from pregnancy_status and breastfeeding_status (#3065): an
   // unanswered or Unknown answer is Unknown, not "neither".
   'no_pregnancy_or_lactation_status',
+  // User-entered yes/no/unknown answer (#5651).
+  'measurable_disease_iwcll',
 ]);
 
 /** Fields a tab renders outside a ClinicalField, placed where the tab puts them. */
