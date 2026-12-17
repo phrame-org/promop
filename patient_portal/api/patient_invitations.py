@@ -15,7 +15,7 @@ import secrets
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.core.mail import send_mail
+from promop.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -54,15 +54,15 @@ def _patient_invitation_message(invitation, accept_url: str) -> tuple[str, str]:
     if settings.PATIENT_INVITATION_EMAIL:
         from django.utils.module_loading import import_string
         return import_string(settings.PATIENT_INVITATION_EMAIL)(invitation, accept_url)
-    subject = "You've been invited to access your health record on PROMOP"
+    subject = "You've been invited to access your health record on PHRAME"
     body = (
         f"Hi,\n\n"
-        f"Your care team has invited you to access your health record on PROMOP.\n\n"
+        f"Your care team has invited you to access your health record on PHRAME.\n\n"
         f"Click the link below to create your account and set a password:\n\n"
         f"  {accept_url}\n\n"
         f"This link expires in {_days(settings.INVITE_TTL_DAYS)}.\n\n"
         f"If you weren't expecting this invitation, you can ignore this email.\n\n"
-        f"— The PROMOP team"
+        f"— The PHRAME Team"
     )
     return subject, body
 

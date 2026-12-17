@@ -34,8 +34,8 @@ class Installation:
 
     @property
     def sign_off(self) -> str:
-        """Who an email from it is from: the installation, or the PROMOP team."""
-        return self.name if self.slug else "The PROMOP team"
+        """Who an email from it is from: the installation, or the PHRAME team."""
+        return self.name if self.slug else "The PHRAME Team"
 
 
 # Roles that run an organisation rather than belong to it as its patient or
@@ -67,7 +67,7 @@ def app_urls() -> dict[str, str]:
 
 
 def promop() -> Installation:
-    return Installation(url=settings.APP_BASE_URL.rstrip("/"), name="PROMOP")
+    return Installation(url=settings.APP_BASE_URL.rstrip("/"), name="PHRAME")
 
 
 def app_for(identity) -> Installation:
