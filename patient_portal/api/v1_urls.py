@@ -58,7 +58,7 @@ from .views import (
     InterchangeAgreementViewSet,
     field_mapping_list, field_mapping_detail, field_mapping_additional_concepts,
     field_mapping_additional_concept_detail, field_mapping_export, field_scope, propose_all_mappings,
-    wearable_mapping_export,
+    wearable_mapping_export, code_mapping_label_groups_export,
     code_mapping_list, code_mapping_detail, code_mapping_lock, code_mapping_upload,
     code_mapping_vocabularies,
     code_mapping_group, code_mapping_group_action, code_mapping_group_suggest,
@@ -236,6 +236,7 @@ urlpatterns = [
     path('code-mappings/accuracy/analytics/', code_mapping_accuracy_analytics, name='v1-code-mapping-accuracy-analytics'),
     path('code-mappings/unit-search/', code_mapping_unit_search, name='v1-code-mapping-unit-search'),
     path('code-mappings/vocabularies/', code_mapping_vocabularies, name='v1-code-mapping-vocabularies'),
+    path('code-mappings/label-groups-export/', code_mapping_label_groups_export, name='v1-code-mapping-label-groups-export'),
     path('code-mappings/wearables-export/', wearable_mapping_export, name='v1-wearable-mapping-export'),
     # Public voting on the wearable mapping proposals (#2678). The first five
     # need a session. The public/ ones take none, carry their token in the
