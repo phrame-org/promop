@@ -2625,6 +2625,15 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         recompute_imwg, imwg_component = True, None
     else:
         recompute_imwg, imwg_component = False, _FLC_COMPONENT_UNSET
+    pending_flc = (
+        {'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio'}
+        & set(patient_info.user_edited_fields or ())
+    )
+    if (recompute_imwg and not imwg_has_transient_evidence
+            and pending_flc and imwg_component is not _FLC_COMPONENT_UNSET):
+        # A pending FLC edit is the record's current answer, not the older
+        # same-event scan; do not let the historical pair revive a verdict.
+        imwg_component = None
     _compute_derived_fields(
         patient_info, apply_formulas=False, recompute_imwg=recompute_imwg,
         flc_component=imwg_component, allow_stored_flc_fallback=False)
@@ -5933,6 +5942,8 @@ IMWG_INPUT_FIELDS = frozenset({
 # an event whose complete pair is invalid (blocks every older event, as before).
 _FLC_COMPONENT_UNKNOWN = object()
 _FLC_COMPONENT_STOP = object()
+#: A reported ratio row that states an inequality instead of an exact value.
+_FLC_RATIO_BOUNDED = object()
 
 
 def _lab_field_for_measurement(
@@ -6091,9 +6102,11 @@ def _flc_component_for_event(event):
 
     # One chain is absent or only a comparison bound: ignore the bounded number
     # as an exact concentration and let the same report's exact results decide.
+    both_rows_present = kappa_row is not None and lambda_row is not None
+    inconclusive = _FLC_COMPONENT_STOP if both_rows_present else _FLC_COMPONENT_UNKNOWN
     ratio = _flc_reported_ratio(rows)
     if ratio is None:
-        return _FLC_COMPONENT_UNKNOWN
+        return inconclusive
     if not (ratio < _FLC_RATIO_NORMAL_LOW or ratio > _FLC_RATIO_NORMAL_HIGH):
         # A normal ratio cannot satisfy the FLC criterion, even without the
         # individual chain values.
@@ -6102,23 +6115,23 @@ def _flc_component_for_event(event):
     kappa = _flc_concentration(kappa_row) if kappa_exact else None
     lam = _flc_concentration(lambda_row) if lambda_exact else None
     if kappa_exact and kappa is None:
-        return _FLC_COMPONENT_UNKNOWN
+        return inconclusive
     if lambda_exact and lam is None:
-        return _FLC_COMPONENT_UNKNOWN
+        return inconclusive
     if ratio > _FLC_RATIO_NORMAL_HIGH:
         if kappa is not None:
             return kappa >= _FLC_IMWG_ABSOLUTE_MG_L
         if lam is not None and lam * _FLC_RATIO_NORMAL_HIGH >= _FLC_IMWG_ABSOLUTE_MG_L:
             # kappa > 1.65 * lambda, so kappa is above the threshold too.
             return True
-        return _FLC_COMPONENT_UNKNOWN
+        return inconclusive
     if lam is not None:
         return lam >= _FLC_IMWG_ABSOLUTE_MG_L
     if (kappa is not None
             and kappa / _FLC_RATIO_NORMAL_LOW >= _FLC_IMWG_ABSOLUTE_MG_L):
         # lambda > kappa / 0.26, so lambda is above the threshold too.
         return True
-    return _FLC_COMPONENT_UNKNOWN
+    return inconclusive
 
 
 def _flc_component_from_values(kappa, lam, ratio):
@@ -6217,9 +6230,10 @@ def _select_flc_pair_with_ratio(
             return None
         ratio_row = rows.get('kappa_lambda_ratio')
         if ratio_row is not None and _operator_is_bounded(ratio_row):
-            # A bounded reported ratio cannot be replaced by a computed one:
-            # that could turn a lab's '<99' into a positive SLiM result.
-            return None
+            # Keep the exact same-draw pair for the displayed ratio, but mark
+            # the reported ratio unusable so SLiM cannot replace it with a
+            # computed ratio and turn '<99' into a positive result.
+            return kappa, lam, _FLC_RATIO_BOUNDED
         return kappa, lam, _flc_reported_ratio(rows)
     return None
 
@@ -6245,6 +6259,8 @@ def _meets_flc_criterion(
     """
     if kappa is None or lam is None:
         return False
+    if reported_ratio is _FLC_RATIO_BOUNDED:
+        return None
 
     if reported_ratio is not None:
         ratio = reported_ratio

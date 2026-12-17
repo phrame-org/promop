@@ -789,7 +789,8 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 person, trigger_fields=clinical_fields)
             changed_imwg_inputs = {
                 name for name in clinical_fields
-                if previous_values.get(name) != getattr(patient_info, name)
+                if (previous_values.get(name) != getattr(patient_info, name)
+                    or name in fact_dates or name in (as_of or {}))
             }
             imwg_flc_component = imwg_flc_component_for_edit(
                 person, trigger_fields=changed_imwg_inputs)

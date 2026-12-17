@@ -339,6 +339,31 @@ def test_conclusive_same_report_evidence_survives_a_bounded_other_chain():
     assert refresh_patient_record(person).measurable_disease_imwg is True
 
 
+def test_inconclusive_newer_two_chain_report_does_not_revive_an_older_positive():
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    _measure(person, SERUM_MP, 0.1, unit='g/dL')
+    _measure(person, URINE_MP, 50, unit='mg/24h')
+    _measure(person, KAPPA, 150, date='2023-01-01')
+    _measure(person, LAMBDA, 75, date='2023-01-01')
+    _measure(person, KAPPA, 40, date='2024-06-01', operator='<')
+    _measure(person, LAMBDA, 30, date='2024-06-01')
+    assert refresh_patient_record(person).measurable_disease_imwg is None
+
+
+def test_bounded_reported_ratio_keeps_the_same_draw_pair_for_display():
+    from omop_core.services.patient_record_service import _get_laboratory_data
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    _measure(person, KAPPA, 120, date='2024-06-01')
+    _measure(person, LAMBDA, 1, date='2024-06-01')
+    _measure(person, RATIO, 99, date='2024-06-01', unit=None, operator='<')
+    # A later draw with only kappa must not replace the newest complete pair.
+    _measure(person, KAPPA, 20, date='2025-01-01')
+    data = _get_laboratory_data(person)
+    assert data['_flc_pair'] == (Decimal('120'), Decimal('1'))
+
+
 def test_bounded_reported_ratio_cannot_make_slim_positive():
     from omop_core.services.patient_record_service import _get_mm_specific_data
     person = PersonFactory()
