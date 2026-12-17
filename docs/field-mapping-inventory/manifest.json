@@ -693474,8 +693474,10 @@
         "writable": false
       },
       "measurable_disease_iwcll": {
-        "kind": "computed",
-        "writable": false
+        "kind": "direct",
+        "writable": true,
+        "target": "patient_record",
+        "value_kind": "boolean"
       },
       "median_daily_steps_30d": {
         "kind": "computed",

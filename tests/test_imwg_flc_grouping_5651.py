@@ -288,31 +288,65 @@ def test_bounded_partial_results_do_not_establish_a_definitive_verdict():
 
 
 def test_same_report_verdict_survives_an_unrelated_direct_edit():
-    from omop_core.services.patient_record_service import recompute_patient_record_fields
+    from omop_core.services.patient_form import apply_patient_form_patch
     person = PersonFactory()
     _measure(person, KAPPA, 150)
     _measure(person, RATIO, 2.0, unit=None)
     refresh_patient_record(person)
-    # A later direct edit loads a fresh record without the transient pair.
-    loaded = PatientRecord.objects.get(person=person)
-    assert loaded.measurable_disease_imwg is True
-    recompute_patient_record_fields(loaded, changed_fields={'weight'})
-    assert loaded.measurable_disease_imwg is True
+    # A later shared-form edit loads a fresh record without the transient pair.
+    _saved, result = apply_patient_form_patch(person, {'weight': 80})
+    assert result.applied == ['weight']
+    assert PatientRecord.objects.get(person=person).measurable_disease_imwg is True
 
 
-def test_direct_edit_of_the_reported_ratio_uses_the_same_partial_rule():
-    from omop_core.services.patient_record_service import recompute_patient_record_fields
+def test_direct_iwmg_edit_scan_uses_same_event_evidence_not_cross_event_columns():
+    from omop_core.services.patient_record_service import (
+        IMWG_INPUT_FIELDS, _FLC_COMPONENT_UNSET,
+        imwg_flc_component_for_edit, recompute_patient_record_fields,
+    )
     person = PersonFactory()
+    _measure(person, KAPPA, 150, date='2023-01-01')
+    _measure(person, LAMBDA, 75, date='2024-06-01')
+    assert refresh_patient_record(person).measurable_disease_imwg is None
+    loaded = PatientRecord.objects.get(person=person)
+    component = imwg_flc_component_for_edit(
+        person, trigger_fields={'monoclonal_protein_serum'})
+    assert component is None
+    recompute_patient_record_fields(
+        loaded, changed_fields={'monoclonal_protein_serum'},
+        imwg_flc_component=component,
+        imwg_trigger_fields=IMWG_INPUT_FIELDS & {'monoclonal_protein_serum'},
+    )
+    assert loaded.measurable_disease_imwg is None
+
+    same_event = PersonFactory()
+    _measure(same_event, KAPPA, 150)
+    _measure(same_event, LAMBDA, 75)
+    assert imwg_flc_component_for_edit(
+        same_event, trigger_fields={'kappa_lambda_ratio'}) is True
+    assert imwg_flc_component_for_edit(
+        same_event, trigger_fields={'weight'}) is _FLC_COMPONENT_UNSET
+
+
+def test_conclusive_same_report_evidence_survives_a_bounded_other_chain():
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
     _measure(person, SERUM_MP, 0.1, unit='g/dL')
     _measure(person, URINE_MP, 50, unit='mg/24h')
     _measure(person, KAPPA, 150)
-    _measure(person, RATIO, 2.0, unit=None)
-    refresh_patient_record(person)
-    loaded = PatientRecord.objects.get(person=person)
-    assert loaded.measurable_disease_imwg is True
-    loaded.kappa_lambda_ratio = Decimal('1.0')
-    recompute_patient_record_fields(loaded, changed_fields={'kappa_lambda_ratio'})
-    assert loaded.measurable_disease_imwg is False
+    _measure(person, RATIO, 2.1, unit=None)
+    _measure(person, LAMBDA, 75, operator='<')
+    assert refresh_patient_record(person).measurable_disease_imwg is True
+
+
+def test_bounded_reported_ratio_cannot_make_slim_positive():
+    from omop_core.services.patient_record_service import _get_mm_specific_data
+    person = PersonFactory()
+    PatientRecord.objects.get_or_create(person=person)
+    _measure(person, KAPPA, 120)
+    _measure(person, LAMBDA, 1)
+    _measure(person, RATIO, 99, unit=None, operator='<')
+    assert _get_mm_specific_data(person)['meets_slim'] is None
 
 
 def test_unknown_does_not_become_no_even_when_other_components_are_negative():

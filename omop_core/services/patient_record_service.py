@@ -301,6 +301,12 @@ def _usable_concept_name(concept) -> str | None:
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
 DERIVATION_VERSION = 60
 
+# Sentinels for "no projection provided this refresh". Direct callers of
+# _compute_derived_fields (unit tests, legacy call sites) and recompute did not
+# have a chance to attach the FLC pair/component, so they keep the old fallback.
+_FLC_PAIR_UNSET = object()
+_FLC_COMPONENT_UNSET = object()
+
 # These PatientRecord columns are projections of PersonLanguageSkill, never
 # independent edits. Older PATCH requests could mark them as user-edited and
 # preserve a value that disagreed with the source rows across refreshes.
@@ -2212,7 +2218,9 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                                     slim_components=None,
                                     slim_trigger_fields=None,
                                     presence_trigger_fields=None,
-                                    combined_trigger_fields=None) -> PatientRecord:
+                                    combined_trigger_fields=None,
+                                    imwg_flc_component=_FLC_COMPONENT_UNSET,
+                                    imwg_trigger_fields=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
@@ -2607,13 +2615,19 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         getattr(patient_info, '_flc_component', _FLC_COMPONENT_UNSET)
         is not _FLC_COMPONENT_UNSET
     )
-    recompute_imwg = (
-        imwg_has_transient_evidence
-        or not changed_fields
-        or bool(IMWG_INPUT_FIELDS.intersection(changed_fields))
-    )
-    _compute_derived_fields(patient_info, apply_formulas=False,
-                            recompute_imwg=recompute_imwg)
+    imwg_triggers = set(
+        changed_fields if imwg_trigger_fields is None else imwg_trigger_fields)
+    if imwg_has_transient_evidence or imwg_flc_component is not _FLC_COMPONENT_UNSET:
+        recompute_imwg, imwg_component = True, imwg_flc_component
+    elif IMWG_INPUT_FIELDS.intersection(imwg_triggers):
+        # A named IMWG input changed without same-event evidence: do not pair
+        # the display columns from possibly different draws.
+        recompute_imwg, imwg_component = True, None
+    else:
+        recompute_imwg, imwg_component = False, _FLC_COMPONENT_UNSET
+    _compute_derived_fields(
+        patient_info, apply_formulas=False, recompute_imwg=recompute_imwg,
+        flc_component=imwg_component, allow_stored_flc_fallback=False)
     # A direct edit that cleared both independent answers states that nothing
     # is recorded now; the legacy combined answer must not survive it. The
     # derivation keeps a record that never answered the two questions as it
@@ -5908,11 +5922,6 @@ _FLC_RATIO_NORMAL_LOW = Decimal('0.26')
 _FLC_RATIO_NORMAL_HIGH = Decimal('1.65')
 _FLC_IMWG_ABSOLUTE_MG_L = Decimal('100')
 
-# Sentinel for "no projection provided this refresh". Direct callers of
-# _compute_derived_fields (unit tests, legacy call sites) did not have a chance
-# to attach the FLC pair/component, so they keep the old field-based behaviour.
-_FLC_PAIR_UNSET = object()
-_FLC_COMPONENT_UNSET = object()
 #: Record inputs that decide the IMWG measurable-disease verdict. A direct edit
 #: to none of them must keep the stored same-event verdict instead of rebuilding
 #: it from display fields that may come from different draws.
@@ -6065,7 +6074,9 @@ def _flc_component_for_event(event):
     rows = event['rows']
     kappa_row = rows.get('kappa_flc')
     lambda_row = rows.get('lambda_flc')
-    if kappa_row is not None and lambda_row is not None:
+    kappa_exact = kappa_row is not None and not _operator_is_bounded(kappa_row)
+    lambda_exact = lambda_row is not None and not _operator_is_bounded(lambda_row)
+    if kappa_exact and lambda_exact:
         kappa = _flc_concentration(kappa_row)
         lam = _flc_concentration(lambda_row)
         if kappa is None or lam is None or lam == 0:
@@ -6078,6 +6089,8 @@ def _flc_component_for_event(event):
         return (kappa >= _FLC_IMWG_ABSOLUTE_MG_L
                 or lam >= _FLC_IMWG_ABSOLUTE_MG_L)
 
+    # One chain is absent or only a comparison bound: ignore the bounded number
+    # as an exact concentration and let the same report's exact results decide.
     ratio = _flc_reported_ratio(rows)
     if ratio is None:
         return _FLC_COMPONENT_UNKNOWN
@@ -6086,11 +6099,11 @@ def _flc_component_for_event(event):
         # individual chain values.
         return False
 
-    kappa = _flc_concentration(kappa_row) if kappa_row is not None else None
-    lam = _flc_concentration(lambda_row) if lambda_row is not None else None
-    if kappa_row is not None and kappa is None:
+    kappa = _flc_concentration(kappa_row) if kappa_exact else None
+    lam = _flc_concentration(lambda_row) if lambda_exact else None
+    if kappa_exact and kappa is None:
         return _FLC_COMPONENT_UNKNOWN
-    if lambda_row is not None and lam is None:
+    if lambda_exact and lam is None:
         return _FLC_COMPONENT_UNKNOWN
     if ratio > _FLC_RATIO_NORMAL_HIGH:
         if kappa is not None:
@@ -6201,6 +6214,11 @@ def _select_flc_pair_with_ratio(
         if kappa is None or lam is None:
             return None
         if not kappa.is_finite() or not lam.is_finite() or kappa < 0 or lam < 0:
+            return None
+        ratio_row = rows.get('kappa_lambda_ratio')
+        if ratio_row is not None and _operator_is_bounded(ratio_row):
+            # A bounded reported ratio cannot be replaced by a computed one:
+            # that could turn a lab's '<99' into a positive SLiM result.
             return None
         return kappa, lam, _flc_reported_ratio(rows)
     return None
@@ -6849,6 +6867,21 @@ def slim_components_for_edit(person: Person, *, trigger_fields) -> dict | None:
     if not MEETS_SLIM_INPUT_FIELDS.intersection(trigger_fields):
         return None
     return _slim_components_from_snapshot(_build_snapshot(person))
+
+
+def imwg_flc_component_for_edit(person: Person, *, trigger_fields):
+    """Same-event IMWG FLC component for a direct save naming an IMWG input.
+
+    Like `slim_components_for_edit`, this is the narrow history read allowed
+    for a computed verdict when the save names one of its inputs; an unrelated
+    save or an empty edit reads nothing. The scan returns the explicit
+    component (True/False/None); callers pass it to recompute so the direct
+    save cannot rebuild a pair from display columns of different draws.
+    """
+    if not IMWG_INPUT_FIELDS.intersection(trigger_fields):
+        return _FLC_COMPONENT_UNSET
+    snapshot = _build_snapshot(person)
+    return _select_flc_component(snapshot.measurements, _lab_routing(snapshot))
 
 
 #: Standard OMOP comparison-operator concepts (CDM `operator_concept_id`).
@@ -8449,7 +8482,8 @@ def attested_negative_fields(patient_info):
 
 
 def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
-                            recompute_imwg=True) -> None:
+                            recompute_imwg=True, flc_component=_FLC_COMPONENT_UNSET,
+                            allow_stored_flc_fallback=True) -> None:
     """Compute fields that depend on other PatientRecord fields being set."""
     # #5666: an explicit confirmation is an attestation, not a formula output.
     # While it exists it wins; withdrawing it removes the row and the source
@@ -8540,12 +8574,18 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
         urine_dec = _decimal(urine_mp)
         serum_component = None if serum_dec is None else serum_dec >= serum_threshold
         urine_component = None if urine_dec is None else urine_dec >= urine_threshold
-        flc_component = getattr(patient_info, '_flc_component', _FLC_COMPONENT_UNSET)
-        if flc_component is _FLC_COMPONENT_UNSET:
-            flc_component = _flc_component_from_values(
+        component = getattr(patient_info, '_flc_component', _FLC_COMPONENT_UNSET)
+        if component is _FLC_COMPONENT_UNSET:
+            component = flc_component
+        if component is _FLC_COMPONENT_UNSET:
+            # A direct save has no same-event rows; only the explicit
+            # _compute_derived_fields callers/tests keep the legacy flat-field
+            # fallback. The edit paths supply the scan or preserve the verdict.
+            component = (_flc_component_from_values(
                 kappa, lam, getattr(patient_info, 'kappa_lambda_ratio', None))
+                if allow_stored_flc_fallback else None)
 
-        components = [serum_component, urine_component, flc_component]
+        components = [serum_component, urine_component, component]
         if any(component is True for component in components):
             imwg = True
         elif all(component is False for component in components):
