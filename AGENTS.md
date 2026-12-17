@@ -1445,7 +1445,8 @@ spelling), `PatientSourceCodesTab.wearables.test.tsx`,
 ## Wearables — Section Summaries Written by Claude
 
 Beside each 30-day section's name on the Wearables tab is a text bubble: one or two
-sentence on what the section's numbers show and one or two recommendations.
+sentence on what the section's numbers show and two or three specific, doable recommendations
+(the first is the one thing to focus on).
 `GET /api/v1/patient-records/<id>/wearable-summaries/` (v1 only;
 `omop_core/services/wearable_section_summary.py`) returns
 `{available, sections: {<key>: {summary, recommendations}}}` for every section at once.
@@ -1454,7 +1455,7 @@ sentence on what the section's numbers show and one or two recommendations.
   deployment's `ANTHROPIC_API_KEY`, in the web request: one request per section, all at
   once (one request for all six took 20 s). A section that fails, is refused, times out
   (15 s, no retry) or is not back within 18 s of the request is left out; a failure is not
-  asked for again for ten minutes, and a late one is cached for the next read. No key, or
+  asked for again for two minutes, and a late one is cached for the next read. No key, or
   none written, is `available: false` and the tab shows no bubble. Neither the values nor the reply are logged.
 - **What is sent**: per section, each field's label and 30-day value and, where both sides
   have three or more days, the mean of the window's last 7 calendar days against the earlier ones.
