@@ -144,7 +144,9 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
 
     from django.utils import timezone
 
-    from omop_core.models import Concept, ConditionOccurrence, PatientRecord
+    from omop_core.models import (
+        Concept, ConditionOccurrence, PatientRecord, RecordRevision,
+    )
     from omop_core.services.omop_write_service import _sync_condition
 
     authorship = authorship or {}
@@ -152,17 +154,35 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     if requested_type and not Concept.objects.filter(pk=requested_type).exists():
         return set()
 
-    current = (
+    record_row = (
         PatientRecord.objects.filter(person=person)
-        .values('disease', ICD10_FIELD, SNOMED_FIELD).first() or {}
+        .only('id', 'disease', ICD10_FIELD, SNOMED_FIELD, 'user_edited_fields')
+        .first()
     )
+    current = {
+        'disease': getattr(record_row, 'disease', None),
+        ICD10_FIELD: getattr(record_row, ICD10_FIELD, None),
+        SNOMED_FIELD: getattr(record_row, SNOMED_FIELD, None),
+    }
     disease = current.get('disease')
+    disease_explicit = bool(include_disease and disease)
     if disease and not include_disease:
-        recorded = ConditionOccurrence.objects.filter(
-            person=person, confidence__isnull=True, is_erroneous=False,
-            condition_source_value=str(disease).strip()[:50],
-        ).exists()
-        if not recorded:
+        source_text = str(disease).strip()
+        recorded = (
+            ConditionOccurrence.objects.filter(
+                person=person, confidence__isnull=True, is_erroneous=False,
+                condition_source_value=source_text[:50],
+            ).exists()
+            or (
+                record_row is not None and RecordRevision.objects.filter(
+                    patient_record_id=record_row.pk, field='disease',
+                    new_value__iexact=source_text,
+                ).exists()
+            )
+        )
+        if recorded:
+            disease_explicit = True
+        else:
             disease = None
     values = {
         'disease': disease,
@@ -173,12 +193,16 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     if fact_date is None and dates:
         present = [dates[field] for field in edits if dates.get(field)]
         fact_date = min(present) if present else None
+    write_fields = set(edits)
+    if disease_explicit:
+        write_fields.add('disease')
     unresolved = _sync_condition(
         person,
         SimpleNamespace(person=person, **values),
         fact_date or timezone.localdate(),
         type_concept_id=requested_type,
         patient_user_id=authorship.get('patient_user_id'),
+        write_fields=write_fields,
     ) or []
     failed = {item.field for item in unresolved}
     return set(edits) - failed
