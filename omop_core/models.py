@@ -1292,10 +1292,7 @@ class ConditionProjection(models.Model):
         Person, on_delete=models.CASCADE, related_name='condition_projections',
     )
     field_name = models.CharField(max_length=64)
-    type_concept = models.ForeignKey(
-        Concept, on_delete=models.PROTECT, related_name='condition_projections',
-        db_column='type_concept_id',
-    )
+    type_concept_id = models.BigIntegerField()
     condition = models.ForeignKey(
         ConditionOccurrence, on_delete=models.CASCADE, related_name='projections',
     )
@@ -1306,13 +1303,13 @@ class ConditionProjection(models.Model):
         db_table = 'condition_projection'
         constraints = [
             models.UniqueConstraint(
-                fields=['person', 'field_name', 'type_concept'],
+                fields=['person', 'field_name', 'type_concept_id'],
                 name='uq_condition_projection_person_field_type',
             ),
         ]
         indexes = [
             models.Index(
-                fields=['person', 'type_concept', 'field_name'],
+                fields=['person', 'type_concept_id', 'field_name'],
                 name='ix_cond_proj_person_type_field',
             ),
             models.Index(fields=['condition'], name='ix_cond_proj_condition'),

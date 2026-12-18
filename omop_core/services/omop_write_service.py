@@ -298,7 +298,7 @@ def _upgrade_legacy_sentinel(person, type_concept, field_name, resolved, today):
     ConditionProjection.objects.create(
         person=person,
         field_name=field_name,
-        type_concept=type_concept,
+        type_concept_id=type_concept.pk,
         condition=condition,
         projected_value=resolved.source_code,
         source_vocabulary_id=resolved.source_vocabulary_id,
@@ -514,7 +514,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         with transaction.atomic():
             projections = list(
                 ConditionProjection.objects.filter(
-                    person=person, type_concept=type_concept,
+                    person=person, type_concept_id=type_concept.pk,
                 ).select_related('condition')
             )
             existing = {}
@@ -544,7 +544,8 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                     person, type_concept, field, resolved, today)
                 if upgraded is not None:
                     projection = ConditionProjection.objects.get(
-                        person=person, field_name=field, type_concept=type_concept)
+                        person=person, field_name=field,
+                        type_concept_id=type_concept.pk)
                     existing[field] = projection
                     previously_owned.add(upgraded.pk)
 
@@ -624,7 +625,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                 active_projections = list(
                     ConditionProjection.objects.filter(
                         person=person,
-                        type_concept=type_concept,
+                        type_concept_id=type_concept.pk,
                         condition__is_erroneous=False,
                         condition__condition_type_concept_id=type_concept.pk,
                         condition__confidence__isnull=True,
@@ -704,7 +705,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                         projection = ConditionProjection.objects.create(
                             person=person,
                             field_name=field,
-                            type_concept=type_concept,
+                            type_concept_id=type_concept.pk,
                             condition=condition,
                             projected_value=target['projected_value'],
                             source_vocabulary_id=target['source_vocabulary_id'],
@@ -716,7 +717,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             active_projections = list(
                 ConditionProjection.objects.filter(
                     person=person,
-                    type_concept=type_concept,
+                    type_concept_id=type_concept.pk,
                     condition__is_erroneous=False,
                     condition__condition_type_concept_id=type_concept.pk,
                     condition__confidence__isnull=True,

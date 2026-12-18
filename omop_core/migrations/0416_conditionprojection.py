@@ -81,27 +81,19 @@ class Migration(migrations.Migration):
                         to='omop_core.person',
                     ),
                 ),
-                (
-                    'type_concept',
-                    models.ForeignKey(
-                        db_column='type_concept_id',
-                        on_delete=django.db.models.deletion.PROTECT,
-                        related_name='condition_projections',
-                        to='omop_core.concept',
-                    ),
-                ),
+                ('type_concept_id', models.BigIntegerField()),
             ],
             options={
                 'db_table': 'condition_projection',
                 'constraints': [
                     models.UniqueConstraint(
-                        fields=('person', 'field_name', 'type_concept'),
+                        fields=('person', 'field_name', 'type_concept_id'),
                         name='uq_condition_projection_person_field_type',
                     ),
                 ],
                 'indexes': [
                     models.Index(
-                        fields=['person', 'type_concept', 'field_name'],
+                        fields=['person', 'type_concept_id', 'field_name'],
                         name='ix_cond_proj_person_type_field',
                     ),
                     models.Index(
