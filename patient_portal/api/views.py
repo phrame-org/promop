@@ -2234,24 +2234,25 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         )
         if condition_edits or disease_changed:
             patient_author, condition_authorship = _patient_author(actor, person)
-        if disease_changed:
-            from omop_core.services.condition_codes import withdraw_disease_projection
-            withdraw_disease_projection(
-                person, authorship=condition_authorship,
-                patient_author=patient_author)
-        if condition_edits:
-            condition_dates = {}
-            for field in condition_edits:
-                when = (as_of or {}).get(field)
-                condition_dates[field] = (
-                    fact_dates.get(field) or (when[0] if when else None)
+            if condition_edits:
+                condition_dates = {}
+                for field in condition_edits:
+                    when = (as_of or {}).get(field)
+                    condition_dates[field] = (
+                        fact_dates.get(field) or (when[0] if when else None)
+                    )
+                projected |= project_condition_codes(
+                    person, condition_edits, dates=condition_dates,
+                    authorship=condition_authorship,
+                    previous_values=previous_values,
+                    patient_author=patient_author,
+                    withdraw_title=disease_changed,
                 )
-            projected |= project_condition_codes(
-                person, condition_edits, dates=condition_dates,
-                authorship=condition_authorship,
-                previous_values=previous_values,
-                patient_author=patient_author,
-            )
+            elif disease_changed:
+                from omop_core.services.condition_codes import withdraw_disease_projection
+                withdraw_disease_projection(
+                    person, authorship=condition_authorship,
+                    patient_author=patient_author)
         authorship = None
         patient_author_without_type = False
         for field in direct_fields:

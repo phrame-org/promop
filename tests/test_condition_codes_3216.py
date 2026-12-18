@@ -18,7 +18,7 @@ from omop_core.services.mappings import (
 )
 from omop_core.services.omop_write_service import _sync_condition, sync_to_omop
 from omop_core.services.patient_form import apply_patient_form_patch
-from patient_portal.models import Identity
+from patient_portal.models import Identity, PatientUser
 from tests.factories import (
     ConceptClassFactory, ConceptFactory, DomainFactory, OrganizationFactory,
     PatientRecordFactory, PersonFactory, VocabularyFactory,
@@ -1467,3 +1467,433 @@ def test_retirement_migration_retires_seeded_29308_4_observation_only():
     assert 'Retired in #3216' in disease_mapping.notes
     assert untouched.status == 'approved'
     assert untouched.omop_table == 'Observation'
+
+
+# ---------------------------------------------------------------------------
+# #3272 follow-up: condition binding edge cases
+# ---------------------------------------------------------------------------
+
+def _staff_condition_client(email='condition-followup-staff@example.test'):
+    api = APIClient()
+    api.force_authenticate(Identity.objects.create_user(email=email, is_staff=True))
+    return api
+
+
+def _patient_condition_client(person, email='condition-followup-patient@example.test'):
+    identity = Identity.objects.create_user(email=email)
+    PatientUser.objects.create(identity=identity, person=person)
+    api = APIClient()
+    api.force_authenticate(identity)
+    return api, identity
+
+
+def _condition_payload(disease=None, icd10=None, snomed=None):
+    payload = {'disease': disease}
+    if icd10 is not None:
+        payload['condition_code_icd_10'] = icd10
+    if snomed is not None:
+        payload['condition_code_snomed_ct'] = snomed
+    return payload
+
+
+def _code_value(field, value):
+    return (
+        {'condition_code_icd_10': value}
+        if field == 'condition_code_icd_10'
+        else {'condition_code_snomed_ct': value}
+    )
+
+
+def _approved_code(field, code, target):
+    return (
+        _approved_icd10(code, target)
+        if field == 'condition_code_icd_10'
+        else _approved_snomed(code, target)
+    )
+
+
+def _code_fields(field, value):
+    return {'icd10': value} if field == 'condition_code_icd_10' else {'snomed': value}
+
+
+def _apply_condition_edit(path, person, payload):
+    if path == 'native':
+        response = _staff_condition_client().patch(
+            f'/api/patient-info/{person.pk}/', payload, format='json')
+        assert response.status_code == 200, response.data
+    else:
+        apply_patient_form_patch(person, payload)
+
+
+@pytest.mark.parametrize('field,code', [
+    ('condition_code_icd_10', 'E11.9'),
+    ('condition_code_snomed_ct', '44054006'),
+])
+def test_direct_sync_clearing_title_and_adding_code_keeps_onset(type_concept, field, code):
+    diabetes = _concept(9200100, 'Type 2 diabetes mellitus', '44054006')
+    _approved_code(field, code, diabetes)
+    person = PersonFactory()
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        write_fields={'disease'})
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+
+    unresolved = _sync_condition(
+        person, _pi(disease='', **_code_fields(field, code)), date(2024, 6, 1),
+        write_fields={'disease', field})
+
+    assert unresolved == []
+    row.refresh_from_db()
+    assert row.is_erroneous is False
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_start_date == date(2024, 1, 1)
+    assert row.condition_source_value == code
+    assert row.projections.get().field_name == field
+    assert not row.projections.filter(field_name='disease').exists()
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+@pytest.mark.parametrize('field,code', [
+    ('condition_code_icd_10', 'E11.9'),
+    ('condition_code_snomed_ct', '44054006'),
+])
+def test_active_paths_clear_title_and_add_code_keep_onset(
+        type_concept, path, field, code):
+    diabetes = _concept(9200110, 'Type 2 diabetes mellitus', '44054006')
+    _approved_code(field, code, diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus')
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        write_fields={'disease'})
+    original = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+
+    _apply_condition_edit(
+        path, person, {'disease': '', **_code_value(field, code)})
+
+    rows = list(ConditionOccurrence.objects.filter(person=person, is_erroneous=False))
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.pk == original.pk
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_start_date == date(2024, 1, 1)
+    assert row.condition_source_value == code
+    assert set(row.projections.values_list('field_name', flat=True)) == {field}
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+@pytest.mark.parametrize('field,old_code,new_code', [
+    ('condition_code_icd_10', 'E11.9', 'E11.65'),
+    ('condition_code_snomed_ct', '44054006', '44054007'),
+])
+def test_active_paths_clear_title_and_update_code_keep_onset(
+        type_concept, path, field, old_code, new_code):
+    diabetes = _concept(9200120, 'Type 2 diabetes mellitus', '44054006')
+    _approved_code(field, old_code, diabetes)
+    _approved_code(field, new_code, diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus')
+    PatientRecord.objects.filter(pk=record.pk).update(
+        **{field: old_code})
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus', **_code_fields(field, old_code)),
+        date(2024, 1, 1), write_fields={'disease', field})
+    original = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert set(original.projections.values_list('field_name', flat=True)) == {
+        'disease', field}
+
+    _apply_condition_edit(
+        path, person, {'disease': '', **_code_value(field, new_code)})
+
+    original.refresh_from_db()
+    assert original.is_erroneous is False
+    assert original.condition_start_date == date(2024, 1, 1)
+    assert original.condition_source_value == new_code
+    assert set(original.projections.values_list('field_name', flat=True)) == {field}
+    assert original.projections.get().projected_value == new_code
+    assert not ConditionOccurrence.objects.filter(
+        person=person, is_erroneous=False).exclude(pk=original.pk).exists()
+    assert ConditionOccurrence.objects.filter(person=person).count() == 1
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+def test_active_paths_combined_title_and_code_clear_withdraw_bindings(
+        type_concept, path):
+    breast = _concept(9200130, 'Breast cancer', '254837009')
+    diabetes = _concept(9200131, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer', condition_code_icd_10='E11.9')
+    _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        write_fields={'disease'})
+    _sync_condition(
+        person, _pi(icd10='E11.9'), date(2024, 1, 2),
+        write_fields={'condition_code_icd_10'})
+    title_row = ConditionOccurrence.objects.get(
+        person=person, condition_concept_id=breast.concept_id)
+    code_row = ConditionOccurrence.objects.get(
+        person=person, condition_concept_id=diabetes.concept_id)
+
+    _apply_condition_edit(path, person, {'disease': '', 'condition_code_icd_10': ''})
+
+    title_row.refresh_from_db()
+    code_row.refresh_from_db()
+    assert title_row.is_erroneous is True
+    assert code_row.is_erroneous is True
+    assert not ConditionProjection.objects.filter(person=person).exists()
+    record.refresh_from_db()
+    assert not record.disease
+    assert not record.condition_code_icd_10
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+def test_active_paths_combined_title_and_code_edit_withdraws_only_title_binding(
+        type_concept, path):
+    breast = _concept(9200140, 'Breast cancer', '254837009')
+    diabetes = _concept(9200141, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    _approved_icd10('E11.65', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer', condition_code_icd_10='E11.9')
+    _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        write_fields={'disease'})
+    _sync_condition(
+        person, _pi(icd10='E11.9'), date(2024, 1, 2),
+        write_fields={'condition_code_icd_10'})
+    title_row = ConditionOccurrence.objects.get(
+        person=person, condition_concept_id=breast.concept_id)
+    code_row = ConditionOccurrence.objects.get(
+        person=person, condition_concept_id=diabetes.concept_id)
+
+    _apply_condition_edit(
+        path, person, {'disease': 'New title', 'condition_code_icd_10': 'E11.65'})
+
+    title_row.refresh_from_db()
+    code_row.refresh_from_db()
+    assert title_row.is_erroneous is True
+    assert code_row.is_erroneous is False
+    assert code_row.condition_start_date == date(2024, 1, 2)
+    assert code_row.condition_source_value == 'E11.65'
+    assert set(code_row.projections.values_list('field_name', flat=True)) == {
+        'condition_code_icd_10'}
+    record.refresh_from_db()
+    assert record.disease == 'New title'
+    assert record.condition_code_icd_10 == 'E11.65'
+    assert ConditionOccurrence.objects.filter(person=person, is_erroneous=False).count() == 1
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+def test_title_binding_withdrawal_is_author_scoped(type_concept, path):
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200150, 'Breast cancer', '254837009')
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer')
+    _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        write_fields={'disease'})
+    ehr_row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+
+    if path == 'native':
+        patient_api, _identity = _patient_condition_client(person)
+        response = patient_api.patch(
+            f'/api/patient-info/{person.pk}/', {'disease': 'Patient title'},
+            format='json')
+        assert response.status_code == 200, response.data
+    else:
+        apply_patient_form_patch(
+            person, {'disease': 'Patient title'},
+            authorship={'type_concept_id': reported.concept_id}, patient_author=True)
+
+    ehr_row.refresh_from_db()
+    assert ehr_row.is_erroneous is False
+    assert ehr_row.projections.get(field_name='disease').type_concept_id == CONCEPT_EHR_TYPE
+    PatientRecord.objects.filter(pk=record.pk).update(disease='Patient title')
+
+    _sync_condition(
+        person, _pi(disease='Patient title'), date(2024, 1, 2),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    patient_row = ConditionOccurrence.objects.get(
+        person=person, condition_type_concept_id=reported.concept_id,
+        is_erroneous=False)
+
+    if path == 'native':
+        staff_api = _staff_condition_client(email='condition-followup-staff-author@example.test')
+        response = staff_api.patch(
+            f'/api/patient-info/{person.pk}/', {'disease': ''}, format='json')
+        assert response.status_code == 200, response.data
+    else:
+        apply_patient_form_patch(person, {'disease': ''})
+
+    patient_row.refresh_from_db()
+    assert patient_row.is_erroneous is False
+    assert patient_row.projections.filter(
+        field_name='disease', type_concept_id=reported.concept_id).exists()
+    ehr_row.refresh_from_db()
+    assert ehr_row.is_erroneous is True
+    assert not ehr_row.projections.filter(field_name='disease').exists()
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+def test_code_binding_withdrawal_is_author_scoped(type_concept, path):
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    diabetes = _concept(9200190, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    _approved_icd10('E11.65', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='E11.9')
+    project_condition_codes(
+        person, {'condition_code_icd_10': 'E11.9'},
+        authorship={'type_concept_id': reported.concept_id})
+    patient_row = ConditionOccurrence.objects.get(
+        person=person, condition_type_concept_id=reported.concept_id)
+
+    _apply_condition_edit(path, person, {'condition_code_icd_10': ''})
+
+    patient_row.refresh_from_db()
+    assert patient_row.is_erroneous is False
+    assert patient_row.projections.filter(
+        field_name='condition_code_icd_10', type_concept_id=reported.concept_id).exists()
+
+    PatientRecord.objects.filter(pk=record.pk).update(
+        condition_code_icd_10='E11.9')
+    project_condition_codes(person, {'condition_code_icd_10': 'E11.9'})
+    ehr_row = ConditionOccurrence.objects.get(
+        person=person, condition_type_concept_id=CONCEPT_EHR_TYPE)
+
+    if path == 'native':
+        patient_api, _identity = _patient_condition_client(
+            person, email='condition-followup-patient-code@example.test')
+        response = patient_api.patch(
+            f'/api/patient-info/{person.pk}/',
+            {'condition_code_icd_10': 'E11.65'}, format='json')
+        assert response.status_code == 200, response.data
+    else:
+        apply_patient_form_patch(
+            person, {'condition_code_icd_10': 'E11.65'},
+            authorship={'type_concept_id': reported.concept_id}, patient_author=True)
+
+    ehr_row.refresh_from_db()
+    assert ehr_row.is_erroneous is False
+    assert ehr_row.condition_source_value == 'E11.9'
+    assert ehr_row.projections.filter(
+        field_name='condition_code_icd_10', type_concept_id=CONCEPT_EHR_TYPE).exists()
+    patient_row.refresh_from_db()
+    assert patient_row.is_erroneous is False
+    assert patient_row.condition_source_value == 'E11.65'
+    assert patient_row.projections.get().projected_value == 'E11.65'
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+def test_combined_edit_does_not_adopt_imported_title_row(type_concept, path):
+    from omop_core.signals import suppress_patient_record_refresh
+
+    diabetes = _concept(9200160, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus')
+    with suppress_patient_record_refresh():
+        imported = ConditionOccurrence.objects.create(
+            condition_occurrence_id=9920001, person=person,
+            condition_concept=diabetes, condition_start_date=date(2019, 1, 1),
+            condition_type_concept=type_concept,
+            condition_source_value='Type 2 diabetes mellitus',
+        )
+
+    _apply_condition_edit(path, person, {'disease': '', 'condition_code_icd_10': 'E11.9'})
+
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+    assert imported.condition_source_value == 'Type 2 diabetes mellitus'
+    assert not imported.projections.exists()
+    assert not imported.codings.exists()
+    code_row = ConditionOccurrence.objects.exclude(pk=imported.pk).get(
+        person=person, is_erroneous=False)
+    assert code_row.condition_concept_id == diabetes.concept_id
+    assert code_row.condition_source_value == 'E11.9'
+    assert code_row.projections.get().field_name == 'condition_code_icd_10'
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+def test_retired_title_row_is_not_reused_by_later_code_add(type_concept, path):
+    diabetes = _concept(9200170, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus')
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        write_fields={'disease'})
+    old = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+
+    _apply_condition_edit(path, person, {'disease': ''})
+    old.refresh_from_db()
+    assert old.is_erroneous is True
+
+    _apply_condition_edit(path, person, {'condition_code_icd_10': 'E11.9'})
+
+    old.refresh_from_db()
+    assert old.is_erroneous is True
+    new = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert new.pk != old.pk
+    assert new.condition_concept_id == diabetes.concept_id
+    assert new.projections.get().field_name == 'condition_code_icd_10'
+
+
+def test_recorded_title_context_uses_canonical_synonym(type_concept):
+    from omop_core.models import RecordRevision
+
+    diabetes = _concept(9200180, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast Cancer', condition_code_icd_10='E11.9')
+    RecordRevision.objects.create(
+        patient_record=record, field='disease',
+        new_value='  Carcinoma of breast  ', changed_by='patient')
+
+    project_condition_codes(person, {'condition_code_icd_10': 'E11.9'})
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_role == 'preexisting'
+
+
+def test_recorded_title_context_keeps_unrelated_revision_historical(type_concept):
+    from omop_core.models import RecordRevision
+
+    diabetes = _concept(9200181, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast Cancer', condition_code_icd_10='E11.9')
+    RecordRevision.objects.create(
+        patient_record=record, field='disease',
+        new_value='Multiple Myeloma', changed_by='patient')
+
+    project_condition_codes(person, {'condition_code_icd_10': 'E11.9'})
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_role == 'secondary'

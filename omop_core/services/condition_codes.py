@@ -129,21 +129,38 @@ def resolve_condition_code(field: str, raw_code: str):
         field, default_vocab, code, 'no approved mapping to a standard Condition concept')
 
 
+def _same_recorded_disease_title(revision_value, disease) -> bool:
+    """Whether a revision value and the current title are the same disease.
+
+    Canonical synonyms compare equal (``Carcinoma of breast`` and
+    ``Breast Cancer``), so an equivalent pending title still classifies a
+    code-only write; stripped casefold covers spacing and casing as before.
+    """
+    from omop_core.services.patient_record_service import _canonicalize_disease
+
+    recorded = _canonicalize_disease(str(revision_value or '').strip())
+    current = _canonicalize_disease(str(disease or '').strip())
+    return recorded.strip().casefold() == current.strip().casefold()
+
+
 def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                             authorship=None, previous_values=None,
-                            patient_author=False):
+                            patient_author=False, withdraw_title=False):
     """Write changed condition fields through the condition writer.
 
     Code fields are sent together with the current recorded disease title as
     role context, sharing any existing durable bindings for the same concept.
-    Returns the code fields that wrote successfully; unresolved codes stay
-    unacknowledged so their PatientRecord edits remain pending.
+    ``withdraw_title`` withdraws the existing title-only binding in the same
+    save, so a combined title clear plus code edit keeps the occurrence and
+    its onset instead of retiring and re-dating it. Returns the code fields
+    that wrote successfully; unresolved codes stay unacknowledged so their
+    PatientRecord edits remain pending.
     """
     edits = {
         field: value for field, value in edits.items()
         if field in CONDITION_CODE_FIELDS
     }
-    if not edits:
+    if not edits and not withdraw_title:
         return set()
     from types import SimpleNamespace
 
@@ -157,16 +174,18 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     authorship = authorship or {}
     requested_type = authorship.get('type_concept_id')
     if patient_author and not requested_type:
-        ops_logger.warning(
-            'Condition code projection skipped: patient self-report type not loaded')
+        if edits:
+            ops_logger.warning(
+                'Condition code projection skipped: patient self-report type not loaded')
         return set()
     from omop_core.services.mappings import CONCEPT_EHR_TYPE
 
     effective_type = requested_type or CONCEPT_EHR_TYPE
     if not Concept.objects.filter(pk=effective_type).exists():
-        ops_logger.warning(
-            'Condition code projection skipped: type concept %s not loaded',
-            effective_type)
+        if edits:
+            ops_logger.warning(
+                'Condition code projection skipped: type concept %s not loaded',
+                effective_type)
         return set()
 
     record_row = (
@@ -180,7 +199,9 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         SNOMED_FIELD: getattr(record_row, SNOMED_FIELD, None),
     }
     disease = current.get('disease')
-    if disease and 'disease' not in edits:
+    if withdraw_title:
+        disease = ''
+    elif disease and 'disease' not in edits:
         latest = (
             RecordRevision.objects.filter(
                 patient_record_id=record_row.pk, field='disease',
@@ -189,8 +210,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         )
         recorded_title = bool(
             latest is not None
-            and str(latest.new_value or '').strip().casefold()
-            == str(disease).strip().casefold()
+            and _same_recorded_disease_title(latest.new_value, disease)
         )
         if not recorded_title:
             disease = None
@@ -204,6 +224,8 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         present = [dates[field] for field in edits if dates.get(field)]
         fact_date = min(present) if present else None
     write_fields = set(edits)
+    if withdraw_title:
+        write_fields.add('disease')
     try:
         unresolved = _sync_condition(
             person,
