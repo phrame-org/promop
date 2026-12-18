@@ -2224,8 +2224,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             field: patch_data[field] for field in direct_fields
             if field in CONDITION_CODE_FIELDS and field in patch_data
         }
-        if condition_edits:
+        if condition_edits or 'disease' in direct_fields:
             patient_author, condition_authorship = _patient_author(actor, person)
+        if 'disease' in direct_fields:
+            from omop_core.services.condition_codes import withdraw_disease_projection
+            withdraw_disease_projection(
+                person, authorship=condition_authorship,
+                patient_author=patient_author)
+        if condition_edits:
             condition_dates = {}
             for field in condition_edits:
                 when = (as_of or {}).get(field)

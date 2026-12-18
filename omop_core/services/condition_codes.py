@@ -220,3 +220,40 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         return set()
     failed = {item.field for item in unresolved}
     return set(edits) - failed
+
+def withdraw_disease_projection(person, *, authorship=None, patient_author=False):
+    """Withdraw any existing title-only binding when the record's title is edited.
+
+    New title edits remain record-only; an older binding created before that
+    rule must still be removed so its diagnosis does not outlive the edit.
+    The same author type is scoped, so a patient edit never withdraws an EHR
+    clinician's title.
+    """
+    authorship = authorship or {}
+    requested_type = authorship.get('type_concept_id')
+    if patient_author and not requested_type:
+        return
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from omop_core.models import Concept
+    from omop_core.services.mappings import CONCEPT_EHR_TYPE
+    from omop_core.services.omop_write_service import _sync_condition
+
+    effective_type = requested_type or CONCEPT_EHR_TYPE
+    if not Concept.objects.filter(pk=effective_type).exists():
+        return
+    try:
+        _sync_condition(
+            person,
+            SimpleNamespace(
+                person=person, disease='',
+                condition_code_icd_10='', condition_code_snomed_ct='',
+            ),
+            timezone.localdate(),
+            type_concept_id=requested_type,
+            write_fields={'disease'},
+        )
+    except Exception:
+        ops_logger.warning('Disease projection withdrawal failed')

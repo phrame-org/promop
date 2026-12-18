@@ -1707,11 +1707,11 @@ def custom_field_answers(snapshot: OmopSnapshot, person: Person = None) -> dict[
 
 
 def disease_values_match(derived_value, saved_value) -> bool:
-    """Disease titles compare through the same canonicalization refresh uses."""
-    def normalized(value):
-        text = str(value or '').strip()
-        return (_canonicalize_disease(text) if text else '').strip().casefold()
-    return normalized(derived_value) == normalized(saved_value)
+    """Compare disease titles without collapsing clinically distinct diagnoses."""
+    return (
+        str(derived_value or '').strip().casefold()
+        == str(saved_value or '').strip().casefold()
+    )
 
 
 def _derived_value_matches(field_name, derived_value, saved_value):

@@ -149,7 +149,7 @@ def parse_fact_date(raw, field):
 
 def _project_side_effects(person, direct, projections, authorship=None, dates=None,
                           patient_author=False, skip_condition_codes=(),
-                          previous_values=None):
+                          previous_values=None, disease_edited=False):
     """Mirror PatientRecord answers into OMOP without risking the saved answer.
 
     The record write already happened and is the source of truth; a projection
@@ -168,7 +168,11 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     acknowledged = set()
     from omop_core.services.condition_codes import (
         CONDITION_CODE_FIELDS, CONDITION_WRITER_FIELDS, project_condition_codes,
+        withdraw_disease_projection,
     )
+    if disease_edited:
+        withdraw_disease_projection(
+            person, authorship=authorship, patient_author=patient_author)
     condition_edits = {
         name: direct[name] for name in CONDITION_CODE_FIELDS
         if name in direct and name not in skip_condition_codes
@@ -1692,28 +1696,35 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
         from omop_core.models import RecordRevision
         condition_code_echoes = set()
+        condition_retry_previous = {}
         for name in CONDITION_CODE_FIELDS:
             if name not in direct or direct[name] != previous_direct.get(name):
                 continue
+            latest_revision = (
+                RecordRevision.objects.filter(
+                    patient_record_id=record.pk, field=name,
+                ).order_by('-changed_at', '-pk').first()
+            )
             # An unchanged pending code is an explicit retry only for the same
-            # editor whose earlier revision left it pending; another caller's
-            # form echo must not re-project it under a new author type.
+            # editor whose latest revision left this value pending; another
+            # caller's form echo must not re-project it under a new author type.
             retry = (
                 name in pending_fields
-                and RecordRevision.objects.filter(
-                    patient_record_id=record.pk,
-                    field=name,
-                    changed_by=str(changed_by),
-                    new_value=str(direct[name] or ''),
-                ).order_by('-changed_at', '-pk').exists()
+                and latest_revision is not None
+                and str(latest_revision.changed_by) == str(changed_by)
+                and str(latest_revision.new_value or '').strip()
+                == str(direct[name] or '').strip()
             )
-            if not retry:
+            if retry:
+                condition_retry_previous[name] = latest_revision.old_value
+            else:
                 condition_code_echoes.add(name)
         disease_echo = (
             'disease' in direct
             and direct['disease'] == previous_direct.get('disease')
         )
         disease_echoes = {'disease'} if disease_echo else set()
+        disease_edited = 'disease' in direct and not disease_echo
         condition_echoes = condition_code_echoes | disease_echoes
         score_pending = 'ecog_performance_status' in pending_fields
         score_unchanged = (
@@ -1871,11 +1882,14 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
             | current_state_echoes | answer_echoes | empty_echoes | legacy_echoes
             | condition_echoes)
+        condition_previous = dict(previous_direct)
+        condition_previous.update(condition_retry_previous)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author,
             skip_condition_codes=condition_code_echoes,
-            previous_values=previous_direct))
+            previous_values=condition_previous,
+            disease_edited=disease_edited))
         if 'ecog_performance_status' in acknowledged:
             # The score's fact is written: give the record its day, not a
             # read-back. This is the same pairing the native PATCH does

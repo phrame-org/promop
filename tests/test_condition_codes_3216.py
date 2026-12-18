@@ -1283,6 +1283,116 @@ def test_shared_form_code_echo_cannot_use_generic_alternate_mapping(type_concept
     assert not Observation.objects.filter(person=person).exists()
 
 
+def test_disease_match_keeps_clinically_distinct_titles_apart():
+    from omop_core.services.patient_record_service import disease_values_match
+
+    assert disease_values_match('Breast Cancer', 'breast cancer') is True
+    assert disease_values_match('Hodgkin lymphoma', 'Burkitt lymphoma') is False
+
+
+def test_shared_form_retry_uses_latest_revision_author(type_concept):
+    from omop_core.models import RecordRevision
+
+    diabetes = _concept(9100258, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('999999', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='999999',
+        user_edited_fields=['condition_code_icd_10'])
+    RecordRevision.objects.create(
+        patient_record=record, field='condition_code_icd_10',
+        changed_by='editor-old', new_value='999999')
+    RecordRevision.objects.create(
+        patient_record=record, field='condition_code_icd_10',
+        changed_by='editor-new', new_value='999999')
+
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': '999999'}, changed_by='editor-old')
+    assert not ConditionOccurrence.objects.filter(person=person).exists()
+
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': '999999'}, changed_by='editor-new')
+    row = ConditionOccurrence.objects.get(person=person)
+    assert row.condition_concept_id == diabetes.concept_id
+
+
+def test_shared_form_retry_handles_null_clear_revision(type_concept):
+    from omop_core.models import RecordRevision
+
+    diabetes = _concept(9100259, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='E11.9')
+    project_condition_codes(person, {'condition_code_icd_10': 'E11.9'})
+    row = ConditionOccurrence.objects.get(person=person)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        condition_code_icd_10=None,
+        user_edited_fields=['condition_code_icd_10'])
+    RecordRevision.objects.create(
+        patient_record=record, field='condition_code_icd_10',
+        old_value='E11.9', new_value=None, changed_by='editor-1')
+
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': None}, changed_by='editor-1')
+
+    row.refresh_from_db()
+    assert row.is_erroneous is True
+    assert 'condition_code_icd_10' not in (
+        PatientRecord.objects.get(person=person).user_edited_fields or [])
+
+
+def test_shared_form_retry_carries_old_code_for_legacy_retirement(type_concept):
+    from omop_core.models import RecordRevision
+
+    hypertension = _concept(9100260, 'Hypertension', '38341003')
+    _approved_icd10('I10', hypertension)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='I10',
+        user_edited_fields=['condition_code_icd_10'])
+    RecordRevision.objects.create(
+        patient_record=record, field='condition_code_icd_10',
+        old_value='E11.9', new_value='I10', changed_by='editor-1')
+    legacy = ConditionOccurrence.objects.create(
+        condition_occurrence_id=9910011, person=person,
+        condition_concept=type_concept, condition_start_date=date(2020, 1, 1),
+        condition_type_concept=type_concept, condition_source_value='E11.9',
+    )
+
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': 'I10'}, changed_by='editor-1')
+
+    legacy.refresh_from_db()
+    assert legacy.is_erroneous is True
+    assert ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=hypertension.concept_id,
+        is_erroneous=False).exists()
+
+
+def test_shared_form_disease_edit_withdraws_existing_title_binding(type_concept):
+    breast = _concept(9100261, 'Breast cancer', '254837009')
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer')
+    _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        write_fields={'disease'})
+    row = ConditionOccurrence.objects.get(person=person)
+    assert row.projections.get().field_name == 'disease'
+
+    apply_patient_form_patch(person, {'disease': ''})
+
+    row.refresh_from_db()
+    assert row.is_erroneous is True
+    assert not row.projections.exists()
+    assert breast.pk
+
+
 def test_retirement_migration_retires_seeded_29308_4_observation_only():
     import importlib
     from django.apps import apps
