@@ -45,9 +45,9 @@ Not on a Mac? See the [Linux setup guide](docs/linux-setup.md). Prefer Docker? S
 
 ### Prerequisites
 
-- Python 3.11+
-- Node.js 18+
-- PostgreSQL 14+
+- Python 3.12 (3.11 is not supported)
+- Node.js 22 or 24 (CI uses 24; see `frontend/.nvmrc`)
+- PostgreSQL 18 with the `pgvector` extension (`brew install postgresql@18 pgvector`)
 
 ### 1. Clone and create virtual environment
 
@@ -63,13 +63,13 @@ pip install -r requirements.txt
 
 ```bash
 # Start PostgreSQL (Homebrew)
-brew services start postgresql@14
+brew services start postgresql@18
 
 # Create role and databases (run once)
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U $(whoami) -d postgres \
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U $(whoami) -d postgres \
   -c "CREATE ROLE postgres WITH SUPERUSER CREATEDB CREATEROLE LOGIN;"
 
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U postgres -d postgres \
   -c "CREATE DATABASE promop_dev OWNER postgres;" \
   -c "CREATE DATABASE promop_test OWNER postgres;"
 ```
@@ -194,7 +194,7 @@ database is cloned from. Without this, every pytest test errors with
 `operator class "gin_trgm_ops" does not exist`:
 
 ```bash
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d template1 \
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U postgres -d template1 \
   -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" \
   -c "CREATE EXTENSION IF NOT EXISTS vector"
 ```
