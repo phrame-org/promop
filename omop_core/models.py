@@ -1196,6 +1196,19 @@ class ConditionOccurrence(models.Model):
     condition_category = models.CharField(max_length=100, null=True, blank=True)
     condition_verification_status = models.CharField(max_length=40, null=True, blank=True)
     condition_clinical_status = models.CharField(max_length=40, null=True, blank=True)
+    # Role in the patient's diagnosis picture (#3216). `main` and `secondary`
+    # are diagnoses; `preexisting` is a non-cancer diagnosis demoted when
+    # exactly one cancer is present, so the primary selector must not promote
+    # it. Existing rows default to `main`.
+    ROLE_CHOICES = [
+        ('main', 'Main diagnosis'),
+        ('secondary', 'Secondary diagnosis'),
+        ('preexisting', 'Pre-existing condition'),
+    ]
+    condition_role = models.CharField(
+        max_length=20, choices=ROLE_CHOICES, default='main', db_default='main',
+        help_text="Role in the diagnosis picture: main, secondary, or pre-existing (#3216).",
+    )
     # PHR-S FM PH.1.1#06 — entered-in-error. Flag a row as erroneous while
     # RETAINING it (FHIR status=entered-in-error semantics). Excluded from
     # normal reads by default; never deleted.
@@ -1230,6 +1243,40 @@ class ConditionOccurrence(models.Model):
 
     def __str__(self):
         return f"Condition {self.condition_occurrence_id} for Person {self.person_id}"
+
+
+class ConditionOccurrenceCoding(models.Model):
+    """Every source coding recorded on one ConditionOccurrence (#3216).
+
+    The row's ``condition_source_value`` holds the primary code; a second
+    coding of the same diagnosis is kept here as the durable note instead of
+    inventing a text note column on the OMOP row. Both codes are recorded so a
+    later edit of either code finds the same diagnosis by provenance.
+    """
+    condition = models.ForeignKey(
+        ConditionOccurrence, on_delete=models.CASCADE, related_name='codings',
+    )
+    source_vocabulary_id = models.CharField(max_length=50)
+    source_code = models.CharField(max_length=100)
+    is_primary = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'condition_occurrence_coding'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['condition', 'source_vocabulary_id', 'source_code'],
+                name='uq_condition_occurrence_coding',
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['source_vocabulary_id', 'source_code'],
+                name='ix_cond_coding_source',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.source_vocabulary_id}:{self.source_code} for condition {self.condition_id}'
 
 
 class DrugExposure(models.Model):

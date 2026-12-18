@@ -1,0 +1,166 @@
+"""Resolve CB condition-code fields to standard Condition concepts (#3216).
+
+`condition_code_icd_10` and `condition_code_snomed_ct` are source codes, not
+observations of LOINC 29308-4. Resolution is governed by the approved
+SourceCodeConceptMapping row (SCCM); the one-to-many
+`icd10_snomed_mappings.json` file is never used to pick a target by ordering.
+
+ICD-10 resolves through an approved SCCM row only. SNOMED also accepts its own
+standard Condition concept when no approved SCCM row exists (a SNOMED code is
+its own concept; there is no crosswalk guess). Anything else is unresolved and
+must not become a sentinel ConditionOccurrence.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from omop_core.models import Concept, SourceCodeConceptMapping
+
+ICD10_FIELD = 'condition_code_icd_10'
+SNOMED_FIELD = 'condition_code_snomed_ct'
+CONDITION_CODE_FIELDS = frozenset({ICD10_FIELD, SNOMED_FIELD})
+ICD10_VOCABULARIES = ('ICD10CM', 'ICD10')
+SNOMED_VOCABULARY = 'SNOMED'
+
+
+@dataclass(frozen=True)
+class ResolvedConditionCode:
+    field: str
+    source_vocabulary_id: str
+    source_code: str
+    concept: Concept
+    source_concept: Concept | None = None
+
+
+@dataclass(frozen=True)
+class UnresolvedConditionCode:
+    field: str
+    source_vocabulary_id: str
+    source_code: str
+    reason: str
+
+
+def _is_standard_condition(concept: Concept | None) -> bool:
+    return (
+        concept is not None
+        and concept.standard_concept == 'S'
+        and not concept.invalid_reason
+        and concept.domain_id == 'Condition'
+    )
+
+
+def _approved_targets(vocabularies, source_code):
+    """Approved SCCM rows for the code, resolved to their target concepts."""
+    return list(
+        SourceCodeConceptMapping.objects.filter(
+            organization__isnull=True,
+            status='approved',
+            source_vocabulary_id__in=vocabularies,
+            source_code__iexact=source_code,
+        ).order_by('pk').select_related('target_concept', 'source_concept')
+    )
+
+
+def resolve_condition_code(field: str, raw_code: str):
+    """Return ``(ResolvedConditionCode | None, UnresolvedConditionCode | None)``."""
+    code = str(raw_code or '').strip()
+    vocabularies = ICD10_VOCABULARIES if field == ICD10_FIELD else (SNOMED_VOCABULARY,)
+    default_vocab = vocabularies[0]
+    if not code:
+        return None, UnresolvedConditionCode(field, default_vocab, '', 'empty code')
+
+    rows = _approved_targets(vocabularies, code)
+    if rows:
+        accepted_by_target = {}
+        for row in rows:
+            target = row.target_concept
+            if _is_standard_condition(target):
+                accepted_by_target.setdefault(target.concept_id, row)
+        if len(accepted_by_target) == 1:
+            accepted = next(iter(accepted_by_target.values()))
+            target = accepted.target_concept
+            return ResolvedConditionCode(
+                field=field,
+                source_vocabulary_id=accepted.source_vocabulary_id,
+                source_code=code,
+                concept=target,
+                source_concept=accepted.source_concept,
+            ), None
+        if len(accepted_by_target) > 1:
+            reason = 'approved mappings resolve to different Condition concepts'
+        else:
+            reason = 'approved mapping target is not a standard Condition concept'
+        return None, UnresolvedConditionCode(
+            field, rows[0].source_vocabulary_id, code, reason)
+
+    if field == SNOMED_FIELD:
+        concepts = list(
+            Concept.objects.filter(
+                vocabulary_id=SNOMED_VOCABULARY,
+                concept_code__iexact=code,
+                domain_id='Condition',
+                standard_concept='S',
+                invalid_reason__isnull=True,
+            )[:2]
+        )
+        if len(concepts) == 1:
+            concept = concepts[0]
+            return ResolvedConditionCode(
+                field=field,
+                source_vocabulary_id=SNOMED_VOCABULARY,
+                source_code=code,
+                concept=concept,
+                source_concept=concept,
+            ), None
+        if len(concepts) > 1:
+            reason = 'multiple standard SNOMED Condition concepts carry this code'
+        else:
+            reason = 'no approved mapping or standard SNOMED Condition concept'
+        return None, UnresolvedConditionCode(
+            field, SNOMED_VOCABULARY, code, reason)
+
+    return None, UnresolvedConditionCode(
+        field, default_vocab, code, 'no approved mapping to a standard Condition concept')
+
+
+def project_condition_codes(person, edits, *, fact_date=None, dates=None):
+    """Write changed condition-code fields through the condition writer.
+
+    Both code fields and the current disease are sent together so dedupe and
+    the main/pre-existing role see the whole diagnosis picture. Returns the
+    edited fields that resolved and were written (unresolved codes stay
+    unacknowledged, so their PatientRecord edits remain pending).
+    """
+    edits = {
+        field: value for field, value in edits.items()
+        if field in (ICD10_FIELD, SNOMED_FIELD)
+    }
+    if not edits:
+        return set()
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from omop_core.models import PatientRecord
+    from omop_core.services.omop_write_service import _sync_condition
+
+    current = (
+        PatientRecord.objects.filter(person=person)
+        .values('disease', ICD10_FIELD, SNOMED_FIELD).first() or {}
+    )
+    values = {
+        'disease': current.get('disease'),
+        ICD10_FIELD: current.get(ICD10_FIELD),
+        SNOMED_FIELD: current.get(SNOMED_FIELD),
+    }
+    values.update(edits)
+    if fact_date is None and dates:
+        present = [dates[field] for field in edits if dates.get(field)]
+        fact_date = min(present) if present else None
+    unresolved = _sync_condition(
+        person,
+        SimpleNamespace(person=person, **values),
+        fact_date or timezone.localdate(),
+    ) or []
+    failed = {item.field for item in unresolved}
+    return set(edits) - failed

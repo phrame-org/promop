@@ -3245,6 +3245,10 @@ def _is_oncologic(cond):
     """Shared cancer predicate for the primary selector and scoped projections."""
     if cond.is_erroneous or _is_current_state_answer(cond):
         return False
+    if getattr(cond, 'condition_role', 'main') == 'preexisting':
+        # A non-cancer diagnosis demoted beside a cancer stays pre-existing
+        # even if a free-text name happens to contain a cancer word (#3216).
+        return False
     cname, src = _condition_names(cond)
     if _is_context_only_disease(cname) or _is_context_only_disease(src):
         return False

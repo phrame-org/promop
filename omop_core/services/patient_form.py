@@ -165,6 +165,15 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     keep the recipe type, matching the native PATCH.
     """
     acknowledged = set()
+    from omop_core.services.condition_codes import (
+        CONDITION_CODE_FIELDS, project_condition_codes,
+    )
+    condition_edits = {
+        name: direct[name] for name in CONDITION_CODE_FIELDS if name in direct
+    }
+    if condition_edits:
+        acknowledged |= project_condition_codes(
+            person, condition_edits, dates=dates)
     if not projections:
         return acknowledged
     from omop_core.services.omop_projection import project_single_value
@@ -176,7 +185,7 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     # project_single_value keeps its own savepoint, but a failure before it
     # gets there must not take the saved answer with it.
     for name, projection in projections.items():
-        if name not in direct or not projection:
+        if name not in direct or not projection or name in CONDITION_CODE_FIELDS:
             continue
         if patient_author and not authorship and name in PINNED_PROJECTION_FIELDS:
             # Without 32865 the patient's fact cannot be told apart from a

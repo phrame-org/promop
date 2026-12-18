@@ -2216,11 +2216,23 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         known_fact_ids = known_fact_ids or {}
         projected = set()
         fact_ids = {}
+        from omop_core.services.condition_codes import (
+            CONDITION_CODE_FIELDS, project_condition_codes,
+        )
+        condition_edits = {
+            field: patch_data[field] for field in direct_fields
+            if field in CONDITION_CODE_FIELDS and field in patch_data
+        }
+        if condition_edits:
+            projected |= project_condition_codes(
+                person, condition_edits, dates=fact_dates)
         authorship = None
         patient_author_without_type = False
         for field in direct_fields:
             if field == 'medication_contexts':
                 continue  # Per-exposure attributes have their dedicated forward projector.
+            if field in CONDITION_CODE_FIELDS:
+                continue  # Condition-code fields are resolved through the condition writer.
             projection = projection_for_descriptor(descriptors.get(field))
             if not projection:
                 # A No or Unknown still withdraws the answer an earlier Yes

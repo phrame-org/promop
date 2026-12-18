@@ -722,15 +722,15 @@
       "vocabulary_id": "LOINC",
       "concept_code": "29308-4",
       "unit": "",
-      "omop_table": "Observation",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "rejected",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "Retired in #3216: condition_code_icd_10 is written as a resolved ConditionOccurrence through the condition write path, not as a LOINC 29308-4 Observation fact."
     },
     {
       "field_name": "condition_code_snomed_ct",
@@ -741,15 +741,15 @@
       "vocabulary_id": "LOINC",
       "concept_code": "29308-4",
       "unit": "",
-      "omop_table": "Observation",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "rejected",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "Retired in #3216: condition_code_snomed_ct is written as a resolved ConditionOccurrence through the condition write path, not as a LOINC 29308-4 Observation fact."
     },
     {
       "field_name": "consent_capability",
