@@ -1487,15 +1487,6 @@ def _patient_condition_client(person, email='condition-followup-patient@example.
     return api, identity
 
 
-def _condition_payload(disease=None, icd10=None, snomed=None):
-    payload = {'disease': disease}
-    if icd10 is not None:
-        payload['condition_code_icd_10'] = icd10
-    if snomed is not None:
-        payload['condition_code_snomed_ct'] = snomed
-    return payload
-
-
 def _code_value(field, value):
     return (
         {'condition_code_icd_10': value}
@@ -1690,6 +1681,101 @@ def test_active_paths_combined_title_and_code_edit_withdraws_only_title_binding(
     assert record.disease == 'New title'
     assert record.condition_code_icd_10 == 'E11.65'
     assert ConditionOccurrence.objects.filter(person=person, is_erroneous=False).count() == 1
+
+
+@pytest.mark.parametrize('path', ['native', 'shared'])
+def test_active_paths_combined_title_replacement_keeps_role_context(
+        type_concept, path):
+    breast = _concept(9200195, 'Breast cancer', '254837009')
+    diabetes = _concept(9200196, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Old title')
+    _sync_condition(
+        person, _pi(disease='Old title'), date(2024, 1, 1),
+        write_fields={'disease'})
+    old_title_row = ConditionOccurrence.objects.get(
+        person=person, is_erroneous=False)
+
+    _apply_condition_edit(
+        path, person, {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'})
+
+    old_title_row.refresh_from_db()
+    assert old_title_row.is_erroneous is True
+    code_row = ConditionOccurrence.objects.get(
+        person=person, is_erroneous=False)
+    assert code_row.condition_concept_id == diabetes.concept_id
+    assert code_row.condition_role == 'preexisting'
+    assert code_row.condition_source_value == 'E11.9'
+    assert set(code_row.projections.values_list('field_name', flat=True)) == {
+        'condition_code_icd_10'}
+    record.refresh_from_db()
+    assert record.disease == 'Breast cancer'
+    assert breast.pk
+
+
+def test_failed_combined_write_withdraws_title_and_retry_keeps_context(
+        type_concept, monkeypatch):
+    from omop_core.services import omop_projection
+
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200200, 'Breast cancer', '254837009')
+    diabetes = _concept(9200201, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Old title', condition_code_icd_10=None)
+    _sync_condition(
+        person, _pi(disease='Old title'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    old_title_row = ConditionOccurrence.objects.get(
+        person=person, condition_type_concept_id=reported.concept_id)
+    assert old_title_row.projections.get().field_name == 'disease'
+
+    original = omop_projection._record_patient_provenance
+    calls = []
+
+    def flaky(condition, patient_user_id, **kwargs):
+        calls.append(patient_user_id)
+        if len(calls) == 1:
+            raise RuntimeError('simulated condition projection failure')
+        return original(condition, patient_user_id, **kwargs)
+
+    monkeypatch.setattr(
+        omop_projection, '_record_patient_provenance', flaky)
+    payload = {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'}
+    authorship = {
+        'type_concept_id': reported.concept_id,
+        'patient_user_id': 'patient|1',
+    }
+
+    apply_patient_form_patch(
+        person, payload, authorship=authorship, patient_author=True,
+        changed_by='editor-1')
+
+    old_title_row.refresh_from_db()
+    assert old_title_row.is_erroneous is True
+    assert not old_title_row.projections.exists()
+    assert not ConditionOccurrence.objects.filter(
+        person=person, is_erroneous=False).exists()
+    record.refresh_from_db()
+    assert record.disease == 'Breast cancer'
+    assert record.condition_code_icd_10 == 'E11.9'
+
+    apply_patient_form_patch(
+        person, payload, authorship=authorship, patient_author=True,
+        changed_by='editor-1')
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_role == 'preexisting'
+    assert row.condition_source_value == 'E11.9'
+    assert len(calls) >= 2
 
 
 @pytest.mark.parametrize('path', ['native', 'shared'])

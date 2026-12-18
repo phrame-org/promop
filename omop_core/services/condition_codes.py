@@ -151,8 +151,9 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     Code fields are sent together with the current recorded disease title as
     role context, sharing any existing durable bindings for the same concept.
     ``withdraw_title`` withdraws the existing title-only binding in the same
-    save, so a combined title clear plus code edit keeps the occurrence and
-    its onset instead of retiring and re-dating it. Returns the code fields
+    save while keeping a replacement title as context only, so a combined
+    title edit plus code edit keeps the occurrence, its onset and its role
+    context instead of retiring and re-dating it. Returns the code fields
     that wrote successfully; unresolved codes stay unacknowledged so their
     PatientRecord edits remain pending.
     """
@@ -169,7 +170,9 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     from omop_core.models import (
         Concept, PatientRecord, RecordRevision,
     )
-    from omop_core.services.omop_write_service import _sync_condition
+    from omop_core.services.omop_write_service import (
+        CONDITION_PROJECTION_FAILED_REASON, _sync_condition,
+    )
 
     authorship = authorship or {}
     requested_type = authorship.get('type_concept_id')
@@ -199,9 +202,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         SNOMED_FIELD: getattr(record_row, SNOMED_FIELD, None),
     }
     disease = current.get('disease')
-    if withdraw_title:
-        disease = ''
-    elif disease and 'disease' not in edits:
+    if disease and 'disease' not in edits:
         latest = (
             RecordRevision.objects.filter(
                 patient_record_id=record_row.pk, field='disease',
@@ -235,12 +236,23 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
             patient_user_id=authorship.get('patient_user_id'),
             write_fields=write_fields,
             previous_values=previous_values,
+            withdraw_disease=withdraw_title,
         ) or []
     except Exception:
         ops_logger.warning(
             'Condition projection failed: fields=%s', sorted(edits))
         return set()
     failed = {item.field for item in unresolved}
+    if withdraw_title and any(
+        item.field == 'disease'
+        and item.reason == CONDITION_PROJECTION_FAILED_REASON
+        for item in unresolved
+    ):
+        # The writer rolled back its savepoint, including the title withdrawal;
+        # persist the withdrawal independently so a retry of the code (whose
+        # title is now an echo) still clears the old binding.
+        withdraw_disease_projection(
+            person, authorship=authorship, patient_author=patient_author)
     return set(edits) - failed
 
 def withdraw_disease_projection(person, *, authorship=None, patient_author=False):

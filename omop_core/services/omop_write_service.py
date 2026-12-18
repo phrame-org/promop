@@ -238,6 +238,7 @@ def _condition_is_resolved(concept: Concept | None) -> bool:
 
 
 _CONDITION_WRITER_FIELDS = ('disease', ICD10_FIELD, SNOMED_FIELD)
+CONDITION_PROJECTION_FAILED_REASON = 'condition projection failed'
 
 
 def _normalize_code(value) -> str:
@@ -441,7 +442,7 @@ def _condition_probe_is_cancer(concept, source_value) -> bool:
 
 def _sync_condition(person, patient_info, today: date, changed_data: dict = None, *,
                     type_concept_id=None, patient_user_id=None, write_fields=None,
-                    previous_values=None):
+                    previous_values=None, withdraw_disease=False):
     """Project the patient's diagnosis fields from durable field bindings.
 
     Each successfully projected field (disease title, ICD-10, SNOMED) owns a
@@ -449,10 +450,12 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
     reused only through those bindings, so imported title rows are never
     adopted, title-only rows keep their ownership, cleared fields withdraw
     only their own binding, and an unresolved replacement preserves both its
-    previous binding and coding. Code fields resolve through approved SCCM
-    rows (#3216), a second coding is stored in ConditionOccurrenceCoding, roles
-    follow the shared oncologic predicate, and onset dates never move. Writes
-    and retirements share one savepoint.
+    previous binding and coding. ``withdraw_disease`` removes the title-only
+    binding while keeping the supplied disease value as role context only.
+    Code fields resolve through approved SCCM rows (#3216), a second coding is
+    stored in ConditionOccurrenceCoding, roles follow the shared oncologic
+    predicate, and onset dates never move. Writes and retirements share one
+    savepoint.
     """
     if changed_data is None:
         changed_data = {}
@@ -571,7 +574,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                 if not authored:
                     continue
                 if field == 'disease':
-                    if not disease:
+                    if withdraw_disease or not disease:
                         removals.add(field)
                         continue
                     concept = _resolve_disease_concept(disease, type_concept)
@@ -760,7 +763,8 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             # Recompute roles over the resulting writer-owned picture plus
             # valid context from fields this save did not author.
             context_probes = []
-            if (authored_fields is None or 'disease' not in authored_fields) and disease:
+            if (authored_fields is None or 'disease' not in authored_fields
+                    or withdraw_disease) and disease:
                 context_probes.append((
                     _resolve_disease_concept(disease, type_concept), disease[:50]))
             for field in (ICD10_FIELD, SNOMED_FIELD):
@@ -838,7 +842,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             else:
                 vocabulary, raw = state['vocabulary_id'], state['raw']
             unresolved.append(UnresolvedConditionCode(
-                field, vocabulary, raw, 'condition projection failed'))
+                field, vocabulary, raw, CONDITION_PROJECTION_FAILED_REASON))
     return unresolved
 
 def _sync_demographics(person, patient_info, changed_data: dict = None) -> None:
