@@ -1287,6 +1287,7 @@ def test_disease_match_keeps_clinically_distinct_titles_apart():
     from omop_core.services.patient_record_service import disease_values_match
 
     assert disease_values_match('Breast Cancer', 'breast cancer') is True
+    assert disease_values_match('Myeloma', 'Multiple Myeloma') is False
     assert disease_values_match('Hodgkin lymphoma', 'Burkitt lymphoma') is False
 
 
@@ -1386,6 +1387,37 @@ def test_shared_form_disease_edit_withdraws_existing_title_binding(type_concept)
     assert row.projections.get().field_name == 'disease'
 
     apply_patient_form_patch(person, {'disease': ''})
+
+    row.refresh_from_db()
+    assert row.is_erroneous is True
+    assert not row.projections.exists()
+    assert breast.pk
+
+
+def test_native_disease_as_of_echo_keeps_binding_but_real_edit_clears(type_concept):
+    breast = _concept(9100262, 'Breast cancer', '254837009')
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer')
+    _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        write_fields={'disease'})
+    row = ConditionOccurrence.objects.get(person=person)
+    from patient_portal.api.views import PatientRecordViewSet
+
+    PatientRecordViewSet()._project_mapped_fields(
+        person, {'disease'}, {'disease': 'Breast cancer'},
+        as_of={'disease': (date(2024, 1, 2), None)},
+        previous_values={'disease': 'Breast cancer'})
+
+    row.refresh_from_db()
+    assert row.is_erroneous is False
+    assert row.projections.filter(field_name='disease').exists()
+
+    PatientRecordViewSet()._project_mapped_fields(
+        person, {'disease'}, {'disease': ''},
+        previous_values={'disease': 'Breast cancer'})
 
     row.refresh_from_db()
     assert row.is_erroneous is True

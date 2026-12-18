@@ -2224,9 +2224,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             field: patch_data[field] for field in direct_fields
             if field in CONDITION_CODE_FIELDS and field in patch_data
         }
-        if condition_edits or 'disease' in direct_fields:
+        disease_changed = (
+            'disease' in direct_fields
+            and (
+                previous_values is None
+                or str(patch_data.get('disease') or '')
+                != str(previous_values.get('disease') or '')
+            )
+        )
+        if condition_edits or disease_changed:
             patient_author, condition_authorship = _patient_author(actor, person)
-        if 'disease' in direct_fields:
+        if disease_changed:
             from omop_core.services.condition_codes import withdraw_disease_projection
             withdraw_disease_projection(
                 person, authorship=condition_authorship,
