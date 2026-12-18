@@ -280,6 +280,45 @@ def test_primary_source_concept_does_not_follow_secondary_coding(type_concept):
     assert row.condition_source_concept_id is None
 
 
+def test_editing_primary_code_same_concept_updates_source_and_provenance(type_concept):
+    diabetes = _concept(9100120, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    _approved_icd10('E11.65', diabetes)
+    person = PersonFactory()
+
+    _sync_condition(
+        person, _pi(icd10='E11.9', snomed='44054006'), date(2024, 1, 1))
+    _sync_condition(
+        person, _pi(icd10='E11.65', snomed='44054006'), date(2024, 2, 1))
+
+    row = ConditionOccurrence.objects.get(person=person)
+    assert row.condition_source_value == 'E11.65'
+    assert row.condition_start_date == date(2024, 1, 1)
+    assert set(row.codings.values_list('source_code', 'is_primary')) == {
+        ('E11.65', True), ('44054006', False)}
+
+
+def test_editing_code_to_different_concept_retires_old_diagnosis():
+    breast = _concept(9100130, 'Breast cancer', '254837009')
+    hypertension = _concept(9100131, 'Hypertension', '38341003')
+    diabetes = _concept(9100132, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('C50.9', breast)
+    _approved_icd10('I10', hypertension)
+    person = PersonFactory()
+
+    _sync_condition(
+        person, _pi(icd10='C50.9', snomed='44054006'), date(2024, 1, 1))
+    _sync_condition(
+        person, _pi(icd10='I10', snomed='44054006'), date(2024, 2, 1))
+
+    active = ConditionOccurrence.objects.filter(person=person, is_erroneous=False)
+    assert {row.condition_concept_id for row in active} == {
+        hypertension.concept_id, diabetes.concept_id}
+    old = ConditionOccurrence.objects.get(
+        person=person, condition_concept_id=breast.concept_id)
+    assert old.is_erroneous is True
+
+
 def test_resolver_source_vocabulary_comes_from_accepted_mapping():
     invalid_target = _concept(
         9100110, 'Not a condition', 'NOTCOND', domain_id='Observation')

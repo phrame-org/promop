@@ -3,6 +3,8 @@ import logging
 from dataclasses import dataclass
 from datetime import date, datetime as dt
 
+from django.db.models import Q
+
 from omop_core.models import (
     Concept, Measurement, ConditionOccurrence, ConditionOccurrenceCoding,
     DrugExposure, ProcedureOccurrence,
@@ -230,14 +232,19 @@ def _condition_is_resolved(concept: Concept | None) -> bool:
     )
 
 
+_CODE_VOCABULARIES = frozenset({'ICD10CM', 'ICD10', 'SNOMED'})
+
+
 def _find_condition_for_candidates(person, concept, today, candidates, type_concept_id):
     """Find the occurrence an edit of either coding belongs to.
 
     Provenance is checked first so editing the second code on a later day
-    finds the diagnosis instead of minting a new dated row. Legacy sentinel
-    rows written before resolution are upgraded in place, preserving their
-    source and onset date. Concept-and-date matching only applies to a
-    genuinely resolved concept and never adopts a pinned current-state answer.
+    finds the diagnosis instead of minting a new dated row. A diagnosis
+    already owned by either code field is reused for a same-concept code
+    change. Legacy sentinel rows written before resolution are upgraded in
+    place, preserving their source and onset date. Concept-and-date matching
+    only covers a genuinely resolved concept on an otherwise unclaimed row
+    and never adopts a pinned current-state answer.
     """
     from omop_core.services.write_descriptor import PINNED_PROJECTION_SOURCE_VALUES
 
@@ -290,40 +297,52 @@ def _find_condition_for_candidates(person, concept, today, candidates, type_conc
 
     if not _condition_is_resolved(concept):
         return None
+    owned = (
+        base.filter(
+            condition_concept=concept,
+            codings__source_vocabulary_id__in=_CODE_VOCABULARIES,
+        ).distinct()
+        .order_by('condition_start_date', 'condition_occurrence_id').first()
+    )
+    if owned is not None:
+        return owned
+    # Only an otherwise unclaimed row with this exact concept and date may be
+    # reused; do not take over an imported row or overwrite its source value.
     return (
         base.filter(
             condition_concept=concept,
             condition_start_date=today,
+            codings__isnull=True,
+        ).filter(
+            Q(condition_source_value__isnull=True) | Q(condition_source_value='')
         ).order_by('condition_occurrence_id').first()
     )
 
 
-def _sync_condition_codings(condition, candidates) -> None:
-    """Record every source code of the diagnosis, preserving the primary."""
+def _sync_condition_codings(condition, candidates, primary) -> None:
+    """Make the condition's source codings match the current fields."""
     code_candidates = [c for c in candidates if c.is_code]
-    if not code_candidates:
-        return
-    stored = list(ConditionOccurrenceCoding.objects.filter(condition=condition))
-    by_key = {
-        (row.source_vocabulary_id, row.source_code.casefold()): row
-        for row in stored
+    desired = {
+        (candidate.source_vocabulary_id, candidate.source_code.casefold()): candidate
+        for candidate in code_candidates
     }
-    primary_key = next(
-        ((row.source_vocabulary_id, row.source_code.casefold())
-         for row in stored if row.is_primary),
-        None,
+    stored = list(ConditionOccurrenceCoding.objects.filter(condition=condition))
+    for row in stored:
+        key = (row.source_vocabulary_id, row.source_code.casefold())
+        if key not in desired:
+            row.delete()
+    primary_key = (
+        (primary.source_vocabulary_id, primary.source_code.casefold())
+        if primary.is_code else None
     )
-    if primary_key is None:
-        source_value = (condition.condition_source_value or '').strip().casefold()
-        for candidate in code_candidates:
-            if candidate.source_code.casefold() == source_value:
-                primary_key = (
-                    candidate.source_vocabulary_id, candidate.source_code.casefold())
-                break
     for candidate in code_candidates:
         key = (candidate.source_vocabulary_id, candidate.source_code.casefold())
         is_primary = primary_key is not None and key == primary_key
-        row = by_key.get(key)
+        row = ConditionOccurrenceCoding.objects.filter(
+            condition=condition,
+            source_vocabulary_id=candidate.source_vocabulary_id,
+            source_code__iexact=candidate.source_code,
+        ).first()
         if row is None:
             ConditionOccurrenceCoding.objects.create(
                 condition=condition,
@@ -332,9 +351,32 @@ def _sync_condition_codings(condition, candidates) -> None:
                 is_primary=is_primary,
             )
             continue
+        update_fields = []
+        if row.source_code != candidate.source_code:
+            row.source_code = candidate.source_code
+            update_fields.append('source_code')
         if row.is_primary != is_primary:
             row.is_primary = is_primary
-            row.save(update_fields=['is_primary'])
+            update_fields.append('is_primary')
+        if update_fields:
+            row.save(update_fields=update_fields)
+
+
+def _retire_stale_code_conditions(person, current_concepts) -> None:
+    """Retire diagnoses whose code no longer maps to any current field."""
+    stale = ConditionOccurrence.objects.filter(
+        person=person, confidence__isnull=True, is_erroneous=False,
+        codings__isnull=False,
+    )
+    if current_concepts:
+        stale = stale.exclude(condition_concept_id__in=current_concepts)
+    stale = stale.distinct()
+    for condition in stale:
+        condition.is_erroneous = True
+        condition.erroneous_reason = 'Condition code replaced or cleared'
+        condition._skip_patient_record_refresh = True
+        condition.save(update_fields=['is_erroneous', 'erroneous_reason'])
+        del condition._skip_patient_record_refresh
 
 
 def _sync_condition(person, patient_info, today: date, changed_data: dict = None):
@@ -386,6 +428,8 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             source_code=resolved.source_code,
             source_concept=resolved.source_concept,
         ))
+    current_concepts = {candidate.concept.pk for candidate in candidates}
+    _retire_stale_code_conditions(person, current_concepts)
     if not candidates:
         return unresolved
 
@@ -426,6 +470,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         concept = candidates_for_group[0].concept
         existing = _find_condition_for_candidates(
             person, concept, today, candidates_for_group, type_concept.pk)
+        primary = candidates_for_group[0]
         if existing is not None:
             update_fields = []
             if (existing.condition_concept_id != concept.pk
@@ -435,26 +480,23 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             if existing.condition_role != role:
                 existing.condition_role = role
                 update_fields.append('condition_role')
-            if not existing.condition_source_value and candidates_for_group[0].source_value:
-                existing.condition_source_value = candidates_for_group[0].source_value
+            desired_source_value = primary.source_value[:50]
+            if existing.condition_source_value != desired_source_value:
+                existing.condition_source_value = desired_source_value
                 update_fields.append('condition_source_value')
-            if existing.condition_source_concept_id is None:
-                primary_source = (existing.condition_source_value or '').strip().casefold()
-                primary_coding = next(
-                    (c for c in candidates_for_group
-                     if c.is_code and c.source_code.casefold() == primary_source),
-                    None,
-                )
-                if primary_coding is not None and primary_coding.source_concept is not None:
-                    existing.condition_source_concept = primary_coding.source_concept
-                    update_fields.append('condition_source_concept')
+            desired_source_concept = (
+                primary.source_concept if primary.is_code else None
+            )
+            if existing.condition_source_concept_id != (
+                    desired_source_concept.pk if desired_source_concept else None):
+                existing.condition_source_concept = desired_source_concept
+                update_fields.append('condition_source_concept')
             if update_fields:
                 existing._skip_patient_record_refresh = True
                 existing.save(update_fields=update_fields)
                 del existing._skip_patient_record_refresh
             condition_row = existing
         else:
-            primary = candidates_for_group[0]
             new_id = next_pk(ConditionOccurrence, 'condition_occurrence_id')
             condition_row = ConditionOccurrence(
                 condition_occurrence_id=new_id,
@@ -473,7 +515,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             condition_row._skip_patient_record_refresh = True
             condition_row.save()
             del condition_row._skip_patient_record_refresh
-        _sync_condition_codings(condition_row, candidates_for_group)
+        _sync_condition_codings(condition_row, candidates_for_group, primary)
     return unresolved
 
 
