@@ -69,7 +69,10 @@ def sync_to_omop(patient_info, changed_fields: set, today: date = None, changed_
         if lab_field in LAB_FIELD_TO_LOINC and value is not None:
             _sync_measurement(person, lab_field, value, today)
     if changed_fields & CONDITION_FIELDS:
-        _sync_condition(person, patient_info, today, changed_data)
+        _sync_condition(
+            person, patient_info, today, changed_data,
+            write_fields=changed_fields & CONDITION_FIELDS,
+        )
     if changed_fields & DEMOGRAPHIC_FIELDS:
         _sync_demographics(person, patient_info, changed_data)
     for line_number, prefix in THERAPY_LINE_PREFIXES.items():
@@ -238,15 +241,14 @@ _CODE_VOCABULARIES = frozenset({'ICD10CM', 'ICD10', 'SNOMED'})
 
 
 def _find_condition_for_candidates(person, concept, today, candidates, type_concept_id):
-    """Find the occurrence an edit of either coding belongs to.
+    """Find the code-owned occurrence a condition edit belongs to.
 
-    Provenance is checked first so editing the second code on a later day
-    finds the diagnosis instead of minting a new dated row. A diagnosis
-    already owned by either code field is reused for a same-concept code
-    change. Legacy sentinel rows written before resolution are upgraded in
-    place, preserving their source and onset date. Concept-and-date matching
-    only covers a genuinely resolved concept on an otherwise unclaimed row
-    and never adopts a pinned current-state answer.
+    Provenance in ``ConditionOccurrenceCoding`` is the positive evidence that
+    a row was written by this condition writer; an unproven title-sourced
+    imported row is never adopted or have its source rewritten. A legacy
+    sentinel row is upgraded only when its source is the same code currently
+    being written, preserving its onset date. Concept-and-date matching only
+    covers an otherwise unclaimed row and never adopts a pinned answer.
     """
     from omop_core.services.write_descriptor import PINNED_PROJECTION_SOURCE_VALUES
 
@@ -284,23 +286,16 @@ def _find_condition_for_candidates(person, concept, today, candidates, type_conc
         if coding is not None:
             return coding.condition
 
-    sources = {c.source_value for c in candidates if c.source_value}
-    if sources:
-        if any(not candidate.is_code for candidate in candidates):
-            existing = (
-                base.filter(
-                    condition_concept=concept,
-                    condition_source_value__in=sources,
-                ).order_by('condition_start_date', 'condition_occurrence_id').first()
-            )
-            if existing is not None:
-                return existing
-        # A code-only row from the old writer carries the EHR sentinel concept
-        # and must be upgraded rather than duplicated on its first edit.
+    # A code-only row from the old writer carries the EHR sentinel concept
+    # and must be upgraded rather than duplicated on its first edit. Match a
+    # code candidate only: a title-sourced sentinel is an independent fact.
+    for candidate in candidates:
+        if not candidate.is_code:
+            continue
         legacy = (
             base.filter(
                 condition_concept_id=CONCEPT_EHR_TYPE,
-                condition_source_value__in=sources,
+                condition_source_value__iexact=candidate.source_code,
             ).order_by('condition_start_date', 'condition_occurrence_id').first()
         )
         if legacy is not None:
@@ -373,15 +368,71 @@ def _sync_condition_codings(condition, candidates, primary) -> None:
             row.save(update_fields=update_fields)
 
 
-def _retire_stale_code_conditions(person, current_concepts, field_states,
-                                  type_concept_id, current_sources=()) -> None:
+def _normalize_code(value) -> str:
+    return str(value or '').strip()
+
+
+def _previous_code_values(person, field_states, previous_values):
+    """Old code-field values changed by this write, for legacy-row proof.
+
+    Explicit previous values come from the PATCH/shared-form save. Direct
+    callers fall back to the latest revision only when its new value is the
+    current stored value, so an arbitrary historical edit is not evidence.
+    """
+    if previous_values is not None:
+        return {
+            field: _normalize_code(previous_values.get(field))
+            for field in field_states
+        }
+    from omop_core.models import PatientRecord, RecordRevision
+
+    record_id = (
+        PatientRecord.objects.filter(person=person)
+        .values_list('pk', flat=True).first()
+    )
+    previous = {}
+    if not record_id:
+        return previous
+    for field, state in field_states.items():
+        revision = (
+            RecordRevision.objects.filter(patient_record_id=record_id, field=field)
+            .order_by('-changed_at', '-pk').first()
+        )
+        if revision is None:
+            continue
+        old = _normalize_code(revision.old_value)
+        if old and _normalize_code(revision.new_value) == state['raw']:
+            previous[field] = old
+    return previous
+
+
+def _legacy_code_sources(field_states, previous):
+    """Legacy sentinel sources proven to belong to a code field being changed.
+
+    A clear or a successful resolution replacement retires the old code row;
+    a non-empty unresolved replacement leaves the old diagnosis in place.
+    """
+    sources = []
+    for field, state in field_states.items():
+        old = _normalize_code(previous.get(field))
+        if not old or old.casefold() == state['raw'].casefold():
+            continue
+        if state['raw'] and state['resolved'] is None:
+            continue
+        sources.append(old)
+    return sources
+
+
+def _retire_stale_code_conditions(person, field_states, type_concept_id,
+                                  legacy_sources=()) -> None:
     """Retire diagnoses whose code is cleared or successfully replaced.
 
     A non-empty code that no longer resolves is an unresolved edit, not a
     request to withdraw the previously recorded diagnosis; its row stays.
     Rows are scoped to the writer's fact type so a patient edit never retires
-    or hides an imported clinical diagnosis. Legacy code-only rows without
-    provenance are matched by their source text.
+    or hides an imported clinical diagnosis. A code-owned row is identified
+    by its provenance rows; a legacy sentinel row only when its source is a
+    verified previous value of the code field being cleared or replaced.
     """
     rows = ConditionOccurrence.objects.filter(
         person=person, confidence__isnull=True, is_erroneous=False,
@@ -391,14 +442,15 @@ def _retire_stale_code_conditions(person, current_concepts, field_states,
     )
     if type_concept_id != CONCEPT_PATIENT_REPORTED_TYPE:
         rows = rows.exclude(condition_type_concept_id=CONCEPT_PATIENT_REPORTED_TYPE)
-    if current_concepts:
-        rows = rows.exclude(condition_concept_id__in=current_concepts)
-    current_sources = {str(value).strip().casefold() for value in current_sources if value}
+    legacy_sources = {
+        _normalize_code(value).casefold()
+        for value in legacy_sources if _normalize_code(value)
+    }
     for condition in rows.distinct():
         codings = list(condition.codings.all())
         if not codings:
-            source = (condition.condition_source_value or '').strip().casefold()
-            if source and source in current_sources:
+            source = _normalize_code(condition.condition_source_value).casefold()
+            if not source or source not in legacy_sources:
                 continue
             keep = False
         else:
@@ -431,7 +483,7 @@ def _retire_stale_code_conditions(person, current_concepts, field_states,
 
 
 def _write_condition_group(person, candidates_for_group, role, today, type_concept,
-                           patient_user_id):
+                           patient_user_id, *, create=True):
     concept = candidates_for_group[0].concept
     primary = next(
         (candidate for candidate in candidates_for_group if candidate.is_code),
@@ -439,6 +491,8 @@ def _write_condition_group(person, candidates_for_group, role, today, type_conce
     )
     existing = _find_condition_for_candidates(
         person, concept, today, candidates_for_group, type_concept.pk)
+    if existing is None and not create:
+        return False
     created = existing is None
     if existing is not None:
         update_fields = []
@@ -489,10 +543,12 @@ def _write_condition_group(person, candidates_for_group, role, today, type_conce
         from omop_core.services.omop_projection import _record_patient_provenance
         _record_patient_provenance(
             condition_row, patient_user_id, owned=created)
+    return True
 
 
 def _sync_condition(person, patient_info, today: date, changed_data: dict = None, *,
-                    type_concept_id=None, patient_user_id=None, write_fields=None):
+                    type_concept_id=None, patient_user_id=None, write_fields=None,
+                    previous_values=None):
     """Project the patient's diagnosis fields as resolved ConditionOccurrences.
 
     Source codes resolve through approved SCCM rows (#3216); two codings of
@@ -501,7 +557,10 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
     demotes a non-cancer diagnosis to pre-existing; two cancers stay main; no
     cancer leaves all as secondary. The onset date is set once and never moved
     by a later edit of the other coding. ``write_fields`` limits authorship to
-    the edited fields; other current values are context for dedupe and roles.
+    the edited fields; other current values are context for dedupe and roles,
+    and existing rows are reconciled without creating facts from context only.
+    Writes and stale retirements share one savepoint so a failed replacement
+    cannot withdraw the diagnosis it was meant to replace.
     """
     if changed_data is None:
         changed_data = {}
@@ -524,12 +583,18 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         ))
 
     field_states = {
-        ICD10_FIELD: {'raw': str(icd10 or '').strip(), 'resolved': None},
-        SNOMED_FIELD: {'raw': str(snomed or '').strip(), 'resolved': None},
+        ICD10_FIELD: {
+            'raw': _normalize_code(icd10), 'resolved': None,
+            'vocabulary_id': 'ICD10CM',
+        },
+        SNOMED_FIELD: {
+            'raw': _normalize_code(snomed), 'resolved': None,
+            'vocabulary_id': 'SNOMED',
+        },
     }
     unresolved = []
     for field, raw in ((ICD10_FIELD, icd10), (SNOMED_FIELD, snomed)):
-        code = str(raw or '').strip()
+        code = _normalize_code(raw)
         if not code:
             continue
         resolved, failed = resolve_condition_code(field, code)
@@ -543,6 +608,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             )
             continue
         field_states[field]['resolved'] = resolved.concept.pk
+        field_states[field]['vocabulary_id'] = resolved.source_vocabulary_id
         candidates.append(_ConditionCandidate(
             field=field,
             source_value=resolved.source_code[:50],
@@ -551,20 +617,10 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             source_code=resolved.source_code,
             source_concept=resolved.source_concept,
         ))
-    current_concepts = {candidate.concept.pk for candidate in candidates}
-    current_sources = {
-        disease[:50], str(icd10 or '').strip()[:50],
-        str(snomed or '').strip()[:50],
-    }
-    _retire_stale_code_conditions(
-        person, current_concepts, field_states, type_concept.pk,
-        current_sources=current_sources)
-    if not candidates:
-        return unresolved
 
     # One diagnosis per resolved standard concept; an unresolved title keeps
     # its source text as identity rather than collapsing onto the shared EHR
-    # sentinel. Keep the first field as primary and carry every code as provenance.
+    # sentinel. A code is primary when present and every code is provenance.
     grouped = {}
     for candidate in candidates:
         if _condition_is_resolved(candidate.concept):
@@ -593,36 +649,66 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         })
 
     any_cancer = any(group['is_cancer'] for group in groups)
+    writes = []
     for group in groups:
         if any_cancer:
             role = 'main' if group['is_cancer'] else 'preexisting'
         else:
             role = 'secondary'
-        candidates_for_group = group['candidates']
+        group_candidates = group['candidates']
         if authored_fields is not None:
             authored = [
-                c for c in candidates_for_group if c.field in authored_fields
+                candidate for candidate in group_candidates
+                if candidate.field in authored_fields
             ]
             if not authored:
-                continue
+                # Context-only values reconcile an existing code-owned row
+                # (cleared second coding, role change) but never create one.
+                if not any(candidate.is_code for candidate in group_candidates):
+                    continue
+                create = False
+            else:
+                create = True
         else:
-            authored = candidates_for_group
-        try:
-            with transaction.atomic():
-                _write_condition_group(
-                    person, candidates_for_group, role, today, type_concept,
-                    patient_user_id)
-        except Exception:
-            ops_logger.warning(
-                'Condition projection failed: fields=%s',
-                sorted({candidate.field for candidate in authored}),
-            )
-            for candidate in authored:
-                unresolved.append(UnresolvedConditionCode(
-                    candidate.field, candidate.source_vocabulary_id,
-                    candidate.source_code, 'condition projection failed'))
-    return unresolved
+            create = True
+        writes.append((group_candidates, role, create))
 
+    previous = _previous_code_values(person, field_states, previous_values)
+    legacy_sources = _legacy_code_sources(field_states, previous)
+    if authored_fields is None:
+        failed_fields = [
+            field for field in (ICD10_FIELD, SNOMED_FIELD)
+            if field_states[field]['raw']
+        ]
+    else:
+        failed_fields = [
+            field for field in (ICD10_FIELD, SNOMED_FIELD)
+            if field in authored_fields
+        ]
+    try:
+        with transaction.atomic():
+            for group_candidates, role, create in writes:
+                _write_condition_group(
+                    person, group_candidates, role, today, type_concept,
+                    patient_user_id, create=create,
+                )
+            _retire_stale_code_conditions(
+                person, field_states, type_concept.pk,
+                legacy_sources=legacy_sources,
+            )
+    except Exception:
+        ops_logger.warning(
+            'Condition projection failed: fields=%s', sorted(failed_fields),
+        )
+        already = {item.field for item in unresolved}
+        for field in failed_fields:
+            if field in already:
+                continue
+            state = field_states[field]
+            unresolved.append(UnresolvedConditionCode(
+                field, state['vocabulary_id'], state['raw'],
+                'condition projection failed'))
+    return unresolved
 
 def _sync_demographics(person, patient_info, changed_data: dict = None) -> None:
     if changed_data is None:

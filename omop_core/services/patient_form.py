@@ -149,7 +149,7 @@ def parse_fact_date(raw, field):
 
 def _project_side_effects(person, direct, projections, authorship=None, dates=None,
                           patient_author=False, skip_condition_codes=(),
-                          include_disease=False):
+                          include_disease=False, previous_values=None):
     """Mirror PatientRecord answers into OMOP without risking the saved answer.
 
     The record write already happened and is the source of truth; a projection
@@ -176,7 +176,8 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     if condition_edits:
         acknowledged |= project_condition_codes(
             person, condition_edits, dates=dates, authorship=authorship,
-            include_disease=include_disease and 'disease' in direct)
+            include_disease=include_disease and 'disease' in direct,
+            previous_values=previous_values, patient_author=patient_author)
     if not projections:
         return acknowledged
     from omop_core.services.omop_projection import project_single_value
@@ -1860,7 +1861,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author,
             skip_condition_codes=condition_code_echoes,
-            include_disease=disease_edited))
+            include_disease=disease_edited,
+            previous_values=previous_direct))
         if 'ecog_performance_status' in acknowledged:
             # The score's fact is written: give the record its day, not a
             # read-back. This is the same pairing the native PATCH does

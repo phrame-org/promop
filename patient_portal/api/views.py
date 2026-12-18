@@ -749,6 +749,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 person, clinical_fields, projection_data, actor=actor, as_of=as_of,
                 fact_dates=fact_dates, date_only_fields=date_only_fields,
                 known_fact_ids=requested_fact_ids, descriptors=descriptors,
+                previous_values=previous_values,
             )
             if _direct_units.PAIR_FIELD in projected:
                 # A successful projection confirms the pair as a whole; an
@@ -2181,7 +2182,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     @staticmethod
     def _project_mapped_fields(person, direct_fields, patch_data, actor=None, as_of=None,
                                fact_dates=None, date_only_fields=(), known_fact_ids=None,
-                               descriptors=None):
+                               descriptors=None, previous_values=None):
         """Project validated edits using the editor's curated or built-in recipe.
 
         Each projection uses a savepoint so failure preserves the PatientRecord
@@ -2235,6 +2236,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 person, condition_edits, dates=condition_dates,
                 authorship=condition_authorship,
                 include_disease='disease' in direct_fields,
+                previous_values=previous_values,
+                patient_author=patient_author,
             )
         authorship = None
         patient_author_without_type = False

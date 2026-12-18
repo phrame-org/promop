@@ -12,13 +12,17 @@ must not become a sentinel ConditionOccurrence.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+
+from django.db.models import Q
 
 from omop_core.models import Concept, SourceCodeConceptMapping
 
 ICD10_FIELD = 'condition_code_icd_10'
 SNOMED_FIELD = 'condition_code_snomed_ct'
 CONDITION_CODE_FIELDS = frozenset({ICD10_FIELD, SNOMED_FIELD})
+ops_logger = logging.getLogger('omop.ops')
 ICD10_VOCABULARIES = ('ICD10CM', 'ICD10')
 SNOMED_VOCABULARY = 'SNOMED'
 
@@ -100,7 +104,8 @@ def resolve_condition_code(field: str, raw_code: str):
                 concept_code__iexact=code,
                 domain_id='Condition',
                 standard_concept='S',
-                invalid_reason__isnull=True,
+            ).filter(
+                Q(invalid_reason__isnull=True) | Q(invalid_reason='')
             )[:2]
         )
         if len(concepts) == 1:
@@ -124,7 +129,8 @@ def resolve_condition_code(field: str, raw_code: str):
 
 
 def project_condition_codes(person, edits, *, fact_date=None, dates=None,
-                            authorship=None, include_disease=False):
+                            authorship=None, include_disease=False,
+                            previous_values=None, patient_author=False):
     """Write changed condition-code fields through the condition writer.
 
     Both code fields and an independently recorded disease are sent together
@@ -151,7 +157,17 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
 
     authorship = authorship or {}
     requested_type = authorship.get('type_concept_id')
-    if requested_type and not Concept.objects.filter(pk=requested_type).exists():
+    if patient_author and not requested_type:
+        ops_logger.warning(
+            'Condition code projection skipped: patient self-report type not loaded')
+        return set()
+    from omop_core.services.mappings import CONCEPT_EHR_TYPE
+
+    effective_type = requested_type or CONCEPT_EHR_TYPE
+    if not Concept.objects.filter(pk=effective_type).exists():
+        ops_logger.warning(
+            'Condition code projection skipped: type concept %s not loaded',
+            effective_type)
         return set()
 
     record_row = (
@@ -165,7 +181,6 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         SNOMED_FIELD: getattr(record_row, SNOMED_FIELD, None),
     }
     disease = current.get('disease')
-    disease_explicit = bool(include_disease and disease)
     if disease and not include_disease:
         source_text = str(disease).strip()
         recorded = (
@@ -173,6 +188,8 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                 person=person, confidence__isnull=True, is_erroneous=False,
                 condition_source_value=source_text[:50],
             ).exists()
+            or 'disease' in set(
+                getattr(record_row, 'user_edited_fields', None) or ())
             or (
                 record_row is not None and RecordRevision.objects.filter(
                     patient_record_id=record_row.pk, field='disease',
@@ -180,9 +197,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                 ).exists()
             )
         )
-        if recorded:
-            disease_explicit = True
-        else:
+        if not recorded:
             disease = None
     values = {
         'disease': disease,
@@ -193,16 +208,24 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     if fact_date is None and dates:
         present = [dates[field] for field in edits if dates.get(field)]
         fact_date = min(present) if present else None
+    # A recorded disease title is grouping context, never authorship: the
+    # current request's author only writes fields this save actually edited.
     write_fields = set(edits)
-    if disease_explicit:
+    if include_disease:
         write_fields.add('disease')
-    unresolved = _sync_condition(
-        person,
-        SimpleNamespace(person=person, **values),
-        fact_date or timezone.localdate(),
-        type_concept_id=requested_type,
-        patient_user_id=authorship.get('patient_user_id'),
-        write_fields=write_fields,
-    ) or []
+    try:
+        unresolved = _sync_condition(
+            person,
+            SimpleNamespace(person=person, **values),
+            fact_date or timezone.localdate(),
+            type_concept_id=requested_type,
+            patient_user_id=authorship.get('patient_user_id'),
+            write_fields=write_fields,
+            previous_values=previous_values,
+        ) or []
+    except Exception:
+        ops_logger.warning(
+            'Condition projection failed: fields=%s', sorted(edits))
+        return set()
     failed = {item.field for item in unresolved}
     return set(edits) - failed
