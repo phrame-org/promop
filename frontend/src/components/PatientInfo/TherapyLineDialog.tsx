@@ -20,6 +20,8 @@ interface Props {
   line?: EditableTherapyLine;
   /** Disease code for filtering regimens to this patient's disease. */
   diseaseCode?: string;
+  /** The record names a diagnosis the catalog does not support yet (#3098). */
+  diseaseUnsupported?: boolean;
   onClose: () => void;
   /** Receives the re-derived record so the tab updates without a refetch. */
   onAuthored: (patientInfo: Record<string, unknown>) => void;
@@ -62,6 +64,7 @@ export default function TherapyLineDialog({
   defaultLineNumber,
   line,
   diseaseCode,
+  diseaseUnsupported,
   onClose,
   onAuthored,
   connection,
@@ -74,7 +77,7 @@ export default function TherapyLineDialog({
   const [endDate, setEndDate] = useState(line?.end_date ?? '');
   const [outcome, setOutcome] = useState(line?.outcome ?? '');
   const [outcomes, setOutcomes] = useState<TherapyOutcomeChoice[]>([]);
-  const [loadingOutcomes, setLoadingOutcomes] = useState(true);
+  const [loadingOutcomes, setLoadingOutcomes] = useState(!diseaseUnsupported);
   const [outcomeError, setOutcomeError] = useState('');
   const [intent, setIntent] = useState(line?.intent ?? '');
   const [discReason, setDiscReason] = useState(line?.discontinuation_reason ?? '');
@@ -97,13 +100,19 @@ export default function TherapyLineDialog({
 
   useEffect(() => {
     let active = true;
+    if (diseaseUnsupported) {
+      // A named unsupported diagnosis gets no catalog, not the unscoped
+      // defaults an absent disease receives (#3098). The initial state is
+      // already empty and not loading.
+      return () => { active = false; };
+    }
     listTherapyOutcomes(diseaseCode, connection).then((items) => {
       if (active) setOutcomes(items);
     }).catch(() => {
       if (active) setOutcomeError('Could not load outcomes. Close and reopen to retry.');
     }).finally(() => { if (active) setLoadingOutcomes(false); });
     return () => { active = false; };
-  }, [diseaseCode, connection]);
+  }, [diseaseCode, diseaseUnsupported, connection]);
 
   // Regimen picker state
   const [selectedRegimen, setSelectedRegimen] = useState<TherapyRegimen | null>(null);
@@ -565,7 +574,9 @@ export default function TherapyLineDialog({
                   <p className="text-xs text-muted-foreground mb-1.5">
                     {diseaseCode
                       ? 'No regimens found for this disease and line.'
-                      : 'No disease identified — search by name instead.'}
+                      : diseaseUnsupported
+                        ? 'No disease-specific regimens are available for this diagnosis yet. Search all regimens instead.'
+                        : 'No disease identified — search by name instead.'}
                   </p>
                   <button
                     type="button"

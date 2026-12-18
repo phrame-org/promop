@@ -1,16 +1,75 @@
-/** Existing treatment-picker disease routing, shared by both form surfaces. */
-export function diseaseToDiseaseCode(disease: unknown, diseaseType = 'other'): string | undefined {
-  if (typeof disease === 'string') {
-    const d = disease.toLowerCase();
-    if (['c3242', 'c3209', 'c9335', 'c2987', 'mcl', 'dlbcl'].includes(d)) return disease.toUpperCase();
-    if (d.includes('mantle')) return 'MCL';
-    if (d.includes('follicular')) return 'C3209';
-    if (d.includes('myeloma') || d === 'mm') return 'C3242';
-    if (d.includes('cll') || d.includes('chronic lymphocytic') || d.includes('chronic lymphoid')) return 'C2987';
-    if (d.includes('breast')) return 'C9335';
-    if (d.includes('diffuse large b-cell') || d.includes('dlbcl')) return 'DLBCL';
+/**
+ * The exact disease spelling to catalog code map (#3098).
+ *
+ * The backend resolves a catalog by exact code/title; a subtype the 25-disease
+ * list makes its own diagnosis must not be sent as its parent. There is no
+ * substring match: `Smoldering Multiple Myeloma` is not `Multiple Myeloma`.
+ */
+const DISEASE_ALIASES = new Map<string, string>([
+  ['c3242', 'C3242'],
+  ['mm', 'C3242'],
+  ['myeloma', 'C3242'],
+  ['multiple myeloma', 'C3242'],
+  ['c3209', 'C3209'],
+  ['fl', 'C3209'],
+  ['follicular lymphoma', 'C3209'],
+  ['c9335', 'C9335'],
+  ['bc', 'C9335'],
+  ['breast', 'C9335'],
+  ['breast cancer', 'C9335'],
+  ['c2987', 'C2987'],
+  ['cll', 'C2987'],
+  ['chronic lymphocytic leukemia', 'C2987'],
+  ['chronic lymphocytic leukaemia', 'C2987'],
+  ['mcl', 'MCL'],
+  ['mantle cell lymphoma', 'MCL'],
+  ['dlbcl', 'DLBCL'],
+  ['diffuse large b-cell lymphoma', 'DLBCL'],
+]);
+
+const CATEGORY_CODES = new Map<string, string>([
+  ['myeloma', 'C3242'],
+  ['cll', 'C2987'],
+  ['breast', 'C9335'],
+]);
+
+export function diseaseToDiseaseCode(
+  disease: unknown,
+  diseaseType = 'other',
+  catalogCode?: string | null,
+  catalogFor?: string | null,
+): string | undefined {
+  // `Other` is a sentinel, never a diagnosis: no catalog code, even a stale
+  // one the server still carries beside it, may make it look like one.
+  if (isOtherDisease(disease)) return undefined;
+  // The server owns disease identity: its exact code wins when it sent one,
+  // but only beside the disease text it describes. A code-only payload cannot
+  // prove which diagnosis it belongs to, so an unsaved edit must not reuse it.
+  const sameDisease = typeof catalogFor === 'string' && catalogFor.trim().length > 0
+    && typeof disease === 'string'
+    && catalogFor.trim().toLowerCase() === disease.trim().toLowerCase();
+  if (sameDisease && typeof catalogCode === 'string' && catalogCode.trim()) {
+    return catalogCode.trim();
   }
-  return ({ myeloma: 'C3242', cll: 'C2987', breast: 'C9335' } as Record<string, string>)[diseaseType];
+  if (typeof disease === 'string') {
+    const text = disease.trim().toLowerCase().replace(/\s+/g, ' ');
+    // A named diagnosis resolves exactly or not at all; the category tab is
+    // not evidence for it. A subtype therefore asks for no parent catalog.
+    if (text) return DISEASE_ALIASES.get(text);
+  }
+  return CATEGORY_CODES.get(diseaseType);
+}
+
+/** Whether the value is the `Other` sentinel rather than a named diagnosis. */
+export function isOtherDisease(disease: unknown): boolean {
+  return typeof disease === 'string'
+    && disease.trim().toLowerCase() === 'other';
+}
+
+/** Whether the value names a diagnosis: non-blank and not the `Other` sentinel. */
+export function isNamedDisease(disease: unknown): boolean {
+  return typeof disease === 'string'
+    && disease.trim().length > 0 && !isOtherDisease(disease);
 }
 
 /** The highest line number the record's line rows carry; 0 when there are none.

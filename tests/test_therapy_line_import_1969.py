@@ -300,6 +300,21 @@ def test_an_empty_batch_is_refused(etl, person):
     assert _post(etl, person, []).status_code == 400
 
 
+def test_an_unsupported_primary_cannot_take_an_arbitrary_outcome(etl):
+    """The record names a diagnosis with no outcome catalog (#3098)."""
+    _seed_episode_writer_concepts()
+    person = PatientRecordFactory(
+        disease='Smoldering Multiple Myeloma').person
+    response = _post(etl, person, [TICKET_LINES[0]])
+
+    assert response.status_code == 400, response.data
+    assert response.data['lines'][0]['outcome'] == (
+        'This diagnosis has no outcome catalog yet.')
+    assert not Observation.objects.filter(
+        person=person,
+        observation_source_value__endswith='-outcome').exists()
+
+
 def test_a_line_the_writer_refuses_rolls_back_the_whole_batch(etl, person):
     response = _post(etl, person, [
         TICKET_LINES[0],

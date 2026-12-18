@@ -352,6 +352,27 @@ describe('TherapyLineDialog', () => {
     expect((regimenCall![1] as { params: Record<string, unknown> }).params).not.toHaveProperty('disease');
   });
 
+  it('says an unsupported diagnosis has no disease-specific regimens yet', async () => {
+    mockGet.mockResolvedValue({ data: [] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    expect(await screen.findByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+    // No disease code means no parent catalog is requested.
+    expect(mockGet.mock.calls.some(
+      ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
+    )).toBe(false);
+  });
+
   it('pre-selects existing regimen by concept_id when editing', async () => {
     const rd = { code: 'rd', title: 'Rd', concept_id: 35806112 };
     mockGet.mockResolvedValue({ data: [rd] });

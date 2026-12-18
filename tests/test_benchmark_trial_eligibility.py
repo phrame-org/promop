@@ -13,7 +13,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from omop_core.management.commands.benchmark_trial_eligibility import (
-    PYTHON_WHITESPACE, _fetch_omop_trial_row,
+    PYTHON_WHITESPACE, _fetch_omop_trial_row, _fetch_patient_record_trial_row,
 )
 from omop_core.models import Organization, PatientRecord
 from omop_core.services.patient_record_service import (
@@ -554,6 +554,20 @@ def test_an_entered_in_error_row_is_not_a_benchmark_fact():
 
     assert _fetch_omop_trial_row(person.person_id)['ast_u_l'] is None
     assert _get_laboratory_data(person).get('ast_u_l') is None
+
+
+@pytest.mark.parametrize('disease', [
+    'Smoldering Multiple Myeloma',
+    'Plasma Cell Leukemia',
+    'Follicular Large B-Cell Lymphoma',
+])
+def test_a_subtype_disease_is_not_matched_as_its_parent(disease):
+    """The trial row keeps the record's own diagnosis (#3098)."""
+    person = PatientRecordFactory(disease=disease).person
+
+    row = _fetch_patient_record_trial_row(person.person_id)
+
+    assert row['disease'] == disease
 
 
 def test_stage_reads_the_r_iss_code_the_derivation_prefers():
