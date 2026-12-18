@@ -123,13 +123,16 @@ def resolve_condition_code(field: str, raw_code: str):
         field, default_vocab, code, 'no approved mapping to a standard Condition concept')
 
 
-def project_condition_codes(person, edits, *, fact_date=None, dates=None):
+def project_condition_codes(person, edits, *, fact_date=None, dates=None,
+                            authorship=None, include_disease=False):
     """Write changed condition-code fields through the condition writer.
 
-    Both code fields and the current disease are sent together so dedupe and
-    the main/pre-existing role see the whole diagnosis picture. Returns the
-    edited fields that resolved and were written (unresolved codes stay
-    unacknowledged, so their PatientRecord edits remain pending).
+    Both code fields and an independently recorded disease are sent together
+    so dedupe and the main/pre-existing role see the whole diagnosis picture.
+    A disease label derived from a code-only condition is not reasserted as
+    its own diagnosis. Returns the edited fields that resolved and were
+    written (unresolved codes stay unacknowledged, so their PatientRecord
+    edits remain pending).
     """
     edits = {
         field: value for field, value in edits.items()
@@ -141,15 +144,28 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None):
 
     from django.utils import timezone
 
-    from omop_core.models import PatientRecord
+    from omop_core.models import Concept, ConditionOccurrence, PatientRecord
     from omop_core.services.omop_write_service import _sync_condition
+
+    authorship = authorship or {}
+    requested_type = authorship.get('type_concept_id')
+    if requested_type and not Concept.objects.filter(pk=requested_type).exists():
+        return set()
 
     current = (
         PatientRecord.objects.filter(person=person)
         .values('disease', ICD10_FIELD, SNOMED_FIELD).first() or {}
     )
+    disease = current.get('disease')
+    if disease and not include_disease:
+        recorded = ConditionOccurrence.objects.filter(
+            person=person, confidence__isnull=True, is_erroneous=False,
+            condition_source_value=str(disease).strip()[:50],
+        ).exists()
+        if not recorded:
+            disease = None
     values = {
-        'disease': current.get('disease'),
+        'disease': disease,
         ICD10_FIELD: current.get(ICD10_FIELD),
         SNOMED_FIELD: current.get(SNOMED_FIELD),
     }
@@ -161,6 +177,8 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None):
         person,
         SimpleNamespace(person=person, **values),
         fact_date or timezone.localdate(),
+        type_concept_id=requested_type,
+        patient_user_id=authorship.get('patient_user_id'),
     ) or []
     failed = {item.field for item in unresolved}
     return set(edits) - failed

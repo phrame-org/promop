@@ -148,7 +148,7 @@ def parse_fact_date(raw, field):
 
 
 def _project_side_effects(person, direct, projections, authorship=None, dates=None,
-                          patient_author=False):
+                          patient_author=False, skip_condition_codes=()):
     """Mirror PatientRecord answers into OMOP without risking the saved answer.
 
     The record write already happened and is the source of truth; a projection
@@ -169,11 +169,13 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
         CONDITION_CODE_FIELDS, project_condition_codes,
     )
     condition_edits = {
-        name: direct[name] for name in CONDITION_CODE_FIELDS if name in direct
+        name: direct[name] for name in CONDITION_CODE_FIELDS
+        if name in direct and name not in skip_condition_codes
     }
     if condition_edits:
         acknowledged |= project_condition_codes(
-            person, condition_edits, dates=dates)
+            person, condition_edits, dates=dates, authorship=authorship,
+            include_disease='disease' in direct)
     if not projections:
         return acknowledged
     from omop_core.services.omop_projection import project_single_value
@@ -1685,6 +1687,13 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # date-only correction. A pending score is a failed projection and is
         # retried; a pending day alone is not a reason to write the score.
         pending_fields = set(record.user_edited_fields or ())
+        from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
+        condition_code_echoes = {
+            name for name in direct
+            if name in CONDITION_CODE_FIELDS
+            and direct[name] == previous_direct.get(name)
+            and name not in pending_fields
+        }
         score_pending = 'ecog_performance_status' in pending_fields
         score_unchanged = (
             'ecog_performance_status' in direct
@@ -1816,7 +1825,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
             - ecog_echoes - current_state_echoes - answer_echoes - empty_echoes
-            - legacy_echoes
+            - legacy_echoes - condition_code_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1839,10 +1848,12 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
-            | current_state_echoes | answer_echoes | empty_echoes | legacy_echoes)
+            | current_state_echoes | answer_echoes | empty_echoes | legacy_echoes
+            | condition_code_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
-            dates=fact_dates, patient_author=patient_author))
+            dates=fact_dates, patient_author=patient_author,
+            skip_condition_codes=condition_code_echoes))
         if 'ecog_performance_status' in acknowledged:
             # The score's fact is written: give the record its day, not a
             # read-back. This is the same pairing the native PATCH does

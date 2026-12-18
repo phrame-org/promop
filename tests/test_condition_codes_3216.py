@@ -7,11 +7,17 @@ from django.db import connection
 from rest_framework.test import APIClient
 
 from omop_core.models import (
-    ConditionOccurrence, FieldConceptMapping, SourceCodeConceptMapping,
+    ConditionOccurrence, FieldConceptMapping, PatientRecord, ProvenanceRecord,
+    SourceCodeConceptMapping,
 )
-from omop_core.services.condition_codes import resolve_condition_code
-from omop_core.services.mappings import CONCEPT_EHR_TYPE
+from omop_core.services.condition_codes import (
+    project_condition_codes, resolve_condition_code,
+)
+from omop_core.services.mappings import (
+    CONCEPT_EHR_TYPE, CONCEPT_PATIENT_REPORTED_TYPE,
+)
 from omop_core.services.omop_write_service import _sync_condition, sync_to_omop
+from omop_core.services.patient_form import apply_patient_form_patch
 from patient_portal.models import Identity
 from tests.factories import (
     ConceptClassFactory, ConceptFactory, DomainFactory, OrganizationFactory,
@@ -339,6 +345,139 @@ def test_resolver_source_vocabulary_comes_from_accepted_mapping():
     assert failed is None
     assert resolved.concept.concept_id == target.concept_id
     assert resolved.source_vocabulary_id == 'ICD10CM'
+
+
+def test_imported_diagnosis_is_not_adopted_or_retired_by_code_clear(type_concept):
+    diabetes = _concept(9100140, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    imported = ConditionOccurrence.objects.create(
+        condition_occurrence_id=9910003, person=person,
+        condition_concept=diabetes, condition_start_date=date(2019, 1, 1),
+        condition_type_concept=type_concept, condition_source_value='E11.9',
+    )
+
+    _sync_condition(person, _pi(icd10='E11.9'), date(2024, 11, 1))
+    assert ConditionOccurrence.objects.filter(person=person).count() == 2
+    _sync_condition(person, _pi(icd10=''), date(2024, 11, 2))
+
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+    assert not imported.codings.exists()
+    active = ConditionOccurrence.objects.filter(person=person, is_erroneous=False)
+    assert list(active) == [imported]
+
+
+def test_unresolved_code_does_not_retire_previous_diagnosis(type_concept):
+    diabetes = _concept(9100150, 'Type 2 diabetes mellitus', '44054006')
+    mapping = _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    _sync_condition(person, _pi(icd10='E11.9'), date(2024, 12, 1))
+    row = ConditionOccurrence.objects.get(person=person)
+
+    mapping.status = 'proposed'
+    mapping.save(update_fields=['status'])
+    _sync_condition(
+        person, _pi(icd10='E11.9', snomed='999999'), date(2024, 12, 2))
+
+    row.refresh_from_db()
+    assert row.is_erroneous is False
+    assert ConditionOccurrence.objects.filter(person=person, is_erroneous=False).count() == 1
+
+
+def test_patient_author_condition_uses_self_report_type_and_provenance():
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    diabetes = _concept(9100160, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        condition_code_icd_10='E11.9', disease=None)
+
+    project_condition_codes(
+        person, {'condition_code_icd_10': 'E11.9'},
+        authorship={'type_concept_id': reported.concept_id,
+                    'patient_user_id': 'issuer|subject'})
+
+    row = ConditionOccurrence.objects.get(person=person)
+    assert row.condition_type_concept_id == reported.concept_id
+    assert ProvenanceRecord.objects.filter(
+        content_type__model='conditionoccurrence', object_id=row.pk,
+        source='PATIENT_SELF', source_user_id='issuer|subject').exists()
+
+
+def test_derived_disease_label_is_not_reasserted_when_code_is_cleared(type_concept):
+    breast = _concept(9100170, 'Breast cancer', '254837009')
+    _approved_icd10('C50.9', breast)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        condition_code_icd_10='C50.9', disease=None)
+
+    project_condition_codes(person, {'condition_code_icd_10': 'C50.9'})
+    PatientRecord.objects.filter(person=person).update(
+        disease='Breast Cancer', condition_code_icd_10='')
+    project_condition_codes(person, {'condition_code_icd_10': ''})
+
+    assert not ConditionOccurrence.objects.filter(
+        person=person, is_erroneous=False).exists()
+
+
+def test_shared_form_ignores_unchanged_condition_code_echo(type_concept):
+    diabetes = _concept(9100180, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        condition_code_icd_10='E11.9', disease=None)
+
+    apply_patient_form_patch(person, {'condition_code_icd_10': 'E11.9'})
+
+    assert not ConditionOccurrence.objects.filter(person=person).exists()
+
+
+def test_native_projection_honors_questionnaire_as_of_date(type_concept):
+    from patient_portal.api.views import PatientRecordViewSet
+
+    diabetes = _concept(9100190, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        condition_code_icd_10='E11.9', disease=None)
+
+    PatientRecordViewSet()._project_mapped_fields(
+        person, {'condition_code_icd_10'},
+        {'condition_code_icd_10': 'E11.9'},
+        as_of={'condition_code_icd_10': (date(2024, 5, 1), None)},
+    )
+
+    row = ConditionOccurrence.objects.get(person=person)
+    assert row.condition_start_date == date(2024, 5, 1)
+
+
+def test_condition_code_legacy_mapping_is_never_read_back(type_concept):
+    from omop_core.services.omop_projection import project_field_to_omop
+
+    diabetes = _concept(9100200, 'Type 2 diabetes mellitus', '44054006')
+    observation = _concept(
+        9100201, 'Diagnosis', '29308-4',
+        vocabulary_id='LOINC', domain_id='Observation')
+    mapping = FieldConceptMapping.objects.create(
+        field_name='condition_code_icd_10', concept=observation,
+        vocabulary_id='LOINC', concept_code='29308-4',
+        omop_table='Observation', status='approved',
+    )
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        condition_code_icd_10='E11.9', disease=None,
+        user_edited_fields=['condition_code_icd_10'])
+
+    assert project_field_to_omop(mapping) == 0
+    assert mapping.pk  # approved alternate row did not project/read back the code
 
 
 def test_retirement_migration_retires_seeded_29308_4_observation_only():

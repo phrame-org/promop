@@ -41,13 +41,19 @@ def retire(apps, schema_editor):
             if mapping.concept_id and mapping.concept is not None
             else mapping.concept_code
         )
-        if (concept_code and concept_code != SEEDED_CONCEPT_CODE) or \
+        concept_vocabulary = (
+            mapping.concept.vocabulary_id
+            if mapping.concept_id and mapping.concept is not None
+            else mapping.vocabulary_id
+        )
+        if not concept_code or concept_vocabulary != 'LOINC' or \
+                concept_code != SEEDED_CONCEPT_CODE or \
                 mapping.omop_table not in SEEDED_DESTINATIONS:
             logger.warning(
                 'field mapping %s names %s:%s on %r; the #3216 retirement '
                 'left it alone (the field is a condition recipe and the '
                 'approved row is not read)',
-                mapping.field_name, mapping.vocabulary_id, concept_code,
+                mapping.field_name, concept_vocabulary, concept_code,
                 mapping.omop_table,
             )
             continue

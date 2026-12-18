@@ -33,6 +33,7 @@ from omop_core.services.mappings import (
 )
 
 logger = logging.getLogger('audit')
+ops_logger = logging.getLogger('omop.ops')
 
 
 def _today():
@@ -250,24 +251,32 @@ def _find_condition_for_candidates(person, concept, today, candidates, type_conc
 
     base = (
         ConditionOccurrence.objects
-        .filter(person=person, confidence__isnull=True, is_erroneous=False)
+        .filter(
+            person=person, confidence__isnull=True, is_erroneous=False,
+            condition_type_concept_id=type_concept_id,
+        )
         .exclude(condition_source_value__in=PINNED_PROJECTION_SOURCE_VALUES)
     )
+    if type_concept_id != CONCEPT_PATIENT_REPORTED_TYPE:
+        base = base.exclude(condition_type_concept_id=CONCEPT_PATIENT_REPORTED_TYPE)
     for candidate in candidates:
         if not candidate.is_code:
             continue
+        coding_qs = ConditionOccurrenceCoding.objects.filter(
+            condition__person=person,
+            condition__condition_concept=concept,
+            condition__confidence__isnull=True,
+            condition__is_erroneous=False,
+            condition__condition_type_concept_id=type_concept_id,
+            source_vocabulary_id=candidate.source_vocabulary_id,
+            source_code__iexact=candidate.source_code,
+        ).exclude(
+            condition__condition_source_value__in=PINNED_PROJECTION_SOURCE_VALUES)
+        if type_concept_id != CONCEPT_PATIENT_REPORTED_TYPE:
+            coding_qs = coding_qs.exclude(
+                condition__condition_type_concept_id=CONCEPT_PATIENT_REPORTED_TYPE)
         coding = (
-            ConditionOccurrenceCoding.objects
-            .filter(
-                condition__person=person,
-                condition__condition_concept=concept,
-                condition__confidence__isnull=True,
-                condition__is_erroneous=False,
-                source_vocabulary_id=candidate.source_vocabulary_id,
-                source_code__iexact=candidate.source_code,
-            )
-            .exclude(condition__condition_source_value__in=PINNED_PROJECTION_SOURCE_VALUES)
-            .select_related('condition')
+            coding_qs.select_related('condition')
             .order_by('condition__condition_start_date', 'condition__condition_occurrence_id')
             .first()
         )
@@ -276,19 +285,20 @@ def _find_condition_for_candidates(person, concept, today, candidates, type_conc
 
     sources = {c.source_value for c in candidates if c.source_value}
     if sources:
-        existing = (
-            base.filter(
-                condition_concept=concept,
-                condition_source_value__in=sources,
-            ).order_by('condition_start_date', 'condition_occurrence_id').first()
-        )
-        if existing is not None:
-            return existing
-        # A code-only row from the old writer carries the EHR sentinel and
-        # must be upgraded rather than duplicated on its first edit.
+        if any(not candidate.is_code for candidate in candidates):
+            existing = (
+                base.filter(
+                    condition_concept=concept,
+                    condition_source_value__in=sources,
+                ).order_by('condition_start_date', 'condition_occurrence_id').first()
+            )
+            if existing is not None:
+                return existing
+        # A code-only row from the old writer carries the EHR sentinel concept
+        # and must be upgraded rather than duplicated on its first edit.
         legacy = (
             base.filter(
-                condition_concept_id=type_concept_id,
+                condition_concept_id=CONCEPT_EHR_TYPE,
                 condition_source_value__in=sources,
             ).order_by('condition_start_date', 'condition_occurrence_id').first()
         )
@@ -362,16 +372,46 @@ def _sync_condition_codings(condition, candidates, primary) -> None:
             row.save(update_fields=update_fields)
 
 
-def _retire_stale_code_conditions(person, current_concepts) -> None:
-    """Retire diagnoses whose code no longer maps to any current field."""
-    stale = ConditionOccurrence.objects.filter(
+def _retire_stale_code_conditions(person, current_concepts, field_states,
+                                  type_concept_id) -> None:
+    """Retire diagnoses whose code is cleared or successfully replaced.
+
+    A non-empty code that no longer resolves is an unresolved edit, not a
+    request to withdraw the previously recorded diagnosis; its row stays.
+    Rows are scoped to the writer's fact type so a patient edit never retires
+    or hides an imported clinical diagnosis.
+    """
+    rows = ConditionOccurrence.objects.filter(
         person=person, confidence__isnull=True, is_erroneous=False,
+        condition_type_concept_id=type_concept_id,
         codings__isnull=False,
     )
+    if type_concept_id != CONCEPT_PATIENT_REPORTED_TYPE:
+        rows = rows.exclude(condition_type_concept_id=CONCEPT_PATIENT_REPORTED_TYPE)
     if current_concepts:
-        stale = stale.exclude(condition_concept_id__in=current_concepts)
-    stale = stale.distinct()
-    for condition in stale:
+        rows = rows.exclude(condition_concept_id__in=current_concepts)
+    for condition in rows.distinct():
+        keep = False
+        for coding in condition.codings.all():
+            if coding.source_vocabulary_id in ('ICD10CM', 'ICD10'):
+                state = field_states.get(ICD10_FIELD)
+            elif coding.source_vocabulary_id == 'SNOMED':
+                state = field_states.get(SNOMED_FIELD)
+            else:
+                keep = True
+                break
+            if state is None:
+                continue
+            if not state['raw']:
+                continue
+            if state['resolved'] is None:
+                keep = True
+                break
+            if state['resolved'] == condition.condition_concept_id:
+                keep = True
+                break
+        if keep:
+            continue
         condition.is_erroneous = True
         condition.erroneous_reason = 'Condition code replaced or cleared'
         condition._skip_patient_record_refresh = True
@@ -379,7 +419,8 @@ def _retire_stale_code_conditions(person, current_concepts) -> None:
         del condition._skip_patient_record_refresh
 
 
-def _sync_condition(person, patient_info, today: date, changed_data: dict = None):
+def _sync_condition(person, patient_info, today: date, changed_data: dict = None, *,
+                    type_concept_id=None, patient_user_id=None):
     """Project the patient's diagnosis fields as resolved ConditionOccurrences.
 
     Source codes resolve through approved SCCM rows (#3216); two codings of
@@ -395,7 +436,8 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
     icd10 = _condition_input(patient_info, changed_data, ICD10_FIELD)
     snomed = _condition_input(patient_info, changed_data, SNOMED_FIELD)
 
-    type_concept = Concept.objects.filter(concept_id=CONCEPT_EHR_TYPE).first()
+    type_concept = Concept.objects.filter(
+        concept_id=type_concept_id or CONCEPT_EHR_TYPE).first()
     if type_concept is None:
         return []
 
@@ -407,6 +449,10 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             concept=_resolve_disease_concept(disease, type_concept),
         ))
 
+    field_states = {
+        ICD10_FIELD: {'raw': str(icd10 or '').strip(), 'resolved': None},
+        SNOMED_FIELD: {'raw': str(snomed or '').strip(), 'resolved': None},
+    }
     unresolved = []
     for field, raw in ((ICD10_FIELD, icd10), (SNOMED_FIELD, snomed)):
         code = str(raw or '').strip()
@@ -415,11 +461,12 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         resolved, failed = resolve_condition_code(field, code)
         if resolved is None:
             unresolved.append(failed)
-            logger.warning(
-                'Condition code not written for person %s: %s=%r (%s)',
-                person.pk, field, failed.source_code, failed.reason,
+            ops_logger.warning(
+                'Condition code not written: field=%s reason=%s',
+                field, failed.reason,
             )
             continue
+        field_states[field]['resolved'] = resolved.concept.pk
         candidates.append(_ConditionCandidate(
             field=field,
             source_value=resolved.source_code[:50],
@@ -429,7 +476,8 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             source_concept=resolved.source_concept,
         ))
     current_concepts = {candidate.concept.pk for candidate in candidates}
-    _retire_stale_code_conditions(person, current_concepts)
+    _retire_stale_code_conditions(
+        person, current_concepts, field_states, type_concept.pk)
     if not candidates:
         return unresolved
 
@@ -471,6 +519,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         existing = _find_condition_for_candidates(
             person, concept, today, candidates_for_group, type_concept.pk)
         primary = candidates_for_group[0]
+        created = existing is None
         if existing is not None:
             update_fields = []
             if (existing.condition_concept_id != concept.pk
@@ -516,6 +565,10 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
             condition_row.save()
             del condition_row._skip_patient_record_refresh
         _sync_condition_codings(condition_row, candidates_for_group, primary)
+        if patient_user_id:
+            from omop_core.services.omop_projection import _record_patient_provenance
+            _record_patient_provenance(
+                condition_row, patient_user_id, owned=created)
     return unresolved
 
 

@@ -2224,8 +2224,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             if field in CONDITION_CODE_FIELDS and field in patch_data
         }
         if condition_edits:
+            patient_author, condition_authorship = _patient_author(actor, person)
+            condition_dates = {}
+            for field in condition_edits:
+                when = (as_of or {}).get(field)
+                condition_dates[field] = (
+                    fact_dates.get(field) or (when[0] if when else None)
+                )
             projected |= project_condition_codes(
-                person, condition_edits, dates=fact_dates)
+                person, condition_edits, dates=condition_dates,
+                authorship=condition_authorship,
+                include_disease='disease' in direct_fields,
+            )
         authorship = None
         patient_author_without_type = False
         for field in direct_fields:
