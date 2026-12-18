@@ -749,6 +749,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 person, clinical_fields, projection_data, actor=actor, as_of=as_of,
                 fact_dates=fact_dates, date_only_fields=date_only_fields,
                 known_fact_ids=requested_fact_ids, descriptors=descriptors,
+                previous_values=previous_values,
             )
             if _direct_units.PAIR_FIELD in projected:
                 # A successful projection confirms the pair as a whole; an
@@ -2181,7 +2182,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     @staticmethod
     def _project_mapped_fields(person, direct_fields, patch_data, actor=None, as_of=None,
                                fact_dates=None, date_only_fields=(), known_fact_ids=None,
-                               descriptors=None):
+                               descriptors=None, previous_values=None):
         """Project validated edits using the editor's curated or built-in recipe.
 
         Each projection uses a savepoint so failure preserves the PatientRecord
@@ -2216,11 +2217,48 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         known_fact_ids = known_fact_ids or {}
         projected = set()
         fact_ids = {}
+        from omop_core.services.condition_codes import (
+            CONDITION_CODE_FIELDS, project_condition_codes,
+        )
+        condition_edits = {
+            field: patch_data[field] for field in direct_fields
+            if field in CONDITION_CODE_FIELDS and field in patch_data
+        }
+        disease_changed = (
+            'disease' in direct_fields
+            and (
+                previous_values is None
+                or str(patch_data.get('disease') or '')
+                != str(previous_values.get('disease') or '')
+            )
+        )
+        if condition_edits or disease_changed:
+            patient_author, condition_authorship = _patient_author(actor, person)
+        if disease_changed:
+            from omop_core.services.condition_codes import withdraw_disease_projection
+            withdraw_disease_projection(
+                person, authorship=condition_authorship,
+                patient_author=patient_author)
+        if condition_edits:
+            condition_dates = {}
+            for field in condition_edits:
+                when = (as_of or {}).get(field)
+                condition_dates[field] = (
+                    fact_dates.get(field) or (when[0] if when else None)
+                )
+            projected |= project_condition_codes(
+                person, condition_edits, dates=condition_dates,
+                authorship=condition_authorship,
+                previous_values=previous_values,
+                patient_author=patient_author,
+            )
         authorship = None
         patient_author_without_type = False
         for field in direct_fields:
             if field == 'medication_contexts':
                 continue  # Per-exposure attributes have their dedicated forward projector.
+            if field in CONDITION_CODE_FIELDS or field == 'disease':
+                continue  # Condition fields are resolved through the condition writer.
             projection = projection_for_descriptor(descriptors.get(field))
             if not projection:
                 # A No or Unknown still withdraws the answer an earlier Yes

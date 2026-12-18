@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 60
+DERIVATION_VERSION = 61
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -1531,7 +1531,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     conditions = list(
         ConditionOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, is_erroneous=False)
         .select_related('condition_concept', 'condition_status_concept')
         .order_by('-condition_start_date')
     )
@@ -1706,10 +1706,20 @@ def custom_field_answers(snapshot: OmopSnapshot, person: Person = None) -> dict[
     return values
 
 
+def disease_values_match(derived_value, saved_value) -> bool:
+    """Compare disease titles without collapsing clinically distinct diagnoses."""
+    return (
+        str(derived_value or '').strip().casefold()
+        == str(saved_value or '').strip().casefold()
+    )
+
+
 def _derived_value_matches(field_name, derived_value, saved_value):
     """Compare at the PatientRecord column's precision, including float extractors."""
     if _is_empty(derived_value) or _is_empty(saved_value):
         return _is_empty(derived_value) and _is_empty(saved_value)
+    if field_name == 'disease':
+        return disease_values_match(derived_value, saved_value)
     from omop_core.services.answer_set_projection import FIELDS as ANSWER_SET_FIELDS
     if field_name in ANSWER_SET_FIELDS:
         # A comma-joined set is answers, not a string: its order is the order
@@ -3244,6 +3254,10 @@ def _condition_names(cond) -> tuple[str, str]:
 def _is_oncologic(cond):
     """Shared cancer predicate for the primary selector and scoped projections."""
     if cond.is_erroneous or _is_current_state_answer(cond):
+        return False
+    if getattr(cond, 'condition_role', 'main') == 'preexisting':
+        # A non-cancer diagnosis demoted beside a cancer stays pre-existing
+        # even if a free-text name happens to contain a cancer word (#3216).
         return False
     cname, src = _condition_names(cond)
     if _is_context_only_disease(cname) or _is_context_only_disease(src):

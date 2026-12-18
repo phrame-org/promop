@@ -766,9 +766,9 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     # concomitant_medication_*, therapy_component_ids, therapy_ids_provenance,
     # therapy_type_ids.
 
-    # Condition codes
-    'condition_code_icd_10':         ('29308-4',   'LOINC'),   # Diagnosis
-    'condition_code_snomed_ct':      ('29308-4',   'LOINC'),   # Diagnosis
+    # condition_code_icd_10 / condition_code_snomed_ct are written as resolved
+    # ConditionOccurrence rows by _sync_condition (#3216), not as LOINC 29308-4
+    # Observation facts. No Observation suggestion is offered for them.
 
     # Test metadata
     'test_date':                     ('33882-2',   'LOINC'),   # Specimen collection date

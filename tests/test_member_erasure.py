@@ -323,7 +323,7 @@ def test_every_table_a_withdrawal_reaches_is_a_decision():
     erased = {model._meta.label for model, _ in withdrawal_tables()}
 
     assert erased == {
-        'omop_core.ConditionEra', 'omop_core.ConditionOccurrence', 'omop_core.Death', 'omop_core.DoseEra',
+        'omop_core.ConditionEra', 'omop_core.ConditionOccurrence', 'omop_core.ConditionProjection', 'omop_core.Death', 'omop_core.DoseEra',
         'omop_core.DrugEra', 'omop_core.DrugExposure', 'omop_core.FhirConnection', 'omop_core.FhirOauthState',
         'omop_core.GarminConnection',
         # A linked Oura account could refill the erased record at the next sync (#2900).
