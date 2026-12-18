@@ -817,9 +817,9 @@ def test_explicit_disease_title_survives_clear_and_code_readd(type_concept):
     record = PatientRecordFactory(
         person=person, organization=OrganizationFactory(),
         disease='Type 2 diabetes mellitus', condition_code_icd_10='E11.9')
-    project_condition_codes(
-        person, {'disease': 'Type 2 diabetes mellitus'},
-        include_disease=True)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        write_fields={'disease'})
     row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
     original_id = row.pk
     original_date = row.condition_start_date
@@ -1107,9 +1107,9 @@ def test_clinician_title_stays_on_ehr_row_when_patient_code_cleared():
     record = PatientRecordFactory(
         person=person, organization=OrganizationFactory(),
         disease='Type 2 diabetes mellitus', condition_code_icd_10='E11.9')
-    project_condition_codes(
-        person, {'disease': 'Type 2 diabetes mellitus'},
-        include_disease=True)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        write_fields={'disease'})
     clinician_row = ConditionOccurrence.objects.get(
         person=person, is_erroneous=False)
     project_condition_codes(
@@ -1136,63 +1136,15 @@ def test_clinician_title_stays_on_ehr_row_when_patient_code_cleared():
     assert patient_row.is_erroneous is True
 
 
-def test_shared_form_disease_edit_creates_and_clears_binding(type_concept):
-    breast = _concept(9100249, 'Breast cancer', '254837009')
-    person = PersonFactory()
-    PatientRecordFactory(
-        person=person, organization=OrganizationFactory(),
-        disease=None)
-
-    apply_patient_form_patch(person, {'disease': 'Breast cancer'})
-
-    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
-    assert row.condition_concept_id == breast.concept_id
-    assert row.condition_source_value == 'Breast cancer'
-    assert row.projections.get().field_name == 'disease'
-
-    apply_patient_form_patch(person, {'disease': ''})
-
-    row.refresh_from_db()
-    assert row.is_erroneous is True
-    assert not row.projections.exists()
-
-
-def test_clearing_disease_derived_from_import_stays_unacknowledged(type_concept):
-    from omop_core.signals import suppress_patient_record_refresh
-
-    breast = _concept(9100250, 'Breast cancer', '254837009')
-    person = PersonFactory()
-    PatientRecordFactory(
-        person=person, organization=OrganizationFactory(),
-        disease='Breast cancer')
-    with suppress_patient_record_refresh():
-        ConditionOccurrence.objects.create(
-            condition_occurrence_id=9910010, person=person,
-            condition_concept=breast,
-            condition_start_date=date(2020, 1, 1),
-            condition_type_concept=type_concept,
-            condition_source_value='Breast cancer',
-        )
-
-    acknowledged = project_condition_codes(
-        person, {'disease': ''}, include_disease=True)
-
-    assert 'disease' not in acknowledged
-    assert ConditionOccurrence.objects.filter(
-        pk=9910010, is_erroneous=False).exists()
-
-
 def test_disease_projection_failure_is_reported_and_rolled_back(type_concept):
     breast = _concept(9100251, 'Breast cancer', '254837009')
     person = PersonFactory()
-    PatientRecordFactory(
-        person=person, organization=OrganizationFactory(), disease=None)
 
-    acknowledged = project_condition_codes(
-        person, {'disease': 'Breast cancer'}, include_disease=True,
-        authorship={'patient_user_id': 'x' * 300})
+    unresolved = _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        write_fields={'disease'}, patient_user_id='x' * 300)
 
-    assert acknowledged == set()
+    assert {item.field for item in unresolved} == {'disease'}
     assert not ConditionOccurrence.objects.filter(person=person).exists()
     assert not ConditionProjection.objects.filter(person=person).exists()
     assert breast.pk
@@ -1265,6 +1217,29 @@ def test_unchanged_pending_code_echo_is_not_retried_under_new_author(type_concep
     assert not ConditionOccurrence.objects.filter(person=person).exists()
     record = PatientRecord.objects.get(person=person)
     assert 'condition_code_icd_10' in record.user_edited_fields
+
+
+def test_same_author_can_retry_pending_code_from_shared_form(type_concept):
+    from omop_core.models import RecordRevision
+
+    diabetes = _concept(9100257, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('999999', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='999999',
+        user_edited_fields=['condition_code_icd_10'])
+    RecordRevision.objects.create(
+        patient_record=record, field='condition_code_icd_10',
+        changed_by='editor-1', new_value='999999')
+
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': '999999'}, changed_by='editor-1')
+
+    row = ConditionOccurrence.objects.get(person=person)
+    assert row.condition_concept_id == diabetes.concept_id
+    assert 'condition_code_icd_10' not in (
+        PatientRecord.objects.get(person=person).user_edited_fields or [])
 
 
 def test_generic_curated_disease_mapping_cannot_backfill(type_concept):

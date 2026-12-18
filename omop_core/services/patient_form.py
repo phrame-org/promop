@@ -149,7 +149,7 @@ def parse_fact_date(raw, field):
 
 def _project_side_effects(person, direct, projections, authorship=None, dates=None,
                           patient_author=False, skip_condition_codes=(),
-                          include_disease=False, previous_values=None):
+                          previous_values=None):
     """Mirror PatientRecord answers into OMOP without risking the saved answer.
 
     The record write already happened and is the source of truth; a projection
@@ -173,12 +173,9 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
         name: direct[name] for name in CONDITION_CODE_FIELDS
         if name in direct and name not in skip_condition_codes
     }
-    if include_disease and 'disease' in direct:
-        condition_edits['disease'] = direct['disease']
     if condition_edits:
         acknowledged |= project_condition_codes(
             person, condition_edits, dates=dates, authorship=authorship,
-            include_disease='disease' in condition_edits,
             previous_values=previous_values, patient_author=patient_author)
     if not projections:
         return acknowledged
@@ -1693,17 +1690,30 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # retried; a pending day alone is not a reason to write the score.
         pending_fields = set(record.user_edited_fields or ())
         from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
-        condition_code_echoes = {
-            name for name in direct
-            if name in CONDITION_CODE_FIELDS
-            and direct[name] == previous_direct.get(name)
-        }
+        from omop_core.models import RecordRevision
+        condition_code_echoes = set()
+        for name in CONDITION_CODE_FIELDS:
+            if name not in direct or direct[name] != previous_direct.get(name):
+                continue
+            # An unchanged pending code is an explicit retry only for the same
+            # editor whose earlier revision left it pending; another caller's
+            # form echo must not re-project it under a new author type.
+            retry = (
+                name in pending_fields
+                and RecordRevision.objects.filter(
+                    patient_record_id=record.pk,
+                    field=name,
+                    changed_by=str(changed_by),
+                    new_value=str(direct[name] or ''),
+                ).order_by('-changed_at', '-pk').exists()
+            )
+            if not retry:
+                condition_code_echoes.add(name)
         disease_echo = (
             'disease' in direct
             and direct['disease'] == previous_direct.get('disease')
         )
         disease_echoes = {'disease'} if disease_echo else set()
-        disease_edited = 'disease' in direct and not disease_echo
         condition_echoes = condition_code_echoes | disease_echoes
         score_pending = 'ecog_performance_status' in pending_fields
         score_unchanged = (
@@ -1865,7 +1875,6 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author,
             skip_condition_codes=condition_code_echoes,
-            include_disease=disease_edited,
             previous_values=previous_direct))
         if 'ecog_performance_status' in acknowledged:
             # The score's fact is written: give the record its day, not a

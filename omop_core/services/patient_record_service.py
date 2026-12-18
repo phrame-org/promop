@@ -299,7 +299,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 60
+DERIVATION_VERSION = 61
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -1706,10 +1706,20 @@ def custom_field_answers(snapshot: OmopSnapshot, person: Person = None) -> dict[
     return values
 
 
+def disease_values_match(derived_value, saved_value) -> bool:
+    """Disease titles compare through the same canonicalization refresh uses."""
+    def normalized(value):
+        text = str(value or '').strip()
+        return (_canonicalize_disease(text) if text else '').strip().casefold()
+    return normalized(derived_value) == normalized(saved_value)
+
+
 def _derived_value_matches(field_name, derived_value, saved_value):
     """Compare at the PatientRecord column's precision, including float extractors."""
     if _is_empty(derived_value) or _is_empty(saved_value):
         return _is_empty(derived_value) and _is_empty(saved_value)
+    if field_name == 'disease':
+        return disease_values_match(derived_value, saved_value)
     from omop_core.services.answer_set_projection import FIELDS as ANSWER_SET_FIELDS
     if field_name in ANSWER_SET_FIELDS:
         # A comma-joined set is answers, not a string: its order is the order

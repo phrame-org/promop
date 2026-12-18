@@ -130,23 +130,18 @@ def resolve_condition_code(field: str, raw_code: str):
 
 
 def project_condition_codes(person, edits, *, fact_date=None, dates=None,
-                            authorship=None, include_disease=False,
-                            previous_values=None, patient_author=False):
+                            authorship=None, previous_values=None,
+                            patient_author=False):
     """Write changed condition fields through the condition writer.
 
-    Code fields and an explicitly edited disease title are sent together so a
-    title-only binding, a code binding and their roles share the resulting
-    diagnosis picture. A recorded disease title is context only unless this
-    save actually edits it. Returns the edited fields that wrote successfully;
-    unresolved codes stay unacknowledged so their PatientRecord edits remain
-    pending.
+    Code fields are sent together with the current recorded disease title as
+    role context, sharing any existing durable bindings for the same concept.
+    Returns the code fields that wrote successfully; unresolved codes stay
+    unacknowledged so their PatientRecord edits remain pending.
     """
-    writable = {ICD10_FIELD, SNOMED_FIELD}
-    if include_disease:
-        writable.add('disease')
     edits = {
         field: value for field, value in edits.items()
-        if field in writable
+        if field in CONDITION_CODE_FIELDS
     }
     if not edits:
         return set()
@@ -224,19 +219,4 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
             'Condition projection failed: fields=%s', sorted(edits))
         return set()
     failed = {item.field for item in unresolved}
-    acknowledged = set(edits) - failed
-    if 'disease' in acknowledged:
-        from omop_core.services.patient_record_service import (
-            _canonicalize_disease, _get_disease_data,
-        )
-
-        def normalized(value):
-            text = str(value or '').strip()
-            return (
-                _canonicalize_disease(text) if text else ''
-            ).strip().casefold()
-
-        derived = (_get_disease_data(person) or {}).get('disease')
-        if normalized(derived) != normalized(edits.get('disease')):
-            acknowledged.discard('disease')
-    return acknowledged
+    return set(edits) - failed
