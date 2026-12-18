@@ -170,9 +170,6 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
         CONDITION_CODE_FIELDS, CONDITION_WRITER_FIELDS, project_condition_codes,
         withdraw_disease_projection,
     )
-    if disease_edited:
-        withdraw_disease_projection(
-            person, authorship=authorship, patient_author=patient_author)
     condition_edits = {
         name: direct[name] for name in CONDITION_CODE_FIELDS
         if name in direct and name not in skip_condition_codes
@@ -180,7 +177,11 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     if condition_edits:
         acknowledged |= project_condition_codes(
             person, condition_edits, dates=dates, authorship=authorship,
-            previous_values=previous_values, patient_author=patient_author)
+            previous_values=previous_values, patient_author=patient_author,
+            withdraw_title=disease_edited)
+    elif disease_edited:
+        withdraw_disease_projection(
+            person, authorship=authorship, patient_author=patient_author)
     if not projections:
         return acknowledged
     from omop_core.services.omop_projection import project_single_value

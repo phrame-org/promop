@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from django.db import transaction
 from django.db.models import Q
 
 from omop_core.models import Concept, SourceCodeConceptMapping
@@ -129,21 +130,66 @@ def resolve_condition_code(field: str, raw_code: str):
         field, default_vocab, code, 'no approved mapping to a standard Condition concept')
 
 
+def _same_recorded_disease_title(revision_value, disease) -> bool:
+    """Whether a revision value and the current title are the same disease.
+
+    Canonical synonyms compare equal (``Carcinoma of breast`` and
+    ``Breast Cancer``), so an equivalent pending title still classifies a
+    code-only write; stripped casefold covers spacing and casing as before.
+    """
+    from omop_core.services.patient_record_service import _canonicalize_disease
+
+    recorded = _canonicalize_disease(str(revision_value or '').strip())
+    current = _canonicalize_disease(str(disease or '').strip())
+    return recorded.strip().casefold() == current.strip().casefold()
+
+
+def _withdraw_title_after_failed_projection(person, *, disease, context_codes,
+                                            authorship, patient_author):
+    """Persist the title withdrawal after a combined write rolled back.
+
+    Runs in its own savepoint and catches its own failures so a failed
+    compensation cannot invalidate the outer PatientRecord transaction or
+    trigger a rollback of the saved edit. If role context cannot be resolved,
+    retries with less context so the binding withdrawal still commits.
+    """
+    attempts = (
+        (disease, context_codes),
+        (None, context_codes),
+        (None, {}),
+    )
+    for context_disease, codes in attempts:
+        try:
+            with transaction.atomic():
+                withdraw_disease_projection(
+                    person, authorship=authorship, patient_author=patient_author,
+                    context_disease=context_disease, context_codes=codes,
+                    raise_on_error=True)
+            return
+        except Exception:
+            continue
+    ops_logger.warning('Disease projection withdrawal failed')
+
+
 def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                             authorship=None, previous_values=None,
-                            patient_author=False):
+                            patient_author=False, withdraw_title=False):
     """Write changed condition fields through the condition writer.
 
     Code fields are sent together with the current recorded disease title as
     role context, sharing any existing durable bindings for the same concept.
-    Returns the code fields that wrote successfully; unresolved codes stay
-    unacknowledged so their PatientRecord edits remain pending.
+    ``withdraw_title`` withdraws the existing title-only binding in the same
+    save while keeping a replacement title as context only, so a combined
+    title edit plus code edit keeps the occurrence, its onset and its role
+    context instead of retiring and re-dating it. Returns the code fields
+    that wrote successfully; unresolved codes stay unacknowledged so their
+    PatientRecord edits remain pending.
     """
     edits = {
         field: value for field, value in edits.items()
         if field in CONDITION_CODE_FIELDS
     }
-    if not edits:
+    if not edits and not withdraw_title:
         return set()
     from types import SimpleNamespace
 
@@ -152,21 +198,25 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     from omop_core.models import (
         Concept, PatientRecord, RecordRevision,
     )
-    from omop_core.services.omop_write_service import _sync_condition
+    from omop_core.services.omop_write_service import (
+        CONDITION_PROJECTION_FAILED_REASON, _sync_condition,
+    )
 
     authorship = authorship or {}
     requested_type = authorship.get('type_concept_id')
     if patient_author and not requested_type:
-        ops_logger.warning(
-            'Condition code projection skipped: patient self-report type not loaded')
+        if edits:
+            ops_logger.warning(
+                'Condition code projection skipped: patient self-report type not loaded')
         return set()
     from omop_core.services.mappings import CONCEPT_EHR_TYPE
 
     effective_type = requested_type or CONCEPT_EHR_TYPE
     if not Concept.objects.filter(pk=effective_type).exists():
-        ops_logger.warning(
-            'Condition code projection skipped: type concept %s not loaded',
-            effective_type)
+        if edits:
+            ops_logger.warning(
+                'Condition code projection skipped: type concept %s not loaded',
+                effective_type)
         return set()
 
     record_row = (
@@ -189,8 +239,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         )
         recorded_title = bool(
             latest is not None
-            and str(latest.new_value or '').strip().casefold()
-            == str(disease).strip().casefold()
+            and _same_recorded_disease_title(latest.new_value, disease)
         )
         if not recorded_title:
             disease = None
@@ -204,30 +253,59 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         present = [dates[field] for field in edits if dates.get(field)]
         fact_date = min(present) if present else None
     write_fields = set(edits)
+    if withdraw_title:
+        write_fields.add('disease')
+    context_codes = {
+        field: current.get(field)
+        for field in (ICD10_FIELD, SNOMED_FIELD)
+        if field not in edits
+    }
     try:
-        unresolved = _sync_condition(
-            person,
-            SimpleNamespace(person=person, **values),
-            fact_date or timezone.localdate(),
-            type_concept_id=requested_type,
-            patient_user_id=authorship.get('patient_user_id'),
-            write_fields=write_fields,
-            previous_values=previous_values,
-        ) or []
+        with transaction.atomic():
+            unresolved = _sync_condition(
+                person,
+                SimpleNamespace(person=person, **values),
+                fact_date or timezone.localdate(),
+                type_concept_id=requested_type,
+                patient_user_id=authorship.get('patient_user_id'),
+                write_fields=write_fields,
+                previous_values=previous_values,
+                withdraw_disease=withdraw_title,
+            ) or []
     except Exception:
         ops_logger.warning(
             'Condition projection failed: fields=%s', sorted(edits))
+        if withdraw_title:
+            _withdraw_title_after_failed_projection(
+                person, disease=disease, context_codes=context_codes,
+                authorship=authorship, patient_author=patient_author)
         return set()
     failed = {item.field for item in unresolved}
+    if withdraw_title and any(
+        item.field == 'disease'
+        and item.reason == CONDITION_PROJECTION_FAILED_REASON
+        for item in unresolved
+    ):
+        # The writer rolled back its savepoint, including the title withdrawal;
+        # persist the withdrawal independently so a retry of the code (whose
+        # title is now an echo) still clears the old binding.
+        _withdraw_title_after_failed_projection(
+            person, disease=disease, context_codes=context_codes,
+            authorship=authorship, patient_author=patient_author)
     return set(edits) - failed
 
-def withdraw_disease_projection(person, *, authorship=None, patient_author=False):
+
+def withdraw_disease_projection(person, *, authorship=None, patient_author=False,
+                                context_disease=None, context_codes=None,
+                                raise_on_error=False):
     """Withdraw any existing title-only binding when the record's title is edited.
 
     New title edits remain record-only; an older binding created before that
     rule must still be removed so its diagnosis does not outlive the edit.
     The same author type is scoped, so a patient edit never withdraws an EHR
-    clinician's title.
+    clinician's title. ``context_disease`` and ``context_codes`` keep saved
+    replacement title and unchanged code context for surviving condition
+    bindings.
     """
     authorship = authorship or {}
     requested_type = authorship.get('type_concept_id')
@@ -243,17 +321,27 @@ def withdraw_disease_projection(person, *, authorship=None, patient_author=False
 
     effective_type = requested_type or CONCEPT_EHR_TYPE
     if not Concept.objects.filter(pk=effective_type).exists():
+        if raise_on_error:
+            raise RuntimeError('condition type concept unavailable')
         return
+    context_codes = context_codes or {}
     try:
-        _sync_condition(
+        unresolved = _sync_condition(
             person,
             SimpleNamespace(
-                person=person, disease='',
-                condition_code_icd_10='', condition_code_snomed_ct='',
+                person=person,
+                disease=str(context_disease or '').strip(),
+                condition_code_icd_10=str(context_codes.get(ICD10_FIELD) or '').strip(),
+                condition_code_snomed_ct=str(context_codes.get(SNOMED_FIELD) or '').strip(),
             ),
             timezone.localdate(),
             type_concept_id=requested_type,
             write_fields={'disease'},
-        )
+            withdraw_disease=True,
+        ) or []
+        if raise_on_error and any(item.field == 'disease' for item in unresolved):
+            raise RuntimeError('disease projection withdrawal failed')
     except Exception:
+        if raise_on_error:
+            raise
         ops_logger.warning('Disease projection withdrawal failed')
