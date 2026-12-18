@@ -1033,7 +1033,8 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=d
   python manage.py benchmark_trial_eligibility --org-slugs synthea-bc --repeat 5
 ```
 
-Load the Athena vocabulary first (`load_athena_vocabularies`, see
+This cohort is no longer the reference one: reproduce the paper's figures with the myeloma
+cohort of Route A. If you do use it, load the Athena vocabulary first (`load_athena_vocabularies`, see
 [concept-mapping.md](concept-mapping.md)). Without it every measurement is stored at
 `concept_id=0`, which this cohort cannot be repaired from (it carries no concept definitions),
 and the PatientRecord path can populate fewer of the 20 fields than the raw-OMOP path, which
