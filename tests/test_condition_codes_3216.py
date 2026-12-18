@@ -1912,6 +1912,92 @@ def test_raised_condition_projection_failure_still_withdraws_title(
     assert record.condition_code_icd_10 == 'E11.9'
 
 
+def test_failed_compensation_retries_without_context_when_title_lookup_fails(
+        type_concept, monkeypatch):
+    from omop_core.services import omop_write_service
+
+    _concept(9200260, 'Breast cancer', '254837009')
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer')
+    _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        write_fields={'disease'})
+    title_row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    original_resolve = omop_write_service._resolve_disease_concept
+
+    def fail_resolve(disease, type_concept):
+        if disease:
+            raise RuntimeError('concept lookup unavailable')
+        return original_resolve(disease, type_concept)
+
+    monkeypatch.setattr(
+        omop_write_service, '_resolve_disease_concept', fail_resolve)
+    apply_patient_form_patch(
+        person, {'disease': 'Other title', 'condition_code_icd_10': 'E11.9'},
+        changed_by='editor-1')
+
+    title_row.refresh_from_db()
+    assert title_row.is_erroneous is True
+    assert not title_row.projections.exists()
+    record.refresh_from_db()
+    assert record.disease == 'Other title'
+    assert record.condition_code_icd_10 == 'E11.9'
+
+
+def test_failed_combined_title_replacement_keeps_unchanged_code_context(
+        type_concept, monkeypatch):
+    from omop_core.services import omop_projection
+
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200270, 'Breast cancer', '254837009')
+    diabetes = _concept(9200271, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    _approved_icd10('E11.65', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer', condition_code_icd_10='E11.9',
+        condition_code_snomed_ct='254837009')
+    _sync_condition(
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    _sync_condition(
+        person, _pi(disease='', icd10='E11.9', snomed='254837009'),
+        date(2024, 1, 2), type_concept_id=reported.concept_id,
+        write_fields={'condition_code_icd_10'})
+    code_row = ConditionOccurrence.objects.get(
+        person=person, condition_type_concept_id=reported.concept_id,
+        condition_concept_id=diabetes.concept_id)
+    assert code_row.condition_role == 'preexisting'
+    title_row = ConditionOccurrence.objects.get(
+        person=person, condition_type_concept_id=reported.concept_id,
+        projections__field_name='disease')
+
+    def fail_once(condition, patient_user_id, **kwargs):
+        raise RuntimeError('simulated condition projection failure')
+
+    monkeypatch.setattr(
+        omop_projection, '_record_patient_provenance', fail_once)
+    apply_patient_form_patch(
+        person, {'disease': 'Other title', 'condition_code_icd_10': 'E11.65'},
+        authorship={
+            'type_concept_id': reported.concept_id,
+            'patient_user_id': 'patient|1',
+        },
+        patient_author=True, changed_by='editor-1')
+
+    title_row.refresh_from_db()
+    code_row.refresh_from_db()
+    assert title_row.is_erroneous is True
+    assert code_row.is_erroneous is False
+    assert code_row.condition_role == 'preexisting'
+    assert code_row.condition_source_value == 'E11.9'
+
+
 def test_failed_compensation_does_not_roll_back_patient_record_edit(
         type_concept, monkeypatch):
     from omop_core.services import condition_codes, omop_write_service
