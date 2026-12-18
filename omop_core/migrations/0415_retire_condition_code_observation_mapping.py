@@ -1,9 +1,9 @@
-"""Retire the LOINC 29308-4 Observation mapping for condition codes (#3216).
+"""Retire the LOINC 29308-4 mapping for disease and condition codes (#3216).
 
-`condition_code_icd_10` and `condition_code_snomed_ct` are diagnosis codes
-projected as resolved ConditionOccurrence rows, not Observation facts under
-the generic LOINC "Diagnosis" question. The seeded rows named the wrong table
-and collided with each other (#5927).
+`disease`, `condition_code_icd_10` and `condition_code_snomed_ct` are
+projected through the condition write path as ConditionOccurrence rows, not
+Observation facts under the generic LOINC "Diagnosis" question. The seeded
+rows named the wrong table and collided with each other (#5927).
 
 Follows 0399's retirement shape: a fresh install seeds the rejected state from
 ``field_curation_v1.json``, while an existing instance is moved off the seeded
@@ -17,15 +17,15 @@ from django.db import migrations
 
 logger = logging.getLogger(__name__)
 
-FIELDS = ('condition_code_icd_10', 'condition_code_snomed_ct')
+FIELDS = ('disease', 'condition_code_icd_10', 'condition_code_snomed_ct')
 SEEDED_CONCEPT_CODE = '29308-4'
-SEEDED_DESTINATIONS = ('', 'Observation', 'observation')
+SEEDED_DESTINATIONS = ('', 'Observation', 'observation', 'ConditionOccurrence', 'condition_occurrence')
 SEED_NOTE = 'Auto-proposed from field suggestion.'
 NOTES = {
     field: (
-        f'Retired in #3216: {field} is written as a resolved '
-        'ConditionOccurrence through the condition write path, not as a '
-        'LOINC 29308-4 Observation fact.'
+        f'Retired in #3216: {field} is written through the condition '
+        'write path as a ConditionOccurrence, not as a LOINC 29308-4 '
+        'Observation fact.'
     )
     for field in FIELDS
 }

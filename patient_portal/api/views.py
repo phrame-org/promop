@@ -2224,6 +2224,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             field: patch_data[field] for field in direct_fields
             if field in CONDITION_CODE_FIELDS and field in patch_data
         }
+        if 'disease' in direct_fields and 'disease' in patch_data:
+            condition_edits['disease'] = patch_data['disease']
         if condition_edits:
             patient_author, condition_authorship = _patient_author(actor, person)
             condition_dates = {}
@@ -2235,7 +2237,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             projected |= project_condition_codes(
                 person, condition_edits, dates=condition_dates,
                 authorship=condition_authorship,
-                include_disease='disease' in direct_fields,
+                include_disease='disease' in condition_edits,
                 previous_values=previous_values,
                 patient_author=patient_author,
             )
@@ -2244,8 +2246,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         for field in direct_fields:
             if field == 'medication_contexts':
                 continue  # Per-exposure attributes have their dedicated forward projector.
-            if field in CONDITION_CODE_FIELDS:
-                continue  # Condition-code fields are resolved through the condition writer.
+            if field in CONDITION_CODE_FIELDS or field == 'disease':
+                continue  # Condition fields are resolved through the condition writer.
             projection = projection_for_descriptor(descriptors.get(field))
             if not projection:
                 # A No or Unknown still withdraws the answer an earlier Yes

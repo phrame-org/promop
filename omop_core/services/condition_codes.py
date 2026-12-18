@@ -131,18 +131,21 @@ def resolve_condition_code(field: str, raw_code: str):
 def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                             authorship=None, include_disease=False,
                             previous_values=None, patient_author=False):
-    """Write changed condition-code fields through the condition writer.
+    """Write changed condition fields through the condition writer.
 
-    Both code fields and an independently recorded disease are sent together
-    so dedupe and the main/pre-existing role see the whole diagnosis picture.
-    A disease label derived from a code-only condition is not reasserted as
-    its own diagnosis. Returns the edited fields that resolved and were
-    written (unresolved codes stay unacknowledged, so their PatientRecord
-    edits remain pending).
+    Code fields and an explicitly edited disease title are sent together so a
+    title-only binding, a code binding and their roles share the resulting
+    diagnosis picture. A recorded disease title is context only unless this
+    save actually edits it. Returns the edited fields that wrote successfully;
+    unresolved codes stay unacknowledged so their PatientRecord edits remain
+    pending.
     """
+    writable = {ICD10_FIELD, SNOMED_FIELD}
+    if include_disease:
+        writable.add('disease')
     edits = {
         field: value for field, value in edits.items()
-        if field in (ICD10_FIELD, SNOMED_FIELD)
+        if field in writable
     }
     if not edits:
         return set()
@@ -151,7 +154,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     from django.utils import timezone
 
     from omop_core.models import (
-        Concept, ConditionOccurrence, PatientRecord, RecordRevision,
+        Concept, PatientRecord, RecordRevision,
     )
     from omop_core.services.omop_write_service import _sync_condition
 
@@ -172,7 +175,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
 
     record_row = (
         PatientRecord.objects.filter(person=person)
-        .only('id', 'disease', ICD10_FIELD, SNOMED_FIELD, 'user_edited_fields')
+        .only('id', 'disease', ICD10_FIELD, SNOMED_FIELD)
         .first()
     )
     current = {
@@ -181,23 +184,20 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         SNOMED_FIELD: getattr(record_row, SNOMED_FIELD, None),
     }
     disease = current.get('disease')
-    disease_recorded = False
-    if disease and not include_disease:
-        source_text = str(disease).strip()
-        recorded_title = bool(
-            record_row is not None and RecordRevision.objects.filter(
+    if disease and 'disease' not in edits:
+        latest = (
+            RecordRevision.objects.filter(
                 patient_record_id=record_row.pk, field='disease',
-                new_value__iexact=source_text,
-            ).exists()
+            ).order_by('-changed_at', '-pk').first()
+            if record_row is not None else None
         )
-        recorded_occurrence = ConditionOccurrence.objects.filter(
-            person=person, confidence__isnull=True, is_erroneous=False,
-            condition_source_value=source_text[:50],
-        ).exists()
-        if not (recorded_occurrence or recorded_title):
+        recorded_title = bool(
+            latest is not None
+            and str(latest.new_value or '').strip().casefold()
+            == str(disease).strip().casefold()
+        )
+        if not recorded_title:
             disease = None
-        else:
-            disease_recorded = recorded_title
     values = {
         'disease': disease,
         ICD10_FIELD: current.get(ICD10_FIELD),
@@ -207,11 +207,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
     if fact_date is None and dates:
         present = [dates[field] for field in edits if dates.get(field)]
         fact_date = min(present) if present else None
-    # A recorded disease title is grouping context, never authorship: the
-    # current request's author only writes fields this save actually edited.
     write_fields = set(edits)
-    if include_disease:
-        write_fields.add('disease')
     try:
         unresolved = _sync_condition(
             person,
@@ -221,7 +217,6 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
             patient_user_id=authorship.get('patient_user_id'),
             write_fields=write_fields,
             previous_values=previous_values,
-            disease_recorded=disease_recorded,
         ) or []
     except Exception:
         ops_logger.warning(

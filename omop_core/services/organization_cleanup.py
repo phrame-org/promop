@@ -3,6 +3,7 @@ from django.db import connection, transaction
 from omop_core.models import (
     ConditionOccurrence,
     ConditionOccurrenceCoding,
+    ConditionProjection,
     ConditionEra,
     Death,
     DoseEra,
@@ -76,6 +77,11 @@ def delete_organization_with_patient_cascade(org: Organization) -> None:
             f"DELETE FROM {Episode._meta.db_table} WHERE person_id IN ({person_subquery})",
             (
                 f"DELETE FROM {ConditionOccurrenceCoding._meta.db_table} "
+                f"WHERE condition_id IN (SELECT condition_occurrence_id FROM "
+                f"{ConditionOccurrence._meta.db_table} WHERE person_id IN ({person_subquery}))"
+            ),
+            (
+                f"DELETE FROM {ConditionProjection._meta.db_table} "
                 f"WHERE condition_id IN (SELECT condition_occurrence_id FROM "
                 f"{ConditionOccurrence._meta.db_table} WHERE person_id IN ({person_subquery}))"
             ),

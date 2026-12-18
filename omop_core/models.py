@@ -1279,6 +1279,52 @@ class ConditionOccurrenceCoding(models.Model):
         return f'{self.source_vocabulary_id}:{self.source_code} for condition {self.condition_id}'
 
 
+class ConditionProjection(models.Model):
+    """Durable ownership binding from one PatientRecord field to a ConditionOccurrence (#3216).
+
+    The condition writer may mutate or retire only occurrences for which it
+    has an explicit binding. ``ConditionOccurrenceCoding`` remains the
+    clinical source-code provenance; this table records which projected field
+    (including a title-only ``disease``) last owned the occurrence, at which
+    author type, so a title-only row is never confused with an imported one.
+    """
+    person = models.ForeignKey(
+        Person, on_delete=models.CASCADE, related_name='condition_projections',
+    )
+    field_name = models.CharField(max_length=64)
+    type_concept = models.ForeignKey(
+        Concept, on_delete=models.PROTECT, related_name='condition_projections',
+        db_column='type_concept_id',
+    )
+    condition = models.ForeignKey(
+        ConditionOccurrence, on_delete=models.CASCADE, related_name='projections',
+    )
+    projected_value = models.TextField(blank=True, null=True)
+    source_vocabulary_id = models.CharField(max_length=50, blank=True, default='')
+
+    class Meta:
+        db_table = 'condition_projection'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['person', 'field_name', 'type_concept'],
+                name='uq_condition_projection_person_field_type',
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['person', 'type_concept', 'field_name'],
+                name='ix_cond_proj_person_type_field',
+            ),
+            models.Index(fields=['condition'], name='ix_cond_proj_condition'),
+        ]
+
+    def __str__(self):
+        return (
+            f'{self.field_name} -> Condition {self.condition_id} '
+            f'({self.type_concept_id})'
+        )
+
+
 class DrugExposure(models.Model):
     """OMOP CDM Drug Exposure table - medications and treatments."""
     drug_exposure_id = models.BigIntegerField(primary_key=True)

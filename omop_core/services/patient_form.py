@@ -173,10 +173,12 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
         name: direct[name] for name in CONDITION_CODE_FIELDS
         if name in direct and name not in skip_condition_codes
     }
+    if include_disease and 'disease' in direct:
+        condition_edits['disease'] = direct['disease']
     if condition_edits:
         acknowledged |= project_condition_codes(
             person, condition_edits, dates=dates, authorship=authorship,
-            include_disease=include_disease and 'disease' in direct,
+            include_disease='disease' in condition_edits,
             previous_values=previous_values, patient_author=patient_author)
     if not projections:
         return acknowledged
@@ -189,7 +191,8 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     # project_single_value keeps its own savepoint, but a failure before it
     # gets there must not take the saved answer with it.
     for name, projection in projections.items():
-        if name not in direct or not projection or name in CONDITION_CODE_FIELDS:
+        if (name not in direct or not projection
+                or name in condition_edits or name == 'disease'):
             continue
         if patient_author and not authorship and name in PINNED_PROJECTION_FIELDS:
             # Without 32865 the patient's fact cannot be told apart from a
@@ -1696,11 +1699,14 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             and direct[name] == previous_direct.get(name)
             and name not in pending_fields
         }
-        disease_edited = (
+        disease_echo = (
             'disease' in direct
-            and (direct['disease'] != previous_direct.get('disease')
-                 or 'disease' in pending_fields)
+            and direct['disease'] == previous_direct.get('disease')
+            and 'disease' not in pending_fields
         )
+        disease_echoes = {'disease'} if disease_echo else set()
+        disease_edited = 'disease' in direct and not disease_echo
+        condition_echoes = condition_code_echoes | disease_echoes
         score_pending = 'ecog_performance_status' in pending_fields
         score_unchanged = (
             'ecog_performance_status' in direct
@@ -1832,7 +1838,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
             - ecog_echoes - current_state_echoes - answer_echoes - empty_echoes
-            - legacy_echoes - condition_code_echoes
+            - legacy_echoes - condition_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1856,7 +1862,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         result.applied.extend(
             clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
             | current_state_echoes | answer_echoes | empty_echoes | legacy_echoes
-            | condition_code_echoes)
+            | condition_echoes)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author,

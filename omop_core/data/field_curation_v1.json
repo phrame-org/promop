@@ -950,15 +950,15 @@
       "vocabulary_id": "LOINC",
       "concept_code": "29308-4",
       "unit": "",
-      "omop_table": "ConditionOccurrence",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "approved",
-      "reviewed_at": "2026-08-25 10:11:31.694781+00:00",
-      "notes": "Auto-proposed from field suggestion."
+      "status": "rejected",
+      "reviewed_at": null,
+      "notes": "Retired in #3216: disease is written through the condition write path as a ConditionOccurrence, not as a LOINC 29308-4 Observation fact."
     },
     {
       "field_name": "disease_activity",
