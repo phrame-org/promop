@@ -121,7 +121,8 @@ PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
 # Without this, every pytest test errors with:
 #   operator class "gin_trgm_ops" does not exist
 PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d template1 \
-  -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+  -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" \
+  -c "CREATE EXTENSION IF NOT EXISTS vector"
 
 DATABASE_URL="postgresql://postgres@localhost:5432/promop_test" DEBUG=True \
   .venv/bin/python manage.py migrate --noinput

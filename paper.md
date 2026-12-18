@@ -175,14 +175,14 @@ OAuth2 / SMART on FHIR authorization [@Mandel2016].
 PRomop runs in production in two separately operated deployments: the HealthTree Foundation
 (approximately 14,000 blood-cancer patients) and CancerBot (approximately 3,500 patients), a
 service founded and led by the author. Together they support clinical trial matching against
-18,000+ trials with structured eligibility criteria across five cancer types (multiple myeloma,
+more than 18,000 trials with structured eligibility criteria across five cancer types (multiple myeloma,
 follicular lymphoma, chronic lymphocytic leukemia, breast cancer, and mantle cell
 lymphoma). No data from either deployment appears in this paper or in the repository; every
 result reported here uses synthetic patients.
 
-Three open-source systems consume `PatientRecord` rather than deriving patient state
+Two open-source systems and one closed-source application consume `PatientRecord` rather than deriving patient state
 themselves: PRism [@PRism], a population analytics dashboard; EXACT [@EXACT], a clinical trial
-matching engine; and a patient-portal application [@PHR], which loads PRomop's patient-record
+matching engine; and a patient-portal application, not publicly released, which loads PRomop's patient-record
 interface at runtime as a Module Federation remote. Sharing one derivation eliminated a class of bugs in
 which applications disagreed about the same patient.
 

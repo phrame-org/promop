@@ -48,7 +48,7 @@ Both benchmarks include a warm-up pass before timing to avoid cold-cache bias.
 ### 1. Install PROMOP
 
 ```bash
-git clone https://github.com/<your-org>/promop.git
+git clone https://github.com/phrame-org/promop.git
 cd promop
 python -m venv .venv
 source .venv/bin/activate
@@ -1033,6 +1033,16 @@ DATABASE_URL="postgresql://postgres@localhost:5433/promop_bench_bc" SECRET_KEY=d
   python manage.py benchmark_trial_eligibility --org-slugs synthea-bc --repeat 5
 ```
 
+Load the Athena vocabulary first (`load_athena_vocabularies`, see
+[concept-mapping.md](concept-mapping.md)). Without it every measurement is stored at
+`concept_id=0`, which this cohort cannot be repaired from (it carries no concept definitions),
+and the PatientRecord path can populate fewer of the 20 fields than the raw-OMOP path, which
+falls back to `*_source_value`. A reader who skipped the vocabulary reported 11 populated
+fields on PatientRecord against 14 on raw OMOP (and about 21x instead of ~36x); that gap is
+under investigation (#1941) and is not a valid benchmark result. To check the load, use
+`organization__slug='synthea-bc'` in the Step 2 snippet: the cohort has 1,000 patients, so the
+`Patients` and `disease set` counts are 1,000, while `ECOG set` is 0 by design (no ECOG rows).
+
 The file predates concept definitions, so it takes no `--create-missing-concepts`: it holds no
 vocabulary concepts (every concept is 0 after the import), no measurement units and no
 `episode` rows. Both paths return the same 14 of the 20 fields on it. The other six are empty
@@ -1127,8 +1137,10 @@ print(PatientRecord.objects.filter(organization__slug='synthea-mm').count())
 ```
 
 **High concept remapping count during import** — expected on a fresh DB with
-no Athena vocabulary loaded. Both benchmark paths fall back to `*_source_value`
-for LOINC lookups and for the disease name, so they read the same rows either way.
+no Athena vocabulary loaded. For the myeloma cohort both benchmark paths fall back to
+`*_source_value` and read the same rows. For the breast cancer cohort load the vocabulary
+first (see [the breast cancer cohort](#the-breast-cancer-cohort)): without it the two paths
+have been seen to populate different numbers of fields.
 
 **Absolute latency differs from the published numbers** — query latency is
 hardware- and cache-dependent, and the ratio between the paths moves with the
