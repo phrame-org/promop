@@ -10288,7 +10288,7 @@ def _aggregate_patient_source_codes(person: Person, without=frozenset()) -> list
 
     for table_key, (model, concept_col, source_col) in CLINICAL_TABLES.items():
         groups = list(
-            model.objects.filter(person=person)
+            model.objects.filter(person=person, is_erroneous=False)
             .exclude(**{f'{source_col}__isnull': True})
             .exclude(**{source_col: ''})
             .values(source_col)

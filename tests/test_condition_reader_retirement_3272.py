@@ -82,7 +82,9 @@ def test_sample_disease_status_ignores_erroneous_condition_status():
     assert status in SAMPLE_DISEASE_STATUSES
 
 
-def test_patient_list_clinical_fallback_ignores_erroneous_rows():
+def test_clinical_fallbacks_ignore_erroneous_rows_for_list_and_source_codes():
+    from rest_framework.test import APIClient
+
     record = PatientRecordFactory()
     with suppress_patient_record_refresh():
         MeasurementFactory(
@@ -91,5 +93,13 @@ def test_patient_list_clinical_fallback_ignores_erroneous_rows():
             record.person, 'retired-code', erroneous=True)
 
     row = annotate_context(PatientRecord.objects.filter(pk=record.pk)).get()
-
     assert row.unmapped_source_code_count == 1
+
+    api = APIClient()
+    api.force_authenticate(Identity.objects.create_user(
+        email='source-codes-reader@example.test', is_staff=True))
+    response = api.get(
+        f'/api/v1/patient-records/{record.person_id}/source-codes/')
+    assert response.status_code == 200, response.data
+    assert {entry['source_value'] for entry in response.data['source_codes']} == {
+        'active-code'}
