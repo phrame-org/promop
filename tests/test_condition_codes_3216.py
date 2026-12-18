@@ -760,6 +760,7 @@ def test_shared_form_changed_code_with_disease_echo_retires_old_diagnosis(type_c
     assert old.is_erroneous is True
     active = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
     assert active.condition_concept_id == hypertension.concept_id
+    assert active.condition_role == 'secondary'
 
 
 def test_patient_condition_code_stays_pending_without_self_report_type(type_concept):
@@ -803,6 +804,161 @@ def test_snomed_direct_fallback_accepts_empty_invalid_reason(type_concept):
 
     assert failed is None
     assert resolved.concept.concept_id == asthma.concept_id
+
+
+def test_explicit_disease_title_survives_when_last_code_is_cleared(type_concept):
+    diabetes = _concept(9100236, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus', condition_code_icd_10='E11.9')
+    from omop_core.models import RecordRevision
+
+    RecordRevision.objects.create(
+        patient_record=record, field='disease',
+        new_value='Type 2 diabetes mellitus', changed_by='patient')
+    project_condition_codes(person, {'condition_code_icd_10': 'E11.9'})
+    PatientRecord.objects.filter(pk=record.pk).update(condition_code_icd_10='')
+
+    project_condition_codes(
+        person, {'condition_code_icd_10': ''},
+        previous_values={'condition_code_icd_10': 'E11.9'})
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_source_value == 'Type 2 diabetes mellitus'
+    assert not row.codings.exists()
+
+
+def test_context_only_code_does_not_reconcile_imported_blank_row(type_concept):
+    diabetes = _concept(9100237, 'Type 2 diabetes mellitus', '44054006')
+    hypertension = _concept(9100238, 'Hypertension', '38341003')
+    _approved_icd10('I10', hypertension)
+    person = PersonFactory()
+    from django.utils import timezone
+    from omop_core.signals import suppress_patient_record_refresh
+
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='I10',
+        condition_code_snomed_ct='44054006')
+    with suppress_patient_record_refresh():
+        imported = ConditionOccurrence.objects.create(
+            condition_occurrence_id=9910007, person=person,
+            condition_concept=diabetes,
+            condition_start_date=timezone.localdate(),
+            condition_type_concept=type_concept, condition_source_value='',
+        )
+
+    project_condition_codes(
+        person, {'condition_code_icd_10': 'I10'},
+        previous_values={'condition_code_icd_10': None})
+
+    imported.refresh_from_db()
+    assert imported.is_erroneous is False
+    assert imported.condition_source_value == ''
+    assert not imported.codings.exists()
+    assert ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=hypertension.concept_id,
+        is_erroneous=False).exists()
+
+
+def test_legacy_retirement_uses_revision_evidence_on_pending_retry(type_concept):
+    from django.utils import timezone
+
+    hypertension = _concept(9100239, 'Hypertension', '38341003')
+    _approved_icd10('I10', hypertension)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='I10')
+    from omop_core.models import RecordRevision
+
+    RecordRevision.objects.create(
+        patient_record=record, field='condition_code_icd_10',
+        old_value='E11.9', new_value='I10', changed_by='clinician')
+    legacy = ConditionOccurrence.objects.create(
+        condition_occurrence_id=9910008, person=person,
+        condition_concept=type_concept, condition_start_date=date(2020, 1, 1),
+        condition_type_concept=type_concept, condition_source_value='E11.9',
+    )
+
+    _sync_condition(
+        person, _pi(icd10='I10'), timezone.localdate(),
+        previous_values={'condition_code_icd_10': 'I10'},
+        write_fields={'condition_code_icd_10'})
+
+    legacy.refresh_from_db()
+    assert legacy.is_erroneous is True
+    assert ConditionOccurrence.objects.filter(
+        person=person, condition_concept_id=hypertension.concept_id,
+        is_erroneous=False).exists()
+
+
+def test_repeated_title_only_projection_reuses_occurrence(type_concept):
+    _concept(9100240, 'Breast cancer', '254837009')
+    person = PersonFactory()
+
+    _sync_condition(person, _pi(disease='Breast cancer'), date(2024, 1, 1))
+    _sync_condition(person, _pi(disease='Breast cancer'), date(2024, 1, 2))
+
+    assert ConditionOccurrence.objects.filter(person=person).count() == 1
+
+
+def test_context_only_diagnosis_is_not_attributed_to_current_patient():
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    breast = _concept(9100241, 'Breast cancer', '254837009')
+    _concept(9100243, 'Hypertension', '38341003')
+    _approved_icd10('C50.9', breast)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='C50.9',
+        condition_code_snomed_ct='38341003')
+    project_condition_codes(
+        person, {'condition_code_snomed_ct': '38341003'},
+        authorship={'type_concept_id': reported.concept_id,
+                    'patient_user_id': 'rep|1'})
+    hypertension_row = ConditionOccurrence.objects.get(
+        person=person, condition_source_value='38341003')
+
+    project_condition_codes(
+        person, {'condition_code_icd_10': 'C50.9'},
+        authorship={'type_concept_id': reported.concept_id,
+                    'patient_user_id': 'patient|1'})
+
+    assert not ProvenanceRecord.objects.filter(
+        object_id=hypertension_row.pk, source='PATIENT_SELF',
+        source_user_id='patient|1').exists()
+    assert ProvenanceRecord.objects.filter(
+        object_id=hypertension_row.pk, source='PATIENT_SELF',
+        source_user_id='rep|1').exists()
+
+
+def test_unresolved_replacement_keeps_previous_primary_coding(type_concept):
+    diabetes = _concept(9100242, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='999999',
+        condition_code_snomed_ct='44054006')
+    _sync_condition(
+        person, _pi(icd10='E11.9', snomed='44054006'), date(2024, 1, 1))
+    row = ConditionOccurrence.objects.get(person=person)
+
+    acknowledged = project_condition_codes(
+        person, {'condition_code_icd_10': '999999'},
+        previous_values={'condition_code_icd_10': 'E11.9'})
+
+    row.refresh_from_db()
+    assert acknowledged == set()
+    assert row.is_erroneous is False
+    assert row.condition_source_value == 'E11.9'
+    assert set(row.codings.values_list('source_code', 'is_primary')) == {
+        ('E11.9', True), ('44054006', False)}
 
 
 def test_retirement_migration_retires_seeded_29308_4_observation_only():

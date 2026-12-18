@@ -181,24 +181,23 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         SNOMED_FIELD: getattr(record_row, SNOMED_FIELD, None),
     }
     disease = current.get('disease')
+    disease_recorded = False
     if disease and not include_disease:
         source_text = str(disease).strip()
-        recorded = (
-            ConditionOccurrence.objects.filter(
-                person=person, confidence__isnull=True, is_erroneous=False,
-                condition_source_value=source_text[:50],
+        recorded_title = bool(
+            record_row is not None and RecordRevision.objects.filter(
+                patient_record_id=record_row.pk, field='disease',
+                new_value__iexact=source_text,
             ).exists()
-            or 'disease' in set(
-                getattr(record_row, 'user_edited_fields', None) or ())
-            or (
-                record_row is not None and RecordRevision.objects.filter(
-                    patient_record_id=record_row.pk, field='disease',
-                    new_value__iexact=source_text,
-                ).exists()
-            )
         )
-        if not recorded:
+        recorded_occurrence = ConditionOccurrence.objects.filter(
+            person=person, confidence__isnull=True, is_erroneous=False,
+            condition_source_value=source_text[:50],
+        ).exists()
+        if not (recorded_occurrence or recorded_title):
             disease = None
+        else:
+            disease_recorded = recorded_title
     values = {
         'disease': disease,
         ICD10_FIELD: current.get(ICD10_FIELD),
@@ -222,6 +221,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
             patient_user_id=authorship.get('patient_user_id'),
             write_fields=write_fields,
             previous_values=previous_values,
+            disease_recorded=disease_recorded,
         ) or []
     except Exception:
         ops_logger.warning(
