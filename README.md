@@ -5,7 +5,7 @@
 
 **PRomop** is an open-source longitudinal patient health record built on the [OMOP CDM v5.4](https://ohdsi.github.io/CommonDataModel/) with FHIR R4 ingestion. Its central feature is `PatientRecord` — a wide denormalized projection (300+ columns) derived automatically from OMOP tables that gives analytics, trial matching, and clinical decision support a single shared substrate, eliminating the repeated re-derivation of patient state across applications.
 
-Deployed across approximately 17,500 real oncology patients, with trial matching against more than 18,000 trials with structured eligibility criteria. On a synthetic 1,000-patient myeloma cohort, reading 20 eligibility fields is ~29× faster and a 20-criterion eligibility search 69–133× faster than querying raw OMOP tables directly ([preprint](https://arxiv.org/abs/2607.13947)).
+Deployed across approximately 17,500 real oncology patients, with trial matching against 19,500 actively recruiting trials. On a synthetic 1,000-patient myeloma cohort, reading 20 eligibility fields is ~29× faster and a 20-criterion eligibility search 69–133× faster than querying raw OMOP tables directly ([preprint](https://arxiv.org/abs/2607.13947)).
 
 See [paper.md](paper.md) for the full research description.
 
