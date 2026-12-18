@@ -498,15 +498,15 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         field_states[field]['resolved_obj'] = resolved
         field_states[field]['vocabulary_id'] = resolved.source_vocabulary_id
 
-    failed_fields = []
     if authored_fields is None:
         failed_fields = [
-            field for field in (ICD10_FIELD, SNOMED_FIELD)
-            if field_states[field]['raw']
+            field for field in _CONDITION_WRITER_FIELDS
+            if (field == 'disease' and disease)
+            or (field != 'disease' and field_states[field]['raw'])
         ]
     else:
         failed_fields = [
-            field for field in (ICD10_FIELD, SNOMED_FIELD)
+            field for field in _CONDITION_WRITER_FIELDS
             if field in authored_fields
         ]
 
@@ -547,6 +547,20 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                         person=person, field_name=field, type_concept=type_concept)
                     existing[field] = projection
                     previously_owned.add(upgraded.pk)
+
+            pre_edit_condition_ids = {
+                projection.condition_id for projection in existing.values()
+            }
+            pre_edit_owned_by_concept = {}
+            if pre_edit_condition_ids:
+                for condition in ConditionOccurrence.objects.filter(
+                    pk__in=pre_edit_condition_ids,
+                    is_erroneous=False,
+                    confidence__isnull=True,
+                    condition_type_concept_id=type_concept.pk,
+                ).select_related('condition_concept'):
+                    pre_edit_owned_by_concept.setdefault(
+                        condition.condition_concept_id, []).append(condition)
 
             # Build the authored transitions.
             targets = {}
@@ -616,15 +630,25 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                         condition__confidence__isnull=True,
                     ).select_related('condition')
                 )
-                candidates = []
+                candidate_map = {
+                    condition.pk: condition
+                    for condition in pre_edit_owned_by_concept.get(concept.pk, [])
+                }
                 for projection in active_projections:
                     condition = projection.condition
+                    candidate_map[condition.pk] = condition
+                candidates = []
+                for condition in candidate_map.values():
                     if condition.condition_concept_id != concept.pk:
                         continue
-                    if key[0] == 'source':
-                        if ((condition.condition_source_value or '').strip().casefold()
-                                != target0['source_value'].casefold()):
-                            continue
+                    if (condition.condition_type_concept_id != type_concept.pk
+                            or condition.is_erroneous
+                            or condition.confidence is not None):
+                        continue
+                    if key[0] == 'source' and (
+                            (condition.condition_source_value or '').strip().casefold()
+                            != target0['source_value'].casefold()):
+                        continue
                     candidates.append(condition)
                 if candidates:
                     condition = min(
@@ -807,10 +831,13 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
         for field in failed_fields:
             if field in already:
                 continue
-            state = field_states[field]
+            state = field_states.get(field)
+            if state is None:
+                vocabulary, raw = '', disease[:50]
+            else:
+                vocabulary, raw = state['vocabulary_id'], state['raw']
             unresolved.append(UnresolvedConditionCode(
-                field, state['vocabulary_id'], state['raw'],
-                'condition projection failed'))
+                field, vocabulary, raw, 'condition projection failed'))
     return unresolved
 
 def _sync_demographics(person, patient_info, changed_data: dict = None) -> None:

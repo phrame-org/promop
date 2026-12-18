@@ -167,7 +167,7 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     """
     acknowledged = set()
     from omop_core.services.condition_codes import (
-        CONDITION_CODE_FIELDS, project_condition_codes,
+        CONDITION_CODE_FIELDS, CONDITION_WRITER_FIELDS, project_condition_codes,
     )
     condition_edits = {
         name: direct[name] for name in CONDITION_CODE_FIELDS
@@ -192,7 +192,7 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     # gets there must not take the saved answer with it.
     for name, projection in projections.items():
         if (name not in direct or not projection
-                or name in condition_edits or name == 'disease'):
+                or name in CONDITION_WRITER_FIELDS):
             continue
         if patient_author and not authorship and name in PINNED_PROJECTION_FIELDS:
             # Without 32865 the patient's fact cannot be told apart from a
@@ -1697,12 +1697,10 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             name for name in direct
             if name in CONDITION_CODE_FIELDS
             and direct[name] == previous_direct.get(name)
-            and name not in pending_fields
         }
         disease_echo = (
             'disease' in direct
             and direct['disease'] == previous_direct.get('disease')
-            and 'disease' not in pending_fields
         )
         disease_echoes = {'disease'} if disease_echo else set()
         disease_edited = 'disease' in direct and not disease_echo

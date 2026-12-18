@@ -1157,6 +1157,157 @@ def test_shared_form_disease_edit_creates_and_clears_binding(type_concept):
     assert not row.projections.exists()
 
 
+def test_clearing_disease_derived_from_import_stays_unacknowledged(type_concept):
+    from omop_core.signals import suppress_patient_record_refresh
+
+    breast = _concept(9100250, 'Breast cancer', '254837009')
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer')
+    with suppress_patient_record_refresh():
+        ConditionOccurrence.objects.create(
+            condition_occurrence_id=9910010, person=person,
+            condition_concept=breast,
+            condition_start_date=date(2020, 1, 1),
+            condition_type_concept=type_concept,
+            condition_source_value='Breast cancer',
+        )
+
+    acknowledged = project_condition_codes(
+        person, {'disease': ''}, include_disease=True)
+
+    assert 'disease' not in acknowledged
+    assert ConditionOccurrence.objects.filter(
+        pk=9910010, is_erroneous=False).exists()
+
+
+def test_disease_projection_failure_is_reported_and_rolled_back(type_concept):
+    breast = _concept(9100251, 'Breast cancer', '254837009')
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(), disease=None)
+
+    acknowledged = project_condition_codes(
+        person, {'disease': 'Breast cancer'}, include_disease=True,
+        authorship={'patient_user_id': 'x' * 300})
+
+    assert acknowledged == set()
+    assert not ConditionOccurrence.objects.filter(person=person).exists()
+    assert not ConditionProjection.objects.filter(person=person).exists()
+    assert breast.pk
+
+
+def test_switching_coding_system_keeps_occurrence_identity(type_concept):
+    diabetes = _concept(9100252, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='',
+        condition_code_snomed_ct='44054006')
+    _sync_condition(person, _pi(icd10='E11.9'), date(2024, 1, 1))
+    row = ConditionOccurrence.objects.get(person=person)
+
+    acknowledged = project_condition_codes(
+        person,
+        {'condition_code_icd_10': '', 'condition_code_snomed_ct': '44054006'},
+        previous_values={'condition_code_icd_10': 'E11.9'})
+
+    row.refresh_from_db()
+    assert {'condition_code_icd_10', 'condition_code_snomed_ct'} <= acknowledged
+    assert ConditionOccurrence.objects.filter(person=person).count() == 1
+    assert row.condition_start_date == date(2024, 1, 1)
+    assert row.is_erroneous is False
+    assert row.condition_source_value == '44054006'
+    assert set(row.codings.values_list('source_code', 'is_primary')) == {
+        ('44054006', True)}
+
+
+def test_retired_diagnosis_excluded_from_derivation_and_fhir_export(type_concept):
+    from omop_core.services.fhir_export import build_fhir_bundle
+    from omop_core.services.patient_record_service import (
+        _build_snapshot, refresh_patient_record,
+    )
+
+    breast = _concept(9100253, 'Breast cancer', '254837009')
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='254837009')
+    project_condition_codes(
+        person, {'condition_code_snomed_ct': '254837009'})
+    row = ConditionOccurrence.objects.get(person=person)
+    ConditionOccurrence.objects.filter(pk=row.pk).update(is_erroneous=True)
+
+    assert not any(
+        condition.pk == row.pk for condition in _build_snapshot(person).conditions)
+    refreshed = refresh_patient_record(person)
+    assert not refreshed.disease
+    bundle = build_fhir_bundle(person)
+    assert not any(
+        entry['resource']['resourceType'] == 'Condition'
+        for entry in bundle['entry'])
+    assert breast.pk
+
+
+def test_unchanged_pending_code_echo_is_not_retried_under_new_author(type_concept):
+    diabetes = _concept(9100254, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('999999', diabetes)
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='999999',
+        user_edited_fields=['condition_code_icd_10'])
+
+    apply_patient_form_patch(person, {'condition_code_icd_10': '999999'})
+
+    assert not ConditionOccurrence.objects.filter(person=person).exists()
+    record = PatientRecord.objects.get(person=person)
+    assert 'condition_code_icd_10' in record.user_edited_fields
+
+
+def test_generic_curated_disease_mapping_cannot_backfill(type_concept):
+    from omop_core.services.omop_projection import project_field_to_omop
+
+    observation = _concept(
+        9100255, 'Diagnosis', '29308-4',
+        vocabulary_id='LOINC', domain_id='Observation')
+    mapping = FieldConceptMapping.objects.create(
+        field_name='disease', concept=observation,
+        vocabulary_id='LOINC', concept_code='29308-4',
+        omop_table='Observation', status='approved',
+    )
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Breast cancer', user_edited_fields=['disease'])
+
+    assert project_field_to_omop(mapping) == 0
+    assert not ConditionOccurrence.objects.filter(person=person).exists()
+
+
+def test_shared_form_code_echo_cannot_use_generic_alternate_mapping(type_concept):
+    from omop_core.models import Observation
+
+    observation = _concept(
+        9100256, 'Diagnosis', '29308-4',
+        vocabulary_id='LOINC', domain_id='Observation')
+    FieldConceptMapping.objects.create(
+        field_name='condition_code_icd_10', concept=observation,
+        vocabulary_id='LOINC', concept_code='29308-4',
+        omop_table='Observation', status='approved',
+    )
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease=None, condition_code_icd_10='E11.9')
+
+    apply_patient_form_patch(person, {'condition_code_icd_10': 'E11.9'})
+
+    assert not Observation.objects.filter(person=person).exists()
+
+
 def test_retirement_migration_retires_seeded_29308_4_observation_only():
     import importlib
     from django.apps import apps

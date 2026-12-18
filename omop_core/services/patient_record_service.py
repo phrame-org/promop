@@ -1531,7 +1531,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     conditions = list(
         ConditionOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, is_erroneous=False)
         .select_related('condition_concept', 'condition_status_concept')
         .order_by('-condition_start_date')
     )

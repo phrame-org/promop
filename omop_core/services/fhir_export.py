@@ -377,7 +377,7 @@ def build_fhir_bundle(person: Person, add_resources=None) -> dict[str, Any]:
     # --- ConditionOccurrence → Condition ---
     conditions = (
         ConditionOccurrence.objects
-        .filter(person=person, **real)
+        .filter(person=person, is_erroneous=False, **real)
         .select_related("condition_concept", "condition_concept__vocabulary")
     )
     for cond in conditions:

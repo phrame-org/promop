@@ -233,7 +233,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         _PDL1_ASSAY_BY_LOINC,
         _pdl1_assay_winner,
     )
-    from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
+    from omop_core.services.condition_codes import CONDITION_WRITER_FIELDS
     from omop_core.services.clinical_units import (
         BLOOD_COUNT_FIELDS, LEGACY_COUNT_ALIASES, blood_count_projection,
     )
@@ -249,7 +249,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         field.name: field for field in PatientRecord._meta.concrete_fields
         if field.name in PATIENT_RECORD_OMOP_MAPPED_FIELDS
         and field.name not in RECORD_ONLY_ANSWER_FIELDS
-        and field.name not in CONDITION_CODE_FIELDS
+        and field.name not in CONDITION_WRITER_FIELDS
         and field.name not in get_serializer_read_only_fields()
         and field.name not in _LIFECYCLE_FIELDS
         and field.name not in _WRITE_RECIPE_INCOMPLETE
@@ -514,8 +514,8 @@ def project_field_to_omop(mapping) -> int:
         # The pending JSON/revision log does not preserve per-attribute fact
         # authorship. Curation cannot turn a patient answer into an EHR fact.
         return 0
-    from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
-    if mapping.field_name in CONDITION_CODE_FIELDS:
+    from omop_core.services.condition_codes import CONDITION_WRITER_FIELDS
+    if mapping.field_name in CONDITION_WRITER_FIELDS:
         return 0
     if uses_dedicated_writer(mapping.field_name):
         # Curation is not evidence of who authored pending projection values.

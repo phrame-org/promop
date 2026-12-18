@@ -22,6 +22,7 @@ from omop_core.models import Concept, SourceCodeConceptMapping
 ICD10_FIELD = 'condition_code_icd_10'
 SNOMED_FIELD = 'condition_code_snomed_ct'
 CONDITION_CODE_FIELDS = frozenset({ICD10_FIELD, SNOMED_FIELD})
+CONDITION_WRITER_FIELDS = frozenset({'disease', ICD10_FIELD, SNOMED_FIELD})
 ops_logger = logging.getLogger('omop.ops')
 ICD10_VOCABULARIES = ('ICD10CM', 'ICD10')
 SNOMED_VOCABULARY = 'SNOMED'
@@ -223,4 +224,19 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
             'Condition projection failed: fields=%s', sorted(edits))
         return set()
     failed = {item.field for item in unresolved}
-    return set(edits) - failed
+    acknowledged = set(edits) - failed
+    if 'disease' in acknowledged:
+        from omop_core.services.patient_record_service import (
+            _canonicalize_disease, _get_disease_data,
+        )
+
+        def normalized(value):
+            text = str(value or '').strip()
+            return (
+                _canonicalize_disease(text) if text else ''
+            ).strip().casefold()
+
+        derived = (_get_disease_data(person) or {}).get('disease')
+        if normalized(derived) != normalized(edits.get('disease')):
+            acknowledged.discard('disease')
+    return acknowledged
