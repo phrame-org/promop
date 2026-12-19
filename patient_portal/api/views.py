@@ -5479,6 +5479,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         from omop_core.services import wearable_rows as device_rows
         from omop_core.services.mappings import (
             WEARABLE_ARTIFACT_BOUNDS,
+            WEARABLE_DEVICE_ONLY_UNITS,
             WEARABLE_PHONE_UNITS,
             WEARABLE_TYPE_CONCEPT_ID,
         )
@@ -5565,6 +5566,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'basal_energy': 'kcal',
             'body_mass': 'kg',
             **WEARABLE_PHONE_UNITS,
+            **WEARABLE_DEVICE_ONLY_UNITS,
+            'sleep_efficiency': '%',
+            'total_energy': 'kcal',
             'sleep_awake': 'h',
             'hr_24h_mean': '/min',
             'hr_24h_max': '/min',

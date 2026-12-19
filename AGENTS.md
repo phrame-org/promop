@@ -1612,6 +1612,18 @@ since the phone sync stores them under the same concepts.
   has no row. **An existing instance needs
   `manage.py seed_wearable_device_mappings` run once** (it is not a migration), or the new codes
   are stored unresolved until a curator maps them.
+- **Oura and WHOOP: what two devices report has a 30-day field, what one reports is stored only** (#3290,
+  after #3227 removed the single-device fields). Sleep efficiency (`sleep_efficiency_pct_avg_30d`,
+  Oura `efficiency`, WHOOP `sleep_efficiency_percentage`, local concept `phrame-wear-sleep-efficiency`) and
+  total energy (`total_energy_per_day_30d`, Oura `total_calories`, WHOOP cycle `kilojoule` / 4.184, LOINC
+  41979-6) are read by both. `WEARABLE_DEVICE_ONLY_METRICS` (`mappings.py`) holds the metrics with no
+  field: `skin_temperature` (WHOOP, an absolute figure, LOINC 39106-0), `skin_temperature_deviation`
+  (Oura, a difference from the person's baseline, which 39106-0 does not mean, so a local concept),
+  `breathing_disturbance_index`, `sleep_debt`, `sleep_consistency`. A deviation and an absolute
+  temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
+  seeded *proposed*, a curator approves them. Oura's temperature comes from `daily_readiness`, a fifth
+  required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
+  **An existing instance needs `manage.py seed_wearable_device_mappings` run once** after the deploy.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
   before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
   tab says so. A refused series never holds the sync window back (it is not in `unavailable`).
