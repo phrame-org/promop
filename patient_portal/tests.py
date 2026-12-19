@@ -19564,7 +19564,7 @@ class GarminSyncEndpointTest(TestCase):
             body={'api_key': f'  {self.KEY} ', 'days': 7, 'end_date': self.day.isoformat()})
 
         start = self.day - timedelta(days=6)
-        fetch.assert_called_once_with(self.KEY, start, self.day)
+        fetch.assert_called_once_with(self.KEY, start, self.day, sessions=[])
         self.assertEqual(resp.data, {
             'samples_created': 4, 'duplicates_skipped': 0, 'replaced': 0,
             'unmapped_samples': 0, 'unmapped_metrics': [],
@@ -19605,7 +19605,7 @@ class GarminSyncEndpointTest(TestCase):
         resp, fetch = self._sync([])
         today = timezone.now().date()
         fetch.assert_called_once_with(
-            self.KEY, today - timedelta(days=30), today - timedelta(days=1))
+            self.KEY, today - timedelta(days=30), today - timedelta(days=1), sessions=[])
         self.assertEqual(resp.data['samples_created'], 0)
         self.assertEqual(resp.data['replaced'], 0)
         self.assertEqual(resp.data['end_date'], (today - timedelta(days=1)).isoformat())
