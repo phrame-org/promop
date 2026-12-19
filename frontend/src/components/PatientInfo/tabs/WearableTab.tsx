@@ -19,8 +19,6 @@ import UploadsList, { type UploadRecord } from './UploadsList';
 import { pendingClause } from './wearableResult';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 
-const ACTIVITY_TREND_OPTIONS = ['improving', 'stable', 'declining', 'insufficient_data'];
-
 interface Props {
   formData: Record<string, unknown>;
   // onChange is accepted for API consistency with other tabs but not invoked —
@@ -574,20 +572,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.workout_minutes_per_day_30d}
             onChange={() => {}}
           />
-          <div className="sm:col-span-2">
-          <MetricField
-            label="Activity Trend"
-            name="activity_trend_30d"
-            descriptor={descriptors.activity_trend_30d}
-            showReason={false}
-            // "Insufficient data" is the absence of a trend, not a reading to accept.
-            showAccepted={formData?.activity_trend_30d !== 'insufficient_data'}
-            type="select"
-            value={formData?.activity_trend_30d}
-            options={ACTIVITY_TREND_OPTIONS}
-            onChange={() => {}}
-          />
-          </div>
           <MetricField
             label="Distance (km/day)"
             name="distance_km_per_day_30d"
