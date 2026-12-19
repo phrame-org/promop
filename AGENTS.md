@@ -1470,6 +1470,14 @@ sentence on what the section's numbers show and two or three specific, doable re
   asked with its bearer token like `wearable-summary/`: same answer, same cache, that token's own
   record, so the notes do not depend on a web session that can lapse. It costs one `series()` read per
   field with a value on a miss, about a hundred queries.
+- **Workouts tab** (`omop_core/services/workouts.py`, model `WearableWorkout`, one row per
+  `(person, source, external_id)`): the individual sessions behind the day totals, written beside them by the
+  phone sync (`workouts` items: the iPhone SDK's `type`/`values`, or the Android app's flat `activityType`,
+  `distanceMeters`, `activeEnergyKcal`, `averageHeartRate`, `maxHeartRate`), the Oura and WHOOP syncs, and the
+  Garmin Connect key sync. Read as `{"workouts": [...]}` (newest first, 90 days, 300 at most) from
+  `GET /api/v1/patient-records/<id>/workouts/` (web session, as `wearable-summaries/`) and
+  `GET /api/v1/sdk/users/<user_id>/workouts/` (phone token, as `wearable-summary/`). Only sessions synced after
+  this shipped are listed; a past sync is read again to fill them in.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
