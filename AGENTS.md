@@ -1478,6 +1478,7 @@ sentence on what the section's numbers show and two or three specific, doable re
   `GET /api/v1/patient-records/<id>/workouts/` (web session, as `wearable-summaries/`) and
   `GET /api/v1/sdk/users/<user_id>/workouts/` (phone token, as `wearable-summary/`). Only sessions synced after
   this shipped are listed; a past sync is read again to fill them in.
+- The activity trend (steps, first half of the window against the second) is not shown or sent to Claude: the steps tile's chart says the same. The server still computes and stores it.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
