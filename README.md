@@ -5,7 +5,7 @@
 
 **PRomop** is an open-source longitudinal patient health record built on the [OMOP CDM v5.4](https://ohdsi.github.io/CommonDataModel/) with FHIR R4 ingestion. Its central feature is `PatientRecord` — a wide denormalized projection (300+ columns) derived automatically from OMOP tables that gives analytics, trial matching, and clinical decision support a single shared substrate, eliminating the repeated re-derivation of patient state across applications.
 
-Deployed across approximately 17,500 real oncology patients, with trial matching against 19,000 actively recruiting trials. Benchmarks show a [~37× speedup](https://arxiv.org/abs/2607.13947) for eligibility screening compared to querying raw OMOP tables directly.
+Deployed across approximately 17,500 real oncology patients, with trial matching against 19,500 actively recruiting trials. On a synthetic 1,000-patient myeloma cohort, reading 20 eligibility fields is ~29× faster and a 20-criterion eligibility search 69–133× faster than querying raw OMOP tables directly ([preprint](https://arxiv.org/abs/2607.13947)).
 
 See [paper.md](paper.md) for the full research description.
 
@@ -45,9 +45,9 @@ Not on a Mac? See the [Linux setup guide](docs/linux-setup.md). Prefer Docker? S
 
 ### Prerequisites
 
-- Python 3.11+
-- Node.js 18+
-- PostgreSQL 14+
+- Python 3.12 (3.11 is not supported)
+- Node.js 22 or 24 (CI uses 24; see `frontend/.nvmrc`)
+- PostgreSQL 18 with the `pgvector` extension (`brew install postgresql@18 pgvector`)
 
 ### 1. Clone and create virtual environment
 
@@ -63,16 +63,21 @@ pip install -r requirements.txt
 
 ```bash
 # Start PostgreSQL (Homebrew)
-brew services start postgresql@14
+brew services start postgresql@18
 
 # Create role and databases (run once)
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U $(whoami) -d postgres \
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U $(whoami) -d postgres \
   -c "CREATE ROLE postgres WITH SUPERUSER CREATEDB CREATEROLE LOGIN;"
 
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d postgres \
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U postgres -d postgres \
   -c "CREATE DATABASE promop_dev OWNER postgres;" \
   -c "CREATE DATABASE promop_test OWNER postgres;"
 ```
+
+> **Before running the test suite**, enable `pg_trgm` and `vector` (pgvector) on `template1`
+> once; the command is under [Running tests](#running-tests) below. Note that `npm ci` runs a
+> `prepare` script that installs git hooks into your clone (`scripts/install-hooks.sh`);
+> use `npm ci --ignore-scripts` to skip it.
 
 ### 3. Prepare the schema for the Athena vocabulary
 
@@ -184,13 +189,14 @@ cd frontend && npm test -- --run
 
 The pytest suite runs with `--no-migrations`, so its database is built by reflecting model state.
 That recreates `concept`'s GIN trigram index during `CREATE TABLE`, before any fixture could
-enable the extension — so `pg_trgm` must already exist on `template1`, which every new test
+enable the extension — so `pg_trgm` and `vector` (pgvector) must already exist on `template1`, which every new test
 database is cloned from. Without this, every pytest test errors with
 `operator class "gin_trgm_ops" does not exist`:
 
 ```bash
-PATH="/opt/homebrew/opt/postgresql@14/bin:$PATH" psql -U postgres -d template1 \
-  -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH" psql -U postgres -d template1 \
+  -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" \
+  -c "CREATE EXTENSION IF NOT EXISTS vector"
 ```
 
 ---
@@ -203,7 +209,7 @@ See [Synthetic patient generation](docs/SYNTHETIC_PATIENT_GENERATION.md) for ins
 
 ## Reproducing Benchmark Results
 
-See **[docs/reproducing-benchmark-results.md](docs/reproducing-benchmark-results.md)** for step-by-step instructions to reproduce the trial-eligibility and full PatientRecord benchmarks from the paper. Two routes: import the published 1,000-patient cohort from Zenodo ([10.5281/zenodo.21430170](https://doi.org/10.5281/zenodo.21430170)), or generate an equivalent one locally with Synthea. Both cohorts are fully synthetic. Includes a complete reference table of every OMOP source (LOINC code, concept name filter, source-value alias) that feeds each PatientRecord column.
+See **[docs/reproducing-benchmark-results.md](docs/reproducing-benchmark-results.md)** for step-by-step instructions to reproduce the trial-eligibility and full PatientRecord benchmarks from the paper. Two routes: import the published 1,000-patient myeloma cohort from Zenodo ([10.5281/zenodo.25015583](https://doi.org/10.5281/zenodo.25015583)); use this one for the paper's figures, or generate an equivalent one locally with Synthea. Both cohorts are fully synthetic. Includes a complete reference table of every OMOP source (LOINC code, concept name filter, source-value alias) that feeds each PatientRecord column.
 
 ---
 
