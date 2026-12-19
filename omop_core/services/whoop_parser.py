@@ -13,6 +13,10 @@ What is read, onto the metric keys the other devices use:
 * ``sleep``: time asleep and in each stage, time awake and time in bed, added
   over the sleeps that ended on a day (naps included), and the breathing rate
   of the day's longest sleep that is not a nap;
+* ``cycle`` also gives its whole energy (``kilojoule``, stored as ``total_energy`` in kcal);
+  ``recovery`` the night's skin temperature (``skin_temperature``); and the longest sleep that
+  is not a nap its efficiency, consistency and the sleep debt it carried (``sleep_efficiency``,
+  ``sleep_consistency``, ``sleep_debt``);
 * ``cycle`` also gives ``steps``: its ``step_count``, from waking to the next
   waking, so it can differ from a midnight-to-midnight count.
 * ``workout``: the minutes from start to end, added over the day they began on,
@@ -26,8 +30,7 @@ A day is a local day: the record's instant moved by its ``timezone_offset``
 to the next, so it begins the evening before the day it describes: its day is
 the local date twelve hours after its start.
 
-Not read: WHOOP's own scores (recovery, strain, sleep performance), skin
-temperature, energy, and the body measurements and profile. Blood pressure is not
+Not read: WHOOP's own scores (recovery, strain, sleep performance), workout energy and distance, and the body measurements and profile. Blood pressure is not
 in WHOOP's API at all.
 """
 import re
@@ -42,6 +45,7 @@ SCORED = 'SCORED'
 CYCLE_DAY_SHIFT = timedelta(hours=12)
 _OFFSET = re.compile(r'([+-])(\d{2}):?(\d{2})')
 _MS_PER_HOUR = 3_600_000.0
+KILOJOULES_PER_KCAL = 4.184
 
 # stage_summary field -> the metric its hours are stored as.
 _STAGES = (
@@ -122,8 +126,11 @@ def _collect_cycles(cycles, daily) -> None:
         day = _local_day(start, _offset(cycle.get('timezone_offset')), CYCLE_DAY_SHIFT)
         if day is None or (day in longest and longest[day] >= end - start):
             continue
+        kilojoule = _figure(score.get('kilojoule'))
         figures = {'hr_24h_mean': _figure(score.get('average_heart_rate')),
-                   'hr_24h_max': _figure(score.get('max_heart_rate'))}
+                   'hr_24h_max': _figure(score.get('max_heart_rate')),
+                   # The cycle's whole expenditure, resting and active, in kcal.
+                   'total_energy': kilojoule / KILOJOULES_PER_KCAL if kilojoule else None}
         if not any(figures.values()):
             continue
         longest[day] = end - start
@@ -167,7 +174,7 @@ def _collect_recoveries(recoveries, cycle_days, sleep_days, daily) -> None:
         if day is None:
             continue
         for metric, key in (('resting_hr', 'resting_heart_rate'), ('hrv_rmssd', 'hrv_rmssd_milli'),
-                            ('spo2', 'spo2_percentage')):
+                            ('spo2', 'spo2_percentage'), ('skin_temperature', 'skin_temp_celsius')):
             value = _figure(score.get(key))
             if value is not None:
                 # One recovery per cycle: a repeated day is the later record.
@@ -195,8 +202,14 @@ def _collect_sleeps(sleeps, daily) -> None:
         asleep = sum(_figure(stages.get(key)) or 0.0 for key in _ASLEEP)
         if day is None or asleep <= 0:
             continue
+        needed = score.get('sleep_needed')
+        debt = needed.get('need_from_sleep_debt_milli') if isinstance(needed, dict) else None
         by_day[day].append({'asleep': asleep, 'stages': stages, 'nap': sleep.get('nap') is True,
-                            'breath': _figure(score.get('respiratory_rate'))})
+                            'breath': _figure(score.get('respiratory_rate')),
+                            'efficiency': _figure(score.get('sleep_efficiency_percentage')),
+                            'consistency': _figure(score.get('sleep_consistency_percentage')),
+                            # 0 is a figure here: a night with no debt to make up.
+                            'debt': _number(debt) / _MS_PER_HOUR if _number(debt) is not None and _number(debt) >= 0 else None})
     for day, sessions in by_day.items():
         daily['sleep_duration'][day].append(sum(s['asleep'] for s in sessions) / _MS_PER_HOUR)
         for key, metric in _STAGES:
@@ -208,6 +221,10 @@ def _collect_sleeps(sleeps, daily) -> None:
             main = max(nights, key=lambda s: s['asleep'])
             if main['breath'] is not None:
                 daily['respiratory_rate'][day].append(main['breath'])
+            for metric, key in (('sleep_efficiency', 'efficiency'), ('sleep_consistency', 'consistency'),
+                                ('sleep_debt', 'debt')):
+                if main[key] is not None:
+                    daily[metric][day].append(main[key])
 
 
 # WHOOP's heart-rate zones of a workout (``zone_durations``): zone 3 begins at

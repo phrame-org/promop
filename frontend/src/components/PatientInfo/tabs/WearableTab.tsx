@@ -629,6 +629,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
+            label="Total Energy (kcal/day)"
+            name="total_energy_per_day_30d"
+            descriptor={descriptors.total_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.total_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
             label="Sedentary Time (hours/day)"
             name="sedentary_hours_per_day_30d"
             descriptor={descriptors.sedentary_hours_per_day_30d}
@@ -701,6 +711,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.time_in_bed_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Sleep Efficiency (%)"
+            name="sleep_efficiency_pct_avg_30d"
+            descriptor={descriptors.sleep_efficiency_pct_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sleep_efficiency_pct_avg_30d}
             onChange={() => {}}
           />
         </SortableMetricGrid>

@@ -4411,6 +4411,8 @@ class PatientRecord(models.Model):
     muscle_mass_kg_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean muscle mass from a scale over last 30 days (kg)")
     bone_mass_kg_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean bone mass from a scale over last 30 days (kg)")
     workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
+    sleep_efficiency_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly sleep efficiency (time asleep as a share of time in bed) over last 30 days (%)")
+    total_energy_per_day_30d = models.DecimalField(max_digits=6, decimal_places=0, blank=True, null=True, help_text="Mean daily total energy expenditure, resting and active, over last 30 days (kcal)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)

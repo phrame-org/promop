@@ -7,6 +7,9 @@ import pytest
 from omop_core.services.whoop_parser import samples_from_records
 
 HOUR = 3_600_000
+# What a scored night also carries: efficiency, consistency and the debt it started with.
+NIGHT = {'sleep_efficiency_percentage': 91.5, 'sleep_consistency_percentage': 80,
+         'sleep_needed': {'need_from_sleep_debt_milli': HOUR // 2}}
 
 
 def by_metric(samples):
@@ -28,10 +31,11 @@ def recovery(cycle_id=1, state='SCORED', created='2026-11-02T12:00:00.000Z', **s
 
 
 def sleep(end='2026-11-02T11:30:00.000Z', start='2026-11-02T03:30:00.000Z', offset='-05:00', nap=False,
-          state='SCORED', breath=15.2, light=4, deep=1.5, rem=2, awake=0.5, in_bed=8):
+          state='SCORED', breath=15.2, light=4, deep=1.5, rem=2, awake=0.5, in_bed=8, extra=None):
     return {'id': 'x', 'start': start, 'end': end, 'timezone_offset': offset, 'nap': nap,
             'score_state': state,
             'score': {'respiratory_rate': breath, 'sleep_performance_percentage': 90,
+                      **(extra or {}),
                       'stage_summary': {
                           'total_in_bed_time_milli': in_bed * HOUR, 'total_awake_time_milli': awake * HOUR,
                           'total_light_sleep_time_milli': light * HOUR,
@@ -48,7 +52,7 @@ def workout(start='2026-11-02T22:00:00.000Z', end='2026-11-02T22:45:00.000Z', of
 
 def test_every_metric_of_a_day_is_read_and_no_proprietary_score():
     got = by_metric(samples_from_records({
-        'cycle': [cycle()], 'recovery': [recovery()], 'sleep': [sleep()], 'workout': [workout()]}))
+        'cycle': [cycle()], 'recovery': [recovery()], 'sleep': [sleep(extra=NIGHT)], 'workout': [workout()]}))
     assert got == {
         ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151,
         ('resting_hr', '2026-11-02'): 52, ('hrv_rmssd', '2026-11-02'): 48.25, ('spo2', '2026-11-02'): 96.5,
@@ -57,6 +61,9 @@ def test_every_metric_of_a_day_is_read_and_no_proprietary_score():
         ('sleep_awake', '2026-11-02'): 0.5, ('sleep_time_in_bed', '2026-11-02'): 8,
         ('respiratory_rate', '2026-11-02'): 15.2,
         ('workout_minutes', '2026-11-02'): 45,
+        ('total_energy', '2026-11-02'): 1912.05, ('skin_temperature', '2026-11-02'): 33.7,
+        ('sleep_efficiency', '2026-11-02'): 91.5, ('sleep_consistency', '2026-11-02'): 80,
+        ('sleep_debt', '2026-11-02'): 0.5,
     }
 
 
@@ -135,7 +142,8 @@ def test_an_open_cycle_gives_no_heart_rate_but_still_dates_its_recovery():
     # Today's cycle has not ended; its recovery was scored this morning.
     got = by_metric(samples_from_records({'cycle': [cycle(end=None, state='PENDING_SCORE')],
                                           'recovery': [recovery()]}))
-    assert set(got) == {('resting_hr', '2026-11-02'), ('hrv_rmssd', '2026-11-02'), ('spo2', '2026-11-02')}
+    assert set(got) == {('resting_hr', '2026-11-02'), ('hrv_rmssd', '2026-11-02'), ('spo2', '2026-11-02'),
+                        ('skin_temperature', '2026-11-02')}
 
 
 def test_a_recovery_whose_cycle_was_not_read_is_dated_by_its_creation_in_utc():
@@ -222,7 +230,8 @@ def test_zero_and_missing_figures_are_no_figure():
         'sleep': [sleep(breath=0, awake=0, in_bed=0, deep=0)],
     }))
     assert got == {('hrv_rmssd', '2026-11-02'): 41, ('sleep_duration', '2026-11-02'): 6,
-                   ('sleep_light_duration', '2026-11-02'): 4, ('sleep_rem_duration', '2026-11-02'): 2}
+                   ('sleep_light_duration', '2026-11-02'): 4, ('sleep_rem_duration', '2026-11-02'): 2,
+                   ('skin_temperature', '2026-11-02'): 33.7, ('total_energy', '2026-11-02'): 1912.05}
     # A sleep with no time asleep is no sleep.
     assert samples_from_records({'sleep': [sleep(light=0, deep=0, rem=0)]}) == []
 
@@ -242,7 +251,26 @@ def test_two_cycles_on_one_day_are_the_longer_ones_figures():
                   average_heart_rate=99, max_heart_rate=120)
     for order in ([cycle(), short], [short, cycle()]):
         assert by_metric(samples_from_records({'cycle': order})) == {
-            ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151}
+            ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151,
+            ('total_energy', '2026-11-02'): 1912.05}
+
+
+def test_a_nap_gives_no_efficiency_consistency_or_debt():
+    got = by_metric(samples_from_records({'sleep': [sleep(nap=True, extra=NIGHT)]}))
+    assert not {key for key in got if key[0] in ('sleep_efficiency', 'sleep_consistency', 'sleep_debt')}
+
+
+def test_a_night_with_no_debt_is_a_zero_debt_but_a_missing_figure_is_none():
+    owed = lambda **score: by_metric(samples_from_records({'sleep': [sleep(extra=score)]}))
+    assert owed(sleep_needed={'need_from_sleep_debt_milli': 0})[('sleep_debt', '2026-11-02')] == 0
+    assert ('sleep_debt', '2026-11-02') not in owed(sleep_needed={})
+    assert ('sleep_debt', '2026-11-02') not in owed(sleep_needed={'need_from_sleep_debt_milli': -5})
+
+
+def test_the_energy_of_a_cycle_is_its_kilojoules_in_kcal():
+    got = by_metric(samples_from_records({'cycle': [cycle(kilojoule=4184)]}))
+    assert got[('total_energy', '2026-11-02')] == 1000
+    assert ('total_energy', '2026-11-02') not in by_metric(samples_from_records({'cycle': [cycle(kilojoule=0)]}))
 
 
 MALFORMED = [

@@ -194,3 +194,28 @@ def test_equivalent_walking_distance_is_stored_in_km():
     values = by_metric(parse_oura_export(rows.encode(), 'dailyactivity.csv'))
     assert values[('distance', date(2024, 7, 1))] == 6.5
     assert ('distance', date(2024, 7, 2)) not in values
+
+
+def test_efficiency_energy_temperature_and_breathing_are_read_once_a_day():
+    day = date(2026, 11, 20)
+    values = by_metric(oura_parser.samples_from_documents({
+        'activity': [{'day': '2026-11-20', 'steps': 5000, 'active_calories': 400, 'total_calories': 2500}],
+        'sleep': [
+            {'day': '2026-11-20', 'type': 'long_sleep', 'total_sleep_duration': 27000, 'efficiency': 88},
+            {'day': '2026-11-20', 'type': 'late_nap', 'total_sleep_duration': 1800, 'efficiency': 60},
+        ],
+        'readiness': [{'day': '2026-11-20', 'temperature_deviation': -0.35, 'score': 80}],
+        'spo2': [{'day': '2026-11-20', 'spo2_percentage': {'average': 97.1}, 'breathing_disturbance_index': 0}],
+    }))
+    assert values[('total_energy', day)] == 2500.0
+    # The longest session's own, not the nap's and not an average of the two.
+    assert values[('sleep_efficiency', day)] == 88.0
+    assert values[('skin_temperature_deviation', day)] == -0.35
+    # A quiet night is a 0, not a missing figure.
+    assert values[('breathing_disturbance_index', day)] == 0.0
+    assert ('skin_temperature', day) not in values
+
+
+def test_a_readiness_row_without_a_temperature_gives_none():
+    assert by_metric(oura_parser.samples_from_documents(
+        {'readiness': [{'day': '2026-11-20', 'score': 80, 'temperature_deviation': None}]})) == {}
