@@ -1623,7 +1623,8 @@ since the phone sync stores them under the same concepts.
   temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
   seeded *proposed*, a curator approves them. Oura's temperature comes from `daily_readiness`, a fifth
   required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
-  **An existing instance needs `manage.py seed_wearable_device_mappings` run once** after the deploy.
+  Migration 0405 seeds these nine mapping rows (proposed), so no manual seed run is needed; a row whose
+  concept is not loaded is skipped and `seed_wearable_device_mappings` adds it later.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
   before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
   tab says so. A refused series never holds the sync window back (it is not in `unavailable`).
