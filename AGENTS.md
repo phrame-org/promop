@@ -1186,6 +1186,16 @@ not merged, with or without `--prune`: a field both instances have takes the
 source's scope, base included. A field or a Disease Category that exists only
 on this instance keeps what it has.
 
+`--wearables` is the narrow form: only the Wearables tab's code mappings (the source
+vocabularies in `WEARABLE_SOURCE_VOCABULARIES`), their candidates and axis variants, their
+destination units (which the full copy does not carry), and the concepts they name. Beside
+the locally minted concepts it adds the **release** concepts those mappings point at
+(LOINC, SNOMED, UCUM) when they are missing here, under the release's own ids, for an
+instance with no vocabulary loaded; one already here is left alone, and one whose id is
+another concept here is skipped and reported. It writes nothing else, deletes nothing but
+an extra spelling of a code it carries, and refuses `--prune`.
+(`reference_transfer.read_wearable_mappings` / `apply_wearable_mappings`.)
+
 ### copy_patient
 
 Patients are selected on the source by ids, `--filter-*` flags, or both, which

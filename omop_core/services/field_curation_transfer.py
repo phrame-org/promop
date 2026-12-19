@@ -403,10 +403,18 @@ def _canonical_vocabulary() -> Case:
     )
 
 
-def iter_code_mappings(using: str) -> Iterator[dict[str, object]]:
-    """Yield source-code mapping rows without materializing the table."""
+def iter_code_mappings(
+    using: str, vocabularies: Iterable[str] | None = None,
+) -> Iterator[dict[str, object]]:
+    """Yield source-code mapping rows without materializing the table.
+
+    vocabularies narrows to those source vocabularies; None is every row.
+    """
+    rows = SourceCodeConceptMapping.objects.using(using)
+    if vocabularies is not None:
+        rows = rows.filter(source_vocabulary_id__in=set(vocabularies))
     queryset = (
-        SourceCodeConceptMapping.objects.using(using)
+        rows
         .select_related('organization', *_CODE_MAPPING_CONCEPT_FKS)
         # Rows for one code stay next to each other, so a chunk rarely splits them.
         .order_by(_canonical_vocabulary(), Lower(Trim('source_code')), 'source_vocabulary_id')
