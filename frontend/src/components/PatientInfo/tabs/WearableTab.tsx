@@ -553,16 +553,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
-            label="Exercise (Intensity) Minutes / Day"
-            name="active_minutes_per_day_30d"
-            descriptor={descriptors.active_minutes_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.active_minutes_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
             label="Workout Minutes (per workout day)"
             name="workout_minutes_per_day_30d"
             descriptor={descriptors.workout_minutes_per_day_30d}
