@@ -1470,6 +1470,7 @@ sentence on what the section's numbers show and two or three specific, doable re
   asked with its bearer token like `wearable-summary/`: same answer, same cache, that token's own
   record, so the notes do not depend on a web session that can lapse. It costs one `series()` read per
   field with a value on a miss, about a hundred queries.
+- The activity trend (steps, first half of the window against the second) is not shown or sent to Claude: the steps tile's chart says the same. The server still computes and stores it.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
