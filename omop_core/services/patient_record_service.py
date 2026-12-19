@@ -6079,6 +6079,8 @@ _EXTRA_WEARABLE_FIELDS = {
     'body_muscle_mass': ('muscle_mass_kg_avg_30d', False, 1),
     'body_bone_mass': ('bone_mass_kg_avg_30d', False, 1),
     'workout_minutes': ('workout_minutes_per_day_30d', True, 1),
+    'sleep_efficiency': ('sleep_efficiency_pct_avg_30d', False, 1),
+    'total_energy': ('total_energy_per_day_30d', True, 0),
 }
 
 
