@@ -42,6 +42,8 @@ MIN_REWRITE_SECONDS = 12 * 3600
 # A section that could not be written is not asked for again for this long.
 RETRY_SECONDS = 2 * 60
 RECENT_DAYS = 7
+# How many of the newest days the model is shown by name, so a note can speak of today or last night.
+NEWEST_DAYS = 3
 # Fewer days than this on either side is no comparison.
 MIN_DAYS_TO_COMPARE = 3
 
@@ -79,12 +81,16 @@ _SYSTEM = """You write the short notes shown beside each section of a person's w
 page in a personal health record. Many of its users are living with cancer or are in treatment, \
 so some will be fatigued, anaemic or on medicines that change heart rate, sleep and weight.
 
-You are given, per section, each metric's 30-day figure and, where there are enough days, the \
-mean of the last 7 days against the mean of the days before. For the section write:
+You are given, per section, each metric's 30-day figure, the figures of its newest days \
+(newest first) and, where there are enough days, the mean of the last 7 days against the mean of \
+the days before. For the section write:
 
 - summary: one plain sentence, 35 words at most, on what the numbers show: where they sit against typical \
-adult ranges and what has changed lately. Quote the figures that matter. Say nothing about a \
-metric that has no figure.
+adult ranges and what has changed lately. Quote the figures that matter. When the newest days say something \
+useful, mention them by name ("today", "yesterday", "last night"): sleep or activity well under or \
+over the 30-day figure or a healthy range, such as too little sleep last night or no movement \
+yesterday, or an unusually hard day to rest after. Skip them when they only match the average. \
+Say nothing about a metric that has no figure.
 - recommendations: two or three things the person can do this week, most important first. The \
 first is their one thing to focus on: the metric furthest from a healthy range or moving the \
 wrong way. Each is one sentence of 30 words at most that starts with a verb and says what to do, \
@@ -99,6 +105,11 @@ somewhere a clinician would want to know about (for example resting blood pressu
 140/90, oxygen saturation dipping below 90%, a resting heart rate that has climbed by ten beats, \
 weight that has moved by several percent in a month), make the first recommendation to raise it \
 with the care team and put the lifestyle steps after it.
+
+A newest day with days_ago 0 is today and is still running: its steps, minutes and energy are a \
+part of the day, so never call them low and never compare them with a full day. Its sleep is last \
+night's and is complete. days_ago 1 is yesterday. When the newest day is older than that, the \
+device has not synced lately: say "your latest day", not "today".
 
 Write to the person as "you". Keep every step gentle and achievable for someone who may be \
 tired: small steps, not training plans, and rest counts. Do not diagnose, name a disease, or \
@@ -163,19 +174,31 @@ def _usable(entry, digest: str, now: float):
 
 
 def _recent_change(person, field: str, anchor):
-    """The last seven days' mean against the mean of the window's earlier days, accepted days only."""
+    """The newest days' figures, and the last seven days' mean against the mean of the window's
+    earlier days (accepted days only), as far as there are days for each."""
     found = metric_series.series(person, field, anchor, include_groups=False)
     if not found['window']:
         return None
+    result = {}
+    today = date.today()
+    window_start = found['window']['start']
+    newest = [day for day in found['days']
+              if day['status'] == 'accepted' and day['date'] >= window_start][-NEWEST_DAYS:]
+    if newest:
+        # Days ago, not dates: the model is told how recent a day is, never when.
+        result['newest_days'] = [
+            {'days_ago': (today - date.fromisoformat(day['date'])).days, 'value': day['value']}
+            for day in reversed(newest)]
     week_start = date.fromisoformat(found['window']['end']) - timedelta(days=RECENT_DAYS - 1)
     days = [day for day in found['days'] if day['counted'] and day['status'] == 'accepted']
     recent = [day for day in days if date.fromisoformat(day['date']) >= week_start]
     earlier = [day for day in days if date.fromisoformat(day['date']) < week_start]
     if len(recent) < MIN_DAYS_TO_COMPARE or len(earlier) < MIN_DAYS_TO_COMPARE:
-        return None
+        return result or None
     mean = lambda rows: round(sum(row['value'] for row in rows) / len(rows), 2)  # noqa: E731
-    return {'last_7_days_mean': mean(recent), 'earlier_days_mean': mean(earlier),
-            'days_with_data': len(days)}
+    result.update({'last_7_days_mean': mean(recent), 'earlier_days_mean': mean(earlier),
+                   'days_with_data': len(days)})
+    return result
 
 
 def _evidence(person, key: str, fields: dict, anchor) -> dict:

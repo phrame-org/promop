@@ -108,7 +108,10 @@ def test_writes_caches_and_sends_no_identity(world, claude, monkeypatch):  # noq
         assert set(section) == {'section', 'metrics'}
         for metric in section['metrics']:
             assert set(metric) <= {'metric', '30_day_value', 'last_7_days_mean',
-                                   'earlier_days_mean', 'days_with_data'}
+                                   'earlier_days_mean', 'days_with_data', 'newest_days'}
+            # How recent a day is, never when.
+            for day in metric.get('newest_days', ()):
+                assert set(day) == {'days_ago', 'value'}
 
     # The same values are not written again; a changed one is.
     client_as(world['org_admin']).get(url(world))
@@ -179,8 +182,24 @@ def test_the_last_week_is_calendar_days(monkeypatch):
     monkeypatch.setattr(summary.metric_series, 'series', lambda *a, **k: {
         'window': {'start': (end - timedelta(days=29)).isoformat(), 'end': end.isoformat()},
         'days': sorted(days, key=lambda day: day['date'])})
-    assert summary._recent_change(None, 'body_mass_avg_30d', end) == {
+    monkeypatch.setattr(summary, 'date', type('D', (date,), {'today': staticmethod(lambda: end + timedelta(days=1))}))
+    change = summary._recent_change(None, 'body_mass_avg_30d', end)
+    assert {k: v for k, v in change.items() if k != 'newest_days'} == {
         'last_7_days_mean': 2.0, 'earlier_days_mean': 18.0, 'days_with_data': 10}
+    # The three newest accepted days, newest first: the provisional one is left out.
+    assert change['newest_days'] == [{'days_ago': 1, 'value': 0.0}, {'days_ago': 3, 'value': 2.0},
+                                     {'days_ago': 5, 'value': 4.0}]
+
+
+def test_a_metric_with_too_few_days_to_compare_still_shows_its_newest(monkeypatch):
+    from datetime import date, timedelta
+    end = date(2026, 11, 30)
+    monkeypatch.setattr(summary.metric_series, 'series', lambda *a, **k: {
+        'window': {'start': (end - timedelta(days=29)).isoformat(), 'end': end.isoformat()},
+        'days': [{'date': end.isoformat(), 'value': 3200.0, 'counted': True, 'status': 'accepted'}]})
+    monkeypatch.setattr(summary, 'date', type('D', (date,), {'today': staticmethod(lambda: end)}))
+    assert summary._recent_change(None, 'median_daily_steps_30d', end) == {
+        'newest_days': [{'days_ago': 0, 'value': 3200.0}]}
 
 
 def test_who_may_read(world, claude):  # noqa: F811
