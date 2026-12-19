@@ -1062,6 +1062,10 @@ export const TAB_LAYOUT: TabLayout = {
           "basal_energy_per_day_30d"
         ],
         [
+          "Total Energy (kcal/day)",
+          "total_energy_per_day_30d"
+        ],
+        [
           "Sedentary Time (hours/day)",
           "sedentary_hours_per_day_30d"
         ]
@@ -1094,6 +1098,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Avg Time in Bed (hours)",
           "time_in_bed_hours_avg_30d"
+        ],
+        [
+          "Avg Sleep Efficiency (%)",
+          "sleep_efficiency_pct_avg_30d"
         ]
       ]
     },

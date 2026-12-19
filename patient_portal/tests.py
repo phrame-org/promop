@@ -39140,7 +39140,7 @@ class WhoopOAuthEndpointTest(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['documents_returned'],
                          {'cycle': 1, 'recovery': 1, 'sleep': 1, 'workout': 1})
-        self.assertEqual(response.data['samples_read'], 13)
+        self.assertEqual(response.data['samples_read'], 15)
         self.assertGreater(response.data['samples_created'], 0)
         self.assertEqual(self._resting(), [52.0])
         stored = set(Measurement.objects.filter(person=self.person).values_list(
@@ -39150,7 +39150,8 @@ class WhoopOAuthEndpointTest(TestCase):
             'whoop_resting_hr', 'whoop_hrv_rmssd', 'whoop_spo2', 'whoop_hr_24h_mean', 'whoop_hr_24h_max',
             'whoop_sleep_duration', 'whoop_sleep_light_duration', 'whoop_sleep_deep_duration',
             'whoop_sleep_rem_duration', 'whoop_sleep_awake', 'whoop_sleep_time_in_bed',
-            'whoop_respiratory_rate', 'whoop_workout_minutes'})
+            'whoop_respiratory_rate', 'whoop_workout_minutes',
+            'whoop_skin_temperature', 'whoop_total_energy'})
         # Filed in the patient's inventory under WHOOP's own vocabulary.
         self.assertEqual(set(PatientSourceCode.objects.filter(person=self.person).values_list(
             'source_vocabulary_id', flat=True)), {'Whoop'})

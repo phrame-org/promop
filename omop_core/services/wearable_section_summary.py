@@ -52,12 +52,12 @@ SECTIONS = {
         'median_daily_steps_30d', 'active_minutes_per_day_30d',
         'workout_minutes_per_day_30d', 'activity_trend_30d', 'distance_km_per_day_30d',
         'flights_climbed_per_day_30d', 'active_energy_per_day_30d', 'basal_energy_per_day_30d',
-        'sedentary_hours_per_day_30d',
+        'total_energy_per_day_30d', 'sedentary_hours_per_day_30d',
     )),
     'sleep': ('Sleep', (
         'sleep_duration_hours_avg_30d', 'deep_sleep_hours_avg_30d', 'light_sleep_hours_avg_30d',
         'rem_sleep_hours_avg_30d', 'awake_hours_avg_30d',
-        'time_in_bed_hours_avg_30d',
+        'time_in_bed_hours_avg_30d', 'sleep_efficiency_pct_avg_30d',
     )),
     'body': ('Body', (
         'body_mass_avg_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d',

@@ -1,0 +1,91 @@
+"""The mappings that carry what Oura and WHOOP report beyond the shared metrics: sleep
+efficiency and total energy (read by both, each with a 30-day field), the nightly skin
+temperature (WHOOP's, LOINC 39106-0) and its deviation from baseline (Oura's, a concept of its
+own), and the metrics only one of the two reports. All seeded *proposed*: a curator approves."""
+import pytest
+from django.core.management import call_command
+
+from omop_core.models import Concept, SourceCodeConceptMapping as SCCM
+from omop_core.services.mappings import (
+    WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_CODE, WEARABLE_DEVICE_ONLY_METRICS,
+    WEARABLE_DEVICE_ONLY_UNITS, WEARABLE_METRIC_FIELDS,
+)
+from tests.factories import ConceptFactory, VocabularyFactory
+
+pytestmark = pytest.mark.django_db
+
+LOINC = {'39106-0': 'Measurement', '41979-6': 'Measurement'}
+LOCAL = ('phrame-wear-sleep-efficiency', 'phrame-wear-skin-temp-deviation',
+         'phrame-wear-breathing-disturbance', 'phrame-wear-sleep-debt', 'phrame-wear-sleep-consistency')
+
+EXPECTED = {
+    ('Oura', 'oura_sleep_efficiency'): ('phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
+    ('Whoop', 'whoop_sleep_efficiency'): ('phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
+    ('Oura', 'oura_total_energy'): ('LOINC', '41979-6', 'total_energy'),
+    ('Whoop', 'whoop_total_energy'): ('LOINC', '41979-6', 'total_energy'),
+    ('Whoop', 'whoop_skin_temperature'): ('LOINC', '39106-0', 'skin_temperature'),
+    ('Oura', 'oura_skin_temperature_deviation'):
+        ('phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
+    ('Oura', 'oura_breathing_disturbance_index'):
+        ('phrame-wearable', 'phrame-wear-breathing-disturbance', 'breathing_disturbance_index'),
+    ('Whoop', 'whoop_sleep_debt'): ('phrame-wearable', 'phrame-wear-sleep-debt', 'sleep_debt'),
+    ('Whoop', 'whoop_sleep_consistency'): ('phrame-wearable', 'phrame-wear-sleep-consistency', 'sleep_consistency'),
+}
+
+
+@pytest.fixture
+def concepts():
+    for code, domain in LOINC.items():
+        if not Concept.objects.filter(vocabulary_id='LOINC', concept_code=code).exists():
+            ConceptFactory(vocabulary_id='LOINC', concept_code=code, concept_name=code,
+                           domain_id=domain, standard_concept='S')
+    vocabulary = VocabularyFactory(vocabulary_id='phrame-wearable')
+    for code in LOCAL:
+        if not Concept.objects.filter(vocabulary_id='phrame-wearable', concept_code=code).exists():
+            ConceptFactory(vocabulary=vocabulary, concept_code=code, concept_name=code,
+                           domain_id='Measurement', standard_concept=None)
+
+
+def test_each_device_code_is_seeded_proposed_at_its_concept(concepts):
+    call_command('seed_wearable_device_mappings', verbosity=0)
+    for (vocabulary, code), (target_vocab, target_code, metric) in EXPECTED.items():
+        mapping = SCCM.objects.select_related('target_concept').get(
+            organization=None, source_vocabulary_id=vocabulary, source_code=code)
+        assert mapping.status == 'proposed', code
+        assert (mapping.target_concept.vocabulary_id, mapping.target_concept.concept_code) == (
+            target_vocab, target_code), code
+        assert mapping.metric_key == metric and mapping.category and mapping.measure_class, code
+        assert mapping.omop_table == 'measurement', code
+
+
+def test_seeding_twice_adds_nothing(concepts):
+    call_command('seed_wearable_device_mappings', verbosity=0)
+    before = SCCM.objects.count()
+    call_command('seed_wearable_device_mappings', verbosity=0)
+    assert SCCM.objects.count() == before
+
+
+def test_temperature_and_its_deviation_are_two_metrics_with_no_thirty_day_field():
+    stored = {metric for fields in WEARABLE_METRIC_FIELDS.values() for metric in (fields,)}
+    assert 'skin_temperature' in WEARABLE_DEVICE_ONLY_METRICS
+    assert 'skin_temperature_deviation' in WEARABLE_DEVICE_ONLY_METRICS
+    # A field takes two devices reporting the metric; these have one each.
+    assert not {'skin_temperature', 'skin_temperature_deviation'} & set(WEARABLE_METRIC_FIELDS)
+    assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature']['code'] == '39106-0'
+    assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature']['devices'] == ('whoop',)
+    assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature_deviation']['devices'] == ('oura',)
+    assert stored
+
+
+def test_the_two_shared_metrics_have_fields_and_codes():
+    assert WEARABLE_CONCEPT_CODE['total_energy'] == '41979-6'
+    assert WEARABLE_CONCEPT_CODE['sleep_efficiency'] == 'phrame-wear-sleep-efficiency'
+    assert WEARABLE_METRIC_FIELDS['sleep_efficiency'][0][0] == 'sleep_efficiency_pct_avg_30d'
+    assert WEARABLE_METRIC_FIELDS['total_energy'][0][0] == 'total_energy_per_day_30d'
+
+
+def test_every_stored_only_metric_has_a_unit_and_bounds():
+    for key, row in WEARABLE_DEVICE_ONLY_METRICS.items():
+        assert WEARABLE_DEVICE_ONLY_UNITS[key] == row['unit']
+        low, high = WEARABLE_ARTIFACT_BOUNDS[key]
+        assert low < high

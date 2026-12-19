@@ -67,7 +67,7 @@ HEARTRATE_DAYS = 10
 HEARTRATE_REREAD_DAYS = 30
 # Oura's endpoint for each kind of document the parser reads.
 ENDPOINTS = (('activity', 'daily_activity'), ('sleep', 'sleep'),
-             ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'))
+             ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'), ('readiness', 'daily_readiness'))
 # Sent on every request: Oura may answer 403 to a request without one.
 USER_AGENT = 'promop-wearables'
 

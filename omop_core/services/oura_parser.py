@@ -15,9 +15,11 @@ What is read:
   day's longest session, average HRV (RMSSD, stored as such and never as
   SDNN), lowest heart rate (the resting heart rate Oura reports) and average
   breathing rate;
-* ``dailyspo2``: average SpO2; ``vo2max``: VO2 max.
+* ``dailyspo2``: average SpO2 and the breathing disturbance index; ``vo2max``: VO2 max;
+  ``dailyreadiness``: the skin temperature deviation. The day's longest sleep also gives its
+  efficiency, and ``dailyactivity`` the day's total energy (``total_calories``).
 
-Not read: Oura's scores (sleep, readiness), temperature, stress and the
+Not read: Oura's scores (sleep, readiness), stress, resilience and the
 heart-rate series. Its "equivalent walking distance" is an estimate from
 activity, not a distance walked: it is stored as ``distance`` (km) under
 Oura's own code, whose mapping is classed an algorithmic estimate.
@@ -63,7 +65,7 @@ class OuraExportRefused(ValueError):
 
 _KINDS = {
     'dailyactivity': 'activity', 'sleepmodel': 'sleep', 'sleep': 'sleep_alt',
-    'dailyspo2': 'spo2', 'vo2max': 'vo2',
+    'dailyspo2': 'spo2', 'vo2max': 'vo2', 'dailyreadiness': 'readiness',
 }
 
 
@@ -137,6 +139,8 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             # Oura's total_calories is the day's whole expenditure, active
             # energy included, so what is left is the basal part.
             total = _number(row.get('total_calories'))
+            if total:
+                daily['total_energy'][day] = [total]
             if total and calories is not None and total > calories:
                 daily['basal_energy'][day] = [total - calories]
             meters = _number(row.get('equivalent_walking_distance'))
@@ -163,11 +167,21 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
                 'awake': _number(row.get('awake_time')),
                 'latency': _number(row.get('latency')),
                 'in_bed': _number(row.get('time_in_bed')),
+                'efficiency': _number(row.get('efficiency')),
             })
         elif kind == 'spo2':
             value = _spo2(row.get('spo2_percentage') or row.get('spo2_percentage.average'))
             if value is not None:
                 daily['spo2'][day] = [value]
+            # Disturbances per hour of the night; 0 is a figure (a quiet night).
+            disturbances = _number(row.get('breathing_disturbance_index'))
+            if disturbances is not None:
+                daily['breathing_disturbance_index'][day] = [disturbances]
+        elif kind == 'readiness':
+            # The night's skin temperature against the person's own baseline, in degrees.
+            deviation = _number(row.get('temperature_deviation'))
+            if deviation is not None:
+                daily['skin_temperature_deviation'][day] = [deviation]
         elif kind == 'vo2':
             value = _number(row.get('vo2_max'))
             if value is not None:
@@ -272,7 +286,7 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
         main = max(timed, key=lambda s: s['seconds'])
         # Oura writes 0 where it has no figure.
         for metric, key in (('hrv_rmssd', 'hrv'), ('resting_hr', 'heart_rate'),
-                            ('respiratory_rate', 'breath')):
+                            ('respiratory_rate', 'breath'), ('sleep_efficiency', 'efficiency')):
             if main[key]:
                 daily[metric][day].append(main[key])
     return [
@@ -285,14 +299,14 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
 
 def samples_from_documents(documents: dict[str, list], today: date | None = None) -> list[WearableSample]:
     """Daily samples from what Oura's API returned, by document kind
-    (``activity``, ``sleep``, ``spo2``, ``vo2``): the JSON objects of
-    ``daily_activity``, ``sleep``, ``daily_spo2`` and ``vO2_max``. They are
+    (``activity``, ``sleep``, ``spo2``, ``vo2``, ``readiness``): the JSON objects of
+    ``daily_activity``, ``sleep``, ``daily_spo2``, ``vO2_max`` and ``daily_readiness``. They are
     read as the export's rows are, since the export follows the same data
     models. A document that is not an object is skipped."""
     daily: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
     sleep_sessions: dict[date, list[dict]] = defaultdict(list)
     for kind, items in documents.items():
-        if kind in ('activity', 'sleep', 'spo2', 'vo2'):
+        if kind in ('activity', 'sleep', 'spo2', 'vo2', 'readiness'):
             _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions)
     _collect_heartrate([i for i in documents.get('heartrate') or () if isinstance(i, dict)], today, daily)
     _collect_workouts([i for i in documents.get('workout') or () if isinstance(i, dict)], daily)
