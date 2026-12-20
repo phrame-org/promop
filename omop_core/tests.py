@@ -8137,7 +8137,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         device = dict(origin_system__in=('phrame-wearables-apple', 'phrame-wearables-garmin'))
         before = self._snapshot(**device)
-        self.assertEqual(len(before), 46)
+        self.assertEqual(len(before), 47)
         # Approved, but for the one Garmin row that is a judgement call.
         self.assertEqual({row['status'] for row in before if row['source_code'] != 'sleep_awake'}, {'approved'})
         # A blank this command could fill, were the row its own.
