@@ -774,6 +774,49 @@ describe('computed value dialog copy', () => {
   });
 });
 
+describe('unresolved derived verdict labels (#2908)', () => {
+  const verdict = (label: string) => ({
+    label, writable: false, kind: 'computed', inputs: [], tri_state: true,
+    reason: 'Computed from the record inputs.',
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('shows Insufficient information for an unassessed %s verdict', async (label, name) => {
+    const { store } = await setup({ [name]: verdict(label) }, { [name]: null });
+    const { container } = render(<PatientFieldEditor store={store} name={name} label={label} />);
+
+    expect(container).toHaveTextContent(
+      new RegExp(`${label}.*: Insufficient information`));
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('keeps Yes and No for an assessed %s verdict', async (label, name) => {
+    const { store } = await setup({ [name]: verdict(label) }, { [name]: false });
+    const view = render(<PatientFieldEditor store={store} name={name} label={label} />);
+
+    expect(view.container).toHaveTextContent(new RegExp(`${label}.*: No`));
+    view.unmount();
+
+    const { store: yesStore } = await setup({ [name]: verdict(label) }, { [name]: true });
+    const yesView = render(<PatientFieldEditor store={yesStore} name={name} label={label} />);
+    expect(yesView.container).toHaveTextContent(new RegExp(`${label}.*: Yes`));
+  });
+
+  it('keeps Unknown for another tri-state field', async () => {
+    const { store } = await setup({
+      mgus: { label: 'MGUS', writable: false, value_kind: 'boolean', tri_state: true,
+        reason: 'Computed from the record.' },
+    }, { mgus: null });
+    const { container } = render(<PatientFieldEditor store={store} name="mgus" label="MGUS" />);
+
+    expect(container).toHaveTextContent(new RegExp('MGUS.*: Unknown'));
+  });
+});
+
 describe('current-diagnosis tri-state fields (#5521)', () => {
   it('offers Unknown as a third answer and saves it as null', async () => {
     const user = userEvent.setup();
