@@ -1250,6 +1250,13 @@ Oura and WHOOP rows (0406).
   next deploy, or the vocabulary load (which runs the device seed), adds it.
   It never fails a deploy: the script runs it as `... || echo WARNING`, and a
   waiting row is not an error.
+- **One owner per source code** (#3338). The three seeders hold distinct
+  `(vocabulary, code)` pairs: `seed_wearable_device_mappings` owns every code it lists
+  (Apple, Garmin, Oura, WHOOP, Health Connect, including the phone sync's and the night's
+  codes), `seed_openwearables_mappings` owns OpenWearables, and `seed_hl7_phr_mappings`
+  runs last and holds only the HL7 PHR table's rest, leaving out any HealthKit or Health
+  Connect code the device seed holds. A code added to two seeders fails
+  `test_the_seeders_own_distinct_source_codes`; move it to one, do not list it twice.
 - **`ensure_wearable_mappings --check`** writes nothing. Exit 1 when a row a run
   would load is missing, or when a code the ingest paths can emit has no seed
   row; exit 0 otherwise (rows waiting on a concept are warnings, an error with

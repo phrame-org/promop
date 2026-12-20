@@ -172,3 +172,9 @@ def test_a_code_without_a_seed_row_is_found_and_fails_the_check(monkeypatch, loa
     _ensure()
     code, _out, err = _ensure('--check')
     assert code == 1 and 'No seed row for Garmin:sleep_efficiency' in err
+
+
+def test_the_seeders_own_distinct_source_codes():
+    """No (vocabulary, code) is held by two seeders (#3338): one owner per wearable source code."""
+    from omop_core.services.wearable_mapping_seeds import overlapping_codes
+    assert overlapping_codes() == {}
