@@ -254,7 +254,10 @@ def _group(rows) -> list[list]:
     for row in sorted(rows, key=lambda w: (w.start, w.pk)):
         for group in groups:
             longest = max(group, key=lambda w: w.duration_minutes)
-            if all(m.source != row.source for m in group) and _same_workout(longest, row):
+            # The group's activity is its first specific one: an `other` longest member must not let any kind in.
+            kind = next((m.activity_type for m in group if m.activity_type != 'other'), 'other')
+            if (all(m.source != row.source for m in group) and _same_activity(kind, row.activity_type)
+                    and _same_workout(longest, row)):
                 group.append(row)
                 break
         else:

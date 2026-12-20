@@ -36901,6 +36901,13 @@ class OpenWearablesEndpointTest(TestCase):
             ('Garmin', 'g1', 'swimming', 0, 32, {}))
         self.assertEqual((one['activity_type'], len(one['sources'])), ('swimming', 2))
 
+    def test_an_unclassified_longest_session_does_not_let_another_activity_in(self):
+        rows = self._workout_rows(
+            ('Apple', 'a1', 'other', 0, 60, {}),
+            ('Garmin', 'g1', 'running', 5, 30, {}),
+            ('Oura', 'o1', 'cycling', 40, 20, {}))
+        self.assertEqual(sorted(w['activity_type'] for w in rows), ['cycling', 'running'])
+
     def test_workouts_need_the_phones_own_token(self):
         import uuid
         tokens = self._connect()
