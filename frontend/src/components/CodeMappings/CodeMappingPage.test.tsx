@@ -3078,6 +3078,25 @@ describe("server mapping pages", () => {
     expect(screen.getByText("Downloads include loaded rows only.")).toBeInTheDocument();
   });
 
+  it("downloads a section's label groups with the page's filters and shows a failure only beside that section", async () => {
+    const save = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/v1/code-mappings/label-groups-export/") return Promise.reject(new Error("boom"));
+      if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({ rollup: true, groups: { Unmapped: [entry()] } }) });
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("Albumin");
+    const buttons = await screen.findAllByRole("button", { name: "Label groups CSV" });
+    expect(buttons.length).toBeGreaterThan(1);
+    fireEvent.click(buttons[0]);
+    expect(await screen.findAllByRole("alert")).toHaveLength(1);   // one section's header, not every one
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/label-groups-export/", expect.objectContaining({
+      params: expect.objectContaining({ section: "Unmapped", queue_sections: "1" }),
+    }));
+    save.mockRestore();
+  });
+
   it("passes Seen filtering to group expansion and clears cached members on a toggle", async () => {
     mockGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
       if (url.includes("/group/")) return Promise.resolve({ data: {

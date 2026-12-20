@@ -18226,7 +18226,7 @@ def code_mapping_label_groups_export(request):
         return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
     from django.http import HttpResponse
     from omop_core.services.athena_mapping_guard import without_icd10_athena_duplicates
-    from omop_core.services.label_group_export import to_csv
+    from omop_core.services.label_group_export import TooManyGroups, to_csv
     from omop_core.services.mapping_browse import section_filters, visible_rows
 
     filters = section_filters(request.query_params)
@@ -18237,7 +18237,7 @@ def code_mapping_label_groups_export(request):
     rows = filters[section](visible_rows(mappings, request.query_params, section=section))
     try:
         body = to_csv(rows)
-    except ValueError as exc:
+    except TooManyGroups as exc:
         return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     stamp = timezone.now().strftime('%Y-%m-%d')
     safe = ''.join(ch if ch.isalnum() else '-' for ch in section.lower())
