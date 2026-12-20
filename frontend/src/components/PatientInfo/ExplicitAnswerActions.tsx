@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { usePatientFormStore } from '@/federation/PatientFormContext';
 import type { PatientFormStore } from '@/federation/patientFormStore';
 
 /** The negative-answer endpoint's answer (#5666): the stored value, whether an
- * attestation exists, and the source fact the confirmation was made against. */
+ * attestation exists, whether a recorded source fact conflicts with it, and the
+ * source fact the confirmation was made against. */
 export interface ExplicitAnswerState {
   field?: string;
   value?: unknown;
   confirmed?: boolean;
+  conflicted?: boolean;
+  conflict_detail?: string | null;
   source?: unknown;
 }
 
@@ -69,11 +72,24 @@ export default function ExplicitAnswerActions({
   const [loadFailure, setLoadFailure] = useState<{ key: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<{
+    text: string;
+    snapshotValue: unknown;
+  } | null>(null);
   const snapshot = loaded?.key === queryKey ? loaded.data : null;
   const loadError = loadFailure?.key === queryKey ? loadFailure.message : '';
+  // A successful POST already returned the new snapshot; the next effect run
+  // for this question is the acknowledgement of that write (from onSaved or
+  // the shared store revision), so skip one redundant GET. Other mounted
+  // editors have no acknowledgement and still refresh.
+  const acknowledgedQueryRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const acknowledgedQuery = acknowledgedQueryRef.current;
+    if (acknowledgedQuery !== null) {
+      acknowledgedQueryRef.current = null;
+      if (acknowledgedQuery === queryKey) return undefined;
+    }
     let cancelled = false;
     const load = store
       ? store.explicitAnswerState(personId, endpoint, name) as Promise<ExplicitAnswerState>
@@ -103,12 +119,15 @@ export default function ExplicitAnswerActions({
         }
       });
     return () => { cancelled = true; };
-  }, [personId, endpoint, name, queryKey, store, answersRevision]);
+  }, [personId, endpoint, name, queryKey, store, answersRevision, value]);
 
   // The snapshot is the authority: the record value alone cannot tell a
   // confirmation from a derived answer, and the endpoint checks the source fact.
   const ready = snapshot !== null;
   const confirmed = snapshot?.confirmed === true;
+  const conflicted = snapshot?.conflicted === true;
+  const conflictDetail = snapshot?.conflict_detail
+    ?? 'A recorded fact contradicts this confirmation. Reconcile the record or withdraw the confirmation.';
   const offered = (actions ?? []).filter((action) => actionLabels?.[action]);
   // Withdrawing a confirmation that does not exist answers nothing; every other
   // action is offered as the descriptor lists it.
@@ -117,7 +136,7 @@ export default function ExplicitAnswerActions({
   const send = async (action: string) => {
     setBusy(true);
     setError('');
-    setMessage('');
+    setMessage(null);
     // The answer bypasses the save queue, so hold the host's listeners until the
     // response and `onSaved` land.
     store?.beginBypassWrite();
@@ -137,15 +156,22 @@ export default function ExplicitAnswerActions({
           clinicalUrl(`/v1/patient-records/${personId}/${endpoint}/`), payload,
         )).data;
       setLoaded({ key: queryKey, data });
+      acknowledgedQueryRef.current = queryKey;
       await onSaved({ [name]: data.value });
-      setMessage(data.confirmed ? 'Answer confirmed.' : 'Confirmation withdrawn.');
+      setMessage({
+        text: data.conflicted
+          ? 'Confirmation recorded with a conflict.'
+          : data.confirmed ? 'Answer confirmed.' : 'Confirmation withdrawn.',
+        snapshotValue: data.value,
+      });
     } catch (caught) {
       const response = (caught as { response?: { status?: number; data?: { detail?: string } } }).response;
       const status = response?.status;
       const detail = response?.data?.detail;
-      // The server's own sentence answers any refusal (a conflict, a source
-      // fact to correct, read-only access); the generic text is only for a
-      // failure that never reached it.
+      // The server's own sentence answers any refusal (a stale snapshot or
+      // read-only access); the generic text is only for a failure that never
+      // reached it. A contradicting source fact is a 200 conflict snapshot,
+      // not a refused write.
       if (detail) setError(detail);
       else if (status === 409) setError('This answer changed. Reload before answering.');
       else setError('Could not verify whether the answer was saved. Reload before retrying.');
@@ -159,11 +185,18 @@ export default function ExplicitAnswerActions({
   };
 
   const stateText = loadError || (!ready ? 'Loading the current answer…'
-    : confirmed ? 'Explicitly confirmed.'
-      : 'Not confirmed; the value is derived from the recorded facts.');
+    : conflicted
+      ? 'Conflicted; the confirmation does not count until the recorded facts are reconciled.'
+      : confirmed ? 'Explicitly confirmed.'
+        : 'Not confirmed; the value is derived from the recorded facts.');
 
   return <div className="space-y-1" data-explicit-answer={name}>
     <p className="text-xs text-muted-foreground">{stateText}</p>
+    {ready && conflicted && (
+      <p role="alert" className="text-xs text-amber-700" data-conflict-detail>
+        {conflictDetail}
+      </p>
+    )}
     {!loadError && visible.length > 0 && (
       <div className="flex flex-wrap gap-3">
         {visible.map((action) => (
@@ -177,7 +210,9 @@ export default function ExplicitAnswerActions({
       </div>
     )}
     {busy && <p role="status" className="text-xs">Saving answer…</p>}
-    {message && <p role="status" className="text-xs">{message}</p>}
+    {!loadError && message && message.snapshotValue === snapshot?.value && (
+      <p role="status" className="text-xs">{message.text}</p>
+    )}
     {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
   </div>;
 }

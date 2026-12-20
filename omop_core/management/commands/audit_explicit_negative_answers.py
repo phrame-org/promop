@@ -1,9 +1,10 @@
-"""Read-only audit of explicit negative answers that now contradict their source.
+"""Read-only audit of explicit negative answers that contradict their source.
 
 `no_active_infection_status` and `no_other_active_malignancies` can be confirmed
-explicitly (#5666). While the attestation exists it wins over the source-fact
-derivation, so a later recorded active infection / second active malignancy must
-be surfaced for review rather than silently overwriting the answer.
+explicitly (#5666). The attestation and the source facts are both kept, so a
+conflicting active infection / second active malignancy is surfaced for
+reconciliation; while conflicted the derived answer is unknown, never True
+(#2493).
 
 This command reports; it never writes. Repair is an explicit, reviewed action.
 """
@@ -11,6 +12,7 @@ from django.core.management.base import BaseCommand
 from django.db.models import Exists, OuterRef, Subquery
 
 from omop_core.models import ExplicitNegativeAnswer, PatientRecord
+from omop_core.services.explicit_negative_answers import contradicts_source
 
 
 class Command(BaseCommand):
@@ -39,15 +41,18 @@ class Command(BaseCommand):
         )
         conflicts = []
         checked = 0
+        reasons = {
+            'no_active_infection_status': 'active infection is recorded',
+            'no_other_active_malignancies': 'more than one active malignancy is recorded',
+        }
         for person_id, field, has_record, infection, malignancies in rows.iterator():
             checked += 1
+            source = (infection if field == 'no_active_infection_status'
+                      else malignancies)
             if not has_record:
                 conflicts.append((person_id, field, 'missing patient record'))
-            elif field == 'no_active_infection_status' and infection is True:
-                conflicts.append((person_id, field, 'active infection is recorded'))
-            elif (field == 'no_other_active_malignancies'
-                  and len(malignancies or []) > 1):
-                conflicts.append((person_id, field, 'more than one active malignancy is recorded'))
+            elif (field in reasons and contradicts_source(field, source)):
+                conflicts.append((person_id, field, reasons[field]))
 
         self.stdout.write('explicit negative answers (read-only audit)')
         if not conflicts:
@@ -56,4 +61,6 @@ class Command(BaseCommand):
         self.stdout.write(f'  {len(conflicts)} conflict(s) out of {checked} confirmation(s):')
         for person_id, field, reason in conflicts[:options['limit']]:
             self.stdout.write(f'  person={person_id} {field}: {reason}')
+        self.stdout.write('These confirmations are conflicted: both assertions are kept, '
+                          'and the derived answer is unknown until reconciliation.')
         self.stdout.write('No rows were changed. Repair requires separate authorization.')

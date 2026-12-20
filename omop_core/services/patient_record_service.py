@@ -309,7 +309,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 68
+DERIVATION_VERSION = 69
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -2521,6 +2521,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     _forget_unedited_pair_dates(patient_info, pending_aliases)
     # Full refresh clears these before extraction. Direct edits need to clear
     # dependent results when an input is removed, without clearing other data.
+    from omop_core.services.explicit_negative_answers import attested_value
     attested = attested_negative_fields(patient_info)
     explicit_hr = None
     if patient_info.hr_status and previous_values is not None:
@@ -2557,9 +2558,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         if inputs.intersection(changed_fields):
             if result == 'hr_status' and explicit_hr:
                 continue
-            # An explicit confirmation survives a source edit; the audit
-            # reports a resulting contradiction for review.
-            setattr(patient_info, result, True if result in attested else None)
+            # An explicit confirmation survives a source edit; a resulting
+            # contradiction leaves its derived value unknown (None) until
+            # reconciliation rather than confirming the negative.
+            setattr(patient_info, result,
+                    attested_value(patient_info, result) if result in attested else None)
     # `disease_slug` is what the descriptor names as computed from `disease`, so a
     # direct edit to the name has to move the slug here; the full refresh only
     # derives it from the OMOP condition, which a record-level edit does not touch.
@@ -8528,9 +8531,10 @@ def tp53_disruption_from_findings(findings):
 def attested_negative_fields(patient_info):
     """The negative fields the person explicitly confirmed (#5666).
 
-    While a row exists the attestation wins over the source-fact derivation.
-    The endpoint refuses to create one against a contradiction; a later source
-    change is reported by `audit_explicit_negative_answers`, not overwritten.
+    The attestation and source facts are both kept. While they agree the
+    confirmation wins over the source-fact derivation; while a source fact
+    contradicts it the derived value is unknown (None), so the negative cannot
+    confirm eligibility until the conflict is reconciled (#2493).
     """
     cached = getattr(patient_info, '_attested_negative_fields', None)
     if cached is not None:
@@ -8552,21 +8556,28 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
                             recompute_imwg=True, flc_component=_FLC_COMPONENT_UNSET,
                             allow_stored_flc_fallback=True) -> None:
     """Compute fields that depend on other PatientRecord fields being set."""
-    # #5666: an explicit confirmation is an attestation, not a formula output.
-    # While it exists it wins; withdrawing it removes the row and the source
-    # facts below take over again. A later contradicting source fact is
-    # reported by audit_explicit_negative_answers, never silently overwritten.
+    # #5666/#2493: an explicit confirmation is an attestation, not a formula
+    # output. While it exists and agrees with the source facts it wins;
+    # withdrawing it removes the row and the source facts below take over
+    # again. A contradicting source fact keeps both assertions for audit and
+    # leaves the derived answer unknown (None), never True.
+    from omop_core.services.explicit_negative_answers import (
+        attested_value, derived_value,
+    )
     attested = attested_negative_fields(patient_info)
     if 'no_active_infection_status' in attested:
-        patient_info.no_active_infection_status = True
+        patient_info.no_active_infection_status = attested_value(
+            patient_info, 'no_active_infection_status')
     elif patient_info.active_infection_status is not None:
         patient_info.no_active_infection_status = not patient_info.active_infection_status
     if 'no_other_active_malignancies' in attested:
-        patient_info.no_other_active_malignancies = True
+        patient_info.no_other_active_malignancies = attested_value(
+            patient_info, 'no_other_active_malignancies')
     elif patient_info.active_malignancies is not None:
         # The active-malignancies list includes the primary cancer when present;
         # one entry therefore means there is no *other* active malignancy.
-        patient_info.no_other_active_malignancies = len(patient_info.active_malignancies) <= 1
+        patient_info.no_other_active_malignancies = derived_value(
+            patient_info, 'no_other_active_malignancies')
     # The combined pregnancy/lactation answer is computed from the two
     # independent self-assessments (#3065). NULL on both means nobody asked, so
     # the stored legacy answer is left alone rather than read as "neither";
@@ -8764,6 +8775,32 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
         elif mode == 'computed' and approved == 'approved':
             custom_field_names.add(name)
     changed_fields = set()
+    attested_negative = None
+
+    def reconcile_negative_after_formula(source_field):
+        """Re-derive an attested negative right after its source formula runs.
+
+        Dependent formulas later in field-name order read `values`, so update
+        both the record and `values` before they are evaluated (#2493).
+        """
+        nonlocal attested_negative
+        from omop_core.services.explicit_negative_answers import (
+            FIELDS as NEGATIVE_FIELDS, attested_value,
+        )
+        for answer_field, candidate_source in NEGATIVE_FIELDS.items():
+            if candidate_source != source_field:
+                continue
+            if attested_negative is None:
+                attested_negative = attested_negative_fields(patient_info)
+            if answer_field not in attested_negative:
+                return
+            new_value = attested_value(patient_info, answer_field)
+            values[answer_field] = new_value
+            if getattr(patient_info, answer_field) != new_value:
+                setattr(patient_info, answer_field, new_value)
+                changed_fields.add(answer_field)
+            return
+
     # #5666/#2343: these are explicit answers. The database also refuses an
     # active formula row, but the evaluator skips them defensively so an older
     # schema or a stale object cannot overwrite an attestation or a
@@ -8771,7 +8808,14 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
     from omop_core.services.authored_answers import (
         AUTHORED_ANSWER_FORMULA_FIELDS,
     )
-    for field_formula in FieldFormula.objects.filter(is_active=True).order_by('field_name'):
+    source_negative_fields = ('active_infection_status', 'active_malignancies')
+    formulas = sorted(
+        FieldFormula.objects.filter(is_active=True).order_by('field_name'),
+        key=lambda formula: (
+            formula.field_name not in source_negative_fields, formula.field_name,
+        ),
+    )
+    for field_formula in formulas:
         if field_formula.field_name in AUTHORED_ANSWER_FORMULA_FIELDS:
             continue
         if field_formula.field_name in overrides or field_formula.field_name in retired_names:
@@ -8785,12 +8829,21 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
             # `py/clear-text-logging-sensitive-data`).
             logger.warning('Skipping an invalid field formula (row %s)', field_formula.pk)
             continue
+        if (field_formula.field_name == 'active_malignancies'
+                and value is not None and not isinstance(value, (list, tuple))):
+            logger.warning(
+                'Skipping invalid active_malignancies formula result (row %s)',
+                field_formula.pk,
+            )
+            continue
         if field_formula.field_name in custom_field_names:
             custom_fields[field_formula.field_name] = value
         else:
             setattr(patient_info, field_formula.field_name, value)
         values[field_formula.field_name] = value
         changed_fields.add(field_formula.field_name)
+        if field_formula.field_name in source_negative_fields:
+            reconcile_negative_after_formula(field_formula.field_name)
     if custom_fields != (patient_info.custom_fields or {}):
         patient_info.custom_fields = custom_fields
     return changed_fields
@@ -8803,29 +8856,35 @@ def recompute_formula_field(field_formula) -> int:
     updated = 0
     from omop_core.models import CustomPatientField
     custom_field_names = set(CustomPatientField.objects.active().values_list('field_name', flat=True))
-    for patient_info in PatientRecord.objects.iterator(chunk_size=500):
-        changed_fields = _apply_active_field_formulas(patient_info)
-        if changed_fields:
+    concrete_fields = {model_field.name for model_field in PatientRecord._meta.concrete_fields}
+    patient_ids = (
+        PatientRecord.objects.order_by('pk')
+        .values_list('pk', flat=True)
+        .iterator(chunk_size=500)
+    )
+    for patient_pk in patient_ids:
+        with transaction.atomic():
+            try:
+                patient_info = PatientRecord.objects.select_for_update().get(pk=patient_pk)
+            except PatientRecord.DoesNotExist:
+                continue
+            changed_fields = _apply_active_field_formulas(patient_info)
+            if not changed_fields:
+                continue
             updates = {
                 field: getattr(patient_info, field) for field in changed_fields
-                if field in {model_field.name for model_field in PatientRecord._meta.concrete_fields}
+                if field in concrete_fields
             }
             updates['updated_at'] = timezone.now()
             computed = changed_fields & custom_field_names
-            if not computed:
-                PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
-            else:
+            if computed:
                 # custom_fields also holds values people entered. Only the
-                # computed keys are written, over the object as it is now and
-                # under the record's lock, so an edit saved since this record
-                # was read is not put back to what it was.
-                with transaction.atomic():
-                    current = (PatientRecord.objects.select_for_update()
-                               .values_list('custom_fields', flat=True).get(pk=patient_info.pk))
-                    results = patient_info.custom_fields or {}
-                    updates['custom_fields'] = {
-                        **(current or {}), **{name: results.get(name) for name in computed}}
-                    PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
+                # computed keys are written, over the locked record, so an edit
+                # saved while this loop was running is not put back.
+                results = patient_info.custom_fields or {}
+                updates['custom_fields'] = {
+                    **results, **{name: results.get(name) for name in computed}}
+            PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
             updated += 1
     return updated
 
