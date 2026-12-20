@@ -38,7 +38,10 @@ function dayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
-/** The Workouts section: each recorded activity, newest first, grouped by day. */
+/**
+ * The Workouts section: each recorded activity, newest first, grouped by day. Render it with
+ * ``key={personId}`` so another patient starts from nothing, never the last one's list.
+ */
 export default function WearableWorkouts({ personId, refreshKey }: { personId?: number; refreshKey?: string }) {
   const [workouts, setWorkouts] = useState<Workout[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -56,9 +59,10 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
         setUnavailable(false); setFailed(false);
       } catch (error) {
         if (!current) return;
-        // A server without the route (404) has no activities to show; any other failure is a failure.
+        // A server without the route (404) has no activities to show; any other failure is a
+        // failure. A failed refresh keeps the list already on screen and says so above it.
         const status = (error as { response?: { status?: number } })?.response?.status;
-        if (status === 404) { setUnavailable(true); setWorkouts([]); } else { setFailed(true); setWorkouts([]); }
+        if (status === 404) { setUnavailable(true); setWorkouts([]); } else { setFailed(true); setWorkouts((held) => held ?? []); }
       }
     })();
     return () => { current = false; };
@@ -69,16 +73,20 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
     (workouts ?? []).forEach((w) => { if (!seen.has(w.source)) seen.set(w.source, w.source_label); });
     return [...seen.entries()];
   }, [workouts]);
+  // A device that is no longer in the list (a refresh dropped it) filters nothing.
+  const chosen = devices.some(([key]) => key === device) ? device : 'all';
   const days = useMemo(() => {
     const groups: { key: string; label: string; items: Workout[] }[] = [];
-    (workouts ?? []).filter((w) => device === 'all' || w.source === device).forEach((w) => {
+    // Newest first whatever order the server answered in, so a day is never split in two.
+    const ordered = [...(workouts ?? [])].sort((a, b) => new Date(b.start).getTime() - new Date(a.start).getTime());
+    ordered.filter((w) => chosen === 'all' || w.source === chosen).forEach((w) => {
       const key = dayKey(w.start);
       const last = groups[groups.length - 1];
       if (last && last.key === key) last.items.push(w);
       else groups.push({ key, label: dayLabel(w.start), items: [w] });
     });
     return groups;
-  }, [workouts, device]);
+  }, [workouts, chosen]);
 
   if (workouts === null) return <p className="text-sm text-gray-500">Loading workouts…</p>;
 
@@ -90,7 +98,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
           <label className="flex items-center gap-2 text-sm text-gray-600">
             Device
             <select
-              value={device}
+              value={chosen}
               onChange={(e) => setDevice(e.target.value)}
               className="rounded-md border border-gray-300 px-2 py-1 text-sm"
             >
@@ -112,7 +120,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
         <section key={day.key} className="mb-5" aria-label={day.label}>
           <h4 className="mb-1 text-sm font-semibold text-portal-text-secondary">{day.label}</h4>
           <ul className="divide-y divide-gray-200 rounded-md border border-gray-200">
-            {day.items.map((w) => {
+            {day.items.map((w, at) => {
               const index = devices.findIndex(([key]) => key === w.source);
               const stats = [
                 duration(w.duration_minutes),
@@ -122,7 +130,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
                 w.max_heart_rate != null ? `max ${Math.round(w.max_heart_rate)} bpm` : null,
               ].filter(Boolean);
               return (
-                <li key={`${w.source}-${w.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm">
+                <li key={`${w.source}-${w.id}-${at}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm">
                   <span className="flex min-w-[8rem] items-center gap-2 text-gray-600">
                     <span className="inline-block h-2.5 w-2.5 rounded-full" aria-hidden="true"
                       style={{ background: colorFor(w.source, Math.max(index, 0)) }} />

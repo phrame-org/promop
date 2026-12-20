@@ -41,4 +41,52 @@ describe('the Workouts section', () => {
     render(<WearableWorkouts personId={7} />);
     await waitFor(() => expect(screen.getByText(/does not list workouts yet/)).toBeInTheDocument());
   });
+
+  it('sorts newest first whatever order the server sends, so a day is one group', async () => {
+    get.mockResolvedValue({ data: { workouts: [
+      w(1, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', { title: 'Early' }),
+      w(2, 'Garmin', 'Garmin', '2026-12-17T07:00:00Z', { title: 'Day before' }),
+      w(3, 'Garmin', 'Garmin', '2026-12-18T17:00:00Z', { title: 'Late' }),
+    ] } });
+    render(<WearableWorkouts personId={7} />);
+    await screen.findByText('Late');
+    expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(2);
+    const text = screen.getByTestId('wearable-workouts').textContent ?? '';
+    expect(text.indexOf('Late')).toBeLessThan(text.indexOf('Early'));
+    expect(text.indexOf('Early')).toBeLessThan(text.indexOf('Day before'));
+  });
+
+  it('drops a device filter the refreshed list no longer has, rather than showing nothing', async () => {
+    get.mockResolvedValue({ data: { workouts: [
+      w(1, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', { title: 'Morning run' }),
+      w(2, 'Oura', 'Oura', '2026-12-18T17:00:00Z', { activity_label: 'Cycling' }),
+    ] } });
+    const { rerender } = render(<WearableWorkouts personId={7} refreshKey="a" />);
+    await screen.findByText('Morning run');
+    fireEvent.change(screen.getByLabelText('Device'), { target: { value: 'Oura' } });
+    get.mockResolvedValue({ data: { workouts: [w(3, 'Garmin', 'Garmin', '2026-12-19T07:00:00Z', { title: 'Next run' })] } });
+    rerender(<WearableWorkouts personId={7} refreshKey="b" />);
+    expect(await screen.findByText('Next run')).toBeInTheDocument();
+    expect(screen.queryByText(/No workouts recorded/)).toBeNull();
+  });
+
+  it('keeps the list it has when a refresh fails, and says so above it', async () => {
+    get.mockResolvedValue({ data: { workouts: [w(1, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', { title: 'Morning run' })] } });
+    const { rerender } = render(<WearableWorkouts personId={7} refreshKey="a" />);
+    await screen.findByText('Morning run');
+    get.mockRejectedValue({ response: { status: 500 } });
+    rerender(<WearableWorkouts personId={7} refreshKey="b" />);
+    expect(await screen.findByText(/Could not load workouts/)).toBeInTheDocument();
+    expect(screen.getByText('Morning run')).toBeInTheDocument();
+  });
+
+  it('shows nothing of the last patient while another one loads', async () => {
+    get.mockResolvedValueOnce({ data: { workouts: [w(1, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', { title: 'First patient run' })] } });
+    const { rerender } = render(<WearableWorkouts key={7} personId={7} />);
+    await screen.findByText('First patient run');
+    get.mockReturnValueOnce(new Promise(() => {}));
+    rerender(<WearableWorkouts key={8} personId={8} />);
+    expect(screen.queryByText('First patient run')).toBeNull();
+    expect(screen.getByText(/Loading workouts/)).toBeInTheDocument();
+  });
 });

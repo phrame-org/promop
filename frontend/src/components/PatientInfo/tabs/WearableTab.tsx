@@ -8,7 +8,7 @@ import ProvisionalBadge from '../ProvisionalBadge';
 import Section from '../Section';
 import KeyMetricsStrip, { KeyMetricsProvider } from './KeyMetricsStrip';
 import WearableSubTabs from './WearableSubTabs';
-import { SUB_TAB_KEYS, type SubTabKey } from './subTabKeys';
+import { SUB_TAB_KEYS, subTabId, subTabPanelId, type SubTabKey } from './subTabKeys';
 import WearableWorkouts from './WearableWorkouts';
 import SectionSummary, { SectionSummaryProvider } from './SectionSummary';
 import SortableMetricGrid from './SortableMetricGrid';
@@ -401,19 +401,35 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
   // One section at a time keeps the page short. The choice rides in the address
   // (?wtab=), so a reload or a shared link opens the same section.
-  const [tab, setTab] = useState<SubTabKey>(() => {
+  const readTab = (): SubTabKey => {
     const asked = new URLSearchParams(window.location.search).get('wtab');
     return (SUB_TAB_KEYS as readonly string[]).includes(asked ?? '') ? (asked as SubTabKey) : 'activity';
-  });
+  };
+  const [tab, setTab] = useState<SubTabKey>(readTab);
   const selectTab = (key: SubTabKey) => {
     setTab(key);
     const url = new URL(window.location.href);
     url.searchParams.set('wtab', key);
-    window.history.replaceState(window.history.state, '', url);
+    // One history entry per choice, so the browser's back and forward move between sections.
+    window.history.pushState(window.history.state, '', url);
   };
+  useEffect(() => {
+    const onPop = () => setTab(readTab());
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      // Leaving the Wearables page: the choice belongs to it, not to the next page or patient.
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('wtab')) {
+        url.searchParams.delete('wtab');
+        window.history.replaceState(window.history.state, '', url);
+      }
+    };
+  }, []);
   const subTabs = SUB_TAB_KEYS.filter((key) => key !== 'gait' || hasGait);
-  // Gait emptied after being chosen: fall back rather than show nothing.
-  useEffect(() => { if (tab === 'gait' && !hasGait) setTab('activity'); }, [tab, hasGait]);
+  // Gait is only shown with gait data. Derived, not reset in an effect: the patient's data
+  // can arrive after the first render, and a shared ?wtab=gait link must still land on it.
+  const shown: SubTabKey = tab === 'gait' && !hasGait ? 'activity' : tab;
 
   return (
     <WearableMetricProvider value={{ personId, onOpenOmopRows, canOpenMappings, inlineCharts: true, refreshKey: `${lastSync ?? ''}|${syncs}` }}>
@@ -559,11 +575,12 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
       {/* What a person can act on first: movement and sleep, then body, then
           heart and breathing. */}
-      <WearableSubTabs tabs={subTabs} selected={tab} onSelect={selectTab} />
+      <WearableSubTabs tabs={subTabs} selected={shown} onSelect={selectTab} />
+      <div role="tabpanel" id={subTabPanelId(shown)} aria-labelledby={subTabId(shown)}>
 
-      {tab === 'workouts' && <WearableWorkouts personId={personId} refreshKey={`${lastSync ?? ''}|${syncs}`} />}
+      {shown === 'workouts' && <WearableWorkouts key={personId} personId={personId} refreshKey={`${lastSync ?? ''}|${syncs}`} />}
 
-      {tab === 'activity' && (
+      {shown === 'activity' && (
       <Section title="Activity & Energy (30-Day)" aside={<SectionSummary section="activity" />}>
         <SortableMetricGrid section="activity">
           <MetricField
@@ -650,7 +667,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       </Section>
       )}
 
-      {tab === 'sleep' && (
+      {shown === 'sleep' && (
       <Section title="Sleep (30-Day)" aside={<SectionSummary section="sleep" />}>
         <SortableMetricGrid section="sleep">
           <MetricField
@@ -727,7 +744,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       </Section>
       )}
 
-      {tab === 'body' && (
+      {shown === 'body' && (
       <Section title="Body (30-Day)" aside={<SectionSummary section="body" />}>
         <SortableMetricGrid section="body">
           <MetricField
@@ -794,7 +811,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       </Section>
       )}
 
-      {tab === 'heart' && (
+      {shown === 'heart' && (
       <Section title="Heart & Breathing (30-Day)" aside={<SectionSummary section="cardiovascular" />}>
         {/* Two to a line: resting and max heart rate, min and mean heart rate,
             systolic and diastolic pressure, then both HRV methods, then breathing:
@@ -929,7 +946,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
 
       {/* Only an iPhone or Apple Watch reports these, so the section is shown
           only to a patient who has a value in it. */}
-      {tab === 'gait' && hasGait && (
+      {shown === 'gait' && (
       <Section title="Gait & Mobility (30-Day)" aside={<SectionSummary section="gait-mobility" />}>
         <p className="mb-3 text-xs text-portal-text-secondary">
           Reported by an iPhone or Apple Watch. Oura and Garmin do not measure these.
@@ -978,6 +995,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
         </SortableMetricGrid>
       </Section>
       )}
+      </div>
     </div>
     </KeyMetricsProvider>
     </SectionSummaryProvider>

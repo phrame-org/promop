@@ -438,7 +438,7 @@ export function MetricThumbnail({ field, value, label: given, children }: {
         <button
           type="button"
           onClick={() => setChartOpen(true)}
-          aria-label={`Chart ${label} over time`}
+          aria-label={`Chart ${label}, ${hasValue ? String(value) : 'no value'}, over time`}
           title="Chart this value over time"
           className="block w-full cursor-pointer rounded text-left hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
         >
@@ -453,6 +453,7 @@ export function MetricThumbnail({ field, value, label: given, children }: {
           label={label}
           personId={personId}
           field={field}
+          refreshKey={refreshKey}
           onOpenOmopRows={onOpenOmopRows}
         />
       )}
@@ -461,16 +462,17 @@ export function MetricThumbnail({ field, value, label: given, children }: {
 }
 
 function ChartDialog({
-  open, onOpenChange, label, personId, field, onOpenOmopRows,
+  open, onOpenChange, label, personId, field, refreshKey, onOpenOmopRows,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
   personId: number | undefined;
   field: string;
+  refreshKey?: string;
   onOpenOmopRows?: (focus: OmopFocus) => void;
 }) {
-  const { series, state } = useMetricSeries(personId, field, open);
+  const { series, state } = useMetricSeries(personId, field, open, refreshKey);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[44rem]">
@@ -537,7 +539,7 @@ function ChartDialog({
 
 /** The buttons beside a 30-day value. The OMOP rows behind it are reached from the chart dialog. */
 function MetricTools({ field, label, hasValue }: { field: string; label: string; hasValue: boolean }) {
-  const { personId, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
+  const { personId, refreshKey, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
   const metricKey = (metricKeys as Record<string, string>)[field];
   const [chartOpen, setChartOpen] = useState(false);
   if (!hasValue || personId == null) return null;
@@ -572,6 +574,7 @@ function MetricTools({ field, label, hasValue }: { field: string; label: string;
           label={label}
           personId={personId}
           field={field}
+          refreshKey={refreshKey}
           onOpenOmopRows={onOpenOmopRows}
         />
       )}

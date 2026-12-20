@@ -1,5 +1,5 @@
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import WearableTab from './WearableTab';
 import { __resetWritableFieldsCache } from '@/hooks/useWritableFields';
 import { ProvisionalContext } from '../ProvisionalContext';
@@ -1322,15 +1322,67 @@ describe('WearableTab — Oura Ring export (#2889)', () => {
 
 
 describe('WearableTab — sub-tabs', () => {
+  afterEach(() => { window.history.replaceState({}, '', '/'); });
+  const props = (extra: Record<string, unknown> = {}) => ({ formData: { person_id: 5, sleep_duration_hours_avg_30d: 7, ...extra }, onChange: vi.fn() });
+
   it('shows one section at a time, remembers the choice in the address, and hides Gait without data', async () => {
     window.history.replaceState({}, '', '/?wtab=sleep');
-    render(<WearableTab formData={{ person_id: 5, sleep_duration_hours_avg_30d: 7 }} onChange={vi.fn()} />);
+    render(<WearableTab {...props()} />);
     expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByTestId('wearable-subtab-gait')).toBeNull();
     expect(screen.queryByTestId('section-Activity & Energy (30-Day)')).toBeNull();
     fireEvent.click(screen.getByTestId('wearable-subtab-workouts'));
     expect(new URLSearchParams(window.location.search).get('wtab')).toBe('workouts');
     expect(screen.queryByText('Avg Sleep Duration (hours)')).toBeNull();
+  });
+
+  it('opens on Activity for a ?wtab it does not know', () => {
+    window.history.replaceState({}, '', '/?wtab=nonsense');
+    render(<WearableTab {...props()} />);
+    expect(screen.getByTestId('wearable-subtab-activity')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps a shared ?wtab=gait link: Activity until the gait data arrives, then Gait', () => {
+    window.history.replaceState({}, '', '/?wtab=gait');
+    const { rerender } = render(<WearableTab {...props()} />);
+    expect(screen.getByTestId('wearable-subtab-activity')).toHaveAttribute('aria-selected', 'true');
+    expect(new URLSearchParams(window.location.search).get('wtab')).toBe('gait');
+    rerender(<WearableTab {...props({ walking_speed_avg_30d: 5.1 })} />);
+    expect(screen.getByTestId('wearable-subtab-gait')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('follows the browser back and forward, and leaves no ?wtab behind when the page closes', () => {
     window.history.replaceState({}, '', '/');
+    const { unmount } = render(<WearableTab {...props()} />);
+    fireEvent.click(screen.getByTestId('wearable-subtab-sleep'));
+    expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true');
+    window.history.replaceState({}, '', '/?wtab=body');
+    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    expect(screen.getByTestId('wearable-subtab-body')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    expect(new URLSearchParams(window.location.search).has('wtab')).toBe(false);
+  });
+
+  it('is a tabs widget: one tab stop, arrow keys, Home and End, and a panel the chosen tab names', () => {
+    render(<WearableTab {...props()} />);
+    const activity = screen.getByTestId('wearable-subtab-activity');
+    const workouts = screen.getByTestId('wearable-subtab-workouts');
+    expect(activity).toHaveAttribute('tabindex', '0');
+    expect(workouts).toHaveAttribute('tabindex', '-1');
+    const panel = screen.getByRole('tabpanel');
+    expect(activity).toHaveAttribute('aria-controls', panel.id);
+    expect(panel).toHaveAttribute('aria-labelledby', activity.id);
+    fireEvent.keyDown(activity, { key: 'ArrowRight' });
+    expect(workouts).toHaveAttribute('aria-selected', 'true');
+    expect(workouts).toHaveFocus();
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', workouts.id);
+    fireEvent.keyDown(workouts, { key: 'End' });
+    expect(screen.getByTestId('wearable-subtab-heart')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-heart'), { key: 'ArrowRight' });
+    expect(activity).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(activity, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('wearable-subtab-heart')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-heart'), { key: 'Home' });
+    expect(activity).toHaveAttribute('aria-selected', 'true');
   });
 });
