@@ -160,6 +160,8 @@ GARMIN_METRICS = [
     ('sleep_light_duration', 'Light sleep duration', 'h', 'Observation', 'LOINC', '93830-8', 'sleep_light_duration'),
     ('sleep_rem_duration', 'REM sleep duration', 'h', 'Observation', 'LOINC', '93829-0', 'sleep_rem_duration'),
     ('sleep_awake', 'Time awake during the night', 'h', 'Observation', 'LOINC', '93828-2', 'sleep_awake'),
+    # Computed from asleep and awake time (#3307); Garmin supplies none.
+    ('sleep_efficiency', 'Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
     ('hr_24h_mean', 'Heart rate, mean of the day', 'bpm', 'Measurement', 'LOINC', '41924-2', 'hr_24h_mean'),
     ('hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
     ('hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
@@ -245,7 +247,7 @@ GARMIN_CATEGORIES = by_code({
                          'body_muscle_mass', 'body_bone_mass'),
     'Fitness': ('vo2_max',),
     'Sleep': ('sleep_duration', 'sleep_deep_duration', 'sleep_light_duration',
-              'sleep_rem_duration', 'sleep_awake'),
+              'sleep_rem_duration', 'sleep_awake', 'sleep_efficiency'),
 })
 
 OURA_CATEGORIES = by_code({
@@ -294,7 +296,8 @@ GARMIN_MEASURE_CLASSES = by_code({
         'steps', 'active_minutes', 'resting_hr', 'distance', 'sleep_duration', 'hrv_rmssd',
         'flights_climbed', 'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'hrv_sdnn'),
     'Algorithmic estimate': ('vo2_max', 'active_energy', 'basal_energy', 'sleep_deep_duration',
-                             'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake'),
+                             'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake',
+                             'sleep_efficiency'),
     'User-entered or device log': ('workout_minutes',),
 })
 

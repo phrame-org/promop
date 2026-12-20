@@ -269,6 +269,33 @@ def test_hrv_sleep_and_vo2_max_are_read():
     }
 
 
+def test_sleep_efficiency_is_asleep_over_asleep_plus_awake():
+    session = FakeSession(sleep=FakeResponse(payload=[
+        # 7 h asleep, 1 h awake: 7 / 8.
+        {'calendarDate': '2026-11-02', 'sleepTimeSeconds': 25200, 'awakeSleepSeconds': 3600},
+        # No awake figure, or none above zero: no efficiency, not 100%.
+        {'calendarDate': '2026-11-03', 'sleepTimeSeconds': 25200},
+        {'calendarDate': '2026-11-04', 'sleepTimeSeconds': 25200, 'awakeSleepSeconds': 0},
+        {'calendarDate': '2026-11-05', 'sleepTimeSeconds': 0, 'awakeSleepSeconds': 3600},
+        {'calendarDate': '2026-11-06', 'sleepTimeSeconds': 25200, 'awakeSleepSeconds': 'n/a'},
+    ]))
+    samples, failed = fetch(session)
+    assert failed == []
+    found = {k: v for k, v in by_metric(samples).items() if k[0] == 'sleep_efficiency'}
+    assert found == {('sleep_efficiency', '2026-11-02'): 87.5}
+
+
+def test_sleep_efficiency_stays_within_zero_to_one_hundred():
+    from omop_core.services.mappings import WEARABLE_ARTIFACT_BOUNDS
+    from omop_core.services.wearable_parsers import sleep_efficiency_pct
+    low, high = WEARABLE_ARTIFACT_BOUNDS['sleep_efficiency']
+    for asleep, awake in ((1, 1e9), (1e9, 1), (3600, 3600), (1e-9, 1e-9)):
+        assert low <= sleep_efficiency_pct(asleep, awake) <= high
+    for asleep, awake in ((None, 1), (1, None), (0, 1), (1, 0), (-1, 1), (True, 1), (float('nan'), 1),
+                          (float('inf'), 1), ('7', 1)):
+        assert sleep_efficiency_pct(asleep, awake) is None
+
+
 def test_a_day_without_all_day_data_is_not_a_day_of_zero_steps():
     session = FakeSession(dailysummaries=FakeResponse(payload={'data': [
         summary('2026-11-02', includesWellnessData=False,
