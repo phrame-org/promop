@@ -6054,7 +6054,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 api_key = garmin_connect.clean_api_key(sent)
             start, end = garmin_connect.clean_range(
                 body.get('days'), body.get('end_date'), timezone.now().date())
-            samples, failed = garmin_connect.fetch_daily_samples(api_key, start, end)
+            sessions = []
+            samples, failed = garmin_connect.fetch_daily_samples(api_key, start, end, sessions=sessions)
         except garmin_connect.GarminSyncError as exc:
             logger.info('garmin_sync_refused person_id=%s status=%s', person.person_id, exc.status)
             payload = {'error': exc.message}
@@ -6080,6 +6081,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             replace_daily=True,
         )
         if response.status_code == 200:
+            _store_workouts(person, sessions)
             response.data.setdefault('replaced', 0)
             response.data.setdefault('unmapped_samples', 0)
             response.data.setdefault('unmapped_metrics', [])
@@ -6289,7 +6291,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 "You have read-only access to this patient. Contact a doctor or org admin to delete patient data."
                             )
                             continue
-                    with transaction.atomic():
+                    with transaction.atomic(), suppress_patient_record_refresh():
                         # Delete OMOP clinical rows in FK dependency order.
                         _delete_omop_clinical_rows(person)
                         # PatientGroupMembership uses a plain BigIntegerField (no DB FK)
@@ -7290,6 +7292,28 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         synced = patient_info.wearable_last_sync_at
         anchor = timezone.localtime(synced).date() if synced else None
         response = Response(wearable_section_summary.summaries(person, patient_info, anchor))
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    @action(detail=True, methods=['get'], url_path='workouts',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def workouts(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../workouts/
+
+        The Workouts tab: each recorded activity of the last 90 days (newest
+        first, at most 300) with the device that recorded it, as
+        ``{"workouts": [...]}`` (``omop_core.services.workouts.listing``).
+        Same access as the Wearables section notes.
+        """
+        from omop_core.services import workouts as workout_service
+
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, _patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        response = Response(workout_service.listing(person))
         response['Cache-Control'] = 'no-store'
         return response
 
@@ -9583,6 +9607,17 @@ def _authorize_person_write(request: Request, person: Person) -> Organization | 
         if not can_write_patient(request.user, person.person_id):
             raise PermissionDenied('Access denied.')
     return org
+
+
+def _store_workouts(person, sessions) -> None:
+    """Keep the individual activities a pull from a provider returned, under the patient's lock."""
+    from omop_core.services import workouts as workout_service
+
+    if not sessions or not record_permitted(person):
+        return
+    with transaction.atomic():
+        Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+        workout_service.store(person, sessions)
 
 
 def _is_admin_actor(request: Request) -> bool:

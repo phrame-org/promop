@@ -54,6 +54,7 @@ from django.core import signing
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
+from omop_core.services import workouts
 from omop_core.services.wearable_parsers import (
     CUMULATIVE_METRICS, WearableSample, _APPLE_PHONE_DURATION_TYPES, _APPLE_PHONE_TYPE_MAP,
     _APPLE_TYPE_MAP,
@@ -283,6 +284,8 @@ class Batch(NamedTuple):
     rejected: int
     #: The newest instant any record in the body ends at, or None.
     newest: datetime | None
+    #: The sessions behind the day totals, for ``workouts.store``.
+    workouts: tuple = ()
 
 
 class SyncError(Exception):
@@ -368,6 +371,7 @@ class _Reader:
         self.earliest = datetime.combine(EARLIEST_DAY - timedelta(days=1), datetime.min.time(), dt_timezone.utc)
         self.latest = datetime.combine(self.last_day + timedelta(days=1), datetime.min.time(), dt_timezone.utc)
         self.readings = []
+        self.workouts = []
         self.unrecognized = {}
         self.rejected = 0
         self.newest = None
@@ -486,7 +490,8 @@ class _Reader:
         """A workout is a day's minutes and one more session, not a row of its own.
 
         What happened in it (its steps, energy, heart rate) is in the day's
-        records already; its type, route and laps are not stored.
+        records already. The session itself (type, times, distance, energy, heart
+        rate) is also kept, as a ``WearableWorkout``; its route and laps are not.
         """
         if not isinstance(record, dict):
             self.rejected += 1
@@ -505,6 +510,9 @@ class _Reader:
         key = self._key(record, 'workout', start, end, minutes)
         self._keep(Reading('workout_minutes', day, key, minutes, _source(record)))
         self._keep(Reading('workout_count', day, key, 1.0, _source(record)))
+        draft = workouts.from_phone(record, self.device_type)
+        if draft is not None:
+            self.workouts.append(draft)
 
     def sleep(self, record):
         if not isinstance(record, dict):
@@ -565,6 +573,7 @@ def read_sync(body, device_type, *, time_zone='', today=None):
         unrecognized_counts=dict(sorted(reader.unrecognized.items())[:_MAX_NAMES]),
         rejected=reader.rejected,
         newest=reader.newest,
+        workouts=tuple(reader.workouts),
     )
 
 
