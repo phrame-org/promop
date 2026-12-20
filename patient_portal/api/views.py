@@ -591,6 +591,41 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             if canonical in serializer.validated_data:
                 direct_fields.add(canonical)
                 fact_dates.setdefault(canonical, pending_pair_dates[source])
+        # Mirror the shared form's pending condition-code retry: a resend of an
+        # unchanged pending code by the same editor is a retry, not an echo.
+        from omop_core.models import RecordRevision
+        from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
+        revision_changed_by = (
+            str(actor.pk)
+            if getattr(actor, 'is_authenticated', False)
+            and getattr(actor, 'pk', None) is not None
+            else 'system'
+        )
+        condition_retry_previous = {}
+        pending_condition_fields = set(patient_info.user_edited_fields or ())
+        for field in CONDITION_CODE_FIELDS:
+            if field not in serializer.validated_data:
+                continue
+            if field not in pending_condition_fields:
+                continue
+            submitted = serializer.validated_data.get(field)
+            if submitted != previous_values.get(field):
+                continue
+            latest_revision = (
+                RecordRevision.objects.filter(
+                    patient_record_id=patient_info.pk, field=field)
+                .order_by('-changed_at', '-pk')
+                .first()
+            )
+            if (
+                latest_revision is None
+                or str(latest_revision.changed_by) != revision_changed_by
+                or str(latest_revision.new_value or '').strip()
+                != str(submitted or '').strip()
+            ):
+                continue
+            direct_fields.add(field)
+            condition_retry_previous[field] = latest_revision.old_value
         # A dated result envelope makes an unchanged value an edit on cb-v2
         # (`or field in fact_dates` above), while the editor autosaves the
         # whole GET representation. An unchanged ECOG score carrying the day
@@ -749,12 +784,22 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 projection_data['medication_contexts'] = context_delta(
                     previous_values.get('medication_contexts') or {},
                     projection_data['medication_contexts'])
+            condition_previous = dict(previous_values)
+            condition_previous.update(condition_retry_previous)
             projected, projected_fact_ids = PatientRecordViewSet._project_mapped_fields(
                 person, clinical_fields, projection_data, actor=actor, as_of=as_of,
                 fact_dates=fact_dates, date_only_fields=date_only_fields,
                 known_fact_ids=requested_fact_ids, descriptors=descriptors,
-                previous_values=previous_values,
+                previous_values=condition_previous,
             )
+            from omop_core.services.condition_codes import (
+                CONDITION_WRITER_FIELDS, PENDING_CONDITION_ONSETS_FIELD,
+            )
+            if clinical_fields & CONDITION_WRITER_FIELDS:
+                # Condition projection keeps retry onset bookkeeping on its own
+                # row; reload it before recompute saves this locked instance.
+                patient_info.refresh_from_db(
+                    fields=[PENDING_CONDITION_ONSETS_FIELD])
             if _direct_units.PAIR_FIELD in projected:
                 # A successful projection confirms the pair as a whole; an
                 # orphan unit marker would re-attach the old unit to a

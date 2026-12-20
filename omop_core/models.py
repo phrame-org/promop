@@ -4823,6 +4823,15 @@ class PatientRecord(models.Model):
             "(#2426). Never written by clients."
         ),
     )
+    pending_condition_onsets = models.JSONField(
+        default=dict, blank=True, null=True,
+        help_text=(
+            "Server-managed: the old title-only onset (YYYY-MM-DD) preserved "
+            "for a matching retry of a pending condition-code edit after a "
+            "failed combined title/code projection (#3282). Never written by "
+            "clients."
+        ),
+    )
     legacy_preserved_fields = models.JSONField(
         default=list, blank=True, null=True,
         help_text=(
@@ -5132,7 +5141,8 @@ PROVISIONAL_EXCLUDED_COLUMNS = frozenset({
     # Pending-edit bookkeeping, not a value: the day a pending source pair was
     # entered goes with user_edited_fields. The legacy carry-over marker is
     # bookkeeping for the real row only.
-    'user_edited_fields', 'pending_source_pair_dates', 'legacy_preserved_fields',
+    'user_edited_fields', 'pending_source_pair_dates',
+    'pending_condition_onsets', 'legacy_preserved_fields',
 })
 
 

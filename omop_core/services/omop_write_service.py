@@ -13,7 +13,9 @@ from omop_core.models import (
 from omop_core.services.pk import next_pk
 from omop_core.services.episode_service import upsert_therapy_line_episode
 from omop_core.services.condition_codes import (
-    ICD10_FIELD, SNOMED_FIELD, UnresolvedConditionCode, resolve_condition_code,
+    ICD10_FIELD, SNOMED_FIELD, UnresolvedConditionCode,
+    forget_condition_onsets, matching_retry_condition_onset,
+    resolve_condition_code,
 )
 from omop_oncology.models import Episode, EpisodeEvent
 from omop_core.services.mappings import (
@@ -442,7 +444,8 @@ def _condition_probe_is_cancer(concept, source_value) -> bool:
 
 def _sync_condition(person, patient_info, today: date, changed_data: dict = None, *,
                     type_concept_id=None, patient_user_id=None, write_fields=None,
-                    previous_values=None, withdraw_disease=False):
+                    previous_values=None, withdraw_disease=False,
+                    preserve_onset=True):
     """Project the patient's diagnosis fields from durable field bindings.
 
     Each successfully projected field (disease title, ICD-10, SNOMED) owns a
@@ -673,11 +676,35 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                     if primary_target['is_code']:
                         primary_resolved = field_states[primary_field]['resolved_obj']
                         source_concept = primary_resolved.source_concept
+                    start_date = today
+                    code_targets = [
+                        (target_field, target['projected_value'])
+                        for target_field, target in field_targets.items()
+                        if target['is_code']
+                    ]
+                    if code_targets and preserve_onset:
+                        try:
+                            with transaction.atomic():
+                                preserved = matching_retry_condition_onset(
+                                    person,
+                                    type_concept_id=type_concept.pk,
+                                    concept_id=concept.pk,
+                                    code_targets=code_targets,
+                                )
+                        except Exception as exc:
+                            ops_logger.warning(
+                                'Condition onset lookup failed: person_id=%s fields=%s error=%s',
+                                getattr(person, 'pk', None),
+                                sorted(field for field, _code in code_targets),
+                                type(exc).__name__)
+                            preserved = None
+                        if preserved is not None:
+                            start_date = preserved
                     condition = ConditionOccurrence(
                         condition_occurrence_id=new_id,
                         person=person,
                         condition_concept=concept,
-                        condition_start_date=today,
+                        condition_start_date=start_date,
                         condition_type_concept=type_concept,
                         condition_source_value=primary_target['source_value'][:50],
                         condition_source_concept=source_concept,
@@ -828,6 +855,21 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                     legacy_sources.append(old)
             _retire_legacy_sentinel_rows(
                 person, type_concept, legacy_sources, today)
+            resolved_fields = {
+                field for field in (ICD10_FIELD, SNOMED_FIELD)
+                if (authored_fields is None or field in authored_fields)
+                and (not field_states[field]['raw']
+                     or field_states[field]['resolved'] is not None)
+            }
+            if resolved_fields:
+                try:
+                    with transaction.atomic():
+                        forget_condition_onsets(person, resolved_fields)
+                except Exception as exc:
+                    ops_logger.warning(
+                        'Condition onset metadata cleanup failed: person_id=%s fields=%s error=%s',
+                        getattr(person, 'pk', None), sorted(resolved_fields),
+                        type(exc).__name__)
     except Exception:
         ops_logger.warning(
             'Condition projection failed: fields=%s', sorted(failed_fields),

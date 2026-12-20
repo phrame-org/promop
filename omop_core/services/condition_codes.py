@@ -9,21 +9,31 @@ ICD-10 resolves through an approved SCCM row only. SNOMED also accepts its own
 standard Condition concept when no approved SCCM row exists (a SNOMED code is
 its own concept; there is no crosswalk guess). Anything else is unresolved and
 must not become a sentinel ConditionOccurrence.
+
+When a combined disease-title/condition-code projection fails, the withdrawn
+title-only occurrence's onset is kept in `PatientRecord.pending_condition_onsets`
+for a matching retry of the pending code edit when the code resolves to the same
+concept as that occurrence (#3282).
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date, datetime
 
 from django.db import transaction
 from django.db.models import Q
 
-from omop_core.models import Concept, SourceCodeConceptMapping
+from omop_core.models import (
+    Concept, ConditionProjection, PatientRecord, RecordRevision,
+    SourceCodeConceptMapping,
+)
 
 ICD10_FIELD = 'condition_code_icd_10'
 SNOMED_FIELD = 'condition_code_snomed_ct'
 CONDITION_CODE_FIELDS = frozenset({ICD10_FIELD, SNOMED_FIELD})
 CONDITION_WRITER_FIELDS = frozenset({'disease', ICD10_FIELD, SNOMED_FIELD})
+PENDING_CONDITION_ONSETS_FIELD = 'pending_condition_onsets'
 ops_logger = logging.getLogger('omop.ops')
 ICD10_VOCABULARIES = ('ICD10CM', 'ICD10')
 SNOMED_VOCABULARY = 'SNOMED'
@@ -130,6 +140,279 @@ def resolve_condition_code(field: str, raw_code: str):
         field, default_vocab, code, 'no approved mapping to a standard Condition concept')
 
 
+def _parse_onset(value) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        return None
+
+
+def _clean_onset_entry(entry) -> dict | None:
+    if not isinstance(entry, dict):
+        return None
+    onset = _parse_onset(entry.get('onset'))
+    if onset is None:
+        return None
+    try:
+        type_concept_id = int(entry.get('type_concept_id'))
+        concept_id = int(entry.get('concept_id'))
+    except (TypeError, ValueError):
+        return None
+    revision_id = entry.get('revision_id')
+    if revision_id is not None:
+        try:
+            revision_id = int(revision_id)
+        except (TypeError, ValueError):
+            return None
+    source_code = str(entry.get('source_code') or '').strip()
+    if not source_code:
+        return None
+    return {
+        'onset': onset.isoformat(),
+        'type_concept_id': type_concept_id,
+        'concept_id': concept_id,
+        'revision_id': revision_id,
+        'source_code': source_code,
+    }
+
+
+def _stored_condition_onsets(record) -> dict:
+    raw = getattr(record, PENDING_CONDITION_ONSETS_FIELD, None)
+    if not isinstance(raw, dict):
+        return {}
+    stored = {}
+    for field, entry in raw.items():
+        if field not in CONDITION_CODE_FIELDS:
+            continue
+        cleaned = _clean_onset_entry(entry)
+        if cleaned is not None:
+            stored[field] = cleaned
+    return stored
+
+
+def _latest_revision_id(record, field: str):
+    if record is None:
+        return None
+    return (
+        RecordRevision.objects.filter(
+            patient_record_id=record.pk, field=field,
+        )
+        .order_by('-changed_at', '-pk')
+        .values_list('pk', flat=True)
+        .first()
+    )
+
+
+def _onset_entry_identity_matches(entry, *, type_concept_id, revision_id,
+                                  source_code) -> bool:
+    cleaned = _clean_onset_entry(entry)
+    if cleaned is None:
+        return False
+    return (
+        cleaned['type_concept_id'] == int(type_concept_id)
+        and cleaned['revision_id'] == revision_id
+        and cleaned['source_code'].casefold()
+        == str(source_code or '').strip().casefold()
+    )
+
+
+def _onset_entry_matches(entry, *, type_concept_id, concept_id,
+                         revision_id, source_code) -> bool:
+    cleaned = _clean_onset_entry(entry)
+    if cleaned is None:
+        return False
+    return (
+        _onset_entry_identity_matches(
+            cleaned,
+            type_concept_id=type_concept_id,
+            revision_id=revision_id,
+            source_code=source_code)
+        and cleaned['concept_id'] == int(concept_id)
+    )
+
+
+def _save_condition_onsets(record, onsets: dict) -> bool:
+    if getattr(record, PENDING_CONDITION_ONSETS_FIELD, None) == onsets:
+        return False
+    record.pending_condition_onsets = onsets
+    record.save(update_fields=[PENDING_CONDITION_ONSETS_FIELD])
+    return True
+
+
+def expire_superseded_condition_onsets(person, edits, *, type_concept_id):
+    """Drop preserved onsets for code fields this save replaces or clears."""
+    record = PatientRecord.objects.filter(person=person).first()
+    if record is None:
+        return
+    original = _stored_condition_onsets(record)
+    current = dict(original)
+    for field in list(current):
+        if field not in edits:
+            continue
+        source_code = str(edits.get(field) or '').strip()
+        if not source_code:
+            current.pop(field, None)
+            continue
+        resolved, _failed = resolve_condition_code(field, source_code)
+        revision_id = _latest_revision_id(record, field)
+        entry = current[field]
+        if not _onset_entry_identity_matches(
+                entry,
+                type_concept_id=type_concept_id,
+                revision_id=revision_id,
+                source_code=source_code):
+            current.pop(field, None)
+        elif resolved is not None and entry['concept_id'] != resolved.concept.pk:
+            current.pop(field, None)
+    if current != original or getattr(
+            record, PENDING_CONDITION_ONSETS_FIELD, None) != current:
+        _save_condition_onsets(record, current)
+
+
+def _title_only_condition_diagnosis(person, type_concept_id):
+    projection = (
+        ConditionProjection.objects.filter(
+            person=person,
+            field_name='disease',
+            type_concept_id=type_concept_id,
+            condition__is_erroneous=False,
+            condition__condition_type_concept_id=type_concept_id,
+            condition__confidence__isnull=True,
+        )
+        .select_related('condition')
+        .order_by('pk')
+        .first()
+    )
+    if projection is None:
+        return None
+    condition = projection.condition
+    if condition.condition_start_date is None:
+        return None
+    if (ConditionProjection.objects.filter(condition_id=condition.pk)
+            .exclude(pk=projection.pk).exists()):
+        return None
+    return condition.condition_concept_id, condition.condition_start_date
+
+
+def remember_failed_condition_onsets(person, edits, *, type_concept_id,
+                                    title_diagnosis=None):
+    """Keep the old title-only onset for a pending code after a failed combined save."""
+    record = PatientRecord.objects.filter(person=person).first()
+    if record is None:
+        return
+    original = _stored_condition_onsets(record)
+    current = dict(original)
+    if title_diagnosis is None:
+        title_diagnosis = _title_only_condition_diagnosis(person, type_concept_id)
+    for field, raw in edits.items():
+        if field not in CONDITION_CODE_FIELDS:
+            continue
+        source_code = str(raw or '').strip()
+        if not source_code:
+            current.pop(field, None)
+            continue
+        resolved, _failed = resolve_condition_code(field, source_code)
+        revision_id = _latest_revision_id(record, field)
+        existing = current.get(field)
+        if resolved is None:
+            if existing is not None and not _onset_entry_identity_matches(
+                    existing,
+                    type_concept_id=type_concept_id,
+                    revision_id=revision_id,
+                    source_code=source_code):
+                current.pop(field, None)
+            elif title_diagnosis is not None:
+                current[field] = {
+                    'onset': title_diagnosis[1].isoformat(),
+                    'type_concept_id': int(type_concept_id),
+                    'concept_id': title_diagnosis[0],
+                    'revision_id': revision_id,
+                    'source_code': source_code,
+                }
+            continue
+        if (title_diagnosis is not None
+                and title_diagnosis[0] == resolved.concept.pk):
+            current[field] = {
+                'onset': title_diagnosis[1].isoformat(),
+                'type_concept_id': int(type_concept_id),
+                'concept_id': resolved.concept.pk,
+                'revision_id': revision_id,
+                'source_code': source_code,
+            }
+        elif existing is not None and not _onset_entry_matches(
+                existing,
+                type_concept_id=type_concept_id,
+                concept_id=resolved.concept.pk,
+                revision_id=revision_id,
+                source_code=source_code):
+            current.pop(field, None)
+    if current != original or getattr(
+            record, PENDING_CONDITION_ONSETS_FIELD, None) != current:
+        _save_condition_onsets(record, current)
+
+
+def matching_retry_condition_onset(person, *, type_concept_id, concept_id,
+                                   code_targets):
+    """The preserved onset for a same-concept retry of a pending code edit."""
+    targets = [
+        (field, str(source_code or '').strip())
+        for field, source_code in code_targets
+        if field in CONDITION_CODE_FIELDS and str(source_code or '').strip()
+    ]
+    if not targets:
+        return None
+    record = (
+        PatientRecord.objects.filter(person=person)
+        .only('pk', PENDING_CONDITION_ONSETS_FIELD)
+        .first()
+    )
+    if record is None:
+        return None
+    stored = _stored_condition_onsets(record)
+    if not stored:
+        return None
+    matched = []
+    for field, source_code in targets:
+        entry = stored.get(field)
+        if entry is None:
+            continue
+        revision_id = _latest_revision_id(record, field)
+        if not _onset_entry_matches(
+                entry,
+                type_concept_id=type_concept_id,
+                concept_id=concept_id,
+                revision_id=revision_id,
+                source_code=source_code):
+            continue
+        onset = _parse_onset(entry.get('onset'))
+        if onset is not None:
+            matched.append(onset)
+    return min(matched) if matched else None
+
+
+def forget_condition_onsets(person, fields):
+    """Expire preserved onsets once their pending code projected or cleared."""
+    fields = {field for field in fields if field in CONDITION_CODE_FIELDS}
+    if not fields:
+        return
+    record = PatientRecord.objects.filter(person=person).first()
+    if record is None:
+        return
+    original = _stored_condition_onsets(record)
+    current = dict(original)
+    for field in fields:
+        current.pop(field, None)
+    if current != original or getattr(
+            record, PENDING_CONDITION_ONSETS_FIELD, None) != current:
+        _save_condition_onsets(record, current)
+
+
 def _same_recorded_disease_title(revision_value, disease) -> bool:
     """Whether a revision value and the current title are the same disease.
 
@@ -219,6 +502,26 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                 effective_type)
         return set()
 
+    if edits:
+        try:
+            with transaction.atomic():
+                expire_superseded_condition_onsets(
+                    person, edits, type_concept_id=effective_type)
+        except Exception as exc:
+            ops_logger.warning(
+                'Condition onset metadata cleanup failed: person_id=%s fields=%s error=%s',
+                getattr(person, 'pk', None), sorted(edits), type(exc).__name__)
+    pre_title_diagnosis = None
+    if withdraw_title and edits:
+        try:
+            with transaction.atomic():
+                pre_title_diagnosis = _title_only_condition_diagnosis(
+                    person, effective_type)
+        except Exception as exc:
+            ops_logger.warning(
+                'Condition onset lookup failed: person_id=%s fields=%s error=%s',
+                getattr(person, 'pk', None), sorted(edits), type(exc).__name__)
+
     record_row = (
         PatientRecord.objects.filter(person=person)
         .only('id', 'disease', ICD10_FIELD, SNOMED_FIELD)
@@ -271,11 +574,21 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                 write_fields=write_fields,
                 previous_values=previous_values,
                 withdraw_disease=withdraw_title,
+                preserve_onset=fact_date is None,
             ) or []
     except Exception:
         ops_logger.warning(
             'Condition projection failed: fields=%s', sorted(edits))
         if withdraw_title:
+            try:
+                with transaction.atomic():
+                    remember_failed_condition_onsets(
+                        person, edits, type_concept_id=effective_type,
+                        title_diagnosis=pre_title_diagnosis)
+            except Exception as exc:
+                ops_logger.warning(
+                    'Condition onset metadata not saved: person_id=%s fields=%s error=%s',
+                    getattr(person, 'pk', None), sorted(edits), type(exc).__name__)
             _withdraw_title_after_failed_projection(
                 person, disease=disease, context_codes=context_codes,
                 authorship=authorship, patient_author=patient_author)
@@ -289,9 +602,34 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
         # The writer rolled back its savepoint, including the title withdrawal;
         # persist the withdrawal independently so a retry of the code (whose
         # title is now an echo) still clears the old binding.
+        try:
+            with transaction.atomic():
+                remember_failed_condition_onsets(
+                    person, edits, type_concept_id=effective_type,
+                    title_diagnosis=pre_title_diagnosis)
+        except Exception as exc:
+            ops_logger.warning(
+                'Condition onset metadata not saved: person_id=%s fields=%s error=%s',
+                getattr(person, 'pk', None), sorted(edits), type(exc).__name__)
         _withdraw_title_after_failed_projection(
             person, disease=disease, context_codes=context_codes,
             authorship=authorship, patient_author=patient_author)
+    if withdraw_title and pre_title_diagnosis is not None:
+        unresolved_edits = {
+            field: value for field, value in edits.items()
+            if field in failed
+        }
+        if unresolved_edits:
+            try:
+                with transaction.atomic():
+                    remember_failed_condition_onsets(
+                        person, unresolved_edits, type_concept_id=effective_type,
+                        title_diagnosis=pre_title_diagnosis)
+            except Exception as exc:
+                ops_logger.warning(
+                    'Condition onset metadata not saved: person_id=%s fields=%s error=%s',
+                    getattr(person, 'pk', None), sorted(unresolved_edits),
+                    type(exc).__name__)
     return set(edits) - failed
 
 

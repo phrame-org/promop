@@ -579,7 +579,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
             # Tracks fields with direct user edits not yet backed by OMOP facts;
             # managed by the PATCH handler, not by the client.
             'user_edited_fields', 'custom_fields', 'therapy_overrides',
-            'crab_reference_bounds',
+            'pending_condition_onsets', 'crab_reference_bounds',
             # Every cancer on the record; derived, never edited (#2182).
             'disease_slugs',
         )
@@ -1062,6 +1062,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         # Server-managed bookkeeping, not a clinical value the client reads or
         # writes (#2426). `fields = '__all__'` would otherwise expose it.
         data.pop('pending_source_pair_dates', None)
+        data.pop('pending_condition_onsets', None)
         data.pop('legacy_preserved_fields', None)
         # A record seen through ``overlay`` says which items of a list it holds
         # are proposals; the views add the field marks (``provisional_fields``).

@@ -73,7 +73,7 @@ def test_every_concrete_patientrecord_data_column_is_api_read_only():
         'id', 'person', 'organization', 'created_at', 'updated_at',
         'derived_at', 'derivation_version', 'user_edited_fields', 'custom_fields',
         'therapy_overrides', 'pending_source_pair_dates',
-        'legacy_preserved_fields',
+        'pending_condition_onsets', 'legacy_preserved_fields',
     }
     writable = {
         field.name for field in PatientRecord._meta.concrete_fields
