@@ -70,9 +70,7 @@ const LOW_PHRASE = /\b(?:low\s+(?:expression|exp|positive))\b/;
 const HIGH_PHRASE = /\b(?:high\s+(?:expression|exp|positive))\b/;
 const AXIS_PREFIX = /^(er|pr|her2)\b/;
 const AXIS_WORD = /\b(?:er|pr|her2)\b/g;
-const CLAUSE_SPLIT = /[/,;]+|\band\b/;
 const TRAILING_PAREN = /\s*\([^()]*\)\s*$/;
-const PAREN_GLOBAL = /\(([^()]*)\)/g;
 const TERMINAL_PUNCT = /[.!?]+$/;
 const DASHES = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
 
@@ -97,36 +95,47 @@ function isHer2Low(folded: string): boolean {
   ));
 }
 
-function clauses(text: string): string[] {
-  const merged: string[] = [];
-  for (const raw of text.split(CLAUSE_SPLIT)) {
-    const part = raw.trim();
-    if (!part) continue;
-    if (merged.length > 0 && !/\b(?:er|pr|her2)\b/.test(part)) {
-      merged[merged.length - 1] += ` ${part}`;
-    } else {
-      merged.push(part);
+function stripQualifier(folded: string): string {
+  return stripTerminal(folded.replace(TRAILING_PAREN, '').trim());
+}
+
+function canonicalFromAxisText(scope: string, kind: ReceptorKind): string | null {
+  if (kind === 'her2' && isHer2Low(scope)) return HER2_LOW;
+  const phraseFolded = fold(scope, /[\s_-]+/g);
+  const positivePresent = /\bpositive\b/.test(scope) || /\bplus\b/.test(scope)
+    || scope.startsWith('er+') || scope.startsWith('pr+');
+  const negativePresent = /\bnegative\b/.test(scope) || /\bminus\b/.test(scope);
+  if (positivePresent && negativePresent) return null;
+  if (kind !== 'her2') {
+    if (aliasIn(scope, LOW_ALIASES, kind) || aliasIn(phraseFolded, LOW_ALIASES, kind)
+      || (LOW_PHRASE.test(phraseFolded) && positivePresent)) return RECEPTOR_POSITIVE_LOW;
+    if (aliasIn(scope, HIGH_ALIASES, kind) || aliasIn(phraseFolded, HIGH_ALIASES, kind)
+      || (HIGH_PHRASE.test(phraseFolded) && positivePresent)) return RECEPTOR_POSITIVE_HIGH;
+  }
+  if (aliasIn(scope, POSITIVE_ALIASES, kind) || /\bpositive\b/.test(scope)) return RECEPTOR_POSITIVE;
+  if (aliasIn(scope, NEGATIVE_ALIASES, kind) || /\bnegative\b/.test(scope)) return RECEPTOR_NEGATIVE;
+  if (EQUIVOCAL_ALIASES.has(scope) || /\bequivocal\b/.test(scope)) return RECEPTOR_EQUIVOCAL;
+  if (/\bunknown\b/.test(scope)) return RECEPTOR_UNKNOWN;
+  return null;
+}
+
+function canonicalFromUnlabelled(folded: string, kind: ReceptorKind): string | null {
+  const clean = stripQualifier(folded);
+  const phraseFolded = fold(clean, /[\s_-]+/g);
+  if (kind === 'her2' && isHer2Low(clean)) return HER2_LOW;
+  if (kind !== 'her2') {
+    if (aliasIn(clean, LOW_ALIASES, kind) || aliasIn(phraseFolded, LOW_ALIASES, kind)) {
+      return RECEPTOR_POSITIVE_LOW;
+    }
+    if (aliasIn(clean, HIGH_ALIASES, kind) || aliasIn(phraseFolded, HIGH_ALIASES, kind)) {
+      return RECEPTOR_POSITIVE_HIGH;
     }
   }
-  return merged;
-}
-
-function hasAnswerToken(folded: string): boolean {
-  if (isHer2Low(folded)) return true;
-  if (/\b(?:positive|negative|equivocal|unknown|low|high|plus|minus|expression|exp)\b/.test(folded)) {
-    return true;
-  }
-  return /\b(?:er|pr|her2)\s*[+-]/.test(folded);
-}
-
-function resolveParentheticals(folded: string): string {
-  const resolved = folded.replace(PAREN_GLOBAL, (_match, content: string) => {
-    const cleaned = content.split(/\s+/).filter(Boolean).join(' ');
-    if (!cleaned || !hasAnswerToken(cleaned)) return ' ';
-    if (/\b(?:er|pr|her2)\b/.test(cleaned)) return ` , ${cleaned} `;
-    return ` ${cleaned} `;
-  });
-  return stripTerminal(resolved.replace(/\s+/g, ' ').trim());
+  if (aliasIn(clean, POSITIVE_ALIASES, kind)) return RECEPTOR_POSITIVE;
+  if (aliasIn(clean, NEGATIVE_ALIASES, kind)) return RECEPTOR_NEGATIVE;
+  if (EQUIVOCAL_ALIASES.has(clean)) return RECEPTOR_EQUIVOCAL;
+  if (clean === 'unknown') return RECEPTOR_UNKNOWN;
+  return null;
 }
 
 function aliasIn(value: string, aliases: Set<string>, kind: ReceptorKind): boolean {
@@ -156,40 +165,17 @@ export function normalizeReceptorStatus(
   const text = String(value).trim();
   if (!text) return null;
   const folded = stripTerminal(fold(text));
-  if (kind === 'her2' && isHer2Low(folded)) return HER2_LOW;
-  const resolved = resolveParentheticals(folded);
-  const axisMentions = new Set(resolved.match(AXIS_WORD) ?? []);
-  if (axisMentions.size > 0 && !axisMentions.has(kind)) {
-    // The result clause names only another receptor; incidental mentions
-    // of other receptors in a note were removed above.
-    return titleCase(text);
+  if (folded.includes(';')) return titleCase(text);
+  const axes = new Set(folded.match(AXIS_WORD) ?? []);
+  if (axes.size > 1) return titleCase(text);
+  if (axes.size === 1) {
+    const axis = [...axes][0];
+    if (axis !== kind) return titleCase(text);
+    const match = new RegExp(`\\b${kind}\\b`).exec(folded);
+    const scope = match ? folded.slice(match.index) : folded;
+    return canonicalFromAxisText(scope, kind) ?? titleCase(text);
   }
-  let scope = resolved;
-  if (axisMentions.has(kind)) {
-    const allClauses = clauses(resolved);
-    const targetParts = allClauses
-      .filter((part) => new RegExp(`\\b${kind}\\b`).test(part));
-    if (targetParts.length > 0) {
-      scope = targetParts.join(' ').trim();
-      if (!hasAnswerToken(scope)) scope = allClauses.join(' ').trim();
-    }
-  }
-  if (kind === 'her2' && isHer2Low(scope)) return HER2_LOW;
-  const phraseFolded = fold(scope, /[\s_-]+/g);
-  if (kind !== 'her2') {
-    const positive = /\bpositive\b/.test(scope) || /\bplus\b/.test(scope)
-      || (kind === 'er' && scope.startsWith('er+'))
-      || (kind === 'pr' && scope.startsWith('pr+'));
-    if (aliasIn(scope, LOW_ALIASES, kind) || aliasIn(phraseFolded, LOW_ALIASES, kind)
-      || (LOW_PHRASE.test(phraseFolded) && positive)) return RECEPTOR_POSITIVE_LOW;
-    if (aliasIn(scope, HIGH_ALIASES, kind) || aliasIn(phraseFolded, HIGH_ALIASES, kind)
-      || (HIGH_PHRASE.test(phraseFolded) && positive)) return RECEPTOR_POSITIVE_HIGH;
-  }
-  if (aliasIn(scope, POSITIVE_ALIASES, kind) || /\bpositive\b/.test(scope)) return RECEPTOR_POSITIVE;
-  if (aliasIn(scope, NEGATIVE_ALIASES, kind) || /\bnegative\b/.test(scope)) return RECEPTOR_NEGATIVE;
-  if (EQUIVOCAL_ALIASES.has(scope) || /\bequivocal\b/.test(scope)) return RECEPTOR_EQUIVOCAL;
-  if (/\bunknown\b/.test(scope)) return RECEPTOR_UNKNOWN;
-  return titleCase(text);
+  return canonicalFromUnlabelled(folded, kind) ?? titleCase(text);
 }
 
 export function deriveHrStatus(

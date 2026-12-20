@@ -152,29 +152,33 @@ def _ensure_alias(apps, choice, alias):
 def _remap_records(apps, field_name, mapping):
     import logging
 
+    from django.db.models import Count
+
     logger = logging.getLogger(__name__)
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
     folded = {_fold(key): value for key, value in mapping.items()}
-    records = PatientRecord.objects.exclude(
-        **{f'{field_name}__isnull': True},
-    ).exclude(**{field_name: ''}).only('pk', field_name)
-    changed = []
+    target_values = set(mapping.values())
+    # Update only rows still holding the legacy value read here. A patient edit
+    # landing between this scan and the update changes the value (or its
+    # column), so the conditional update no longer matches and cannot overwrite
+    # the newer answer; primary-key bulk_update would have been stale.
+    counts = (
+        PatientRecord.objects.exclude(
+            **{f'{field_name}__isnull': True},
+        ).exclude(**{field_name: ''})
+        .values(field_name).annotate(count=Count('pk'))
+    )
     unrecognized = 0
-    for record in records.iterator(chunk_size=1000):
-        current = getattr(record, field_name)
+    for row in counts:
+        current = row[field_name]
         target = mapping.get(current) or folded.get(_fold(current))
         if target is None:
-            if current not in mapping.values():
-                unrecognized += 1
+            if current not in target_values:
+                unrecognized += row['count']
             continue
         if target != current:
-            setattr(record, field_name, target)
-            changed.append(record)
-            if len(changed) >= 1000:
-                PatientRecord.objects.bulk_update(changed, [field_name])
-                changed = []
-    if changed:
-        PatientRecord.objects.bulk_update(changed, [field_name])
+            PatientRecord.objects.filter(**{field_name: current}).update(
+                **{field_name: target})
     if unrecognized:
         logger.warning(
             'PatientRecord.%s: %d unrecognized receptor value(s) preserved as-is.',

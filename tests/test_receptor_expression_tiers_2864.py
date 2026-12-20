@@ -164,6 +164,67 @@ def test_migration_adds_vocab_choices_aliases_and_normalises_legacy_records():
     ) == before
 
 
+def test_remap_records_does_not_overwrite_a_concurrent_patient_edit():
+    import importlib
+
+    from django.db.models import Count
+
+    migration = importlib.import_module(
+        'omop_core.migrations.0417_receptor_expression_choices_2864')
+    legacy = PatientRecord.objects.create(
+        person=PersonFactory(),
+        estrogen_receptor_status='ER+ with high expression',
+    )
+    edited = PatientRecord.objects.create(
+        person=PersonFactory(),
+        estrogen_receptor_status='ER+ with high expression',
+    )
+    real_manager = PatientRecord.objects
+
+    class ScanProxy:
+        def __init__(self):
+            self.exclude_kwargs = {}
+            self.field = None
+
+        def exclude(self, **kwargs):
+            self.exclude_kwargs.update(kwargs)
+            return self
+
+        def values(self, field):
+            self.field = field
+            return self
+
+        def annotate(self, *args, **kwargs):
+            rows = list(
+                real_manager.exclude(**self.exclude_kwargs)
+                .values(self.field).annotate(count=Count('pk'))
+            )
+            # A patient edit lands after the migration scanned the old value
+            # and before it performs the conditional update.
+            PatientRecord.objects.filter(pk=edited.pk).update(
+                estrogen_receptor_status='Unknown')
+            return rows
+
+        def filter(self, **kwargs):
+            return real_manager.filter(**kwargs)
+
+    class ProxyModel:
+        objects = ScanProxy()
+
+    class Apps:
+        def get_model(self, app_label, model_name):
+            assert (app_label, model_name) == ('omop_core', 'PatientRecord')
+            return ProxyModel
+
+    migration._remap_records(
+        Apps(), 'estrogen_receptor_status', migration._ER_VALUE_REMAP)
+
+    legacy.refresh_from_db()
+    edited.refresh_from_db()
+    assert legacy.estrogen_receptor_status == POSITIVE_HIGH
+    assert edited.estrogen_receptor_status == 'Unknown'
+
+
 def test_enforced_descriptor_options_offer_every_new_choice():
     seed_loinc_choices_and_mappings()
 
@@ -230,12 +291,6 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('Positive with high expression', 'er', POSITIVE_HIGH),
     ('ER+ with low expression', 'er', POSITIVE_LOW),
     ('ER+ with high expression', 'er', POSITIVE_HIGH),
-    ('ER/PR negative', 'er', NEGATIVE),
-    ('ER/PR negative', 'pr', NEGATIVE),
-    ('ER positive, PR negative', 'er', POSITIVE),
-    ('ER positive, PR negative', 'pr', NEGATIVE),
-    ('HER2 positive, ER negative', 'her2', POSITIVE),
-    ('HER2 positive, ER negative', 'er', NEGATIVE),
     ('HER2-low (IHC 1+)', 'her2', HER2_LOW),
     ('HER2-low (IHC 1+).', 'her2', HER2_LOW),
     ('HER2-low.', 'her2', HER2_LOW),
@@ -243,17 +298,35 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('HER2\u2011low', 'her2', HER2_LOW),
     ('HER2\u2013low', 'her2', HER2_LOW),
     ('ER positive, low expression', 'er', POSITIVE_LOW),
-    ('ER negative, PR-', 'pr', NEGATIVE),
-    ('ER and PR positive', 'er', POSITIVE),
-    ('ER, PR positive', 'er', POSITIVE),
-    ('ER positive (PR negative)', 'pr', NEGATIVE),
-    ('HER2 positive (ER negative)', 'er', NEGATIVE),
-    ('HER2-low (2+) / ER negative', 'her2', HER2_LOW),
-    ('HER2-low (2+) / ER negative', 'er', NEGATIVE),
-    ('Positive (ER/PR not reported)', 'her2', POSITIVE),
 ])
 def test_expression_labels_match_without_false_substring_hits(raw, kind, expected):
     assert normalize_receptor_status(raw, kind) == expected
+
+
+@pytest.mark.parametrize('raw,kind', [
+    ('ER/PR negative', 'er'),
+    ('ER/PR negative', 'pr'),
+    ('ER/PR negative, HER2 positive', 'er'),
+    ('ER/PR negative, HER2 positive', 'her2'),
+    ('ER/PR/HER2 negative', 'er'),
+    ('ER, PR and HER2 negative', 'er'),
+    ('ER negative; PR/HER2 positive', 'pr'),
+    ('ER/PR-, HER2 negative', 'er'),
+    ('ER/PR+, HER2 positive', 'er'),
+    ('ER positive, PR negative', 'er'),
+    ('HER2 positive, ER negative', 'er'),
+    ('HER2-low (2+) / ER negative', 'her2'),
+    ('Positive (ER/PR not reported)', 'her2'),
+    ('ER not tested; PR-; HER2-', 'er'),
+    ('HER2/ER/PR positive with low expression', 'er'),
+    ('ER/PR/HER2 low', 'er'),
+    ('Positive, HER2 negative', 'er'),
+    ('Positive for malignancy; HER2 negative', 'er'),
+])
+def test_mixed_receptor_reports_are_preserved_not_guessed(raw, kind):
+    assert normalize_receptor_status(raw, kind) not in {
+        POSITIVE, POSITIVE_LOW, POSITIVE_HIGH, NEGATIVE, HER2_LOW,
+    }
 
 
 def test_ambiguous_her2_text_does_not_become_her2_low():
@@ -271,6 +344,17 @@ def test_ambiguous_her2_text_does_not_become_her2_low():
     ('HER2-low', 'pr'),
 ])
 def test_receptor_specific_aliases_stay_on_their_axis(raw, kind):
+    assert normalize_receptor_status(raw, kind) not in {
+        POSITIVE, POSITIVE_LOW, POSITIVE_HIGH, NEGATIVE, HER2_LOW,
+    }
+
+
+@pytest.mark.parametrize('raw,kind', [
+    ('ER, HER2 positive', 'er'),
+    ('ER, HER2 negative', 'er'),
+    ('PR, HER2 positive', 'pr'),
+])
+def test_comma_join_with_her2_alone_does_not_borrow_its_answer(raw, kind):
     assert normalize_receptor_status(raw, kind) not in {
         POSITIVE, POSITIVE_LOW, POSITIVE_HIGH, NEGATIVE, HER2_LOW,
     }

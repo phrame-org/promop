@@ -56,9 +56,7 @@ _HIGH_PHRASE_RE = re.compile(r'\b(?:high\s+(?:expression|exp|positive))\b')
 _PUNCTUATION_RE = re.compile(r'[():]')
 _AXIS_PREFIX_RE = re.compile(r'^(er|pr|her2)\b')
 _AXIS_WORD_RE = re.compile(r'\b(er|pr|her2)\b')
-_CLAUSE_SPLIT_RE = re.compile(r'[/,;]+|\band\b')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
-_PAREN_RE = re.compile(r'\(([^()]*)\)')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
 
 _LOW_ALIASES = frozenset({
@@ -155,43 +153,70 @@ def _is_her2_low(folded: str) -> bool:
     return False
 
 
-def _clauses(text: str) -> list[str]:
-    """Split label clauses and keep qualifiers with the receptor they follow."""
-    merged = []
-    for part in _CLAUSE_SPLIT_RE.split(text):
-        part = part.strip()
-        if not part:
-            continue
-        if merged and not _AXIS_WORD_RE.search(part):
-            merged[-1] = f'{merged[-1]} {part}'
-        else:
-            merged.append(part)
-    return merged
+def _strip_qualifier(folded: str) -> str:
+    """Drop a trailing parenthetical assay qualifier for exact label checks."""
+    cleaned = _TRAILING_PAREN_RE.sub('', folded.strip())
+    return _TERMINAL_PUNCT_RE.sub('', cleaned).strip()
 
 
-def _has_answer_token(folded: str) -> bool:
-    if _is_her2_low(folded):
-        return True
-    if any(_has_word(folded, word) for word in (
-            'positive', 'negative', 'equivocal', 'unknown', 'low', 'high',
-            'plus', 'minus', 'expression', 'exp')):
-        return True
-    return any(re.search(rf'\b{axis}\s*[+-]', folded)
-               for axis in (ER, PR, HER2))
+def _canonical_from_axis_text(folded: str, kind: str | None) -> str | None:
+    """Read a label that mentions at most one receptor axis."""
+    if kind in (None, HER2) and _is_her2_low(folded):
+        return HER2_LOW
+    phrase_folded = ' '.join(folded.replace('-', ' ').split())
+    positive_present = (_has_word(folded, 'positive')
+                        or _has_word(folded, 'plus')
+                        or folded.startswith(('er+', 'pr+')))
+    negative_present = (_has_word(folded, 'negative')
+                        or _has_word(folded, 'minus'))
+    if positive_present and negative_present:
+        return None
+    if kind != HER2:
+        if (_alias_in(folded, _LOW_ALIASES, kind)
+                or _alias_in(phrase_folded, _LOW_ALIASES, kind)
+                or (_LOW_PHRASE_RE.search(phrase_folded)
+                    and positive_present)):
+            return POSITIVE_LOW
+        if (_alias_in(folded, _HIGH_ALIASES, kind)
+                or _alias_in(phrase_folded, _HIGH_ALIASES, kind)
+                or (_HIGH_PHRASE_RE.search(phrase_folded)
+                    and positive_present)):
+            return POSITIVE_HIGH
+    if (_alias_in(folded, _POSITIVE_ALIASES, kind)
+            or _has_word(folded, 'positive')):
+        return POSITIVE
+    if (_alias_in(folded, _NEGATIVE_ALIASES, kind)
+            or _has_word(folded, 'negative')):
+        return NEGATIVE
+    if folded in _EQUIVOCAL_ALIASES or _has_word(folded, 'equivocal'):
+        return EQUIVOCAL
+    if folded in _UNKNOWN_ALIASES or _has_word(folded, 'unknown'):
+        return UNKNOWN
+    return None
 
 
-def _resolve_parentheticals(folded: str) -> str:
-    """Turn receptor-bearing notes into clauses and drop assay annotations."""
-    def replace(match):
-        content = ' '.join(match.group(1).split())
-        if not content or not _has_answer_token(content):
-            return ' '
-        if _AXIS_WORD_RE.search(content):
-            return f' , {content} '
-        return f' {content} '
-
-    resolved = _PAREN_RE.sub(replace, folded)
-    return _TERMINAL_PUNCT_RE.sub('', ' '.join(resolved.split())).strip()
+def _canonical_from_unlabelled(folded: str, kind: str | None) -> str | None:
+    """Read a receptor-neutral label only through the explicit vocabulary."""
+    clean = _strip_qualifier(folded)
+    phrase_folded = ' '.join(clean.replace('-', ' ').split())
+    if kind in (None, HER2) and _is_her2_low(clean):
+        return HER2_LOW
+    if kind != HER2:
+        if (_alias_in(clean, _LOW_ALIASES, kind)
+                or _alias_in(phrase_folded, _LOW_ALIASES, kind)):
+            return POSITIVE_LOW
+        if (_alias_in(clean, _HIGH_ALIASES, kind)
+                or _alias_in(phrase_folded, _HIGH_ALIASES, kind)):
+            return POSITIVE_HIGH
+    if _alias_in(clean, _POSITIVE_ALIASES, kind):
+        return POSITIVE
+    if _alias_in(clean, _NEGATIVE_ALIASES, kind):
+        return NEGATIVE
+    if clean in _EQUIVOCAL_ALIASES:
+        return EQUIVOCAL
+    if clean in _UNKNOWN_ALIASES:
+        return UNKNOWN
+    return None
 
 
 def _prefix_axis(folded: str) -> str | None:
@@ -224,55 +249,23 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     if not text:
         return None
     folded = _TERMINAL_PUNCT_RE.sub('', _folded(text).strip()).strip()
-    if kind in (None, HER2) and _is_her2_low(folded):
-        return HER2_LOW
-
-    resolved = _resolve_parentheticals(folded)
-    axis_mentions = set(_AXIS_WORD_RE.findall(resolved))
-    if kind is not None and axis_mentions and kind not in axis_mentions:
-        # The result clause names only another receptor; incidental mentions
-        # of other receptors in a note were removed above.
+    if ';' in folded:
+        # Mixed report text is preserved, not guessed.
         return text.title()
-    scope = resolved
-    if kind is not None and kind in axis_mentions:
-        all_clauses = _clauses(resolved)
-        target_parts = [
-            part for part in all_clauses
-            if re.search(rf'\b{re.escape(kind)}\b', part)
-        ]
-        if target_parts:
-            scope = ' '.join(target_parts).strip()
-            if not _has_answer_token(scope):
-                scope = ' '.join(all_clauses).strip()
-
-    if kind in (None, HER2) and _is_her2_low(scope):
-        return HER2_LOW
-    phrase_folded = ' '.join(scope.replace('-', ' ').split())
-    if kind != HER2:
-        positive = (_has_word(scope, 'positive')
-                    or _has_word(scope, 'plus')
-                    or (kind in (None, ER) and scope.startswith('er+'))
-                    or (kind in (None, PR) and scope.startswith('pr+')))
-        if (_alias_in(scope, _LOW_ALIASES, kind)
-                or _alias_in(phrase_folded, _LOW_ALIASES, kind)
-                or (_LOW_PHRASE_RE.search(phrase_folded) and positive)):
-            return POSITIVE_LOW
-        if (_alias_in(scope, _HIGH_ALIASES, kind)
-                or _alias_in(phrase_folded, _HIGH_ALIASES, kind)
-                or (_HIGH_PHRASE_RE.search(phrase_folded) and positive)):
-            return POSITIVE_HIGH
-
-    if (_alias_in(scope, _POSITIVE_ALIASES, kind)
-            or _has_word(scope, 'positive')):
-        return POSITIVE
-    if (_alias_in(scope, _NEGATIVE_ALIASES, kind)
-            or _has_word(scope, 'negative')):
-        return NEGATIVE
-    if scope in _EQUIVOCAL_ALIASES or _has_word(scope, 'equivocal'):
-        return EQUIVOCAL
-    if scope in _UNKNOWN_ALIASES or _has_word(scope, 'unknown'):
-        return UNKNOWN
-    return text.title()
+    axis_mentions = set(_AXIS_WORD_RE.findall(folded))
+    if len(axis_mentions) > 1:
+        # A label naming several receptors states no single-field answer.
+        return text.title()
+    if axis_mentions:
+        axis = next(iter(axis_mentions))
+        if kind is not None and axis != kind:
+            return text.title()
+        match = _AXIS_WORD_RE.search(folded)
+        scope = folded[match.start():] if match else folded
+        answer = _canonical_from_axis_text(scope, kind)
+    else:
+        answer = _canonical_from_unlabelled(folded, kind)
+    return answer if answer is not None else text.title()
 
 
 def legacy_derive_hr_status(er, pr) -> str | None:
