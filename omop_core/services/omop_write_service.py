@@ -683,14 +683,19 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                     ]
                     if code_targets:
                         try:
-                            preserved = matching_retry_condition_onset(
-                                person,
-                                type_concept_id=type_concept.pk,
-                                concept_id=concept.pk,
-                                code_targets=code_targets,
-                            )
-                        except Exception:
-                            ops_logger.warning('Condition onset lookup failed')
+                            with transaction.atomic():
+                                preserved = matching_retry_condition_onset(
+                                    person,
+                                    type_concept_id=type_concept.pk,
+                                    concept_id=concept.pk,
+                                    code_targets=code_targets,
+                                )
+                        except Exception as exc:
+                            ops_logger.warning(
+                                'Condition onset lookup failed: person_id=%s fields=%s error=%s',
+                                getattr(person, 'pk', None),
+                                sorted(field for field, _code in code_targets),
+                                type(exc).__name__)
                             preserved = None
                         if preserved is not None:
                             start_date = preserved
@@ -859,8 +864,11 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                 try:
                     with transaction.atomic():
                         forget_condition_onsets(person, resolved_fields)
-                except Exception:
-                    ops_logger.warning('Condition onset metadata cleanup failed')
+                except Exception as exc:
+                    ops_logger.warning(
+                        'Condition onset metadata cleanup failed: person_id=%s fields=%s error=%s',
+                        getattr(person, 'pk', None), sorted(resolved_fields),
+                        type(exc).__name__)
     except Exception:
         ops_logger.warning(
             'Condition projection failed: fields=%s', sorted(failed_fields),

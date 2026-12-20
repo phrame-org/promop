@@ -485,6 +485,10 @@ class _Copier:
         if model is ProposalRejection:
             # The rejecting account is the source instance's: the same Identity id is another person here.
             values['rejected_by'] = ''
+        if model is PatientRecord:
+            # Retry-onset metadata embeds source-instance revision/concept ids;
+            # it cannot be matched on the target instance.
+            values['pending_condition_onsets'] = {}
         if model is PatientStatement and row['subject'] == PatientStatement.SUBJECT_THERAPY_LINE:
             # A line is keyed by its Episode id, and Episodes are renumbered here.
             episode = self.ids.get(Episode, {}).get(int(row['subject_key'])) if row['subject_key'].isdigit() else None

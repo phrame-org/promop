@@ -1716,10 +1716,25 @@ def test_active_paths_combined_title_replacement_keeps_role_context(
     assert breast.pk
 
 
-def test_failed_combined_write_withdraws_title_and_retry_keeps_context(
-        type_concept, monkeypatch):
+def _fail_patient_provenance(monkeypatch, failures=1):
     from omop_core.services import omop_projection
 
+    original = omop_projection._record_patient_provenance
+    calls = []
+
+    def flaky(condition, patient_user_id, **kwargs):
+        calls.append(patient_user_id)
+        if len(calls) <= failures:
+            raise RuntimeError('simulated condition projection failure')
+        return original(condition, patient_user_id, **kwargs)
+
+    monkeypatch.setattr(
+        omop_projection, '_record_patient_provenance', flaky)
+    return calls
+
+
+def test_failed_combined_write_withdraws_title_and_retry_keeps_context(
+        type_concept, monkeypatch):
     reported = _concept(
         CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
         vocabulary_id='Type Concept', domain_id='Type Concept')
@@ -1737,17 +1752,7 @@ def test_failed_combined_write_withdraws_title_and_retry_keeps_context(
         person=person, condition_type_concept_id=reported.concept_id)
     assert old_title_row.projections.get().field_name == 'disease'
 
-    original = omop_projection._record_patient_provenance
-    calls = []
-
-    def flaky(condition, patient_user_id, **kwargs):
-        calls.append(patient_user_id)
-        if len(calls) == 1:
-            raise RuntimeError('simulated condition projection failure')
-        return original(condition, patient_user_id, **kwargs)
-
-    monkeypatch.setattr(
-        omop_projection, '_record_patient_provenance', flaky)
+    calls = _fail_patient_provenance(monkeypatch, failures=1)
     payload = {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'}
     authorship = {
         'type_concept_id': reported.concept_id,
@@ -1766,6 +1771,45 @@ def test_failed_combined_write_withdraws_title_and_retry_keeps_context(
     record.refresh_from_db()
     assert record.disease == 'Breast cancer'
     assert record.condition_code_icd_10 == 'E11.9'
+
+    apply_patient_form_patch(
+        person, payload, authorship=authorship, patient_author=True,
+        changed_by='editor-1')
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_role == 'preexisting'
+    assert row.condition_source_value == 'E11.9'
+    assert len(calls) >= 2
+
+
+def test_failed_combined_same_concept_retry_preserves_title_onset(
+        type_concept, monkeypatch):
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200202, 'Breast cancer', '254837009')
+    diabetes = _concept(9200203, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    _fail_patient_provenance(monkeypatch, failures=1)
+    authorship = {
+        'type_concept_id': reported.concept_id,
+        'patient_user_id': 'patient|1',
+    }
+
+    apply_patient_form_patch(
+        person,
+        {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'},
+        authorship=authorship, patient_author=True, changed_by='editor-1')
+
+    record.refresh_from_db()
     assert record.pending_condition_onsets == {
         'condition_code_icd_10': {
             'onset': '2024-01-01',
@@ -1780,49 +1824,121 @@ def test_failed_combined_write_withdraws_title_and_retry_keeps_context(
     assert 'pending_condition_onsets' not in PatientRecordSerializer(record).data
 
     apply_patient_form_patch(
-        person, payload, authorship=authorship, patient_author=True,
-        changed_by='editor-1')
+        person, {'condition_code_icd_10': 'E11.9'}, authorship=authorship,
+        patient_author=True, changed_by='editor-1')
 
     row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
     assert row.condition_concept_id == diabetes.concept_id
     assert row.condition_role == 'preexisting'
-    assert row.condition_source_value == 'E11.9'
     assert row.condition_start_date == date(2024, 1, 1)
     record.refresh_from_db()
     assert not record.pending_condition_onsets
-    assert len(calls) >= 2
 
 
 
-def test_failed_combined_retry_survives_a_second_failure(
+def test_unresolved_combined_code_retry_preserves_title_onset(
         type_concept, monkeypatch):
-    from omop_core.services import omop_projection
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200208, 'Breast cancer', '254837009')
+    diabetes = _concept(9200209, 'Type 2 diabetes mellitus', '44054006')
+    mapping = _approved_icd10('E11.9', diabetes)
+    mapping.status = 'proposed'
+    mapping.save(update_fields=['status'])
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    _fail_patient_provenance(monkeypatch, failures=0)
+    authorship = {
+        'type_concept_id': reported.concept_id,
+        'patient_user_id': 'patient|1',
+    }
+
+    apply_patient_form_patch(
+        person,
+        {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'},
+        authorship=authorship, patient_author=True, changed_by='editor-1')
+    record.refresh_from_db()
+    assert record.pending_condition_onsets[
+        'condition_code_icd_10']['onset'] == '2024-01-01'
+    assert not ConditionOccurrence.objects.filter(
+        person=person, is_erroneous=False).exists()
+
+    mapping.status = 'approved'
+    mapping.save(update_fields=['status'])
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': 'E11.9'}, authorship=authorship,
+        patient_author=True, changed_by='editor-1')
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_start_date == date(2024, 1, 1)
+    record.refresh_from_db()
+    assert not record.pending_condition_onsets
+
+
+def test_failed_combined_retry_does_not_transfer_other_concept_onset(
+        type_concept, monkeypatch):
+    from django.utils import timezone
 
     reported = _concept(
         CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
         vocabulary_id='Type Concept', domain_id='Type Concept')
-    _concept(9200205, 'Breast cancer', '254837009')
-    diabetes = _concept(9200206, 'Type 2 diabetes mellitus', '44054006')
+    breast = _concept(9200204, 'Breast cancer', '254837009')
+    diabetes = _concept(9200205, 'Type 2 diabetes mellitus', '44054006')
     _approved_icd10('E11.9', diabetes)
     person = PersonFactory()
     record = PatientRecordFactory(
         person=person, organization=OrganizationFactory(),
-        disease='Old title', condition_code_icd_10=None)
+        disease='Breast cancer', condition_code_icd_10=None)
     _sync_condition(
-        person, _pi(disease='Old title'), date(2024, 1, 1),
+        person, _pi(disease='Breast cancer'), date(2024, 1, 1),
         type_concept_id=reported.concept_id, write_fields={'disease'})
+    assert breast.pk
+    _fail_patient_provenance(monkeypatch, failures=1)
+    authorship = {
+        'type_concept_id': reported.concept_id,
+        'patient_user_id': 'patient|1',
+    }
 
-    original = omop_projection._record_patient_provenance
-    calls = []
+    apply_patient_form_patch(
+        person,
+        {'disease': '', 'condition_code_icd_10': 'E11.9'},
+        authorship=authorship, patient_author=True, changed_by='editor-1')
+    record.refresh_from_db()
+    assert not record.pending_condition_onsets
 
-    def flaky(condition, patient_user_id, **kwargs):
-        calls.append(patient_user_id)
-        if len(calls) <= 2:
-            raise RuntimeError('simulated condition projection failure')
-        return original(condition, patient_user_id, **kwargs)
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': 'E11.9'}, authorship=authorship,
+        patient_author=True, changed_by='editor-1')
 
-    monkeypatch.setattr(
-        omop_projection, '_record_patient_provenance', flaky)
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_start_date == timezone.localdate()
+    assert row.condition_start_date != date(2024, 1, 1)
+
+
+def test_failed_combined_retry_survives_a_second_failure(
+        type_concept, monkeypatch):
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200206, 'Breast cancer', '254837009')
+    diabetes = _concept(9200207, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    _fail_patient_provenance(monkeypatch, failures=2)
     payload = {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'}
     authorship = {
         'type_concept_id': reported.concept_id,
@@ -1858,7 +1974,6 @@ def test_failed_combined_retry_survives_a_second_failure(
 def test_superseding_code_clear_expires_preserved_onset(
         type_concept, monkeypatch):
     from django.utils import timezone
-    from omop_core.services import omop_projection
 
     reported = _concept(
         CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
@@ -1869,22 +1984,11 @@ def test_superseding_code_clear_expires_preserved_onset(
     person = PersonFactory()
     record = PatientRecordFactory(
         person=person, organization=OrganizationFactory(),
-        disease='Old title', condition_code_icd_10=None)
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
     _sync_condition(
-        person, _pi(disease='Old title'), date(2024, 1, 1),
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
         type_concept_id=reported.concept_id, write_fields={'disease'})
-
-    original = omop_projection._record_patient_provenance
-    calls = []
-
-    def fail_once(condition, patient_user_id, **kwargs):
-        calls.append(patient_user_id)
-        if len(calls) == 1:
-            raise RuntimeError('simulated condition projection failure')
-        return original(condition, patient_user_id, **kwargs)
-
-    monkeypatch.setattr(
-        omop_projection, '_record_patient_provenance', fail_once)
+    _fail_patient_provenance(monkeypatch, failures=1)
     authorship = {
         'type_concept_id': reported.concept_id,
         'patient_user_id': 'patient|1',
@@ -1913,7 +2017,6 @@ def test_superseding_code_clear_expires_preserved_onset(
 def test_retry_under_other_author_type_expires_preserved_onset(
         type_concept, monkeypatch):
     from django.utils import timezone
-    from omop_core.services import omop_projection
 
     reported = _concept(
         CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
@@ -1924,22 +2027,11 @@ def test_retry_under_other_author_type_expires_preserved_onset(
     person = PersonFactory()
     record = PatientRecordFactory(
         person=person, organization=OrganizationFactory(),
-        disease='Old title', condition_code_icd_10=None)
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
     _sync_condition(
-        person, _pi(disease='Old title'), date(2024, 1, 1),
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
         type_concept_id=reported.concept_id, write_fields={'disease'})
-
-    original = omop_projection._record_patient_provenance
-    calls = []
-
-    def fail_once(condition, patient_user_id, **kwargs):
-        calls.append(patient_user_id)
-        if len(calls) == 1:
-            raise RuntimeError('simulated condition projection failure')
-        return original(condition, patient_user_id, **kwargs)
-
-    monkeypatch.setattr(
-        omop_projection, '_record_patient_provenance', fail_once)
+    _fail_patient_provenance(monkeypatch, failures=1)
     apply_patient_form_patch(
         person, {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'},
         authorship={
@@ -1965,7 +2057,6 @@ def test_retry_under_other_author_type_expires_preserved_onset(
 def test_retry_after_target_concept_changes_expires_preserved_onset(
         type_concept, monkeypatch):
     from django.utils import timezone
-    from omop_core.services import omop_projection
 
     reported = _concept(
         CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
@@ -1977,22 +2068,11 @@ def test_retry_after_target_concept_changes_expires_preserved_onset(
     person = PersonFactory()
     record = PatientRecordFactory(
         person=person, organization=OrganizationFactory(),
-        disease='Old title', condition_code_icd_10=None)
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
     _sync_condition(
-        person, _pi(disease='Old title'), date(2024, 1, 1),
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
         type_concept_id=reported.concept_id, write_fields={'disease'})
-
-    original = omop_projection._record_patient_provenance
-    calls = []
-
-    def fail_once(condition, patient_user_id, **kwargs):
-        calls.append(patient_user_id)
-        if len(calls) == 1:
-            raise RuntimeError('simulated condition projection failure')
-        return original(condition, patient_user_id, **kwargs)
-
-    monkeypatch.setattr(
-        omop_projection, '_record_patient_provenance', fail_once)
+    _fail_patient_provenance(monkeypatch, failures=1)
     authorship = {
         'type_concept_id': reported.concept_id,
         'patient_user_id': 'patient|1',
@@ -2011,6 +2091,97 @@ def test_retry_after_target_concept_changes_expires_preserved_onset(
     assert row.condition_concept_id == hypertension.concept_id
     assert row.condition_start_date == timezone.localdate()
     assert row.condition_start_date != date(2024, 1, 1)
+    record.refresh_from_db()
+    assert not record.pending_condition_onsets
+
+
+def test_unresolved_retry_keeps_preserved_onset_until_resolved(
+        type_concept, monkeypatch):
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200228, 'Breast cancer', '254837009')
+    diabetes = _concept(9200229, 'Type 2 diabetes mellitus', '44054006')
+    mapping = _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    _fail_patient_provenance(monkeypatch, failures=1)
+    authorship = {
+        'type_concept_id': reported.concept_id,
+        'patient_user_id': 'patient|1',
+    }
+    apply_patient_form_patch(
+        person, {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'},
+        authorship=authorship, patient_author=True, changed_by='editor-1')
+
+    mapping.status = 'proposed'
+    mapping.save(update_fields=['status'])
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': 'E11.9'}, authorship=authorship,
+        patient_author=True, changed_by='editor-1')
+    record.refresh_from_db()
+    assert record.pending_condition_onsets[
+        'condition_code_icd_10']['onset'] == '2024-01-01'
+    assert not ConditionOccurrence.objects.filter(
+        person=person, is_erroneous=False).exists()
+
+    mapping.status = 'approved'
+    mapping.save(update_fields=['status'])
+    apply_patient_form_patch(
+        person, {'condition_code_icd_10': 'E11.9'}, authorship=authorship,
+        patient_author=True, changed_by='editor-1')
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_start_date == date(2024, 1, 1)
+    record.refresh_from_db()
+    assert not record.pending_condition_onsets
+
+
+def test_native_patch_keeps_preserved_onset_through_recompute(
+        type_concept, monkeypatch):
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200235, 'Breast cancer', '254837009')
+    diabetes = _concept(9200236, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    calls = _fail_patient_provenance(monkeypatch, failures=1)
+    patient_api, _identity = _patient_condition_client(person)
+
+    response = patient_api.patch(
+        f'/api/patient-info/{person.pk}/',
+        {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'},
+        format='json')
+
+    assert response.status_code == 200, response.data
+    assert calls
+    record.refresh_from_db()
+    assert record.pending_condition_onsets[
+        'condition_code_icd_10']['onset'] == '2024-01-01'
+
+    retry = patient_api.patch(
+        f'/api/patient-info/{person.pk}/',
+        {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'},
+        format='json')
+    assert retry.status_code == 200, retry.data
+
+    row = ConditionOccurrence.objects.get(
+        person=person, condition_type_concept_id=reported.concept_id,
+        is_erroneous=False)
+    assert row.condition_concept_id == diabetes.concept_id
+    assert row.condition_start_date == date(2024, 1, 1)
     record.refresh_from_db()
     assert not record.pending_condition_onsets
 
