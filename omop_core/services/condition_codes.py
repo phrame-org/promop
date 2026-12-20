@@ -574,6 +574,7 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
                 write_fields=write_fields,
                 previous_values=previous_values,
                 withdraw_disease=withdraw_title,
+                preserve_onset=fact_date is None,
             ) or []
     except Exception:
         ops_logger.warning(

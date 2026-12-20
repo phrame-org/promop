@@ -444,7 +444,8 @@ def _condition_probe_is_cancer(concept, source_value) -> bool:
 
 def _sync_condition(person, patient_info, today: date, changed_data: dict = None, *,
                     type_concept_id=None, patient_user_id=None, write_fields=None,
-                    previous_values=None, withdraw_disease=False):
+                    previous_values=None, withdraw_disease=False,
+                    preserve_onset=True):
     """Project the patient's diagnosis fields from durable field bindings.
 
     Each successfully projected field (disease title, ICD-10, SNOMED) owns a
@@ -681,7 +682,7 @@ def _sync_condition(person, patient_info, today: date, changed_data: dict = None
                         for target_field, target in field_targets.items()
                         if target['is_code']
                     ]
-                    if code_targets:
+                    if code_targets and preserve_onset:
                         try:
                             with transaction.atomic():
                                 preserved = matching_retry_condition_onset(

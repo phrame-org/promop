@@ -604,7 +604,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         condition_retry_previous = {}
         pending_condition_fields = set(patient_info.user_edited_fields or ())
         for field in CONDITION_CODE_FIELDS:
-            if field not in serializer.validated_data or field in direct_fields:
+            if field not in serializer.validated_data:
                 continue
             if field not in pending_condition_fields:
                 continue

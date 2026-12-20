@@ -1836,6 +1836,45 @@ def test_failed_combined_same_concept_retry_preserves_title_onset(
 
 
 
+
+def test_dated_retry_uses_supplied_date_not_preserved_onset(
+        type_concept, monkeypatch):
+    reported = _concept(
+        CONCEPT_PATIENT_REPORTED_TYPE, 'Patient self-report', '32865',
+        vocabulary_id='Type Concept', domain_id='Type Concept')
+    _concept(9200212, 'Breast cancer', '254837009')
+    diabetes = _concept(9200213, 'Type 2 diabetes mellitus', '44054006')
+    _approved_icd10('E11.9', diabetes)
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, organization=OrganizationFactory(),
+        disease='Type 2 diabetes mellitus', condition_code_icd_10=None)
+    _sync_condition(
+        person, _pi(disease='Type 2 diabetes mellitus'), date(2024, 1, 1),
+        type_concept_id=reported.concept_id, write_fields={'disease'})
+    _fail_patient_provenance(monkeypatch, failures=1)
+    authorship = {
+        'type_concept_id': reported.concept_id,
+        'patient_user_id': 'patient|1',
+    }
+    apply_patient_form_patch(
+        person, {'disease': 'Breast cancer', 'condition_code_icd_10': 'E11.9'},
+        authorship=authorship, patient_author=True, changed_by='editor-1')
+    record.refresh_from_db()
+    assert record.pending_condition_onsets[
+        'condition_code_icd_10']['onset'] == '2024-01-01'
+
+    project_condition_codes(
+        person, {'condition_code_icd_10': 'E11.9'},
+        dates={'condition_code_icd_10': date(2025, 2, 3)},
+        authorship=authorship, patient_author=True)
+
+    row = ConditionOccurrence.objects.get(person=person, is_erroneous=False)
+    assert row.condition_start_date == date(2025, 2, 3)
+    record.refresh_from_db()
+    assert not record.pending_condition_onsets
+
+
 def test_unresolved_combined_code_retry_preserves_title_onset(
         type_concept, monkeypatch):
     reported = _concept(
