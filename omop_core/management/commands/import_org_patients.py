@@ -471,8 +471,10 @@ class Command(BaseCommand):
                 else:
                     if options['snapshot_patient_record']:
                         try:
-                            self._filter_patient_record_fields(
-                                patient.get('patient_record') or {})
+                            pr_snapshot = patient.get('patient_record')
+                            if pr_snapshot is None:
+                                pr_snapshot = {}
+                            self._filter_patient_record_fields(pr_snapshot)
                         except ValueError as exc:
                             self.stdout.write(self.style.ERROR(f' — ERROR: {exc}'))
                             counts['errors'] += 1
@@ -542,7 +544,9 @@ class Command(BaseCommand):
         """Import one patient.  Returns (new_person_id, was_replaced) or
         (None, False) if the patient was skipped."""
         person_data = patient.get('person') or {}
-        pr_data = patient.get('patient_record') or {}
+        pr_data = patient.get('patient_record')
+        if pr_data is None:
+            pr_data = {}
         omop_data = patient.get('omop') or {}
         old_pid = person_data.get('person_id')
 

@@ -743,6 +743,16 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         # so Person.gender_source_value gets the display text.
         profile_patch_data = dict(serializer.validated_data)
         profile_patch_data.update(demographics)
+        if ('race' in demographics
+                and person_race_category(person) != demographics['race']):
+            # An explicitly supplied category also repairs a diverged Person
+            # even when PatientRecord already held that same value.
+            direct_fields.add('race')
+            if (patient_info.race_other_detail is not None
+                    or person.race_other_detail != patient_info.race_other_detail):
+                direct_fields.add('race_other_detail')
+                profile_patch_data['race_other_detail'] = (
+                    patient_info.race_other_detail)
         profile_projected = _project_profile_fields(
             person, direct_fields, profile_patch_data, patient_info,
         )
