@@ -3818,7 +3818,9 @@ class OpenWearablesDay(models.Model):
     and, while the day is open, the short key and value of each record counted
     (``seen``): a repeat is then harmless, and a record a Health Connect
     writer updated in place moves the total by the difference. No record's
-    time is kept.
+    time is kept, except for the night's sleep spans (``sleep_awake``,
+    ``sleep_time_in_bed`` and the internal ``sleep_night_asleep``), whose
+    ``seen`` values are ``[start, end, source]`` so overlaps count once (#3309).
 
     A day nothing more is expected for is closed (``close_idle_days``): its
     keys are dropped and later records for it are ignored, so the keys do not

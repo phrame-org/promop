@@ -455,6 +455,10 @@ _APPLE_DERIVED_CODES = {
     'sleep_rem_duration': 'HKCategoryTypeIdentifierSleepAnalysis#rem',
     'sleep_deep_duration': 'HKCategoryTypeIdentifierSleepAnalysis#deep',
     'sleep_light_duration': 'HKCategoryTypeIdentifierSleepAnalysis#light',
+    # The night's awake and in-bed spans, and the efficiency worked out from them (#3309).
+    'sleep_awake': 'HKCategoryTypeIdentifierSleepAnalysis#awake',
+    'sleep_time_in_bed': 'HKCategoryTypeIdentifierSleepAnalysis#in_bed',
+    'sleep_efficiency': 'HKCategoryTypeIdentifierSleepAnalysis#efficiency',
     'workout_minutes': 'HKWorkoutType#minutes',
     'workout_count': 'HKWorkoutType#count',
 }
