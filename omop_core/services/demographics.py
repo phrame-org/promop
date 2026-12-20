@@ -8,8 +8,10 @@ whatever concept is already there — both have to move together.
 **Curated, not the whole vocabulary.** OMOP's `Race` holds 1,409 concepts and
 `Ethnicity` holds 150 nationality-style entries (`Afghan`, `Albanian`, `Angolan`),
 which is not the question a clinical form asks. What a picker should offer is the
-five OMB race categories, the standard ethnicity pair, and the non-response
-answers ("Other Race", "Prefer not to answer") that no concept stands for.
+OMB race categories (including Middle Eastern or North African, which the 2024
+standards make a category of its own), the standard ethnicity pair, and the
+non-response answers ("Other Race", "Prefer not to answer") that no concept
+stands for.
 Anything a caller sends is still preserved verbatim in `*_source_value`, so
 curation narrows the *coded* answer without discarding what was actually
 recorded.
@@ -33,21 +35,26 @@ GENDER_CHOICES = (
     ('U', 'Unknown'),
 )
 
-# The five OMB / CDC race categories. Their concept_codes in OMOP's Race
-# vocabulary are the single digits 1-5. A `None` code is an answer the picker
-# offers that no *standard* concept stands for: OMOP does carry "Other Race"
-# (code 9) and "Unknown" (code UNK), but both are non-standard and retired
-# (invalid_reason D), and `resolve_concept` filters on vocabulary and code, not
-# on standing — so do not add either as a code. The answer is recorded as text
-# only, which the write path already supports (see `resolve_concept_code`).
-# Deliberately no "Unknown" option: derivation treats the exact text 'unknown'
-# as not set (`race_source_value != 'unknown'`) and the legacy Person patch
-# lists 'Unknown' as a placeholder, so the answer would vanish or read as an
-# answer depending on casing.
+# The OMB race categories. The original five use concept_codes 1-5 in OMOP's
+# Race vocabulary; Middle Eastern or North African (#2718) is standard concept
+# 5.02. In OMOP's concept_ancestor 5.02 is a child of White (5), but the 2024
+# OMB standards make it a category of its own, so it stays a separate picker
+# answer resolved by its own code — PROMOP does not roll race up through
+# concept_ancestor. A `None` code is an answer the picker offers that no
+# *standard* concept stands for: OMOP does carry "Other Race" (code 9) and
+# "Unknown" (code UNK), but both are non-standard and retired (invalid_reason D),
+# and `resolve_concept` filters on vocabulary and code, not on standing — so do
+# not add either as a code. The answer is recorded as text only, which the write
+# path already supports (see `resolve_concept_code`). Deliberately no "Unknown"
+# option: derivation treats the exact text 'unknown' as not set
+# (`race_source_value != 'unknown'`) and the legacy Person patch lists 'Unknown'
+# as a placeholder, so the answer would vanish or read as an answer depending on
+# casing.
 RACE_CHOICES = (
     ('1', 'American Indian or Alaska Native'),
     ('2', 'Asian'),
     ('3', 'Black or African American'),
+    ('5.02', 'Middle Eastern or North African'),
     ('4', 'Native Hawaiian or Other Pacific Islander'),
     ('5', 'White'),
     # "Prefer not to answer" is an answer of its own, kept distinct from a
@@ -101,6 +108,8 @@ _ALIASES = {
         'pacific islander': '4', 'native hawaiian': '4',
         'american indian or alaska native': '1',
         'american indian': '1', 'alaska native': '1',
+        'middle eastern or north african': '5.02',
+        'middle eastern': '5.02', 'north african': '5.02', 'mena': '5.02',
     },
     'ethnicity': {
         'hispanic': 'Hispanic', 'hispanic or latino': 'Hispanic',

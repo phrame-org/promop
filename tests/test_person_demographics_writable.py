@@ -19,7 +19,7 @@ from datetime import date, timedelta
 import pytest
 from rest_framework.test import APIClient
 
-from omop_core.models import Concept, PatientRecord, Person
+from omop_core.models import Concept, ConceptAncestor, PatientRecord, Person
 from omop_core.services.demographics import (
     ETHNICITY_CHOICES, GENDER_CHOICES, RACE_CHOICES, resolve_concept,
     resolve_concept_code,
@@ -83,9 +83,29 @@ class TestResolver:
         ('White', '5'), ('white', '5'), ('caucasian', '5'), ('5', '5'),
         ('Black or African American', '3'), ('african american', '3'),
         ('Asian', '2'), ('American Indian or Alaska Native', '1'),
+        ('Middle Eastern or North African', '5.02'),
+        ('middle eastern or north african', '5.02'), ('MENA', '5.02'),
     ])
     def test_race_spellings_resolve(self, value, expected):
         assert resolve_concept_code('race', value) == expected
+
+    def test_mena_is_coded_and_the_other_race_codes_are_unchanged(self):
+        """#2718: MENA is its own standard concept, not White's code 5."""
+        assert RACE_CHOICES == (
+            ('1', 'American Indian or Alaska Native'),
+            ('2', 'Asian'),
+            ('3', 'Black or African American'),
+            ('5.02', 'Middle Eastern or North African'),
+            ('4', 'Native Hawaiian or Other Pacific Islander'),
+            ('5', 'White'),
+            (None, 'Other Race'),
+            (None, 'Prefer not to answer'),
+        )
+        mena = resolve_concept('race', 'Middle Eastern or North African')
+        white = resolve_concept('race', 'White')
+        assert (mena.vocabulary_id, mena.concept_code) == ('Race', '5.02')
+        assert mena.standard_concept == 'S'
+        assert mena.concept_id != white.concept_id
 
     @pytest.mark.parametrize('value,expected', [
         ('Hispanic or Latino', 'Hispanic'), ('latino', 'Hispanic'),
@@ -197,6 +217,49 @@ class TestWriting:
         person.refresh_from_db()
         assert person.race_source_value == 'White'
         assert person.race_concept.concept_code == '5'
+
+    def test_mena_is_written_as_its_own_coded_concept(self, staff_client, person):
+        resp = _patch(staff_client, person, {'race': 'Middle Eastern or North African'})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_source_value == 'Middle Eastern or North African'
+        assert person.race_concept.concept_code == '5.02'
+        assert person.race_concept_id != resolve_concept('race', 'White').concept_id
+
+    def test_mena_is_not_rolled_up_to_white(self, staff_client, person):
+        """#2718: OMOP models 5.02 as a child of White (5) in concept_ancestor.
+        PROMOP resolves and reads race by its own concept/code, so the OMOP
+        hierarchy must not group MENA under White in writes or derivation."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        mena = resolve_concept('race', 'Middle Eastern or North African')
+        white = resolve_concept('race', 'White')
+        ConceptAncestor.objects.create(
+            ancestor_concept=white,
+            descendant_concept=mena,
+            min_levels_of_separation=1,
+            max_levels_of_separation=1,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            resp = _patch(
+                staff_client, person, {'race': 'Middle Eastern or North African'}
+            )
+            person.refresh_from_db()
+            refresh_patient_record(person)
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        assert person.race_concept_id == mena.concept_id
+        assert person.race_concept_id != white.concept_id
+        assert PatientRecord.objects.get(person=person).race == (
+            'Middle Eastern or North African'
+        )
+        assert not any(
+            'concept_ancestor' in query['sql'] for query in queries.captured_queries
+        )
 
     def test_an_existing_value_is_replaced_not_preserved(self, staff_client, person):
         """The whole point: unlike the fill-if-empty fields, a wrong value must be
@@ -339,7 +402,7 @@ class TestDescriptor:
         from omop_core.services.write_descriptor import build_writable_field_descriptor
 
         d = build_writable_field_descriptor()
-        for field, count in (('gender', 3), ('race', 7), ('ethnicity', 3)):
+        for field, count in (('gender', 3), ('race', 8), ('ethnicity', 3)):
             assert d[field]['kind'] == 'direct', field
             assert d[field]['writable'] is True, field
             assert d[field]['target'] == 'patient_record', field
@@ -353,6 +416,7 @@ class TestDescriptor:
         options = build_writable_field_descriptor()['race']['options']
         assert [o['value'] for o in options] == [
             'American Indian or Alaska Native', 'Asian', 'Black or African American',
+            'Middle Eastern or North African',
             'Native Hawaiian or Other Pacific Islander', 'White',
             'Other Race', 'Prefer not to answer',
         ]
@@ -367,6 +431,9 @@ class TestDescriptor:
         assert race['Other Race'] == {'value': 'Other Race'}
         assert race['Prefer not to answer'] == {'value': 'Prefer not to answer'}
         assert d['ethnicity']['options'][-1] == {'value': 'Prefer not to answer'}
+        assert race['Middle Eastern or North African'] == {
+            'value': 'Middle Eastern or North African', 'code': '5.02',
+        }
         assert race['White'] == {'value': 'White', 'code': '5'}
 
     def test_the_options_are_curated_not_the_whole_vocabulary(self):
