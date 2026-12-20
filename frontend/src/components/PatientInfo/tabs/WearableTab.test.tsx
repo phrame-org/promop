@@ -789,12 +789,11 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
   const openTab = (key: string) => fireEvent.click(screen.getByTestId(`wearable-subtab-${key}`));
 
   it('marks a metric that has a value and no provisional mark Accepted', async () => {
-    await renderMarked({ median_daily_steps_30d: 8000, activity_trend_30d: 'stable' });
+    await renderMarked({ median_daily_steps_30d: 8000 });
 
     const badge = screen.getByTestId('accepted-median_daily_steps_30d');
     expect(badge).toHaveTextContent('Accepted');
     expect(badge.title).toMatch(/code mapping is approved/);
-    expect(screen.getByTestId('accepted-activity_trend_30d')).toBeInTheDocument();
     expect(screen.queryByTestId('provisional-median_daily_steps_30d')).not.toBeInTheDocument();
   });
 
@@ -830,10 +829,10 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
 
   it('marks a metric with no value neither', async () => {
     await renderMarked({
-      median_daily_steps_30d: null, vo2_max_avg_30d: '', activity_trend_30d: '', resting_heart_rate_avg_30d: 61,
+      median_daily_steps_30d: null, vo2_max_avg_30d: '', resting_heart_rate_avg_30d: 61,
     });
 
-    for (const name of ['median_daily_steps_30d', 'vo2_max_avg_30d', 'activity_trend_30d', 'body_mass_avg_30d']) {
+    for (const name of ['median_daily_steps_30d', 'vo2_max_avg_30d', 'body_mass_avg_30d']) {
       expect(screen.queryByTestId(`accepted-${name}`)).not.toBeInTheDocument();
       expect(screen.queryByTestId(`provisional-${name}`)).not.toBeInTheDocument();
     }
@@ -841,8 +840,9 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
     expect(screen.getAllByText('Accepted')).toHaveLength(1);
   });
 
-  it('does not call the absence of a trend Accepted', async () => {
-    await renderMarked({ activity_trend_30d: 'insufficient_data', median_daily_steps_30d: 9000 });
+  it('does not show an activity trend tile', async () => {
+    await renderMarked({ activity_trend_30d: 'stable', median_daily_steps_30d: 9000 });
+    expect(screen.queryByText('Activity Trend')).not.toBeInTheDocument();
     expect(screen.queryByTestId('accepted-activity_trend_30d')).not.toBeInTheDocument();
     expect(screen.getByTestId('accepted-median_daily_steps_30d')).toBeInTheDocument();
   });

@@ -314,8 +314,6 @@
   ],
   "fields": [
     "active_energy_per_day_30d",
-    "active_minutes_per_day_30d",
-    "activity_trend_30d",
     "albumin_g_dl",
     "alc_thousand_per_ul",
     "alcohol_use",

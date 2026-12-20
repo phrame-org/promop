@@ -1034,16 +1034,8 @@ export const TAB_LAYOUT: TabLayout = {
           "median_daily_steps_30d"
         ],
         [
-          "Exercise (Intensity) Minutes / Day",
-          "active_minutes_per_day_30d"
-        ],
-        [
           "Workout Minutes (per workout day)",
           "workout_minutes_per_day_30d"
-        ],
-        [
-          "Activity Trend",
-          "activity_trend_30d"
         ],
         [
           "Distance (km/day)",
