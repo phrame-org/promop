@@ -181,6 +181,36 @@ describe('explicit negative answers', () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it('does not re-fetch after confirming an already-true derived value', async () => {
+    const name = 'no_active_infection_status';
+    const client = {
+      get: vi.fn(async () => ({ data: {
+        value: true, confirmed: false, conflicted: false, source: false,
+      } })),
+      post: vi.fn(async () => ({ data: {
+        value: true, confirmed: true, conflicted: false, source: false,
+      } })),
+    };
+    const store = new PatientFormStore(client as never, '');
+    store.applyServerValues({ [name]: true });
+    function Host() {
+      const { values } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+      return <ExplicitAnswerActions store={store} personId={42} name={name}
+        endpoint="negative-answer" value={values[name]} actions={NEGATIVE.actions}
+        actionLabels={NEGATIVE.actionLabels}
+        onSaved={(values) => store.applyServerValues(values)} />;
+    }
+    render(<Host />);
+    const confirm = await screen.findByRole('button', {
+      name: 'Confirm no other active malignancies',
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    expect(await screen.findByText('Answer confirmed.')).toBeVisible();
+    expect(client.get).toHaveBeenCalledTimes(1);
+  });
+
   it('does not re-fetch a snapshot just acknowledged by the write', async () => {
     get.mockResolvedValue({ data: {
       value: false, confirmed: false, conflicted: false, source: [],

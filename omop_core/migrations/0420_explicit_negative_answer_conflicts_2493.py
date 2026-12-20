@@ -62,8 +62,11 @@ def clear_conflicted_negative_answers(apps, schema_editor):
                 and record.no_active_infection_status is not None):
             record.no_active_infection_status = None
             changed = True
+        malignancies = record.active_malignancies
         if (record.person_id in malignancy_people
-                and len(record.active_malignancies or []) > 1
+                and malignancies is not None
+                and (not isinstance(malignancies, (list, tuple))
+                     or len(malignancies) > 1)
                 and record.no_other_active_malignancies is not None):
             record.no_other_active_malignancies = None
             changed = True

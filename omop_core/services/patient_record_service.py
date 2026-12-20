@@ -8561,7 +8561,9 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
     # withdrawing it removes the row and the source facts below take over
     # again. A contradicting source fact keeps both assertions for audit and
     # leaves the derived answer unknown (None), never True.
-    from omop_core.services.explicit_negative_answers import attested_value
+    from omop_core.services.explicit_negative_answers import (
+        attested_value, derived_value,
+    )
     attested = attested_negative_fields(patient_info)
     if 'no_active_infection_status' in attested:
         patient_info.no_active_infection_status = attested_value(
@@ -8574,7 +8576,8 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
     elif patient_info.active_malignancies is not None:
         # The active-malignancies list includes the primary cancer when present;
         # one entry therefore means there is no *other* active malignancy.
-        patient_info.no_other_active_malignancies = len(patient_info.active_malignancies) <= 1
+        patient_info.no_other_active_malignancies = derived_value(
+            patient_info, 'no_other_active_malignancies')
     # The combined pregnancy/lactation answer is computed from the two
     # independent self-assessments (#3065). NULL on both means nobody asked, so
     # the stored legacy answer is left alone rather than read as "neither";
@@ -8805,7 +8808,14 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
     from omop_core.services.authored_answers import (
         AUTHORED_ANSWER_FORMULA_FIELDS,
     )
-    for field_formula in FieldFormula.objects.filter(is_active=True).order_by('field_name'):
+    source_negative_fields = ('active_infection_status', 'active_malignancies')
+    formulas = sorted(
+        FieldFormula.objects.filter(is_active=True).order_by('field_name'),
+        key=lambda formula: (
+            formula.field_name not in source_negative_fields, formula.field_name,
+        ),
+    )
+    for field_formula in formulas:
         if field_formula.field_name in AUTHORED_ANSWER_FORMULA_FIELDS:
             continue
         if field_formula.field_name in overrides or field_formula.field_name in retired_names:
@@ -8832,7 +8842,7 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
             setattr(patient_info, field_formula.field_name, value)
         values[field_formula.field_name] = value
         changed_fields.add(field_formula.field_name)
-        if field_formula.field_name in ('active_infection_status', 'active_malignancies'):
+        if field_formula.field_name in source_negative_fields:
             reconcile_negative_after_formula(field_formula.field_name)
     if custom_fields != (patient_info.custom_fields or {}):
         patient_info.custom_fields = custom_fields

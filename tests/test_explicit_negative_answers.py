@@ -588,6 +588,9 @@ def test_malformed_stored_malignancies_stay_conflicted(editor):
     response = answer(editor, MALIGNANCIES, 'withdraw')
     assert response.status_code == 200, response.data
     assert response.data['value'] is None
+    record = PatientRecord.objects.get(pk=record.pk)
+    _compute_derived_fields(record)
+    assert record.no_other_active_malignancies is None
 
 
 def test_repeated_confirmation_keeps_original_provenance(editor):
@@ -643,6 +646,10 @@ def test_migration_clears_only_conflicted_negative_columns():
         active_malignancies=['a', 'b'], no_other_active_malignancies=True)
     ExplicitNegativeAnswer.objects.create(
         person=two_cancers.person, field=MALIGNANCIES, confirmed_at=timezone.now())
+    malformed = PatientRecordFactory(
+        active_malignancies=1, no_other_active_malignancies=True)
+    ExplicitNegativeAnswer.objects.create(
+        person=malformed.person, field=MALIGNANCIES, confirmed_at=timezone.now())
     consistent = PatientRecordFactory(
         active_infection_status=False, no_active_infection_status=True)
     ExplicitNegativeAnswer.objects.create(
@@ -657,12 +664,15 @@ def test_migration_clears_only_conflicted_negative_columns():
 
     infected.refresh_from_db()
     two_cancers.refresh_from_db()
+    malformed.refresh_from_db()
     consistent.refresh_from_db()
     unconfirmed.refresh_from_db()
     assert infected.active_infection_status is True
     assert infected.no_active_infection_status is None
     assert two_cancers.active_malignancies == ['a', 'b']
     assert two_cancers.no_other_active_malignancies is None
+    assert malformed.active_malignancies == 1
+    assert malformed.no_other_active_malignancies is None
     assert consistent.no_active_infection_status is True
     assert unconfirmed.no_active_infection_status is True
     assert ExplicitNegativeAnswer.objects.filter(person=infected.person).exists()
