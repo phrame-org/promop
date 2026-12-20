@@ -19573,6 +19573,22 @@ class GarminSyncEndpointTest(TestCase):
         self.assertEqual(resp.status_code, 200, getattr(resp, 'data', None))
         self.assertEqual(WearableWorkout.objects.filter(person=self.person).count(), 1)
 
+    def test_workouts_are_not_kept_when_the_record_is_switched_off(self):
+        """#3310: the permission check in `_store_workouts` runs, and a switched-off record keeps nothing."""
+        from datetime import datetime, timezone as dt_timezone
+        from unittest import mock
+        from omop_core.models import WearableWorkout
+        from omop_core.services.workouts import GARMIN, WorkoutDraft
+        from patient_portal.api.views import _store_workouts
+
+        start = datetime.combine(self.day, datetime.min.time(), tzinfo=dt_timezone.utc).replace(hour=17)
+        draft = WorkoutDraft(GARMIN, 'g1', 'running', start, start + timedelta(minutes=40))
+
+        with mock.patch('patient_portal.consent.record_permitted', return_value=False) as permitted:
+            _store_workouts(self.person, [draft])
+        permitted.assert_called_once_with(self.person)
+        self.assertFalse(WearableWorkout.objects.filter(person=self.person).exists())
+
     def test_a_sync_writes_rows_and_records_itself(self):
         from omop_core.models import Measurement, Observation, WearableUpload
         from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
