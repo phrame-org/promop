@@ -38,6 +38,7 @@ def _record():
     ('meets_crab', ['serum_calcium_mg_dl', 'creatinine_clearance_ml_min']),
     ('meets_slim', ['clonal_plasma_cells', 'kappa_flc']),
     ('bone_lesion_presence', ['bone_lesions']),
+    ('plasma_cell_leukemia', []),
 ])
 def test_a_native_direct_assignment_is_ignored_as_in_dev(client, field, inputs):
     """The native path keeps dev's contract: a computed field is dropped, not a
@@ -132,7 +133,8 @@ def test_the_classification_is_the_one_the_descriptor_and_serializer_use():
         assert descriptor[field]['writable'] is False
     assert descriptor['meets_crab']['inputs'] == [
         'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-        'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions',
+        'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'hemoglobin_g_dl',
+        'bone_lesions',
     ]
     # The presence column derives from the count; it has no mapping of its own,
     # so the descriptor offers it read-only with the count as its input.

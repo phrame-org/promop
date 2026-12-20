@@ -44,6 +44,8 @@ export interface LabResultValue {
   value: number | null;
   value_string: string | null;
   unit: string | null;
+  /** What the row measures, so only a heart rate's `/min` reads bpm (#3140). */
+  conceptCode?: string | null;
   status: LabValueStatus;
   measured_at: string;
   range_low: number | null;

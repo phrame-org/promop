@@ -194,6 +194,41 @@ def _collect_concept_ids(patients):
     return ids
 
 
+def _normalize_race_fields(person_data, concept_map):
+    """Validate an imported Person's race pair, dropping an unrestorable detail.
+
+    The exported concept may be missing from the target vocabulary; in that
+    case the source text is the category when it establishes one, and an
+    orphaned detail is warned about and omitted rather than failing the whole
+    patient.
+    """
+    from omop_core.services.demographics import (
+        is_other_race, normalize_race_detail, normalize_race_source,
+    )
+    race_source = normalize_race_source(person_data.get('race_source_value'))
+    race_detail = normalize_race_detail(person_data.get('race_other_detail'))
+    if race_detail is None:
+        return race_source, race_detail
+    race_concept_id = person_data.get('race_concept_id')
+    race_category = None
+    if (isinstance(race_concept_id, int) and race_concept_id > 0
+            and race_concept_id not in concept_map):
+        race_concept = Concept.objects.filter(concept_id=race_concept_id).first()
+        if race_concept is not None:
+            race_category = race_concept.concept_name
+    if race_category is None:
+        source_value = person_data.get('race_source_value')
+        if source_value and source_value != 'unknown':
+            race_category = race_source
+    if not is_other_race(race_category):
+        logger.warning(
+            'Dropping race_other_detail for imported person %s: race category %r is not Other Race',
+            person_data.get('person_id'), race_category,
+        )
+        race_detail = None
+    return race_source, race_detail
+
+
 def _remap_concepts(row_dict, concept_map):
     """Return a copy of row_dict with missing concept_ids replaced by 0."""
     out = {}
@@ -423,16 +458,33 @@ class Command(BaseCommand):
             self.stdout.flush()
 
             if dry_run:
+                try:
+                    _normalize_race_fields(person_data, concept_map)
+                except ValueError as exc:
+                    self.stdout.write(self.style.ERROR(f' — ERROR: {exc}'))
+                    counts['errors'] += 1
+                    continue
                 already_exists = Person.objects.filter(person_id=old_pid).exists()
                 if already_exists and not replace:
                     self.stdout.write(self.style.WARNING(' — would skip (person_id exists)'))
                     counts['skipped'] += 1
-                elif already_exists:
-                    self.stdout.write(f' — would replace')
-                    counts['replaced'] += 1
                 else:
-                    self.stdout.write(' — would import')
-                    counts['imported'] += 1
+                    if options['snapshot_patient_record']:
+                        try:
+                            pr_snapshot = patient.get('patient_record')
+                            if pr_snapshot is None:
+                                pr_snapshot = {}
+                            self._filter_patient_record_fields(pr_snapshot)
+                        except ValueError as exc:
+                            self.stdout.write(self.style.ERROR(f' — ERROR: {exc}'))
+                            counts['errors'] += 1
+                            continue
+                    if already_exists:
+                        self.stdout.write(f' — would replace')
+                        counts['replaced'] += 1
+                    else:
+                        self.stdout.write(' — would import')
+                        counts['imported'] += 1
                 continue
 
             try:
@@ -492,9 +544,13 @@ class Command(BaseCommand):
         """Import one patient.  Returns (new_person_id, was_replaced) or
         (None, False) if the patient was skipped."""
         person_data = patient.get('person') or {}
-        pr_data = patient.get('patient_record') or {}
+        pr_data = patient.get('patient_record')
+        if pr_data is None:
+            pr_data = {}
         omop_data = patient.get('omop') or {}
         old_pid = person_data.get('person_id')
+
+        race_source, race_detail = _normalize_race_fields(person_data, concept_map)
 
         # ---- Collision check ----
         was_replaced = False
@@ -515,6 +571,10 @@ class Command(BaseCommand):
             k: v for k, v in person_data.items() if k != 'person_id'
         }
         person_fields = _remap_concepts(person_fields, concept_map)
+        if 'race_source_value' in person_fields:
+            person_fields['race_source_value'] = race_source
+        if 'race_other_detail' in person_fields:
+            person_fields['race_other_detail'] = race_detail
         person = Person(person_id=new_pid, **person_fields)
         person.save()
 
@@ -715,6 +775,8 @@ class Command(BaseCommand):
         dropped with a warning — losing a retired column is recoverable, failing
         the whole import is not.
         """
+        if not isinstance(pr_data, dict):
+            raise ValueError('patient_record must be an object.')
         valid = {
             f.name for f in PatientRecord._meta.get_fields() if hasattr(f, 'column')
         }
@@ -726,6 +788,16 @@ class Command(BaseCommand):
                 kept[key] = value
             else:
                 dropped.append(key)
+        if 'race_other_detail' in kept:
+            from omop_core.services.demographics import (
+                is_other_race, normalize_race_detail,
+            )
+            detail = normalize_race_detail(kept['race_other_detail'])
+            if detail is not None and not is_other_race(kept.get('race')):
+                logger.warning(
+                    'Dropping exported PatientRecord race_other_detail: race is not Other Race')
+                detail = None
+            kept['race_other_detail'] = detail
         if dropped and not self._warned_dropped_fields:
             # Once per run, not once per patient — the set is identical for every
             # row in a single export.

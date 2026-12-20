@@ -17,7 +17,10 @@ AUTHORED_ANSWER_FORMULA_FIELDS = frozenset({
     # The two derived negatives (their formulas are deactivated; #5666).
     'no_active_infection_status',
     'no_other_active_malignancies',
-    # Clinician/patient self-assessment (pregnancy), not a derived verdict.
+    # Clinician/patient self-assessment, not a derived verdict. Since #3065 the
+    # combined answer is computed from `pregnancy_status` and
+    # `breastfeeding_status`; it is still not a formula target, because a
+    # formula cannot tell an unasked question from a negative one.
     'no_pregnancy_or_lactation_status',
 })
 

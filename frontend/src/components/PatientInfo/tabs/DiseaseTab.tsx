@@ -11,9 +11,10 @@ import { DiseaseProfileContext } from '../DiseaseProfile';
 import {
   STAGE_OPTIONS, HISTOLOGIC_TYPE_OPTIONS,
   MENOPAUSAL_OPTIONS, BREAST_TUMOR_LATERALITY_OPTIONS, BREAST_TUMOR_LOCATION_OPTIONS,
+  DISTANT_METASTASIS_SITE_OPTIONS,
   TUMOR_STAGE_OPTIONS, NODES_STAGE_OPTIONS,
   STAGING_MODALITIES_OPTIONS, DISTANT_METASTASIS_STAGE_OPTIONS,
-  YES_NO_OPTIONS, ER_OPTIONS, PR_OPTIONS, HER2_OPTIONS, HR_OPTIONS, HRD_OPTIONS,
+  YES_NO_OPTIONS, ER_OPTIONS, PR_OPTIONS, HER2_OPTIONS, ANDROGEN_RECEPTOR_OPTIONS, HR_OPTIONS, HRD_OPTIONS,
   FL_TUMOR_GRADE_OPTIONS,
   ISS_STAGE_OPTIONS, MM_PROGRESSION_OPTIONS, STEM_CELL_TRANSPLANT_OPTIONS, SCT_ELIGIBILITY_OPTIONS, MYELOMA_TYPE_OPTIONS,
   MRD_STATUS_OPTIONS,
@@ -122,6 +123,9 @@ function BreastCancerSection({ formData, onChange }: Pick<Props, 'formData' | 'o
           <ClinicalField label="Nodes Stage" name="nodes_stage" descriptor={descriptors.nodes_stage} type="select" value={formData?.nodes_stage} options={NODES_STAGE_OPTIONS} onChange={onChange} vocabSource={nodesStageSource} />
           <ClinicalField label="Staging Modalities" name="staging_modalities" descriptor={descriptors.staging_modalities} type="select" value={formData?.staging_modalities} options={STAGING_MODALITIES_OPTIONS} onChange={onChange} vocabSource={stagingModalitySource} />
           <ClinicalField label="Distant Metastasis Stage" name="distant_metastasis_stage" descriptor={descriptors.distant_metastasis_stage} type="select" value={formData?.distant_metastasis_stage} options={DISTANT_METASTASIS_STAGE_OPTIONS} onChange={onChange} vocabSource={distantMetSource} />
+          <div className="sm:col-span-2">
+            <ClinicalField label="Sites of Distant Metastasis" name="distant_metastasis_sites" descriptor={descriptors.distant_metastasis_sites} type="multiselect" value={formData?.distant_metastasis_sites} options={DISTANT_METASTASIS_SITE_OPTIONS} onChange={onChange} />
+          </div>
           <ClinicalField label="Bone-Only Metastasis" name="bone_only_metastasis_status" descriptor={descriptors.bone_only_metastasis_status} type="boolean" value={formData?.bone_only_metastasis_status} onChange={onChange} />
           <ClinicalField label="Measurable Disease by RECIST" name="measurable_disease_by_recist_status" descriptor={descriptors.measurable_disease_by_recist_status} type="boolean" value={formData?.measurable_disease_by_recist_status} onChange={onChange} />
         </div>
@@ -134,7 +138,7 @@ function BreastCancerSection({ formData, onChange }: Pick<Props, 'formData' | 'o
           <ClinicalField label="HER2 Status" name="her2_status" descriptor={descriptors.her2_status} type="select" value={formData?.her2_status} options={HER2_OPTIONS} onChange={onChange} vocabSource={her2Source} />
           <ClinicalField label="HR Status" name="hr_status" descriptor={descriptors.hr_status} type="select" value={formData?.hr_status} options={HR_OPTIONS} onChange={onChange} vocabSource={hrSource} />
           <ClinicalField label="HRD Status" name="hrd_status" descriptor={descriptors.hrd_status} type="select" value={formData?.hrd_status} options={HRD_OPTIONS} onChange={onChange} vocabSource={hrdSource} />
-          <ClinicalField label="Androgen Receptor Status" name="androgen_receptor_status" descriptor={descriptors.androgen_receptor_status} type="select" value={formData?.androgen_receptor_status} options={ER_OPTIONS} onChange={onChange} />
+          <ClinicalField label="Androgen Receptor Status" name="androgen_receptor_status" descriptor={descriptors.androgen_receptor_status} type="select" value={formData?.androgen_receptor_status} options={ANDROGEN_RECEPTOR_OPTIONS} onChange={onChange} />
           <ClinicalField label="Triple Negative Status" name="tnbc_status" descriptor={descriptors.tnbc_status} type="boolean" value={formData?.tnbc_status} onChange={onChange} />
         </div>
       </Section>
@@ -186,10 +190,10 @@ function LymphomaSection({ formData, onChange }: Pick<Props, 'formData' | 'onCha
             </MarkedControl>
           </div>
           <div className="sm:col-span-2">
-            {/* The score is what the control shows while the factor checklist is empty. The
-                checklist (flipi_score_options) is not a column that holds a proposal. */}
-            <MarkedControl name="flipi_score" via="the risk factors below">
-              <FlipiAssessment value={formData?.flipi_score_options} recordedScore={formData?.flipi_score} descriptor={descriptors.flipi_score_options} onChange={onChange} />
+            {/* The score is calculated from the five FLIPI inputs; the legacy
+                checklist (flipi_score_options) is history, not an editor. */}
+            <MarkedControl name="flipi_score" via="the five FLIPI inputs">
+              <FlipiAssessment score={formData?.flipi_score} risk={formData?.flipi_risk_category} />
             </MarkedControl>
           </div>
           <ClinicalField label="Bulky Disease" name="bulky_disease" descriptor={descriptors.bulky_disease} type="select" value={formData?.bulky_disease} options={YES_NO_OPTIONS} onChange={onChange} />
@@ -329,7 +333,7 @@ function CLLSection({ formData, onChange }: Pick<Props, 'formData' | 'onChange'>
           <ClinicalField label="Clonal Bone Marrow B-Lymphocytes (%)" labelIncludesUnit name="clonal_bone_marrow_b_lymphocytes" descriptor={descriptors.clonal_bone_marrow_b_lymphocytes} type="number" value={formData?.clonal_bone_marrow_b_lymphocytes} onChange={onChange} />
           <ClinicalField label="QTcF Value (ms)" labelIncludesUnit name="qtcf_value" descriptor={descriptors.qtcf_value} type="number" value={formData?.qtcf_value} onChange={onChange} />
           <ClinicalField label="Largest Lymph Node Size (cm)" labelIncludesUnit name="largest_lymph_node_size" descriptor={descriptors.largest_lymph_node_size} type="number" value={formData?.largest_lymph_node_size} onChange={onChange} />
-          <ClinicalField label="Spleen Size (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
+          <ClinicalField label="Spleen Tip Distance (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
         </div>
       </Section>
 
@@ -368,7 +372,7 @@ function MCLSection({ formData, onChange }: Pick<Props, 'formData' | 'onChange'>
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <ClinicalField label="Lymphadenopathy" name="lymphadenopathy" descriptor={descriptors.lymphadenopathy} type="boolean" value={formData?.lymphadenopathy} onChange={onChange} />
           <ClinicalField label="Splenomegaly" name="splenomegaly" descriptor={descriptors.splenomegaly} type="boolean" value={formData?.splenomegaly} onChange={onChange} />
-          <ClinicalField label="Spleen Size (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
+          <ClinicalField label="Spleen Tip Distance (cm)" labelIncludesUnit name="spleen_size" descriptor={descriptors.spleen_size} type="number" value={formData?.spleen_size} onChange={onChange} />
           <ClinicalField label="Hepatomegaly" name="hepatomegaly" descriptor={descriptors.hepatomegaly} type="boolean" value={formData?.hepatomegaly} onChange={onChange} />
           <ClinicalField label="Largest Lymph Node Size (cm)" labelIncludesUnit name="largest_lymph_node_size" descriptor={descriptors.largest_lymph_node_size} type="number" value={formData?.largest_lymph_node_size} onChange={onChange} />
         </div>

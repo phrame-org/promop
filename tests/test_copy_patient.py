@@ -159,6 +159,25 @@ def test_patient_record_joins_the_org_and_keeps_user_edits(patient: Person):
     assert RecordRevision.objects.filter(patient_record=record, field='smoking_status').exists()
 
 
+def test_patient_copy_drops_source_condition_onset_retry_metadata(patient: Person):
+    record = PatientRecord.objects.get(person_id=SOURCE_ID)
+    record.pending_condition_onsets = {
+        'condition_code_icd_10': {
+            'onset': '2024-01-01',
+            'type_concept_id': 32817,
+            'concept_id': 3_000_001,
+            'revision_id': 999,
+            'source_code': 'E11.9',
+        },
+    }
+    record.save(update_fields=['pending_condition_onsets'])
+
+    _copy()
+
+    assert PatientRecord.objects.get(
+        person_id=TARGET_ID).pending_condition_onsets == {}
+
+
 def test_missing_concept_becomes_zero_where_required(patient: Person):
     payload = read_patient('default', SOURCE_ID)
     missing = next(iter(ref for ref in payload['concepts'].values() if ref[1] == 'C1'))

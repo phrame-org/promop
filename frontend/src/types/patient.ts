@@ -42,6 +42,7 @@ export interface PatientInfo {
   height_cm?: number;
   bmi?: number;
   race?: string | null;
+  race_other_detail?: string | null;
   ethnicity?: string | null;
 
   // Flattened language capabilities, derived from PersonLanguageSkill (#827).
@@ -289,6 +290,8 @@ export interface PatientInfo {
   // Reproductive Health
   pregnancy_test_date?: string;
   pregnancy_test_result_value?: string;
+  pregnancy_status?: string;
+  breastfeeding_status?: string;
   contraceptive_use?: boolean;
   
   // Consent and Support
@@ -309,6 +312,7 @@ export interface PatientInfo {
   bone_only_metastasis_status?: boolean;
   breast_tumor_laterality?: string;
   breast_tumor_location?: string;
+  distant_metastasis_sites?: string;
   tumor_size?: number;
   tumor_stage?: string;
   nodes_stage?: string;

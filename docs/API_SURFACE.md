@@ -637,6 +637,7 @@ Fill-if-empty patch on Person demographic fields. Each field is only written whe
   "day_of_birth": 12,
   "gender_source_value": "female",
   "race_source_value": "White",
+  "race_other_detail": null,
   "ethnicity_source_value": "Not Hispanic or Latino"
 }
 ```
@@ -1282,7 +1283,7 @@ OMOP table save / delete
                     _get_cll_data            ← Measurement + Observation + ConditionOccurrence
                     _get_lymphoma_data       ← Observation + Measurement
                     _get_prior_procedures    ← ProcedureOccurrence
-               3. _compute_derived_fields   (measurable_disease_imwg, measurable_disease_iwcll, tp53_disruption)
+               3. _compute_derived_fields   (measurable_disease_imwg, tp53_disruption)
                4. PatientRecord.save()
 ```
 

@@ -243,11 +243,13 @@ def test_mm_specific_data_merges_measurement_and_observation_sources():
     )
     ObservationFactory(
         person=person,
-        observation_source_value='47082-2',
+        observation_source_value='89599-5',
         value_as_number=1,
     )
 
     data = _get_mm_specific_data(person)
 
     assert data['bone_lesions'] == '1'
-    assert data['plasma_cell_leukemia'] is True
+    assert data['meets_crab'] is True
+    # plasma_cell_leukemia is a diagnosis (#2739), not an MM observation.
+    assert 'plasma_cell_leukemia' not in data

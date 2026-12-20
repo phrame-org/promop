@@ -505,8 +505,9 @@ def get_gender_concept(gender_str):
 #   legacy duplicate   white_blood_cell_count shares 6690-2 with
 #                      wbc_count_thousand_per_ul; biopsy_grade_depr shares
 #                      44648-4 with biopsy_grade
-#   two parts of one   pd_l1_assay and pd_l1_tumor_cells are the assay and the
-#   fact               numeric result of ONE 83052-1 measurement, as are
+#   two parts of one   pd_l1_tumor_cells is the numeric result of an 83052-1
+#   fact               measurement, while pd_l1_assay now reads the clone from
+#                      its own clone-specific questions and local mint (#3125);
 #                      ecog_assessment_date is the date of the
 #                      ecog_performance_status observation
 #   resolved (#785)    btk_inhibitor_refractory and bcl2_inhibitor_refractory
@@ -518,7 +519,8 @@ def get_gender_concept(gender_str):
 # field → (concept_code, vocabulary_id, attributed_from_extractor)
 DERIVED_FIELD_TO_CODE = {
     # Biomarkers — _get_biomarker_data
-    'bone_only_metastasis_status':   ('44667-4',   'LOINC',  '_get_biomarker_data'),
+    'bone_only_metastasis_status':   ('hko:bone-only-metastasis', 'HK-Observation',
+                                      '_get_assertion_data'),  # local mint (#3068)
     'estrogen_receptor_status':      ('16112-5',   'LOINC',  '_get_biomarker_data'),
     'her2_status':                   ('48676-1',   'LOINC',  '_get_biomarker_data'),
     'histologic_type':               ('59847-4',   'LOINC',  '_get_biomarker_data'),
@@ -560,7 +562,9 @@ DERIVED_FIELD_TO_CODE = {
     # older FHIR assertion of the same concept. Only the two DIRECT booleans here; the inverse_boolean
     # no_* fields need write-side inversion, deferred to healthkey-ai/promop#699.
     'contraceptive_use':             ('8659-8',    'LOINC',  '_get_assertion_data'),
-    'consent_capability':            ('75985-6',   'LOINC',  '_get_assertion_data'),
+    # consent_capability has no built-in recipe (#3070): the reviewed mapping
+    # (SNOMED 405627000, migration 0410) is its only route to projection, so a
+    # mapping the migration skipped or a curator rejected cannot be bypassed.
 }
 
 # Curator-oriented concept suggestions for fields NOT in DERIVED_FIELD_TO_CODE
@@ -568,6 +572,18 @@ DERIVED_FIELD_TO_CODE = {
 # UI but are NOT used by the derivation or write-through pipelines. Codes may
 # be shared across fields (no uniqueness constraint).
 #
+# A suggestion normally inherits its table from the field's provenance and
+# offers no unit. These fields have a reviewed destination shape the provenance
+# cannot supply: a `propose_all_mappings` run must propose the right table and
+# unit, not the Observation/None default (#3126).
+#
+# field → (omop_table, unit)
+SUGGESTED_FIELD_SHAPES: dict[str, tuple[str, str | None]] = {
+    'pulmonary_function_test_result': ('Observation', None),
+    'spleen_size': ('Measurement', 'cm'),
+    'bone_imaging_result': ('Procedure', None),
+}
+
 # field → (concept_code, vocabulary_id)
 SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     # Myeloma labs / markers
@@ -647,7 +663,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'cytogenetic_abnormalities':     ('409709004', 'SNOMED'),
     # Other
     'peripheral_neuropathy_grade':   ('302226006', 'SNOMED'),
-    'toxicity_grade':                ('246112005', 'SNOMED'),
+    'toxicity_grade':                ('446401000124104', 'SNOMED'),
 
     # ── Additional fields to cover all PatientRecord mappable fields ──
 
@@ -660,14 +676,16 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'serum_calcium_level':           ('17861-6',   'LOINC'),   # Calcium [Mass/volume] in Serum
     'serum_creatinine_level':        ('2160-0',    'LOINC'),   # Creatinine [Mass/volume] in Serum
     'serum_beta2_microglobulin_level': ('32731-2', 'LOINC'),   # Beta-2-Microglobulin [Mass/volume]
-    'bone_imaging_result':           ('24646-7',   'LOINC'),   # Bone XR study
-    'pulmonary_function_test_result': ('19858-0',  'LOINC'),   # Spirometry panel
+    'bone_imaging_result':           ('1343575007', 'SNOMED'),  # Imaging of skeletal system (#3066)
+    'pulmonary_function_test_result': ('165016006', 'SNOMED'),  # Lung function testing done (#3126)
     'metastatic_status':             ('399584008', 'SNOMED'),  # Metastasis status
     'renal_adequacy_status':         ('723188008', 'SNOMED'),  # Renal impairment
 
     # Pregnancy / reproductive
-    'pregnancy_test_result':         ('2106-3',    'LOINC'),   # Choriogonadotropin [Presence] in Urine
-    'pregnancy_test_date':           ('2106-3',    'LOINC'),   # same LOINC
+    'pregnancy_test_result':         ('250425007', 'SNOMED'),  # #3065 Pregnancy test negative
+    'pregnancy_test_date':           ('2106-3',    'LOINC'),   # same LOINC as the lab result
+    'pregnancy_status':              ('82810-3',   'LOINC'),   # #3065 Pregnancy status
+    'breastfeeding_status':          ('63895-7',   'LOINC'),   # #3065 Breastfeeding status
 
     # Disease / staging
     'stage':                         ('21908-9',   'LOINC'),   # Stage group
@@ -687,9 +705,9 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'androgen_receptor_status':      ('85310-1',   'LOINC'),   # AR receptor
     'ki67_proliferation_index':      ('29593-1',   'LOINC'),   # Ki-67
     'hrd_status':                    ('94077-5',   'LOINC'),   # Homologous recombination deficiency
-    'pd_l1_assay':                   ('85147-7',   'LOINC'),   # PD-L1 by immunohistochemistry
+    # pd_l1_assay is deliberately absent: 85147-7 is a 22C3 report, and the
+    # field is the clone/version itself, which has its own local mint (#3125).
     'tumor_size':                    ('21889-1',   'LOINC'),   # Tumor size
-    'bone_only_metastasis_status':   ('21907-1',   'LOINC'),   # Distant metastasis
     'pd_l1_tumor_cells':             ('85147-7',   'LOINC'),   # PD-L1 Cells
     'pd_l1_ic_percentage':           ('85146-9',   'LOINC'),   # PD-L1 Immune cells
     'pd_l1_combined_positive_score': ('96267-2',   'LOINC'),   # PD-L1 Combined Positive Score
@@ -701,13 +719,12 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'autoimmune_cytopenias_refractory_to_steroids': ('439478003', 'SNOMED'),  # Autoimmune cytopenia
     'btk_inhibitor_refractory':      ('182854000', 'SNOMED'),  # Treatment refractory
     'bcl2_inhibitor_refractory':     ('182854000', 'SNOMED'),  # Treatment refractory
-    'measurable_disease_iwcll':      ('711259004', 'SNOMED'),  # Measurable disease
     'measurable_disease_imwg':       ('711259004', 'SNOMED'),  # Measurable disease
     'post_transformation_outcome':   ('91860004',  'SNOMED'),  # Richter / transformation
     'dlbcl_transformation_date':     ('91860004',  'SNOMED'),  # Richter / transformation
     'transformed_to_dlbcl':          ('91860004',  'SNOMED'),  # Richter / transformation
-    'plasma_cell_leukemia':          ('47082-2',   'LOINC'),   # Plasma cells in bone marrow
-    'spleen_size':                   ('16294009',  'SNOMED'),  # Splenomegaly
+    # plasma_cell_leukemia is derived from the diagnosis and is not mappable (#2739).
+    'spleen_size':                   ('32489-7',   'LOINC'),   # Spleen tip distance below costal margin (#3126)
     'flipi_score_options':           ('444723004', 'SNOMED'),  # FLIPI
 
     # Genomics / molecular
@@ -733,7 +750,7 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'languages_skills':              ('61909002',  'SNOMED'),  # Language
 
     # Behavioral
-    'consent_capability':            ('405193005', 'SNOMED'),  # Ability to consent
+    'consent_capability':            ('405627000', 'SNOMED'),  # Self consent (#3070)
     'contraceptive_use':             ('13197004',  'SNOMED'),  # Contraception
     'geographic_exposure_risk_details': ('420008001', 'SNOMED'),  # Travel
     'substance_use_details':         ('66214007',  'SNOMED'),  # Substance abuse
@@ -749,9 +766,9 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     # concomitant_medication_*, therapy_component_ids, therapy_ids_provenance,
     # therapy_type_ids.
 
-    # Condition codes
-    'condition_code_icd_10':         ('29308-4',   'LOINC'),   # Diagnosis
-    'condition_code_snomed_ct':      ('29308-4',   'LOINC'),   # Diagnosis
+    # condition_code_icd_10 / condition_code_snomed_ct are written as resolved
+    # ConditionOccurrence rows by _sync_condition (#3216), not as LOINC 29308-4
+    # Observation facts. No Observation suggestion is offered for them.
 
     # Test metadata
     'test_date':                     ('33882-2',   'LOINC'),   # Specimen collection date

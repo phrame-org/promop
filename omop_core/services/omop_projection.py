@@ -1,9 +1,11 @@
 """Project PatientRecord edits into today's OMOP facts, retaining earlier days."""
+import datetime as _datetime
 import logging
 from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from omop_core.models import (
@@ -13,6 +15,9 @@ from omop_core.models import (
 from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
 from omop_core.services.mappings import CONCEPT_PATIENT_REPORTED_TYPE
 from omop_core.services.pk import next_pk
+from omop_core.services.receptor_status import (
+    RECEPTOR_FIELDS, normalize_receptor_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +60,58 @@ def _is_empty(value):
     return value is None or value == '' or value == [] or value == {}
 
 
+def _is_length_unit(unit):
+    from omop_core.services.canonical_units import UNIT_GROUPS, unit_code
+    return unit_code(unit or '') in UNIT_GROUPS['Len']
+
+
+def _measurement_value_in_unit(row, target_unit):
+    """The snapshot row's number in *target_unit*.
+
+    ``_build_snapshot`` rewrites a Measurement's ``value_as_number`` to the
+    unit named by ``unit_source_value`` (or the unit concept when it has no
+    source spelling), so that is the unit to convert from (#2249). Only a
+    length mapping is converted (the reviewed spleen field, #3126); every other
+    curated unit keeps its historical behaviour. ``None`` means the unit is not
+    proven (neither the source spelling nor the UCUM concept is recognised), or
+    a known length unit cannot be converted to the field's unit; the caller
+    must not present the number.
+    """
+    from omop_core.services.canonical_units import (
+        UNIT_GROUPS, convert, is_known_unit, unit_code,
+    )
+    target = unit_code(target_unit)
+    lengths = UNIT_GROUPS['Len']
+    if target not in lengths:
+        # This PR reviews a length field. Other curated units keep their
+        # historical read behaviour rather than gain a new conversion rule.
+        return row.value_as_number
+    source = (row.unit_source_value or '').strip()
+    source = unit_code(source) if source else ''
+    if not source or not is_known_unit(source):
+        # The text spelling may be a hospital's own wording ("millimeters");
+        # the recognised UCUM concept is the ETL's other proof.
+        concept_unit = (
+            row.unit_concept.concept_code
+            if (row.unit_concept_id and row.unit_concept is not None
+                and row.unit_concept.vocabulary_id == 'UCUM')
+            else ''
+        )
+        source = unit_code(concept_unit) if concept_unit else ''
+    if not source or not is_known_unit(source):
+        # Neither spelling proves the unit; a length must not be presented as
+        # centimetres without one (#2249).
+        return None
+    if source == target:
+        return row.value_as_number
+    if source not in lengths:
+        return None
+    try:
+        return convert(row.value_as_number, source, target, 'Len')
+    except ValueError:
+        return None
+
+
 def projection_for_descriptor(entry):
     """Use the same recipe and value/unit semantics the editor advertises.
 
@@ -82,8 +139,75 @@ def projection_for_descriptor(entry):
     }
 
 
+def _pdl1_mapping_clear_key(snapshot, mapping):
+    """The newest clear written under *mapping*'s own table/concept/source."""
+    from omop_core.services.patient_record_service import _pdl1_unlinked
+    target = (mapping['omop_table'] or '').lower()
+    source = mapping['source_value'] or mapping['concept__concept_code']
+    if not source:
+        return None
+    if target == 'observation':
+        rows, concept, source_field, date_field, id_field = (
+            snapshot.cleared_observations, 'observation_concept_id',
+            'observation_source_value', 'observation_date', 'observation_id')
+    elif target == 'measurement':
+        rows, concept, source_field, date_field, id_field = (
+            snapshot.cleared_measurements, 'measurement_concept_id',
+            'measurement_source_value', 'measurement_date', 'measurement_id')
+    else:
+        return None
+    best = None
+    for row in rows:
+        if not _pdl1_unlinked(row, target):
+            continue
+        if (getattr(row, concept) != mapping['concept_id']
+                or getattr(row, source_field) != source):
+            continue
+        key = (getattr(row, date_field) or date.min, 1,
+               getattr(row, id_field) or 0)
+        if best is None or key > best:
+            best = key
+    return best
+
+
+def _pdl1_unlinked_mapping_row(snapshot, target, mapping, source_value):
+    """The newest unlinked row under a preserved recipe's own key.
+
+    A linked row may be newest in the generic index; it is ignored until the
+    ownership follow-up, so the recipe's unlinked answer must still be found.
+    """
+    from omop_core.services.patient_record_service import _pdl1_unlinked
+    # Every row under the recipe's key carries its source, so the source
+    # index holds them all.
+    if target == 'observation':
+        rows, concept, source, date_field, id_field = (
+            snapshot.obs_by_source.get(source_value) or [],
+            'observation_concept_id',
+            'observation_source_value', 'observation_date', 'observation_id')
+    elif target == 'measurement':
+        rows, concept, source, date_field, id_field = (
+            snapshot.meas_by_source.get(source_value) or [],
+            'measurement_concept_id',
+            'measurement_source_value', 'measurement_date', 'measurement_id')
+    else:
+        return None
+    best = None
+    for row in rows:
+        if not _pdl1_unlinked(row, target):
+            continue
+        if (getattr(row, concept) != mapping['concept_id']
+                or getattr(row, source) != source_value):
+            continue
+        key = (getattr(row, date_field) or date.min,
+               getattr(row, id_field) or 0)
+        if best is None or key > best[0]:
+            best = (key, row)
+    return best[1] if best else None
+
+
 def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
-                                 ecog_reference=None, pair_ecog=False):
+                                 ecog_reference=None, pair_ecog=False, dates_out=None,
+                                 rows_out=None):
     """Read approved scalar mappings during external OMOP refreshes only.
 
     Direct saves acknowledge successful projections without reading them back.
@@ -97,17 +221,27 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     suppressed, and the winning score is dated by its own row (#2996). The
     provisional pass leaves it off, since it has no extractor read to pair a
     proposed score against and must not suppress one.
+
+    ``dates_out``, when given, receives ``field -> (row_date, row_id)`` for every
+    value read, so the caller can order it against an extractor's own pick.
+    ``rows_out`` receives the indexed candidate row per field, even when a
+    later filter rejects the mapping, for a caller that has to check it against
+    another rule (the toxicity clear).
     """
     from omop_core.services.patient_record_service import (
         PATIENT_RECORD_OMOP_MAPPED_FIELDS, RECORD_ONLY_ANSWER_FIELDS,
         _ASSERTION_DETAIL_FIELDS, _latest_assertion_rows,
         _latest_blood_count_measurements,
         _latest_loinc_measurement,
+        _PDL1_ASSAY_BY_LOINC,
+        _pdl1_assay_winner,
     )
+    from omop_core.services.condition_codes import CONDITION_WRITER_FIELDS
     from omop_core.services.clinical_units import (
         BLOOD_COUNT_FIELDS, LEGACY_COUNT_ALIASES, blood_count_projection,
     )
     from omop_core.services.field_write_service import _invert_inverse_assertion
+    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
     from omop_core.services.write_descriptor import (
         PINNED_PROJECTION_FIELDS, _DIRECT_MULTI_FIELDS, _LIFECYCLE_FIELDS,
         _WRITE_RECIPE_INCOMPLETE, get_serializer_read_only_fields,
@@ -118,10 +252,14 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         field.name: field for field in PatientRecord._meta.concrete_fields
         if field.name in PATIENT_RECORD_OMOP_MAPPED_FIELDS
         and field.name not in RECORD_ONLY_ANSWER_FIELDS
+        and field.name not in CONDITION_WRITER_FIELDS
         and field.name not in get_serializer_read_only_fields()
         and field.name not in _LIFECYCLE_FIELDS
         and field.name not in _WRITE_RECIPE_INCOMPLETE
         and field.name not in PINNED_PROJECTION_FIELDS
+        # Procedure evidence or the patient's own answer decides these (#3066);
+        # a scalar fact under a curator's other mapping must not override them.
+        and field.name not in PERFORMED_PROCEDURE_ROOT_CODES
         and field.get_internal_type() != 'JSONField'
     }
 
@@ -160,7 +298,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         status='approved', field_name__in=readable_fields,
     ).exclude(wrong_breast_field_mappings()).exclude(value_kind='json').exclude(field_name='cytogenetic_markers', vocabulary_id='SNOMED', concept_code='107675007').exclude(field_name__in=_DIRECT_MULTI_FIELDS).values(
         'field_name', 'omop_table', 'concept_id', 'concept__concept_code', 'source_value',
-        'value_kind',
+        'value_kind', 'unit', 'concept__vocabulary_id',
     )
     sct_mapping = None
     answers_by_concept = None   # read once, and only when a fact needs it
@@ -179,11 +317,57 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
         target = mapping_target_for(mapping['omop_table'])
         if target not in indexed:
             continue
-        row = indexed[target].get((mapping['concept_id'], source_value))
+        if name == 'pd_l1_assay' and (
+                mapping['concept__vocabulary_id'] == 'LOINC'
+                and mapping['concept__concept_code'] in _PDL1_ASSAY_BY_LOINC):
+            # A recipe on a clone question is not used for writes, so a row
+            # under it is read as an import, which the import selector already
+            # ranks at import priority; reading it here as well would give an
+            # import the local tie-break. Known exception: a recipe 0413 kept
+            # because it already had rows, whose own earlier answers read as
+            # the code's clone until they are moved (#3199).
+            winner = _pdl1_assay_winner(snapshot)
+            if winner is not None:
+                values['pd_l1_assay'] = winner[1]
+            continue
+        if name == 'pd_l1_assay':
+            # The extractor has already selected the newest imported or
+            # local-mint evidence. A preserved curator recipe writes under its
+            # own key, so its newest unlinked row (or clear) competes by date
+            # and the winner is carried through for the provisional pass too
+            # (#3125). A diagnosis-linked row is ignored until the ownership
+            # follow-up and must not hide the unlinked answer behind it.
+            row = _pdl1_unlinked_mapping_row(
+                snapshot, target, mapping, source_value)
+            row_date = None
+            if row is not None:
+                row_date = (getattr(row, 'measurement_date', None)
+                            or getattr(row, 'observation_date', None))
+            winner = _pdl1_assay_winner(snapshot)
+            if row is None:
+                # ``without_cleared_history`` already removed every row a
+                # clear hides, so a surviving row is newer than its clear.
+                clear_key = _pdl1_mapping_clear_key(snapshot, mapping)
+                if clear_key is not None and (
+                        winner is None or clear_key > winner[0]):
+                    values['pd_l1_assay'] = None
+                elif winner is not None:
+                    values['pd_l1_assay'] = winner[1]
+                continue
+            mapped_key = (row_date or date.min, 1, row.pk)
+            if winner is not None and winner[0] > mapped_key:
+                values['pd_l1_assay'] = winner[1]
+                continue
+        else:
+            row = indexed[target].get((mapping['concept_id'], source_value))
+            row_date = None
+            if row is not None:
+                row_date = (getattr(row, 'measurement_date', None)
+                            or getattr(row, 'observation_date', None))
         if row is None:
             continue
-        row_date = (getattr(row, 'measurement_date', None)
-                    or getattr(row, 'observation_date', None))
+        if rows_out is not None:
+            rows_out[name] = row
         selected = assertion_rows.get(name)
         if selected is not None:
             # Only a strictly older approved mapping is suppressed. A mapped
@@ -222,6 +406,34 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             values.update(blood_count_projection(count_field, row))
             continue
         value = row.value_as_number if row.value_as_number is not None else row.value_as_string
+        # A reviewed assertion code reads through the same strict boolean
+        # decoder as the extractor: a numeric 2 is not "yes", and the negation
+        # of `bool(2)` would turn unknown into a definite answer (#3070).
+        assertion = None
+        is_assertion = False
+        try:
+            from omop_core.services.patient_record_service import (
+                _ASSERTION_FIELDS, _assertion_value,
+            )
+            spec = (_ASSERTION_FIELDS.get(source_value)
+                    or _ASSERTION_FIELDS.get(mapping['concept__concept_code']))
+            if spec is not None and spec[0] == name:
+                is_assertion = True
+                assertion = _assertion_value(row, spec[1])
+        except ImportError:
+            is_assertion = False
+        if (target == 'measurement' and mapping['unit']
+                and _is_length_unit(mapping['unit'])):
+            # A curated unit is the field's display unit, not the unit the row
+            # happens to be stored in (#2249). Convert a proven numeric length
+            # before it is shown as cm; a string is not a proven measurement.
+            if row.value_as_number is None:
+                value = None
+            else:
+                converted = _measurement_value_in_unit(row, mapping['unit'])
+                if converted is None:
+                    continue
+                value = converted
         if value is None and mapping['value_kind'] == 'concept' and row.value_as_concept_id:
             # A fact that carries the answer as a concept and no text (the
             # ETL's, #1224) reads as the answer that concept stands for, by the
@@ -231,21 +443,36 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 answers_by_concept = answer_values_by_concept(
                     {m['field_name'] for m in mappings if m['value_kind'] == 'concept'})
             value = answers_by_concept.get(name, {}).get(row.value_as_concept_id)
-        if value is None:
+        if is_assertion:
+            if assertion is None:
+                # The reviewed answer cannot be decoded (a numeric 2, an empty
+                # or unparseable string): unknown, not a negation of bool().
+                continue
+            value = assertion
+        elif value is None:
             continue
         try:
             # The stored row carries the source answer. Invert only when the
             # mapping is the reviewed inverse code for this field; another
             # approved concept already describes the field directly.
-            value = _invert_inverse_assertion(
-                name, value, source_value, mapping['concept__concept_code'])
-            value = readable_fields[name].to_python(value)
+            if not is_assertion:
+                value = _invert_inverse_assertion(
+                    name, value, source_value, mapping['concept__concept_code'])
+                value = readable_fields[name].to_python(value)
+            if name in RECEPTOR_FIELDS:
+                value = normalize_receptor_status(value, RECEPTOR_FIELDS[name])
+                if value is None:
+                    continue
             if name == 'cytogenetic_markers':
                 from omop_core.services.cytogenetics import (
                     normalise_cytogenetic_markers, read_cytogenetic_summary,
                 )
                 value = normalise_cytogenetic_markers(read_cytogenetic_summary(row))
             values[name] = value
+            if dates_out is not None:
+                # The row this value came from, so a caller can order it
+                # against its own extractor's pick (#3104).
+                dates_out[name] = (row_date, row.pk)
             if name == 'ecog_performance_status':
                 ecog_mapped_score = True
                 ecog_mapped_date = row_date
@@ -294,8 +521,17 @@ def project_field_to_omop(mapping) -> int:
         # The pending JSON/revision log does not preserve per-attribute fact
         # authorship. Curation cannot turn a patient answer into an EHR fact.
         return 0
+    from omop_core.services.condition_codes import CONDITION_WRITER_FIELDS
+    if mapping.field_name in CONDITION_WRITER_FIELDS:
+        return 0
     if uses_dedicated_writer(mapping.field_name):
         # Curation is not evidence of who authored pending projection values.
+        return 0
+    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
+    if mapping.field_name in PERFORMED_PROCEDURE_ROOT_CODES:
+        # A pending answer here may be a carried legacy Yes (#3066, 0403) whose
+        # author is unknown. With no author the backfill would write an EHR
+        # procedure dated today that a patient's later No cannot retract.
         return 0
     if mapping.field_name in PINNED_PROJECTION_FIELDS:
         # A reviewed built-in recipe owns these fields. A curator mapping must
@@ -413,7 +649,18 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     # rows an earlier Yes wrote are withdrawn, or derivation would keep
     # reading a fact the record no longer asserts.
     if projection.get('affirmative_only') and (value is False or _is_empty(value)):
-        _retract_affirmative_facts(person, projection, type_concept_id)
+        if orders_current_state_answer(field_name, projection):
+            retracted = _retract_affirmative_facts(
+                person, projection, type_concept_id, field_name=field_name,
+                as_of=as_of, as_of_datetime=as_of_datetime)
+        else:
+            retracted = _retract_affirmative_facts(person, projection, type_concept_id)
+        # An explicit Unknown says there is no evidence, so it is not a pin: with
+        # this answer's own rows withdrawn, derivation decides, and the record
+        # keeps no marker that would hide a recorded procedure (#3184). A No
+        # still stays pending: an occurrence cannot express it.
+        if projection.get('retract_by_answer_key') and _is_empty(value):
+            return retracted
         return False
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
@@ -473,6 +720,22 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 person=person, is_erroneous=False, confidence__isnull=True,
                 **{concept_field: concept_id, src_field: source_value, date_field: today}, **scope,
             )
+            if field_name == 'pd_l1_assay':
+                # The reader ignores diagnosis-linked assay facts until the
+                # ownership follow-up, so a write must not reuse one: it would
+                # be acknowledged and then disappear on refresh.
+                event_field = (
+                    'measurement_event_id' if target == 'measurement'
+                    else 'observation_event_id'
+                )
+                kind_field = (
+                    'meas_event_field_concept_id' if target == 'measurement'
+                    else 'obs_event_field_concept_id'
+                )
+                candidates = candidates.filter(**{
+                    f'{event_field}__isnull': True,
+                    f'{kind_field}__isnull': True,
+                })
             # Reusing an older same-author row behind another author's newer
             # fact acknowledges a correction that refresh will immediately undo.
             # Only the current same-day fact is eligible for in-place reuse.
@@ -524,9 +787,16 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                 instance.unit_source_value = unit_source or None
                 instance.unit_concept_id = unit_concept_id or None
             datetime_field = date_field.replace('_date', '_datetime')
-            moment_agrees = (as_of_datetime is None
-                             or not hasattr(instance, datetime_field)
-                             or getattr(instance, datetime_field) == as_of_datetime)
+            # A typed current-state answer is given now: reusing its author's
+            # row of the day must still record when (#3030). Unchanged echoes
+            # never reach here (the shared form drops them).
+            typed_answer = (orders_current_state_answer(field_name, projection)
+                            and hasattr(instance, datetime_field)
+                            and fact_date is None and as_of is None and as_of_datetime is None)
+            moment_agrees = not typed_answer and (
+                as_of_datetime is None
+                or not hasattr(instance, datetime_field)
+                or getattr(instance, datetime_field) == as_of_datetime)
             if (existing and not note_changed
                     and all(getattr(instance, f) == v for f, v in previous.items())
                     and moment_agrees):
@@ -583,6 +853,15 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                     setattr(instance, datetime_field, as_of_datetime)
             elif scope and any(value is not None for value in scope.values()):
                 setattr(instance, f'{target}_datetime', timezone.now())
+            elif (orders_current_state_answer(field_name, projection)
+                  and hasattr(model, datetime_field)
+                  and fact_date is None and as_of is None):
+                # A typed current-state Yes is an answer given now: its moment
+                # orders it against a questionnaire answer of the same day, as
+                # the withdrawal of a typed No is ordered (#3030). A caller that
+                # names only the day keeps the fact date-only: today's clock on
+                # a past day would order it after answers it preceded.
+                setattr(instance, datetime_field, timezone.now())
             instance._skip_patient_record_refresh = True
             instance.save()
             if patient_user_id:
@@ -596,22 +875,174 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
         return False
 
 
-def _retract_affirmative_facts(person, projection, type_concept_id=None):
-    """Mark the facts an affirmative-only recipe wrote as entered in error.
+def orders_current_state_answer(field_name, projection):
+    """Whether *field_name*'s answers are ordered by #3030's rules.
 
-    Only this recipe's own rows are touched, found by the source value it
-    writes, so an imported diagnosis with the same concept is never flagged.
-    The author rule is project_single_value's: a patient's No retracts only
-    self-report rows, and anyone else's No retracts only the rest. Flagging
-    rather than deleting keeps the history and takes effect the same day; an
-    end date of today would still count as current.
+    The pinned current-state recipes (the myeloma-related disorders): a dated
+    withdrawal mark for a No or an Unknown, a moment on a typed Yes, and an
+    unchanged shared-form answer that neither writes nor withdraws.
+    ``bone_imaging_result`` is ``affirmative_only`` too, but its answers are a
+    procedure with its own carry-over (#3176); it keeps that behaviour until it
+    is ordered on its own terms (#3179).
+    """
+    from omop_core.services.write_descriptor import PINNED_PROJECTION_FIELDS
+
+    return (field_name in PINNED_PROJECTION_FIELDS
+            and bool(projection and projection.get('affirmative_only')))
+
+
+def answer_is_after(day, moment, other_day, other_moment):
+    """Whether ``(day, moment)`` is after ``(other_day, other_moment)`` (#3030).
+
+    The one ordering rule of current-state answers: two moments compare as
+    instants, whatever calendar each day was written in; without a moment on
+    either side only a later day is after.
+    """
+    if moment is not None and other_moment is not None:
+        return moment > other_moment
+    return day > other_day
+
+
+def _record_withdrawal(person, field_name, answered_on, answered_at):
+    """Keep the newest withdrawal of *field_name*'s answer (#3030).
+
+    An older answer applied later must not move it back, so it only moves
+    forward. The caller holds the person lock.
+    """
+    from omop_core.models import AffirmativeAnswerRetraction
+
+    mark = (AffirmativeAnswerRetraction.objects.select_for_update()
+            .filter(person=person, field_name=field_name).first())
+    if mark is None:
+        AffirmativeAnswerRetraction.objects.create(
+            person=person, field_name=field_name,
+            answered_on=answered_on, answered_at=answered_at)
+    elif answer_is_after(answered_on, answered_at, mark.answered_on, mark.answered_at):
+        mark.answered_on, mark.answered_at = answered_on, answered_at
+        mark.save(update_fields=['answered_on', 'answered_at', 'recorded_at'])
+
+
+def record_affirmative_withdrawal(person, field_name, *, as_of=None, as_of_datetime=None):
+    """Date a No or Unknown that writes nothing else (#3030).
+
+    For a caller that does not run the projector for this answer (a patient's
+    answer while the self-report type is not loaded): the answer still has to
+    be ordered against an older one applied later. A typed answer is now.
+    """
+    if as_of is None:
+        as_of, as_of_datetime = timezone.localdate(), timezone.now()
+    try:
+        with transaction.atomic():
+            Person.objects.select_for_update(no_key=True).get(pk=person.pk)
+            _record_withdrawal(person, field_name, as_of, as_of_datetime)
+    except Exception:
+        # A side effect: the saved answer must not go with it.
+        logger.warning('Could not date the withdrawn answer of %s; edit remains pending', field_name)
+
+
+def affirmative_answer_stands_after(person, field_name, projection, answered_on, answered_at,
+                                    answer=None):
+    """Whether an ``affirmative_only`` field has an answer an answer of
+    ``(answered_on, answered_at)`` must not override (#3030).
+
+    Two kinds of evidence, as there are two kinds of answer: a live fact under
+    the recipe's concept, whoever wrote it (a Yes, or an imported diagnosis),
+    and the newest withdrawal (a No or an Unknown, which writes no fact). A
+    proposal's row (confidence set) is not a fact.
+
+    Evidence with a moment later than the answer's stands. When either side
+    has no moment, evidence on a later day stands, and so does evidence of the
+    same day, which cannot be ordered: such an answer keeps the current value
+    rather than flip it (decision on #3030).
+
+    Evidence at the answer's very instant cannot be ordered either, but only a
+    conflicting *answer* (True for a Yes, anything else for a No or an
+    Unknown) is held back by it: a withdrawal at that instant holds a Yes back,
+    a fact holds a No or an Unknown back, and a replay of the same answer
+    still applies.
+    """
+    from omop_core.models import AffirmativeAnswerRetraction
+
+    yes = answer is True
+
+    def stands(day, moment, conflicts):
+        # After the answer, or of its day and unorderable against it.
+        return (answer_is_after(day, moment, answered_on, answered_at)
+                or ((moment is None or answered_at is None) and day == answered_on)
+                or (conflicts and moment is not None and moment == answered_at))
+
+    mark = (AffirmativeAnswerRetraction.objects
+            .filter(person=person, field_name=field_name)
+            .values_list('answered_on', 'answered_at').first())
+    if mark is not None and stands(*mark, conflicts=yes):
+        return True
+    target = projection.get('omop_table')
+    concept_id = projection.get('concept_id')
+    if target not in _TARGET_CONFIG or concept_id is None:
+        return False
+    model, _pk, concept_field, date_field, *_ = _TARGET_CONFIG[target]
+    datetime_field = date_field.replace('_date', '_datetime')
+    if answered_at is None:
+        newer = Q(**{f'{date_field}__gte': answered_on})
+    else:
+        newer = (Q(**{f'{datetime_field}__gt': answered_at})
+                 | Q(**{f'{datetime_field}__isnull': True, f'{date_field}__gte': answered_on}))
+        if not yes:
+            newer |= Q(**{datetime_field: answered_at})
+    return (model.objects
+            .filter(person=person, is_erroneous=False, confidence__isnull=True,
+                    **{concept_field: concept_id})
+            .filter(newer)
+            .exists())
+
+
+def affirmative_answer_is_dated(person, field_name, projection, value):
+    """Whether the record's *value* for an ``affirmative_only`` field left the
+    evidence `affirmative_answer_stands_after` orders by (#3030).
+
+    A Yes is dated by a live fact under the recipe's concept, a No or an
+    Unknown by its withdrawal mark. A Yes whose fact write failed, or one saved
+    before 32865 was loaded, has neither: nothing would order an older answer
+    against it, so the caller keeps its write-time rule.
+    """
+    from omop_core.models import AffirmativeAnswerRetraction
+
+    if value is not True:
+        return AffirmativeAnswerRetraction.objects.filter(
+            person=person, field_name=field_name).exists()
+    target = projection.get('omop_table')
+    concept_id = projection.get('concept_id')
+    if target not in _TARGET_CONFIG or concept_id is None:
+        return False
+    model, _pk, concept_field, *_ = _TARGET_CONFIG[target]
+    return model.objects.filter(
+        person=person, is_erroneous=False, confidence__isnull=True,
+        **{concept_field: concept_id}).exists()
+
+
+def _own_affirmative_rows(person, projection, type_concept_id=None):
+    """The live rows an affirmative-only recipe wrote for this kind of author.
+
+    Found by the recipe's own source value, so an imported diagnosis with the
+    same concept is never one of them. The author rule is
+    project_single_value's: a patient's rows are self-report, anyone else's are
+    the rest. A performed-procedure answer is the exception: its key alone
+    proves the row is the field's answer, so a No withdraws it whatever its
+    author type or the concept it was written under (#3184). None when the
+    recipe cannot have written any.
     """
     target = projection.get('omop_table')
     concept_id = projection.get('concept_id')
     source_value = projection.get('source_value')
-    if target not in _TARGET_CONFIG or concept_id is None or not source_value:
-        return
+    # A withdrawal by answer key needs no concept: the key names the rows.
+    if (target not in _TARGET_CONFIG or not source_value
+            or (concept_id is None and not projection.get('retract_by_answer_key'))):
+        return None
     model, _pk, concept_field, _date, type_field, src_field, _num, _str = _TARGET_CONFIG[target]
+    if projection.get('retract_by_answer_key'):
+        return model.objects.filter(
+            person=person, is_erroneous=False, **{src_field: source_value},
+        )
     fact_type = type_concept_id or projection.get('type_concept_id') or 32817
     rows = model.objects.filter(
         person=person, is_erroneous=False,
@@ -621,12 +1052,60 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None):
         rows = rows.filter(**{type_field: type_concept_id})
     elif fact_type != PATIENT_SELF_REPORT_TYPE:
         rows = rows.exclude(**{type_field: PATIENT_SELF_REPORT_TYPE})
+    return rows
+
+
+def _retract_affirmative_facts(person, projection, type_concept_id=None, *, field_name=None,
+                               as_of=None, as_of_datetime=None):
+    """Mark the facts an affirmative-only recipe wrote as entered in error.
+
+    Only this recipe's own rows are touched, found by the source value it
+    writes, so an imported diagnosis with the same concept is never flagged.
+    The author rule is project_single_value's: a patient's No retracts only
+    self-report rows, and anyone else's No retracts only the rest. Flagging
+    rather than deleting keeps the history and takes effect the same day; an
+    end date of today would still count as current.
+
+    The answer is dated (#3030). *as_of* / *as_of_datetime* are its own day and
+    moment (a questionnaire's submission): only rows it is newer than are
+    retracted, so an older No applied late never erases a newer Yes, and a row
+    of the same day with no moment, which cannot be ordered, is left as it is.
+    A typed answer passes neither and is now. The withdrawal itself is kept
+    (``_record_withdrawal``) so a later-applied older Yes can be ordered
+    against it.
+
+    Returns whether the retraction was applied, which is what lets an explicit
+    Unknown release the field's pending marker (#3184).
+    """
+    target = projection.get('omop_table')
+    concept_id = projection.get('concept_id')
+    source_value = projection.get('source_value')
+    if as_of is None:
+        answered_on, answered_at = timezone.localdate(), timezone.now()
+    else:
+        answered_on, answered_at = as_of, as_of_datetime
+    rows = _own_affirmative_rows(person, projection, type_concept_id)
+    if rows is not None:
+        date_field = _TARGET_CONFIG[target][3]
+        if as_of is not None:
+            # Rows the answer is after (`answer_is_after`), or the same moment.
+            datetime_field = date_field.replace('_date', '_datetime')
+            if as_of_datetime is None:
+                older = Q(**{f'{date_field}__lt': as_of})
+            else:
+                older = (Q(**{f'{datetime_field}__lte': as_of_datetime})
+                         | Q(**{f'{datetime_field}__isnull': True, f'{date_field}__lt': as_of}))
+            rows = rows.filter(older)
+    if rows is None and not field_name:
+        return False
     try:
         with transaction.atomic():
             # The same lock the Yes path takes, so a No cannot evaluate its
             # rows before a concurrent Yes has committed its own.
             Person.objects.select_for_update(no_key=True).get(pk=person.pk)
-            for row in rows:
+            if field_name:
+                _record_withdrawal(person, field_name, answered_on, answered_at)
+            for row in rows if rows is not None else ():
                 row.is_erroneous = True
                 row.erroneous_reason = 'retracted by a later PatientRecord answer'
                 row._skip_patient_record_refresh = True
@@ -634,6 +1113,31 @@ def _retract_affirmative_facts(person, projection, type_concept_id=None):
                 del row._skip_patient_record_refresh
     except Exception:
         logger.warning('Could not retract the earlier affirmative fact; edit remains pending')
+        return False
+    return True
+
+
+def retract_only_projection(field_name):
+    """The minimal projection that withdraws a performed-procedure answer.
+
+    A Yes needs the approved mapping to write its procedure, but a No or an
+    Unknown only cleans up what an earlier Yes wrote, and the answer's fixed
+    key names those rows. The writers use this when the descriptor has no
+    projection -- a curator rejected the mapping or moved it outside the
+    hierarchy the reader uses -- so the answer can still withdraw its own
+    procedure (#3184). None for any other field.
+    """
+    from omop_core.services.patient_record_service import PERFORMED_PROCEDURE_ROOT_CODES
+    from omop_core.services.write_descriptor import pinned_projection_source_value
+
+    if field_name not in PERFORMED_PROCEDURE_ROOT_CODES:
+        return None
+    return {
+        'omop_table': 'procedure',
+        'source_value': pinned_projection_source_value(field_name),
+        'affirmative_only': True,
+        'retract_by_answer_key': True,
+    }
 
 
 def patient_self_report_type():
@@ -824,13 +1328,27 @@ def _record_patient_provenance(instance, patient_user_id, owned=False):
     )
 
 
-def without_cleared_history(rows, target):
+def without_cleared_history(rows, target, cross_clear=None):
     """Hide cleared results and their predecessors from derivation, not storage.
 
     Input is sorted newest first by date and ID. A later non-empty result is
     retained and becomes current even when a previous day was cleared.
+
+    A clear hides the rows of its own key: concept, source value, event and
+    field. ``cross_clear``, when given, is ``(table, key, day)`` for a clear
+    that reaches further. The rows given here then answer one field under
+    several source keys at once (#3142, the toxicity grade), and the clear was
+    written through the field's mapping: every row under another key (its
+    table, concept, source value, event or field differing), from the clear's
+    day back, is hidden as well, or a grade the patient cleared would return
+    on refresh because an importer filed it under another source value, a
+    linked event, or the other answer table. The clear's day is included,
+    because a same-day edit through the mapping wins over an imported row
+    (#3104). Rows under the clear's own key keep the rule above. The caller
+    passes the rows of that one field, never a table: a row under another
+    field's key is that field's, whatever its concept.
     """
-    _, _, concept_field, _, _, source_field, _, _ = _TARGET_CONFIG[target]
+    _, _, concept_field, date_field, _, source_field, _, _ = _TARGET_CONFIG[target]
     cleared = set()
     result = []
     event = 'measurement_event_id' if target == 'measurement' else 'observation_event_id'
@@ -840,6 +1358,9 @@ def without_cleared_history(rows, target):
                getattr(row, event, None), getattr(row, kind, None))
         if row.value_source_value == CLEAR_VALUE:
             cleared.add(key)
-        elif key not in cleared:
+        elif key not in cleared and not (
+                cross_clear is not None
+                and (target, key) != (cross_clear[0], cross_clear[1])
+                and (getattr(row, date_field) or date.min) <= cross_clear[2]):
             result.append(row)
     return result

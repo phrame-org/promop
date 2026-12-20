@@ -164,7 +164,9 @@ _REFERENCE_COPIED_EXPLICIT: frozenset[str] = frozenset({
 })
 
 PATIENT: frozenset[str] = frozenset({
-    'omop_core.ConditionEra', 'omop_core.ConditionOccurrence', 'omop_core.Death',
+    'omop_core.ConditionEra', 'omop_core.ConditionOccurrence',
+    'omop_core.ConditionOccurrenceCoding', 'omop_core.ConditionProjection',
+    'omop_core.Death',
     'omop_core.DoseEra', 'omop_core.DrugEra', 'omop_core.DrugExposure',
     'omop_core.ImageOccurrence', 'omop_core.Location', 'omop_core.Measurement', 'omop_core.MeasurementOwnership',
     'omop_core.Note', 'omop_core.NoteNlp', 'omop_core.Observation',
@@ -180,6 +182,8 @@ PATIENT: frozenset[str] = frozenset({
     'omop_core.PreexistingConditionsAttestation',
     # The patient's explicit negative confirmations (#5666).
     'omop_core.ExplicitNegativeAnswer',
+    # When a current-state answer was last withdrawn, to order answers (#3030).
+    'omop_core.AffirmativeAnswerRetraction',
     'omop_core.ProcedureOccurrence', 'omop_core.ProvenanceRecord', 'omop_core.RecordRevision',
     'omop_core.Specimen', 'omop_core.SupportiveTherapyCourse', 'omop_core.TrialSearchPreferences',
     'omop_core.VisitDetail', 'omop_core.VisitOccurrence', 'omop_core.WearableUpload',

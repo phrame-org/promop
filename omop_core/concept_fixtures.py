@@ -474,6 +474,22 @@ _CONCEPTS = [
     _c(2_100_007_901, 'Number of bone lesions', 'Observation',
        'HK-Observation', 'Clinical Observation', None, 'hko:number-of-bone-lesions',
        source='HealthKey'),
+    # Metastatic disease restricted to bone (#3068). Duplicated from migration
+    # 0402 so a test database has it.
+    _c(2_100_007_903, 'Bone-only metastasis', 'Observation',
+       'HK-Observation', 'Clinical Observation', None, 'hko:bone-only-metastasis',
+       source='HealthKey'),
+    # PD-L1 assay clone/version (#3125). Duplicated from migration 0413 so a
+    # test database has it; the field stores the clone (SP142, 22C3, ...), not
+    # the LOINC scoring method 105302-4 that was proposed for it.
+    _c(2_100_007_902, 'PD-L1 Assay (Clone/Version)', 'Observation',
+       'HK-Observation', 'Clinical Observation', None,
+       'hko:pd-l1-assay-clone-version', source='HealthKey'),
+    # Whether the patient takes concomitant medication (#3070). Duplicated from
+    # migration 0410 so a test database has it.
+    _c(2_100_007_904, 'Takes concomitant medication', 'Observation',
+       'HK-Observation', 'Clinical Observation', None, 'hko:concomitant-medication',
+       source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
     # answers, not attributes: they are what a person's skill in a language IS,

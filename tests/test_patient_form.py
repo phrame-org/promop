@@ -41,7 +41,8 @@ def test_slim_compatibility_gate_is_explicit_without_a_new_formula():
 
 def test_crab_navigation_uses_readable_canonical_clearance_without_lifting_gate():
     inputs = {'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-              'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions'}
+              'egfr_ml_min_173m2', 'serum_creatinine_mg_dl',
+              'hemoglobin_g_dl', 'bone_lesions'}
     descriptors = patient_form_descriptors({
         name: {'kind': 'direct', 'writable': True, 'target': 'patient_record'}
         for name in inputs

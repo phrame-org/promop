@@ -25,7 +25,7 @@ def genomics_catalog_provenance(version):
     return f'genomics-catalog v{version}'
 
 
-_MACHINE_PREFIXES = ('field-suggest ', 'genomics-catalog ')
+_MACHINE_PREFIXES = ('field-suggest ', 'genomics-catalog ', 'migration ')
 
 
 def portable_provenance(value):

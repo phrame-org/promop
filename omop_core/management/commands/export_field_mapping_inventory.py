@@ -18,7 +18,8 @@ from django.utils import timezone
 from omop_core import models
 from omop_core.services.field_inventory import (
     SCHEMA_VERSION, cancerbot_source, canonical_json, coverage, inventory_row,
-    render_report, screen_candidate, source_revision, validate_live_export,
+    fixture_mapping_problems, fixture_shape_divergences, fixture_status_divergences,
+    render_report, screen_candidate, source_revision, typed, validate_live_export,
     validate_manifest,
     staging_therapy_coverage,
     apply_live_coverage,
@@ -38,6 +39,7 @@ REFERENCE_COLUMNS = {
     'reviewed_at', 'formula', 'is_active', 'synonym_text', 'source',
     'regimen_id', 'component_id', 'therapy_class_id', 'disease_id', 'round_id', 'therapyoutcome_id',
     'display_name', 'field_type', 'tab', 'mode', 'mapping_id',
+    'label', 'disease_name', 'category',
 }
 RELEASE_COLUMNS = {
     'id', 'release_id', 'schema_version', 'scope', 'corpus_scope', 'build_timestamp',
@@ -94,6 +96,7 @@ def collect_reference_tables():
                         models.FieldConceptMapping, models.FieldChoice, models.FieldChoiceCode,
                         models.FieldSynonym, models.FieldFormula,
                         models.CustomPatientField,
+                        models.DiseaseCategoryChoice, models.DiseaseCategoryMapping,
                         models.TherapyRegimenComponent, models.TherapyComponentClassLink,
                         models.DiseaseTherapyRegimen, models.TherapyOutcome.diseases.through]
     tables = {m._meta.db_table: read_table(m._meta.db_table, REFERENCE_COLUMNS) for m in reference_models}
@@ -145,8 +148,9 @@ def collect_rows(tables, lookups, frontend):
     for choice in tables['field_choice']:
         if str(choice.get('context_key') or '').startswith('lookup:'):
             continue  # holds decisions about a lookup's entries; the lookup is its own inventory
+        stored = choice.get('value') or choice['display']
         row = inventory_row('promop_choice', choice['field_name'], choice['id'], choice['display'],
-                            field=choice['field_name'], value=choice['display'])
+                            field=choice['field_name'], value=stored)
         row['identity_limitation'] = 'Legacy choice ID is stable only within this source database; display is mutable.'
         row['existing_mappings'] = codes[choice['id']]
         row['field_mapping_key'] = choice['field_name'] if choice['field_name'] in mappings else None
@@ -226,11 +230,27 @@ def collect_descriptor_options(tables):
                if not name.startswith('__')}
     rows = []
     for field, descriptor in records.items():
+        seen = set()
         for option in descriptor.get('options', []):
             value = option['value']
-            row = inventory_row('descriptor_option', field, value, str(value), field=field, value=value,
+            code = option.get('code')
+            label = option.get('label')
+            evidence = {'method': 'base_writable_descriptor', 'option_code': code}
+            # Several descriptor options can share one typed value while naming
+            # different source codes (therapy line regimens with the same
+            # concept name). Keep the typed value as the canonical value and
+            # the option code as scope so each selectable option is its own
+            # source occurrence; only genuinely identical options collapse.
+            scope = {'option_code': code} if code else None
+            identity = canonical_json([typed(value), scope])
+            if identity in seen:
+                continue
+            seen.add(identity)
+            row = inventory_row('descriptor_option', field, value,
+                                str(label if label not in (None, '') else value), field=field, value=value,
+                                scope=scope,
                                 role='reference' if descriptor.get('projection_target') == 'person' else 'answer',
-                                evidence=[{'method': 'base_writable_descriptor', 'option_code': option.get('code')}],
+                                evidence=[evidence],
                                 reason='Current base descriptor option; source code and projection do not approve an answer concept.')
             row['field_projection'] = descriptor.get('projection')
             rows.append(row)
@@ -285,9 +305,19 @@ def attach_candidates(rows, vocabularies, as_of):
     return candidates
 
 
+def _search_terms(row):
+    """Exact lexical terms for a row: its label, plus a descriptor's stored value."""
+    terms = [row['source_label']] if row.get('source_label') else []
+    if row.get('source') == 'descriptor_option':
+        stored = (row.get('canonical_value') or {}).get('value')
+        if isinstance(stored, str) and stored and stored not in terms:
+            terms.append(stored)
+    return terms
+
+
 def search_candidates(rows, candidates, vocabularies, as_of):
     """Two bounded, batched exact-name searches; never infer semantic equivalence."""
-    terms = sorted({r['source_label'] for r in rows if r['kind'] == 'value' and r['source_label']})
+    terms = sorted({term for r in rows if r['kind'] == 'value' for term in _search_terms(r)})
     found = defaultdict(set)
     for table, column in [('concept', 'concept_name'), ('concept_synonym', 'concept_synonym_name')]:
         with connection.cursor() as cursor:
@@ -304,11 +334,11 @@ def search_candidates(rows, candidates, vocabularies, as_of):
     for row in rows:
         if row['kind'] != 'value':
             continue
-        label = row['source_label']
-        row['candidate_ids'] = sorted(set(row['candidate_ids']) | set(selected.get(label, [])))
-        row['search_evidence'].append({'method': 'exact_name_or_synonym_case_sensitive', 'term': label,
-            'matches': len(found.get(label, [])), 'recorded_limit': 25,
-            'truncated': len(found.get(label, [])) > 25})
+        for label in _search_terms(row):
+            row['candidate_ids'] = sorted(set(row['candidate_ids']) | set(selected.get(label, [])))
+            row['search_evidence'].append({'method': 'exact_name_or_synonym_case_sensitive', 'term': label,
+                'matches': len(found.get(label, [])), 'selected_ids': selected.get(label, []),
+                'recorded_limit': 25, 'truncated': len(found.get(label, [])) > 25})
 
 
 def attach_relationships(candidates, vocabularies, as_of):
@@ -449,8 +479,14 @@ class Command(BaseCommand):
     help = 'Create a versioned reference-only field/answer inventory and coverage report (no writes to DB).'
 
     def add_arguments(self, parser):
-        parser.add_argument('--output', required=True)
-        parser.add_argument('--report', required=True)
+        parser.add_argument('--output', required=False)
+        parser.add_argument('--report', required=False)
+        parser.add_argument('--manifest', type=Path,
+                            help='Checked-in inventory for --check (default: docs/field-mapping-inventory/manifest.json).')
+        parser.add_argument('--fixture', type=Path,
+                            help='Curation fixture for --check (default: omop_core/data/field_curation_v1.json).')
+        parser.add_argument('--check', action='store_true',
+                            help='Validate the checked-in manifest against the curation fixture; reads no database.')
         parser.add_argument('--cancerbot-root', type=Path)
         parser.add_argument('--cancerbot-export', type=Path)
         parser.add_argument('--frontend-export', type=Path, help='Output of scripts/inventory-frontend-options.cjs')
@@ -458,6 +494,78 @@ class Command(BaseCommand):
 
     def handle(self, **options):
         root = Path(settings.BASE_DIR)
+        if options['check']:
+            if options['output'] or options['report']:
+                raise CommandError('--check does not write artifacts; omit --output and --report.')
+            manifest_path = options['manifest'] or (
+                root / 'docs' / 'field-mapping-inventory' / 'manifest.json')
+            fixture_path = options['fixture'] or (
+                root / 'omop_core' / 'data' / 'field_curation_v1.json')
+            if not manifest_path.is_file():
+                raise CommandError(f'Inventory manifest not found: {manifest_path}')
+            if not fixture_path.is_file():
+                raise CommandError(f'Curation fixture not found: {fixture_path}')
+            try:
+                manifest = json.loads(manifest_path.read_text())
+                validate_manifest(manifest)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise CommandError(f'{manifest_path} is malformed: {exc}') from exc
+            try:
+                fixture = json.loads(fixture_path.read_text())
+                fixture_rows = fixture.get('mappings') if isinstance(fixture, dict) else None
+            except (ValueError, TypeError) as exc:
+                raise CommandError(f'{fixture_path} is malformed: {exc}') from exc
+            if (not isinstance(fixture_rows, list) or not fixture_rows
+                    or not all(isinstance(row, dict) for row in fixture_rows)):
+                raise CommandError(f'{fixture_path} has no mappings to check')
+            reference_tables = manifest.get('reference_tables')
+            reference_rows = (reference_tables.get('field_concept_mapping')
+                              if isinstance(reference_tables, dict) else None)
+            if (not isinstance(reference_rows, list) or not reference_rows
+                    or not all(isinstance(row, dict) for row in reference_rows)):
+                raise CommandError(
+                    f'{manifest_path} has no reference_tables.field_concept_mapping rows to check')
+            base_descriptors = manifest.get('base_descriptors')
+            if base_descriptors is not None and not isinstance(base_descriptors, dict):
+                raise CommandError(f'{manifest_path} has malformed base_descriptors')
+            descriptor_fields = (base_descriptors.get('fields')
+                                 if isinstance(base_descriptors, dict) else None)
+            if descriptor_fields is not None and not isinstance(descriptor_fields, dict):
+                raise CommandError(f'{manifest_path} has malformed base_descriptors.fields')
+            seed_rows = [
+                row for row in fixture_rows if row.get('provenance') == 'system_generated'
+            ]
+            if not seed_rows:
+                raise CommandError(f'{fixture_path} has no system-generated mappings to check')
+            problems = fixture_mapping_problems(manifest, fixture_rows)
+            if problems:
+                raise CommandError(
+                    'The field-mapping inventory is stale against the curation fixture:\n- '
+                    + '\n- '.join(problems)
+                    + '\nRegenerate it against the reference database.')
+            report_path = manifest_path.parent / 'coverage.md'
+            if not report_path.is_file():
+                raise CommandError(f'Coverage report not found: {report_path}')
+            if report_path.read_text() != render_report(manifest):
+                raise CommandError(
+                    f'{report_path} is stale against {manifest_path.name}; '
+                    'regenerate both artifacts.')
+            status_divergences = fixture_status_divergences(manifest, fixture_rows)
+            if status_divergences:
+                self.stderr.write(
+                    'Status differences left for curator review:\n- '
+                    + '\n- '.join(status_divergences))
+            shape_divergences = fixture_shape_divergences(manifest, fixture_rows)
+            if shape_divergences:
+                self.stderr.write(
+                    'Value-shape differences on approved seed rows left for review:\n- '
+                    + '\n- '.join(shape_divergences))
+            self.stdout.write(self.style.SUCCESS(
+                f'{manifest_path.name} matches the system-generated fixture mappings; '
+                f'{report_path.name} matches the manifest.'))
+            return
+        if not options['output'] or not options['report']:
+            raise CommandError('--output and --report are required unless --check is used.')
         if options['cancerbot_export'] and not options['cancerbot_root']:
             raise CommandError('--cancerbot-export requires --cancerbot-root for list validation.')
         frontend = (json.loads(options['frontend_export'].read_text()) if options['frontend_export'] else

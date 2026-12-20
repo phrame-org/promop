@@ -113,9 +113,12 @@ Guards, unchanged by this run:
 - `RecordRevision` per cleared field (`changed_by='repair:2432:<uuid>'`) plus one
   ledger revision with before/after hashes; `user_edited_fields` is untouched.
   The backup is exclusive, mode 0600, fsynced before commit.
-- NULL sticks: `no_pregnancy_or_lactation_status` is never derived after 0329,
-  and `no_tobacco_use_status` is rebuilt from facts (a source-backed row is not
-  a clear candidate in the first place).
+- NULL sticks: `no_pregnancy_or_lactation_status` is not rebuilt from the old
+  formula after 0329, and since #3065 it is computed only when one of the two
+  independent answers (`pregnancy_status`, `breastfeeding_status`) is recorded,
+  so a cleared legacy value stays cleared while both are empty;
+  `no_tobacco_use_status` is rebuilt from facts (a source-backed row is not a
+  clear candidate in the first place).
 
 After success, record the printed `backup_sha256`, re-audit, and compare the
 classification counts. Do not reuse the original audit: it is invalidated by the

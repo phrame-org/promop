@@ -21,6 +21,8 @@ _OMOP_DERIVED_FIELDS = [
     # Disease / condition
     'disease', 'diagnosis_date', 'diagnosis_date_precision',
     'death_date', 'condition_clinical_status', 'disease_slug', 'disease_slugs',
+    # A diagnosis on the record, not a lab result (#2739).
+    'plasma_cell_leukemia',
     'active_infection_status', 'no_active_infection_status',
     'active_malignancies', 'no_other_active_malignancies',
     # Therapy lines
@@ -97,8 +99,8 @@ _OMOP_DERIVED_FIELDS = [
     'kappa_flc', 'lambda_flc', 'clonal_plasma_cells', 'kappa_lambda_ratio',
     'involved_uninvolved_ratio',
     # MM boolean/coded fields (derived by _get_mm_specific_data)
-    'plasma_cell_leukemia', 'bone_lesions', 'bone_lesion_presence',
-    'meets_crab', 'meets_slim',
+    'bone_lesions', 'bone_lesion_presence',
+    'crab_reference_bounds', 'meets_crab', 'meets_slim',
     # MM cytogenetics + SCT (derived by _get_sct_cytogenetic_data)
     'cytogenetic_markers', 'sct_date', 'sct_date_precision',
     'stem_cell_transplant_history', 'sct_eligibility',
@@ -132,10 +134,14 @@ _OMOP_DERIVED_FIELDS = [
     'pregnancy_test_date', 'pregnancy_test_result_value',
     'contraceptive_use', 'consent_capability', 'caregiver_availability_status',
     'no_mental_health_disorder_status', 'no_substance_use_status',
+    'no_concomitant_medication_status',
     'no_geographic_exposure_risk',
     # Staging
     'stage', 'tumor_stage', 'nodes_stage', 'distant_metastasis_stage', 'staging_modalities',
     'metastatic_status', 'bone_only_metastasis_status',
+    # Bone imaging performed (#3066): True from a procedure in the SNOMED
+    # 1343575007 hierarchy; no procedure leaves it unknown, never No.
+    'bone_imaging_result',
     # Tumour measurements.  LOINC 21889-1 is tumour size; a lymph-node
     # measurement using that code is accepted only with an explicit OMOP
     # qualifier_source_value of ``lymph-node``.
@@ -151,6 +157,10 @@ _OMOP_DERIVED_FIELDS = [
     'serum_beta2_microglobulin_level',
     'binet_stage', 'tumor_burden', 'disease_activity',
     'bone_marrow_involvement', 'hepatomegaly', 'splenomegaly', 'lymphadenopathy',
+    # Reviewed tip distance (LOINC 32489-7, #3126). Derived so a refresh clears
+    # a value read from the legacy 44996-6 ultrasound diameter; a user's own
+    # answer survives as a pending edit.
+    'spleen_size',
     'btk_inhibitor_refractory', 'bcl2_inhibitor_refractory', 'lymphocyte_doubling_time',
     # Lymphoma
     'flipi_score', 'gelf_criteria_status', 'tumor_grade',

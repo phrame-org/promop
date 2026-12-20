@@ -749,9 +749,9 @@ class RefreshPatientRecordReceptorStatusTest(_OmopBase):
 
     def test_her2_nonstandard_value_preserved(self):
         """A non-standard receptor value is preserved (title-cased), not dropped."""
-        self._make_her2(92407, value_as_string='Indeterminate')
+        self._make_her2(92407, value_as_string='Not performed')
         pi = refresh_patient_record(self.person)
-        self.assertEqual(pi.her2_status, 'Indeterminate')
+        self.assertEqual(pi.her2_status, 'Not Performed')
 
 
 class ERStatusLoincMappingTest(_OmopBase):
@@ -5286,9 +5286,10 @@ class RefreshQueryCountTest(TestCase):
 
     #: 21 for the derivation itself plus the #1924 therapy-history
     #: attestation existence check, the #5666 explicit-negative
-    #: attestation existence check (cached for the refresh), and the #2885
-    #: SLiM-mapping lookup when no routed marrow or chain value answers.
-    QUERY_BUDGET = 24
+    #: attestation existence check (cached for the refresh), the #2885
+    #: SLiM-mapping lookup when no routed marrow or chain value answers, and
+    #: the approved answer-set mapping lookup for imported facts (#3069).
+    QUERY_BUDGET = 25
 
     @classmethod
     def setUpTestData(cls):

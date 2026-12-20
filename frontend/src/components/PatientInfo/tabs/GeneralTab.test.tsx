@@ -51,9 +51,18 @@ const DESCRIPTORS: Record<string, unknown> = {
               { value: 'Unknown', code: 'UNK' }],
   },
   race: {
-    kind: 'profile', writable: true, target: 'person', payload_field: 'race',
+    kind: 'direct', writable: true, target: 'patient_record',
+    projection_target: 'person', person_field: 'race', payload_field: 'race',
     value_kind: 'string',
-    options: [{ value: 'Asian', code: '2028-9' }, { value: 'White', code: '2106-3' }],
+    options: [
+      { value: 'Asian', code: '2028-9' }, { value: 'White', code: '2106-3' },
+      { value: 'Other Race' },
+    ],
+  },
+  race_other_detail: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    projection_target: 'person', person_field: 'race_other_detail',
+    payload_field: 'race_other_detail', value_kind: 'string',
   },
   email: { kind: 'profile', writable: true, target: 'person', payload_field: 'email', value_kind: 'string' },
   city: { kind: 'profile', writable: true, target: 'person', payload_field: 'city', value_kind: 'string' },
@@ -176,13 +185,41 @@ describe('GeneralTab', () => {
     }
   });
 
-  it('renders the organ-function answers as a tri-state answer', async () => {
-    await renderTab({ hepatic_adequacy_status: false, haematological_adequacy_status: null });
+  // cancerbot#6155: adequacy is assessed by the trial investigator, so the
+  // tab does not ask for it, even when an answer is stored.
+  it('does not render the organ-function answers', async () => {
+    await renderTab({ hepatic_adequacy_status: false, haematological_adequacy_status: true });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(await screen.findByText('Clinical Summary')).toBeVisible();
+
+    expect(screen.queryByText('Organ Function')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Hepatic adequacy')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Haematological adequacy')).not.toBeInTheDocument();
+  });
+
+  it('shows Please specify only when race is Other Race', async () => {
+    await renderTab({ race: 'Other Race', race_other_detail: 'Anyvak' });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
-    expect(screen.getByText('Organ Function')).toBeVisible();
-    expect(screen.getByLabelText('Hepatic adequacy')).toHaveTextContent('No');
-    expect(screen.getByLabelText('Haematological adequacy')).toHaveTextContent('Unknown');
+    expect(await screen.findByRole('textbox', { name: 'Please specify' })).toHaveValue('Anyvak');
+  });
+
+  it('hides Please specify for another race', async () => {
+    await renderTab({ race: 'White', race_other_detail: 'Anyvak' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    expect(screen.queryByRole('textbox', { name: 'Please specify' })).not.toBeInTheDocument();
+  });
+
+  it('reports the free-text race detail', async () => {
+    const onChange = vi.fn();
+    await renderTab({ race: 'Other Race', race_other_detail: 'Anyvak' }, onChange);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Please specify' }), {
+      target: { value: 'Another detail' },
+    });
+    expect(onChange).toHaveBeenCalledWith('race_other_detail', 'Another detail');
   });
 
   it('fetches the descriptor', async () => {
@@ -427,7 +464,10 @@ describe('GeneralTab — previously unreachable Person fields', () => {
   });
 
   it('renders each of them, and none read-only', async () => {
-    await renderTab({ phone_number: '617-555-0100', facility_name: 'Dana-Farber' });
+    await renderTab({
+      phone_number: '617-555-0100', facility_name: 'Dana-Farber',
+      latitude: 42.36, longitude: -71.06,
+    });
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     for (const name of Object.keys(PERSON_FIELDS)) {
@@ -435,6 +475,52 @@ describe('GeneralTab — previously unreachable Person fields', () => {
     }
     expect(screen.getByDisplayValue('617-555-0100')).toBeInTheDocument();
     expect(screen.getByDisplayValue('Dana-Farber')).toBeInTheDocument();
+    // The point is reachable on a record that has one (#2616 keeps that).
+    expect(screen.getByDisplayValue('42.36')).toBeEnabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeEnabled();
+  });
+
+  it('adds a first point through an explicit action, not empty boxes (#2616)', async () => {
+    const onChange = vi.fn();
+    await renderTab({ city: 'Boston', person_id: 998 }, onChange);
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: /add coordinates/i }));
+    const latitude = screen.getByText(/^latitude$/i).parentElement?.parentElement
+      ?.querySelector('input');
+    expect(latitude).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    // The button unmounts the row it sits in, so the revealed control must
+    // take focus or a keyboard reader lands on the document body.
+    await waitFor(() => expect(document.activeElement).toBe(latitude));
+
+    fireEvent.change(latitude!, { target: { value: '42.36' } });
+    expect(onChange).toHaveBeenCalledWith('latitude', expect.anything());
+
+    // An abandoned first point can be closed again instead of leaving two
+    // empty boxes until the tab remounts.
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not recorded.')).toBeInTheDocument();
+  });
+
+  it('does not offer first-point entry when one side is refused (#2616)', async () => {
+    // The write is the pair, so one refused side is enough to withhold it.
+    mockGet.mockResolvedValue({
+      data: { ...PERSON_FIELDS, latitude: { ...profile('latitude', 'number'), writable: false } },
+    });
+    await renderTab({ city: 'Boston', person_id: 999 });
+    expect(await screen.findByText('Not recorded.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add coordinates/i })).not.toBeInTheDocument();
+  });
+
+  it('does not offer first-point entry when only longitude is refused (#2616)', async () => {
+    mockGet.mockResolvedValue({
+      data: { ...PERSON_FIELDS, longitude: { ...profile('longitude', 'number'), writable: false } },
+    });
+    await renderTab({ city: 'Boston', person_id: 1001 });
+    expect(await screen.findByText('Not recorded.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /add coordinates/i })).not.toBeInTheDocument();
   });
 
   it('gives clinician validation its own section', async () => {
@@ -483,18 +569,92 @@ describe('GeneralTab — coordinates', () => {
     mockGet.mockResolvedValue({ data: COORDS });
   });
 
-  it('offers the coordinate inputs by default', async () => {
+  it('says the point is not recorded instead of offering empty boxes (#2616)', async () => {
     await renderTab({ city: 'Boston', person_id: 991 });
+    expect(await screen.findByText(/^city$/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^longitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not recorded.')).toBeInTheDocument();
+  });
+
+  it('treats 0 as a coordinate, in number and string form (#2616)', async () => {
+    // The API sends DecimalField values as strings, and 0 is the equator or the
+    // prime meridian; a truthiness refactor must not hide it.
+    await renderTab({ latitude: 0, longitude: 0, person_id: 1000 });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue('0')).toHaveLength(2);
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('treats "0" strings as a recorded point too (#2616)', async () => {
+    await renderTab({ latitude: '0', longitude: '0', person_id: 1002 });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue('0')).toHaveLength(2);
+  });
+
+  it('shows a recorded point and keeps it correctable (#2616)', async () => {
+    await renderTab({ latitude: 42.36, longitude: -71.06, person_id: 993 });
     expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
     expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    expect(screen.getByDisplayValue('42.36')).toBeEnabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeEnabled();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('renders a point read-only when the caller may not edit it (#2616)', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        ...COORDS,
+        latitude: { ...COORDS.latitude, writable: false },
+        longitude: { ...COORDS.longitude, writable: false },
+      },
+    });
+    await renderTab({ latitude: 42.36, longitude: -71.06, person_id: 995 });
+    expect(await screen.findByDisplayValue('42.36')).toBeDisabled();
+    expect(screen.getByDisplayValue('-71.06')).toBeDisabled();
+  });
+
+  it('says the point may be withheld or unrecorded when demographics are redacted (#2616)', async () => {
+    // The serializer nulls the pair for a non-owner while suppression is on and
+    // cannot say whether a point existed, so the row must not pick one state.
+    await renderTab({ city: null, demographics_redacted: true, person_id: 997 });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Withheld or not recorded.')).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
+  });
+
+  it('keeps the editor open while a recorded point is corrected (#2616)', async () => {
+    // Clearing the only recorded side makes both values null; unmounting the
+    // pair there would take the focus and autosave the deletion.
+    const props = {
+      onChange: vi.fn(), editedName: 'Alishia Howell', onNameChange: vi.fn(),
+      onZipcodeChange: vi.fn(), showCoordinates: true, patientMode: false,
+    };
+    let view: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<GeneralTab {...props} formData={{ latitude: 42.36, person_id: 996 }} />);
+    });
+    expect(await screen.findByText(/^latitude$/i)).toBeInTheDocument();
+    await act(async () => {
+      view.rerender(<GeneralTab {...props} formData={{ person_id: 996 }} />);
+    });
+    expect(screen.getByText(/^latitude$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^longitude$/i)).toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
   });
 
   it('hides precise coordinates when the host withholds them', async () => {
     // A federated host that does not send latitude/longitude must not offer a
-    // field whose save it would refuse.
-    await renderTab({ city: 'Boston', person_id: 992 }, vi.fn(), false);
+    // field whose save it would refuse, and must not borrow the "not recorded"
+    // wording either: withheld and unrecorded are different states (#2616).
+    await renderTab({ city: 'Boston', latitude: 42.36, longitude: -71.06, person_id: 992 }, vi.fn(), false);
     expect(await screen.findByText(/^city$/i)).toBeInTheDocument();
     expect(screen.queryByText(/^latitude$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^longitude$/i)).not.toBeInTheDocument();
+    // A present point must not leak through a withholding mount.
+    expect(screen.queryByDisplayValue('42.36')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('-71.06')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not recorded.')).not.toBeInTheDocument();
   });
 });

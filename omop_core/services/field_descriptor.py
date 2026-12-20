@@ -18,6 +18,7 @@ from omop_core.services.mappings import (
     STANDARD_UNIT_CHOICES,
     physical_unit,
     SUGGESTED_FIELD_CODES,
+    SUGGESTED_FIELD_SHAPES,
 )
 from omop_core.services.patient_record_service import (
     LAB_FIELDS,
@@ -37,6 +38,7 @@ from omop_core.services.formula_evaluator import validate_formula
 _INTERNAL_FIELDS = frozenset({
     'id', 'person', 'organization', 'created_at', 'updated_at',
     'derivation_version', 'derived_at', 'user_edited_fields',
+    'pending_condition_onsets', 'legacy_preserved_fields',
     # Redundant generic therapy fields — duplicated by per-line fields.
     'therapy_intent', 'reason_for_discontinuation',
     # Renamed field — replaced by remission_duration.
@@ -45,7 +47,7 @@ _INTERNAL_FIELDS = frozenset({
 
 # Person/profile fields projected from Person model.
 _PERSON_FIELDS = frozenset({
-    'date_of_birth', 'gender', 'race', 'ethnicity', 'languages_skills',
+    'date_of_birth', 'gender', 'race', 'race_other_detail', 'ethnicity', 'languages_skills',
     'email', 'phone_number', 'facility_name', 'validated', 'validated_by',
     'validation_date', 'suppress_demographics_for_others', 'patient_age',
 })
@@ -116,6 +118,8 @@ _COMPUTED_FIELDS = frozenset({
     'english_speak', 'english_read', 'english_write', 'english_understand',
     'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
     'bmi', 'disease_slug', 'disease_slugs',
+    # The PCL flag is a diagnosis read from the record's conditions (#2739).
+    'plasma_cell_leukemia',
     'meets_crab', 'meets_slim', 'involved_uninvolved_ratio',
     'active_infection_status', 'active_malignancies',
     'no_active_infection_status', 'no_other_active_malignancies',
@@ -229,7 +233,7 @@ def _get_field_type_label(field) -> str:
 # Maps each field to the clinical tab it appears on in the patient detail view.
 
 _TAB_GENERAL = frozenset({
-    'date_of_birth', 'gender', 'race', 'ethnicity', 'email', 'phone_number',
+    'date_of_birth', 'gender', 'race', 'race_other_detail', 'ethnicity', 'email', 'phone_number',
     'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
     'disease', 'stage', 'histologic_type',
     'ecog_performance_status', 'ecog_assessment_date', 'karnofsky_performance_score',
@@ -260,6 +264,7 @@ _TAB_DISEASE = frozenset({
     'oncotype_dx_score', 'test_methodology', 'test_date', 'test_specimen_type',
     'report_interpretation', 'genetic_mutations',
     'breast_tumor_laterality', 'breast_tumor_location',
+    'distant_metastasis_sites', #3069
     # Lymphoma
     'tumor_grade', 'gelf_criteria_status', 'flipi_score', 'flipi_risk_category',
     'flipi_score_options', 'bulky_disease', 'b_symptoms',
@@ -383,6 +388,7 @@ _TAB_BEHAVIOR = frozenset({
     # Reproductive results and wearable lifestyle summaries are best reviewed
     # alongside the other behavior and eligibility information.
     'pregnancy_test_result', 'no_pregnancy_or_lactation_status',
+    'pregnancy_status', 'breastfeeding_status',
     'no_tobacco_use_status', 'tobacco_use_details',
     'wearable_last_sync_at', 'wearable_coverage_ratio_30d',
     'median_daily_steps_30d', 'active_minutes_per_day_30d', 'activity_trend_30d',
@@ -533,22 +539,30 @@ def _build_suggestion(name: str, prov_dict: dict | None) -> dict | None:
     if prov_dict and prov_dict.get('concept_codes'):
         codes = prov_dict['concept_codes']
         strategy = prov_dict.get('lookup_strategy', '')
+        # A reviewed destination shape wins over the provenance model name,
+        # which is not a mapping table (`ProcedureOccurrence`, #3066).
+        reviewed_shape = SUGGESTED_FIELD_SHAPES.get(name)
         return {
             'concept_code': codes[0],
             'vocabulary_id': strategy.upper() if strategy in ('loinc', 'snomed') else None,
             'unit': None,
-            'omop_table': prov_dict.get('omop_table', ''),
+            'omop_table': reviewed_shape[0] if reviewed_shape else prov_dict.get('omop_table', ''),
             'common_units': common_units,
         }
 
     # Curator-oriented suggestions — not used by derivation/write-through.
     if name in SUGGESTED_FIELD_CODES:
         code, vocab = SUGGESTED_FIELD_CODES[name]
-        omop_table = prov_dict.get('omop_table', 'Observation') if prov_dict else 'Observation'
+        reviewed_shape = SUGGESTED_FIELD_SHAPES.get(name)
+        if reviewed_shape is not None:
+            omop_table, unit = reviewed_shape
+        else:
+            omop_table = prov_dict.get('omop_table', 'Observation') if prov_dict else 'Observation'
+            unit = None
         return {
             'concept_code': code,
             'vocabulary_id': vocab,
-            'unit': None,
+            'unit': unit,
             'omop_table': omop_table,
             'common_units': common_units,
         }

@@ -31,10 +31,10 @@ more than four nodal areas, and LDH above the laboratory upper normal limit.
 contribution and the addition producing the total. The server recomputes the
 score from those selections; it cannot be independently edited. A null factor
 list is unassessed, whereas an explicit empty list is an assessed score of zero.
-Historical cancerbot factor tokens are accepted. The criteria are baseline
-assessments and do not silently change when unrelated current labs are edited.
-Historical numeric FLIPI scores without a factor checklist remain visible and
-are preserved on unrelated edits and OMOP extraction. An explicit checklist
+Historical cancerbot factor tokens are accepted. The computed score uses the
+record's most recent values, current age included (cancerbot-org/cancerbot#6097).
+Historical numeric FLIPI scores without a factor checklist remain visible and,
+while an input is missing, are preserved on unrelated edits and OMOP extraction. An explicit checklist
 replaces the historical score; an explicit clear remains authoritative during
 refresh while the old numeric source is still present. Demo backfilling does
 not invent missing factors for an already recorded numeric score, and recovery

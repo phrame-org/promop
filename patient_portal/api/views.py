@@ -76,7 +76,15 @@ from omop_core.services.patient_cleanup import delete_omop_clinical_rows
 from omop_core.services.lot_inference_service import infer_lot_for_person
 from omop_core.services.episode_service import upsert_therapy_line_episode
 from omop_core.services.mappings import CONCEPT_GENERIC_LAB, CONCEPT_PATIENT_REPORTED_TYPE, get_gender_concept
-from omop_core.services.demographics import resolve_concept as resolve_demographic_concept
+from omop_core.services.demographics import (
+    is_other_race,
+    normalize_race_detail,
+    normalize_race_source,
+    person_race_category,
+    resolve_concept as resolve_demographic_concept,
+    resolve_race_pair,
+)
+from omop_core.services.write_refusal import WriteRefused
 from omop_core.services.pk import next_pk, next_pk_batch
 from omop_core.mapping.table_relocation import relocatable, relocate_clinical_rows
 from omop_core.services.concept_lock import ConceptLocked, check_concept_lock, check_concept_locks
@@ -472,6 +480,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         # Match derivation's lock order and serialize the read/modify/write
         # of user_edited_fields as well as same-day OMOP projection.
         patient_info = PatientRecord.objects.select_for_update().get(pk=patient_info.pk)
+        person.refresh_from_db()
         # A blank value for a field the record shows only a proposal on is the user
         # rejecting that proposal (#2671). The record holds nothing to clear, so it
         # is not written as an edit: it is remembered below, and the field leaves
@@ -480,6 +489,33 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         rejected = proposal_clears(patient_info, patch_data, declared_rejections)
         if rejected:
             patch_data = {key: value for key, value in patch_data.items() if key not in rejected}
+        # Race's category and its free-text detail are one logical answer stored
+        # in two columns. Validate and settle the pair against the locked row
+        # before the serializer saves anything (#3327).
+        race_present = 'race' in demographics
+        detail_present = 'race_other_detail' in patch_data
+        detail_raw = patch_data.pop('race_other_detail', None) if detail_present else None
+        if race_present or detail_present:
+            try:
+                pair = resolve_race_pair(
+                    current_race=patient_info.race,
+                    current_detail=patient_info.race_other_detail,
+                    race_present=race_present,
+                    incoming_race=demographics.get('race'),
+                    detail_present=detail_present,
+                    incoming_detail=detail_raw,
+                )
+            except WriteRefused as exc:
+                message = str(exc)
+                field_name = (
+                    'race_other_detail'
+                    if message.startswith('race_other_detail:') else 'race'
+                )
+                raise ValidationError({field_name: [message]}) from exc
+            if race_present:
+                demographics['race'] = pair['race']
+            if detail_present or pair['detail_changed']:
+                patch_data['race_other_detail'] = pair['detail']
         # The same for a created field, named ``custom_fields.<name>`` (#2857): the
         # blank is a rejection, not an edit, so its key leaves the values to write.
         rejected_created = created_proposal_clears(patient_info, custom_payload, declared_rejections)
@@ -521,6 +557,10 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             field: getattr(patient_info, field)
             for field in serializer.validated_data
             if hasattr(patient_info, field)
+        }
+        previous_receptors = {
+            field: getattr(patient_info, field, None)
+            for field in ('estrogen_receptor_status', 'progesterone_receptor_status')
         }
         derived_from_pair = set(getattr(serializer, '_derived_from_pair', ()))
         date_only_fields = {
@@ -587,6 +627,41 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             if canonical in serializer.validated_data:
                 direct_fields.add(canonical)
                 fact_dates.setdefault(canonical, pending_pair_dates[source])
+        # Mirror the shared form's pending condition-code retry: a resend of an
+        # unchanged pending code by the same editor is a retry, not an echo.
+        from omop_core.models import RecordRevision
+        from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
+        revision_changed_by = (
+            str(actor.pk)
+            if getattr(actor, 'is_authenticated', False)
+            and getattr(actor, 'pk', None) is not None
+            else 'system'
+        )
+        condition_retry_previous = {}
+        pending_condition_fields = set(patient_info.user_edited_fields or ())
+        for field in CONDITION_CODE_FIELDS:
+            if field not in serializer.validated_data:
+                continue
+            if field not in pending_condition_fields:
+                continue
+            submitted = serializer.validated_data.get(field)
+            if submitted != previous_values.get(field):
+                continue
+            latest_revision = (
+                RecordRevision.objects.filter(
+                    patient_record_id=patient_info.pk, field=field)
+                .order_by('-changed_at', '-pk')
+                .first()
+            )
+            if (
+                latest_revision is None
+                or str(latest_revision.changed_by) != revision_changed_by
+                or str(latest_revision.new_value or '').strip()
+                != str(submitted or '').strip()
+            ):
+                continue
+            direct_fields.add(field)
+            condition_retry_previous[field] = latest_revision.old_value
         # A dated result envelope makes an unchanged value an edit on cb-v2
         # (`or field in fact_dates` above), while the editor autosaves the
         # whole GET representation. An unchanged ECOG score carrying the day
@@ -668,6 +743,16 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         # so Person.gender_source_value gets the display text.
         profile_patch_data = dict(serializer.validated_data)
         profile_patch_data.update(demographics)
+        if ('race' in demographics
+                and person_race_category(person) != demographics['race']):
+            # An explicitly supplied category also repairs a diverged Person
+            # even when PatientRecord already held that same value.
+            direct_fields.add('race')
+            if (patient_info.race_other_detail is not None
+                    or person.race_other_detail != patient_info.race_other_detail):
+                direct_fields.add('race_other_detail')
+                profile_patch_data['race_other_detail'] = (
+                    patient_info.race_other_detail)
         profile_projected = _project_profile_fields(
             person, direct_fields, profile_patch_data, patient_info,
         )
@@ -688,11 +773,14 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 | set(getattr(serializer, '_source_pairs', ()))
             )
             patient_info.user_edited_fields = sorted(edited)
+            from omop_core.services.legacy_answer_preservation import release as release_legacy
+            legacy_released = release_legacy(patient_info, clinical_fields)
             from omop_core.services.source_pair_dates import remember_dates
             remember_dates(
                 patient_info, _authored_pair_dates(serializer, fact_dates, as_of))
             patient_info.save(update_fields=[
-                'user_edited_fields', 'pending_source_pair_dates'])
+                'user_edited_fields', 'pending_source_pair_dates']
+                + (['legacy_preserved_fields'] if legacy_released else []))
         # A typed ECOG date sent with the score is replaced by the fact's own
         # day in this same save (#2988). Defer its revision row so the history
         # records the value that was stored, not an intermediate one.
@@ -732,7 +820,8 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
 
         if clinical_fields:
             from omop_core.services.patient_record_service import (
-                recompute_patient_record_fields, slim_components_for_edit,
+                imwg_flc_component_for_edit, recompute_patient_record_fields,
+                slim_components_for_edit,
             )
 
             projection_data = dict(serializer.validated_data)
@@ -741,11 +830,22 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 projection_data['medication_contexts'] = context_delta(
                     previous_values.get('medication_contexts') or {},
                     projection_data['medication_contexts'])
+            condition_previous = dict(previous_values)
+            condition_previous.update(condition_retry_previous)
             projected, projected_fact_ids = PatientRecordViewSet._project_mapped_fields(
                 person, clinical_fields, projection_data, actor=actor, as_of=as_of,
                 fact_dates=fact_dates, date_only_fields=date_only_fields,
                 known_fact_ids=requested_fact_ids, descriptors=descriptors,
+                previous_values=condition_previous,
             )
+            from omop_core.services.condition_codes import (
+                CONDITION_WRITER_FIELDS, PENDING_CONDITION_ONSETS_FIELD,
+            )
+            if clinical_fields & CONDITION_WRITER_FIELDS:
+                # Condition projection keeps retry onset bookkeeping on its own
+                # row; reload it before recompute saves this locked instance.
+                patient_info.refresh_from_db(
+                    fields=[PENDING_CONDITION_ONSETS_FIELD])
             if _direct_units.PAIR_FIELD in projected:
                 # A successful projection confirms the pair as a whole; an
                 # orphan unit marker would re-attach the old unit to a
@@ -783,11 +883,28 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             # projection, so its verdict matches the next refresh (#2885).
             slim_components = slim_components_for_edit(
                 person, trigger_fields=clinical_fields)
+            changed_imwg_inputs = {
+                name for name in clinical_fields
+                if (previous_values.get(name) != getattr(patient_info, name)
+                    or name in fact_dates or name in (as_of or {}))
+            }
+            imwg_flc_component = imwg_flc_component_for_edit(
+                person, trigger_fields=changed_imwg_inputs)
             recompute_patient_record_fields(
                 patient_info,
                 changed_fields=clinical_fields,
+                previous_values=previous_receptors,
                 pair_derived=derived_from_pair,
+                crab_trigger_fields={
+                    # The editor PATCHes the representation it read, so an
+                    # unchanged eGFR is present in the body; only a value that
+                    # actually moved may re-derive a stated CRAB verdict.
+                    name for name in clinical_fields
+                    if previous_values.get(name) != getattr(patient_info, name)
+                },
                 slim_components=slim_components,
+                imwg_flc_component=imwg_flc_component,
+                imwg_trigger_fields=changed_imwg_inputs,
             )
             patient_info.refresh_from_db()
         elif profile_projected or custom_edits:
@@ -1260,8 +1377,9 @@ def _apply_patient_name(person, name):
 # them to PatientRecord.
 
 _PROFILE_SIMPLE_PERSON_FIELDS = frozenset({
-    'email', 'phone_number', 'facility_name', 'validated', 'validated_by',
-    'validation_date', 'suppress_demographics_for_others',
+    'email', 'phone_number', 'facility_name', 'race_other_detail',
+    'validated', 'validated_by', 'validation_date',
+    'suppress_demographics_for_others',
 })
 
 _PROFILE_DEMOGRAPHIC_FIELDS = {
@@ -1364,6 +1482,29 @@ def _project_profile_fields(person, direct_fields, patch_data, patient_info=None
         return set()
 
     person_changed = []
+
+    if 'race_other_detail' in profile_fields:
+        detail_value = patch_data.get('race_other_detail')
+        if detail_value is not None:
+            detail_value = normalize_race_detail(detail_value)
+        if detail_value is not None:
+            supplied_race = patch_data.get('race')
+            if 'race' in profile_fields:
+                effective_race = supplied_race
+            elif (supplied_race is not None
+                  and not is_other_race(person_race_category(person))):
+                # The record and Person disagree and the request explicitly
+                # supplied the category: project both values together.
+                profile_fields.add('race')
+                effective_race = supplied_race
+            else:
+                effective_race = person_race_category(person)
+            if not is_other_race(effective_race):
+                raise ValidationError({
+                    'race_other_detail': [
+                        'only allowed when race is Other Race.',
+                    ],
+                })
 
     # ---- Simple Person columns ----
     for field in profile_fields & _PROFILE_SIMPLE_PERSON_FIELDS:
@@ -2161,7 +2302,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
     @staticmethod
     def _project_mapped_fields(person, direct_fields, patch_data, actor=None, as_of=None,
                                fact_dates=None, date_only_fields=(), known_fact_ids=None,
-                               descriptors=None):
+                               descriptors=None, previous_values=None):
         """Project validated edits using the editor's curated or built-in recipe.
 
         Each projection uses a savepoint so failure preserves the PatientRecord
@@ -2196,12 +2337,55 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         known_fact_ids = known_fact_ids or {}
         projected = set()
         fact_ids = {}
+        from omop_core.services.condition_codes import (
+            CONDITION_CODE_FIELDS, project_condition_codes,
+        )
+        condition_edits = {
+            field: patch_data[field] for field in direct_fields
+            if field in CONDITION_CODE_FIELDS and field in patch_data
+        }
+        disease_changed = (
+            'disease' in direct_fields
+            and (
+                previous_values is None
+                or str(patch_data.get('disease') or '')
+                != str(previous_values.get('disease') or '')
+            )
+        )
+        if condition_edits or disease_changed:
+            patient_author, condition_authorship = _patient_author(actor, person)
+            if condition_edits:
+                condition_dates = {}
+                for field in condition_edits:
+                    when = (as_of or {}).get(field)
+                    condition_dates[field] = (
+                        fact_dates.get(field) or (when[0] if when else None)
+                    )
+                projected |= project_condition_codes(
+                    person, condition_edits, dates=condition_dates,
+                    authorship=condition_authorship,
+                    previous_values=previous_values,
+                    patient_author=patient_author,
+                    withdraw_title=disease_changed,
+                )
+            elif disease_changed:
+                from omop_core.services.condition_codes import withdraw_disease_projection
+                withdraw_disease_projection(
+                    person, authorship=condition_authorship,
+                    patient_author=patient_author)
         authorship = None
         patient_author_without_type = False
         for field in direct_fields:
             if field == 'medication_contexts':
                 continue  # Per-exposure attributes have their dedicated forward projector.
+            if field in CONDITION_CODE_FIELDS or field == 'disease':
+                continue  # Condition fields are resolved through the condition writer.
             projection = projection_for_descriptor(descriptors.get(field))
+            if not projection:
+                # A No or Unknown still withdraws the answer an earlier Yes
+                # wrote when no mapping can write one now (#3184).
+                from omop_core.services.omop_projection import retract_only_projection
+                projection = retract_only_projection(field)
             if projection:
                 if authorship is None:
                     patient_author, authorship = _patient_author(actor, person)
@@ -2210,6 +2394,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # Without 32865 the patient's fact cannot be told apart
                     # from a clinical one; a current-state answer must not
                     # overwrite today's clinical fact. Keep the record value.
+                    # A No is still dated, so an older Yes cannot come back
+                    # over it (#3030).
+                    if (projection.get('affirmative_only')
+                            and patch_data[field] in (False, None, '')):
+                        from omop_core.services.omop_projection import (
+                            record_affirmative_withdrawal,
+                        )
+                        _when = (as_of or {}).get(field)
+                        record_affirmative_withdrawal(
+                            person, field,
+                            as_of=_when[0] if _when else None,
+                            as_of_datetime=_when[1] if _when else None)
                     continue
                 if field in date_only_fields:
                     from omop_core.services.omop_projection import (
@@ -2241,10 +2437,17 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # A pinned current-state answer is never read back from
                     # OMOP, so it stays pending here as it does on the shared
                     # form; the two write paths must agree on what pending means.
-                    if (projection['omop_table'] in ('measurement', 'observation')
-                            and projection.get('value_kind') != 'json'
-                            and field not in PINNED_PROJECTION_FIELDS):
+                    # A performed-procedure answer is read back by derivation,
+                    # so a successful write (a Yes) or withdrawal (an Unknown)
+                    # is acknowledged here too -- the shared form does the same
+                    # -- and only a No keeps its marker, since an occurrence
+                    # cannot say No (#3184).
+                    structured = (projection['omop_table'] in ('measurement', 'observation')
+                                  and projection.get('value_kind') != 'json'
+                                  and field not in PINNED_PROJECTION_FIELDS)
+                    if structured or projection.get('retract_by_answer_key'):
                         projected.add(field)
+                    if structured:
                         from omop_core.services.omop_projection import projected_fact_id
                         fact_id = projected_fact_id(
                             person, field, patch_data[field], projection,
@@ -2786,10 +2989,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     with transaction.atomic(), suppress_patient_record_refresh():
                         gender_source = (row.get('gender') or 'unknown').strip()
                         gender_concept = get_gender_concept(gender_source)
+                        race_source = (row.get('race') or 'unknown').strip()
+                        try:
+                            normalize_race_source(race_source)
+                        except WriteRefused as exc:
+                            raise ValueError(str(exc)) from exc
                         person_defaults = {
                             'gender_concept': gender_concept,
                             'gender_source_value': gender_source,
-                            'race_source_value': (row.get('race') or 'unknown').strip(),
+                            'race_source_value': race_source,
                             'ethnicity_source_value': (row.get('ethnicity') or 'unknown').strip(),
                         }
                         if dob:
@@ -3060,6 +3268,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 Concept.objects.filter(concept_code='C83.30', vocabulary_id='ICD10CM').first()
                 or Concept.objects.filter(concept_name__icontains='diffuse large b-cell').first()
             )
+            # plasma_cell_leukemia derives from this diagnosis (#2739). The
+            # synthetic MM bundle carries it as a Condition instead of the
+            # retired 47082-2 boolean observation, and this upload path only
+            # persists a few named cancers, so PCL is named here too.
+            _concept_pcl = (
+                Concept.objects.filter(concept_code='95210003', vocabulary_id='SNOMED').first()
+                or Concept.objects.filter(concept_name__icontains='plasma cell leu').first()
+            )
             _concept_ehr_type      = _cc_by_id(32817)    # EHR
             _concept_lab_type      = _cc_by_id(32856)    # Lab
             _concept_drug_type     = _cc_by_id(32869)    # EHR prescription
@@ -3264,6 +3480,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     sct_eligibility_str     = ext_results.get(f'{base}mm-sct-eligibility')
                     
                     # Get gender concept from FHIR
+                    try:
+                        race = normalize_race_source(race)
+                    except WriteRefused as exc:
+                        raise ValueError(str(exc)) from exc
                     gender_concept = get_gender_concept(patient_resource.get('gender', ''))
                     
                     # Extract name from FHIR
@@ -3490,6 +3710,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     breast_cancer_onset = None  # onset from primary cancer condition
                     fl_onset = None             # onset from FL condition
                     dlbcl_onset = None          # onset from DLBCL (transformation) condition
+                    pcl_onset = None            # onset from a plasma cell leukemia condition
+                    _pcl_status_source = None   # its clinicalStatus code
                     _any_bc_condition = False   # True if any BC condition was seen in the bundle
                     _clinical_status_source = None  # FHIR Condition.clinicalStatus code for primary BC
                     _condition_asserted_stage = None  # condition-stage assertion, persisted to OMOP below
@@ -3563,6 +3785,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                    if 'icd' in c.get('system', '').lower())
                             or bool(histologic_type and 'diffuse large b-cell' in histologic_type.lower())
                         )
+                        is_pcl = (
+                            snomed_code == '95210003'
+                            or any('plasma cell leu' in c.get('display', '').lower()
+                                   for c in coding_list)
+                            or bool(histologic_type and 'plasma cell leu' in histologic_type.lower())
+                        )
+                        if is_pcl:
+                            _cs = condition.get('clinicalStatus', {}).get('coding', [])
+                            _pcl_status_source = _cs[0].get('code') if _cs else None
                         if is_breast_cancer:
                             _any_bc_condition = True
                             _cs = condition.get('clinicalStatus', {}).get('coding', [])
@@ -3634,6 +3865,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     fl_onset = _parsed_date
                                 if is_dlbcl and _parsed_date and (dlbcl_onset is None or _parsed_date < dlbcl_onset):
                                     dlbcl_onset = _parsed_date
+                                if is_pcl and _parsed_date and (pcl_onset is None or _parsed_date < pcl_onset):
+                                    pcl_onset = _parsed_date
                             except (ValueError, TypeError):
                                 pass
 
@@ -3715,6 +3948,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     # transformation is derived from the DLBCL ConditionOccurrence).
                     _upsert_condition(_concept_fl, fl_onset, 'Follicular Lymphoma', None)
                     _upsert_condition(_concept_dlbcl, dlbcl_onset, 'Diffuse Large B-Cell Lymphoma', None)
+                    _upsert_condition(_concept_pcl, pcl_onset, 'Plasma cell leukemia', _pcl_status_source)
 
                     # Process observations and create Measurement records
                     _timing_hash = hashlib.sha256(str(fhir_patient_id).encode()).hexdigest()[:12]
@@ -3731,7 +3965,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     distant_metastasis_stage = None
                     staging_modalities = None
                     measurable_disease_by_recist_status = None
-                    bone_only_metastasis_status = None
                     clonal_bone_marrow_b_lymphocytes = None
                     er_status = None
                     pr_status = None
@@ -4113,10 +4346,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             val = observation.get('valueBoolean')
                             if val is not None:
                                 measurable_disease_by_recist_status = val
-                        elif 'bone only metastasis' in obs_text or loinc_code == '44667-4':
-                            val = observation.get('valueBoolean')
-                            if val is not None:
-                                bone_only_metastasis_status = val
                         elif 'clonal bone marrow b lymphocyte' in obs_text or loinc_code == '85319-5':
                             if observation.get('valueQuantity'):
                                 clonal_bone_marrow_b_lymphocytes = observation['valueQuantity'].get('value')
@@ -4397,7 +4626,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     existing_m.unit_source_value = unit[:50] if unit else None
                                     existing_m.qualifier_source_value = qualifier_source_value
                                     existing_m._skip_patient_record_refresh = True
-                                    existing_m.save()
+                                    # A row of this upload is still pending: the
+                                    # bulk insert below writes it. Saving it here
+                                    # wrote placeholder id 0, a row the next
+                                    # patient's duplicate then took over.
+                                    if not existing_m._state.adding:
+                                        existing_m.save()
                             else:
                                 _m = Measurement(
                                     measurement_id=0,  # placeholder — batch-allocated before bulk_create
@@ -4482,14 +4716,39 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     }
                     _pending_observations = []
                     for _obs_fhir in data['observations']:
-                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or _obs_fhir.get('effectivePeriod', {}).get('start')
-                        if not _obs_date_str:
+                        _obs_period = _obs_fhir.get('effectivePeriod')
+                        _obs_date_str = _obs_fhir.get('effectiveDateTime') or (
+                            _obs_period.get('start') if isinstance(_obs_period, dict) else None)
+                        if not _obs_date_str or not isinstance(_obs_date_str, str):
                             continue
+                        # The resource's own moment, as the lab and Condition
+                        # loops read it: a fabricated midnight ordered an
+                        # assessment before a same-day questionnaire answer it
+                        # followed (#3167, #3012). A date alone is midnight, and
+                        # so is a time this parser cannot read: the row keeps
+                        # its day, as it did before, rather than being dropped.
+                        # The day is the one the resource states; the moment is
+                        # its instant, so an evening reading with a negative
+                        # offset is dated its own day and timed the next UTC
+                        # day, as the lab loop's rows already were.
                         try:
-                            _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
-                        except (ValueError, TypeError):
-                            continue
-                        _obs_date_only = _obs_dt.date()
+                            _obs_dt = (datetime.fromisoformat(_obs_date_str)
+                                       if 'T' in _obs_date_str else None)
+                        except ValueError:
+                            _obs_dt = None
+                        if _obs_dt is None:
+                            # The date as this loop always read it, compact
+                            # ISO dates included.
+                            try:
+                                _obs_dt = datetime.fromisoformat(_obs_date_str[:10])
+                            except ValueError:
+                                continue
+                        # The day as the resource states it: a parser that
+                        # rolls `T24:00` into the next day must not move it.
+                        try:
+                            _obs_date_only = _date.fromisoformat(_obs_date_str[:10])
+                        except ValueError:
+                            _obs_date_only = _obs_dt.date()
 
                         _obs_concept = None
                         _obs_src = None
@@ -5381,28 +5640,20 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         _patch['staging_modalities'] = staging_modalities
                     if measurable_disease_by_recist_status is not None:
                         _patch['measurable_disease_by_recist_status'] = measurable_disease_by_recist_status
-                    if bone_only_metastasis_status is not None:
-                        _patch['bone_only_metastasis_status'] = bone_only_metastasis_status
                     if clonal_bone_marrow_b_lymphocytes is not None:
                         _patch['clonal_bone_marrow_b_lymphocytes'] = clonal_bone_marrow_b_lymphocytes
-                    def _norm_receptor(raw):
-                        if not raw:
-                            return raw
-                        s = raw.strip().lower()
-                        if 'positive' in s:
-                            return 'Positive'
-                        if 'negative' in s:
-                            return 'Negative'
-                        if 'equivocal' in s:
-                            return 'Equivocal'
-                        return raw.strip().title()
-
+                    from omop_core.services.receptor_status import (
+                        normalize_receptor_status,
+                    )
                     if er_status:
-                        _patch['estrogen_receptor_status'] = _norm_receptor(er_status)
+                        _patch['estrogen_receptor_status'] = normalize_receptor_status(
+                            er_status, 'er')
                     if pr_status:
-                        _patch['progesterone_receptor_status'] = _norm_receptor(pr_status)
+                        _patch['progesterone_receptor_status'] = normalize_receptor_status(
+                            pr_status, 'pr')
                     if her2_status:
-                        _patch['her2_status'] = _norm_receptor(her2_status)
+                        _patch['her2_status'] = normalize_receptor_status(
+                            her2_status, 'her2')
                     if ki67_index is not None:
                         _patch['ki67_proliferation_index'] = ki67_index
                     if pdl1_percentage is not None:
@@ -7162,6 +7413,9 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         if error is not None:
             return error
         from omop_core.api.negative_answers import FIELDS, source_value, write_answer
+        from omop_core.services.explicit_negative_answers import (
+            attested_value, conflict_detail, contradicts_source,
+        )
         if request.method == 'GET':
             field = request.query_params.get('field')
             if field not in FIELDS:
@@ -7170,10 +7424,13 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
             attested = ExplicitNegativeAnswer.objects.filter(
                 person_id=person.pk, field=field, answer=True,
             ).exists()
+            conflicted = attested and contradicts_source(field, source_value(record, field))
             return Response({
                 'field': field,
-                'value': getattr(record, field),
+                'value': attested_value(record, field) if attested else getattr(record, field),
                 'confirmed': attested,
+                'conflicted': conflicted,
+                'conflict_detail': conflict_detail(record, field) if conflicted else None,
                 'source': source_value(record, field),
             })
         denied, source = _explicit_answer_write(request, person)
@@ -8730,12 +8987,65 @@ class PersonViewSet(viewsets.GenericViewSet):
             'suppress_demographics_for_others': 'bool',
         }
 
+        # Validate Race's category/detail pair and every value this request would
+        # write before mutating the Person row (the endpoint has no outer atomic
+        # block covering all writes).
+        race_key_present = 'race' in request.data
+        source_key_present = 'race_source_value' in request.data
+        detail_key_present = 'race_other_detail' in request.data
+        current_race_category = person_race_category(person)
+        current_race_source = person.race_source_value
+        race_source_accepted = (
+            source_key_present
+            and (current_race_source in _PERSON_STR_PLACEHOLDERS
+                 or current_race_source is None)
+        )
+        normalized_race = None
+        normalized_source = None
+        normalized_detail = None
+        pair = None
+        try:
+            if race_key_present:
+                normalized_race = normalize_race_source(
+                    request.data['race'], current=current_race_category)
+            if race_source_accepted:
+                normalized_source = normalize_race_source(
+                    request.data['race_source_value'])
+            if detail_key_present:
+                normalized_detail = normalize_race_detail(
+                    request.data['race_other_detail'],
+                    current=person.race_other_detail)
+            effective_category = current_race_category
+            if race_source_accepted:
+                # A coded concept still outranks a source-only fill.
+                if person.race_concept_id and person.race_concept_id != 0:
+                    effective_category = current_race_category
+                else:
+                    effective_category = normalized_source
+            if race_key_present:
+                effective_category = normalized_race
+            if race_key_present or race_source_accepted or detail_key_present:
+                pair = resolve_race_pair(
+                    current_race=current_race_category,
+                    current_detail=person.race_other_detail,
+                    race_present=race_key_present or race_source_accepted,
+                    incoming_race=effective_category,
+                    detail_present=detail_key_present,
+                    incoming_detail=normalized_detail,
+                )
+        except WriteRefused as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         changed = []
         for field, (kind, placeholders) in _PERSON_PATCHABLE_FIELDS.items():
             if field not in request.data:
                 continue
             incoming = request.data[field]
-            if kind == 'int' and incoming is not None:
+            if field == 'race_source_value':
+                if not race_source_accepted:
+                    continue
+                incoming = normalized_source
+            elif kind == 'int' and incoming is not None:
                 try:
                     incoming = int(incoming)
                 except (TypeError, ValueError):
@@ -8744,9 +9054,10 @@ class PersonViewSet(viewsets.GenericViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             current = getattr(person, field)
-            if current in placeholders or current is None:
-                setattr(person, field, incoming)
-                changed.append(field)
+            if field == 'race_source_value' or current in placeholders or current is None:
+                if getattr(person, field) != incoming:
+                    setattr(person, field, incoming)
+                    changed.append(field)
 
         for field, kind in _PERSON_REPLACEABLE_FIELDS.items():
             if field not in request.data:
@@ -8800,7 +9111,10 @@ class PersonViewSet(viewsets.GenericViewSet):
             if field not in request.data:
                 continue
             incoming = request.data[field]
-            incoming = str(incoming).strip() or None if incoming is not None else None
+            if field == 'race':
+                incoming = normalized_race
+            else:
+                incoming = str(incoming).strip() or None if incoming is not None else None
             concept = resolve_demographic_concept(field, incoming)
             if getattr(person, f'{concept_attr}_id') != (concept.concept_id if concept else None):
                 setattr(person, concept_attr, concept)
@@ -8808,6 +9122,12 @@ class PersonViewSet(viewsets.GenericViewSet):
             if getattr(person, source_attr) != incoming:
                 setattr(person, source_attr, incoming)
                 changed.append(source_attr)
+
+        if detail_key_present or (pair is not None and pair['detail_changed']):
+            detail_value = pair['detail']
+            if getattr(person, 'race_other_detail') != detail_value:
+                person.race_other_detail = detail_value
+                changed.append('race_other_detail')
 
         # Location fields — validate and project.
         location_updates = {}
@@ -10161,7 +10481,7 @@ def _aggregate_patient_source_codes(person: Person, without=frozenset()) -> list
 
     for table_key, (model, concept_col, source_col) in CLINICAL_TABLES.items():
         groups = list(
-            model.objects.filter(person=person)
+            model.objects.filter(person=person, is_erroneous=False)
             .exclude(**{f'{source_col}__isnull': True})
             .exclude(**{source_col: ''})
             .values(source_col)
@@ -10551,7 +10871,13 @@ class _OmopBulkCreateMixin:
                 exc, 'row',
                 ('single %s upsert for person %s failed on a database value', model_name, person.person_id))
 
-        obj = model_cls.objects.get(**{pk_field: row_id})
+        # The response carries the same read-only `stored_unit` / `concept_code`
+        # as a list row, so resolve the joins here rather than per field (#3140).
+        concept_field = _UPSERT_KEYS[model_name][2]
+        related = [concept_field]
+        if model_name in ('Measurement', 'Observation'):
+            related += [concept_field.replace('_concept', '_source_concept'), 'unit_concept']
+        obj = model_cls.objects.select_related(*related).get(**{pk_field: row_id})
         response_serializer = self.get_serializer(obj)
         http_status = status.HTTP_201_CREATED if new_ids else status.HTTP_200_OK
         data = response_serializer.data
@@ -11464,7 +11790,8 @@ class DrugExposureViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _Provena
 class MeasurementViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = MeasurementSerializer
     permission_classes = [EtlPatientCrudPermission, PatientSelfScopePermission]
-    queryset = Measurement.objects.select_related('measurement_concept', 'unit_concept').all()
+    queryset = Measurement.objects.select_related(
+        'measurement_concept', 'measurement_source_concept', 'unit_concept').all()
     clinical_filter_fields = {
         'concept_param': 'measurement_concept_id',
         'concept_field': 'measurement_concept_id',
@@ -11483,7 +11810,8 @@ class MeasurementViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _Provenan
 class ObservationViewSet(_OmopDeferRefreshMixin, _OmopBulkCreateMixin, _ProvenanceMixin, _OmopFilterMixin, viewsets.ModelViewSet):
     serializer_class = ObservationSerializer
     permission_classes = [EtlPatientCrudPermission, PatientSelfScopePermission]
-    queryset = Observation.objects.select_related('observation_concept').all()
+    queryset = Observation.objects.select_related(
+        'observation_concept', 'observation_source_concept', 'unit_concept').all()
     clinical_filter_fields = {
         'concept_param': 'observation_concept_id',
         'concept_field': 'observation_concept_id',

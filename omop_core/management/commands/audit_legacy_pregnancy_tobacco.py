@@ -81,7 +81,25 @@ REPAIRABLE_ACTIONS = ('clear',)
 REPAIRABLE_CLASSIFICATIONS = tuple(
     name for name, action in ACTIONS.items() if action in REPAIRABLE_ACTIONS)
 
-_TOBACCO_CODES = ('72166-2', '266919005', '8517006', '77176002')
+
+def source_state_for(field, person_id, source_states,
+                     pregnancy_status=None, breastfeeding_status=None):
+    """The evidence behind one field, including the computed #3065 answer.
+
+    A True that both new answers support is not a legacy default. The audit and
+    the repair's under-lock re-verification share this rule.
+    """
+    state = source_states.get(person_id)
+    if field == 'no_pregnancy_or_lactation_status':
+        from omop_core.services import pregnancy_status as pregnancy_answers
+        combined = pregnancy_answers.combine(
+            pregnancy_status, breastfeeding_status)
+        if combined is not None:
+            state = combined
+    return state
+
+# 110483000 Tobacco user (#3070): the reviewed presence answer, inverted on read.
+_TOBACCO_CODES = ('72166-2', '266919005', '8517006', '77176002', '110483000')
 _PREGNANCY_CODES = ('2106-3',)
 
 def _revisions(field_name, ids=None):
@@ -142,6 +160,20 @@ def _tobacco_supports_true(row):
     source code; a recognised conflict is not evidence of True (it becomes a
     source conflict).
     """
+    if '110483000' in (row['concept_code'], row['source_value']):
+        # The reviewed concept carries the presence answer: True = tobacco user.
+        # Same precedence as the derivation's decoder: string, coded answer,
+        # then a FHIR valueBoolean number.
+        for raw in (row['string'], row.get('answer_code'), row.get('answer_name'),
+                    row.get('number')):
+            if raw in (None, ''):
+                continue
+            text = str(raw).strip().casefold()
+            if text in ('true', 'yes', '1') or raw == 1:
+                return False
+            if text in ('false', 'no', '0') or raw == 0:
+                return True
+        return None
     answer = _TOBACCO_ANSWER_STATE.get(row['answer_code'])
     if answer is not None:
         return answer
@@ -213,9 +245,37 @@ def _source_state(ids=None):
             'person_id', 'observation_date', 'observation_id',
             'observation_concept__concept_code', 'observation_source_value',
             'value_as_concept__concept_code', 'value_as_concept__concept_name',
-            'value_as_string',
+            'value_as_string', 'value_as_number',
         )
     )
+    # FHIR ingestion stores its coded answers as Measurement rows, so a reviewed
+    # tobacco answer can live in either table (#3070).
+    from omop_core.models import Measurement
+    measurement_rows = (
+        Measurement.objects.filter(is_erroneous=False)
+        .filter(
+            Q(measurement_concept__concept_code__in=_TOBACCO_CODES)
+            | Q(measurement_source_value__in=_TOBACCO_CODES)
+        )
+    )
+    if ids is not None:
+        measurement_rows = measurement_rows.filter(person_id__in=list(ids))
+    for row in measurement_rows.values(
+            'person_id', 'measurement_date', 'measurement_id',
+            'measurement_concept__concept_code', 'measurement_source_value',
+            'value_as_concept__concept_code', 'value_as_concept__concept_name',
+            'value_as_string', 'value_as_number'):
+        tobacco_rows.append({
+            'person_id': row['person_id'],
+            'observation_date': row['measurement_date'],
+            'observation_id': row['measurement_id'],
+            'observation_concept__concept_code': row['measurement_concept__concept_code'],
+            'observation_source_value': row['measurement_source_value'],
+            'value_as_concept__concept_code': row['value_as_concept__concept_code'],
+            'value_as_concept__concept_name': row['value_as_concept__concept_name'],
+            'value_as_string': row['value_as_string'],
+            'value_as_number': row['value_as_number'],
+        })
     tobacco = {
         person: _tobacco_supports_true({
             'concept_code': row['observation_concept__concept_code'],
@@ -223,6 +283,7 @@ def _source_state(ids=None):
             'answer_code': row['value_as_concept__concept_code'],
             'answer_name': row['value_as_concept__concept_name'],
             'string': row['value_as_string'],
+            'number': row.get('value_as_number'),
         })
         for person, row in _latest_by_person([
             {**row, 'date': row['observation_date'], 'id': row['observation_id']}
@@ -384,6 +445,7 @@ class Command(BaseCommand):
             PatientRecord.objects
             .order_by('pk')
             .values_list('pk', 'person_id', 'organization_id', *FIELDS,
+                         'pregnancy_status', 'breastfeeding_status',
                          'user_edited_fields', 'derivation_version', 'derived_at')
         )
 
@@ -406,8 +468,11 @@ class Command(BaseCommand):
             person_id = row[1]
             organization_id = row[2]
             values = dict(zip(FIELDS, row[3:5]))
-            edited = row[5] if isinstance(row[5], list) else []
-            derivation_version, derived_at = row[6], row[7]
+            pregnancy_status, breastfeeding_status = row[5], row[6]
+            edited = row[7] if isinstance(row[7], list) else []
+            derivation_version, derived_at = row[8], row[9]
+            # Since #3065 the combined answer is computed from the two
+            # independent answers; a True they support is not a legacy default.
             has_any_revision = pk in revised_records
             if has_any_revision:
                 records_with_any_revision += 1
@@ -415,7 +480,9 @@ class Command(BaseCommand):
             for field in FIELDS:
                 revisions = histories[field].get(pk, [])
                 pending_edit = field in edited
-                source_state = source_states[field].get(person_id)
+                source_state = source_state_for(
+                    field, person_id, source_states[field],
+                    pregnancy_status, breastfeeding_status)
                 classification = classify(
                     values[field], revisions, pending_edit, source_state)
                 action = ACTIONS[classification]

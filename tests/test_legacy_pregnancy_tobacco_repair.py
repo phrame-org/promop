@@ -98,6 +98,29 @@ def rollback(tmp_path, path, receipt, **options):
     return json.loads((tmp_path / 'undo.json').read_text())
 
 
+def test_a_computed_combined_answer_is_source_backed(tmp_path):
+    """A True from the two new answers is evidence, not a legacy default (#3065)."""
+    both_negative = PatientRecordFactory(
+        **{PREGNANCY: True},
+        pregnancy_status='Not pregnant',
+        breastfeeding_status='Not currently breastfeeding',
+    )
+    positive = PatientRecordFactory(
+        **{PREGNANCY: True},
+        pregnancy_status='Pregnant',
+        breastfeeding_status='Not currently breastfeeding',
+    )
+    manifest, _sha = audit(tmp_path)
+    data = json.loads(open(manifest).read())
+
+    def field(record):
+        return next(row for row in data['records'] if row['id'] == record.pk)['fields'][PREGNANCY]
+
+    assert field(both_negative)['classification'] == 'source_backed_true'
+    assert field(both_negative)['recommended_action'] == 'keep'
+    assert field(positive)['classification'] == 'source_conflict'
+
+
 def test_audit_classifies_each_kind_of_evidence(tmp_path):
     names = cohort()
     manifest, _sha = audit(tmp_path)

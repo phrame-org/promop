@@ -8,7 +8,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from omop_core.models import FieldConceptMapping, Measurement, Observation, PatientRecord, ProcedureOccurrence, ConditionOccurrence
-from omop_core.services.flipi import calculate_flipi
+from omop_core.services.flipi import assess_from_record, calculate_flipi
 from omop_core.services.pk import next_pk_batch
 from omop_core.services.write_descriptor import mapping_target_for
 from omop_core.services.sample_disease_profiles import (
@@ -124,7 +124,10 @@ class Command(BaseCommand):
                                 record.gelf_criteria_status = status
                                 delta['gelf_criteria_status'] = status
                         score, risk = record.flipi_score, record.flipi_risk_category
-                        if record.flipi_score_options is not None:
+                        assessment = assess_from_record(record)
+                        if assessment is not None:
+                            score, risk = assessment
+                        elif record.flipi_score_options is not None:
                             try: score, risk = calculate_flipi(record.flipi_score_options)
                             except ValueError: score, risk = None, None
                         if record.flipi_score != score or record.flipi_risk_category != risk:
