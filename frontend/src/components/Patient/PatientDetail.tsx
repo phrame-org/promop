@@ -54,11 +54,18 @@ const RECEPTOR_INPUT_FIELDS = [
   "progesterone_receptor_status",
   "her2_status",
 ];
+const HR_INPUT_FIELDS = [
+  "estrogen_receptor_status",
+  "progesterone_receptor_status",
+];
 
-function hasProvisionalReceptorInput(info: Record<string, unknown>): boolean {
+function inputsProvisional(
+  info: Record<string, unknown>,
+  inputs: string[],
+  target: string,
+): boolean {
   const marks = marksOf(info);
-  return RECEPTOR_INPUT_FIELDS.some((field) => field in marks)
-    || "hr_status" in marks || "tnbc_status" in marks;
+  return inputs.some((field) => field in marks) || target in marks;
 }
 
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
@@ -364,20 +371,17 @@ function normalizeRecord(raw: Record<string, unknown>): Record<string, unknown> 
   if (d.ecog_performance_status != null)
     d.ecog_performance_status = String(d.ecog_performance_status);
 
-  if (!hasProvisionalReceptorInput(d)) {
-    if (d.estrogen_receptor_status && d.progesterone_receptor_status && d.her2_status) {
-      d.tnbc_status = deriveTnbcStatus(
-        d.estrogen_receptor_status,
-        d.progesterone_receptor_status,
-        d.her2_status,
-      );
-    }
-    if ("hr_status" in d && d.estrogen_receptor_status && d.progesterone_receptor_status) {
-      d.hr_status = deriveHrStatus(
-        d.estrogen_receptor_status,
-        d.progesterone_receptor_status,
-      );
-    }
+  if (
+    d.estrogen_receptor_status
+    && d.progesterone_receptor_status
+    && d.her2_status
+    && !inputsProvisional(d, RECEPTOR_INPUT_FIELDS, "tnbc_status")
+  ) {
+    d.tnbc_status = deriveTnbcStatus(
+      d.estrogen_receptor_status,
+      d.progesterone_receptor_status,
+      d.her2_status,
+    );
   }
   return d;
 }
@@ -960,12 +964,20 @@ export default function PatientDetail({
     if (value === patientInfoRef.current?.[field] && !proposed) dirtyFieldsRef.current.delete(field);
     else dirtyFieldsRef.current.add(field);
 
-    if (RECEPTOR_INPUT_FIELDS.includes(field) && !hasProvisionalReceptorInput(updated)) {
+    if (RECEPTOR_INPUT_FIELDS.includes(field)) {
       const er = field === "estrogen_receptor_status" ? value : updated.estrogen_receptor_status;
       const pr = field === "progesterone_receptor_status" ? value : updated.progesterone_receptor_status;
       const her2 = field === "her2_status" ? value : updated.her2_status;
-      updated.tnbc_status = deriveTnbcStatus(er, pr, her2);
-      if ("hr_status" in updated) updated.hr_status = deriveHrStatus(er, pr);
+      if (
+        HR_INPUT_FIELDS.includes(field)
+        && "hr_status" in updated
+        && !inputsProvisional(updated, HR_INPUT_FIELDS, "hr_status")
+      ) {
+        updated.hr_status = deriveHrStatus(er, pr);
+      }
+      if (!inputsProvisional(updated, RECEPTOR_INPUT_FIELDS, "tnbc_status")) {
+        updated.tnbc_status = deriveTnbcStatus(er, pr, her2);
+      }
     }
 
     setEditedInfo(updated);

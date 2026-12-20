@@ -211,17 +211,21 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     assert normalize_receptor_status(raw, kind) == expected
 
 
-@pytest.mark.parametrize('raw,expected', [
-    ('HER2 positive (see below)', POSITIVE),
-    ('HER2 positive, low grade tumor', POSITIVE),
-    ('ER positive, low-grade tumor', POSITIVE),
-    ('Positive with low expression (IHC 10%)', POSITIVE_LOW),
-    ('Positive with high expression', POSITIVE_HIGH),
-    ('ER+ with low expression', POSITIVE_LOW),
-    ('ER+ with high expression', POSITIVE_HIGH),
+@pytest.mark.parametrize('raw,kind,expected', [
+    ('HER2 positive (see below)', 'her2', POSITIVE),
+    ('HER2 positive, low grade tumor', 'her2', POSITIVE),
+    ('HER2 (low)', 'her2', HER2_LOW),
+    ('HER2: low', 'her2', HER2_LOW),
+    ('HER2-low', 'her2', HER2_LOW),
+    ('ER positive, low-grade tumor', 'er', POSITIVE),
+    ('ER low positive', 'er', POSITIVE_LOW),
+    ('PR+ with high-expression', 'pr', POSITIVE_HIGH),
+    ('Positive with low expression (IHC 10%)', 'er', POSITIVE_LOW),
+    ('Positive with high expression', 'er', POSITIVE_HIGH),
+    ('ER+ with low expression', 'er', POSITIVE_LOW),
+    ('ER+ with high expression', 'er', POSITIVE_HIGH),
 ])
-def test_expression_tokens_match_the_whole_word_only(raw, expected):
-    kind = 'her2' if raw.startswith('HER2') else 'er'
+def test_expression_labels_match_without_false_substring_hits(raw, kind, expected):
     assert normalize_receptor_status(raw, kind) == expected
 
 
@@ -425,6 +429,27 @@ def test_refresh_preserves_explicit_hr_assessment_without_receptors():
     record = refresh_patient_record(person)
     assert record.estrogen_receptor_status == EQUIVOCAL
     assert record.progesterone_receptor_status == UNKNOWN
+    assert record.hr_status == 'HR+'
+
+
+def test_direct_edit_keeps_explicit_hr_when_receptors_become_inconclusive(settings):
+    settings.CELERY_BROKER_URL = ''
+    record = PatientRecordFactory(
+        estrogen_receptor_status=EQUIVOCAL,
+        progesterone_receptor_status=UNKNOWN,
+        hr_status='HR+',
+    )
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email='explicit-hr-edit@example.org', is_staff=True))
+
+    response = client.patch(
+        f'/api/patient-info/{record.person_id}/',
+        {'estrogen_receptor_status': UNKNOWN}, format='json')
+
+    assert response.status_code == 200, response.data
+    record.refresh_from_db()
+    assert record.estrogen_receptor_status == UNKNOWN
     assert record.hr_status == 'HR+'
 
 

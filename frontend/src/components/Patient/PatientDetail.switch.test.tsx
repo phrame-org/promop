@@ -279,6 +279,44 @@ describe('PatientDetail — a server refresh on the same patient', () => {
     }
   });
 
+  it('keeps server explicit HR on load even when receptors are inconclusive', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Equivocal',
+      progesterone_receptor_status: 'Unknown',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('updates HR from approved ER/PR when only HER2 is provisional', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Positive',
+      progesterone_receptor_status: 'Negative',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+      provisional_fields: { her2_status: 70 },
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER negative' }));
+      expect(screen.getByText('HR: HR-')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
   it('rebases an unsaved edit through reloadPatientInfo', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await renderAt('101');

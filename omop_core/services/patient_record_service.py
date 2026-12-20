@@ -2230,6 +2230,7 @@ def combine_b_symptoms(values) -> bool | None:
 
 
 def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fields=(),
+                                    previous_values=None,
                                     pair_derived=(), derive_crab=False,
                                     crab_reference_ranges=None,
                                     crab_trigger_fields=None,
@@ -2518,6 +2519,14 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     # Full refresh clears these before extraction. Direct edits need to clear
     # dependent results when an input is removed, without clearing other data.
     attested = attested_negative_fields(patient_info)
+    explicit_hr = None
+    if patient_info.hr_status and previous_values is not None:
+        old_derived_hr = _derive_hr_status(
+            previous_values.get('estrogen_receptor_status'),
+            previous_values.get('progesterone_receptor_status'),
+        )
+        if patient_info.hr_status != old_derived_hr:
+            explicit_hr = patient_info.hr_status
     for result, inputs in {
         'hr_status': {'estrogen_receptor_status', 'progesterone_receptor_status'},
         'metastatic_status': {'distant_metastasis_stage'},
@@ -2526,6 +2535,8 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         'no_other_active_malignancies': {'active_malignancies'},
     }.items():
         if inputs.intersection(changed_fields):
+            if result == 'hr_status' and explicit_hr:
+                continue
             # An explicit confirmation survives a source edit; the audit
             # reports a resulting contradiction for review.
             setattr(patient_info, result, True if result in attested else None)

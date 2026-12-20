@@ -12,6 +12,11 @@ describe('normalizeReceptorStatus', () => {
     ['PR+ low expression', 'pr', RECEPTOR_POSITIVE_LOW],
     ['HER2 low', 'her2', HER2_LOW],
     ['HER2-low', 'her2', HER2_LOW],
+    ['HER2 (low)', 'her2', HER2_LOW],
+    ['ER low positive', 'er', RECEPTOR_POSITIVE_LOW],
+    ['PR+ with high-expression', 'pr', RECEPTOR_POSITIVE_HIGH],
+    ['HER2 positive (see below)', 'her2', RECEPTOR_POSITIVE],
+    ['ER positive, low-grade tumor', 'er', RECEPTOR_POSITIVE],
     ['Indeterminate', 'her2', RECEPTOR_EQUIVOCAL],
   ] as const)('normalizes %s for %s', (value, kind, expected) => {
     expect(normalizeReceptorStatus(value, kind)).toBe(expected);

@@ -50,6 +50,8 @@ _FIELD_CHOICES = {
 }
 
 _ER_VALUE_REMAP = {
+    'Unknown': 'Unknown',
+    'UNKNOWN': 'Unknown',
     'POSITIVE': 'Positive',
     'NEGATIVE': 'Negative',
     'EQUIVOCAL': 'Equivocal',
@@ -63,6 +65,8 @@ _ER_VALUE_REMAP = {
     'er_plus_with_hi_exp': 'Positive with high expression',
 }
 _PR_VALUE_REMAP = {
+    'Unknown': 'Unknown',
+    'UNKNOWN': 'Unknown',
     'POSITIVE': 'Positive',
     'NEGATIVE': 'Negative',
     'EQUIVOCAL': 'Equivocal',
@@ -76,6 +80,8 @@ _PR_VALUE_REMAP = {
     'pr_plus_with_hi_exp': 'Positive with high expression',
 }
 _HER2_VALUE_REMAP = {
+    'Unknown': 'Unknown',
+    'UNKNOWN': 'Unknown',
     'POSITIVE': 'Positive',
     'NEGATIVE': 'Negative',
     'EQUIVOCAL': 'Equivocal',
@@ -153,15 +159,13 @@ def _remap_records(apps, field_name, mapping):
         **{f'{field_name}__isnull': True},
     ).exclude(**{field_name: ''}).only('pk', field_name)
     changed = []
+    unrecognized = 0
     for record in records.iterator(chunk_size=1000):
         current = getattr(record, field_name)
         target = mapping.get(current) or folded.get(_fold(current))
         if target is None:
             if current not in mapping.values():
-                logger.warning(
-                    'PatientRecord %s has unrecognized %s %r; preserving as-is.',
-                    record.pk, field_name, current,
-                )
+                unrecognized += 1
             continue
         if target != current:
             setattr(record, field_name, target)
@@ -171,6 +175,11 @@ def _remap_records(apps, field_name, mapping):
                 changed = []
     if changed:
         PatientRecord.objects.bulk_update(changed, [field_name])
+    if unrecognized:
+        logger.warning(
+            'PatientRecord.%s: %d unrecognized receptor value(s) preserved as-is.',
+            field_name, unrecognized,
+        )
 
 
 def add_receptor_choices(apps, schema_editor):

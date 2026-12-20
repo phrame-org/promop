@@ -66,12 +66,12 @@ const POSITIVE_ALIASES = new Set([
   'positive', 'er+', 'pr+', 'her2+', 'er plus', 'pr plus', 'her2 plus',
 ]);
 const EQUIVOCAL_ALIASES = new Set(['equivocal', 'indeterminate']);
-const LOW_PHRASE = /\blow\s+(?:expression|exp)\b/;
-const HIGH_PHRASE = /\bhigh\s+(?:expression|exp)\b/;
-const HER2_LOW_PHRASE = /\bher2\s+low\b/;
+const LOW_PHRASE = /\b(?:low\s+(?:expression|exp|positive)|positive\s+low)\b/;
+const HIGH_PHRASE = /\b(?:high\s+(?:expression|exp|positive)|positive\s+high)\b/;
+const HER2_LOW_PHRASE = /\bher2\b\s*(?:[(:]\s*)?low\b/;
 
-function fold(value: unknown): string {
-  return String(value).trim().toLowerCase().replace(/[\s_]+/g, ' ').trim();
+function fold(value: unknown, separators = /[\s_]+/g): string {
+  return String(value).trim().toLowerCase().replace(separators, ' ').trim();
 }
 
 export function normalizeReceptorStatus(
@@ -82,9 +82,10 @@ export function normalizeReceptorStatus(
   const text = String(value).trim();
   if (!text) return null;
   const folded = fold(text);
+  const phraseFolded = fold(text.toLowerCase(), /[\s_-]+/g);
   if (kind === 'her2') {
-    if (HER2_LOW_ALIASES.has(folded)) return HER2_LOW;
-    if (HER2_LOW_PHRASE.test(folded.replace(/-/g, ' '))) return HER2_LOW;
+    if (HER2_LOW_ALIASES.has(folded) || HER2_LOW_ALIASES.has(phraseFolded)) return HER2_LOW;
+    if (HER2_LOW_PHRASE.test(phraseFolded)) return HER2_LOW;
   } else {
     const otherAxis = kind === 'er'
       ? folded.startsWith('pr+') || folded.startsWith('pr plus')
@@ -92,15 +93,17 @@ export function normalizeReceptorStatus(
     if (!otherAxis) {
       const positive = /\bpositive\b/.test(folded) || /\bplus\b/.test(folded)
         || folded.startsWith('er+') || folded.startsWith('pr+');
-      if (LOW_ALIASES.has(folded) || (LOW_PHRASE.test(folded) && positive)) return RECEPTOR_POSITIVE_LOW;
-      if (HIGH_ALIASES.has(folded) || (HIGH_PHRASE.test(folded) && positive)) return RECEPTOR_POSITIVE_HIGH;
+      if (LOW_ALIASES.has(folded) || LOW_ALIASES.has(phraseFolded)
+        || (LOW_PHRASE.test(phraseFolded) && positive)) return RECEPTOR_POSITIVE_LOW;
+      if (HIGH_ALIASES.has(folded) || HIGH_ALIASES.has(phraseFolded)
+        || (HIGH_PHRASE.test(phraseFolded) && positive)) return RECEPTOR_POSITIVE_HIGH;
     }
   }
   if (POSITIVE_ALIASES.has(folded) || /\bpositive\b/.test(folded)) return RECEPTOR_POSITIVE;
   if (NEGATIVE_ALIASES.has(folded) || /\bnegative\b/.test(folded)) return RECEPTOR_NEGATIVE;
   if (EQUIVOCAL_ALIASES.has(folded) || /\bequivocal\b/.test(folded)) return RECEPTOR_EQUIVOCAL;
   if (/\bunknown\b/.test(folded)) return RECEPTOR_UNKNOWN;
-  return text;
+  return text.toLowerCase().replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export function deriveHrStatus(

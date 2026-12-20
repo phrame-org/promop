@@ -453420,8 +453420,8 @@
           "type": "select",
           "component": "BreastCancerSection",
           "options": null,
-          "expression": "ER_OPTIONS",
-          "constant": "ER_OPTIONS"
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         },
         {
           "method": "exact_name_or_synonym_case_sensitive",
@@ -453455,7 +453455,9 @@
             35916312
           ],
           "recorded_limit": 25,
-          "truncated": true
+          "truncated": true,
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         }
       ],
       "disposition": "needs_review",
@@ -453518,8 +453520,8 @@
           "type": "select",
           "component": "BreastCancerSection",
           "options": null,
-          "expression": "ER_OPTIONS",
-          "constant": "ER_OPTIONS"
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         },
         {
           "method": "exact_name_or_synonym_case_sensitive",
@@ -453532,7 +453534,9 @@
             45884084
           ],
           "recorded_limit": 25,
-          "truncated": false
+          "truncated": false,
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         }
       ],
       "disposition": "needs_review",
@@ -453594,8 +453598,8 @@
           "type": "select",
           "component": "BreastCancerSection",
           "options": null,
-          "expression": "ER_OPTIONS",
-          "constant": "ER_OPTIONS"
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         },
         {
           "method": "exact_name_or_synonym_case_sensitive",
@@ -453607,7 +453611,9 @@
             45884087
           ],
           "recorded_limit": 25,
-          "truncated": false
+          "truncated": false,
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         }
       ],
       "disposition": "needs_review",
@@ -453674,8 +453680,8 @@
           "type": "select",
           "component": "BreastCancerSection",
           "options": null,
-          "expression": "ER_OPTIONS",
-          "constant": "ER_OPTIONS"
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         },
         {
           "method": "exact_name_or_synonym_case_sensitive",
@@ -453692,7 +453698,9 @@
             45878583
           ],
           "recorded_limit": 25,
-          "truncated": false
+          "truncated": false,
+          "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+          "constant": "ANDROGEN_RECEPTOR_OPTIONS"
         }
       ],
       "disposition": "needs_review",
@@ -481792,7 +481800,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -481865,7 +481873,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -481938,7 +481946,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482009,7 +482017,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482083,7 +482091,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482159,7 +482167,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482232,7 +482240,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482303,7 +482311,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482374,7 +482382,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482448,7 +482456,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482524,7 +482532,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482597,7 +482605,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_histologic_type",
@@ -482668,7 +482676,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -482739,7 +482747,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -482810,7 +482818,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -482881,7 +482889,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -482952,7 +482960,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483023,7 +483031,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483094,7 +483102,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483165,7 +483173,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483236,7 +483244,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483307,7 +483315,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483378,7 +483386,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483449,7 +483457,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_myeloma_type",
@@ -483520,7 +483528,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_sct_eligibility",
@@ -483591,7 +483599,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_sct_eligibility",
@@ -483662,7 +483670,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_sct_eligibility",
@@ -483733,7 +483741,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_sct_eligibility",
@@ -483804,7 +483812,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_stem_cell_transplant",
@@ -483875,7 +483883,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_stem_cell_transplant",
@@ -483946,7 +483954,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_stem_cell_transplant",
@@ -484043,7 +484051,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_post_transformation_outcome",
@@ -484140,7 +484148,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_post_transformation_outcome",
@@ -484211,7 +484219,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_post_transformation_outcome",
@@ -484282,7 +484290,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_post_transformation_outcome",
@@ -484355,7 +484363,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_post_transformation_outcome",
@@ -484430,7 +484438,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reference_table": "vocabulary_post_transformation_outcome",
@@ -686254,7 +686262,7 @@
           "expression": "histOptions",
           "kind": "lookup_titles",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -686451,8 +686459,8 @@
         "type": "select",
         "component": "BreastCancerSection",
         "options": null,
-        "expression": "ER_OPTIONS",
-        "constant": "ER_OPTIONS"
+        "expression": "ANDROGEN_RECEPTOR_OPTIONS",
+        "constant": "ANDROGEN_RECEPTOR_OPTIONS"
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx",
@@ -686628,7 +686636,7 @@
           "expression": "txOutcomeOptions.length ? txOutcomeOptions.map((o: { value: string }) => o.value) : []",
           "kind": "lookup_titles",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -686702,7 +686710,7 @@
           "expression": "myelomaTypeOptions.length ? myelomaTypeOptions.map((o: { value: string }) => o.value) : MYELOMA_TYPE_OPTIONS",
           "kind": "lookup_titles",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -686802,7 +686810,7 @@
           "expression": "sctTypeOptions.length ? sctTypeOptions.map((o: { value: string }) => o.value) : STEM_CELL_TRANSPLANT_OPTIONS",
           "kind": "lookup_titles",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -686843,7 +686851,7 @@
           "expression": "sctEligibilityOptions.length ? sctEligibilityOptions.map((o: { value: string }) => o.value) : SCT_ELIGIBILITY_OPTIONS",
           "kind": "lookup_titles",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+            "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
             "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
           },
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",

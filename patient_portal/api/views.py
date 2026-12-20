@@ -798,6 +798,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             recompute_patient_record_fields(
                 patient_info,
                 changed_fields=clinical_fields,
+                previous_values=previous_values,
                 pair_derived=derived_from_pair,
                 crab_trigger_fields={
                     # The editor PATCHes the representation it read, so an
