@@ -80,6 +80,10 @@ export const TAB_LAYOUT: TabLayout = {
           "race"
         ],
         [
+          "Please specify",
+          "race_other_detail"
+        ],
+        [
           "Ethnicity",
           "ethnicity"
         ]

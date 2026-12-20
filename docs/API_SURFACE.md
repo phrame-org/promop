@@ -637,6 +637,7 @@ Fill-if-empty patch on Person demographic fields. Each field is only written whe
   "day_of_birth": 12,
   "gender_source_value": "female",
   "race_source_value": "White",
+  "race_other_detail": null,
   "ethnicity_source_value": "Not Hispanic or Latino"
 }
 ```

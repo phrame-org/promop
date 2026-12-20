@@ -1091,7 +1091,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
     # carries. Gender stays: it is clinical here, not identifying.
     WITHHELD_IDENTIFIER_FIELDS = REDACTED_DEMOGRAPHIC_FIELDS + (
         'email', 'phone_number', 'death_date', 'date_of_birth_precision',
-        'race', 'ethnicity', 'insurance_type', 'facility_name', 'validated_by',
+        'race', 'race_other_detail', 'ethnicity', 'insurance_type',
+        'facility_name', 'validated_by',
     )
 
     def _apply_demographic_redaction(self, instance, data):

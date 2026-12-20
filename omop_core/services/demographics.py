@@ -23,6 +23,7 @@ hardcoding 3000963 as a generic lab placeholder — turned every unmapped lab in
 haemoglobin result once a real vocabulary redefined that id.
 """
 from omop_core.models import Concept
+from omop_core.services.write_refusal import WriteRefused
 
 GENDER_VOCABULARY = 'Gender'
 RACE_VOCABULARY = 'Race'
@@ -70,6 +71,107 @@ ETHNICITY_CHOICES = (
     # The same non-response answer on the other half of the question.
     (None, 'Prefer not to answer'),
 )
+
+# The curated picker answer that may carry a free-text clarification. The
+# category stays "Other Race" on both models; the clarification lives in the
+# separate race_other_detail column (#3327).
+RACE_OTHER_ANSWER = 'Other Race'
+RACE_SOURCE_VALUE_MAX_LENGTH = 255
+RACE_OTHER_DETAIL_MAX_LENGTH = 255
+DEMOGRAPHIC_SOURCE_MAX_LENGTH = 50
+
+
+def _normalise_race_text(value, field, max_length, current=None):
+    """Strip a race text value and enforce its column limit.
+
+    An unchanged echo of an existing value may already exceed a newly widened
+    limit (PatientRecord.race is a TextField), so it is allowed through rather
+    than breaking an unrelated autosave.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise WriteRefused(f'{field}: must be text.')
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > max_length:
+        current_text = current.strip() if isinstance(current, str) else None
+        if current_text is not None and text == current_text:
+            return text
+        raise WriteRefused(f'{field}: at most {max_length} characters.')
+    return text
+
+
+def normalize_race_source(value, current=None):
+    return _normalise_race_text(
+        value, 'race', RACE_SOURCE_VALUE_MAX_LENGTH, current=current)
+
+
+def normalize_race_detail(value, current=None):
+    return _normalise_race_text(
+        value, 'race_other_detail', RACE_OTHER_DETAIL_MAX_LENGTH, current=current)
+
+
+def normalize_demographic_source(kind, value):
+    """Validate one Person.*_source_value write (race is wider than the rest)."""
+    max_length = (
+        RACE_SOURCE_VALUE_MAX_LENGTH if kind == 'race'
+        else DEMOGRAPHIC_SOURCE_MAX_LENGTH
+    )
+    return _normalise_race_text(value, kind, max_length)
+
+
+def resolve_race_pair(*, current_race, current_detail, race_present=False,
+                      incoming_race=None, detail_present=False, incoming_detail=None):
+    """Apply the Race category/detail contract to one write.
+
+    The detail is meaningful only while the category is "Other Race": leaving
+    that category clears it, and a newly changed non-empty detail beside another
+    category is refused. An unchanged echo is not a new edit.
+    """
+    current_race = (
+        current_race.strip() if isinstance(current_race, str) and current_race.strip()
+        else None
+    )
+    current_detail = (
+        current_detail.strip() if isinstance(current_detail, str) and current_detail.strip()
+        else None
+    )
+    race_value = current_race
+    if race_present:
+        race_value = normalize_race_source(incoming_race, current=current_race)
+    detail_value = current_detail
+    if detail_present:
+        detail_value = normalize_race_detail(incoming_detail, current=current_detail)
+    race_changed = race_present and race_value != current_race
+    if race_value == RACE_OTHER_ANSWER:
+        if race_changed and not detail_present:
+            effective_detail = None
+        else:
+            effective_detail = detail_value
+    else:
+        if detail_present and detail_value is not None and detail_value != current_detail:
+            raise WriteRefused(
+                'race_other_detail: only allowed when race is Other Race.')
+        effective_detail = None
+    return {
+        'race': race_value,
+        'detail': effective_detail,
+        'race_changed': race_changed,
+        'detail_changed': effective_detail != current_detail,
+        'race_present': race_present,
+        'detail_present': detail_present,
+    }
+
+
+def person_race_category(person):
+    """The category a Person currently answers, or None when unanswered."""
+    if person.race_concept and person.race_concept.concept_id != 0:
+        return person.race_concept.concept_name
+    if person.race_source_value and person.race_source_value != 'unknown':
+        return person.race_source_value
+    return None
 
 # Codes that resolve but are not offered in a picker. OMOP's Gender vocabulary
 # carries non-standard OTHER (O) and AMBIGUOUS (A) alongside the three standard

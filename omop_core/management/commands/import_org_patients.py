@@ -496,6 +496,10 @@ class Command(BaseCommand):
         omop_data = patient.get('omop') or {}
         old_pid = person_data.get('person_id')
 
+        from omop_core.services.demographics import normalize_race_detail, normalize_race_source
+        normalize_race_source(person_data.get('race_source_value'))
+        normalize_race_detail(person_data.get('race_other_detail'))
+
         # ---- Collision check ----
         was_replaced = False
         existing = Person.objects.filter(person_id=old_pid).first()

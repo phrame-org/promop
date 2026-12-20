@@ -6605,6 +6605,70 @@ class PersonDemographicPatchTest(_SmartBase):
         self.person.refresh_from_db()
         self.assertEqual(self.person.year_of_birth, 1975)
 
+    def test_race_accepts_long_value_and_detail(self):
+        resp = self.client.patch(
+            self._url(),
+            {'race': 'Other Race', 'race_other_detail': 'A' * 200},
+            content_type='application/json',
+            **self._auth(),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.race_source_value, 'Other Race')
+        self.assertEqual(self.person.race_other_detail, 'A' * 200)
+
+    def test_race_detail_over_255_is_rejected_without_write(self):
+        resp = self.client.patch(
+            self._url(),
+            {'race': 'Other Race', 'race_other_detail': 'A' * 256},
+            content_type='application/json',
+            **self._auth(),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, resp.data)
+        self.person.refresh_from_db()
+        self.assertIsNone(self.person.race_source_value)
+        self.assertIsNone(self.person.race_other_detail)
+
+    def test_race_source_value_accepts_over_50_characters(self):
+        self.person.race_source_value = 'unknown'
+        self.person.save(update_fields=['race_source_value'])
+        resp = self.client.patch(
+            self._url(),
+            {'race_source_value': 'A' * 200},
+            content_type='application/json',
+            **self._auth(),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.race_source_value, 'A' * 200)
+
+    def test_switching_away_from_other_race_clears_detail(self):
+        self.person.race_source_value = 'Other Race'
+        self.person.race_other_detail = 'Anyvak'
+        self.person.save(update_fields=['race_source_value', 'race_other_detail'])
+        resp = self.client.patch(
+            self._url(),
+            {'race': 'White'},
+            content_type='application/json',
+            **self._auth(),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.race_source_value, 'White')
+        self.assertIsNone(self.person.race_other_detail)
+
+    def test_new_detail_beside_other_category_is_rejected(self):
+        resp = self.client.patch(
+            self._url(),
+            {'race': 'White', 'race_other_detail': 'Anyvak'},
+            content_type='application/json',
+            **self._auth(),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, resp.data)
+        self.person.refresh_from_db()
+        self.assertIsNone(self.person.race_source_value)
+        self.assertIsNone(self.person.race_other_detail)
+
     def test_unknown_person_returns_404(self):
         resp = self.client.patch(
             '/api/persons/999999/',

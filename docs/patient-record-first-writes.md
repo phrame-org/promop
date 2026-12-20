@@ -78,6 +78,14 @@ unknown Person components and `birth_datetime` remain null. Precision and date
 may be sent together in either order; a precision-only edit updates both the
 read-model pair and Person without a full history refresh.
 
+Race's uncoded "Other Race" answer can carry a free-text detail in
+`PatientRecord.race_other_detail` / `Person.race_other_detail`; the category
+stays "Other Race" with no concept. Leaving "Other Race" clears the detail, a
+new non-empty detail beside another category is a 400, and an unchanged
+autosave echo does not rewrite Person's original source text. Race source
+values are limited to 255 characters on every write path (no silent
+truncation).
+
 ### Confirming a proposal
 
 A value the record shows as Provisional (from a mapping not yet approved) is not on

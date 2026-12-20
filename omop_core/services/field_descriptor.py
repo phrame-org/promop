@@ -47,7 +47,7 @@ _INTERNAL_FIELDS = frozenset({
 
 # Person/profile fields projected from Person model.
 _PERSON_FIELDS = frozenset({
-    'date_of_birth', 'gender', 'race', 'ethnicity', 'languages_skills',
+    'date_of_birth', 'gender', 'race', 'race_other_detail', 'ethnicity', 'languages_skills',
     'email', 'phone_number', 'facility_name', 'validated', 'validated_by',
     'validation_date', 'suppress_demographics_for_others', 'patient_age',
 })
@@ -233,7 +233,7 @@ def _get_field_type_label(field) -> str:
 # Maps each field to the clinical tab it appears on in the patient detail view.
 
 _TAB_GENERAL = frozenset({
-    'date_of_birth', 'gender', 'race', 'ethnicity', 'email', 'phone_number',
+    'date_of_birth', 'gender', 'race', 'race_other_detail', 'ethnicity', 'email', 'phone_number',
     'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
     'disease', 'stage', 'histologic_type',
     'ecog_performance_status', 'ecog_assessment_date', 'karnofsky_performance_score',

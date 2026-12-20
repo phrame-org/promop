@@ -339,6 +339,7 @@ _PROFILE_REPLACEABLE = {
     'email': 'email',
     'phone_number': 'phone_number',
     'facility_name': 'facility_name',
+    'race_other_detail': 'race_other_detail',
     'validated': 'validated',
     'validated_by': 'validated_by',
     'validation_date': 'validation_date',

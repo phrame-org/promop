@@ -849,7 +849,8 @@ class Person(models.Model):
         blank=True,
         db_column='race_concept_id'
     )
-    race_source_value = models.CharField(max_length=50, null=True, blank=True)
+    race_source_value = models.CharField(max_length=255, null=True, blank=True)
+    race_other_detail = models.CharField(max_length=255, null=True, blank=True)
     race_source_concept = models.ForeignKey(
         Concept,
         on_delete=models.PROTECT,
@@ -4022,6 +4023,7 @@ class PatientRecord(models.Model):
     )
     bmi = models.FloatField(editable=False, help_text="Patient's BMI (computed)", blank=True, null=True)
     race = models.TextField(blank=True, null=True)
+    race_other_detail = models.CharField(max_length=255, blank=True, null=True)
     ethnicity = models.TextField(blank=True, null=True)
     blood_type = models.TextField(
         blank=True, null=True,

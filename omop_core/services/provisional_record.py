@@ -1329,7 +1329,8 @@ def _settle_computed(record, provisional, confidence, edited) -> list[str]:
 NEVER_OVERLAID = frozenset({
     'date_of_birth', 'date_of_birth_precision', 'age', 'patient_age', 'death_date',
     'country', 'region', 'city', 'postal_code', 'longitude', 'latitude', 'patient_name', 'name',
-    'email', 'phone_number', 'race', 'ethnicity', 'insurance_type', 'facility_name', 'validated_by',
+    'email', 'phone_number', 'race', 'race_other_detail', 'ethnicity',
+    'insurance_type', 'facility_name', 'validated_by',
     'suppress_demographics_for_others', 'consent_capability',
 })
 

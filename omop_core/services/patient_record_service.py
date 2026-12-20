@@ -31,6 +31,7 @@ from omop_core.models import (
     PERSON_YEAR_PLACEHOLDERS, format_language_skills,
 )
 from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept_by_loinc as _cc_by_loinc
+from omop_core.services.demographics import RACE_OTHER_ANSWER
 from omop_core.services.pk import LOCAL_CONCEPT_MIN_ID
 from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
@@ -347,7 +348,8 @@ RECORD_ONLY_ANSWER_FIELDS = frozenset({
 PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
     # DOB precision is projected from Person's partial birth-date components,
     # alongside the date itself; neither is an unmapped clinical attribute.
-    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'ethnicity', 'languages_skills',
+    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'race_other_detail',
+    'ethnicity', 'languages_skills',
     'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
     # Flattened language capabilities (#827). Derived from PersonLanguageSkill
     # by _flatten_language_capabilities, so they are read-only over the API:
@@ -2880,6 +2882,11 @@ def _get_demographics(person: Person, snapshot: OmopSnapshot = None) -> dict:
         data['race'] = person.race_concept.concept_name
     elif person.race_source_value and person.race_source_value != 'unknown':
         data['race'] = person.race_source_value
+    data['race_other_detail'] = (
+        person.race_other_detail
+        if data.get('race') == RACE_OTHER_ANSWER
+        else None
+    )
     if person.ethnicity_concept and person.ethnicity_concept.concept_id != 0:
         data['ethnicity'] = person.ethnicity_concept.concept_name
     elif person.ethnicity_source_value and person.ethnicity_source_value != 'unknown':
