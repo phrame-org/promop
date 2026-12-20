@@ -8,6 +8,7 @@ import ExplicitAnswerActions from '@/components/PatientInfo/ExplicitAnswerAction
 import type { FormFieldDescriptor, PatientFormStore } from './patientFormStore';
 import { displayUnitLabel, labelNamesUnit } from './unitPresentation';
 import { formatDate } from '@/utils/date';
+import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 import { installEmbeddedStyles } from './embeddedStyles';
 
 interface Props {
@@ -554,7 +555,11 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
     .map((item) => String(item).trim()).filter(Boolean);
   // A reviewed answer pair answers the row's own question: a read-only "No"
   // beside "HIV Positive" is a different sentence than "No HIV" (#5601).
-  const formatted = value == null || value === '' || (items && !items.length) ? 'Unknown'
+  // A NULL CRAB/SLiM verdict is insufficient information, not a patient's
+  // Unknown answer (#2908).
+  const emptyValue = value == null || value === '' || (items && !items.length);
+  const formatted = emptyValue
+    ? (value == null ? unresolvedVerdictLabel(canonical) ?? 'Unknown' : 'Unknown')
     : items ? items.map(optionLabel).join(', ')
     : precision === 'year' ? String(value).slice(0, 4)
     : precision === 'month' ? String(value).slice(0, 7)
@@ -590,7 +595,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   const controlNode = <Field label={compact ? '' : shownLabel} ariaLabel={shownLabel}
     name={canonical} type={control}
     value={dated ? datedValue : value} options={choices}
-    triState={field.tri_state === true} answerLabels={field.answer_labels}
+    triState={field.tri_state === true}
+    unknownLabel={unresolvedVerdictLabel(canonical)}
+    answerLabels={field.answer_labels}
     precision={precision}
     onChange={onChangeValue} />;
   const unitPickerNode = showUnitPicker ? <><div className="flex items-end gap-2">

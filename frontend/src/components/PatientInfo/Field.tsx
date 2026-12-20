@@ -20,6 +20,8 @@ interface FieldProps {
   disabled?: boolean;
   readOnly?: boolean;
   triState?: boolean;
+  /** Label for the third state of a tri-state boolean (default "Unknown"). */
+  unknownLabel?: string;
   /** Reviewed wording for a boolean's two answers (#5601). */
   answerLabels?: { true?: string; false?: string };
   vocabSource?: VocabSource | null;
@@ -51,6 +53,7 @@ export default function Field({
   disabled,
   readOnly,
   triState,
+  unknownLabel,
   answerLabels,
   vocabSource,
   precision,
@@ -137,6 +140,7 @@ export default function Field({
             ariaLabel={accessibleName}
             disabled={isDisabled}
             triState={triState}
+            unknownLabel={unknownLabel}
             trueLabel={answerLabels?.true}
             falseLabel={answerLabels?.false}
             onChange={(v) => onChange(name, v)}
@@ -167,7 +171,7 @@ export default function Field({
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, value, optionObjects, isDisabled, name, selectedValues, msDisplay, triState,
-      answerLabels?.true, answerLabels?.false, precision, accessibleName]);
+      unknownLabel, answerLabels?.true, answerLabels?.false, precision, accessibleName]);
 
   return (
     <div className="space-y-1.5">

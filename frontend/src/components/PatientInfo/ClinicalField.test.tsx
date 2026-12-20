@@ -114,6 +114,34 @@ describe('ClinicalField choices', () => {
   });
 });
 
+describe('ClinicalField unresolved derived verdicts', () => {
+  const verdict = (label: string) => ({
+    kind: 'computed', writable: false, tri_state: true, label,
+    reason: 'Computed from the record inputs.',
+  }) as unknown as FieldDescriptor;
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('shows Insufficient information for an unassessed %s verdict', (label, name) => {
+    render(
+      <ClinicalField label={label} name={name} type="boolean" value={null}
+        descriptor={verdict(label)} onChange={vi.fn()} />,
+    );
+
+    expect(screen.getByRole('combobox')).toHaveTextContent('Insufficient information');
+  });
+
+  it('keeps Unknown for another tri-state boolean', () => {
+    render(
+      <ClinicalField label="MGUS" name="mgus" type="boolean" value={null}
+        descriptor={verdict('MGUS')} onChange={vi.fn()} />,
+    );
+
+    expect(screen.getByRole('combobox')).toHaveTextContent('Unknown');
+  });
+});
+
 describe('ClinicalField federated editor', () => {
   it('forwards a reviewed label that carries its unit (#5704)', () => {
     render(

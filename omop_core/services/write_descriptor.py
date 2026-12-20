@@ -771,8 +771,9 @@ _TRI_STATE_ANSWERS = frozenset({
 })
 
 #: Derived verdicts whose third state is a real answer too: a stored NULL means
-#: "not assessed", so the patient report prints Unknown instead of dropping the
-#: row, exactly as it does for the tri-state questions (#2830, #2876).
+#: "not assessed", so the patient report keeps the row instead of dropping it
+#: (#2830, #2876). CRAB/SLiM print "Insufficient information" for that state
+#: rather than the tri-state questions' "Unknown" (#2908).
 _TRI_STATE_VERDICTS = frozenset({
     'meets_crab', 'meets_slim',
     # A diagnosis-derived flag with no recorded cancer is Unknown, not No

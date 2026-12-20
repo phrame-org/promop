@@ -8,6 +8,7 @@ import PatientFieldEditor from '@/federation/PatientFieldEditor';
 import ExplicitAnswerActions from './ExplicitAnswerActions';
 import { useFieldMembership } from './DiseaseProfile';
 import type { OptionInput } from './utils';
+import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 
 interface Props {
   label: string;
@@ -92,6 +93,7 @@ export default function ClinicalField({
   // Unknown an answer of its own, #5521); the federated editor reads the same
   // flag, so a tab never has to repeat the list.
   const triState = descriptor?.tri_state === true;
+  const unknownLabel = unresolvedVerdictLabel(name);
   // A tab that shares one date across its fields passes it in — a blood panel is
   // drawn once. A tab whose results come from different specimens, as a pathology
   // report's do, can leave it out and get a date per field rather than one date
@@ -160,6 +162,7 @@ export default function ClinicalField({
           onChange={onChange}
           readOnly
           triState={triState}
+          unknownLabel={unknownLabel}
           answerLabels={descriptor?.answer_labels}
           precision={precision}
           showAccepted={showAccepted}
@@ -194,6 +197,7 @@ export default function ClinicalField({
         options={choices}
         vocabSource={vocabSource}
         triState={triState}
+        unknownLabel={unknownLabel}
         answerLabels={descriptor?.answer_labels}
         onChange={change}
         precision={precision}

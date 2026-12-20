@@ -9,12 +9,12 @@
       "dirty": false,
       "files": {
         "frontend/src/components/PatientInfo/AddFieldLink.tsx": "726eadf1a72224ab87fb3d3665ffc52e632173e081c796ecad450048637bb8f6",
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0",
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
         "frontend/src/components/PatientInfo/ConfirmProvisionalBanner.tsx": "9e91c043ed7d8081886a808fed5ddbc39e1c26ee1d4be55b904d06380ed7cc1f",
         "frontend/src/components/PatientInfo/CustomPatientFields.tsx": "ab66748f1cd062e1f868e592b390a1c088eb02aa1cb3d2e55e28c94644239a8d",
         "frontend/src/components/PatientInfo/DiseaseProfile.ts": "31ef3eedfa84d14a0cbc3f8af6768c5aade7132e9bbcfe5039c12a2222cdf165",
         "frontend/src/components/PatientInfo/ExplicitAnswerActions.tsx": "09a40833792050671001ec0be586cdfad56104f78425d716c0637dc0505ca781",
-        "frontend/src/components/PatientInfo/Field.tsx": "09804b1396594956b48c5c900468da5386423519d7266a722aec019ba2f21737",
+        "frontend/src/components/PatientInfo/Field.tsx": "eb1d8197b2942d39743fce7a23d29886925e04f62ee79464dd300c334baa21e3",
         "frontend/src/components/PatientInfo/FieldMappingLink.tsx": "c2fd566e7a94d4aff74b1c299c9acb1dc40ded1da7c6312edae034272144bd69",
         "frontend/src/components/PatientInfo/FlipiAssessment.tsx": "2b0ba0fc99ed0eb8705128dbc185866a7033dd7357c2690fff81312d1021ee8c",
         "frontend/src/components/PatientInfo/GelfAssessment.tsx": "8c9d519bc784a50d1b0b856eb8f8fba7901d9836b1ad5cd11ba2e68dc69c0d7c",
@@ -27,7 +27,7 @@
         "frontend/src/components/PatientInfo/TherapyLineDialog.tsx": "0c977cde5c3d51f389283d5155957c2faa714f3dd4ee5c870acd03ea23264971",
         "frontend/src/components/PatientInfo/TreatingInstitutionField.tsx": "7790670feea8426be0d8673fb11b27006b01a51d83a72a753cac2a892e250ecf",
         "frontend/src/components/PatientInfo/WritableSweep.itest.tsx": "a3ce42fd10ac30debefd2644f0608380676a4e3ca03625791d82a74ac2d26321",
-        "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "520c455eab65572042a3b593bf73039234aa816dcbf0c8ef1a32890b4df2360c",
+        "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "4b8dbdb25dd9bc4de797ca8245a1a73c190c971dee148e91e10fe667f97ea316",
         "frontend/src/components/PatientInfo/controls/DateControl.tsx": "1ae9e910821dc20b4788199a1c482fd1caa975d06a9edbdb17a861b29aca32a8",
         "frontend/src/components/PatientInfo/controls/MultiSelectControl.tsx": "347c5e8da06fc28db0b0205ab84d79411fb9656e04ccc7be089dafaf59ef8e32",
         "frontend/src/components/PatientInfo/controls/SelectControl.tsx": "de4d156879b3a60a4824ece67887729b5554267b02d93db3abfa89ed6c2350ee",
@@ -58,7 +58,7 @@
         "frontend/src/components/PatientInfo/tabs/wearableMetricContext.ts": "9276b29e2aa60c413e12cfd3f3edef5daaebe53017a7a309d71d64156df7938f",
         "frontend/src/components/PatientInfo/tabs/wearableResult.ts": "43aaff3a461177afd8ee4dbfd5546e42a44082c0a803d536201d3559a00b46f8",
         "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9",
-        "omop_core/data/field_inventory_frontend_providers.json": "1d72efea76b72a641c91db11154a06339a4a9c9edc63ea03873eea208530bdcb",
+        "omop_core/data/field_inventory_frontend_providers.json": "5a9a17c9fbaf95fffb96e86ff57eed68fabfab8a0441b89020d44a00a1806502",
         "omop_core/data/genomics_catalog_v1.json": "8fba62ada44d05eaf54d2eb3d3f7f33926b8af2d6f9b52310317f7e5ce0c28d1",
         "omop_core/management/commands/export_cancerbot_reference_options.py": "7f02d74d67345501b30a31a381122abeac3e7e49185cedf70c52d191f05f7973",
         "omop_core/management/commands/export_field_mapping_inventory.py": "9c3f987ea98f492506ac4914736fa5fd07f14188983011d5c55957dce4e9299d",
@@ -82,7 +82,7 @@
         "omop_core/services/mappings.py": "02555de3820d23da804b57066159ad61916c7b8c29859cc155a249b1dca8320e",
         "omop_core/services/provenance_registry.py": "a5a65af73144f8a84654d6e01b393e9a966aae5119efca8eaf0e2dacaa57ac5f",
         "omop_core/services/treatment_catalog.py": "933dc70c70688b251c2c276deafeafa32dd6b3ee9eb30e0af6fe17e599694b67",
-        "omop_core/services/write_descriptor.py": "ab41b94cf1b0b0985d7997d2e746846d6c26b3ecfa05dd46a45f1d46352bff04",
+        "omop_core/services/write_descriptor.py": "1141e7f00671976d92b12a6ca0ab16465283b2c2e38c883c8444e9ef399677ec",
         "scripts/inventory-frontend-options.cjs": "7ea15a7f6acb242bf3cfe350b24cb452d4a469f71ab98911aa96617115f571d1"
       }
     },
@@ -684431,9 +684431,9 @@
   "frontend": {
     "files": {
       "frontend/src/components/PatientInfo/AddFieldLink.tsx": "726eadf1a72224ab87fb3d3665ffc52e632173e081c796ecad450048637bb8f6",
-      "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0",
+      "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
       "frontend/src/components/PatientInfo/ConfirmProvisionalBanner.tsx": "9e91c043ed7d8081886a808fed5ddbc39e1c26ee1d4be55b904d06380ed7cc1f",
-      "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "520c455eab65572042a3b593bf73039234aa816dcbf0c8ef1a32890b4df2360c",
+      "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "4b8dbdb25dd9bc4de797ca8245a1a73c190c971dee148e91e10fe667f97ea316",
       "frontend/src/components/PatientInfo/controls/DateControl.tsx": "1ae9e910821dc20b4788199a1c482fd1caa975d06a9edbdb17a861b29aca32a8",
       "frontend/src/components/PatientInfo/controls/MultiSelectControl.tsx": "347c5e8da06fc28db0b0205ab84d79411fb9656e04ccc7be089dafaf59ef8e32",
       "frontend/src/components/PatientInfo/controls/SelectControl.tsx": "de4d156879b3a60a4824ece67887729b5554267b02d93db3abfa89ed6c2350ee",
@@ -684441,7 +684441,7 @@
       "frontend/src/components/PatientInfo/CustomPatientFields.tsx": "ab66748f1cd062e1f868e592b390a1c088eb02aa1cb3d2e55e28c94644239a8d",
       "frontend/src/components/PatientInfo/DiseaseProfile.ts": "31ef3eedfa84d14a0cbc3f8af6768c5aade7132e9bbcfe5039c12a2222cdf165",
       "frontend/src/components/PatientInfo/ExplicitAnswerActions.tsx": "09a40833792050671001ec0be586cdfad56104f78425d716c0637dc0505ca781",
-      "frontend/src/components/PatientInfo/Field.tsx": "09804b1396594956b48c5c900468da5386423519d7266a722aec019ba2f21737",
+      "frontend/src/components/PatientInfo/Field.tsx": "eb1d8197b2942d39743fce7a23d29886925e04f62ee79464dd300c334baa21e3",
       "frontend/src/components/PatientInfo/FieldMappingLink.tsx": "c2fd566e7a94d4aff74b1c299c9acb1dc40ded1da7c6312edae034272144bd69",
       "frontend/src/components/PatientInfo/fieldMappingLinks.ts": "155988ca6db9af135ad8c5780613aea36edc78f319256c466a8ce625bfaf3e2f",
       "frontend/src/components/PatientInfo/FlipiAssessment.tsx": "2b0ba0fc99ed0eb8705128dbc185866a7033dd7357c2690fff81312d1021ee8c",
@@ -685755,7 +685755,7 @@
     "controls": [
       {
         "file": "frontend/src/components/PatientInfo/ClinicalField.tsx",
-        "line": 114,
+        "line": 116,
         "field": null,
         "type": null,
         "component": "ClinicalField",
@@ -685767,8 +685767,8 @@
           "expression": "options",
           "kind": "forwarded_options",
           "sources": {
-            "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0",
-            "frontend/src/federation/PatientFieldEditor.tsx": "28943906c6fcc3bdf78c67ae3ba0bd113b872fa838f9196503fb2e81a0798f56"
+            "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
+            "frontend/src/federation/PatientFieldEditor.tsx": "f4924bbd2e780f2b480ba21d3aabe27241c405a6641607c5c0c16863dee40dae"
           },
           "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog.",
           "status": "source_provider_accounted_for",
@@ -685778,7 +685778,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/ClinicalField.tsx",
-        "line": 154,
+        "line": 156,
         "field": null,
         "type": null,
         "component": "ClinicalField",
@@ -685790,7 +685790,7 @@
           "expression": "choices",
           "kind": "descriptor_or_prop",
           "sources": {
-            "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0"
+            "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
           },
           "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence.",
           "status": "source_provider_accounted_for",
@@ -685800,7 +685800,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/ClinicalField.tsx",
-        "line": 189,
+        "line": 192,
         "field": null,
         "type": null,
         "component": "ClinicalField",
@@ -685812,7 +685812,7 @@
           "expression": "choices",
           "kind": "descriptor_or_prop",
           "sources": {
-            "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0"
+            "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
           },
           "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence.",
           "status": "source_provider_accounted_for",
@@ -685822,21 +685822,21 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/controls/BooleanControl.tsx",
-        "line": 30,
+        "line": 33,
         "field": null,
         "type": null,
         "component": "BooleanControl",
         "options": null,
-        "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: \"Unknown\" }] : []),\n      ]",
+        "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: unknownLabel }] : []),\n      ]",
         "constant": null,
         "provider_resolution": {
           "file": "frontend/src/components/PatientInfo/controls/BooleanControl.tsx",
-          "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: \"Unknown\" }] : []),\n      ]",
+          "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: unknownLabel }] : []),\n      ]",
           "kind": "boolean_options",
           "sources": {
-            "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "520c455eab65572042a3b593bf73039234aa816dcbf0c8ef1a32890b4df2360c"
+            "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "4b8dbdb25dd9bc4de797ca8245a1a73c190c971dee148e91e10fe667f97ea316"
           },
-          "reason": "BooleanControl renders the fixed true/false answers with the caller labels and an optional tri-state Unknown; the conditional literal owns no clinical catalog.",
+          "reason": "BooleanControl renders the fixed true/false answers with the caller labels and an optional tri-state answer label (Unknown by default); the conditional literal owns no clinical catalog.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
           "option_row_ids": []
@@ -685866,7 +685866,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/Field.tsx",
-        "line": 103,
+        "line": 106,
         "field": null,
         "type": null,
         "component": "Field",
@@ -685878,7 +685878,7 @@
           "expression": "optionObjects",
           "kind": "forwarded_options",
           "sources": {
-            "frontend/src/components/PatientInfo/Field.tsx": "09804b1396594956b48c5c900468da5386423519d7266a722aec019ba2f21737",
+            "frontend/src/components/PatientInfo/Field.tsx": "eb1d8197b2942d39743fce7a23d29886925e04f62ee79464dd300c334baa21e3",
             "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9"
           },
           "reason": "optionsToObjects preserves string values and labels supplied by the caller, and object value/label/code without adding a catalog; this wrapper owns no additional mutable catalog.",
@@ -685889,7 +685889,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/Field.tsx",
-        "line": 118,
+        "line": 121,
         "field": null,
         "type": null,
         "component": "Field",
@@ -685901,7 +685901,7 @@
           "expression": "optionObjects",
           "kind": "forwarded_options",
           "sources": {
-            "frontend/src/components/PatientInfo/Field.tsx": "09804b1396594956b48c5c900468da5386423519d7266a722aec019ba2f21737",
+            "frontend/src/components/PatientInfo/Field.tsx": "eb1d8197b2942d39743fce7a23d29886925e04f62ee79464dd300c334baa21e3",
             "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9"
           },
           "reason": "optionsToObjects preserves string values and labels supplied by the caller, and object value/label/code without adding a catalog; this wrapper owns no additional mutable catalog.",
@@ -686268,10 +686268,6 @@
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
-          "table": "vocabulary_histologic_type",
-          "value_column": "title",
-          "fallback_constant": "HISTOLOGIC_TYPE_OPTIONS",
-          "descriptor_precedence": true,
           "option_row_ids": [
             "23da63acad152a048a87e34c",
             "70c7696318475407ac168ec9",
@@ -686285,7 +686281,11 @@
             "5e0e5b45848e2e6ef559b33f",
             "272531bbde7f377fe538b6e1",
             "55f57976f9292ff3b4de5372"
-          ]
+          ],
+          "table": "vocabulary_histologic_type",
+          "value_column": "title",
+          "fallback_constant": "HISTOLOGIC_TYPE_OPTIONS",
+          "descriptor_precedence": true
         }
       },
       {
@@ -686642,10 +686642,6 @@
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
-          "table": "vocabulary_post_transformation_outcome",
-          "value_column": "title",
-          "fallback_constant": null,
-          "descriptor_precedence": true,
           "option_row_ids": [
             "f0b4108d32cf31158f06d278",
             "5f74081fa812b2366d999081",
@@ -686653,7 +686649,11 @@
             "686b330b3b8fe48f60e73eed",
             "fa1a223cfe7b05fe5ea12c9b",
             "5020031fa134201738724e08"
-          ]
+          ],
+          "table": "vocabulary_post_transformation_outcome",
+          "value_column": "title",
+          "fallback_constant": null,
+          "descriptor_precedence": true
         }
       },
       {
@@ -686716,10 +686716,6 @@
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
-          "table": "vocabulary_myeloma_type",
-          "value_column": "title",
-          "fallback_constant": "MYELOMA_TYPE_OPTIONS",
-          "descriptor_precedence": true,
           "option_row_ids": [
             "f5a78b9505b046af631f3152",
             "bebc6ae35ce1ac73e10ba261",
@@ -686733,7 +686729,11 @@
             "e21f0ba59eb9527a9790980a",
             "3d05cccb8384935d71560792",
             "ee03731b2860cf2cd422ff82"
-          ]
+          ],
+          "table": "vocabulary_myeloma_type",
+          "value_column": "title",
+          "fallback_constant": "MYELOMA_TYPE_OPTIONS",
+          "descriptor_precedence": true
         }
       },
       {
@@ -686816,15 +686816,15 @@
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
-          "table": "vocabulary_stem_cell_transplant",
-          "value_column": "title",
-          "fallback_constant": "STEM_CELL_TRANSPLANT_OPTIONS",
-          "descriptor_precedence": true,
           "option_row_ids": [
             "2c673444919bc2338628b8cc",
             "e0479e3c5eb4599ad6f79ebb",
             "bfa308a8116c431e35fddecd"
-          ]
+          ],
+          "table": "vocabulary_stem_cell_transplant",
+          "value_column": "title",
+          "fallback_constant": "STEM_CELL_TRANSPLANT_OPTIONS",
+          "descriptor_precedence": true
         }
       },
       {
@@ -686857,16 +686857,16 @@
           "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
-          "table": "vocabulary_sct_eligibility",
-          "value_column": "title",
-          "fallback_constant": "SCT_ELIGIBILITY_OPTIONS",
-          "descriptor_precedence": true,
           "option_row_ids": [
             "70fb49b870e2e0e58501baca",
             "5ae0f082ec720724f56867a9",
             "3b31ca15c158b45506832961",
             "bd554aea8db0a42b50d792b8"
-          ]
+          ],
+          "table": "vocabulary_sct_eligibility",
+          "value_column": "title",
+          "fallback_constant": "SCT_ELIGIBILITY_OPTIONS",
+          "descriptor_precedence": true
         }
       },
       {
@@ -687458,6 +687458,21 @@
           "reason": "Disease category choices come from the managed disease_category_choice catalog read by useCategoryObjects, with the DiseaseCategory enum as the empty-table fallback; GeneralTab only maps them to value/label options.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
+          "option_row_ids": [
+            "222e5074fab75733b3d0c776",
+            "bd3be40466f5b68be3973c38",
+            "fcb6d47c4c3f65c3bc3c6913",
+            "f4de98f9d6871fe033ea08e5",
+            "c572119383c621c3328fc3fa",
+            "0def434a5dfd485e4ca376ee",
+            "4d2a78aef5dc95726ecb2f89",
+            "28f1b7cd8e592edf3cd69c2e",
+            "4b1983ffdf7a5cec7182035e",
+            "23119a1856b485c97efdc305",
+            "0b8bbc11e00c0807f6ddd10f",
+            "f40f2ab25a3bcdb07cd03115",
+            "37529e9e13f9b24d28fd7b29"
+          ],
           "table": "disease_category_choice",
           "value_column": "code",
           "label_column": "label",
@@ -687486,21 +687501,6 @@
               "value": "Other",
               "label": "Other"
             }
-          ],
-          "option_row_ids": [
-            "222e5074fab75733b3d0c776",
-            "bd3be40466f5b68be3973c38",
-            "fcb6d47c4c3f65c3bc3c6913",
-            "f4de98f9d6871fe033ea08e5",
-            "c572119383c621c3328fc3fa",
-            "0def434a5dfd485e4ca376ee",
-            "4d2a78aef5dc95726ecb2f89",
-            "28f1b7cd8e592edf3cd69c2e",
-            "4b1983ffdf7a5cec7182035e",
-            "23119a1856b485c97efdc305",
-            "0b8bbc11e00c0807f6ddd10f",
-            "f40f2ab25a3bcdb07cd03115",
-            "37529e9e13f9b24d28fd7b29"
           ]
         }
       },
@@ -687524,11 +687524,6 @@
           "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab filters by the selected category and maps the selected name to the disease field.",
           "status": "source_provider_accounted_for",
           "changed_files": [],
-          "table": "disease_category_mapping",
-          "value_column": "disease_name",
-          "label_column": "disease_name",
-          "scope_column": "category",
-          "scope_key": "disease",
           "option_row_ids": [
             "5fb2a3327b97dddb27f20764",
             "26e4922172a1c20f4cafa204",
@@ -687671,7 +687666,12 @@
             "d01466830b76e9edfe4ab852",
             "aca6678ae4cf10fc346824c7",
             "911bcd294e5cf056bbeee9c9"
-          ]
+          ],
+          "table": "disease_category_mapping",
+          "value_column": "disease_name",
+          "label_column": "disease_name",
+          "scope_column": "category",
+          "scope_key": "disease"
         }
       },
       {
@@ -688278,7 +688278,7 @@
         "expression": "choices",
         "kind": "descriptor_or_prop",
         "sources": {
-          "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0"
+          "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
         },
         "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence.",
         "status": "source_provider_accounted_for",
@@ -688290,7 +688290,7 @@
         "expression": "optionObjects",
         "kind": "forwarded_options",
         "sources": {
-          "frontend/src/components/PatientInfo/Field.tsx": "09804b1396594956b48c5c900468da5386423519d7266a722aec019ba2f21737",
+          "frontend/src/components/PatientInfo/Field.tsx": "eb1d8197b2942d39743fce7a23d29886925e04f62ee79464dd300c334baa21e3",
           "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9"
         },
         "reason": "optionsToObjects preserves string values and labels supplied by the caller, and object value/label/code without adding a catalog; this wrapper owns no additional mutable catalog.",
@@ -688321,10 +688321,6 @@
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
-        "table": "vocabulary_histologic_type",
-        "value_column": "title",
-        "fallback_constant": "HISTOLOGIC_TYPE_OPTIONS",
-        "descriptor_precedence": true,
         "option_row_ids": [
           "23da63acad152a048a87e34c",
           "70c7696318475407ac168ec9",
@@ -688338,7 +688334,11 @@
           "5e0e5b45848e2e6ef559b33f",
           "272531bbde7f377fe538b6e1",
           "55f57976f9292ff3b4de5372"
-        ]
+        ],
+        "table": "vocabulary_histologic_type",
+        "value_column": "title",
+        "fallback_constant": "HISTOLOGIC_TYPE_OPTIONS",
+        "descriptor_precedence": true
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx",
@@ -688351,10 +688351,6 @@
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
-        "table": "vocabulary_post_transformation_outcome",
-        "value_column": "title",
-        "fallback_constant": null,
-        "descriptor_precedence": true,
         "option_row_ids": [
           "f0b4108d32cf31158f06d278",
           "5f74081fa812b2366d999081",
@@ -688362,7 +688358,11 @@
           "686b330b3b8fe48f60e73eed",
           "fa1a223cfe7b05fe5ea12c9b",
           "5020031fa134201738724e08"
-        ]
+        ],
+        "table": "vocabulary_post_transformation_outcome",
+        "value_column": "title",
+        "fallback_constant": null,
+        "descriptor_precedence": true
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx",
@@ -688375,10 +688375,6 @@
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
-        "table": "vocabulary_myeloma_type",
-        "value_column": "title",
-        "fallback_constant": "MYELOMA_TYPE_OPTIONS",
-        "descriptor_precedence": true,
         "option_row_ids": [
           "f5a78b9505b046af631f3152",
           "bebc6ae35ce1ac73e10ba261",
@@ -688392,7 +688388,11 @@
           "e21f0ba59eb9527a9790980a",
           "3d05cccb8384935d71560792",
           "ee03731b2860cf2cd422ff82"
-        ]
+        ],
+        "table": "vocabulary_myeloma_type",
+        "value_column": "title",
+        "fallback_constant": "MYELOMA_TYPE_OPTIONS",
+        "descriptor_precedence": true
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx",
@@ -688405,15 +688405,15 @@
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
-        "table": "vocabulary_stem_cell_transplant",
-        "value_column": "title",
-        "fallback_constant": "STEM_CELL_TRANSPLANT_OPTIONS",
-        "descriptor_precedence": true,
         "option_row_ids": [
           "2c673444919bc2338628b8cc",
           "e0479e3c5eb4599ad6f79ebb",
           "bfa308a8116c431e35fddecd"
-        ]
+        ],
+        "table": "vocabulary_stem_cell_transplant",
+        "value_column": "title",
+        "fallback_constant": "STEM_CELL_TRANSPLANT_OPTIONS",
+        "descriptor_precedence": true
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx",
@@ -688426,16 +688426,16 @@
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
-        "table": "vocabulary_sct_eligibility",
-        "value_column": "title",
-        "fallback_constant": "SCT_ELIGIBILITY_OPTIONS",
-        "descriptor_precedence": true,
         "option_row_ids": [
           "70fb49b870e2e0e58501baca",
           "5ae0f082ec720724f56867a9",
           "3b31ca15c158b45506832961",
           "bd554aea8db0a42b50d792b8"
-        ]
+        ],
+        "table": "vocabulary_sct_eligibility",
+        "value_column": "title",
+        "fallback_constant": "SCT_ELIGIBILITY_OPTIONS",
+        "descriptor_precedence": true
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/BehaviorTab.tsx",
@@ -688460,8 +688460,8 @@
         "expression": "options",
         "kind": "forwarded_options",
         "sources": {
-          "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0",
-          "frontend/src/federation/PatientFieldEditor.tsx": "28943906c6fcc3bdf78c67ae3ba0bd113b872fa838f9196503fb2e81a0798f56"
+          "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
+          "frontend/src/federation/PatientFieldEditor.tsx": "f4924bbd2e780f2b480ba21d3aabe27241c405a6641607c5c0c16863dee40dae"
         },
         "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog.",
         "status": "source_provider_accounted_for",
@@ -688482,12 +688482,12 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/controls/BooleanControl.tsx",
-        "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: \"Unknown\" }] : []),\n      ]",
+        "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: unknownLabel }] : []),\n      ]",
         "kind": "boolean_options",
         "sources": {
-          "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "520c455eab65572042a3b593bf73039234aa816dcbf0c8ef1a32890b4df2360c"
+          "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "4b8dbdb25dd9bc4de797ca8245a1a73c190c971dee148e91e10fe667f97ea316"
         },
-        "reason": "BooleanControl renders the fixed true/false answers with the caller labels and an optional tri-state Unknown; the conditional literal owns no clinical catalog.",
+        "reason": "BooleanControl renders the fixed true/false answers with the caller labels and an optional tri-state answer label (Unknown by default); the conditional literal owns no clinical catalog.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
         "option_row_ids": []
@@ -688503,6 +688503,21 @@
         "reason": "Disease category choices come from the managed disease_category_choice catalog read by useCategoryObjects, with the DiseaseCategory enum as the empty-table fallback; GeneralTab only maps them to value/label options.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
+        "option_row_ids": [
+          "222e5074fab75733b3d0c776",
+          "bd3be40466f5b68be3973c38",
+          "fcb6d47c4c3f65c3bc3c6913",
+          "f4de98f9d6871fe033ea08e5",
+          "c572119383c621c3328fc3fa",
+          "0def434a5dfd485e4ca376ee",
+          "4d2a78aef5dc95726ecb2f89",
+          "28f1b7cd8e592edf3cd69c2e",
+          "4b1983ffdf7a5cec7182035e",
+          "23119a1856b485c97efdc305",
+          "0b8bbc11e00c0807f6ddd10f",
+          "f40f2ab25a3bcdb07cd03115",
+          "37529e9e13f9b24d28fd7b29"
+        ],
         "table": "disease_category_choice",
         "value_column": "code",
         "label_column": "label",
@@ -688531,21 +688546,6 @@
             "value": "Other",
             "label": "Other"
           }
-        ],
-        "option_row_ids": [
-          "222e5074fab75733b3d0c776",
-          "bd3be40466f5b68be3973c38",
-          "fcb6d47c4c3f65c3bc3c6913",
-          "f4de98f9d6871fe033ea08e5",
-          "c572119383c621c3328fc3fa",
-          "0def434a5dfd485e4ca376ee",
-          "4d2a78aef5dc95726ecb2f89",
-          "28f1b7cd8e592edf3cd69c2e",
-          "4b1983ffdf7a5cec7182035e",
-          "23119a1856b485c97efdc305",
-          "0b8bbc11e00c0807f6ddd10f",
-          "f40f2ab25a3bcdb07cd03115",
-          "37529e9e13f9b24d28fd7b29"
         ]
       },
       {
@@ -688559,11 +688559,6 @@
         "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab filters by the selected category and maps the selected name to the disease field.",
         "status": "source_provider_accounted_for",
         "changed_files": [],
-        "table": "disease_category_mapping",
-        "value_column": "disease_name",
-        "label_column": "disease_name",
-        "scope_column": "category",
-        "scope_key": "disease",
         "option_row_ids": [
           "5fb2a3327b97dddb27f20764",
           "26e4922172a1c20f4cafa204",
@@ -688706,7 +688701,12 @@
           "d01466830b76e9edfe4ab852",
           "aca6678ae4cf10fc346824c7",
           "911bcd294e5cf056bbeee9c9"
-        ]
+        ],
+        "table": "disease_category_mapping",
+        "value_column": "disease_name",
+        "label_column": "disease_name",
+        "scope_column": "category",
+        "scope_key": "disease"
       }
     ]
   },
