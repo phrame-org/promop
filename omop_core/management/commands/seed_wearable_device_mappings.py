@@ -400,6 +400,45 @@ SUPERSEDED_DESTINATIONS = {
 }
 
 
+def device_seed_sets():
+    """Each device vocabulary this command seeds.
+
+    ``(source_vocabulary, metrics, origin_system, categories, measure_classes,
+    metric_keys, seed_status)`` for each set, in the order a run reports them.
+    The one list ``handle`` seeds from and ``ensure_wearable_mappings`` reads to
+    find what a database is missing (#3317).
+    """
+    return [
+        ('Apple', APPLE_METRICS, 'phrame-wearables-apple',
+         APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
+        ('Apple', APPLE_PHONE_PROPOSED_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
+        # Approved from the start. A row the HL7 PHR seed queued first for the same
+        # code is approved too, when nobody has touched it (the phone's approved set).
+        ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
+        ('Apple', APPLE_RMSSD_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS, 'proposed'),
+        ('Apple', APPLE_NIGHT_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES, APPLE_NIGHT_METRIC_KEYS, 'proposed'),
+        ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
+         GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
+        # Not yet reviewed by a curator: proposed, so an Oura reading is
+        # provisional until someone approves the mapping.
+        ('Oura', OURA_METRICS, 'phrame-wearables-oura',
+         OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
+        # WHOOP's likewise: every row proposed.
+        ('Whoop', WHOOP_METRICS, 'phrame-wearables-whoop',
+         WHOOP_CATEGORIES, WHOOP_MEASURE_CLASSES, WHOOP_METRIC_KEYS, 'proposed'),
+        ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
+         HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
+         HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
+        ('HealthConnect', HEALTH_CONNECT_NIGHT_METRICS, 'phrame-wearables-health-connect',
+         HEALTH_CONNECT_NIGHT_CATEGORIES, HEALTH_CONNECT_NIGHT_MEASURE_CLASSES,
+         HEALTH_CONNECT_NIGHT_METRIC_KEYS, 'proposed'),
+    ]
+
+
 class Command(BaseCommand):
     help = 'Seed SourceCodeConceptMapping rows for Apple HealthKit, Garmin FIT, Oura Ring and WHOOP metrics.'
 
@@ -408,9 +447,17 @@ class Command(BaseCommand):
             '--dry-run', action='store_true',
             help='Report what would be created without writing.',
         )
+        parser.add_argument(
+            '--create-only', action='store_true',
+            help='Create the rows that are missing and touch nothing that exists: '
+                 'no approval of a queued row, no moved destination, no filled '
+                 'unit, category, measure class or metric key. What '
+                 'ensure_wearable_mappings runs at deploy (#3317).',
+        )
 
     def handle(self, **options):
         dry_run = options['dry_run']
+        create_only = options.get('create_only', False)
 
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
@@ -433,35 +480,7 @@ class Command(BaseCommand):
             ).only('concept_id', 'concept_code', 'vocabulary_id'):
                 concepts[(vocab, c.concept_code)] = c
 
-        device_sets = [
-            ('Apple', APPLE_METRICS, 'phrame-wearables-apple',
-             APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
-            ('Apple', APPLE_PHONE_PROPOSED_METRICS, 'phrame-wearables-apple-watch',
-             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
-            # Approved from the start. A row the HL7 PHR seed queued first for the same
-            # code is approved too, when nobody has touched it (the phone's approved set).
-            ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
-             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
-            ('Apple', APPLE_RMSSD_METRICS, 'phrame-wearables-apple-watch',
-             APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS, 'proposed'),
-            ('Apple', APPLE_NIGHT_METRICS, 'phrame-wearables-apple-watch',
-             APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES, APPLE_NIGHT_METRIC_KEYS, 'proposed'),
-            ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
-             GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
-            # Not yet reviewed by a curator: proposed, so an Oura reading is
-            # provisional until someone approves the mapping.
-            ('Oura', OURA_METRICS, 'phrame-wearables-oura',
-             OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
-            # WHOOP's likewise: every row proposed.
-            ('Whoop', WHOOP_METRICS, 'phrame-wearables-whoop',
-             WHOOP_CATEGORIES, WHOOP_MEASURE_CLASSES, WHOOP_METRIC_KEYS, 'proposed'),
-            ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
-             HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
-             HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
-            ('HealthConnect', HEALTH_CONNECT_NIGHT_METRICS, 'phrame-wearables-health-connect',
-             HEALTH_CONNECT_NIGHT_CATEGORIES, HEALTH_CONNECT_NIGHT_MEASURE_CLASSES,
-             HEALTH_CONNECT_NIGHT_METRIC_KEYS, 'proposed'),
-        ]
+        device_sets = device_seed_sets()
 
         total_created = total_existed = total_unresolved = source_units_filled = 0
         described_filled = {'category': 0, 'measure_class': 0, 'metric_key': 0}
@@ -526,6 +545,8 @@ class Command(BaseCommand):
                         created += 1
                     else:
                         existed += 1
+                        if create_only:
+                            continue
                         if metrics is APPLE_PHONE_APPROVED_METRICS:
                             # Seeded as a proposal by the HL7 PHR seed and never reviewed:
                             # no proposer, no reviewer, and the destination is this one.
