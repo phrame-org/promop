@@ -194,6 +194,39 @@ def _collect_concept_ids(patients):
     return ids
 
 
+def _normalize_race_fields(person_data, concept_map):
+    """Validate an imported Person's race pair, dropping an unrestorable detail.
+
+    The exported concept may be missing from the target vocabulary; in that
+    case the source text is the category when it establishes one, and an
+    orphaned detail is warned about and omitted rather than failing the whole
+    patient.
+    """
+    from omop_core.services.demographics import (
+        RACE_OTHER_ANSWER, normalize_race_detail, normalize_race_source,
+    )
+    race_source = normalize_race_source(person_data.get('race_source_value'))
+    race_detail = normalize_race_detail(person_data.get('race_other_detail'))
+    race_concept_id = person_data.get('race_concept_id')
+    race_category = None
+    if (isinstance(race_concept_id, int) and race_concept_id > 0
+            and race_concept_id not in concept_map):
+        race_concept = Concept.objects.filter(concept_id=race_concept_id).first()
+        if race_concept is not None:
+            race_category = race_concept.concept_name
+    if race_category is None:
+        source_value = person_data.get('race_source_value')
+        if source_value and source_value != 'unknown':
+            race_category = race_source
+    if race_detail is not None and race_category != RACE_OTHER_ANSWER:
+        logger.warning(
+            'Dropping race_other_detail for imported person %s: race category %r is not %r',
+            person_data.get('person_id'), race_category, RACE_OTHER_ANSWER,
+        )
+        race_detail = None
+    return race_source, race_detail
+
+
 def _remap_concepts(row_dict, concept_map):
     """Return a copy of row_dict with missing concept_ids replaced by 0."""
     out = {}
@@ -423,6 +456,12 @@ class Command(BaseCommand):
             self.stdout.flush()
 
             if dry_run:
+                try:
+                    _normalize_race_fields(person_data, concept_map)
+                except ValueError as exc:
+                    self.stdout.write(self.style.ERROR(f' — ERROR: {exc}'))
+                    counts['errors'] += 1
+                    continue
                 already_exists = Person.objects.filter(person_id=old_pid).exists()
                 if already_exists and not replace:
                     self.stdout.write(self.style.WARNING(' — would skip (person_id exists)'))
@@ -496,30 +535,7 @@ class Command(BaseCommand):
         omop_data = patient.get('omop') or {}
         old_pid = person_data.get('person_id')
 
-        from omop_core.services.demographics import (
-            RACE_OTHER_ANSWER, normalize_race_detail, normalize_race_source,
-            resolve_race_pair,
-        )
-        race_source = normalize_race_source(person_data.get('race_source_value'))
-        race_detail = normalize_race_detail(person_data.get('race_other_detail'))
-        race_concept_id = person_data.get('race_concept_id')
-        race_category = None
-        if (isinstance(race_concept_id, int) and race_concept_id > 0
-                and race_concept_id not in concept_map):
-            race_concept = Concept.objects.filter(concept_id=race_concept_id).first()
-            if race_concept is not None:
-                race_category = race_concept.concept_name
-        if race_category is None:
-            source_value = person_data.get('race_source_value')
-            if source_value and source_value != 'unknown':
-                race_category = race_source
-        if race_detail is not None or race_category == RACE_OTHER_ANSWER:
-            resolve_race_pair(
-                current_race=race_category,
-                current_detail=None,
-                detail_present=race_detail is not None,
-                incoming_detail=race_detail,
-            )
+        race_source, race_detail = _normalize_race_fields(person_data, concept_map)
 
         # ---- Collision check ----
         was_replaced = False
