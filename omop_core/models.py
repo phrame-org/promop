@@ -3851,6 +3851,41 @@ class OpenWearablesDay(models.Model):
         ]
         indexes = [models.Index(fields=['closed', 'updated_at'], name='ix_ow_day_open_age')]
 
+
+class WearableWorkout(models.Model):
+    """One recorded activity from one device: a run, a ride, a strength session.
+
+    The day totals (``workout_minutes``, ``workout_count``) are what the
+    Wearables tab averages; this keeps the sessions behind them so the
+    Workouts tab can list them. One row per ``(person, source, external_id)``,
+    so a sync sent again, or read again from the provider, updates the row
+    instead of adding one.
+
+    System data: never copied between instances, and it goes with the person.
+    """
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='wearable_workouts')
+    #: The device vocabulary the Wearables tab names a source by: Apple,
+    #: HealthConnect, Garmin, Oura, Whoop.
+    source = models.CharField(max_length=20)
+    external_id = models.CharField(max_length=128)
+    activity_type = models.CharField(max_length=64, default='other')
+    title = models.CharField(max_length=200, blank=True, default='')
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    duration_minutes = models.FloatField()
+    distance_km = models.FloatField(null=True, blank=True)
+    active_energy_kcal = models.FloatField(null=True, blank=True)
+    avg_heart_rate = models.FloatField(null=True, blank=True)
+    max_heart_rate = models.FloatField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'wearable_workout'
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'source', 'external_id'], name='uq_wearable_workout'),
+        ]
+        indexes = [models.Index(fields=['person', '-start'], name='ix_wearable_workout_person')]
+
     def __str__(self):
         return f'{self.device_type} {self.metric_key} {self.day} of connection {self.connection_id}'
 
@@ -4411,6 +4446,8 @@ class PatientRecord(models.Model):
     muscle_mass_kg_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean muscle mass from a scale over last 30 days (kg)")
     bone_mass_kg_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean bone mass from a scale over last 30 days (kg)")
     workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
+    sleep_efficiency_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly sleep efficiency (time asleep as a share of time in bed) over last 30 days (%)")
+    total_energy_per_day_30d = models.DecimalField(max_digits=6, decimal_places=0, blank=True, null=True, help_text="Mean daily total energy expenditure, resting and active, over last 30 days (kcal)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)

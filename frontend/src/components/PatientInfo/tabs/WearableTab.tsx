@@ -19,8 +19,6 @@ import UploadsList, { type UploadRecord } from './UploadsList';
 import { pendingClause } from './wearableResult';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 
-const ACTIVITY_TREND_OPTIONS = ['improving', 'stable', 'declining', 'insufficient_data'];
-
 interface Props {
   formData: Record<string, unknown>;
   // onChange is accepted for API consistency with other tabs but not invoked —
@@ -555,16 +553,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             onChange={() => {}}
           />
           <MetricField
-            label="Exercise (Intensity) Minutes / Day"
-            name="active_minutes_per_day_30d"
-            descriptor={descriptors.active_minutes_per_day_30d}
-            showReason={false}
-            showAccepted
-            type="number"
-            value={formData?.active_minutes_per_day_30d}
-            onChange={() => {}}
-          />
-          <MetricField
             label="Workout Minutes (per workout day)"
             name="workout_minutes_per_day_30d"
             descriptor={descriptors.workout_minutes_per_day_30d}
@@ -574,20 +562,6 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.workout_minutes_per_day_30d}
             onChange={() => {}}
           />
-          <div className="sm:col-span-2">
-          <MetricField
-            label="Activity Trend"
-            name="activity_trend_30d"
-            descriptor={descriptors.activity_trend_30d}
-            showReason={false}
-            // "Insufficient data" is the absence of a trend, not a reading to accept.
-            showAccepted={formData?.activity_trend_30d !== 'insufficient_data'}
-            type="select"
-            value={formData?.activity_trend_30d}
-            options={ACTIVITY_TREND_OPTIONS}
-            onChange={() => {}}
-          />
-          </div>
           <MetricField
             label="Distance (km/day)"
             name="distance_km_per_day_30d"
@@ -626,6 +600,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.basal_energy_per_day_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Total Energy (kcal/day)"
+            name="total_energy_per_day_30d"
+            descriptor={descriptors.total_energy_per_day_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.total_energy_per_day_30d}
             onChange={() => {}}
           />
           <MetricField
@@ -701,6 +685,16 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             showAccepted
             type="number"
             value={formData?.time_in_bed_hours_avg_30d}
+            onChange={() => {}}
+          />
+          <MetricField
+            label="Avg Sleep Efficiency (%)"
+            name="sleep_efficiency_pct_avg_30d"
+            descriptor={descriptors.sleep_efficiency_pct_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.sleep_efficiency_pct_avg_30d}
             onChange={() => {}}
           />
         </SortableMetricGrid>

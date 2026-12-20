@@ -420,14 +420,15 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
 export function MetricThumbnail({ field, value, label: given, children }: {
   field: string; value: unknown; label?: string; children?: (label: string) => ReactNode;
 }) {
-  const { personId, refreshKey } = useContext(MetricContext);
+  const { personId, refreshKey, onOpenOmopRows } = useContext(MetricContext);
   const { series } = useMetricSeries(personId, field, true, refreshKey);
+  const [chartOpen, setChartOpen] = useState(false);
   // The tab's own label where the strip knows it, so a metric has one name.
   const label = given ?? series?.label ?? field.replace(/_/g, ' ');
   const hasValue = value !== undefined && value !== null && value !== '';
   const named = series?.sources ?? [];
-  return (
-    <div role="group" aria-label={label}>
+  const body = (
+    <>
       <p className="truncate pr-4 text-[11px] text-muted-foreground" title={label}>{label}</p>
       <p className="flex items-center gap-1 text-lg font-semibold leading-tight text-foreground/80">
         {hasValue ? String(value) : 'No value'}
@@ -438,7 +439,33 @@ export function MetricThumbnail({ field, value, label: given, children }: {
           ? <MultiChart series={series} sources={named} compact bare />
           : <Chart series={series} compact bare />
       )}
+    </>
+  );
+  return (
+    <div role="group" aria-label={label}>
+      {/* The thumbnail is small, so all of it opens the metric's chart, as the chart button does below. */}
+      {personId != null ? (
+        <button
+          type="button"
+          onClick={() => setChartOpen(true)}
+          aria-label={`Chart ${label} over time`}
+          title="Chart this value over time"
+          className="block w-full cursor-pointer rounded text-left hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
+        >
+          {body}
+        </button>
+      ) : body}
       {children?.(label)}
+      {chartOpen && personId != null && (
+        <ChartDialog
+          open={chartOpen}
+          onOpenChange={setChartOpen}
+          label={label}
+          personId={personId}
+          field={field}
+          onOpenOmopRows={onOpenOmopRows}
+        />
+      )}
     </div>
   );
 }

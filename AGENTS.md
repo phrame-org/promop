@@ -1470,6 +1470,15 @@ sentence on what the section's numbers show and two or three specific, doable re
   asked with its bearer token like `wearable-summary/`: same answer, same cache, that token's own
   record, so the notes do not depend on a web session that can lapse. It costs one `series()` read per
   field with a value on a miss, about a hundred queries.
+- **Workouts tab** (`omop_core/services/workouts.py`, model `WearableWorkout`, one row per
+  `(person, source, external_id)`): the individual sessions behind the day totals, written beside them by the
+  phone sync (`workouts` items: the iPhone SDK's `type`/`values`, or the Android app's flat `activityType`,
+  `distanceMeters`, `activeEnergyKcal`, `averageHeartRate`, `maxHeartRate`), the Oura and WHOOP syncs, and the
+  Garmin Connect key sync. Read as `{"workouts": [...]}` (newest first, 90 days, 300 at most) from
+  `GET /api/v1/patient-records/<id>/workouts/` (web session, as `wearable-summaries/`) and
+  `GET /api/v1/sdk/users/<user_id>/workouts/` (phone token, as `wearable-summary/`). Only sessions synced after
+  this shipped are listed; a past sync is read again to fill them in.
+- The activity trend (steps, first half of the window against the second) is not shown or sent to Claude: the steps tile's chart says the same. The server still computes and stores it.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
@@ -1611,6 +1620,18 @@ since the phone sync stores them under the same concepts.
   has no row. **An existing instance needs
   `manage.py seed_wearable_device_mappings` run once** (it is not a migration), or the new codes
   are stored unresolved until a curator maps them.
+- **Oura and WHOOP: what two devices report has a 30-day field, what one reports is stored only** (#3290,
+  after #3227 removed the single-device fields). Sleep efficiency (`sleep_efficiency_pct_avg_30d`,
+  Oura `efficiency`, WHOOP `sleep_efficiency_percentage`, local concept `phrame-wear-sleep-efficiency`) and
+  total energy (`total_energy_per_day_30d`, Oura `total_calories`, WHOOP cycle `kilojoule` / 4.184, LOINC
+  41979-6) are read by both. `WEARABLE_DEVICE_ONLY_METRICS` (`mappings.py`) holds the metrics with no
+  field: `skin_temperature` (WHOOP, an absolute figure, LOINC 39106-0), `skin_temperature_deviation`
+  (Oura, a difference from the person's baseline, which 39106-0 does not mean, so a local concept),
+  `breathing_disturbance_index`, `sleep_debt`, `sleep_consistency`. A deviation and an absolute
+  temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
+  seeded *proposed*, a curator approves them. Oura's temperature comes from `daily_readiness`, a fifth
+  required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
+  **An existing instance needs `manage.py seed_wearable_device_mappings` run once** after the deploy.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
   before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
   tab says so. A refused series never holds the sync window back (it is not in `unavailable`).

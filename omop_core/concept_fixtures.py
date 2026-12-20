@@ -446,6 +446,8 @@ _CONCEPTS = [
     _c(648874,   'Distance walking or running',                                'Measurement', 'LOINC', 'Clinical Observation', 'S', '112427-0', date(2026, 2, 24)),
     _c(3032289,  'Walking speed 24 hour mean Calculated',                      'Measurement', 'LOINC', 'Clinical Observation', 'S', '41957-2',  date(2005, 7, 27)),
     _c(1761351,  'Flights climbed [#] Reporting Period',                       'Observation', 'LOINC', 'Clinical Observation', 'S', '100304-5', date(2022, 8, 8)),
+    _c(3032128,  'Calories burned in 24 hour Calculated',                      'Measurement', 'LOINC', 'Clinical Observation', 'S', '41979-6',  date(2005, 7, 27)),
+    _c(3039856,  'Temperature of Skin',                                        'Measurement', 'LOINC', 'Clinical Observation', 'S', '39106-0',  date(1970, 1, 1)),
     _c(1001786,  'Calories burned in unspecified time --during activity',      'Measurement', 'LOINC', 'Clinical Observation', 'S', '93819-1',  date(2019, 12, 13)),
     _c(1001932,  'Deep sleep duration',                                        'Observation', 'LOINC', 'Clinical Observation', 'S', '93831-6',  date(2019, 12, 13)),
     _c(1001771,  'Light sleep duration',                                       'Observation', 'LOINC', 'Clinical Observation', 'S', '93830-8',  date(2019, 12, 13)),
@@ -528,6 +530,12 @@ _CONCEPTS = [
     _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-count'),
     # Oura's movement-based activity time (#3048), minted by migration 0393.
     _hk(21, 'Activity time, medium and high intensity (movement-based)', 'Observation', 'Clinical Observation', 'phrame-wear-activity-time'),
+    # What Oura and WHOOP report that no LOINC means (#3290), minted by migration 0403.
+    _hk(22, 'Sleep efficiency', 'Measurement', 'Clinical Observation', 'phrame-wear-sleep-efficiency'),
+    _hk(23, 'Skin temperature deviation from baseline', 'Measurement', 'Clinical Observation', 'phrame-wear-skin-temp-deviation'),
+    _hk(24, 'Breathing disturbance index', 'Measurement', 'Clinical Observation', 'phrame-wear-breathing-disturbance'),
+    _hk(25, 'Sleep debt', 'Measurement', 'Clinical Observation', 'phrame-wear-sleep-debt'),
+    _hk(26, 'Sleep consistency', 'Measurement', 'Clinical Observation', 'phrame-wear-sleep-consistency'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do

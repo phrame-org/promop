@@ -339,4 +339,30 @@ describe('a Key Health Metrics thumbnail', () => {
     const tile = await screen.findByRole('group', { name: 'Median Daily Steps' });
     expect(within(tile).getByText('No value')).toBeInTheDocument();
   });
+
+  it('opens the metric\'s chart when the thumbnail is clicked', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    render(
+      <WearableMetricProvider value={{ personId: 7 }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={5400} label="Median Daily Steps" />
+      </WearableMetricProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Chart Median Daily Steps over time' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Median Daily Steps');
+  });
+
+  it('keeps the remove button apart from the thumbnail\'s own button', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    const onRemove = vi.fn();
+    render(
+      <WearableMetricProvider value={{ personId: 7 }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={5400} label="Median Daily Steps">
+          {(label) => <button type="button" onClick={onRemove}>Remove {label}</button>}
+        </MetricThumbnail>
+      </WearableMetricProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Median Daily Steps' }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });
