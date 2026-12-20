@@ -1,3 +1,4 @@
+from django.db import router
 from django.db.models import Q
 
 from omop_core.models import (
@@ -94,6 +95,12 @@ def delete_omop_clinical_rows(person):
     The record is about to go (or be rebuilt by the caller), so no row deleted here
     may re-derive it: each ``post_delete`` receiver would run the whole derivation
     per row, which timed out a patient with a few thousand measurements (#3284).
+
+    **Contract:** the refresh is suppressed unconditionally. A caller that keeps the
+    patient must call ``refresh_patient_record`` itself afterwards, or the
+    ``PatientRecord`` keeps its stale derived fields (labs, wearable summaries).
+    Every caller today deletes the record or the Person in the same transaction
+    (``bulk_delete``, ``bulk_delete_filtered``, member erasure).
     """
     from omop_core.signals import suppress_patient_record_refresh
 
@@ -107,8 +114,11 @@ def delete_omop_clinical_rows(person):
         # Nothing hangs off these two, and the one receiver on them is the
         # refresh suppressed above, so a set-based delete is the same result
         # without loading every (wearable) row into memory (#3284).
-        Measurement.objects.filter(person=person)._raw_delete(using=Measurement.objects.db)
-        Observation.objects.filter(person=person)._raw_delete(using=Observation.objects.db)
+        # ``_raw_delete`` is a private Django API (checked on Django 5.2): it skips the
+        # collector, so no cascade and no signal. ``tests/test_patient_delete_no_rederive.py``
+        # fails if either model gains a dependent. It runs on the write database.
+        Measurement.objects.filter(person=person)._raw_delete(using=router.db_for_write(Measurement))
+        Observation.objects.filter(person=person)._raw_delete(using=router.db_for_write(Observation))
         ProcedureOccurrence.objects.filter(person=person).delete()
         VisitOccurrence.objects.filter(person=person).delete()
         Death.objects.filter(person=person).delete()
