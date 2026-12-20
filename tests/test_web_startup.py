@@ -51,6 +51,9 @@ def test_web_startup_commands_and_failure_gates(tmp_path, failed_command):
         "manage.py setup_admin",
         # Family auth sign-up orgs (phr#43): a malformed list stops the deploy.
         "manage.py ensure_signup_orgs",
+        # Loads the wearable mapping rows the database lacks (#3317). It never
+        # stops the boot, so it is not one of the failure gates above.
+        "manage.py ensure_wearable_mappings",
         # Last of the preparation steps, and deliberately unable to stop the
         # boot: it dispatches a LOINC load when the release has moved, and a
         # stale LOINC table is not a reason to refuse to serve (#1624).

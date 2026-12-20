@@ -228,25 +228,90 @@ def store(person, drafts) -> int:
     return len(new) + len(changed)
 
 
+#: How much of the shorter session the other must cover to be the same workout.
+MERGE_OVERLAP = 0.5
+
+
+def _same_activity(a: str, b: str) -> bool:
+    return a == b or 'other' in (a, b)
+
+
+def _same_workout(longest, row) -> bool:
+    """Whether ``row`` is the session ``longest`` (a group's longest member) recorded by another device."""
+    if not _same_activity(longest.activity_type, row.activity_type):
+        return False
+    covered = (min(longest.end, row.end) - max(longest.start, row.start)).total_seconds() / 60.0
+    return covered > 0 and covered >= MERGE_OVERLAP * min(longest.duration_minutes, row.duration_minutes)
+
+
+def _group(rows) -> list[list]:
+    """Rows grouped so one session recorded by several devices is one group.
+
+    Two rows of the same source are never one workout (two runs back to
+    back); a row joins the first group whose longest member it overlaps.
+    """
+    groups: list[list] = []
+    for row in sorted(rows, key=lambda w: (w.start, w.pk)):
+        for group in groups:
+            longest = max(group, key=lambda w: w.duration_minutes)
+            # The group's activity is its first specific one: an `other` longest member must not let any kind in.
+            kind = next((m.activity_type for m in group if m.activity_type != 'other'), 'other')
+            if (all(m.source != row.source for m in group) and _same_activity(kind, row.activity_type)
+                    and _same_workout(longest, row)):
+                group.append(row)
+                break
+        else:
+            groups.append([row])
+    return groups
+
+
+def _merged(group) -> dict:
+    """One workout from a group: the longest member's times, every device, the superset of the figures."""
+    ordered = sorted(group, key=lambda w: (-w.duration_minutes, w.source, w.pk))
+    lead = ordered[0]
+
+    def first(name):
+        return next((getattr(w, name) for w in ordered if getattr(w, name) not in (None, '')), None)
+
+    def highest(name):
+        values = [getattr(w, name) for w in ordered if getattr(w, name) is not None]
+        return max(values) if values else None
+
+    kind = next((w.activity_type for w in ordered if w.activity_type != 'other'), 'other')
+    sources = []
+    for w in ordered:
+        if all(w.source != s['source'] for s in sources):
+            sources.append({'source': w.source, 'source_label': SOURCE_LABELS.get(w.source, 'Other sources')})
+    return {
+        'id': f'{lead.source}:{lead.external_id}',
+        'source': lead.source,
+        'source_label': sources[0]['source_label'],
+        'sources': sources,
+        'activity_type': kind,
+        'activity_label': label(kind),
+        'title': first('title') or None,
+        'start': lead.start.astimezone(dt_timezone.utc).isoformat().replace('+00:00', 'Z'),
+        'end': lead.end.astimezone(dt_timezone.utc).isoformat().replace('+00:00', 'Z'),
+        'duration_minutes': lead.duration_minutes,
+        'distance_km': highest('distance_km'),
+        'active_energy_kcal': highest('active_energy_kcal'),
+        'avg_heart_rate': first('avg_heart_rate'),
+        'max_heart_rate': highest('max_heart_rate'),
+    }
+
+
 def listing(person, now=None) -> dict:
-    """``{"workouts": [...]}``: the person's sessions of the last 90 days, newest first."""
+    """``{"workouts": [...]}``: the person's sessions of the last 90 days, newest first.
+
+    A session more than one device recorded is one entry (``sources`` names
+    every device; ``source`` is the one with the longest recording). The
+    stored rows stay one per device, so a sync read again changes nothing here.
+    """
     from omop_core.models import WearableWorkout
 
     now = now or timezone.now()
-    rows = (WearableWorkout.objects.filter(person=person, start__gte=now - timedelta(days=WINDOW_DAYS))
-            .order_by('-start', '-pk')[:MAX_LISTED])
-    return {'workouts': [{
-        'id': f'{w.source}:{w.external_id}',
-        'source': w.source,
-        'source_label': SOURCE_LABELS.get(w.source, 'Other sources'),
-        'activity_type': w.activity_type,
-        'activity_label': label(w.activity_type),
-        'title': w.title or None,
-        'start': w.start.astimezone(dt_timezone.utc).isoformat().replace('+00:00', 'Z'),
-        'end': w.end.astimezone(dt_timezone.utc).isoformat().replace('+00:00', 'Z'),
-        'duration_minutes': w.duration_minutes,
-        'distance_km': w.distance_km,
-        'active_energy_kcal': w.active_energy_kcal,
-        'avg_heart_rate': w.avg_heart_rate,
-        'max_heart_rate': w.max_heart_rate,
-    } for w in rows]}
+    rows = list(WearableWorkout.objects.filter(person=person, start__gte=now - timedelta(days=WINDOW_DAYS))
+                .order_by('-start', '-pk')[:MAX_LISTED])
+    merged = [_merged(group) for group in _group(rows)]
+    merged.sort(key=lambda w: (w['start'], w['id']), reverse=True)
+    return {'workouts': merged}

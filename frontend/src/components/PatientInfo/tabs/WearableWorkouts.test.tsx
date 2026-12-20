@@ -32,6 +32,19 @@ describe('the Workouts section', () => {
     expect(screen.getByText('Cycling')).toBeInTheDocument();
   });
 
+  it('names every device that recorded a workout and finds it under each one', async () => {
+    get.mockResolvedValue({ data: { workouts: [
+      w(1, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', {
+        title: 'Morning run',
+        sources: [{ source: 'Garmin', source_label: 'Garmin' }, { source: 'Apple', source_label: 'Apple Health' }],
+      }),
+    ] } });
+    render(<WearableWorkouts personId={7} />);
+    expect(await screen.findByText('Garmin + Apple Health')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Device'), { target: { value: 'Apple' } });
+    expect(screen.getByText('Morning run')).toBeInTheDocument();
+  });
+
   it('says so when there are none, and when the server has no route', async () => {
     get.mockResolvedValue({ data: { workouts: [] } });
     const first = render(<WearableWorkouts personId={7} />);
