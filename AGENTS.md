@@ -1667,12 +1667,13 @@ since the phone sync stores them under the same concepts.
   (Oura, a difference from the person's baseline, which 39106-0 does not mean, so a local concept),
   `breathing_disturbance_index`, `sleep_debt`, `sleep_consistency`. A deviation and an absolute
   temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
-  seeded *proposed*, a curator approves them. Oura's temperature comes from `daily_readiness`, a fifth
+  Oura's temperature comes from `daily_readiness`, a fifth
   required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
-  The nine mapping rows (proposed) are in `seed_wearable_device_mappings`, which `ensure_wearable_mappings` runs
-  at every deploy; a row whose concept is not loaded waits and is added by a later deploy. A curator must
-  approve the proposed mappings: until then the two new 30-day fields stay blank and nothing fails
-  visibly. Oura's `total_calories` for the open day is
+  The nine mapping rows are in `seed_wearable_device_mappings` (listed in its `APPROVED_ROWS`, so a deploy
+  creates them *approved*), which `ensure_wearable_mappings` runs at every deploy; a row whose concept is not
+  loaded waits and is added by a later deploy. A row that already exists is never changed, so a database that
+  held them as proposed (staging, from the retired migration 0406) needs a curator to approve them; until a
+  row is approved the two new 30-day fields stay blank and nothing fails visibly. Oura's `total_calories` for the open day is
   skipped, and so is the basal energy taken from it (a partial day would pull both means down), as WHOOP's
   open cycle is. The open day is the wearer's local today, read from the offset on the activity documents'
   `timestamp`; with no offset only the newest fetched day within a day of the server's date is held back.

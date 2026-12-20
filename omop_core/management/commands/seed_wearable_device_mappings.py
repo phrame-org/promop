@@ -386,10 +386,23 @@ PROPOSED_ROWS = frozenset({
 })
 
 # Oura rows seeded approved, where the rest of Oura's are proposed: standard
-# LOINC codes for exactly what the ring reports (#3048).
+# LOINC codes for exactly what the ring reports (#3048), and the sleep, energy and
+# temperature rows (#3288) that give the two shared 30-day fields (sleep efficiency,
+# total energy) and the device-only metrics, for both Oura and WHOOP (the rest of
+# WHOOP's are proposed). Only a row this seed creates takes this status: one that
+# exists is never changed, so a database that already holds them keeps its status.
 APPROVED_ROWS = frozenset({
     ('Oura', 'oura_sleep_time_in_bed'),
     ('Oura', 'oura_workout_minutes'),
+    ('Oura', 'oura_sleep_efficiency'),
+    ('Oura', 'oura_total_energy'),
+    ('Oura', 'oura_skin_temperature_deviation'),
+    ('Oura', 'oura_breathing_disturbance_index'),
+    ('Whoop', 'whoop_sleep_efficiency'),
+    ('Whoop', 'whoop_total_energy'),
+    ('Whoop', 'whoop_skin_temperature'),
+    ('Whoop', 'whoop_sleep_debt'),
+    ('Whoop', 'whoop_sleep_consistency'),
 })
 
 # A seeded row whose destination this seed has since changed: (vocabulary, code)
