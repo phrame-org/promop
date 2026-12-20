@@ -8854,7 +8854,10 @@ def recompute_formula_field(field_formula) -> int:
     )
     for patient_pk in patient_ids:
         with transaction.atomic():
-            patient_info = PatientRecord.objects.select_for_update().get(pk=patient_pk)
+            try:
+                patient_info = PatientRecord.objects.select_for_update().get(pk=patient_pk)
+            except PatientRecord.DoesNotExist:
+                continue
             changed_fields = _apply_active_field_formulas(patient_info)
             if not changed_fields:
                 continue

@@ -572,6 +572,24 @@ def test_invalid_active_malignancies_formula_does_not_break_recompute(editor):
     assert record.no_other_active_malignancies is True
 
 
+def test_malformed_stored_malignancies_stay_conflicted(editor):
+    record, _ = editor
+    record.active_malignancies = 'two, malignancies'
+    record.save(update_fields=['active_malignancies'])
+    response = answer(editor, MALIGNANCIES, 'confirm_negative')
+    assert response.status_code == 200, response.data
+    assert response.data['value'] is None
+    assert response.data['conflicted'] is True
+    record = PatientRecord.objects.get(pk=record.pk)
+    _compute_derived_fields(record)
+    assert record.no_other_active_malignancies is None
+    record.active_malignancies = 'two, malignancies'
+    record.save(update_fields=['active_malignancies'])
+    response = answer(editor, MALIGNANCIES, 'withdraw')
+    assert response.status_code == 200, response.data
+    assert response.data['value'] is None
+
+
 def test_repeated_confirmation_keeps_original_provenance(editor):
     record, _ = editor
     original_time = timezone.now() - timedelta(days=5)

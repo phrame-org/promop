@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react';
+import { useSyncExternalStore, useState, type ComponentProps } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ExplicitAnswerActions from './ExplicitAnswerActions';
@@ -223,6 +223,40 @@ describe('explicit negative answers', () => {
   });
 });
 
+
+describe('explicit answer shared editors', () => {
+  it('refreshes another mounted editor when a confirmation is published', async () => {
+    let confirmed = false;
+    const name = 'no_other_active_malignancies';
+    const client = {
+      get: vi.fn(async () => ({ data: { value: true, confirmed, source: [] } })),
+      post: vi.fn(async () => {
+        confirmed = true;
+        return { data: { value: true, confirmed, source: [] } };
+      }),
+    };
+    const store = new PatientFormStore(client as never, '');
+    store.applyServerValues({ [name]: false });
+    function Editor() {
+      const { values } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+      return <ExplicitAnswerActions store={store} personId={42} name={name}
+        endpoint="negative-answer" value={values[name]} actions={NEGATIVE.actions}
+        actionLabels={NEGATIVE.actionLabels}
+        onSaved={(values) => store.applyServerValues(values)} />;
+    }
+    render(<><Editor /><Editor /></>);
+    await waitFor(() => expect(
+      screen.getAllByRole('button', { name: 'Confirm no other active malignancies' })[0],
+    ).toBeEnabled());
+    fireEvent.click(screen.getAllByRole('button', {
+      name: 'Confirm no other active malignancies',
+    })[0]);
+
+    await waitFor(() => expect(
+      screen.getAllByRole('button', { name: 'Withdraw confirmation' }),
+    ).toHaveLength(2));
+  });
+});
 
 describe('explicit answers travel on the editor connection (#2606 review)', () => {
   it('uses the store client, not the module-level transport', async () => {

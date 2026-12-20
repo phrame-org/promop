@@ -32,7 +32,9 @@ def derived_value(record, field):
     source = source_value(record, field)
     if field == 'no_active_infection_status':
         return None if source is None else not source
-    return None if source is None else len(source) <= 1
+    if source is None or not isinstance(source, (list, tuple)):
+        return None
+    return len(source) <= 1
 
 
 def contradicts_source(field, source):
@@ -49,8 +51,12 @@ def contradicts_source(field, source):
         except ValidationError:
             return bool(source)
     if field == 'no_other_active_malignancies':
-        if not isinstance(source, (list, tuple)):
+        if source is None:
             return False
+        if not isinstance(source, (list, tuple)):
+            # Malformed stored data cannot prove "no other active malignancy";
+            # keep the attestation conflicted/unknown until corrected.
+            return True
         return len(source) > 1
     raise ValueError(f'Unsupported explicit negative answer field: {field}')
 

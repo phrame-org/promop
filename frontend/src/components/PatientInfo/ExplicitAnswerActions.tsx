@@ -78,21 +78,25 @@ export default function ExplicitAnswerActions({
   } | null>(null);
   const snapshot = loaded?.key === queryKey ? loaded.data : null;
   const loadError = loadFailure?.key === queryKey ? loadFailure.message : '';
-  // A successful POST already returned the new snapshot; when onSaved applies
-  // that value to the record, do not immediately re-fetch and risk hiding the
-  // acknowledged answer behind a transient GET failure.
-  const loadedRef = useRef(loaded);
-  loadedRef.current = loaded;
+  // A successful POST already returned the new snapshot; when this editor's
+  // onSaved applies that value to the record, do not immediately re-fetch and
+  // risk hiding the acknowledged answer behind a transient GET failure. Only
+  // the editor that made the POST skips, not another mounted editor seeing the
+  // shared record value change.
+  const acknowledgedRef = useRef<{ key: string; token: number } | null>(null);
+  const ackTokenRef = useRef(0);
   const seenValueRef = useRef({ key: queryKey, value });
 
   useEffect(() => {
     const previous = seenValueRef.current;
     seenValueRef.current = { key: queryKey, value };
     const valueChanged = previous.key !== queryKey || previous.value !== value;
-    const current = loadedRef.current;
-    if (valueChanged && current?.key === queryKey && current.data.value === value) {
+    const acknowledged = acknowledgedRef.current;
+    if (valueChanged && acknowledged?.key === queryKey) {
+      acknowledgedRef.current = null;
       return undefined;
     }
+    if (acknowledged) acknowledgedRef.current = null;
     let cancelled = false;
     const load = store
       ? store.explicitAnswerState(personId, endpoint, name) as Promise<ExplicitAnswerState>
@@ -159,6 +163,8 @@ export default function ExplicitAnswerActions({
           clinicalUrl(`/v1/patient-records/${personId}/${endpoint}/`), payload,
         )).data;
       setLoaded({ key: queryKey, data });
+      ackTokenRef.current += 1;
+      acknowledgedRef.current = { key: queryKey, token: ackTokenRef.current };
       await onSaved({ [name]: data.value });
       setMessage({
         text: data.conflicted
