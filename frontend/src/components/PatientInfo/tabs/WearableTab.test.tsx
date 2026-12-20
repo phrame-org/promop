@@ -785,6 +785,8 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     return view;
   }
+  afterEach(() => { window.history.replaceState({}, '', '/'); });
+  const openTab = (key: string) => fireEvent.click(screen.getByTestId(`wearable-subtab-${key}`));
 
   it('marks a metric that has a value and no provisional mark Accepted', async () => {
     await renderMarked({ median_daily_steps_30d: 8000 });
@@ -802,8 +804,9 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
     );
 
     expect(screen.getByTestId('provisional-median_daily_steps_30d').textContent).toBe('Provisional 70%');
-    expect(screen.getByTestId('provisional-vo2_max_avg_30d').textContent).toBe('Provisional 80%');
     expect(screen.queryByTestId('accepted-median_daily_steps_30d')).not.toBeInTheDocument();
+    openTab('heart');
+    expect(screen.getByTestId('provisional-vo2_max_avg_30d').textContent).toBe('Provisional 80%');
     expect(screen.queryByTestId('accepted-vo2_max_avg_30d')).not.toBeInTheDocument();
     // The value beside them came in under an approved mapping.
     expect(screen.getByTestId('accepted-resting_heart_rate_avg_30d')).toBeInTheDocument();
@@ -815,9 +818,12 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
       { deep_sleep_hours_avg_30d: 70, systolic_bp_avg_30d: 70 },
     );
 
+    openTab('sleep');
     expect(screen.getByTestId('provisional-deep_sleep_hours_avg_30d').textContent).toBe('Provisional 70%');
+    openTab('heart');
     expect(screen.getByTestId('provisional-systolic_bp_avg_30d').textContent).toBe('Provisional 70%');
     expect(screen.getByTestId('accepted-heart_rate_max_avg_30d')).toBeInTheDocument();
+    openTab('body');
     expect(screen.getByTestId('accepted-body_fat_pct_avg_30d')).toBeInTheDocument();
   });
 
@@ -830,6 +836,7 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
       expect(screen.queryByTestId(`accepted-${name}`)).not.toBeInTheDocument();
       expect(screen.queryByTestId(`provisional-${name}`)).not.toBeInTheDocument();
     }
+    openTab('heart');
     expect(screen.getAllByText('Accepted')).toHaveLength(1);
   });
 
@@ -1310,5 +1317,20 @@ describe('WearableTab — Oura Ring export (#2889)', () => {
     expect(button).toBeDisabled();
     await act(async () => { finish({ data: { samples_created: 1, duplicates_skipped: 0 } }); });
     expect(within(ouraSection()).getByRole('button', { name: 'Choose Oura export' })).toBeEnabled();
+  });
+});
+
+
+describe('WearableTab — sub-tabs', () => {
+  it('shows one section at a time, remembers the choice in the address, and hides Gait without data', async () => {
+    window.history.replaceState({}, '', '/?wtab=sleep');
+    render(<WearableTab formData={{ person_id: 5, sleep_duration_hours_avg_30d: 7 }} onChange={vi.fn()} />);
+    expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('wearable-subtab-gait')).toBeNull();
+    expect(screen.queryByTestId('section-Activity & Energy (30-Day)')).toBeNull();
+    fireEvent.click(screen.getByTestId('wearable-subtab-workouts'));
+    expect(new URLSearchParams(window.location.search).get('wtab')).toBe('workouts');
+    expect(screen.queryByText('Avg Sleep Duration (hours)')).toBeNull();
+    window.history.replaceState({}, '', '/');
   });
 });
