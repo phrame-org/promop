@@ -118,7 +118,8 @@ def from_phone(item, device_type: str) -> WorkoutDraft | None:
     pick = lambda *names: next((v for n in names for v in (figures.get(n), item.get(n)) if v is not None), None)  # noqa: E731
     identity = item.get('id')
     if not isinstance(identity, str) or not identity.strip():
-        identity = hashlib.sha256(f'{start}|{end}'.encode()).hexdigest()[:32]
+        kind = item.get('type') or item.get('activityType') or ''
+        identity = hashlib.sha256(f'{start}|{end}|{kind}|{item.get("source")}'.encode()).hexdigest()[:32]
     return _draft(
         PHONE_SOURCE.get(device_type, HEALTH_CONNECT), identity,
         item.get('type') or item.get('activityType'), start, end,
@@ -169,7 +170,9 @@ def from_garmin(activities) -> list[WorkoutDraft]:
         if not isinstance(item, dict):
             continue
         kind = item.get('activityType')
-        started = item.get('startTimeGMT')
+        # GMT when Garmin sends it; else the local time, read as UTC (the existing day reader
+        # uses ``startTimeLocal``, and the real shape is not verified), so a session still lists.
+        started = item.get('startTimeGMT') or item.get('startTimeLocal')
         start = _instant(started.replace(' ', 'T') if isinstance(started, str) else None)
         seconds = _num(item.get('duration'))
         draft = _draft(GARMIN, item.get('activityId') or '',
@@ -212,6 +215,7 @@ def store(person, drafts) -> int:
         elif any(getattr(row, name) != value for name, value in values.items()):
             for name, value in values.items():
                 setattr(row, name, value)
+            row.updated_at = timezone.now()     # bulk_update does not run auto_now
             changed.append(row)
     WearableWorkout.objects.bulk_create(new, ignore_conflicts=True)
     if changed:

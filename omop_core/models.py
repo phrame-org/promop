@@ -3851,6 +3851,9 @@ class OpenWearablesDay(models.Model):
         ]
         indexes = [models.Index(fields=['closed', 'updated_at'], name='ix_ow_day_open_age')]
 
+    def __str__(self):
+        return f'{self.device_type} {self.metric_key} {self.day} of connection {self.connection_id}'
+
 
 class WearableWorkout(models.Model):
     """One recorded activity from one device: a run, a ride, a strength session.
@@ -3887,7 +3890,7 @@ class WearableWorkout(models.Model):
         indexes = [models.Index(fields=['person', '-start'], name='ix_wearable_workout_person')]
 
     def __str__(self):
-        return f'{self.device_type} {self.metric_key} {self.day} of connection {self.connection_id}'
+        return f'{self.source} {self.activity_type} {self.start:%Y-%m-%d %H:%M} of person {self.person_id}'
 
 
 class TherapyHistoryAttestation(models.Model):
