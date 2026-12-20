@@ -136,12 +136,32 @@ def test_each_device_names_a_metric_its_own_way():
     assert wearable_rows.device_codes('fitbit', ['steps']) == {}
 
 
+def test_the_nights_awake_in_bed_and_efficiency_have_a_code_on_each_phone_and_no_other_devices():
+    """#3309: filed under the sleep record's code plus a suffix, never a bare key."""
+    keys = ['sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency']
+    apple = wearable_rows.device_codes('apple', keys)
+    android = wearable_rows.device_codes('android', keys)
+    assert {k: c.source_code for k, c in apple.items()} == {
+        'sleep_awake': 'HKCategoryTypeIdentifierSleepAnalysis#awake',
+        'sleep_time_in_bed': 'HKCategoryTypeIdentifierSleepAnalysis#in_bed',
+        'sleep_efficiency': 'HKCategoryTypeIdentifierSleepAnalysis#efficiency'}
+    assert {k: c.source_code for k, c in android.items()} == {
+        'sleep_awake': 'SleepSessionRecord#awake', 'sleep_time_in_bed': 'SleepSessionRecord#in_bed',
+        'sleep_efficiency': 'SleepSessionRecord#efficiency'}
+    from omop_core.services.patient_record_service import _wearable_device
+    assert {_wearable_device(c.source_code) for c in apple.values()} == {'apple'}
+    assert {_wearable_device(c.source_code) for c in android.values()} == {'android'}
+    assert {k: c.source_code for k, c in wearable_rows.device_codes('garmin', keys).items()} == {k: k for k in keys}
+    assert not {c.source_code for c in apple.values()} & {c.source_code for c in android.values()}
+
+
 def test_an_android_phone_files_nothing_under_another_devices_spelling():
     """Every metric the Android reader can emit has a Health Connect code of its
     own (#3057). Under the bare metric key, which is Garmin's code, a patient
     with both devices has one device's rows read, and replaced, as the other's."""
     emitted = (set(open_wearables._ANDROID_TYPE_MAP.values()) | {'sleep_duration'}
-               | set(open_wearables.SLEEP_STAGE_METRICS.values()) | {'workout_minutes', 'workout_count'})
+               | set(open_wearables.SLEEP_STAGE_METRICS.values()) | {'workout_minutes', 'workout_count'}
+               | {'sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'})
     assert emitted <= set(wearable_rows.HEALTH_CONNECT_CODES), sorted(
         emitted - set(wearable_rows.HEALTH_CONNECT_CODES))
     android = wearable_rows.device_codes('android', sorted(emitted))
