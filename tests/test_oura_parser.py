@@ -219,3 +219,14 @@ def test_efficiency_energy_temperature_and_breathing_are_read_once_a_day():
 def test_a_readiness_row_without_a_temperature_gives_none():
     assert by_metric(oura_parser.samples_from_documents(
         {'readiness': [{'day': '2026-11-20', 'score': 80, 'temperature_deviation': None}]})) == {}
+
+
+def test_todays_partial_total_energy_is_not_counted():
+    from omop_core.services.oura_parser import samples_from_documents
+    docs = {'activity': [
+        {'day': '2026-12-18', 'steps': 5000, 'active_calories': 300, 'total_calories': 2400},
+        {'day': '2026-12-19', 'steps': 120, 'active_calories': 10, 'total_calories': 800},
+    ]}
+    got = {(s.metric_key, s.date) for s in samples_from_documents(docs, today=date(2026, 12, 19))}
+    assert ('total_energy', date(2026, 12, 18)) in got
+    assert ('total_energy', date(2026, 12, 19)) not in got

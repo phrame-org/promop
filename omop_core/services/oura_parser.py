@@ -124,7 +124,7 @@ def _spo2(raw) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def _collect(kind: str, rows, daily, sleep_sessions) -> None:
+def _collect(kind: str, rows, daily, sleep_sessions, today=None) -> None:
     for row in rows:
         day = _day(row.get('day'))
         if day is None:
@@ -139,7 +139,9 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             # Oura's total_calories is the day's whole expenditure, active
             # energy included, so what is left is the basal part.
             total = _number(row.get('total_calories'))
-            if total:
+            # Today's total is a partial day (800 kcal at 9 am): it would pull the 30-day mean
+            # down, so it waits for tomorrow's sync, as WHOOP's open cycle does.
+            if total and (today is None or day < today):
                 daily['total_energy'][day] = [total]
             if total and calories is not None and total > calories:
                 daily['basal_energy'][day] = [total - calories]
@@ -307,7 +309,7 @@ def samples_from_documents(documents: dict[str, list], today: date | None = None
     sleep_sessions: dict[date, list[dict]] = defaultdict(list)
     for kind, items in documents.items():
         if kind in ('activity', 'sleep', 'spo2', 'vo2', 'readiness'):
-            _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions)
+            _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions, today)
     _collect_heartrate([i for i in documents.get('heartrate') or () if isinstance(i, dict)], today, daily)
     _collect_workouts([i for i in documents.get('workout') or () if isinstance(i, dict)], daily)
     return _samples(daily, sleep_sessions)

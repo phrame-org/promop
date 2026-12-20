@@ -66,7 +66,6 @@ def test_seeding_twice_adds_nothing(concepts):
 
 
 def test_temperature_and_its_deviation_are_two_metrics_with_no_thirty_day_field():
-    stored = {metric for fields in WEARABLE_METRIC_FIELDS.values() for metric in (fields,)}
     assert 'skin_temperature' in WEARABLE_DEVICE_ONLY_METRICS
     assert 'skin_temperature_deviation' in WEARABLE_DEVICE_ONLY_METRICS
     # A field takes two devices reporting the metric; these have one each.
@@ -74,7 +73,6 @@ def test_temperature_and_its_deviation_are_two_metrics_with_no_thirty_day_field(
     assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature']['code'] == '39106-0'
     assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature']['devices'] == ('whoop',)
     assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature_deviation']['devices'] == ('oura',)
-    assert stored
 
 
 def test_the_two_shared_metrics_have_fields_and_codes():
@@ -84,8 +82,18 @@ def test_the_two_shared_metrics_have_fields_and_codes():
     assert WEARABLE_METRIC_FIELDS['total_energy'][0][0] == 'total_energy_per_day_30d'
 
 
+# Literal expectations, not read back from the dict under test: a wrong unit or bound fails here.
+STORED_ONLY = {
+    'skin_temperature': ('Cel', (25.0, 42.0)),
+    'skin_temperature_deviation': ('Cel', (-10.0, 10.0)),
+    'breathing_disturbance_index': ('{events}/h', (0.0, 200.0)),
+    'sleep_debt': ('h', (0.0, 24.0)),
+    'sleep_consistency': ('%', (0.0, 100.0)),
+}
+
+
 def test_every_stored_only_metric_has_a_unit_and_bounds():
-    for key, row in WEARABLE_DEVICE_ONLY_METRICS.items():
-        assert WEARABLE_DEVICE_ONLY_UNITS[key] == row['unit']
-        low, high = WEARABLE_ARTIFACT_BOUNDS[key]
-        assert low < high
+    assert set(WEARABLE_DEVICE_ONLY_METRICS) == set(STORED_ONLY)
+    for key, (unit, bounds) in STORED_ONLY.items():
+        assert WEARABLE_DEVICE_ONLY_UNITS[key] == unit, key
+        assert tuple(WEARABLE_ARTIFACT_BOUNDS[key]) == bounds, key

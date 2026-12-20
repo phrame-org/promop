@@ -939,7 +939,8 @@ Design choices:
 **Not available through the SDK**, so nothing is mapped: exercise minutes,
 stand minutes, walking heart rate average, environmental and headphone audio
 levels, AFib burden and ECG. (Exercise minutes and walking heart rate arrive
-only from an `export.zip`.)
+only from an `export.zip`. The web no longer shows or sends the exercise-minutes
+30-day field, #3290; the server still stores it.)
 
 **What a phone sends that is not read** is counted per HealthKit type on the
 connection (`unrecognized_types`: records, first and last seen; no values) and

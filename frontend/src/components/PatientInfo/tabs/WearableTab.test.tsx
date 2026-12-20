@@ -842,8 +842,12 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
 
   it('does not show an activity trend tile', async () => {
     await renderMarked({ activity_trend_30d: 'stable', median_daily_steps_30d: 9000 });
-    expect(screen.queryByText('Activity Trend')).not.toBeInTheDocument();
+    // Whatever the label or marker: no tile, accepted or provisional, carries the field,
+    // and nothing on the tab mentions a trend.
+    expect(screen.queryByText(/trend/i)).not.toBeInTheDocument();
     expect(screen.queryByTestId('accepted-activity_trend_30d')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('provisional-activity_trend_30d')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-testid*="activity_trend"]')).toBeNull();
     expect(screen.getByTestId('accepted-median_daily_steps_30d')).toBeInTheDocument();
   });
 

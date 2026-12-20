@@ -352,8 +352,8 @@ So PROMOP materializes the answer. `_get_wearable_data` derives twenty-one flat 
 | Column | Derivation |
 |---|---|
 | `median_daily_steps_30d` | median of daily step totals |
-| `active_minutes_per_day_30d` | mean of daily active-minute totals |
-| `activity_trend_30d` | first vs. second half of window: `improving` / `stable` / `declining` / `insufficient_data` |
+| `active_minutes_per_day_30d` | mean of daily active-minute totals (stored; no longer shown or sent to Claude, #3290) |
+| `activity_trend_30d` | first vs. second half of window: `improving` / `stable` / `declining` / `insufficient_data` (stored; no longer shown or sent to Claude, #3287) |
 | `resting_heart_rate_avg_30d` | mean of daily means |
 | `hrv_sdnn_avg_30d` | mean of daily means — Apple only |
 | `hrv_rmssd_avg_30d` | mean of daily means — Garmin (and Fitbit/Whoop/Oura when they land) |
@@ -413,6 +413,8 @@ how much to trust it, and act — without knowing anything about the device that
 Functional decline is one of the strongest signals in oncology, and one of the worst-captured.
 ECOG performance status is assessed at clinic visits, by different clinicians, on a five-point
 scale, weeks apart. Between visits there is nothing.
+
+> **Note:** `activity_trend_30d` is still computed and stored but is no longer shown on the tab or sent to Claude (#3287); the steps tile's chart carries the same signal.
 
 `median_daily_steps_30d` and `activity_trend_30d` are a continuous, objective proxy measured every
 day the patient wears the device. `activity_trend_30d = 'declining'` on a patient two cycles into
