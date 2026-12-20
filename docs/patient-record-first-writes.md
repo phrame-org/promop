@@ -413,6 +413,14 @@ Because the pair stays pending until one of those events, an older dated pair
 remains the record's current answer even though its fact is history — the
 editor must not promise otherwise.
 
+A pending condition-code edit has a similar server-managed memory after a failed
+combined title/code projection. When the old title-only `ConditionOccurrence` is
+withdrawn, `PatientRecord.pending_condition_onsets` keeps its onset keyed by the
+pending code field, author type, target concept and latest `RecordRevision`. A
+matching retry uses that date only when it creates a new occurrence; candidate
+reuse, sentinel upgrades and retirement are unchanged. A successful projection
+or a superseding code edit or clear expires the entry (#3282).
+
 ## Frontend Simplification
 
 ### Before (split brain)
