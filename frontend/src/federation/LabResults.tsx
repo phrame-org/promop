@@ -9,7 +9,7 @@ import { EditMeasurementDialog } from "@/components/labs/EditMeasurementDialog";
 import { LabValueCard } from "@/components/labs/LabValueCard";
 import { StatusDot } from "@/components/labs/StatusDot";
 import { DataSourceBadge } from "@/components/labs/DataSourceBadge";
-import { fmtNum, formatShortDate } from "@/lib/format";
+import { fmtNum, formatShortDate, labValueText } from "@/lib/format";
 import { LabTrendChart } from "@/components/labs/LabTrendChart";
 import { LoadingIndicator } from "@/components/labs/LoadingIndicator";
 import { PaginationControls } from "@/components/labs/PaginationControls";
@@ -94,7 +94,7 @@ function ResultDetail({
             Latest:{" "}
             <span className="font-mono text-foreground">
               {formatValue(latest)}
-              {displayUnitLabel(unit) && ` ${displayUnitLabel(unit)}`}
+              {displayUnitLabel(unit, conceptCode) && ` ${displayUnitLabel(unit, conceptCode)}`}
             </span>
             {latest.measured_at && (
               <span className="ml-2 text-xs">· {formatShortDate(latest.measured_at)}</span>
@@ -108,7 +108,7 @@ function ResultDetail({
           <CardContent className="p-4">
             {/* The chart filters measurements by this exact string: the raw
                 unit keeps working; only the text a reader sees is mapped. */}
-            <LabTrendChart values={values} unit={unit} />
+            <LabTrendChart values={values} unit={unit} conceptCode={conceptCode} />
           </CardContent>
         </Card>
       )}
@@ -128,13 +128,13 @@ function ResultDetail({
                 <li key={r.measurement_id} className="flex items-center gap-3 px-4 py-3">
                   {r.normalized?.error && <span role="status" className="text-xs text-amber-700">Unit conversion unavailable: {r.normalized.error}</span>}
                   <div className="min-w-0 flex-1">
-                    {r.original && <p className="text-xs text-muted-foreground">Original: {formatValue(r.original)} {displayUnitLabel(r.original.unit) || "(unit missing)"}</p>}
+                    {r.original && <p className="text-xs text-muted-foreground">Original: {formatValue(r.original)} {displayUnitLabel(r.original.unit, conceptCode) || "(unit missing)"}</p>}
                     <div className="flex items-baseline gap-2">
                       <span className="font-mono text-sm text-foreground">
                         {formatValue(r)}
                       </span>
-                      {displayUnitLabel(r.unit) && (
-                        <span className="text-xs text-muted-foreground">{displayUnitLabel(r.unit)}</span>
+                      {displayUnitLabel(r.unit, conceptCode) && (
+                        <span className="text-xs text-muted-foreground">{displayUnitLabel(r.unit, conceptCode)}</span>
                       )}
                       <StatusDot status={r.status} />
                     </div>
@@ -408,6 +408,5 @@ export function LabResults({
 export default LabResults;
 
 function formatValue(r: LabResultValue): string {
-  if (r.value != null) return String(Number(Number(r.value).toFixed(2)));
-  return r.value_string || "—";
+  return labValueText(r.value, r.value_string);
 }

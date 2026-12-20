@@ -90,6 +90,22 @@ class Command(BaseCommand):
             bundle = json.load(f)
         if bundle.get('resourceType') != 'Bundle':
             raise CommandError('File must be a FHIR Bundle')
+        # Refuse an over-long race/ethnicity before --wipe-existing can delete
+        # the organization's current data.
+        from omop_core.services.demographics import (
+            normalize_demographic_source, normalize_race_source,
+        )
+        from omop_core.services.write_refusal import WriteRefused
+        for entry in bundle.get('entry', []):
+            resource = entry.get('resource') or {}
+            if resource.get('resourceType') != 'Patient':
+                continue
+            ext_data = self._parse_patient_extensions(resource)
+            try:
+                normalize_race_source(ext_data.get('race'))
+                normalize_demographic_source('ethnicity', ext_data.get('ethnicity'))
+            except WriteRefused as exc:
+                raise CommandError(str(exc)) from exc
 
         # ── Get user ────────────────────────────────────────────────────
         close_old_connections()
@@ -463,6 +479,12 @@ class Command(BaseCommand):
 
             # Extract extensions
             ext_data = self._parse_patient_extensions(patient_res)
+            from omop_core.services.demographics import (
+                normalize_demographic_source, normalize_race_source,
+            )
+            race_source_value = normalize_race_source(ext_data.get('race'))
+            ethnicity_source_value = normalize_demographic_source(
+                'ethnicity', ext_data.get('ethnicity'))
 
             # Location
             loc_id = _next(_li)
@@ -490,8 +512,8 @@ class Command(BaseCommand):
                 month_of_birth=mob,
                 day_of_birth=dob,
                 location_id=loc_id,
-                race_source_value=ext_data.get('race', '')[:50] or None,
-                ethnicity_source_value=ext_data.get('ethnicity', '')[:50] or None,
+                race_source_value=race_source_value,
+                ethnicity_source_value=ethnicity_source_value,
             )
             persons.append(person)
 

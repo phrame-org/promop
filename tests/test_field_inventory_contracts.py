@@ -10,6 +10,25 @@ def field(name, category='needs-concept-set'):
     return row
 
 
+def test_frontend_catalog_provider_rows_route_to_reference_catalog():
+    category = inventory_row('frontend_provider', 'GeneralTab.tsx:map', 'BC', 'Breast Cancer',
+                             value='BC', owner='#1228')
+    category['reference_table'] = 'disease_category_choice'
+    disease = inventory_row('frontend_provider', 'GeneralTab.tsx:map', 'Other', 'Other',
+                            field='disease', value='Other', owner='#1228')
+    disease['reference_table'] = 'disease_category_mapping'
+    result = implementation_contracts([category, disease], {}, [], {})
+    assert category['implementation_contract']['status'] == 'existing_reference_catalog'
+    assert category['implementation_contract']['destinations'] == ['reference_tables.disease_category_choice']
+    assert category['implementation_contract']['implementation_owners'] == ['#1228']
+    assert category['disposition'] == 'needs_review'
+    assert disease['implementation_contract']['status'] == 'field_destination_recorded'
+    assert disease['implementation_contract']['destinations'] == [
+        'disease', 'reference_tables.disease_category_mapping']
+    assert disease['implementation_contract']['implementation_owners'] == ['#1228']
+    assert result['unresolved_row_ids'] == []
+
+
 def test_shared_fragment_keeps_typed_identity_and_all_source_context_routes():
     row = inventory_row('cancerbot_source', 'stages:literal:0', 0, 'Unknown', value=0)
     original = deepcopy(row)

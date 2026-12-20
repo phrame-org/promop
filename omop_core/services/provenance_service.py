@@ -338,7 +338,8 @@ def _lookup_condition(person: Person, entry: FieldProvenance) -> list[dict]:
     # Order so the "selected" row (latest or earliest) is always at index 0.
     order = "condition_start_date" if entry.selection_rule == "earliest" else "-condition_start_date"
     qs = (
-        ConditionOccurrence.objects.filter(person=person, confidence__isnull=True)
+        ConditionOccurrence.objects.filter(
+            person=person, is_erroneous=False, confidence__isnull=True)
         .select_related("condition_concept")
         .order_by(order)
     )

@@ -179,6 +179,7 @@ def test_a_non_approvers_recipe_edit_is_curator_and_keeps_the_reviewer():
     ('', ''),
     ('field-suggest v1 (reviewed)', 'field-suggest v1 (reviewed)'),
     ('genomics-catalog v2', 'genomics-catalog v2'),
+    ('migration 0394 (#3126)', 'migration 0394 (#3126)'),
 ])
 def test_portable_provenance_drops_people_only(stored, portable):
     from omop_core.services.field_mapping_provenance import portable_provenance

@@ -392,22 +392,22 @@
     },
     {
       "field_name": "bone_imaging_result",
-      "concept_vocabulary_id": "LOINC",
-      "concept_code_resolved": "24646-7",
-      "concept_id": 2100000012,
-      "provenance": "system_generated",
-      "vocabulary_id": "LOINC",
-      "concept_code": "24646-7",
+      "concept_vocabulary_id": "SNOMED",
+      "concept_code_resolved": "1343575007",
+      "concept_id": 1076439,
+      "provenance": "migration 0403",
+      "vocabulary_id": "SNOMED",
+      "concept_code": "1343575007",
       "unit": "",
-      "omop_table": "Observation",
-      "source_value": "",
-      "value_kind": "",
+      "omop_table": "Procedure",
+      "source_value": "patient-record:bone_imaging_result",
+      "value_kind": "boolean",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "Corrected per SME review (#3066, CancerBot #5924): SNOMED 1343575007 \"Imaging of skeletal system\" (procedure) replaces LOINC 24646-7 \"Bone lesion XR study\". The field asks whether bone imaging was performed, irrespective of the findings; any procedure in the concept's hierarchy answers Yes, and no procedure leaves it unknown."
     },
     {
       "field_name": "bone_lesions",
@@ -449,22 +449,41 @@
     },
     {
       "field_name": "bone_only_metastasis_status",
+      "concept_vocabulary_id": "HK-Observation",
+      "concept_code_resolved": "hko:bone-only-metastasis",
+      "concept_id": 2100007903,
+      "provenance": "curator",
+      "vocabulary_id": "HK-Observation",
+      "concept_code": "hko:bone-only-metastasis",
+      "unit": "",
+      "omop_table": "observation",
+      "source_value": "hko:bone-only-metastasis",
+      "value_kind": "boolean",
+      "type_concept_id": 32817,
+      "value_vocabulary": "",
+      "multiple": false,
+      "status": "approved",
+      "reviewed_at": null,
+      "notes": "Local mint (#3068): metastatic disease restricted to bone. LA4202-3 is recurrence only; 44667-4 = Bone is presence, not exclusivity."
+    },
+    {
+      "field_name": "breastfeeding_status",
       "concept_vocabulary_id": "LOINC",
-      "concept_code_resolved": "LA4202-3",
-      "concept_id": 36309629,
+      "concept_code_resolved": "63895-7",
+      "concept_id": null,
       "provenance": "system_generated",
       "vocabulary_id": "LOINC",
-      "concept_code": "LA4202-3",
+      "concept_code": "63895-7",
       "unit": "",
-      "omop_table": "Measurement",
+      "omop_table": "Observation",
       "source_value": "",
-      "value_kind": "",
+      "value_kind": "concept",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
       "status": "approved",
-      "reviewed_at": "2026-08-28 13:14:18.166195+00:00",
-      "notes": "Auto-proposed from field suggestion."
+      "reviewed_at": null,
+      "notes": "#3065: LOINC 63895-7 \"Breastfeeding status\" (Observation). The answer is the observation's value_as_concept_id: Currently breastfeeding (36309502) or Not currently breastfeeding (36308795)."
     },
     {
       "field_name": "btk_inhibitor_refractory",
@@ -703,15 +722,15 @@
       "vocabulary_id": "LOINC",
       "concept_code": "29308-4",
       "unit": "",
-      "omop_table": "Observation",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "rejected",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "Retired in #3216: condition_code_icd_10 is written as a resolved ConditionOccurrence through the condition write path, not as a LOINC 29308-4 Observation fact."
     },
     {
       "field_name": "condition_code_snomed_ct",
@@ -722,34 +741,34 @@
       "vocabulary_id": "LOINC",
       "concept_code": "29308-4",
       "unit": "",
-      "omop_table": "Observation",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "rejected",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "Retired in #3216: condition_code_snomed_ct is written as a resolved ConditionOccurrence through the condition write path, not as a LOINC 29308-4 Observation fact."
     },
     {
       "field_name": "consent_capability",
       "concept_vocabulary_id": "SNOMED",
-      "concept_code_resolved": "405193005",
-      "concept_id": 4226675,
-      "provenance": "system_generated",
+      "concept_code_resolved": "405627000",
+      "concept_id": 4231836,
+      "provenance": "migration 0410",
       "vocabulary_id": "SNOMED",
-      "concept_code": "405193005",
+      "concept_code": "405627000",
       "unit": "",
-      "omop_table": "Observation",
-      "source_value": "",
-      "value_kind": "",
-      "type_concept_id": null,
+      "omop_table": "observation",
+      "source_value": "405627000",
+      "value_kind": "boolean",
+      "type_concept_id": 32817,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "SNOMED 405627000 Self consent (#3070). Direct polarity: Yes = consent is the patient's own. Replaces invalid LOINC 75985-6 and the proposed SNOMED 405193005 Caregiver wellbeing, which describes the caregiver."
     },
     {
       "field_name": "contraceptive_use",
@@ -931,15 +950,15 @@
       "vocabulary_id": "LOINC",
       "concept_code": "29308-4",
       "unit": "",
-      "omop_table": "ConditionOccurrence",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "approved",
-      "reviewed_at": "2026-08-25 10:11:31.694781+00:00",
-      "notes": "Auto-proposed from field suggestion."
+      "status": "rejected",
+      "reviewed_at": null,
+      "notes": "Retired in #3216: disease is written through the condition write path as a ConditionOccurrence, not as a LOINC 29308-4 Observation fact."
     },
     {
       "field_name": "disease_activity",
@@ -4135,22 +4154,22 @@
     },
     {
       "field_name": "pd_l1_assay",
-      "concept_vocabulary_id": "LOINC",
-      "concept_code_resolved": "105302-4",
-      "concept_id": 1091989,
-      "provenance": "system_generated",
-      "vocabulary_id": "LOINC",
-      "concept_code": "105302-4",
+      "concept_vocabulary_id": "HK-Observation",
+      "concept_code_resolved": "hko:pd-l1-assay-clone-version",
+      "concept_id": 2100007902,
+      "provenance": "curator",
+      "vocabulary_id": "HK-Observation",
+      "concept_code": "hko:pd-l1-assay-clone-version",
       "unit": "",
-      "omop_table": "Observation",
-      "source_value": "",
-      "value_kind": "",
-      "type_concept_id": null,
+      "omop_table": "observation",
+      "source_value": "hko:pd-l1-assay-clone-version",
+      "value_kind": "string",
+      "type_concept_id": 32817,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
-      "reviewed_at": "2026-09-03 16:51:09.697072+00:00",
-      "notes": "Auto-proposed from field suggestion."
+      "status": "approved",
+      "reviewed_at": null,
+      "notes": "Local mint (#3125): the assay clone/version, not the PD-L1 scoring method."
     },
     {
       "field_name": "pd_l1_combined_positive_score",
@@ -4294,15 +4313,15 @@
       "vocabulary_id": "SNOMED",
       "concept_code": "95210003",
       "unit": "",
-      "omop_table": "Measurement,Observation",
+      "omop_table": "",
       "source_value": "",
       "value_kind": "",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "approved",
-      "reviewed_at": "2026-09-04 10:58:41.201464+00:00",
-      "notes": "Auto-proposed from field suggestion."
+      "status": "rejected",
+      "reviewed_at": null,
+      "notes": "Retired in #2739: plasma_cell_leukemia is derived from a recorded plasma cell leukemia diagnosis (ConditionOccurrence, SNOMED 95210003), not written as a fact. The seeded omop_table \"Measurement,Observation\" was not writable."
     },
     {
       "field_name": "platelet_count",
@@ -4400,6 +4419,25 @@
       "notes": "Pre-existing condition (#723) — the question this field answers."
     },
     {
+      "field_name": "pregnancy_status",
+      "concept_vocabulary_id": "LOINC",
+      "concept_code_resolved": "82810-3",
+      "concept_id": null,
+      "provenance": "system_generated",
+      "vocabulary_id": "LOINC",
+      "concept_code": "82810-3",
+      "unit": "",
+      "omop_table": "Observation",
+      "source_value": "",
+      "value_kind": "concept",
+      "type_concept_id": null,
+      "value_vocabulary": "",
+      "multiple": false,
+      "status": "approved",
+      "reviewed_at": null,
+      "notes": "#3065: LOINC 82810-3 \"Pregnancy status\" (Observation). The answer is the observation's value_as_concept_id: Not pregnant (42530854), Pregnant (45881770) or Unknown (45877986)."
+    },
+    {
       "field_name": "pregnancy_test_date",
       "concept_vocabulary_id": "LOINC",
       "concept_code_resolved": "2106-3",
@@ -4420,12 +4458,12 @@
     },
     {
       "field_name": "pregnancy_test_result",
-      "concept_vocabulary_id": "LOINC",
-      "concept_code_resolved": "2106-3",
-      "concept_id": 3018954,
+      "concept_vocabulary_id": "SNOMED",
+      "concept_code_resolved": "250425007",
+      "concept_id": 4094448,
       "provenance": "system_generated",
-      "vocabulary_id": "LOINC",
-      "concept_code": "2106-3",
+      "vocabulary_id": "SNOMED",
+      "concept_code": "250425007",
       "unit": "",
       "omop_table": "Observation",
       "source_value": "",
@@ -4433,9 +4471,9 @@
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "#3065: \"Pregnancy test negative\" (SNOMED 250425007, Observation). Not restricted to a specimen, so it covers serum and urine tests. Yes = a documented negative test, No = not negative, Unknown = not assessed."
     },
     {
       "field_name": "pregnancy_test_result_value",
@@ -4446,15 +4484,15 @@
       "vocabulary_id": "LOINC",
       "concept_code": "2106-3",
       "unit": "",
-      "omop_table": "observation",
+      "omop_table": "",
       "source_value": "2106-3",
       "value_kind": "string",
       "type_concept_id": 32817,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "approved",
+      "status": "rejected",
       "reviewed_at": null,
-      "notes": "Seeded by migration 0160. patient_record_service already reads this field from LOINC 2106-3; the mapping lets the editor write the same fact."
+      "notes": "Retired in #3065: the free-text \"Pregnancy Test Result\" is no longer a configurable attribute. The column and its LOINC 2106-3 facts stay; only the editable mapping is withdrawn."
     },
     {
       "field_name": "prior_procedures",
@@ -4532,7 +4570,6 @@
       "reviewed_at": "2026-09-04 11:19:54.244965+00:00",
       "notes": "Auto-proposed from field suggestion."
     },
-
     {
       "field_name": "psa_ng_ml",
       "concept_vocabulary_id": "LOINC",
@@ -4592,22 +4629,22 @@
     },
     {
       "field_name": "pulmonary_function_test_result",
-      "concept_vocabulary_id": "LOINC",
-      "concept_code_resolved": "19858-0",
-      "concept_id": 3023499,
-      "provenance": "system_generated",
-      "vocabulary_id": "LOINC",
-      "concept_code": "19858-0",
+      "concept_vocabulary_id": "SNOMED",
+      "concept_code_resolved": "165016006",
+      "concept_id": 4064479,
+      "provenance": "migration 0396",
+      "vocabulary_id": "SNOMED",
+      "concept_code": "165016006",
       "unit": "",
       "omop_table": "Observation",
       "source_value": "",
-      "value_kind": "",
+      "value_kind": "boolean",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "Corrected per SME review (#3126, CancerBot #5927): SNOMED 165016006 'Lung function testing done' replaces LOINC 19858-0 'Total lung capacity by Helium single breath'. The field asks whether a pulmonary function test was done, irrespective of the result."
     },
     {
       "field_name": "qtcf_value",
@@ -5238,22 +5275,22 @@
     },
     {
       "field_name": "spleen_size",
-      "concept_vocabulary_id": "SNOMED",
-      "concept_code_resolved": "16294009",
-      "concept_id": 200527,
-      "provenance": "system_generated",
-      "vocabulary_id": "SNOMED",
-      "concept_code": "16294009",
+      "concept_vocabulary_id": "LOINC",
+      "concept_code_resolved": "32489-7",
+      "concept_id": 3012340,
+      "provenance": "migration 0396",
+      "vocabulary_id": "LOINC",
+      "concept_code": "32489-7",
       "unit": "cm",
-      "omop_table": "Observation",
+      "omop_table": "Measurement",
       "source_value": "",
-      "value_kind": "",
+      "value_kind": "number",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
-      "status": "proposed",
+      "status": "approved",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "Corrected per SME review (#3126, CancerBot #5927): LOINC 32489-7 'Spleen tip distance below costal margin' (Measurement, cm) replaces SNOMED 16294009 'Splenomegaly'. The field is a length, not a disorder."
     },
     {
       "field_name": "splenomegaly",
@@ -5714,21 +5751,21 @@
     {
       "field_name": "toxicity_grade",
       "concept_vocabulary_id": "SNOMED",
-      "concept_code_resolved": "246112005",
-      "concept_id": 4077563,
+      "concept_code_resolved": "446401000124104",
+      "concept_id": 763789,
       "provenance": "system_generated",
       "vocabulary_id": "SNOMED",
-      "concept_code": "246112005",
+      "concept_code": "446401000124104",
       "unit": "",
       "omop_table": "Observation",
       "source_value": "",
-      "value_kind": "",
+      "value_kind": "number",
       "type_concept_id": null,
       "value_vocabulary": "",
       "multiple": false,
       "status": "proposed",
       "reviewed_at": null,
-      "notes": "Auto-proposed from field suggestion."
+      "notes": "CTCAE grade finding (SNOMED 446401000124104, OMOP 763789), the parent of the CTCAE grades 1-5. Replaces generic SNOMED 246112005 'Severity' per the SME review in CancerBot #5927; the answers stay the numeric grades in value_as_number (#3104)."
     },
     {
       "field_name": "tp53_disruption",
@@ -6152,6 +6189,34 @@
       "display": "Unknown",
       "sort_order": 2,
       "codes": []
+    },
+    {
+      "field_name": "breastfeeding_status",
+      "display": "Currently breastfeeding",
+      "sort_order": 0,
+      "value": "Currently breastfeeding",
+      "codes": [
+        {
+          "code": "LA29252-6",
+          "vocabulary_id": "LOINC",
+          "display": "Currently breastfeeding",
+          "is_primary": true
+        }
+      ]
+    },
+    {
+      "field_name": "breastfeeding_status",
+      "display": "Not currently breastfeeding",
+      "sort_order": 1,
+      "value": "Not currently breastfeeding",
+      "codes": [
+        {
+          "code": "LA29253-4",
+          "vocabulary_id": "LOINC",
+          "display": "Not currently breastfeeding",
+          "is_primary": true
+        }
+      ]
     },
     {
       "field_name": "b_symptoms",
@@ -7116,6 +7181,48 @@
       ]
     },
     {
+      "field_name": "pregnancy_status",
+      "display": "Not pregnant",
+      "sort_order": 0,
+      "value": "Not pregnant",
+      "codes": [
+        {
+          "code": "LA26683-5",
+          "vocabulary_id": "LOINC",
+          "display": "Not pregnant",
+          "is_primary": true
+        }
+      ]
+    },
+    {
+      "field_name": "pregnancy_status",
+      "display": "Pregnant",
+      "sort_order": 1,
+      "value": "Pregnant",
+      "codes": [
+        {
+          "code": "LA15173-0",
+          "vocabulary_id": "LOINC",
+          "display": "Pregnant",
+          "is_primary": true
+        }
+      ]
+    },
+    {
+      "field_name": "pregnancy_status",
+      "display": "Unknown",
+      "sort_order": 2,
+      "value": "Unknown",
+      "codes": [
+        {
+          "code": "LA4489-6",
+          "vocabulary_id": "LOINC",
+          "display": "Unknown",
+          "is_primary": true
+        }
+      ]
+    },
+    {
       "field_name": "mrd_status",
       "display": "MRD Negative (10⁻⁵)",
       "sort_order": 0,
@@ -7305,6 +7412,36 @@
       "field_name": "nodes_stage",
       "display": "N3c: Supraclavicular nodes",
       "sort_order": 13,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "SP142",
+      "sort_order": 0,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "22C3",
+      "sort_order": 1,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "SP263",
+      "sort_order": 2,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "28-8",
+      "sort_order": 3,
+      "codes": []
+    },
+    {
+      "field_name": "pd_l1_assay",
+      "display": "Other",
+      "sort_order": 4,
       "codes": []
     },
     {

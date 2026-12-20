@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **7,767 source occurrences**: 420 fields and
-7,347 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,873 source occurrences**: 469 fields and
+8,404 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.
@@ -27,7 +27,7 @@ track inventory acceptance and the dependent implementation and rollout work.
 [cancerbot-reference.json](cancerbot-reference.json) contains the 44 allowlisted
 reference tables captured in one read-only transaction, reviewed provider source,
 file hashes and source revision. [cancerbot-options.json](cancerbot-options.json)
-contains 4,105 reconstructed option occurrences across 118 public lists. Source
+contains 4,145 reconstructed option occurrences across 118 public lists. Source
 code is parsed, never imported or executed. The pinned provider hash requires
 explicit review when CancerBot changes. The recorded checkout revision is not
 an assertion about CancerBot's deployed application revision.
@@ -84,15 +84,73 @@ with `npm ci` in `frontend/`. Configure `DATABASE_URL` separately for the intend
 reference database. Render staging uses `STAGING_DATABASE_URL` from the local
 environment, as documented in [Render staging](../render-staging-celery.md).
 Never put connection strings in the artifacts or command arguments.
+Before exporting from a **disposable restored reference database**, make sure
+it carries the checked-in curation fixture, naming that disposable database's
+`DATABASE_URL` explicitly and only after confirming it is not a shared
+instance: `load_field_curation` overwrites mappings and can trigger patient-data
+projection, and an unset `DATABASE_URL` falls back to `.env`'s production
+database. Never run it against a shared staging, production or stand database
+just to regenerate the inventory. Preview first, then apply to the confirmed
+disposable database:
 
 ```sh
-python manage.py export_field_mapping_inventory \
+DATABASE_URL="${REFERENCE_DATABASE_URL:?set to the disposable restored database}" \
+  python manage.py load_field_curation \
+  --input omop_core/data/field_curation_v1.json --dry-run
+
+# after confirming the target is the disposable restored database
+DATABASE_URL="${REFERENCE_DATABASE_URL:?set to the disposable restored database}" \
+  python manage.py load_field_curation \
+  --input omop_core/data/field_curation_v1.json
+```
+
+Stale seed rows on a reference database make the exported manifest disagree
+with the fixture and fail `--check`.
+
+```sh
+DATABASE_URL="${REFERENCE_DATABASE_URL:?set to the intended reference database}" \
+  python manage.py export_field_mapping_inventory \
   --cancerbot-root /path/to/cancerbot \
   --cancerbot-export docs/field-mapping-inventory/cancerbot-options.json \
   --search \
   --output docs/field-mapping-inventory/manifest.json \
   --report docs/field-mapping-inventory/coverage.md
 ```
+
+`--check` validates the checked-in manifest without a database. Every
+system-generated mapping in `omop_core/data/field_curation_v1.json` whose
+snapshot row is still a seed (blank/`system_generated` provenance) must have the
+same concept identity and table in the manifest's reference table, field row,
+candidate, existing-code evidence and any descriptor projection that names that
+concept; while the snapshot still presents it as proposed, its unit, source
+key, type and answer vocabulary, `multiple` and resolved pair are compared too.
+It also compares [coverage.md](coverage.md) with the report rendered from the
+manifest, and reports status and value-shape differences on approved seed rows
+for curator review rather than failing. CI runs it. A field added after the
+snapshot is a completeness gap a full export fills, not a drifted identity.
+
+The checked-in snapshot was regenerated in full on 2026-12-15 from a disposable
+restored reference snapshot (PROMOP dump 2026-11-02 with cb-v2 migrations
+through 0413 and the checked-in curation fixture). `generated_at`,
+`source_revisions`, `maps_to`, candidates, base descriptors and reference tables
+describe that export, including the 49 fields added since the 2026-09-14
+snapshot (`b_symptom_*`, pregnancy/breastfeeding and other later fields,
+including the internal `legacy_preserved_fields` from #3242), the `pd_l1_assay`
+clone/version mapping and answers from #3136, the approved `33914-3` LOINC
+extractor alias for `egfr_ml_min_173m2` present in the reference database, and
+the managed disease category and disease-category mapping catalogs (including
+the `DiseaseCategory` enum fallback for an empty category table). The CancerBot
+option snapshot was refreshed from the 2026-10-29 CancerBot dump at pinned
+revision `a840f8d9`.
+
+The export reports `accounting_checks_pass: false` with one remaining gap:
+`#26 field evidence missing: MM stage/progression: r_iss_stage`. The pinned
+frontend provider rules were re-reviewed on 2026-12-15 and are
+`source_provider_accounted_for`, accounting for all 16 dynamic controls
+(including the managed disease category catalogs) and the `CAPABILITY_OPTIONS`
+unresolved constant, so frontend source coverage is
+`source_providers_accounted_for`. Closing the `r_iss_stage` evidence gap is a
+separate review.
 
 The command starts a PostgreSQL `REPEATABLE READ, READ ONLY` transaction and sets
 a 45-second per-statement timeout. It queries only the explicitly selected
@@ -140,8 +198,11 @@ meanings**. Constants and their rendered controls are separate evidence.
   invalid ones as evidence. Relationship targets are also in `candidates`.
 - `search_evidence`: existing exact code/FK resolution and, with `--search`,
   case-sensitive exact name/synonym matches. At most 25 lexical matches per
-  label are attached; total matches and truncation are recorded. This is not
-  exhaustive semantic search. Zero results never creates `no_equivalent`.
+  label are attached; each lexical entry records its sorted, capped (25)
+  concept IDs in `selected_ids`, and total matches and truncation are recorded.
+  A descriptor option searches its display label and its stored canonical value
+  as separate terms. This is not exhaustive semantic search. Zero results never
+  creates `no_equivalent`.
 - `disposition`, `reason`, `owning_issue`: explicit action for every row.
   `needs_review`, `ambiguous`, `no_equivalent`, `not_applicable`,
   `requires_structured_representation`, and `verified_mapping` are separate
@@ -162,7 +223,7 @@ state. Release identities, full vocabulary metadata and version history are
 recorded separately. The snapshot date controls validity checks.
 
 `base_descriptors` captures the current backend's base writable descriptors and
-211 options, with no patient-specific authorization or patient reads. Lookup
+912 options, with no patient-specific authorization or patient reads. Lookup
 model names must belong to the exported reference-table allowlist. Custom-field
 definitions are included without creator identity. The frontend parser retains
 nested gene groups, criterion storage keys/labels and General-tab helper calls;
@@ -191,10 +252,11 @@ not be replayed.
 `priority_field_coverage` implements the per-disease audit in
 [#1311](https://github.com/healthkey-ai/promop/issues/1311). All 42 effective
 priority gene/marker fields have approved storage recipes across 51 disease
-memberships. The current parent code resolves to Observation, so the established
-Measurement-parent writer uses concept 0. The report distinguishes supported
-source-only storage from compatible standard parent candidates and incomplete
-recipes. It does not approve exact variants or gene answer concepts.
+memberships: 24 have standard Measurement parent candidates requiring review,
+and 18 retain the supported source-only Observation parent (LOINC 81252-9,
+concept 0 retained). The report distinguishes supported source-only storage from
+compatible standard parent candidates and incomplete recipes. It does not
+approve exact variants or gene answer concepts.
 
 ## Live CancerBot reference export
 
@@ -211,8 +273,8 @@ PALB1 naming is preserved as source evidence; current PRomop Genomics uses the
 reviewed PALB2 naming correction. Do not silently rename source identities or
 approve variants by label. The frozen Genomics catalog owns runtime findings.
 
-CancerBot has 94 PlannedTherapy entries and 175 eligibility links, separately
-from its 239 Therapy regimens. Planned source eligibility does not establish a
+CancerBot has 94 PlannedTherapy entries and 179 eligibility links, separately
+from its 242 Therapy regimens. Planned source eligibility does not establish a
 mapping to a PRomop regimen or administration status. The existing PRomop
 therapy, component, class, disease/round tables and mapping APIs remain authoritative
 for PRomop. This inventory never writes to them.

@@ -80,6 +80,10 @@ export const TAB_LAYOUT: TabLayout = {
           "race"
         ],
         [
+          "Please specify",
+          "race_other_detail"
+        ],
+        [
           "Ethnicity",
           "ethnicity"
         ]
@@ -112,20 +116,6 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Main Care Setting",
           "care_setting"
-        ]
-      ]
-    },
-    {
-      "title": "Organ Function",
-      "component": "GeneralTab",
-      "fields": [
-        [
-          "Hepatic adequacy",
-          "hepatic_adequacy_status"
-        ],
-        [
-          "Haematological adequacy",
-          "haematological_adequacy_status"
         ]
       ]
     },
@@ -250,6 +240,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Distant Metastasis Stage",
           "distant_metastasis_stage"
+        ],
+        [
+          "Sites of Distant Metastasis",
+          "distant_metastasis_sites"
         ],
         [
           "Bone-Only Metastasis",
@@ -588,7 +582,7 @@ export const TAB_LAYOUT: TabLayout = {
           "largest_lymph_node_size"
         ],
         [
-          "Spleen Size (cm)",
+          "Spleen Tip Distance (cm)",
           "spleen_size"
         ]
       ]
@@ -662,7 +656,7 @@ export const TAB_LAYOUT: TabLayout = {
           "splenomegaly"
         ],
         [
-          "Spleen Size (cm)",
+          "Spleen Tip Distance (cm)",
           "spleen_size"
         ],
         [
@@ -950,11 +944,11 @@ export const TAB_LAYOUT: TabLayout = {
       "component": "LabsTab",
       "fields": [
         [
-          "Pulmonary Function Test Normal",
+          "Pulmonary Function Test Done",
           "pulmonary_function_test_result"
         ],
         [
-          "Bone Imaging Normal",
+          "Bone Imaging Performed",
           "bone_imaging_result"
         ]
       ]
@@ -1056,12 +1050,16 @@ export const TAB_LAYOUT: TabLayout = {
           "pregnancy_test_date"
         ],
         [
-          "Pregnancy Test Result",
-          "pregnancy_test_result_value"
-        ],
-        [
           "Negative Pregnancy Test Result",
           "pregnancy_test_result"
+        ],
+        [
+          "Pregnancy Status",
+          "pregnancy_status"
+        ],
+        [
+          "Breastfeeding Status",
+          "breastfeeding_status"
         ],
         [
           "Using Contraceptives",

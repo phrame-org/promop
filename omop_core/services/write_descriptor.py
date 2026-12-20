@@ -37,8 +37,11 @@ from omop_core.services.mappings import (
 )
 from omop_core.services.patient_record_service import (
     DERIVED_LANGUAGE_FIELDS,
+    _ASSERTION_FIELDS,
     PATIENT_RECORD_OMOP_MAPPED_FIELDS,
+    PERFORMED_PROCEDURE_ROOT_CODES,
     _LAB_FIELD_ALIASES,
+    _snomed_descendant_ids,
 )
 from omop_core.services.blood_count_source_pairs import (
     PAIRS as COUNT_SOURCE_PAIRS,
@@ -336,6 +339,7 @@ _PROFILE_REPLACEABLE = {
     'email': 'email',
     'phone_number': 'phone_number',
     'facility_name': 'facility_name',
+    'race_other_detail': 'race_other_detail',
     'validated': 'validated',
     'validated_by': 'validated_by',
     'validation_date': 'validation_date',
@@ -471,15 +475,24 @@ _ALIAS_INPUTS = {
 # when `refresh_patient_record`/`recompute_patient_record_fields` owns its value:
 # offering it as a direct write would let a caller replace a verdict that the
 # next save recomputes, and would hide the facts that actually drive it.
+#: The fields a client can edit to move FLIPI. The age factor is the current
+#: age, from the date of birth (cancerbot-org/cancerbot#6167); `ldh_u_l` is the
+#: canonical LDH column, not the read-only legacy alias.
+FLIPI_INPUTS = [
+    'date_of_birth', 'stage', 'hemoglobin_g_dl',
+    'number_of_nodal_sites', 'ldh_u_l', 'ldh_upper_limit_normal',
+]
+
 _COMPUTED_INPUTS = {
     'gelf_criteria_status': ['gelf_criteria_options'],
-    'flipi_score': ['flipi_score_options'],
-    'flipi_risk_category': ['flipi_score_options'],
+    'flipi_score': FLIPI_INPUTS,
+    'flipi_risk_category': FLIPI_INPUTS,
     'patient_age': ['date_of_birth'],
     'bmi': ['height', 'weight'],
     'meets_crab': [
         'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-        'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions',
+        'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'hemoglobin_g_dl',
+        'bone_lesions',
     ],
     # Derived from the count bucket or a presence-only fact (#3076); the count
     # is the editable surface, and CRAB reads this when the bucket is empty.
@@ -497,16 +510,22 @@ _COMPUTED_INPUTS = {
     ],
     'measurable_disease_imwg': [
         'monoclonal_protein_serum', 'monoclonal_protein_urine',
-        'kappa_flc', 'lambda_flc',
-    ],
-    'measurable_disease_iwcll': [
-        'alc_thousand_per_ul', 'largest_lymph_node_size',
-        'splenomegaly', 'hepatomegaly',
+        'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
     ],
     'metastatic_status': ['distant_metastasis_stage'],
     'renal_adequacy_status': ['egfr_ml_min_173m2', 'serum_creatinine_mg_dl'],
     'no_active_infection_status': ['active_infection_status'],
     'no_other_active_malignancies': ['active_malignancies'],
+    # The combined pregnancy/lactation answer is computed from the two
+    # independent self-assessments (#3065), never authored: an absent or
+    # Unknown answer must not become "neither".
+    'no_pregnancy_or_lactation_status': [
+        'pregnancy_status', 'breastfeeding_status',
+    ],
+    # The free-text pregnancy lab result is read from OMOP (LOINC 2106-3) and
+    # is no longer offered as a configurable attribute (#3065). Its column,
+    # facts and derivation stay; only the write path is gone.
+    'pregnancy_test_result_value': [],
     # The HIV/hepatitis negatives were derived from the paired status fact by
     # `_latest_result`, so a direct write was replaced by the next derivation:
     # offering them as editable reported `applied` and then silently reverted
@@ -523,6 +542,11 @@ _COMPUTED_INPUTS = {
         'clonal_plasma_cells', 'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
     ],
     'disease_slug': ['disease'],
+    # A diagnosis, not a lab result (#2739): read off OMOP condition facts,
+    # never from LOINC 47082-2. There is no record field to edit (the disease
+    # title canonicalizes PCL into the MM category), so a client shows it
+    # read-only.
+    'plasma_cell_leukemia': [],
     # These two have no record component at all: they are read off OMOP condition
     # facts (SNOMED 40733004 / 363346000). Computed with no inputs, so a client
     # shows the value read-only instead of offering a field that cannot exist.
@@ -683,6 +707,7 @@ PINNED_PROJECTION_SOURCE_VALUES = frozenset(
 _LIFECYCLE_FIELDS = frozenset({
     'id', 'person', 'organization', 'created_at', 'updated_at',
     'derived_at', 'derivation_version', 'user_edited_fields', 'therapy_overrides',
+    'pending_condition_onsets', 'legacy_preserved_fields',
 })
 
 
@@ -746,14 +771,24 @@ _TRI_STATE_ANSWERS = frozenset({
 })
 
 #: Derived verdicts whose third state is a real answer too: a stored NULL means
-#: "not assessed", so the patient report prints Unknown instead of dropping the
-#: row, exactly as it does for the tri-state questions (#2830, #2876).
-_TRI_STATE_VERDICTS = frozenset({'meets_crab', 'meets_slim'})
+#: "not assessed", so the patient report keeps the row instead of dropping it
+#: (#2830, #2876). CRAB/SLiM print "Insufficient information" for that state
+#: rather than the tri-state questions' "Unknown" (#2908).
+_TRI_STATE_VERDICTS = frozenset({
+    'meets_crab', 'meets_slim',
+    # A diagnosis-derived flag with no recorded cancer is Unknown, not No
+    # (#2739), so the read-only surface must show the third state.
+    'plasma_cell_leukemia',
+    # Computed from two self-assessments (#3065): an unanswered or explicit
+    # Unknown answer is Unknown, not confirmation that the patient is neither
+    # pregnant nor breastfeeding.
+    'no_pregnancy_or_lactation_status',
+})
 
 #: The question a host without its own label shows. The medication column's name
 #: reads as a negation while Yes means "takes medication"; pregnancy is a
-#: negative-result question. The two test-done labels are part of the follow-up
-#: wording change ("Normal" -> "Done").
+#: negative-result question. The test-done fields take their labels from the
+#: shared form's FORM_LABELS ("Normal" -> "Done", #3126 and #3066).
 _TRI_STATE_LABELS = {
     'pregnancy_test_result': 'Negative pregnancy test result?',
     # The column stores the negation: True = no concomitant medication.
@@ -803,17 +838,13 @@ def mapping_table_is_writable(omop_table):
 # entry is a claim that a value written to its recipe comes back; where the
 # recipe is incomplete the claim is false, and a box that accepts input and
 # silently drops it is worse than one that says why it is disabled.
-_WRITE_RECIPE_INCOMPLETE = {
-    'bone_only_metastasis_status': (
-        'Derivation looks for an Observation whose concept name contains "bone '
-        'only metastas", while the mapping here names a Measurement with a '
-        'different concept. A write against it lands in the wrong table under '
-        'the wrong concept and is not read back.'
-    ),
-}
+#
+# Empty since #3068: bone_only_metastasis_status, the last entry, now has a
+# local concept that the assertion reader reads back.
+_WRITE_RECIPE_INCOMPLETE = {}
 
 def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mappings=None,
-                    genetic_recipes=None, set_mappings=None):
+                    genetic_recipes=None, set_mappings=None, rejected_fields=None):
     """Editable entries built from reviewer-approved concept mappings.
 
     The curation interface records a decision per field; this is what acts on
@@ -836,10 +867,12 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
     # their status, so they are collected into *genomics_recipes* when given.
     fetched = list(
         FieldConceptMapping.objects
-        .filter(Q(status='approved') | Q(field_name__startswith='genomics_')
+        .filter(Q(status='approved') | Q(status='rejected')
+                | Q(field_name__startswith='genomics_')
                 | Q(field_name__in=CLINICAL_INPUT_FIELDS))
         .exclude(wrong_breast_field_mappings())
-        .exclude(Q(omop_table='') & ~Q(field_name__in=CLINICAL_INPUT_FIELDS))
+        .exclude(Q(omop_table='') & ~Q(field_name__in=CLINICAL_INPUT_FIELDS)
+                 & ~Q(status='rejected'))
         .select_related('concept')
     )
     if genomics_recipes is not None:
@@ -858,6 +891,14 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
         set_mappings.update(
             {r.field_name: r for r in fetched
              if r.status == 'approved' and r.field_name in _DIRECT_MULTI_FIELDS})
+    if rejected_fields is not None:
+        # A curator's rejection must also suppress a built-in fallback recipe
+        # that names the same destination (#3070). Collected from the same read
+        # so the descriptor's query count stays flat.
+        for r in fetched:
+            if r.status == 'rejected' and r.concept_code:
+                rejected_fields.setdefault(r.field_name, set()).add(
+                    (r.vocabulary_id, r.concept_code))
     rows = [r for r in fetched if r.status == 'approved']
     # One read per distinct answer vocabulary, not one per field that uses it.
     # Four eligibility fields sharing a set is one query, the same shape the
@@ -928,6 +969,36 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
             entry['unit'] = unit
             entry['projection']['unit'] = unit
             entry['projection']['unit_concept_id'] = unit_ids.get(unit)
+        if row.field_name in PERFORMED_PROCEDURE_ROOT_CODES:
+            readable = _snomed_descendant_ids(
+                PERFORMED_PROCEDURE_ROOT_CODES[row.field_name], 'Procedure') or ()
+            if target != 'procedure' or concept_id not in readable:
+                # A fact derivation cannot read back would be acknowledged and
+                # then cleared by the next refresh; keep the answer on the record.
+                del entry['projection']
+                entry['reason'] = (
+                    'Written directly to PatientRecord. The approved concept is '
+                    'not a procedure in the SNOMED '
+                    f'{PERFORMED_PROCEDURE_ROOT_CODES[row.field_name]} hierarchy '
+                    'that derivation reads, so no projection is attempted.'
+                )
+                entries[row.field_name] = entry
+                continue
+            # A performed-procedure answer (#3066): Yes writes the procedure,
+            # which derivation reads back through the SNOMED hierarchy. No and
+            # Unknown cannot be an occurrence, so they stay pending on the
+            # record and withdraw the procedure an earlier Yes wrote. The shared
+            # form writes the record first and the procedure as its side effect.
+            entry['projection']['affirmative_only'] = True
+            entry['projection']['best_effort'] = True
+            # The answer's own key, as for the pinned recipes: a No retracts
+            # only the rows an earlier Yes wrote, never an imported procedure
+            # coded with the same SNOMED code. Derivation reads by concept.
+            entry['projection']['source_value'] = pinned_projection_source_value(row.field_name)
+            # The key alone identifies the answer's row: a No withdraws it
+            # whatever its author type or the concept a curator later mapped
+            # (#3184), and an Unknown keeps no marker.
+            entry['projection']['retract_by_answer_key'] = True
         if row.value_vocabulary and row.field_name not in _TAB_OWNED_ANSWER_SETS:
             options = titles.get(row.value_vocabulary) or ()
             if options:
@@ -944,6 +1015,14 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
                 and row.vocabulary_id == 'SNOMED' and row.concept_code == '107675007'):
             from omop_core.services.cytogenetics import descriptor as cytogenetic_descriptor
             entry = cytogenetic_descriptor(mapping_approved=True)
+        # The write path inverts a `no_*` assertion (the fact carries the
+        # presence answer the concept names). A descriptor that does not say so
+        # lets a host write the record's stored value unchanged and store the
+        # opposite clinical answer (#3070), which is invisible on the record
+        # itself. Clients that must not guess read this before writing.
+        spec = _ASSERTION_FIELDS.get(source_value) or _ASSERTION_FIELDS.get(row.concept_code)
+        if spec is not None and spec[0] == row.field_name:
+            entry['polarity'] = 'inverse' if spec[1] == 'inverse_boolean' else 'direct'
         entries[row.field_name] = entry
 
     # Attach value_concept_map for concept-valued fields so the projection
@@ -1011,6 +1090,12 @@ def get_serializer_read_only_fields():
     # pending source pair was entered. The pair write paths maintain it.
     from omop_core.services.source_pair_dates import FIELD as _PAIR_DATES_FIELD
     read_only.add(_PAIR_DATES_FIELD)
+    from omop_core.services.legacy_answer_preservation import FIELD as _LEGACY_FIELD
+    read_only.add(_LEGACY_FIELD)
+    from omop_core.services.condition_codes import (
+        PENDING_CONDITION_ONSETS_FIELD as _CONDITION_ONSETS_FIELD,
+    )
+    read_only.add(_CONDITION_ONSETS_FIELD)
     # KIND_COMPUTED: episode-derived line fields
     read_only |= _EPISODE_COMPUTED_FIELDS
     # KIND_COMPUTED: wearable aggregates + KIND_UNMAPPED: wearable metadata
@@ -1116,9 +1201,10 @@ def build_writable_field_descriptor():
     genetic_recipes = {}
     clinical_mappings = {}
     set_mappings = {}
+    rejected_mappings = {}
     curated = _curated_writes(
         choice_options, genomics_recipes, clinical_mappings, genetic_recipes,
-        set_mappings)
+        set_mappings, rejected_fields=rejected_mappings)
 
     descriptor = {}
     line_options = None
@@ -1368,6 +1454,10 @@ def build_writable_field_descriptor():
             }
             if field in _TRI_STATE_VERDICTS:
                 descriptor[field]['tri_state'] = True
+                # The column is the truth: a computed verdict's model type is
+                # what a read-only control and the plain descriptor show.
+                if _value_kind(field) == 'boolean':
+                    descriptor[field]['value_kind'] = 'boolean'
             continue
         if field in _WEARABLE_METRIC:
             metric = _WEARABLE_METRIC[field]
@@ -1467,6 +1557,13 @@ def build_writable_field_descriptor():
             continue
 
         derived = DERIVED_FIELD_TO_CODE.get(field)
+        if (derived is not None
+                and (derived[1], derived[0]) in rejected_mappings.get(field, ())):
+            # A curator rejected exactly this destination. The built-in recipe is
+            # a second route to it, so without this a later edit would still
+            # write the concept the curator refused (#3070). Another recipe for
+            # the field is independent and still applies.
+            derived = None
         if derived is not None:
             code, vocabulary, extractor = derived
             concept = derived_concepts.get((vocabulary, code))
@@ -1695,17 +1792,28 @@ def build_writable_field_descriptor():
             ),
         })
 
-    # The words the dedicated dialog asks in (#5667). `answer_labels` is
-    # already what the form descriptor shows; the trial writable descriptor
-    # carries it too, so a federated client reading only this endpoint can say
-    # "HIV Positive" / "No HIV" instead of a generic Yes/No over a polarity
-    # boundary. Metadata only: it changes no write path.
-    for positive in _NEGATED_ALIASES.values():
-        labels = BOOLEAN_ANSWERS.get(positive)
-        if labels and positive in descriptor:
-            descriptor[positive]['answer_labels'] = {
-                'true': labels[0],
-                'false': labels[1],
+    # The words the dedicated dialog asks in (#5667, #3112). `answer_labels`
+    # is already what the form descriptor shows; the plain writable descriptor
+    # carries it too, so a client reading only this endpoint (the native tab,
+    # the report) says "HIV Positive" / "No HIV" instead of a generic Yes/No
+    # over a polarity boundary. Every reviewed pair in BOOLEAN_ANSWERS is
+    # attached to its own column, not only the three the negated aliases point
+    # at: pregnancy, lactation and concomitant medication reach the shared form
+    # through `patient_form_descriptors` and used to print Yes/No on the
+    # surfaces that read this descriptor alone.
+    # The negated entries carry no labels: they ask the opposite question and
+    # their value is the canonical column's, inverted. Metadata only: it
+    # changes no write path.
+    for field, (true_label, false_label) in BOOLEAN_ANSWERS.items():
+        entry = descriptor.get(field)
+        # The column is the truth, not a curated mapping that may still say
+        # "string" (migration 0333 exists for exactly that drift): the shared
+        # form labels by model type, and the plain descriptor must agree
+        # whatever the mapping data holds.
+        if entry is not None and _value_kind(field) == 'boolean':
+            entry['answer_labels'] = {
+                'true': true_label,
+                'false': false_label,
             }
 
     # The birth date is stored at one of three precisions. A full date typed
@@ -1815,6 +1923,21 @@ def build_writable_field_descriptor():
         ),
     }
 
+    # cancerbot-org/cancerbot#5651: iwCLL is a patient-entered yes/no/unknown
+    # answer in CancerBot, not a derived verdict. Keep it writable on the record
+    # only, and do not project or read it back from OMOP facts.
+    descriptor['measurable_disease_iwcll'] = {
+        'kind': KIND_DIRECT,
+        'writable': True,
+        'target': 'patient_record',
+        'value_kind': 'boolean',
+        'tri_state': True,
+        'reason': (
+            'Patient-reported measurable disease (iwCLL) answer. Stored on the '
+            'patient record only; automatic iwCLL calculation is not implemented.'
+        ),
+    }
+
     # #5986: the two qualitative adequacy answers are patient-stated facts, not
     # OMOP-derived results. Pin them to the record even if a curator approves a
     # concept mapping: no projection on write, and no import can turn a fact
@@ -1833,7 +1956,8 @@ def build_writable_field_descriptor():
 
     # Fields whose OMOP write recipe is broken — the curated mapping writes to
     # the wrong table/concept.  They are still directly writable on PatientRecord;
-    # the OMOP recipe is just not usable for clinical-fact writes.
+    # the OMOP recipe is just not usable for clinical-fact writes.  The table is
+    # empty since #3068; the loop stays for the next such field.
     for field, reason in _WRITE_RECIPE_INCOMPLETE.items():
         if field in descriptor:
             descriptor[field] = {
@@ -1843,6 +1967,30 @@ def build_writable_field_descriptor():
                 'value_kind': _value_kind(field),
                 'reason': f'Written directly to PatientRecord. OMOP recipe issue: {reason}',
             }
+
+    # A recipe on a PD-L1 clone question (#3125): the question's code, not the
+    # value under it, names the clone, so an answer stored there reads back as
+    # that code's clone (SP142 under 85147-7 reads as 22C3). The 0413 migration
+    # re-points such a recipe with no fact rows to the local mint; one it kept
+    # because it had rows, or one approved later, is not used for writes, and
+    # the answer stays on the record.
+    from omop_core.services.patient_record_service import _PDL1_ASSAY_BY_LOINC
+    pdl1 = descriptor.get('pd_l1_assay') or {}
+    pdl1_projection = pdl1.get('projection') or {}
+    # Only a LOINC question names a clone; another vocabulary's code that
+    # happens to read the same is an ordinary recipe. The query runs only for
+    # a code in the clone list.
+    if (pdl1_projection.get('concept_code') in _PDL1_ASSAY_BY_LOINC
+            and Concept.objects.filter(
+                concept_id=pdl1_projection.get('concept_id'),
+                vocabulary_id='LOINC').exists()):
+        entry = {key: value for key, value in pdl1.items() if key != 'projection'}
+        entry['reason'] = (
+            'Written directly to PatientRecord. The approved recipe is a PD-L1 '
+            'clone question, whose code names the clone, so an answer cannot '
+            'be stored under it.'
+        )
+        descriptor['pd_l1_assay'] = entry
 
     for computed, reason in _SERIALIZER_COMPUTED.items():
         descriptor.setdefault(computed, {

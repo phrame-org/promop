@@ -215,6 +215,7 @@ def _scrub_person(person: Person) -> None:
         setattr(person, f'{name}_concept', None)
         setattr(person, f'{name}_source_value', None)
         setattr(person, f'{name}_source_concept', None)
+    person.race_other_detail = None
     person.month_of_birth = person.day_of_birth = person.birth_datetime = None
     person.save()
     if person.location_id and not Person.objects.filter(location_id=person.location_id).exclude(pk=person.pk).exists():

@@ -18,6 +18,14 @@ const DESCRIPTORS = {
       'Other Specified Site', 'Unknown',
     ].map((value) => ({ value })),
   },
+  distant_metastasis_sites: {
+    kind: 'direct', writable: true, target: 'patient_record', value_kind: 'string',
+    multiple: true,
+    options: [
+      'Bone', 'Lung', 'Liver', 'Central Nervous System', 'Distant Lymph Nodes',
+      'Peritoneum', 'Pleura', 'Skin', 'Other', 'None',
+    ].map((value) => ({ value })),
+  },
 };
 
 vi.mock('@/hooks/useWritableFields', async (importOriginal) => {
@@ -60,15 +68,16 @@ vi.mock('../controls/SelectControl', () => ({
 
 vi.mock('../controls/MultiSelectControl', () => ({
   default: ({
-    options, selectedValues, display, onChange,
+    options, selectedValues, display, onChange, ariaLabel,
   }: {
     options: { value: string; label: string }[];
     selectedValues: string[];
     display: string;
+    ariaLabel?: string;
     onChange: (v: unknown[]) => void;
   }) => (
     <div>
-      <span data-testid="ms-display">{display}</span>
+      <span data-testid="ms-display" aria-label={ariaLabel}>{display}</span>
       {options.map((o) => (
         <button
           key={o.value}
@@ -109,7 +118,7 @@ describe('DiseaseTab — breast tumor laterality and location (#2969)', () => {
     });
 
     expect(screen.getByLabelText('Breast Tumor Laterality')).toHaveValue('Left');
-    expect(screen.getByTestId('ms-display')).toHaveTextContent(
+    expect(screen.getByLabelText('Breast Tumor Location')).toHaveTextContent(
       'Upper Outer Quadrant (UOQ), Nipple and Areola');
     expect(screen.getByTestId('ms-opt-Upper Outer Quadrant (UOQ)'))
       .toHaveAttribute('aria-pressed', 'true');
@@ -140,5 +149,20 @@ describe('DiseaseTab — breast tumor laterality and location (#2969)', () => {
     });
 
     expect(onChange).toHaveBeenCalledWith('breast_tumor_laterality', 'Bilateral');
+  });
+});
+
+describe('DiseaseTab — sites of distant metastasis (#3069)', () => {
+  it('shows the stored set and writes the chosen sites', () => {
+    const onChange = vi.fn();
+    renderBreast({ distant_metastasis_sites: 'Bone' }, onChange);
+
+    expect(screen.getByLabelText('Sites of Distant Metastasis')).toHaveTextContent('Bone');
+    expect(screen.getByTestId('ms-opt-Bone')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('ms-opt-None')).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(screen.getByTestId('ms-opt-Lung'));
+
+    expect(onChange).toHaveBeenCalledWith('distant_metastasis_sites', 'Bone,Lung');
   });
 });

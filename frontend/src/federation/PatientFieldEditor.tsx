@@ -8,6 +8,7 @@ import ExplicitAnswerActions from '@/components/PatientInfo/ExplicitAnswerAction
 import type { FormFieldDescriptor, PatientFormStore } from './patientFormStore';
 import { displayUnitLabel, labelNamesUnit } from './unitPresentation';
 import { formatDate } from '@/utils/date';
+import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 import { installEmbeddedStyles } from './embeddedStyles';
 
 interface Props {
@@ -226,6 +227,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   // let that generated value replace it. Neither label may repeat one of the
   // row's answers: the row asks the question, the answers name the fact (#2608).
   const label = (callerLabel ?? '').trim() || field.label || canonical;
+  // A curated mapping publishes its concept as `concept_code`; the built-in
+  // recipes use `code`. Both name what the row measures (#3140).
+  const conceptCode = field.projection?.code ?? field.projection?.concept_code;
   // A negated descriptor asks the trial's question over a record that stores the
   // positive answer ("No HIV" over `hiv_status`). The edit lands on the positive
   // column with the value inverted; writing the negated name itself would store
@@ -332,7 +336,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       })
     : undefined;
   const storedUnitLabel = matchedUnit
-    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value)
+    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value, conceptCode)
     : undefined;
   const authoritativeUnit = matchedUnit?.value
     ?? (storedUnit || unitOptions[0]?.value || '');
@@ -348,6 +352,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       : (unitOptions.length
         ? (unitOptions[0].label ?? unitOptions[0].value)
         : field.unit ?? field.projection?.unit),
+    conceptCode,
   );
   const chosenUnit = dated
     ? (unitDraft ?? authoritativeUnit)
@@ -550,7 +555,11 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
     .map((item) => String(item).trim()).filter(Boolean);
   // A reviewed answer pair answers the row's own question: a read-only "No"
   // beside "HIV Positive" is a different sentence than "No HIV" (#5601).
-  const formatted = value == null || value === '' || (items && !items.length) ? 'Unknown'
+  // A NULL CRAB/SLiM verdict is insufficient information, not a patient's
+  // Unknown answer (#2908).
+  const emptyValue = value == null || value === '' || (items && !items.length);
+  const formatted = emptyValue
+    ? (value == null ? unresolvedVerdictLabel(canonical) ?? 'Unknown' : 'Unknown')
     : items ? items.map(optionLabel).join(', ')
     : precision === 'year' ? String(value).slice(0, 4)
     : precision === 'month' ? String(value).slice(0, 7)
@@ -586,7 +595,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   const controlNode = <Field label={compact ? '' : shownLabel} ariaLabel={shownLabel}
     name={canonical} type={control}
     value={dated ? datedValue : value} options={choices}
-    triState={field.tri_state === true} answerLabels={field.answer_labels}
+    triState={field.tri_state === true}
+    unknownLabel={unresolvedVerdictLabel(canonical)}
+    answerLabels={field.answer_labels}
     precision={precision}
     onChange={onChangeValue} />;
   const unitPickerNode = showUnitPicker ? <><div className="flex items-end gap-2">
@@ -618,7 +629,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
             className="h-9 rounded-md border border-input px-2 text-sm">
             {unitOptions.map((option) => (
               <option key={option.value} value={option.value}>
-                {displayUnitLabel(option.label ?? option.value)}
+                {displayUnitLabel(option.label ?? option.value, conceptCode)}
               </option>
             ))}
           </select>

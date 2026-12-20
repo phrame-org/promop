@@ -15,13 +15,21 @@ function deriveStatus(
   return "in_range";
 }
 
-function measurementToLabValue(m: MeasurementRow): LabResultValue {
-  return normalizedLabValue({
+/** One row as the labs views read it; `normalized` applies the instance's
+ *  canonical unit where a preference exists. Shared by History and the Labs
+ *  tab so a new read field lands in both (#3140). */
+export function measurementToLabValue(
+  m: MeasurementRow,
+  { normalized = false }: { normalized?: boolean } = {},
+): LabResultValue {
+  const source: LabResultValue = {
     normalized: m.normalized,
     measurement_id: m.measurement_id,
     value: m.value_as_number,
     value_string: m.value_as_string,
-    unit: m.unit_source_value,
+    // The proven unit (#2249), not the source one a converted row keeps (#3140).
+    unit: m.stored_unit ?? null,
+    conceptCode: m.concept_code ?? null,
     status: deriveStatus(m.value_as_number, m.range_low, m.range_high),
     measured_at: m.measurement_date ?? m.measurement_datetime ?? "",
     range_low: m.range_low,
@@ -29,12 +37,15 @@ function measurementToLabValue(m: MeasurementRow): LabResultValue {
     source: m.measurement_source_value,
     lab_name: null,
     report_filename: null,
-  });
+  };
+  return normalized ? normalizedLabValue(source) : source;
 }
 
 export interface LabMeasurementGroup {
   sourceValue: string;
   unit: string;
+  /** What the group measures, so only a heart rate's `/min` reads bpm (#3140). */
+  conceptCode: string | null;
   values: LabResultValue[];
 }
 
@@ -59,10 +70,16 @@ export function useLabMeasurements(personId: number | undefined) {
     }
     const result = new Map<string, LabMeasurementGroup>();
     for (const [key, items] of map) {
+      // The first proven unit, so an unproven row's `null` does not become the
+      // "" the chart's filter keeps while the proven rows drop out (#3140).
+      const normalized = items.find((m) => m.normalized?.unit)?.normalized?.unit;
+      const stored = items.find((m) => m.stored_unit)?.stored_unit;
+      const withCode = items.find((m) => m.concept_code) ?? items[0];
       result.set(key, {
         sourceValue: key,
-        unit: items[0].normalized?.unit ?? items[0].unit_source_value ?? "",
-        values: items.map(measurementToLabValue),
+        unit: normalized ?? stored ?? "",
+        conceptCode: withCode.concept_code ?? null,
+        values: items.map((m) => measurementToLabValue(m, { normalized: true })),
       });
     }
     return result;

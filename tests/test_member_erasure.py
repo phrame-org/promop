@@ -285,13 +285,16 @@ def test_withdrawal_takes_sex_race_ethnicity_and_birth_day_off_the_person_but_ke
 
     person = member['person']
     Person.objects.filter(pk=person.pk).update(
-        gender_source_value='F', race_source_value='asian', ethnicity_source_value='hispanic',
+        gender_source_value='F', race_source_value='asian',
+        race_other_detail='some detail',
+        ethnicity_source_value='hispanic',
         year_of_birth=1980, month_of_birth=4, day_of_birth=9)
 
     assert withdraw(member['client'], 'my_record').status_code == 200
 
     person.refresh_from_db()
     assert (person.gender_source_value, person.race_source_value, person.ethnicity_source_value) == (None, None, None)
+    assert person.race_other_detail is None
     assert (person.gender_concept_id, person.race_concept_id, person.ethnicity_concept_id) == (None, None, None)
     assert (person.month_of_birth, person.day_of_birth, person.birth_datetime) == (None, None, None)
     assert person.year_of_birth == 1980
@@ -323,13 +326,15 @@ def test_every_table_a_withdrawal_reaches_is_a_decision():
     erased = {model._meta.label for model, _ in withdrawal_tables()}
 
     assert erased == {
-        'omop_core.ConditionEra', 'omop_core.ConditionOccurrence', 'omop_core.Death', 'omop_core.DoseEra',
+        'omop_core.ConditionEra', 'omop_core.ConditionOccurrence', 'omop_core.ConditionProjection', 'omop_core.Death', 'omop_core.DoseEra',
         'omop_core.DrugEra', 'omop_core.DrugExposure', 'omop_core.FhirConnection', 'omop_core.FhirOauthState',
         'omop_core.GarminConnection',
         # A linked Oura account could refill the erased record at the next sync (#2900).
         'omop_core.OuraConnection',
         # The patient's own explicit answers: part of what they withdrew.
         'omop_core.ExplicitNegativeAnswer', 'omop_core.PreexistingConditionsAttestation',
+        # When their current-state answers were withdrawn (#3030): part of the record.
+        'omop_core.AffirmativeAnswerRetraction',
         # A saved Garmin key could refill the erased record at the next sync (#2834).
         'omop_core.GarminPersonalKey',
         # A phone left signed in would go on syncing into the erased record (#2810).

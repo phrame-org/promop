@@ -99,9 +99,24 @@ export const STAGING_MODALITIES_OPTIONS = [
   'yp → Pathological after neoadjuvant therapy',
 ];
 
-export const ER_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
-export const PR_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
-export const HER2_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
+export const ER_OPTIONS = [
+  'Positive',
+  'Positive with low expression',
+  'Positive with high expression',
+  'Negative',
+  'Equivocal',
+  'Unknown',
+];
+export const PR_OPTIONS = [
+  'Positive',
+  'Positive with low expression',
+  'Positive with high expression',
+  'Negative',
+  'Equivocal',
+  'Unknown',
+];
+export const HER2_OPTIONS = ['Positive', 'Negative', 'HER2-low', 'Equivocal', 'Unknown'];
+export const ANDROGEN_RECEPTOR_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
 export const HR_OPTIONS = ['HR+', 'HR-', 'HR+ with low expression', 'HR+ with high expression', 'Unknown'];
 export const HRD_OPTIONS = ['HRD+', 'HRD-', 'Unknown'];
 export const MENOPAUSAL_OPTIONS = ['Pre-menopausal', 'Peri-menopausal', 'Post-menopausal', 'Unknown'];
@@ -117,6 +132,18 @@ export const BREAST_TUMOR_LOCATION_OPTIONS = [
   'Overlapping Sites of Breast',
   'Other Specified Site',
   'Unknown',
+];
+export const DISTANT_METASTASIS_SITE_OPTIONS = [
+  'Bone',
+  'Lung',
+  'Liver',
+  'Central Nervous System',
+  'Distant Lymph Nodes',
+  'Peritoneum',
+  'Pleura',
+  'Skin',
+  'Other',
+  'None',
 ];
 export const FLIPI_RISK_OPTIONS = ['Low', 'Intermediate', 'High'];
 export const FLIPI_FACTOR_OPTIONS = ['Age ≥ 60', 'Stage III/IV', 'Hgb < 12 g/dL', 'Nodal areas > 4', 'Elevated LDH'];

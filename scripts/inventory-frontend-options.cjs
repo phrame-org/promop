@@ -8,7 +8,6 @@ const base = path.join(root, 'frontend/src/components/PatientInfo');
 const output = { files: {}, constants: [], controls: [], unresolved: [] };
 const structuredConstants = {
   'frontend/src/components/PatientInfo/GelfAssessment.tsx': { FACTORS: 'gelf_criteria_options' },
-  'frontend/src/components/PatientInfo/flipiFactors.ts': { FLIPI_FACTORS: 'flipi_score_options' },
 };
 function literal(node) {
   if (!node) throw Error('missing');

@@ -131,6 +131,13 @@ jobs:
           EXPORT_SIGNING_KEY: ci-export-signing-key-not-for-runtime
         run: python manage.py check --deploy --fail-level ERROR
 
+      # The reference inventory is a checked-in artifact built from a live
+      # reference database. Its system-generated seed mappings must stay in step
+      # with the curation fixture; this reads files only, so one shard is enough.
+      - name: Check the field-mapping inventory against the curation fixture
+        if: matrix.suite == 'pytest' && matrix.shard == 1
+        run: python manage.py export_field_mapping_inventory --check
+
       - name: Run tests (Django runner)
         if: matrix.suite == 'django'
         # DiscoverRunner creates its test database by applying the complete

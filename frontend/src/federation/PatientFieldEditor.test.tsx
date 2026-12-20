@@ -774,6 +774,49 @@ describe('computed value dialog copy', () => {
   });
 });
 
+describe('unresolved derived verdict labels (#2908)', () => {
+  const verdict = (label: string) => ({
+    label, writable: false, kind: 'computed', inputs: [], tri_state: true,
+    reason: 'Computed from the record inputs.',
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('shows Insufficient information for an unassessed %s verdict', async (label, name) => {
+    const { store } = await setup({ [name]: verdict(label) }, { [name]: null });
+    const { container } = render(<PatientFieldEditor store={store} name={name} label={label} />);
+
+    expect(container).toHaveTextContent(
+      new RegExp(`${label}.*: Insufficient information`));
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('keeps Yes and No for an assessed %s verdict', async (label, name) => {
+    const { store } = await setup({ [name]: verdict(label) }, { [name]: false });
+    const view = render(<PatientFieldEditor store={store} name={name} label={label} />);
+
+    expect(view.container).toHaveTextContent(new RegExp(`${label}.*: No`));
+    view.unmount();
+
+    const { store: yesStore } = await setup({ [name]: verdict(label) }, { [name]: true });
+    const yesView = render(<PatientFieldEditor store={yesStore} name={name} label={label} />);
+    expect(yesView.container).toHaveTextContent(new RegExp(`${label}.*: Yes`));
+  });
+
+  it('keeps Unknown for another tri-state field', async () => {
+    const { store } = await setup({
+      mgus: { label: 'MGUS', writable: false, value_kind: 'boolean', tri_state: true,
+        reason: 'Computed from the record.' },
+    }, { mgus: null });
+    const { container } = render(<PatientFieldEditor store={store} name="mgus" label="MGUS" />);
+
+    expect(container).toHaveTextContent(new RegExp('MGUS.*: Unknown'));
+  });
+});
+
 describe('current-diagnosis tri-state fields (#5521)', () => {
   it('offers Unknown as a third answer and saves it as null', async () => {
     const user = userEvent.setup();
@@ -1620,6 +1663,25 @@ describe('unit presentation (#2610)', () => {
     expect(screen.getByDisplayValue('120')).toBeVisible();
     expect(screen.queryByText('mm[Hg]')).not.toBeInTheDocument();
     expect(screen.queryByText('mmHg')).not.toBeInTheDocument();
+  });
+
+  it('reads bpm from a curated projection that carries concept_code (#3140)', async () => {
+    // A curated FieldConceptMapping publishes the same fact as `concept_code`;
+    // the heart rate field is such a row, and its unit is the shared `/min`.
+    const { store } = await setup({
+      heartrate: {
+        writable: true, target: 'patient_record', control: 'number',
+        label: 'Heart rate', unit: '/min',
+        unit_options: [{ value: '/min' }],
+        projection: { omop_table: 'measurement', concept_id: 3027018,
+          concept_code: '8867-4', unit: '/min' },
+      },
+    }, { heartrate: 72 });
+    render(<PatientFieldEditor store={store} name="heartrate" label="Heart rate" />);
+
+    expect(screen.getByDisplayValue('72')).toBeVisible();
+    expect(screen.getByText('bpm')).toBeVisible();
+    expect(screen.queryByText('/min')).not.toBeInTheDocument();
   });
 
   it('does not print a lone "h" when the label already says hours', async () => {

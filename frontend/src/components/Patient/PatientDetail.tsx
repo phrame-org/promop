@@ -47,6 +47,26 @@ import { useAllDiseaseMappings, useCategoryObjects } from "@/hooks/useDiseaseCat
 import { useCustomPatientFields } from "@/hooks/useCustomPatientFields";
 import { ADDED_FIELDS, addedFieldNames, mergeAddedFields, pickAddedFields } from "@/utils/addedFieldEdits";
 import { canViewMappings, isOwnRecord } from "@/utils/roles";
+import { deriveHrStatus, deriveTnbcStatus, legacyDeriveHrStatus } from "@/utils/receptorStatus";
+
+const RECEPTOR_INPUT_FIELDS = [
+  "estrogen_receptor_status",
+  "progesterone_receptor_status",
+  "her2_status",
+];
+const HR_INPUT_FIELDS = [
+  "estrogen_receptor_status",
+  "progesterone_receptor_status",
+];
+
+function inputsProvisional(
+  info: Record<string, unknown>,
+  inputs: string[],
+  target: string,
+): boolean {
+  const marks = marksOf(info);
+  return inputs.some((field) => field in marks) || target in marks;
+}
 
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
@@ -351,11 +371,17 @@ function normalizeRecord(raw: Record<string, unknown>): Record<string, unknown> 
   if (d.ecog_performance_status != null)
     d.ecog_performance_status = String(d.ecog_performance_status);
 
-  if (d.estrogen_receptor_status && d.progesterone_receptor_status && d.her2_status) {
-    const erNeg = d.estrogen_receptor_status === "Negative";
-    const prNeg = d.progesterone_receptor_status === "Negative";
-    const her2Neg = d.her2_status === "Negative";
-    d.tnbc_status = erNeg && prNeg && her2Neg;
+  if (
+    d.estrogen_receptor_status
+    && d.progesterone_receptor_status
+    && d.her2_status
+    && !inputsProvisional(d, RECEPTOR_INPUT_FIELDS, "tnbc_status")
+  ) {
+    d.tnbc_status = deriveTnbcStatus(
+      d.estrogen_receptor_status,
+      d.progesterone_receptor_status,
+      d.her2_status,
+    );
   }
   return d;
 }
@@ -725,6 +751,33 @@ export default function PatientDetail({
           }
           if (pendingDataRef.current?.info[f] === info[f]) dirtyFieldsRef.current.delete(f);
         }
+        // Receptor edits also re-derive the read-only HR answer on the server.
+        // Adopt the returned value into the baseline so the next edit compares
+        // against the saved record, not an earlier HR beside the new inputs.
+        const returnedHrData = response.data as { hr_status?: string | null } | undefined;
+        const hrProvisional = inputsProvisional(info, HR_INPUT_FIELDS, "hr_status");
+        if (RECEPTOR_INPUT_FIELDS.some((field) => field in patchFields)
+            && returnedHrData && "hr_status" in returnedHrData
+            && !hrProvisional) {
+          const returnedHr = returnedHrData.hr_status ?? null;
+          if (patientInfoRef.current) {
+            patientInfoRef.current = { ...patientInfoRef.current, hr_status: returnedHr };
+          }
+          if (pendingDataRef.current?.info
+              && pendingDataRef.current.info.hr_status === info.hr_status) {
+            pendingDataRef.current.info = {
+              ...pendingDataRef.current.info, hr_status: returnedHr,
+            };
+          }
+          if (editedInfoRef.current.hr_status === info.hr_status) {
+            editedInfoRef.current = { ...editedInfoRef.current, hr_status: returnedHr };
+            setEditedInfo((previous) => (
+              previous.hr_status === info.hr_status
+                ? { ...previous, hr_status: returnedHr }
+                : previous
+            ));
+          }
+        }
         // Saving a proposed value as the patient's own can clear other marks the
         // server holds (the disease group, a calculated field): read the record
         // again so the page and the confirmation banner follow it (#2761). The
@@ -933,18 +986,59 @@ export default function PatientDetail({
     // field's value is a key of custom_fields, marked `custom_fields.<name>`.
     const proposed = field in marksOf(patientInfoRef.current);
     const updated = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    // The free-text detail belongs only to "Other Race": a category change
+    // clears it in the same draft so a stale queued detail cannot outlive it.
+    // Re-emitting "Other Race" is not a category change and keeps the detail.
+    const isOtherRace = typeof value === 'string'
+      && value.trim().toLowerCase() === 'other race';
+    if (field === 'race' && !isOtherRace && updated.race_other_detail != null) {
+      updated.race_other_detail = null;
+      if (patientInfoRef.current?.race_other_detail == null) dirtyFieldsRef.current.delete('race_other_detail');
+      else dirtyFieldsRef.current.add('race_other_detail');
+      delete pendingDatesRef.current.race_other_detail;
+    }
     if (date) pendingDatesRef.current[field] = date;
     else delete pendingDatesRef.current[field];
     if (value === patientInfoRef.current?.[field] && !proposed) dirtyFieldsRef.current.delete(field);
     else dirtyFieldsRef.current.add(field);
 
-    if (["estrogen_receptor_status", "progesterone_receptor_status", "her2_status"].includes(field)) {
-      const er = String(field === "estrogen_receptor_status" ? value : updated.estrogen_receptor_status ?? "");
-      const pr = String(field === "progesterone_receptor_status" ? value : updated.progesterone_receptor_status ?? "");
-      const her2 = String(field === "her2_status" ? value : updated.her2_status ?? "");
-      const neg = (v: string) => v === "Negative";
-      if (neg(er) && neg(pr) && neg(her2)) updated.tnbc_status = true;
-      else if (er || pr || her2) updated.tnbc_status = false;
+    if (RECEPTOR_INPUT_FIELDS.includes(field)) {
+      const er = field === "estrogen_receptor_status" ? value : updated.estrogen_receptor_status;
+      const pr = field === "progesterone_receptor_status" ? value : updated.progesterone_receptor_status;
+      const her2 = field === "her2_status" ? value : updated.her2_status;
+      if (
+        HR_INPUT_FIELDS.includes(field)
+        && "hr_status" in updated
+        && !inputsProvisional(updated, HR_INPUT_FIELDS, "hr_status")
+      ) {
+        const savedRecord = patientInfoRef.current;
+        const saved = savedRecord ?? {};
+        const savedMarks = marksOf(saved);
+        const savedReceptor = (name: string) => (
+          name in savedMarks ? null : saved[name]
+        );
+        const savedEr = savedReceptor("estrogen_receptor_status");
+        const savedPr = savedReceptor("progesterone_receptor_status");
+        const previousHr = deriveHrStatus(savedEr, savedPr);
+        const savedHr = "hr_status" in savedMarks ? null : saved.hr_status;
+        const hasSavedHr = savedHr !== null && savedHr !== undefined && savedHr !== "";
+        const differs = hasSavedHr && savedHr !== previousHr;
+        const savedVersion = Number(savedRecord?.derivation_version ?? 0);
+        const legacyDerivation = savedVersion < 62
+          && (savedRecord?.derived_at != null || savedVersion > 1);
+        const staleLegacy = legacyDerivation && differs
+          && savedHr === legacyDeriveHrStatus(savedEr, savedPr);
+        const explicitSaved = differs && !staleLegacy;
+        const derivedHr = deriveHrStatus(er, pr);
+        if (explicitSaved && (derivedHr === null || derivedHr === "Unknown")) {
+          updated.hr_status = savedHr;
+        } else {
+          updated.hr_status = derivedHr;
+        }
+      }
+      if (!inputsProvisional(updated, RECEPTOR_INPUT_FIELDS, "tnbc_status")) {
+        updated.tnbc_status = deriveTnbcStatus(er, pr, her2);
+      }
     }
 
     setEditedInfo(updated);

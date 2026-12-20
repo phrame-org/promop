@@ -186,6 +186,7 @@ LABELS: dict[str, dict[str, str]] = {
         'email': 'Email',
         'address': 'Address',
         'race': 'Race',
+        'race_other_detail': 'Race detail',
         'ethnicity': 'Ethnicity',
         'blood_type': 'Blood type',
         'cancer': 'Cancer diagnoses',

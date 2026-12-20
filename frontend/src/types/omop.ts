@@ -63,6 +63,11 @@ export interface MeasurementRow {
   unit_source_value: string | null;
   value_source_value: string | null;
   concept_name?: string | null;
+  /** The unit proven for value_as_number (#2249), or null when none can be
+   *  shown; never label the value with `unit_source_value` instead (#3140). */
+  stored_unit?: string | null;
+  /** The concept's own code, so a reader can tell a heart rate's `/min`. */
+  concept_code?: string | null;
   is_erroneous: boolean;
   erroneous_reason: string | null;
 }
@@ -85,6 +90,9 @@ export interface ObservationRow {
   qualifier_source_value: string | null;
   value_source_value: string | null;
   concept_name?: string | null;
+  /** As on MeasurementRow (#3140). */
+  stored_unit?: string | null;
+  concept_code?: string | null;
   is_erroneous: boolean;
   erroneous_reason: string | null;
 }

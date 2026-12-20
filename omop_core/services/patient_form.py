@@ -17,11 +17,12 @@ from omop_core.services.patient_record_service import (
     MEETS_SLIM_INPUT_FIELDS,
     refresh_patient_record,
     recompute_patient_record_fields,
-    slim_components_for_edit,
+    imwg_flc_component_for_edit, slim_components_for_edit,
 )
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from omop_core.services.write_refusal import WriteRefused
 from omop_core.services.boolean_answers import BOOLEAN_ANSWERS
+from omop_core.services.demographics import resolve_race_pair
 from omop_core.services.creatinine_units import (
     CANONICAL_FIELD as CREATININE_CANONICAL,
     DEFAULT_UNIT as CREATININE_DEFAULT_UNIT,
@@ -72,10 +73,13 @@ from omop_core.services.multi_answer import (  # noqa: E402
 
 def _multiple_answer_value(name, value, entry, stored):
     """The stored comma-joined form of a list answer (#2574)."""
-    from omop_core.services.multi_answer import normalise, option_values
+    from omop_core.services.multi_answer import AnswerConflict, normalise, option_values
     try:
         return normalise(
-            value, options=option_values(entry.get('options')), stored=stored)
+            value, options=option_values(entry.get('options')), stored=stored,
+            field=name)
+    except AnswerConflict as exc:
+        raise WriteRefused(f'{name}: {exc}') from exc
     except ValueError as exc:
         raise WriteRefused(
             f'{name}: {str(exc)!r} is not one of the listed answers; '
@@ -145,7 +149,8 @@ def parse_fact_date(raw, field):
 
 
 def _project_side_effects(person, direct, projections, authorship=None, dates=None,
-                          patient_author=False):
+                          patient_author=False, skip_condition_codes=(),
+                          previous_values=None, disease_edited=False):
     """Mirror PatientRecord answers into OMOP without risking the saved answer.
 
     The record write already happened and is the source of truth; a projection
@@ -162,6 +167,22 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     keep the recipe type, matching the native PATCH.
     """
     acknowledged = set()
+    from omop_core.services.condition_codes import (
+        CONDITION_CODE_FIELDS, CONDITION_WRITER_FIELDS, project_condition_codes,
+        withdraw_disease_projection,
+    )
+    condition_edits = {
+        name: direct[name] for name in CONDITION_CODE_FIELDS
+        if name in direct and name not in skip_condition_codes
+    }
+    if condition_edits:
+        acknowledged |= project_condition_codes(
+            person, condition_edits, dates=dates, authorship=authorship,
+            previous_values=previous_values, patient_author=patient_author,
+            withdraw_title=disease_edited)
+    elif disease_edited:
+        withdraw_disease_projection(
+            person, authorship=authorship, patient_author=patient_author)
     if not projections:
         return acknowledged
     from omop_core.services.omop_projection import project_single_value
@@ -173,12 +194,18 @@ def _project_side_effects(person, direct, projections, authorship=None, dates=No
     # project_single_value keeps its own savepoint, but a failure before it
     # gets there must not take the saved answer with it.
     for name, projection in projections.items():
-        if name not in direct or not projection:
+        if (name not in direct or not projection
+                or name in CONDITION_WRITER_FIELDS):
             continue
         if patient_author and not authorship and name in PINNED_PROJECTION_FIELDS:
             # Without 32865 the patient's fact cannot be told apart from a
             # clinical one; a current-state answer must not overwrite today's
-            # clinical fact. Non-pinned fields keep the recipe type.
+            # clinical fact. Non-pinned fields keep the recipe type. A No is
+            # still dated, so an older Yes cannot come back over it (#3030).
+            if (projection.get('affirmative_only')
+                    and direct[name] in (False, None, '')):
+                from omop_core.services.omop_projection import record_affirmative_withdrawal
+                record_affirmative_withdrawal(person, name)
             continue
         try:
             changed = project_single_value(
@@ -260,7 +287,8 @@ FORM_INPUTS = {
     # from `bone_lesions`.
     'meets_slim': ['clonal_plasma_cells', 'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio'],
     'meets_crab': ['serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
-                   'serum_creatinine_mg_dl', 'hemoglobin_g_dl', 'bone_lesions'],
+                   'egfr_ml_min_173m2', 'serum_creatinine_mg_dl',
+                   'hemoglobin_g_dl', 'bone_lesions'],
     'tnbc_status': ['estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status'],
     'hr_status': ['estrogen_receptor_status', 'progesterone_receptor_status'],
     # Navigate to existing source controls; never expose a host-withheld age
@@ -310,7 +338,9 @@ COMPATIBILITY_GATES = {
 # these; the shared form must agree with them, including inside computed
 # subforms (MIPI, #4559).
 FORM_LABELS = {
-    # #5986 qualitative organ-function answers.
+    'race_other_detail': ('Please specify', None),
+    # #5986 qualitative organ-function answers. No native tab renders these
+    # since cancerbot#6155; the labels stay for the shared form.
     'hepatic_adequacy_status': ('Hepatic adequacy', None),
     'haematological_adequacy_status': ('Haematological adequacy', None),
 
@@ -351,6 +381,12 @@ FORM_LABELS = {
     'walking_hr_avg_30d': ('Walking HR', 'bpm'),
     'ecog_performance_status': ('ECOG performance status', None),
     'ecog_assessment_date': ('ECOG assessment date', None),
+    # #3126: the reviewed fields ask completion and tip distance, not a
+    # normal/abnormal result or an organ diameter.
+    'pulmonary_function_test_result': ('Pulmonary function test done', None),
+    # #3066: whether bone imaging was performed, whatever it found.
+    'bone_imaging_result': ('Bone imaging performed', None),
+    'spleen_size': ('Spleen tip distance', 'cm'),
     'ki67_proliferation_index': ('Ki-67 proliferation index', '%'),
     'mipi_risk': ('MIPI Risk', None),
     'mipi_c_risk': ('MIPI-C Risk', None),
@@ -772,6 +808,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     # A full-form autosave echoes every value; an echo is written but is not an
     # edit, and must not acquire a history read or re-open a settled verdict.
     recompute_fields = set()
+    combined_fields = set()
     therapy_overrides_applied = set()
     previous_override_values = {}
     override_values = {}
@@ -1491,6 +1528,13 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         if best_effort or scalar_projection:
             from omop_core.services.omop_projection import projection_for_descriptor
             side_effect_projections[name] = projection_for_descriptor(entry)
+        if name not in side_effect_projections and entry.get('kind') == 'direct':
+            # A No or Unknown still withdraws the answer an earlier Yes wrote
+            # when no mapping can write one now (#3184).
+            from omop_core.services.omop_projection import retract_only_projection
+            cleanup = retract_only_projection(name)
+            if cleanup is not None:
+                side_effect_projections[name] = cleanup
         if ((not entry.get('projection') or best_effort or scalar_projection
                 or profile_projection or occurrence_projection)
                 and entry.get('kind') == 'direct'):
@@ -1547,6 +1591,39 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     and value is not None and len(str(value)) > 60):
                 raise WriteRefused(f'{name}: this scalar write supports at most 60 characters; no value was saved.')
             facts[name] = value
+    # Validate the EFFECTIVE Race category/detail pair before any write. The
+    # detail exists only while the category is "Other Race"; leaving it clears
+    # the detail, and a new non-empty detail beside another category is refused.
+    profile_echoes = set()
+    race_in_direct = 'race' in direct
+    detail_in_direct = 'race_other_detail' in direct
+    if race_in_direct or detail_in_direct:
+        pair = resolve_race_pair(
+            current_race=record.race,
+            current_detail=record.race_other_detail,
+            race_present=race_in_direct,
+            incoming_race=changes.get('race'),
+            detail_present=detail_in_direct,
+            incoming_detail=changes.get('race_other_detail'),
+        )
+        if race_in_direct:
+            direct['race'] = pair['race']
+            profile_changes['race'] = pair['race']
+        if pair['detail_changed'] and not detail_in_direct:
+            detail_entry = descriptor.get('race_other_detail') or {}
+            if (not detail_entry.get('writable')
+                    or detail_entry.get('target') != 'patient_record'
+                    or detail_entry.get('read_only_for_caller')):
+                raise WriteRefused(
+                    'race: race_other_detail cannot be cleared for this caller.')
+        if detail_in_direct or pair['detail_changed']:
+            direct['race_other_detail'] = pair['detail']
+            profile_changes['race_other_detail'] = pair['detail']
+        pending = set(record.user_edited_fields or [])
+        for name in ('race', 'race_other_detail'):
+            if (name in profile_changes and name not in pending
+                    and getattr(record, name) == profile_changes[name]):
+                profile_echoes.add(name)
     # Validate the EFFECTIVE pair, not the stored birth date alone: a PATCH
     # may submit a new DOB and a death date together (the native serializer
     # validates the submitted pair), a DOB-only edit must be checked against a
@@ -1631,8 +1708,6 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         from omop_core.services.field_write_service import (
             validate_location_pair, validate_profile_changes,
         )
-        validate_profile_changes(profile_changes)
-        validate_location_pair(person, profile_changes, record=record)
         coordinate_keys = {'latitude', 'longitude'} & set(profile_changes)
         if coordinate_keys:
             final_lat = profile_changes.get('latitude', record.latitude)
@@ -1642,8 +1717,19 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 # leave a half-set Location behind.
                 profile_changes.setdefault('latitude', None)
                 profile_changes.setdefault('longitude', None)
+        projection_changes = {
+            name: value for name, value in profile_changes.items()
+            if name not in profile_echoes
+        }
+        validate_profile_changes(projection_changes)
+        validate_location_pair(person, projection_changes, record=record)
+    previous_receptors = None
     if direct:
         previous_direct = {name: getattr(record, name, None) for name in direct}
+        previous_receptors = {
+            name: getattr(record, name, None)
+            for name in ('estrogen_receptor_status', 'progesterone_receptor_status')
+        }
         # An unchanged ECOG score is not a new assessment. The shared form can
         # echo it on a save of another field; projecting that echo would write
         # a same-day fact and, with the date pairing, redate the record
@@ -1652,6 +1738,39 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # date-only correction. A pending score is a failed projection and is
         # retried; a pending day alone is not a reason to write the score.
         pending_fields = set(record.user_edited_fields or ())
+        from omop_core.services.condition_codes import CONDITION_CODE_FIELDS
+        from omop_core.models import RecordRevision
+        condition_code_echoes = set()
+        condition_retry_previous = {}
+        for name in CONDITION_CODE_FIELDS:
+            if name not in direct or direct[name] != previous_direct.get(name):
+                continue
+            latest_revision = (
+                RecordRevision.objects.filter(
+                    patient_record_id=record.pk, field=name,
+                ).order_by('-changed_at', '-pk').first()
+            )
+            # An unchanged pending code is an explicit retry only for the same
+            # editor whose latest revision left this value pending; another
+            # caller's form echo must not re-project it under a new author type.
+            retry = (
+                name in pending_fields
+                and latest_revision is not None
+                and str(latest_revision.changed_by) == str(changed_by)
+                and str(latest_revision.new_value or '').strip()
+                == str(direct[name] or '').strip()
+            )
+            if retry:
+                condition_retry_previous[name] = latest_revision.old_value
+            else:
+                condition_code_echoes.add(name)
+        disease_echo = (
+            'disease' in direct
+            and direct['disease'] == previous_direct.get('disease')
+        )
+        disease_echoes = {'disease'} if disease_echo else set()
+        disease_edited = 'disease' in direct and not disease_echo
+        condition_echoes = condition_code_echoes | disease_echoes
         score_pending = 'ecog_performance_status' in pending_fields
         score_unchanged = (
             'ecog_performance_status' in direct
@@ -1704,12 +1823,72 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         if ecog_echo:
             # An unchanged ECOG echo is not an assessment taken now.
             side_effect_projections.pop('ecog_performance_status', None)
+        # An unchanged current-state answer is not an answer given now, by
+        # whichever author saves the form: it neither writes nor withdraws a
+        # fact. Written, a Yes echo would be a fact timed now that a newer
+        # questionnaire No, applied late, loses to; a No echo would re-date
+        # the withdrawal that orders a questionnaire answer (#3030).
+        # Like an ECOG echo it is written but not made pending: it is not an
+        # edit made now. A pin it already had stays.
+        from omop_core.services.omop_projection import orders_current_state_answer
+        current_state_echoes = set()
+        from omop_core.services.legacy_answer_preservation import (
+            preserved_fields as legacy_preserved_fields,
+        )
+        legacy_fields = legacy_preserved_fields(record)
+        legacy_echoes = {
+            name for name in direct
+            if name in legacy_fields
+            and name not in fact_dates
+            and direct[name] == previous_direct.get(name)
+        }
+        for name in list(side_effect_projections):
+            if name in legacy_echoes:
+                side_effect_projections.pop(name)
+        for name, projection in list(side_effect_projections.items()):
+            if (orders_current_state_answer(name, projection) and name in direct
+                    and name not in fact_dates
+                    and direct[name] == previous_direct.get(name)):
+                side_effect_projections.pop(name)
+                current_state_echoes.add(name)
+        # A performed-procedure answer echoed unchanged is not an answer given
+        # now either: projecting it would write another procedure for a value
+        # nobody edited, and an Unknown echo would pin the field against a
+        # later import. A pending answer is a failed projection and is
+        # retried (#3184).
+        answer_echoes = set()
+        for name, projection in list(side_effect_projections.items()):
+            if (projection.get('retract_by_answer_key') and name in direct
+                    and name not in fact_dates and name not in pending_fields
+                    and direct[name] == previous_direct.get(name)):
+                side_effect_projections.pop(name)
+                answer_echoes.add(name)
+        # An unchanged empty scalar is not a clear anybody made: the shared
+        # form echoes the whole record, so a field already empty would write a
+        # clear dated today. A clear now reaches the field's answers under
+        # other source keys for the fields that read more than one key
+        # (toxicity_grade, #3142), so an echo must not hide a real answer. A
+        # pending edit is a failed projection and is retried.
+        empty_echoes = set()
+        for name, projection in list(side_effect_projections.items()):
+            if (projection and projection.get('omop_table') in ('measurement', 'observation')
+                    and name in direct and name not in fact_dates
+                    and name not in pending_fields and direct[name] in (None, '')
+                    and direct[name] == previous_direct.get(name)):
+                side_effect_projections.pop(name)
+                empty_echoes.add(name)
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
             name for name in direct
             if direct[name] != previous_direct.get(name)
             or name in fact_dates
+        }
+        # A dated echo is still an echo for the two pregnancy answers: their
+        # combination must not clear a legacy value nobody changed (#3065).
+        combined_fields = {
+            name for name in direct
+            if direct[name] != previous_direct.get(name)
         }
         unit_fields = set()
         for field, unit in (('height', 'cm'), ('weight', 'kg')):
@@ -1722,7 +1901,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         ecog_echoes = {'ecog_performance_status'} if ecog_echo else set()
         clinical_direct = (
             set(direct) - set(profile_changes) - echo_fields - slim_echoes
-            - ecog_echoes
+            - ecog_echoes - current_state_echoes - answer_echoes - empty_echoes
+            - legacy_echoes - condition_echoes
         )
         pair_pending -= echo_fields
         # A pair's canonical (injected from the pair) is written but is a
@@ -1733,18 +1913,28 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         record.user_edited_fields = sorted(
             set(record.user_edited_fields or [])
             | (clinical_direct - pair_derived) | pair_pending)
+        from omop_core.services.legacy_answer_preservation import release as release_legacy
+        legacy_released = release_legacy(record, clinical_direct)
         remember_dates(record, pair_date_values)
         record.save(update_fields=sorted(set(direct) | unit_fields)
-                    + ['user_edited_fields', 'pending_source_pair_dates'])
+                    + ['user_edited_fields', 'pending_source_pair_dates']
+                    + (['legacy_preserved_fields'] if legacy_released else []))
         from omop_core.services.patient_record_revisions import write_record_revisions
         write_record_revisions(record, previous_direct, changed_by=changed_by)
         # An echo was written (it just matched what was there); report it as
         # applied without making it pending, so a pure echo save is not a 400.
         result.applied.extend(
-            clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes)
+            clinical_direct | (echo_fields & set(direct)) | slim_echoes | ecog_echoes
+            | current_state_echoes | answer_echoes | empty_echoes | legacy_echoes
+            | condition_echoes)
+        condition_previous = dict(previous_direct)
+        condition_previous.update(condition_retry_previous)
         acknowledged = set(_project_side_effects(
             person, direct, side_effect_projections, authorship,
-            dates=fact_dates, patient_author=patient_author))
+            dates=fact_dates, patient_author=patient_author,
+            skip_condition_codes=condition_code_echoes,
+            previous_values=condition_previous,
+            disease_edited=disease_edited))
         if 'ecog_performance_status' in acknowledged:
             # The score's fact is written: give the record its day, not a
             # read-back. This is the same pairing the native PATCH does
@@ -1777,40 +1967,46 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 # coordinate: a half-set Location breaks the next derivation.
                 profile_changes['latitude'] = record.latitude
                 profile_changes['longitude'] = record.longitude
+                projection_changes = {
+                    name: value for name, value in profile_changes.items()
+                    if name not in profile_echoes
+                }
             # The record already holds the profile value; mirror it onto
             # Person/Location without re-deriving the whole record. A profile
             # projection failure must not undo the saved record value.
             result.applied.extend(profile_changes)
-            try:
-                profile_result = apply_field_writes(
-                    person, profile_changes, descriptor=descriptor, refresh=False)
-            except Exception:
-                # Keep the record value pending so a later derivation cannot
-                # restore the old Person/Location value over the saved edit.
-                record.user_edited_fields = sorted(
-                    set(record.user_edited_fields or []) | set(profile_changes))
-                record.save(update_fields=['user_edited_fields'])
-                logger.warning(
-                    'Profile projection failed; the PatientRecord value is saved')
-            else:
-                result.applied.extend(profile_result.applied)
-                result.rejected.update(profile_result.rejected)
-                result.profile.update(profile_result.profile)
-                profile_applied.update(profile_result.applied)
-                if profile_result.profile:
-                    # A deferred Person field was saved on PatientRecord but
-                    # not projected; protect it until the backing write lands.
+            if projection_changes:
+                try:
+                    profile_result = apply_field_writes(
+                        person, projection_changes, descriptor=descriptor, refresh=False)
+                except Exception:
+                    # Keep the record value pending so a later derivation cannot
+                    # restore the old Person/Location value over the saved edit.
                     record.user_edited_fields = sorted(
                         set(record.user_edited_fields or [])
-                        | set(profile_result.profile))
+                        | set(projection_changes))
                     record.save(update_fields=['user_edited_fields'])
-                if profile_result.applied:
-                    # The projection now backs the record value, so it no longer
-                    # needs pending protection.
-                    record.user_edited_fields = sorted(
-                        set(record.user_edited_fields or [])
-                        - set(profile_result.applied))
-                    record.save(update_fields=['user_edited_fields'])
+                    logger.warning(
+                        'Profile projection failed; the PatientRecord value is saved')
+                else:
+                    result.applied.extend(profile_result.applied)
+                    result.rejected.update(profile_result.rejected)
+                    result.profile.update(profile_result.profile)
+                    profile_applied.update(profile_result.applied)
+                    if profile_result.profile:
+                        # A deferred Person field was saved on PatientRecord but
+                        # not projected; protect it until the backing write lands.
+                        record.user_edited_fields = sorted(
+                            set(record.user_edited_fields or [])
+                            | set(profile_result.profile))
+                        record.save(update_fields=['user_edited_fields'])
+                    if profile_result.applied:
+                        # The projection now backs the record value, so it no longer
+                        # needs pending protection.
+                        record.user_edited_fields = sorted(
+                            set(record.user_edited_fields or [])
+                            - set(profile_result.applied))
+                        record.save(update_fields=['user_edited_fields'])
             result.applied = list(dict.fromkeys(result.applied))
     if facts:
         previous_facts = {name: getattr(record, name, None) for name in facts}
@@ -1850,14 +2046,21 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # pending (#2885).
         slim_components = slim_components_for_edit(
             person, trigger_fields=trigger_fields)
+        imwg_flc_component = imwg_flc_component_for_edit(
+            person, trigger_fields=recompute_fields)
         record = recompute_patient_record_fields(
             PatientRecord.objects.select_for_update().get(pk=record.pk),
             changed_fields=(
                 set(direct) | profile_applied | therapy_overrides_applied),
+            previous_values=previous_receptors,
             pair_derived=pair_derived,
             slim_components=slim_components,
             slim_trigger_fields=recompute_fields,
+            crab_trigger_fields=recompute_fields,
             presence_trigger_fields=recompute_fields,
+            combined_trigger_fields=combined_fields,
+            imwg_flc_component=imwg_flc_component,
+            imwg_trigger_fields=recompute_fields,
         )
         if therapy_overrides_applied:
             # Active formulas run after the save; reapply the explicit answers
