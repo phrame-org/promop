@@ -35,6 +35,7 @@ from rest_framework.throttling import UserRateThrottle
 
 from omop_core.models import WhoopConnection, Person
 from omop_core.services import garmin_oauth, whoop_oauth
+from omop_core.services import workouts
 from omop_core.services.whoop_parser import samples_from_records
 from patient_portal.consent import RECORD_OFF, record_permitted
 
@@ -318,6 +319,7 @@ def sync(request):
         if live is None:
             return Response({'error': whoop_oauth.CHANGED, 'reconnect': False},
                             status=status.HTTP_409_CONFLICT)
+        workouts.store(person, workouts.from_whoop(fetched.documents.get('workout') or ()))
         if samples:
             written = PatientRecordViewSet()._write_wearable_samples(
                 request.user, person, 'whoop', samples, label, True)

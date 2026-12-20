@@ -334,6 +334,8 @@ def test_every_table_a_withdrawal_reaches_is_a_decision():
         'omop_core.GarminPersonalKey',
         # A phone left signed in would go on syncing into the erased record (#2810).
         'omop_core.OpenWearablesConnection',
+        # Individual workouts are the person's own wearable data: erased with the record.
+        'omop_core.WearableWorkout',
         'omop_core.ImageOccurrence', 'omop_core.Measurement', 'omop_core.Note', 'omop_core.Observation',
         'omop_core.ObservationPeriod', 'omop_core.PatientDocument', 'omop_core.PatientRecord',
         'omop_core.PatientRecordConfidence', 'omop_core.PatientRecordProvisional', 'omop_core.PatientSourceCode',
