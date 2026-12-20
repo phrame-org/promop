@@ -50,9 +50,9 @@ HER2_CHOICES = (
 )
 
 _SPACE_RE = re.compile(r'[\s_]+')
-_LOW_PHRASE_RE = re.compile(r'\b(?:low\s+(?:expression|exp|positive)|positive\s+low)\b')
-_HIGH_PHRASE_RE = re.compile(r'\b(?:high\s+(?:expression|exp|positive)|positive\s+high)\b')
-_HER2_LOW_RE = re.compile(r'\bher2\b\s*(?:[\(:]\s*)?low\b')
+_LOW_PHRASE_RE = re.compile(r'\b(?:low\s+(?:expression|exp|positive))\b')
+_HIGH_PHRASE_RE = re.compile(r'\b(?:high\s+(?:expression|exp|positive))\b')
+_LOW_QUALIFIED_RE = re.compile(r'\blow\b[-\s]*(?:grade|risk)\b')
 
 _LOW_ALIASES = frozenset({
     'positive with low expression',
@@ -164,7 +164,8 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     if kind in (None, HER2):
         if folded in _HER2_LOW_ALIASES or phrase_folded in _HER2_LOW_ALIASES:
             return HER2_LOW
-        if _HER2_LOW_RE.search(phrase_folded):
+        if (_has_word(folded, 'her2') and _has_word(folded, 'low')
+                and not _LOW_QUALIFIED_RE.search(folded)):
             return HER2_LOW
     if kind != HER2 and not _other_axis(folded, kind):
         positive = (_has_word(folded, 'positive')

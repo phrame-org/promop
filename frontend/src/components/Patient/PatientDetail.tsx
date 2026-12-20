@@ -973,7 +973,10 @@ export default function PatientDetail({
         && "hr_status" in updated
         && !inputsProvisional(updated, HR_INPUT_FIELDS, "hr_status")
       ) {
-        updated.hr_status = deriveHrStatus(er, pr);
+        const derivedHr = deriveHrStatus(er, pr);
+        if (!((derivedHr === null || derivedHr === "Unknown") && updated.hr_status)) {
+          updated.hr_status = derivedHr;
+        }
       }
       if (!inputsProvisional(updated, RECEPTOR_INPUT_FIELDS, "tnbc_status")) {
         updated.tnbc_status = deriveTnbcStatus(er, pr, her2);

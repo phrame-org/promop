@@ -297,6 +297,25 @@ describe('PatientDetail — a server refresh on the same patient', () => {
     }
   });
 
+  it('keeps explicit HR in local state after an inconclusive receptor edit', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Equivocal',
+      progesterone_receptor_status: 'Unknown',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER negative' }));
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
   it('updates HR from approved ER/PR when only HER2 is provisional', async () => {
     const original = RECORDS['101'];
     RECORDS['101'] = {

@@ -522,6 +522,10 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             for field in serializer.validated_data
             if hasattr(patient_info, field)
         }
+        previous_receptors = {
+            field: getattr(patient_info, field, None)
+            for field in ('estrogen_receptor_status', 'progesterone_receptor_status')
+        }
         derived_from_pair = set(getattr(serializer, '_derived_from_pair', ()))
         date_only_fields = {
             # A date with an unchanged value is a correction, not a new
@@ -798,7 +802,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             recompute_patient_record_fields(
                 patient_info,
                 changed_fields=clinical_fields,
-                previous_values=previous_values,
+                previous_values=previous_receptors,
                 pair_derived=derived_from_pair,
                 crab_trigger_fields={
                     # The editor PATCHes the representation it read, so an

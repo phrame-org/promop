@@ -66,9 +66,9 @@ const POSITIVE_ALIASES = new Set([
   'positive', 'er+', 'pr+', 'her2+', 'er plus', 'pr plus', 'her2 plus',
 ]);
 const EQUIVOCAL_ALIASES = new Set(['equivocal', 'indeterminate']);
-const LOW_PHRASE = /\b(?:low\s+(?:expression|exp|positive)|positive\s+low)\b/;
-const HIGH_PHRASE = /\b(?:high\s+(?:expression|exp|positive)|positive\s+high)\b/;
-const HER2_LOW_PHRASE = /\bher2\b\s*(?:[(:]\s*)?low\b/;
+const LOW_PHRASE = /\b(?:low\s+(?:expression|exp|positive))\b/;
+const HIGH_PHRASE = /\b(?:high\s+(?:expression|exp|positive))\b/;
+const LOW_QUALIFIED = /\blow\b[-\s]*(?:grade|risk)\b/;
 
 function fold(value: unknown, separators = /[\s_]+/g): string {
   return String(value).trim().toLowerCase().replace(separators, ' ').trim();
@@ -85,7 +85,9 @@ export function normalizeReceptorStatus(
   const phraseFolded = fold(text.toLowerCase(), /[\s_-]+/g);
   if (kind === 'her2') {
     if (HER2_LOW_ALIASES.has(folded) || HER2_LOW_ALIASES.has(phraseFolded)) return HER2_LOW;
-    if (HER2_LOW_PHRASE.test(phraseFolded)) return HER2_LOW;
+    if (/\bher2\b/.test(folded) && /\blow\b/.test(folded) && !LOW_QUALIFIED.test(folded)) {
+      return HER2_LOW;
+    }
   } else {
     const otherAxis = kind === 'er'
       ? folded.startsWith('pr+') || folded.startsWith('pr plus')

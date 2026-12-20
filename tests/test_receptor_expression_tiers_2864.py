@@ -214,10 +214,13 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
 @pytest.mark.parametrize('raw,kind,expected', [
     ('HER2 positive (see below)', 'her2', POSITIVE),
     ('HER2 positive, low grade tumor', 'her2', POSITIVE),
+    ('HER2 (low-grade tumor) positive', 'her2', POSITIVE),
     ('HER2 (low)', 'her2', HER2_LOW),
     ('HER2: low', 'her2', HER2_LOW),
     ('HER2-low', 'her2', HER2_LOW),
     ('ER positive, low-grade tumor', 'er', POSITIVE),
+    ('ER positive low grade tumor', 'er', POSITIVE),
+    ('ER positive high grade tumor', 'er', POSITIVE),
     ('ER low positive', 'er', POSITIVE_LOW),
     ('PR+ with high-expression', 'pr', POSITIVE_HIGH),
     ('Positive with low expression (IHC 10%)', 'er', POSITIVE_LOW),
@@ -432,7 +435,9 @@ def test_refresh_preserves_explicit_hr_assessment_without_receptors():
     assert record.hr_status == 'HR+'
 
 
-def test_direct_edit_keeps_explicit_hr_when_receptors_become_inconclusive(settings):
+@pytest.mark.parametrize('shared_form', [False, True])
+def test_direct_edit_keeps_explicit_hr_when_receptors_become_inconclusive(
+        settings, shared_form):
     settings.CELERY_BROKER_URL = ''
     record = PatientRecordFactory(
         estrogen_receptor_status=EQUIVOCAL,
@@ -441,16 +446,37 @@ def test_direct_edit_keeps_explicit_hr_when_receptors_become_inconclusive(settin
     )
     client = APIClient()
     client.force_authenticate(Identity.objects.create_user(
-        email='explicit-hr-edit@example.org', is_staff=True))
+        email=f'explicit-hr-edit-{shared_form}@example.org', is_staff=True))
 
     response = client.patch(
         f'/api/patient-info/{record.person_id}/',
-        {'estrogen_receptor_status': UNKNOWN}, format='json')
+        {'estrogen_receptor_status': UNKNOWN}, format='json',
+        **({'HTTP_X_PATIENT_FORM': '1'} if shared_form else {}))
 
     assert response.status_code == 200, response.data
     record.refresh_from_db()
     assert record.estrogen_receptor_status == UNKNOWN
     assert record.hr_status == 'HR+'
+
+
+def test_single_receptor_patch_derives_old_hr_from_full_pair(settings):
+    settings.CELERY_BROKER_URL = ''
+    record = PatientRecordFactory(
+        estrogen_receptor_status=NEGATIVE,
+        progesterone_receptor_status=NEGATIVE,
+        hr_status='HR-',
+    )
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email='old-hr-pair@example.org', is_staff=True))
+
+    response = client.patch(
+        f'/api/patient-info/{record.person_id}/',
+        {'estrogen_receptor_status': EQUIVOCAL}, format='json')
+
+    assert response.status_code == 200, response.data
+    record.refresh_from_db()
+    assert record.hr_status == UNKNOWN
 
 
 def test_refresh_applies_hr_and_tnbc_rules_to_tiered_and_her2_low_results():
