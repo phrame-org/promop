@@ -17,6 +17,7 @@ from django.db.models.functions import Coalesce
 
 from omop_core.services.disease_field_sets import csv_cell
 from omop_core.services.mapping_rollup import SYNTHETIC_PREFIX, _group_key
+from omop_core.services.source_vocabularies import domain_for_table
 
 #: A file this long is not a review list; refuse rather than build it in a request.
 MAX_GROUPS = 50000
@@ -40,25 +41,14 @@ def _domain(entry):
 
     One vocabulary in the column: OMOP ``domain_id`` values (``Measurement``,
     ``Drug``, ``Condition``, ``Procedure``, ``Observation``). A table name is
-    mapped to its domain, so the same domain is never spelt two ways.
+    mapped through ``source_vocabularies.domain_for_table``, so the same
+    domain is never spelt two ways; a table with no domain shows its own name.
     """
     if entry['destinations'] == 1 and entry['destination_domain']:
         return entry['destination_domain']
     if entry['min_table'] and entry['min_table'] == entry['max_table']:
-        return TABLE_DOMAINS.get(entry['max_table'], entry['max_table'].replace('_', ' ').title())
+        return domain_for_table(entry['max_table']) or entry['max_table'].replace('_', ' ').title()
     return ''
-
-
-#: The OMOP domain each clinical table holds.
-TABLE_DOMAINS = {
-    'measurement': 'Measurement',
-    'observation': 'Observation',
-    'condition_occurrence': 'Condition',
-    'drug_exposure': 'Drug',
-    'procedure_occurrence': 'Procedure',
-    'device_exposure': 'Device',
-    'specimen': 'Specimen',
-}
 
 
 def _slim_groups(queryset):
@@ -99,7 +89,9 @@ def _slim_groups(queryset):
 def _check_size(queryset):
     """Refuse a section of more than ``MAX_GROUPS`` groups before the aggregates run.
 
-    Reads only the group keys, at most ``MAX_GROUPS + 1`` of them.
+    Reads only the distinct group keys, at most ``MAX_GROUPS + 1`` of them. That
+    early refusal costs one cheap scan on every export; capping the aggregate
+    itself instead would make a refused section pay for the whole aggregate.
     """
     keys = (queryset.order_by().annotate(group_key=_group_key())
             .values_list('group_key', flat=True).distinct()[:MAX_GROUPS + 1])

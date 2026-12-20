@@ -804,23 +804,38 @@ def test_label_groups_export_refuses_a_section_over_the_cap_before_the_heavy_que
     assert not any('SUM(' in q['sql'] for q in captured)
 
 
-def test_label_groups_export_under_the_cap_takes_a_fixed_number_of_queries():
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-    user = _staff('budget@example.test')
-    for i in range(3):
+def test_label_groups_export_takes_two_queries_however_many_groups(django_assert_num_queries):
+    from omop_core.services.label_group_export import _slim_groups, label_group_rows
+    for i in range(40):
         row(f'EPIC#{i}', f'Label {i}', seen=i + 1)
-    with CaptureQueriesContext(connection) as few:
-        _export(user)
-    for i in range(3, 40):
-        row(f'EPIC#{i}', f'Label {i}', seen=i + 1)
-    with CaptureQueriesContext(connection) as many:
-        _export(user)
-    assert len(few) == len(many)           # no per-group query
-    heavy = max((q['sql'] for q in many), key=len)
+    qs = SourceCodeConceptMapping.objects.all()
+    with django_assert_num_queries(2):          # the size check, then one aggregate: no per-group query
+        assert len(label_group_rows(qs)) == 40
     # Only the aggregates a line shows: none of the review table's extras.
-    assert 'suggested_action' not in heavy and 'axis_variant_count' not in heavy
-    assert heavy.count('COUNT(DISTINCT') == 2   # destinations and statuses
+    selected = set(_slim_groups(qs).query.annotation_select)
+    assert not selected & {'suggested_actions', 'axis_variant_count', 'destination_units', 'min_category'}
+    assert {'members', 'seen', 'destinations', 'statuses', 'proposed'} <= selected
+
+
+def test_label_groups_export_allows_exactly_the_cap_and_refuses_one_more(monkeypatch):
+    from omop_core.services import label_group_export
+    monkeypatch.setattr(label_group_export, 'MAX_GROUPS', 3)
+    for i in range(3):
+        row(f'EPIC#{i}', f'Label {i}', seen=1)
+    qs = SourceCodeConceptMapping.objects.all()
+    assert len(label_group_export.label_group_rows(qs)) == 3
+    row('EPIC#3', 'Label 3', seen=1)
+    with pytest.raises(label_group_export.TooManyGroups):
+        label_group_export.label_group_rows(qs)
+
+
+def test_label_groups_export_quotes_a_hostile_destination_name(concept_pair):
+    one, _ = concept_pair
+    one.concept_name = '=HYPERLINK("http://evil.test","x")'
+    one.save()
+    row('EPIC#1', 'Albumin', seen=1, target_concept=one)
+    _, lines = _export_lines(_staff('hostile@example.test'), section='Proposed')
+    assert lines[1][5].startswith("'=")
 
 
 def test_label_groups_export_takes_the_browses_filters():
@@ -865,12 +880,14 @@ def test_label_groups_export_names_a_single_code_without_a_label():
 
 
 def test_label_groups_export_domain_is_always_an_omop_domain_name():
-    from omop_core.services.label_group_export import TABLE_DOMAINS, _domain
+    from omop_core.services.label_group_export import _domain
     entry = {'destinations': 0, 'destination_domain': None}
-    assert _domain({**entry, 'min_table': 'condition_occurrence', 'max_table': 'condition_occurrence'}) == 'Condition'
-    assert _domain({**entry, 'min_table': 'drug_exposure', 'max_table': 'drug_exposure'}) == 'Drug'
-    assert _domain({**entry, 'min_table': 'measurement', 'max_table': 'procedure_occurrence'}) == ''
-    assert 'Condition Occurrence' not in TABLE_DOMAINS.values()
+    stored = {'condition': 'Condition', 'procedure': 'Procedure', 'drug_exposure': 'Drug',
+              'measurement': 'Measurement', 'observation': 'Observation'}   # the values the system stores
+    for table, domain in stored.items():
+        assert _domain({**entry, 'min_table': table, 'max_table': table}) == domain
+    assert _domain({**entry, 'min_table': 'measurement', 'max_table': 'procedure'}) == ''
+    assert _domain({**entry, 'min_table': 'device_exposure', 'max_table': 'device_exposure'}) == 'Device Exposure'
 
 
 def test_label_groups_export_headers_and_download_name():
