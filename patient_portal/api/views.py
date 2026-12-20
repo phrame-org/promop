@@ -9621,6 +9621,7 @@ def _authorize_person_write(request: Request, person: Person) -> Organization | 
 def _store_workouts(person, sessions) -> None:
     """Keep the individual activities a pull from a provider returned, under the patient's lock."""
     from omop_core.services import workouts as workout_service
+    from patient_portal.consent import record_permitted
 
     if not sessions or not record_permitted(person):
         return
