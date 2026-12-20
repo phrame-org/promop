@@ -72,6 +72,9 @@ const LOW_PHRASE = /\b(?:low\s+(?:expression|exp|positive))\b/;
 const HIGH_PHRASE = /\b(?:high\s+(?:expression|exp|positive))\b/;
 const AXIS_PREFIX = /^(er|pr|her2)\b/;
 const AXIS_WORD = /\b(?:er|pr|her2)\b/g;
+const AXIS_POSTFIX = /^(.+?)\s+(?:for|in)\s+(?:the\s+)?(er|pr|her2)(?:\s+receptor)?$/;
+const SIGNED_POSITIVE = /\b(?:er|pr|her2)\s*\+/;
+const SIGNED_NEGATIVE = /\b(?:er|pr|her2)\s*-/;
 const TRAILING_PAREN = /\s*\([^()]*\)\s*$/;
 const TERMINAL_PUNCT = /[.!?]+$/;
 const DASHES = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
@@ -109,8 +112,9 @@ function canonicalFromAxisText(scope: string, kind: ReceptorKind): string | null
   if (kind === 'her2' && isHer2Low(scope)) return HER2_LOW;
   const phraseFolded = fold(scope, /[\s_-]+/g);
   const positivePresent = /\bpositive\b/.test(scope) || /\bplus\b/.test(scope)
-    || scope.startsWith('er+') || scope.startsWith('pr+');
-  const negativePresent = /\bnegative\b/.test(scope) || /\bminus\b/.test(scope);
+    || scope.startsWith('er+') || scope.startsWith('pr+') || SIGNED_POSITIVE.test(scope);
+  const negativePresent = /\bnegative\b/.test(scope) || /\bminus\b/.test(scope)
+    || SIGNED_NEGATIVE.test(scope);
   if (positivePresent && negativePresent) return null;
   if (kind !== 'her2') {
     if (aliasIn(scope, LOW_ALIASES, kind) || aliasIn(phraseFolded, LOW_ALIASES, kind)
@@ -172,11 +176,15 @@ export function normalizeReceptorStatus(
   if (!text) return null;
   const folded = stripTerminal(fold(text));
   if (folded.includes(';')) return titleCase(text);
-  const axes = new Set(folded.match(AXIS_WORD) ?? []);
-  if (axes.size > 1) return titleCase(text);
-  if (axes.size === 1) {
-    const axis = [...axes][0];
+  const axisTokens = folded.match(AXIS_WORD) ?? [];
+  if (axisTokens.length > 1) return titleCase(text);
+  if (axisTokens.length === 1) {
+    const axis = axisTokens[0];
     if (axis !== kind) return titleCase(text);
+    const reversed = AXIS_POSTFIX.exec(folded);
+    if (reversed && reversed[2] === axis) {
+      return canonicalFromAxisText(reversed[1].trim(), kind) ?? titleCase(text);
+    }
     const match = new RegExp(`\\b${kind}\\b`).exec(folded);
     const scope = match ? folded.slice(match.index) : folded;
     return canonicalFromAxisText(scope, kind) ?? titleCase(text);
