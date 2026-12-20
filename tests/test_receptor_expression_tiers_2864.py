@@ -307,6 +307,10 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('Positive for ER', 'er', POSITIVE),
     ('Low positive for PR', 'pr', POSITIVE_LOW),
     ('Negative for HER2', 'her2', NEGATIVE),
+    ('ER-positive', 'er', POSITIVE),
+    ('PR-positive', 'pr', POSITIVE),
+    ('HER2-positive', 'her2', POSITIVE),
+    ('ER negative', 'er', NEGATIVE),
     ('ER positive, low expression', 'er', POSITIVE_LOW),
 ])
 def test_expression_labels_match_without_false_substring_hits(raw, kind, expected):
@@ -329,6 +333,7 @@ def test_expression_labels_match_without_false_substring_hits(raw, kind, expecte
     ('Positive (ER/PR not reported)', 'her2'),
     ('ER not tested; PR-; HER2-', 'er'),
     ('ER+ with low expression / ER-', 'er'),
+    ('ER- positive', 'er'),
     ('ER- / ER+ with high expression', 'er'),
     ('ER unknown, HER-2 negative', 'er'),
     ('ER negative, PgR positive', 'er'),
