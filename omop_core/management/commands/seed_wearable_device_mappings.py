@@ -5,7 +5,8 @@ the existing hard-coded mapping tables in wearable_parsers.py and mappings.py.
 These mappings represent the code paths that are already proven in production.
 The Oura Ring codes (#2889) are seeded *proposed*: a curator approves them, and
 until then an Oura reading is provisional or unresolved, like any unreviewed code.
-The WHOOP codes are seeded *proposed* as well, every one of them.
+The WHOOP codes are seeded *proposed* as well. The exceptions are the rows listed in
+``APPROVED_ROWS``, which are created *approved* (a row that already exists is never changed).
 
 Idempotent: uses get_or_create on (source_vocabulary_id, source_code). All it
 adds to a row that exists is the metric's source unit, its category, its
