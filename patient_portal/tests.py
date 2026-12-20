@@ -19554,6 +19554,25 @@ class GarminSyncEndpointTest(TestCase):
 
     # -- what a sync writes ---------------------------------------------------
 
+    def test_a_sync_that_read_workouts_keeps_them(self):
+        """#3310: the workouts a sync read are stored, not a 500 after the day totals."""
+        from datetime import datetime, timezone as dt_timezone
+        from unittest import mock
+        from omop_core.models import WearableWorkout
+        from omop_core.services.workouts import GARMIN, WorkoutDraft
+
+        start = datetime.combine(self.day, datetime.min.time(), tzinfo=dt_timezone.utc).replace(hour=17)
+        draft = WorkoutDraft(GARMIN, 'g1', 'running', start, start + timedelta(minutes=40))
+
+        def fetch(api_key, first, last, **kwargs):
+            kwargs['sessions'].append(draft)
+            return [self._sample('steps', 4000)], []
+
+        with mock.patch('omop_core.services.garmin_connect.fetch_daily_samples', side_effect=fetch):
+            resp = self._client_as(self.identity).post(self.URL, {'api_key': self.KEY}, format='json')
+        self.assertEqual(resp.status_code, 200, getattr(resp, 'data', None))
+        self.assertEqual(WearableWorkout.objects.filter(person=self.person).count(), 1)
+
     def test_a_sync_writes_rows_and_records_itself(self):
         from omop_core.models import Measurement, Observation, WearableUpload
         from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
