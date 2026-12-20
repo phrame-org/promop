@@ -29,16 +29,25 @@ function duration(minutes: number): string {
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
 }
 
+/** A start the server gave that is not a date counts as 0, so it sorts last and never throws. */
+function when(iso: string): number {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? 0 : t;
+}
+
 function dayLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  return new Date(when(iso)).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
 function dayKey(iso: string): string {
-  const d = new Date(iso);
+  const d = new Date(when(iso));
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
-/** The Workouts section: each recorded activity, newest first, grouped by day. */
+/**
+ * The Workouts section: each recorded activity, newest first, grouped by day. Render it with
+ * ``key={personId}`` so another patient starts from nothing, never the last one's list.
+ */
 export default function WearableWorkouts({ personId, refreshKey }: { personId?: number; refreshKey?: string }) {
   const [workouts, setWorkouts] = useState<Workout[] | null>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -56,9 +65,10 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
         setUnavailable(false); setFailed(false);
       } catch (error) {
         if (!current) return;
-        // A server without the route (404) has no activities to show; any other failure is a failure.
+        // A server without the route (404) has no activities to show; any other failure is a
+        // failure. A failed refresh keeps the list already on screen and says so above it.
         const status = (error as { response?: { status?: number } })?.response?.status;
-        if (status === 404) { setUnavailable(true); setWorkouts([]); } else { setFailed(true); setWorkouts([]); }
+        if (status === 404) { setUnavailable(true); setWorkouts([]); } else { setFailed(true); setWorkouts((held) => held ?? []); }
       }
     })();
     return () => { current = false; };
@@ -69,16 +79,24 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
     (workouts ?? []).forEach((w) => { if (!seen.has(w.source)) seen.set(w.source, w.source_label); });
     return [...seen.entries()];
   }, [workouts]);
+  // A device the refreshed list no longer has is forgotten, so it does not filter again if it returns.
+  if (device !== 'all' && workouts !== null && !devices.some(([key]) => key === device)) setDevice('all');
+  const chosen = device;
   const days = useMemo(() => {
     const groups: { key: string; label: string; items: Workout[] }[] = [];
-    (workouts ?? []).filter((w) => device === 'all' || w.source === device).forEach((w) => {
+    // Newest first whatever order the server answered in, so a day is never split in two.
+    const seenIds = new Set<string>();
+    const ordered = [...(workouts ?? [])]
+      .filter((w) => { const id = `${w.source}-${w.id}`; if (seenIds.has(id)) return false; seenIds.add(id); return true; })
+      .sort((a, b) => when(b.start) - when(a.start));
+    ordered.filter((w) => chosen === 'all' || w.source === chosen).forEach((w) => {
       const key = dayKey(w.start);
       const last = groups[groups.length - 1];
       if (last && last.key === key) last.items.push(w);
       else groups.push({ key, label: dayLabel(w.start), items: [w] });
     });
     return groups;
-  }, [workouts, device]);
+  }, [workouts, chosen]);
 
   if (workouts === null) return <p className="text-sm text-gray-500">Loading workouts…</p>;
 
@@ -90,7 +108,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
           <label className="flex items-center gap-2 text-sm text-gray-600">
             Device
             <select
-              value={device}
+              value={chosen}
               onChange={(e) => setDevice(e.target.value)}
               className="rounded-md border border-gray-300 px-2 py-1 text-sm"
             >
@@ -135,7 +153,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
                     )}
                   </span>
                   <span className="text-gray-600">
-                    {new Date(w.start).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                    {new Date(when(w.start)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                   </span>
                   <span className="text-gray-700">{stats.join(' · ')}</span>
                 </li>

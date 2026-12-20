@@ -905,7 +905,12 @@ export default function CodeMappingPage() {
 
   // One section's label groups as a CSV, under the filters the list shows (#3268).
   const [labelExportBusy, setLabelExportBusy] = useState<string | null>(null);
-  const [labelExportError, setLabelExportError] = useState<string | null>(null);
+  // The failure belongs to the section whose download failed, under the filters it was asked with:
+  // changing a filter, the tab or the search makes it stale, so it is no longer shown.
+  const labelExportFilters = JSON.stringify([
+    seenOnly, withNotes, autoApprovedFilter, disagreementsFilter, onWearablesTab ? sourceSystems : [],
+    selectedVocabulary, debouncedSearch, provenanceFilter, organizationFilter]);
+  const [labelExportError, setLabelExportError] = useState<{ section: string; message: string; filters: string } | null>(null);
   const downloadLabelGroups = async (section: MappingSection) => {
     setLabelExportBusy(section);
     setLabelExportError(null);
@@ -928,7 +933,8 @@ export default function CodeMappingPage() {
       saveBlob(response.data, filenameFromDisposition(
         response.headers?.["content-disposition"], `label-groups-${section.toLowerCase()}.csv`));
     } catch (err) {
-      setLabelExportError((await blobErrorMessage(err)) ?? "Could not download the label groups. Try again.");
+      setLabelExportError({ section, filters: labelExportFilters,
+        message: (await blobErrorMessage(err)) ?? "Could not download the label groups. Try again." });
     } finally {
       setLabelExportBusy(null);
     }
@@ -2185,7 +2191,7 @@ export default function CodeMappingPage() {
                 <Download size={12} /> {labelExportBusy === section ? "Preparing…" : "Label groups CSV"}
               </button>
             )}
-            {labelExportError && <span role="alert" className="ml-2 text-xs text-red-600">{labelExportError}</span>}
+            {labelExportError?.section === section && labelExportError.filters === labelExportFilters && <span role="alert" className="ml-2 text-xs text-red-600">{labelExportError.message}</span>}
             {!collapsed && renderTable(sectionRows, withNotes
               ? `No ${section.toLowerCase()} mappings with a curator note here. Uncheck "with notes" to see every code.`
               : autoApprovedFilter
