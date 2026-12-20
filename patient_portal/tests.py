@@ -36821,7 +36821,7 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual(phone.status_code, 200, phone.content)
         self.assertEqual(phone['Cache-Control'], 'no-store')
         [one] = phone.json()['workouts']
-        self.assertEqual(set(one), {'id', 'source', 'source_label', 'activity_type', 'activity_label', 'title',
+        self.assertEqual(set(one), {'id', 'source', 'source_label', 'sources', 'activity_type', 'activity_label', 'title',
                                     'start', 'end', 'duration_minutes', 'distance_km', 'active_energy_kcal',
                                     'avg_heart_rate', 'max_heart_rate'})
         self.assertEqual((one['source'], one['source_label'], one['activity_type'], one['activity_label']),
@@ -36848,6 +36848,58 @@ class OpenWearablesEndpointTest(TestCase):
                 duration_minutes=60.0)
         web = self._as(self.identity).get(f'/api/v1/patient-records/{self.person.person_id}/workouts/').json()
         self.assertEqual([w['id'] for w in web['workouts']], ['Garmin:2', 'Garmin:1'])
+
+    def _workout_rows(self, *rows):
+        """Rows for the person: (source, external_id, type, start minute, minutes, figures)."""
+        from omop_core.models import WearableWorkout
+        base = timezone.now() - timedelta(days=2)
+        for source, ext, kind, offset, minutes, figures in rows:
+            start = base + timedelta(minutes=offset)
+            WearableWorkout.objects.create(
+                person=self.person, source=source, external_id=ext, activity_type=kind, start=start,
+                end=start + timedelta(minutes=minutes), duration_minutes=float(minutes), **figures)
+        return self._as(self.identity).get(
+            f'/api/v1/patient-records/{self.person.person_id}/workouts/').json()['workouts']
+
+    def test_one_session_from_two_devices_is_one_workout_with_both_labels_and_all_figures(self):
+        [one] = self._workout_rows(
+            ('Apple', 'a1', 'running', 0, 40, {'distance_km': 6.9, 'avg_heart_rate': 148.0, 'title': 'Morning run'}),
+            ('Garmin', 'g1', 'running', 2, 45, {'distance_km': 7.1, 'active_energy_kcal': 480.0,
+                                                'avg_heart_rate': 151.0, 'max_heart_rate': 178.0}),
+            ('Oura', 'o1', 'running', 1, 38, {'max_heart_rate': 181.0}))
+        # The longest recording leads; every device is named, the longest first.
+        self.assertEqual((one['source'], one['id'], one['duration_minutes']), ('Garmin', 'Garmin:g1', 45.0))
+        self.assertEqual([s['source'] for s in one['sources']], ['Garmin', 'Apple', 'Oura'])
+        self.assertEqual([s['source_label'] for s in one['sources']], ['Garmin', 'Apple Health', 'Oura Ring'])
+        # The superset: the highest distance, energy and max heart rate, the longest's average, any title.
+        self.assertEqual((one['distance_km'], one['active_energy_kcal'], one['avg_heart_rate'],
+                          one['max_heart_rate'], one['title']), (7.1, 480.0, 151.0, 181.0, 'Morning run'))
+
+    def test_a_figure_only_the_shorter_recording_has_is_kept(self):
+        [one] = self._workout_rows(
+            ('Garmin', 'g1', 'cycling', 0, 60, {}),
+            ('Apple', 'a1', 'cycling', 5, 50, {'avg_heart_rate': 133.0, 'distance_km': 20.0}))
+        self.assertEqual((one['source'], one['avg_heart_rate'], one['distance_km']), ('Garmin', 133.0, 20.0))
+
+    def test_sessions_that_do_not_overlap_or_differ_in_kind_stay_apart(self):
+        rows = self._workout_rows(
+            ('Garmin', 'g1', 'running', 0, 30, {}),
+            ('Apple', 'a1', 'running', 120, 30, {}),      # later the same day
+            ('Apple', 'a2', 'yoga', 0, 30, {}),           # same time, another activity
+            ('Oura', 'o1', 'running', 25, 30, {}))        # touches the end only
+        self.assertEqual(len(rows), 4)
+
+    def test_two_sessions_of_one_device_are_never_merged(self):
+        rows = self._workout_rows(
+            ('Garmin', 'g1', 'running', 0, 30, {}),
+            ('Garmin', 'g2', 'running', 10, 30, {}))
+        self.assertEqual(len(rows), 2)
+
+    def test_an_unclassified_session_joins_the_one_it_overlaps_and_takes_its_kind(self):
+        [one] = self._workout_rows(
+            ('Apple', 'a1', 'other', 0, 30, {}),
+            ('Garmin', 'g1', 'swimming', 0, 32, {}))
+        self.assertEqual((one['activity_type'], len(one['sources'])), ('swimming', 2))
 
     def test_workouts_need_the_phones_own_token(self):
         import uuid
