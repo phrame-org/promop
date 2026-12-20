@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("omop_core", "0417_receptor_expression_choices_2864"),
+        ("omop_core", "0418_patient_record_pending_condition_onsets"),
     ]
 
     operations = [

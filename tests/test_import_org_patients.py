@@ -149,6 +149,61 @@ class TestRoundTrip:
         with pytest.raises(CommandError, match='positional argument or with --input'):
             call_command('import_org_patients', org='dest-org', stdout=StringIO())
 
+    def test_race_other_detail_round_trips(self, tmp_path):
+        org = _build_cohort(n=1)
+        person = Person.objects.get()
+        person.race_concept = None
+        person.race_source_value = 'Other Race'
+        person.race_other_detail = 'Anyvak'
+        person.save(update_fields=['race_concept', 'race_source_value', 'race_other_detail'])
+        path = _export(tmp_path)
+        _wipe_source(org)
+
+        call_command(
+            'import_org_patients', str(path),
+            org='dest-org', create_org=True, stdout=StringIO(),
+        )
+
+        imported = Person.objects.get()
+        assert imported.race_source_value == 'Other Race'
+        assert imported.race_other_detail == 'Anyvak'
+        assert PatientRecord.objects.get().race_other_detail == 'Anyvak'
+
+    def test_import_drops_detail_beside_another_category(self, tmp_path):
+        org = _build_cohort(n=1)
+        path = _export(tmp_path)
+        _wipe_source(org)
+        payload = json.loads(path.read_text())
+        payload['patients'][0]['person']['race_source_value'] = 'White'
+        payload['patients'][0]['person']['race_other_detail'] = 'Anyvak'
+        path.write_text(json.dumps(payload))
+
+        call_command(
+            'import_org_patients', str(path),
+            org='dest-org', create_org=True, stdout=StringIO(),
+        )
+
+        imported = Person.objects.get()
+        assert imported.race_source_value == 'White'
+        assert imported.race_other_detail is None
+
+    def test_dry_run_reports_overlong_race(self, tmp_path):
+        org = _build_cohort(n=1)
+        path = _export(tmp_path)
+        _wipe_source(org)
+        payload = json.loads(path.read_text())
+        payload['patients'][0]['person']['race_source_value'] = 'A' * 256
+        path.write_text(json.dumps(payload))
+
+        out = StringIO()
+        call_command(
+            'import_org_patients', str(path),
+            org='dest-org', create_org=True, dry_run=True, stdout=out,
+        )
+
+        assert 'ERROR' in out.getvalue()
+        assert 'at most 255 characters' in out.getvalue()
+
     def test_dry_run_writes_nothing(self, tmp_path):
         org = _build_cohort(n=2)
         path = _export(tmp_path)

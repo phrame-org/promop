@@ -682,6 +682,18 @@ class TestRaceOtherDetail:
         assert record.race == 'White'
         assert record.race_other_detail is None
 
+    def test_lowercase_other_race_accepts_detail(self, staff_client, person):
+        resp = _patch(
+            staff_client, person,
+            {'race': 'other race', 'race_other_detail': 'Anyvak'},
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race_other_detail == 'Anyvak'
+
     def test_legacy_uncoded_race_over_50_is_preserved(self, staff_client, person):
         value = 'X' * 120
         resp = _patch(staff_client, person, {'race': value})

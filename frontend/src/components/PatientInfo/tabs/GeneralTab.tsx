@@ -359,7 +359,8 @@ export default function GeneralTab({
       <Section title="Race &amp; Ethnicity" description="Self-reported race and ethnicity. You may decline to answer.">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           {field('Race', 'race', 'select')}
-          {formData?.race === 'Other Race'
+          {typeof formData?.race === 'string'
+            && formData.race.trim().toLowerCase() === 'other race'
             && field('Please specify', 'race_other_detail', 'text')}
           {field('Ethnicity', 'ethnicity', 'select', { vocabSource: ethnicitySource })}
         </div>

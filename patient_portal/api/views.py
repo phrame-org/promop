@@ -8865,6 +8865,10 @@ class PersonViewSet(viewsets.GenericViewSet):
         return Response({**counts, 'results': results}, status=status.HTTP_200_OK)
 
     def partial_update(self, request, person_id=None):
+        with transaction.atomic():
+            return self._partial_update(request, person_id)
+
+    def _partial_update(self, request, person_id=None):
         """
         PATCH /api/persons/{person_id}/
         Fill-if-empty Person fields + profile field writes.
@@ -8884,7 +8888,7 @@ class PersonViewSet(viewsets.GenericViewSet):
         another organization owns was left where it is.
         """
         try:
-            person = Person.objects.get(person_id=person_id)
+            person = Person.objects.select_for_update().get(person_id=person_id)
         except (Person.DoesNotExist, ValueError):
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 

@@ -203,7 +203,7 @@ def _normalize_race_fields(person_data, concept_map):
     patient.
     """
     from omop_core.services.demographics import (
-        RACE_OTHER_ANSWER, normalize_race_detail, normalize_race_source,
+        is_other_race, normalize_race_detail, normalize_race_source,
     )
     race_source = normalize_race_source(person_data.get('race_source_value'))
     race_detail = normalize_race_detail(person_data.get('race_other_detail'))
@@ -220,10 +220,10 @@ def _normalize_race_fields(person_data, concept_map):
         source_value = person_data.get('race_source_value')
         if source_value and source_value != 'unknown':
             race_category = race_source
-    if race_category != RACE_OTHER_ANSWER:
+    if not is_other_race(race_category):
         logger.warning(
-            'Dropping race_other_detail for imported person %s: race category %r is not %r',
-            person_data.get('person_id'), race_category, RACE_OTHER_ANSWER,
+            'Dropping race_other_detail for imported person %s: race category %r is not Other Race',
+            person_data.get('person_id'), race_category,
         )
         race_detail = None
     return race_source, race_detail
@@ -774,9 +774,11 @@ class Command(BaseCommand):
             else:
                 dropped.append(key)
         if 'race_other_detail' in kept:
-            from omop_core.services.demographics import normalize_race_detail
+            from omop_core.services.demographics import (
+                is_other_race, normalize_race_detail,
+            )
             detail = normalize_race_detail(kept['race_other_detail'])
-            if detail is not None and kept.get('race') != 'Other Race':
+            if detail is not None and not is_other_race(kept.get('race')):
                 logger.warning(
                     'Dropping exported PatientRecord race_other_detail: race is not Other Race')
                 detail = None

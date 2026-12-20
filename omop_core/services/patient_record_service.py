@@ -31,7 +31,7 @@ from omop_core.models import (
     PERSON_YEAR_PLACEHOLDERS, format_language_skills,
 )
 from omop_core.services.concept_cache import concept_by_id as _cc_by_id, concept_by_loinc as _cc_by_loinc
-from omop_core.services.demographics import RACE_OTHER_ANSWER
+from omop_core.services.demographics import is_other_race
 from omop_core.services.pk import LOCAL_CONCEPT_MIN_ID
 from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
@@ -309,7 +309,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 67
+DERIVATION_VERSION = 68
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -2884,7 +2884,7 @@ def _get_demographics(person: Person, snapshot: OmopSnapshot = None) -> dict:
         data['race'] = person.race_source_value
     data['race_other_detail'] = (
         person.race_other_detail
-        if data.get('race') == RACE_OTHER_ANSWER
+        if is_other_race(data.get('race'))
         else None
     )
     if person.ethnicity_concept and person.ethnicity_concept.concept_id != 0:

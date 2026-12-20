@@ -160,7 +160,9 @@ def about_fields(record: PatientRecord | None, person=None) -> list[dict[str, An
         field('race', record.race),
         field(
             'race_other_detail',
-            record.race_other_detail if record.race == 'Other Race' else None,
+            record.race_other_detail
+            if isinstance(record.race, str) and record.race.strip().casefold() == 'other race'
+            else None,
         ),
         field('ethnicity', record.ethnicity),
     ]

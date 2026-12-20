@@ -81,6 +81,11 @@ RACE_OTHER_DETAIL_MAX_LENGTH = 255
 DEMOGRAPHIC_SOURCE_MAX_LENGTH = 50
 
 
+def is_other_race(value):
+    """Whether a race answer is the curated uncoded Other Race option."""
+    return isinstance(value, str) and value.strip().casefold() == RACE_OTHER_ANSWER.casefold()
+
+
 def _normalise_race_text(value, field, max_length, current=None):
     """Strip a race text value and enforce its column limit.
 
@@ -145,7 +150,7 @@ def resolve_race_pair(*, current_race, current_detail, race_present=False,
     if detail_present:
         detail_value = normalize_race_detail(incoming_detail, current=current_detail)
     race_changed = race_present and race_value != current_race
-    if race_value == RACE_OTHER_ANSWER:
+    if is_other_race(race_value):
         if race_changed and not detail_present:
             effective_detail = None
         else:

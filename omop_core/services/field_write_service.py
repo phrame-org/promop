@@ -374,6 +374,21 @@ def apply_field_writes(person, changes, today=None, descriptor=None, dates=None,
     # Before scalar clear handling, and before any nonclinical writes. A supplied
     # descriptor is an envelope, never approval for a source recipe.
     validated_values(clinical)
+    person_dirty = set()      # Person columns changed by demographic writes
+    location_updates = {}     # OMOP Location column -> value, applied once as an upsert
+
+    # Serialize concurrent writes for this person: two PATCHes for the same person/field/day could
+    # otherwise both miss the same-day upsert row and each INSERT a duplicate (there is no DB
+    # uniqueness constraint on these keys). Hold a row lock on the Person for the caller's
+    # transaction. Only meaningful inside one — the applier's documented contract — so guard on it.
+    from django.db import connection
+    if changes and connection.in_atomic_block:
+        # Therapy authoring and refresh take the projection lock first. Taking
+        # Person first here would deadlock a concurrent federated profile PATCH.
+        record, _ = PatientRecord.objects.get_or_create(person=person)
+        PatientRecord.objects.select_for_update().get(pk=record.pk)
+        list(Person.objects.select_for_update(no_key=True).filter(pk=person.pk))
+        person.refresh_from_db()
     if 'race' in changes or 'race_other_detail' in changes:
         from omop_core.services.demographics import (
             person_race_category, resolve_race_pair,
@@ -390,20 +405,6 @@ def apply_field_writes(person, changes, today=None, descriptor=None, dates=None,
             changes['race'] = pair['race']
         if 'race_other_detail' in changes or pair['detail_changed']:
             changes['race_other_detail'] = pair['detail']
-    person_dirty = set()      # Person columns changed by demographic writes
-    location_updates = {}     # OMOP Location column -> value, applied once as an upsert
-
-    # Serialize concurrent writes for this person: two PATCHes for the same person/field/day could
-    # otherwise both miss the same-day upsert row and each INSERT a duplicate (there is no DB
-    # uniqueness constraint on these keys). Hold a row lock on the Person for the caller's
-    # transaction. Only meaningful inside one — the applier's documented contract — so guard on it.
-    from django.db import connection
-    if changes and connection.in_atomic_block:
-        # Therapy authoring and refresh take the projection lock first. Taking
-        # Person first here would deadlock a concurrent federated profile PATCH.
-        record, _ = PatientRecord.objects.get_or_create(person=person)
-        PatientRecord.objects.select_for_update().get(pk=record.pk)
-        list(Person.objects.select_for_update(no_key=True).filter(pk=person.pk))
 
     for field, value in changes.items():
         if field in clinical:

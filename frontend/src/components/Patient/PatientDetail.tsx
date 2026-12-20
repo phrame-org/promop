@@ -989,7 +989,9 @@ export default function PatientDetail({
     // The free-text detail belongs only to "Other Race": a category change
     // clears it in the same draft so a stale queued detail cannot outlive it.
     // Re-emitting "Other Race" is not a category change and keeps the detail.
-    if (field === 'race' && value !== 'Other Race' && updated.race_other_detail != null) {
+    const isOtherRace = typeof value === 'string'
+      && value.trim().toLowerCase() === 'other race';
+    if (field === 'race' && !isOtherRace && updated.race_other_detail != null) {
       updated.race_other_detail = null;
       if (patientInfoRef.current?.race_other_detail == null) dirtyFieldsRef.current.delete('race_other_detail');
       else dirtyFieldsRef.current.add('race_other_detail');
