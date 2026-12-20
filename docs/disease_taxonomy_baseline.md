@@ -114,7 +114,7 @@ and one `Follicular Lymphoma` record (`follicular-lymphoma` +
 |---|---:|---|
 | `BC` | 1,000 | same as the category cohort |
 | `MM` | 1,000 | same |
-| `FL` | 1,003 | same; includes the 88 DLBCL/FL overlap and the secondary-slug MCL |
+| `FL` | 1,003 | same; includes the 88 DLBCL/FL overlap and the MCL record whose only slug is `follicular-lymphoma` |
 | `MCL` | 1 | same |
 | `CLL` | 0 | — |
 | `Other` | 0 | complement over non-Other names/labels/slugs; every non-blank record resolves to a known non-Other value or slug |
@@ -182,9 +182,10 @@ change and must be explicit in the clinical disposition.
    `follicular-lymphoma` slug; none is in `?disease=Other` or
    `?disease_category=DLBCL`. The crosswalk row stays `needs_review`.
 2. **Preserving the legacy FL cohort means 1,003, not 912.** The 88
-   DLBCL/FL overlap, the secondary-slug MCL and the 2 FL grade I records are
-   data, not a filter bug; the taxonomy migration must decide whether those
-   patients stay FL, become DLBCL-only, or carry both diagnoses.
+   DLBCL/FL overlap, the MCL record whose only slug is `follicular-lymphoma`
+   and the 2 FL grade I records are data, not a filter bug; the taxonomy
+   migration must decide whether those patients stay FL, become DLBCL-only, or
+   carry both diagnoses.
 3. **`?disease=Other` is empty at this snapshot.** The explicit `Other`
    membership in the new taxonomy must be seeded from the current complement
    and then corrected; it is not a safe baseline for "unclassified".

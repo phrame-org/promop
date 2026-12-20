@@ -731,11 +731,14 @@ SELECT person_id, disease, disease_slug, disease_slugs
 FROM patient_record
 WHERE jsonb_array_length(COALESCE(disease_slugs, '[]'::jsonb)) > 1;
 
--- 7. Alias-equivalent Disease Episodes and the lines they own
+-- 7. Multiple Disease Episodes per person (candidate alias pairs) and line owners
 -- Each (person, episode_source_value) is unique, so aliases such as
 -- disease:MM and disease:multiple-myeloma appear as separate rows for one
--- person. Count those rows per person; grouping by raw source_value hides them.
-SELECT person_id, count(*) AS disease_episodes
+-- person. List the stored keys too: more than one row may be an alias pair or
+-- genuinely distinct cancers and needs review.
+SELECT person_id,
+       array_agg(episode_source_value ORDER BY episode_source_value) AS disease_episode_keys,
+       count(*) AS disease_episodes
 FROM episode
 WHERE episode_concept_id = 32528
 GROUP BY 1 HAVING count(*) > 1;
@@ -885,7 +888,8 @@ The 2026-12-07 lineage snapshot recorded cb-v2 ending at `0390` and dev at
 `0419_race_other_detail_3327` and `origin/dev`
 `0405_wearable_workout`. The graphs still diverge at `0382`, and no merge
 migration joins them. The graph join is owned by `@LeoMo42`; Phase 2 must not
-add a numbered migration until that owner is named.
+add a numbered migration until that owner's synchronization PR and merge
+migration land.
 
 ## 12. Independent review findings and disposition
 

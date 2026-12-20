@@ -49,7 +49,8 @@ from:
 2. the pinned cb-v2 leaf (`0390_seed_breast_tumor_attributes`);
 3. the pinned dev leaf (`0393_mint_oura_activity_time_concept`).
 
-`#2968` Phase 2 must not add a numbered migration until that owner is named.
+`#2968` Phase 2 must not add a numbered migration until that owner's
+synchronization PR and merge migration land.
 
 ## Environment matrix
 
