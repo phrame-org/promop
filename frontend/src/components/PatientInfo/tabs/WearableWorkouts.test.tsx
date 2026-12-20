@@ -89,4 +89,33 @@ describe('the Workouts section', () => {
     expect(screen.queryByText('First patient run')).toBeNull();
     expect(screen.getByText(/Loading workouts/)).toBeInTheDocument();
   });
+
+  it('forgets a device that left, so it does not filter again when it returns', async () => {
+    const two = { data: { workouts: [
+      w(1, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', { title: 'Morning run' }),
+      w(2, 'Oura', 'Oura', '2026-12-18T17:00:00Z', { activity_label: 'Cycling' }),
+    ] } };
+    get.mockResolvedValue(two);
+    const { rerender } = render(<WearableWorkouts personId={7} refreshKey="a" />);
+    await screen.findByText('Morning run');
+    fireEvent.change(screen.getByLabelText('Device'), { target: { value: 'Oura' } });
+    get.mockResolvedValue({ data: { workouts: [w(3, 'Garmin', 'Garmin', '2026-12-19T07:00:00Z', { title: 'Next run' })] } });
+    rerender(<WearableWorkouts personId={7} refreshKey="b" />);
+    await screen.findByText('Next run');
+    get.mockResolvedValue(two);
+    rerender(<WearableWorkouts personId={7} refreshKey="c" />);
+    expect(await screen.findByText('Morning run')).toBeInTheDocument();
+    expect(screen.getByText('Cycling')).toBeInTheDocument();
+  });
+
+  it('survives a start that is not a date, and one workout sent twice', async () => {
+    get.mockResolvedValue({ data: { workouts: [
+      w(1, 'Garmin', 'Garmin', 'not a date', { title: 'Odd one' }),
+      w(2, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', { title: 'Twice' }),
+      w(2, 'Garmin', 'Garmin', '2026-12-18T07:00:00Z', { title: 'Twice' }),
+    ] } });
+    render(<WearableWorkouts personId={7} />);
+    expect(await screen.findByText('Odd one')).toBeInTheDocument();
+    expect(screen.getAllByText('Twice')).toHaveLength(1);
+  });
 });

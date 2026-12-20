@@ -29,12 +29,18 @@ function duration(minutes: number): string {
   return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`;
 }
 
+/** A start the server gave that is not a date counts as 0, so it sorts last and never throws. */
+function when(iso: string): number {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? 0 : t;
+}
+
 function dayLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  return new Date(when(iso)).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
 function dayKey(iso: string): string {
-  const d = new Date(iso);
+  const d = new Date(when(iso));
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
@@ -73,12 +79,16 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
     (workouts ?? []).forEach((w) => { if (!seen.has(w.source)) seen.set(w.source, w.source_label); });
     return [...seen.entries()];
   }, [workouts]);
-  // A device that is no longer in the list (a refresh dropped it) filters nothing.
-  const chosen = devices.some(([key]) => key === device) ? device : 'all';
+  // A device the refreshed list no longer has is forgotten, so it does not filter again if it returns.
+  if (device !== 'all' && workouts !== null && !devices.some(([key]) => key === device)) setDevice('all');
+  const chosen = device;
   const days = useMemo(() => {
     const groups: { key: string; label: string; items: Workout[] }[] = [];
     // Newest first whatever order the server answered in, so a day is never split in two.
-    const ordered = [...(workouts ?? [])].sort((a, b) => new Date(b.start).getTime() - new Date(a.start).getTime());
+    const seenIds = new Set<string>();
+    const ordered = [...(workouts ?? [])]
+      .filter((w) => { const id = `${w.source}-${w.id}`; if (seenIds.has(id)) return false; seenIds.add(id); return true; })
+      .sort((a, b) => when(b.start) - when(a.start));
     ordered.filter((w) => chosen === 'all' || w.source === chosen).forEach((w) => {
       const key = dayKey(w.start);
       const last = groups[groups.length - 1];
@@ -120,7 +130,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
         <section key={day.key} className="mb-5" aria-label={day.label}>
           <h4 className="mb-1 text-sm font-semibold text-portal-text-secondary">{day.label}</h4>
           <ul className="divide-y divide-gray-200 rounded-md border border-gray-200">
-            {day.items.map((w, at) => {
+            {day.items.map((w) => {
               const index = devices.findIndex(([key]) => key === w.source);
               const stats = [
                 duration(w.duration_minutes),
@@ -130,7 +140,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
                 w.max_heart_rate != null ? `max ${Math.round(w.max_heart_rate)} bpm` : null,
               ].filter(Boolean);
               return (
-                <li key={`${w.source}-${w.id}-${at}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm">
+                <li key={`${w.source}-${w.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm">
                   <span className="flex min-w-[8rem] items-center gap-2 text-gray-600">
                     <span className="inline-block h-2.5 w-2.5 rounded-full" aria-hidden="true"
                       style={{ background: colorFor(w.source, Math.max(index, 0)) }} />
@@ -143,7 +153,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
                     )}
                   </span>
                   <span className="text-gray-600">
-                    {new Date(w.start).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                    {new Date(when(w.start)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
                   </span>
                   <span className="text-gray-700">{stats.join(' · ')}</span>
                 </li>

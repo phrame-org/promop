@@ -156,6 +156,9 @@ function formatMetricValue(metric: string, value: number): string {
 /** How long after a sync the record is read again: its derivation is queued, not done in the sync. */
 const DERIVATION_WAIT_MS = 8000;
 
+/** A pending removal of ?wtab after the Wearables page closed; see the effect in WearableTab. */
+let pendingStrip: ReturnType<typeof setTimeout> | undefined;
+
 export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = false, ownRecord = false, onOpenOmopRows, canOpenMappings = false }: Props) {
   // Ask about *this* patient: whether a field may be edited depends on who is
   // asking and whose record it is, not only on whether the field is mapped.
@@ -407,23 +410,31 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   };
   const [tab, setTab] = useState<SubTabKey>(readTab);
   const selectTab = (key: SubTabKey) => {
+    // The tab already shown: nothing to choose, and no history entry for it.
+    if (key === shown) return;
     setTab(key);
     const url = new URL(window.location.href);
     url.searchParams.set('wtab', key);
     // One history entry per choice, so the browser's back and forward move between sections.
     window.history.pushState(window.history.state, '', url);
   };
+  // Leaving the Wearables page takes ?wtab with it: the choice belongs to this page, not to the
+  // next page or patient. The removal is deferred and cancelled by any Wearables page mounting
+  // right after (module-level, so another instance cancels it too), which keeps React.StrictMode's
+  // simulated unmount in development, or a switch of patient, from stripping a link's ?wtab.
   useEffect(() => {
+    clearTimeout(pendingStrip);
     const onPop = () => setTab(readTab());
     window.addEventListener('popstate', onPop);
     return () => {
       window.removeEventListener('popstate', onPop);
-      // Leaving the Wearables page: the choice belongs to it, not to the next page or patient.
-      const url = new URL(window.location.href);
-      if (url.searchParams.has('wtab')) {
-        url.searchParams.delete('wtab');
-        window.history.replaceState(window.history.state, '', url);
-      }
+      pendingStrip = setTimeout(() => {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('wtab')) {
+          url.searchParams.delete('wtab');
+          window.history.replaceState(window.history.state, '', url);
+        }
+      }, 0);
     };
   }, []);
   const subTabs = SUB_TAB_KEYS.filter((key) => key !== 'gait' || hasGait);
@@ -576,7 +587,7 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
       {/* What a person can act on first: movement and sleep, then body, then
           heart and breathing. */}
       <WearableSubTabs tabs={subTabs} selected={shown} onSelect={selectTab} />
-      <div role="tabpanel" id={subTabPanelId(shown)} aria-labelledby={subTabId(shown)}>
+      <div role="tabpanel" id={subTabPanelId(shown)} aria-labelledby={subTabId(shown)} tabIndex={0}>
 
       {shown === 'workouts' && <WearableWorkouts key={personId} personId={personId} refreshKey={`${lastSync ?? ''}|${syncs}`} />}
 

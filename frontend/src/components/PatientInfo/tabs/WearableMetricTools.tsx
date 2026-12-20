@@ -416,12 +416,14 @@ export function MetricThumbnail({ field, value, label: given, children }: {
   // The tab's own label where the strip knows it, so a metric has one name.
   const label = given ?? series?.label ?? field.replace(/_/g, ' ');
   const hasValue = value !== undefined && value !== null && value !== '';
+  // One formatting of the value, for the eye and for the button's spoken name.
+  const shownValue = hasValue ? String(value) : 'No value';
   const named = series?.sources ?? [];
   const body = (
     <>
       <p className="truncate pr-4 text-[11px] text-muted-foreground" title={label}>{label}</p>
       <p className="flex items-center gap-1 text-lg font-semibold leading-tight text-foreground/80">
-        {hasValue ? String(value) : 'No value'}
+        {shownValue}
         <ProvisionalBadge name={field} fromDevice />
       </p>
       {series && series.days.length > 0 && (
@@ -438,7 +440,7 @@ export function MetricThumbnail({ field, value, label: given, children }: {
         <button
           type="button"
           onClick={() => setChartOpen(true)}
-          aria-label={`Chart ${label}, ${hasValue ? String(value) : 'no value'}, over time`}
+          aria-label={`Chart ${label}, ${hasValue ? shownValue : 'no value'}, over time`}
           title="Chart this value over time"
           className="block w-full cursor-pointer rounded text-left hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
         >

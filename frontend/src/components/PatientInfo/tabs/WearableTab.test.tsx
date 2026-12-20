@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import WearableTab from './WearableTab';
@@ -1351,16 +1352,37 @@ describe('WearableTab — sub-tabs', () => {
     expect(screen.getByTestId('wearable-subtab-gait')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('follows the browser back and forward, and leaves no ?wtab behind when the page closes', () => {
+  it('follows the browser back and forward, through the entries a choice pushes', async () => {
     window.history.replaceState({}, '', '/');
-    const { unmount } = render(<WearableTab {...props()} />);
+    render(<WearableTab {...props()} />);
     fireEvent.click(screen.getByTestId('wearable-subtab-sleep'));
-    expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true');
-    window.history.replaceState({}, '', '/?wtab=body');
-    act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    fireEvent.click(screen.getByTestId('wearable-subtab-body'));
     expect(screen.getByTestId('wearable-subtab-body')).toHaveAttribute('aria-selected', 'true');
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true'));
+    act(() => { window.history.forward(); });
+    await waitFor(() => expect(screen.getByTestId('wearable-subtab-body')).toHaveAttribute('aria-selected', 'true'));
+  });
+
+  it('adds no history entry for the tab already shown', () => {
+    window.history.replaceState({}, '', '/?wtab=sleep');
+    render(<WearableTab {...props()} />);
+    const before = window.history.length;
+    fireEvent.click(screen.getByTestId('wearable-subtab-sleep'));
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-sleep'), { key: 'Home' });   // first tab: Activity is chosen
+    expect(window.history.length).toBe(before + 1);
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-activity'), { key: 'Home' }); // already first
+    expect(window.history.length).toBe(before + 1);
+  });
+
+  it('leaves no ?wtab behind when the page closes, but keeps it through StrictMode\'s simulated unmount', async () => {
+    window.history.replaceState({}, '', '/?wtab=sleep');
+    const { unmount } = render(<StrictMode><WearableTab {...props()} /></StrictMode>);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(new URLSearchParams(window.location.search).get('wtab')).toBe('sleep');
+    expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true');
     unmount();
-    expect(new URLSearchParams(window.location.search).has('wtab')).toBe(false);
+    await waitFor(() => expect(new URLSearchParams(window.location.search).has('wtab')).toBe(false));
   });
 
   it('is a tabs widget: one tab stop, arrow keys, Home and End, and a panel the chosen tab names', () => {
