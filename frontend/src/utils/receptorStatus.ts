@@ -20,6 +20,7 @@ const ER_PR_POSITIVE = new Set([
 ]);
 
 const LOW_ALIASES = new Set([
+  'low positive',
   'positive with low expression',
   'positive low expression',
   'positive low',
@@ -37,6 +38,7 @@ const LOW_ALIASES = new Set([
   'pr+ low',
 ]);
 const HIGH_ALIASES = new Set([
+  'high positive',
   'positive with high expression',
   'positive with hi expression',
   'positive high expression',
@@ -78,7 +80,11 @@ type ReceptorKind = 'er' | 'pr' | 'her2';
 
 function fold(value: unknown, separators = /[\s_]+/g): string {
   return String(value).trim().toLowerCase()
-    .replace(DASHES, '-').replace(separators, ' ').trim();
+    .replace(DASHES, '-')
+    .replace(/\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2)\b/g, 'her2')
+    .replace(/\bpgr\b/g, 'pr')
+    .replace(/\besr1\b/g, 'er')
+    .replace(separators, ' ').trim();
 }
 
 function stripTerminal(value: string): string {

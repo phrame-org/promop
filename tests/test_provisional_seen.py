@@ -171,7 +171,7 @@ def test_the_exact_match_is_answered_by_the_source_value_index():
     index condition, so it read every patient row once per mapping (#2492).
     With sequential scans priced out the planner walks a whole index instead,
     so what is asserted is a condition on ``source_value`` itself: an index
-    lookup per mapping, or for the whole set one hash join on the code."""
+    lookup per mapping, or for the whole set a hash/merge join on the code."""
     import re
     from django.db import connection
     from django.db.models import Exists
@@ -194,4 +194,4 @@ def test_the_exact_match_is_answered_by_the_source_value_index():
         for sql, params in queries:
             cursor.execute('EXPLAIN ' + sql, params)
             plan = '\n'.join(row[0] for row in cursor.fetchall())
-            assert re.search(r'(Index|Hash) Cond: .*source_value', plan), plan
+            assert re.search(r'(Index|Hash|Merge) Cond: .*source_value', plan), plan
