@@ -228,14 +228,9 @@ def _adopt(identity, link, candidate, email, strict=False) -> AdoptionOutcome:
     from omop_core.services.patient_transfer import PatientCopyError, delete_patient
 
     with transaction.atomic():
-        # Hold the rows while re-reading the claim: two accounts verifying the
-        # same address at once must not both adopt it. The shared helper takes
-        # PatientRecord before Person, the order every patient writer uses.
-        from patient_portal.locks import lock_patient_rows
-        provisioned = Person.objects.get(pk=candidate.pk)
-        provisioned = lock_patient_rows(provisioned)
-        if provisioned is None:
-            return AdoptionOutcome(person_id=link.person_id if link else None)
+        # Hold the row while re-reading the claim: two accounts verifying the
+        # same address at once must not both adopt it.
+        provisioned = Person.objects.select_for_update().get(pk=candidate.pk)
         if PatientUser.objects.filter(person=provisioned).exists():
             logger.warning(
                 "person %s was claimed before identity %s could adopt it",
