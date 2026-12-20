@@ -45,7 +45,7 @@ from django.conf import settings
 from django.core import signing
 from django.utils import timezone
 
-from omop_core.services.wearable_parsers import WearableSample
+from omop_core.services.wearable_parsers import WearableSample, sleep_efficiency_pct
 
 logger = logging.getLogger(__name__)
 
@@ -621,6 +621,8 @@ def _sleep(entry, keep, _average):
                         ('sleep_awake', 'awakeDurationInSeconds')):
         stage = _positive(entry.get(key))
         keep(metric, None if stage is None else stage / 3600.0)
+    # Garmin gives no efficiency: time asleep over time in bed (asleep + awake) (#3307).
+    keep('sleep_efficiency', sleep_efficiency_pct(seconds, _positive(entry.get('awakeDurationInSeconds'))))
 
 
 def _hrv(entry, keep, _average):

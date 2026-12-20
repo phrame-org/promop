@@ -445,10 +445,30 @@ def test_sleep_is_the_sleep_stages_and_falls_back_to_the_duration():
     assert values(push) == {
         ('sleep_duration', DAY): 7.0, ('sleep_deep_duration', DAY): 1.5,
         ('sleep_light_duration', DAY): 4.0, ('sleep_rem_duration', DAY): 1.5,
-        ('sleep_awake', DAY): 0.5,
+        ('sleep_awake', DAY): 0.5, ('sleep_efficiency', DAY): 93.33,
     }
     assert values(push, 'other-user') == {('sleep_duration', DAY): 7.5}
     assert 'no-sleep' not in push.samples
+
+
+def test_sleep_efficiency_is_computed_where_awake_time_is_known():
+    push = read({'sleeps': [
+        {'userId': USER, 'calendarDate': '2026-11-20', 'durationInSeconds': 30000,
+         'deepSleepDurationInSeconds': 5400, 'lightSleepDurationInSeconds': 14400,
+         'remSleepInSeconds': 5400, 'awakeDurationInSeconds': 1800},
+        # No awake figure: nothing, rather than 100%.
+        {'userId': 'other-user', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000},
+        {'userId': 'zero-awake', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000,
+         'deepSleepDurationInSeconds': 9000, 'awakeDurationInSeconds': 0},
+        {'userId': 'no-sleep', 'calendarDate': '2026-11-20', 'durationInSeconds': 0,
+         'awakeDurationInSeconds': 3600},
+    ]})
+    # 7 h asleep, 0.5 h awake: 7 / 7.5.
+    assert values(push)[('sleep_efficiency', DAY)] == 93.33
+    assert ('sleep_efficiency', DAY) not in values(push, 'other-user')
+    assert ('sleep_efficiency', DAY) not in values(push, 'zero-awake')
+    # Awake time with no time asleep: no night to rate.
+    assert ('sleep_efficiency', DAY) not in values(push, 'no-sleep')
 
 
 def test_body_composition_and_blood_pressure_are_read_from_their_measurement_time():
