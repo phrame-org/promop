@@ -309,7 +309,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 68
+DERIVATION_VERSION = 69
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -2521,6 +2521,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     _forget_unedited_pair_dates(patient_info, pending_aliases)
     # Full refresh clears these before extraction. Direct edits need to clear
     # dependent results when an input is removed, without clearing other data.
+    from omop_core.services.explicit_negative_answers import attested_value
     attested = attested_negative_fields(patient_info)
     explicit_hr = None
     if patient_info.hr_status and previous_values is not None:
@@ -2557,9 +2558,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         if inputs.intersection(changed_fields):
             if result == 'hr_status' and explicit_hr:
                 continue
-            # An explicit confirmation survives a source edit; the audit
-            # reports a resulting contradiction for review.
-            setattr(patient_info, result, True if result in attested else None)
+            # An explicit confirmation survives a source edit; a resulting
+            # contradiction leaves its derived value unknown (None) until
+            # reconciliation rather than confirming the negative.
+            setattr(patient_info, result,
+                    attested_value(patient_info, result) if result in attested else None)
     # `disease_slug` is what the descriptor names as computed from `disease`, so a
     # direct edit to the name has to move the slug here; the full refresh only
     # derives it from the OMOP condition, which a record-level edit does not touch.
@@ -8528,9 +8531,10 @@ def tp53_disruption_from_findings(findings):
 def attested_negative_fields(patient_info):
     """The negative fields the person explicitly confirmed (#5666).
 
-    While a row exists the attestation wins over the source-fact derivation.
-    The endpoint refuses to create one against a contradiction; a later source
-    change is reported by `audit_explicit_negative_answers`, not overwritten.
+    The attestation and source facts are both kept. While they agree the
+    confirmation wins over the source-fact derivation; while a source fact
+    contradicts it the derived value is unknown (None), so the negative cannot
+    confirm eligibility until the conflict is reconciled (#2493).
     """
     cached = getattr(patient_info, '_attested_negative_fields', None)
     if cached is not None:
@@ -8552,17 +8556,21 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
                             recompute_imwg=True, flc_component=_FLC_COMPONENT_UNSET,
                             allow_stored_flc_fallback=True) -> None:
     """Compute fields that depend on other PatientRecord fields being set."""
-    # #5666: an explicit confirmation is an attestation, not a formula output.
-    # While it exists it wins; withdrawing it removes the row and the source
-    # facts below take over again. A later contradicting source fact is
-    # reported by audit_explicit_negative_answers, never silently overwritten.
+    # #5666/#2493: an explicit confirmation is an attestation, not a formula
+    # output. While it exists and agrees with the source facts it wins;
+    # withdrawing it removes the row and the source facts below take over
+    # again. A contradicting source fact keeps both assertions for audit and
+    # leaves the derived answer unknown (None), never True.
+    from omop_core.services.explicit_negative_answers import attested_value
     attested = attested_negative_fields(patient_info)
     if 'no_active_infection_status' in attested:
-        patient_info.no_active_infection_status = True
+        patient_info.no_active_infection_status = attested_value(
+            patient_info, 'no_active_infection_status')
     elif patient_info.active_infection_status is not None:
         patient_info.no_active_infection_status = not patient_info.active_infection_status
     if 'no_other_active_malignancies' in attested:
-        patient_info.no_other_active_malignancies = True
+        patient_info.no_other_active_malignancies = attested_value(
+            patient_info, 'no_other_active_malignancies')
     elif patient_info.active_malignancies is not None:
         # The active-malignancies list includes the primary cancer when present;
         # one entry therefore means there is no *other* active malignancy.

@@ -86,6 +86,51 @@ describe('explicit negative answers', () => {
     expect(await screen.findByText(/derived from the recorded facts/)).toBeVisible();
   });
 
+  it('shows a conflicted answer for reconciliation instead of claiming it confirmed', async () => {
+    get.mockResolvedValue({ data: {
+      field: 'no_other_active_malignancies', value: null, confirmed: true,
+      conflicted: true,
+      conflict_detail: 'More than one active malignancy is recorded; the confirmation conflicts with that fact and needs reconciliation.',
+      source: ['a', 'b'],
+    } });
+    renderActions();
+
+    expect(await screen.findByText(
+      'Conflicted; the confirmation does not count until the recorded facts are reconciled.',
+    )).toBeVisible();
+    expect(await screen.findByText(
+      /More than one active malignancy is recorded/,
+    )).toBeVisible();
+    expect(screen.queryByText('Explicitly confirmed.')).toBeNull();
+    await waitFor(() => expect(
+      screen.getByRole('button', { name: 'Withdraw confirmation' }),
+    ).toBeEnabled());
+  });
+
+  it('reports a confirmation that is recorded with a conflict', async () => {
+    get.mockResolvedValue({ data: {
+      field: 'no_other_active_malignancies', value: false, confirmed: false,
+      conflicted: false, conflict_detail: null, source: ['a', 'b'],
+    } });
+    post.mockResolvedValue({ data: {
+      field: 'no_other_active_malignancies', value: null, confirmed: true,
+      conflicted: true,
+      conflict_detail: 'More than one active malignancy is recorded; the confirmation conflicts with that fact and needs reconciliation.',
+      source: ['a', 'b'],
+    } });
+    const saved = renderActions();
+
+    const confirm = screen.getByRole('button', { name: 'Confirm no other active malignancies' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(saved).toHaveBeenCalledWith({
+      no_other_active_malignancies: null,
+    }));
+    expect(await screen.findByText('Confirmation recorded with a conflict.')).toBeVisible();
+    expect(await screen.findByText(/More than one active malignancy is recorded/)).toBeVisible();
+  });
+
   it('offers no action it has no reviewed label for', async () => {
     get.mockResolvedValue({ data: { value: false, confirmed: false, source: [] } });
     renderActions({ actionLabels: { confirm_negative: 'Confirm no other active malignancies' } });

@@ -7412,6 +7412,9 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         if error is not None:
             return error
         from omop_core.api.negative_answers import FIELDS, source_value, write_answer
+        from omop_core.services.explicit_negative_answers import (
+            attested_value, conflict_detail, contradicts_source,
+        )
         if request.method == 'GET':
             field = request.query_params.get('field')
             if field not in FIELDS:
@@ -7420,10 +7423,13 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
             attested = ExplicitNegativeAnswer.objects.filter(
                 person_id=person.pk, field=field, answer=True,
             ).exists()
+            conflicted = attested and contradicts_source(field, source_value(record, field))
             return Response({
                 'field': field,
-                'value': getattr(record, field),
+                'value': attested_value(record, field) if attested else getattr(record, field),
                 'confirmed': attested,
+                'conflicted': conflicted,
+                'conflict_detail': conflict_detail(record, field) if conflicted else None,
                 'source': source_value(record, field),
             })
         denied, source = _explicit_answer_write(request, person)

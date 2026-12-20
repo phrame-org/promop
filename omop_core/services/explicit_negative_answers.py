@@ -1,0 +1,61 @@
+"""Shared semantics for explicit negative answer attestations (#5666, #2493).
+
+An attestation and a contradicting source fact are both kept for audit. While
+they disagree the answer is conflicted: its derived value is unknown (None),
+never True, so the negative cannot confirm eligibility until someone reconciles
+the source fact or withdraws the attestation. The rule is the same whichever
+assertion arrived first.
+"""
+
+FIELDS = {
+    'no_active_infection_status': 'active_infection_status',
+    'no_other_active_malignancies': 'active_malignancies',
+}
+
+CONFLICT_MESSAGES = {
+    'no_active_infection_status': (
+        'An active infection is recorded; the confirmation conflicts with that '
+        'fact and needs reconciliation.'
+    ),
+    'no_other_active_malignancies': (
+        'More than one active malignancy is recorded; the confirmation '
+        'conflicts with that fact and needs reconciliation.'
+    ),
+}
+
+
+def source_value(record, field):
+    return getattr(record, FIELDS[field])
+
+
+def derived_value(record, field):
+    source = source_value(record, field)
+    if field == 'no_active_infection_status':
+        return None if source is None else not source
+    return None if source is None else len(source) <= 1
+
+
+def contradicts_source(field, source):
+    """Whether *source* contradicts the negative statement for *field*."""
+    if field == 'no_active_infection_status':
+        return source is True
+    if field == 'no_other_active_malignancies':
+        return len(source or []) > 1
+    raise ValueError(f'Unsupported explicit negative answer field: {field}')
+
+
+def contradiction_reason(field, source):
+    if contradicts_source(field, source):
+        return CONFLICT_MESSAGES[field]
+    return None
+
+
+def conflict_detail(record, field):
+    return contradiction_reason(field, source_value(record, field))
+
+
+def attested_value(record, field):
+    """The derived value of a confirmed negative: unknown while conflicted."""
+    if contradicts_source(field, source_value(record, field)):
+        return None
+    return True

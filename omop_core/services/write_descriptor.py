@@ -1903,9 +1903,11 @@ def build_writable_field_descriptor():
             'inputs': list(_COMPUTED_INPUTS[field_name]),
             'reason': (
                 f'Answered explicitly through the patient-record negative-answer '
-                f'endpoint as an attestation with a snapshot. While confirmed, '
-                f'the answer wins over the {label.lower()} source fact; '
-                f'withdraw it to return to the derived value.'
+                f'endpoint as an attestation with a snapshot. While confirmed and '
+                f'consistent, the answer wins over the {label.lower()} source fact; '
+                f'a contradicting recorded fact leaves it conflicted and unknown '
+                f'for screening until reconciled. Withdraw it to return to the '
+                f'derived value.'
             ),
         }
 

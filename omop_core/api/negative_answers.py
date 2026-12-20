@@ -1,14 +1,12 @@
-"""Explicit confirmations of the two derived negative states (#5666).
+"""Explicit confirmations of the two derived negative states (#5666, #2493).
 
-`no_active_infection_status` and `no_other_active_malignancies` are formulas
-over recorded facts. A formula cannot distinguish "never assessed" from
-"confirmed negative", and a generic PATCH is replaced by the next derivation.
-This endpoint stores an attestation with a snapshot; while it exists the
-confirmation wins, and withdrawing it returns the value to the source facts.
-
-Only the negative is confirmed. A recorded active infection, or more than one
-active malignancy, is the source fact to correct; the endpoint refuses to
-overwrite it rather than turning a contradiction into an answer.
+`no_active_infection_status` and `no_other_active_malignancies` are answered
+through this endpoint with a snapshot. The attestation and the source facts
+are both kept for audit. While they agree the confirmation wins; while a
+recorded source fact contradicts the attestation, the answer is marked
+conflicted and its derived value is unknown (None), so the negative cannot
+confirm eligibility. Either correcting the source fact or withdrawing the
+confirmation resolves the conflict, whichever assertion arrived first.
 """
 from django.db import transaction
 from django.utils import timezone
@@ -16,11 +14,14 @@ from rest_framework import serializers
 from rest_framework.response import Response
 
 from omop_core.models import ExplicitNegativeAnswer, PatientRecord
-
-FIELDS = {
-    'no_active_infection_status': 'active_infection_status',
-    'no_other_active_malignancies': 'active_malignancies',
-}
+from omop_core.services.explicit_negative_answers import (
+    FIELDS,
+    attested_value,
+    conflict_detail,
+    contradicts_source,
+    derived_value,
+    source_value,
+)
 
 
 class NegativeAnswerSerializer(serializers.Serializer):
@@ -28,28 +29,6 @@ class NegativeAnswerSerializer(serializers.Serializer):
     action = serializers.ChoiceField(choices=['confirm_negative', 'withdraw'])
     expected_value = serializers.BooleanField(allow_null=True)
     expected_source = serializers.JSONField(allow_null=True)
-
-
-def source_value(record, field):
-    return getattr(record, FIELDS[field])
-
-
-def derived_value(record, field):
-    if field == 'no_active_infection_status':
-        source = record.active_infection_status
-        return None if source is None else not source
-    source = record.active_malignancies
-    return None if source is None else len(source) <= 1
-
-
-def conflict_detail(record, field):
-    if field == 'no_active_infection_status':
-        if record.active_infection_status is True:
-            return 'An active infection is recorded; correct that fact before confirming none.'
-        return None
-    if len(record.active_malignancies or []) > 1:
-        return 'More than one active malignancy is recorded; correct that list before confirming none.'
-    return None
 
 
 def write_revisions(record, previous, request):
@@ -71,7 +50,14 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
     field = data['field']
     with transaction.atomic():
         record = PatientRecord.objects.select_for_update().get(pk=record.pk)
-        if (getattr(record, field) != data['expected_value']
+        # Mirror the snapshot's effective value for an existing attestation: a
+        # stale pre-migration conflict row may still store True while the
+        # snapshot already reports unknown (None).
+        attested = ExplicitNegativeAnswer.objects.filter(
+            person_id=record.person_id, field=field, answer=True,
+        ).exists()
+        current_value = attested_value(record, field) if attested else getattr(record, field)
+        if (current_value != data['expected_value']
                 or source_value(record, field) != data['expected_source']):
             return Response(
                 {'detail': 'The answer or its source changed. Reload before confirming.'},
@@ -79,10 +65,6 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
             )
         previous = {field: getattr(record, field)}
         if data['action'] == 'confirm_negative':
-            detail = conflict_detail(record, field)
-            if detail:
-                return Response({'detail': detail}, status=400)
-            setattr(record, field, True)
             ExplicitNegativeAnswer.objects.update_or_create(
                 person_id=record.person_id, field=field,
                 defaults={
@@ -91,17 +73,27 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
                     'source': source,
                 },
             )
+            # Both assertions stay recorded. A contradicting source fact keeps
+            # the attestation but leaves the derived answer unknown (None), so
+            # the negative cannot confirm eligibility until reconciliation.
+            setattr(record, field, attested_value(record, field))
+            conflicted = contradicts_source(field, source_value(record, field))
+            detail = conflict_detail(record, field) if conflicted else None
         else:
             # Back to the source fact rather than a stale explicit value.
             setattr(record, field, derived_value(record, field))
             ExplicitNegativeAnswer.objects.filter(
                 person_id=record.person_id, field=field,
             ).delete()
+            conflicted = False
+            detail = None
         record.save(update_fields=[field, 'updated_at'])
         revision_writer(record, previous, request)
     return Response({
         'field': field,
         'value': getattr(record, field),
         'confirmed': data['action'] == 'confirm_negative',
+        'conflicted': conflicted,
+        'conflict_detail': detail,
         'source': source_value(record, field),
     })

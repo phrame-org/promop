@@ -4,11 +4,14 @@ import { usePatientFormStore } from '@/federation/PatientFormContext';
 import type { PatientFormStore } from '@/federation/patientFormStore';
 
 /** The negative-answer endpoint's answer (#5666): the stored value, whether an
- * attestation exists, and the source fact the confirmation was made against. */
+ * attestation exists, whether a recorded source fact conflicts with it, and the
+ * source fact the confirmation was made against. */
 export interface ExplicitAnswerState {
   field?: string;
   value?: unknown;
   confirmed?: boolean;
+  conflicted?: boolean;
+  conflict_detail?: string | null;
   source?: unknown;
 }
 
@@ -109,6 +112,9 @@ export default function ExplicitAnswerActions({
   // confirmation from a derived answer, and the endpoint checks the source fact.
   const ready = snapshot !== null;
   const confirmed = snapshot?.confirmed === true;
+  const conflicted = snapshot?.conflicted === true;
+  const conflictDetail = snapshot?.conflict_detail
+    ?? 'A recorded fact contradicts this confirmation. Reconcile the record or withdraw the confirmation.';
   const offered = (actions ?? []).filter((action) => actionLabels?.[action]);
   // Withdrawing a confirmation that does not exist answers nothing; every other
   // action is offered as the descriptor lists it.
@@ -138,7 +144,9 @@ export default function ExplicitAnswerActions({
         )).data;
       setLoaded({ key: queryKey, data });
       await onSaved({ [name]: data.value });
-      setMessage(data.confirmed ? 'Answer confirmed.' : 'Confirmation withdrawn.');
+      setMessage(data.conflicted
+        ? 'Confirmation recorded with a conflict.'
+        : data.confirmed ? 'Answer confirmed.' : 'Confirmation withdrawn.');
     } catch (caught) {
       const response = (caught as { response?: { status?: number; data?: { detail?: string } } }).response;
       const status = response?.status;
@@ -159,11 +167,18 @@ export default function ExplicitAnswerActions({
   };
 
   const stateText = loadError || (!ready ? 'Loading the current answer…'
-    : confirmed ? 'Explicitly confirmed.'
-      : 'Not confirmed; the value is derived from the recorded facts.');
+    : conflicted
+      ? 'Conflicted; the confirmation does not count until the recorded facts are reconciled.'
+      : confirmed ? 'Explicitly confirmed.'
+        : 'Not confirmed; the value is derived from the recorded facts.');
 
   return <div className="space-y-1" data-explicit-answer={name}>
     <p className="text-xs text-muted-foreground">{stateText}</p>
+    {ready && conflicted && (
+      <p role="alert" className="text-xs text-amber-700" data-conflict-detail>
+        {conflictDetail}
+      </p>
+    )}
     {!loadError && visible.length > 0 && (
       <div className="flex flex-wrap gap-3">
         {visible.map((action) => (
