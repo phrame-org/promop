@@ -29104,8 +29104,9 @@ class CodeMappingSourceVocabTabsTest(TestCase):
     def setUpTestData(cls):
         # These tests exercise their own ICD-10 proposals, independently of
         # the authoritative mappings installed by deployment migrations.
+        # The Oura and WHOOP rows migration 0405 seeds would add a Wearables tab ahead of the others.
         SourceCodeConceptMapping.objects.filter(
-            source_vocabulary_id__in=('ICD10', 'ICD10CM')).delete()
+            source_vocabulary_id__in=('ICD10', 'ICD10CM', 'Oura', 'Whoop')).delete()
         cls.staff = Identity.objects.create_user(
             email='svt_staff@t.com', password='x', is_staff=True,
         )
