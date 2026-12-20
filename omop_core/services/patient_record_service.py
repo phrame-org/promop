@@ -8772,6 +8772,32 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
         elif mode == 'computed' and approved == 'approved':
             custom_field_names.add(name)
     changed_fields = set()
+    attested_negative = None
+
+    def reconcile_negative_after_formula(source_field):
+        """Re-derive an attested negative right after its source formula runs.
+
+        Dependent formulas later in field-name order read `values`, so update
+        both the record and `values` before they are evaluated (#2493).
+        """
+        nonlocal attested_negative
+        from omop_core.services.explicit_negative_answers import (
+            FIELDS as NEGATIVE_FIELDS, attested_value,
+        )
+        for answer_field, candidate_source in NEGATIVE_FIELDS.items():
+            if candidate_source != source_field:
+                continue
+            if attested_negative is None:
+                attested_negative = attested_negative_fields(patient_info)
+            if answer_field not in attested_negative:
+                return
+            new_value = attested_value(patient_info, answer_field)
+            values[answer_field] = new_value
+            if getattr(patient_info, answer_field) != new_value:
+                setattr(patient_info, answer_field, new_value)
+                changed_fields.add(answer_field)
+            return
+
     # #5666/#2343: these are explicit answers. The database also refuses an
     # active formula row, but the evaluator skips them defensively so an older
     # schema or a stale object cannot overwrite an attestation or a
@@ -8793,28 +8819,21 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
             # `py/clear-text-logging-sensitive-data`).
             logger.warning('Skipping an invalid field formula (row %s)', field_formula.pk)
             continue
+        if (field_formula.field_name == 'active_malignancies'
+                and value is not None and not isinstance(value, (list, tuple))):
+            logger.warning(
+                'Skipping invalid active_malignancies formula result (row %s)',
+                field_formula.pk,
+            )
+            continue
         if field_formula.field_name in custom_field_names:
             custom_fields[field_formula.field_name] = value
         else:
             setattr(patient_info, field_formula.field_name, value)
         values[field_formula.field_name] = value
         changed_fields.add(field_formula.field_name)
-    # A formula may target the source fact of an explicit negative answer
-    # (`active_infection_status` / `active_malignancies`). Re-evaluate the
-    # attested negative after formulas so the stored verdict agrees with the
-    # final source fact, including the standalone recompute_formula_field path.
-    if changed_fields & {'active_infection_status', 'active_malignancies'}:
-        from omop_core.services.explicit_negative_answers import (
-            FIELDS as NEGATIVE_FIELDS, attested_value,
-        )
-        attested = attested_negative_fields(patient_info)
-        for answer_field, source_field in NEGATIVE_FIELDS.items():
-            if source_field not in changed_fields or answer_field not in attested:
-                continue
-            value = attested_value(patient_info, answer_field)
-            if getattr(patient_info, answer_field) != value:
-                setattr(patient_info, answer_field, value)
-                changed_fields.add(answer_field)
+        if field_formula.field_name in ('active_infection_status', 'active_malignancies'):
+            reconcile_negative_after_formula(field_formula.field_name)
     if custom_fields != (patient_info.custom_fields or {}):
         patient_info.custom_fields = custom_fields
     return changed_fields
@@ -8827,29 +8846,32 @@ def recompute_formula_field(field_formula) -> int:
     updated = 0
     from omop_core.models import CustomPatientField
     custom_field_names = set(CustomPatientField.objects.active().values_list('field_name', flat=True))
-    for patient_info in PatientRecord.objects.iterator(chunk_size=500):
-        changed_fields = _apply_active_field_formulas(patient_info)
-        if changed_fields:
+    concrete_fields = {model_field.name for model_field in PatientRecord._meta.concrete_fields}
+    patient_ids = (
+        PatientRecord.objects.order_by('pk')
+        .values_list('pk', flat=True)
+        .iterator(chunk_size=500)
+    )
+    for patient_pk in patient_ids:
+        with transaction.atomic():
+            patient_info = PatientRecord.objects.select_for_update().get(pk=patient_pk)
+            changed_fields = _apply_active_field_formulas(patient_info)
+            if not changed_fields:
+                continue
             updates = {
                 field: getattr(patient_info, field) for field in changed_fields
-                if field in {model_field.name for model_field in PatientRecord._meta.concrete_fields}
+                if field in concrete_fields
             }
             updates['updated_at'] = timezone.now()
             computed = changed_fields & custom_field_names
-            if not computed:
-                PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
-            else:
+            if computed:
                 # custom_fields also holds values people entered. Only the
-                # computed keys are written, over the object as it is now and
-                # under the record's lock, so an edit saved since this record
-                # was read is not put back to what it was.
-                with transaction.atomic():
-                    current = (PatientRecord.objects.select_for_update()
-                               .values_list('custom_fields', flat=True).get(pk=patient_info.pk))
-                    results = patient_info.custom_fields or {}
-                    updates['custom_fields'] = {
-                        **(current or {}), **{name: results.get(name) for name in computed}}
-                    PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
+                # computed keys are written, over the locked record, so an edit
+                # saved while this loop was running is not put back.
+                results = patient_info.custom_fields or {}
+                updates['custom_fields'] = {
+                    **results, **{name: results.get(name) for name in computed}}
+            PatientRecord.objects.filter(pk=patient_info.pk).update(**updates)
             updated += 1
     return updated
 

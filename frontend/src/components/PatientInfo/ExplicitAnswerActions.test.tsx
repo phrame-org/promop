@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ExplicitAnswerActions from './ExplicitAnswerActions';
@@ -179,6 +179,29 @@ describe('explicit negative answers', () => {
     )).toBeVisible();
     expect(screen.queryByText('Explicitly confirmed.')).toBeNull();
     expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not re-fetch a snapshot just acknowledged by the write', async () => {
+    get.mockResolvedValue({ data: {
+      value: false, confirmed: false, conflicted: false, source: [],
+    } });
+    post.mockResolvedValue({ data: {
+      value: true, confirmed: true, conflicted: false, source: [],
+    } });
+    function Host() {
+      const [value, setValue] = useState<unknown>(false);
+      return <ExplicitAnswerActions personId={42} name="no_other_active_malignancies"
+        endpoint="negative-answer" actions={NEGATIVE.actions} actionLabels={NEGATIVE.actionLabels}
+        value={value} onSaved={async (values) => setValue(values.no_other_active_malignancies)} />;
+    }
+    render(<Host />);
+
+    const confirm = await screen.findByRole('button', { name: 'Confirm no other active malignancies' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    expect(await screen.findByText('Answer confirmed.')).toBeVisible();
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it('does not confirm against an unloaded snapshot', async () => {

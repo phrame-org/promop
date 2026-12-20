@@ -38,11 +38,20 @@ def derived_value(record, field):
 def contradicts_source(field, source):
     """Whether *source* contradicts the negative statement for *field*."""
     if field == 'no_active_infection_status':
-        # A formula can leave an integer 1 in memory before the BooleanField
-        # save coerces it, so read truthiness rather than identity with True.
-        return source is not None and bool(source)
+        if source is None:
+            return False
+        # Match the BooleanField save coercion: a formula may leave `1`, `'0'`
+        # or `'False'` in memory before the field converts it.
+        from django.core.exceptions import ValidationError
+        from django.db import models
+        try:
+            return bool(models.BooleanField(null=True).to_python(source))
+        except ValidationError:
+            return bool(source)
     if field == 'no_other_active_malignancies':
-        return len(source or []) > 1
+        if not isinstance(source, (list, tuple)):
+            return False
+        return len(source) > 1
     raise ValueError(f'Unsupported explicit negative answer field: {field}')
 
 

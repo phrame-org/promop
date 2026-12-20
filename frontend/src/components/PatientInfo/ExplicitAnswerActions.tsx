@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { usePatientFormStore } from '@/federation/PatientFormContext';
 import type { PatientFormStore } from '@/federation/patientFormStore';
@@ -78,8 +78,21 @@ export default function ExplicitAnswerActions({
   } | null>(null);
   const snapshot = loaded?.key === queryKey ? loaded.data : null;
   const loadError = loadFailure?.key === queryKey ? loadFailure.message : '';
+  // A successful POST already returned the new snapshot; when onSaved applies
+  // that value to the record, do not immediately re-fetch and risk hiding the
+  // acknowledged answer behind a transient GET failure.
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
+  const seenValueRef = useRef({ key: queryKey, value });
 
   useEffect(() => {
+    const previous = seenValueRef.current;
+    seenValueRef.current = { key: queryKey, value };
+    const valueChanged = previous.key !== queryKey || previous.value !== value;
+    const current = loadedRef.current;
+    if (valueChanged && current?.key === queryKey && current.data.value === value) {
+      return undefined;
+    }
     let cancelled = false;
     const load = store
       ? store.explicitAnswerState(personId, endpoint, name) as Promise<ExplicitAnswerState>

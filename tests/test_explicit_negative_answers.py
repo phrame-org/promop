@@ -544,6 +544,34 @@ def test_recompute_formula_field_keeps_attested_negative_conflicted(editor):
     assert record.no_active_infection_status is None
 
 
+def test_recompute_changed_source_is_conflict_aware(editor):
+    record, _ = editor
+    assert answer(editor, INFECTION, 'confirm_negative').status_code == 200
+    record = PatientRecord.objects.get(pk=record.pk)
+    record.active_infection_status = True
+    record = recompute_patient_record_fields(
+        record, changed_fields={'active_infection_status'})
+    assert record.no_active_infection_status is None
+    record.active_infection_status = False
+    record = recompute_patient_record_fields(
+        record, changed_fields={'active_infection_status'})
+    assert record.no_active_infection_status is True
+
+
+def test_invalid_active_malignancies_formula_does_not_break_recompute(editor):
+    record, _ = editor
+    record.active_malignancies = ['primary']
+    record.save(update_fields=['active_malignancies'])
+    assert answer(editor, MALIGNANCIES, 'confirm_negative').status_code == 200
+    FieldFormula.objects.create(
+        field_name='active_malignancies', formula='1', is_active=True,
+    )
+    record = PatientRecord.objects.get(pk=record.pk)
+    _compute_derived_fields(record)
+    assert record.active_malignancies == ['primary']
+    assert record.no_other_active_malignancies is True
+
+
 def test_repeated_confirmation_keeps_original_provenance(editor):
     record, _ = editor
     original_time = timezone.now() - timedelta(days=5)
