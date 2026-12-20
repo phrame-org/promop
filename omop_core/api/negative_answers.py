@@ -50,12 +50,15 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
     field = data['field']
     with transaction.atomic():
         record = PatientRecord.objects.select_for_update().get(pk=record.pk)
+        attestation = (
+            ExplicitNegativeAnswer.objects.select_for_update()
+            .filter(person_id=record.person_id, field=field)
+            .first()
+        )
+        attested = attestation is not None and attestation.answer
         # Mirror the snapshot's effective value for an existing attestation: a
         # stale pre-migration conflict row may still store True while the
         # snapshot already reports unknown (None).
-        attested = ExplicitNegativeAnswer.objects.filter(
-            person_id=record.person_id, field=field, answer=True,
-        ).exists()
         current_value = attested_value(record, field) if attested else getattr(record, field)
         if (current_value != data['expected_value']
                 or source_value(record, field) != data['expected_source']):
@@ -65,14 +68,20 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
             )
         previous = {field: getattr(record, field)}
         if data['action'] == 'confirm_negative':
-            ExplicitNegativeAnswer.objects.update_or_create(
-                person_id=record.person_id, field=field,
-                defaults={
-                    'answer': True,
-                    'confirmed_at': timezone.now(),
-                    'source': source,
-                },
-            )
+            # A repeated confirmation keeps the original provenance and moment;
+            # only a new or non-confirming row gets this caller's source.
+            if not attested:
+                now = timezone.now()
+                if attestation is None:
+                    ExplicitNegativeAnswer.objects.create(
+                        person_id=record.person_id, field=field, answer=True,
+                        confirmed_at=now, source=source,
+                    )
+                else:
+                    attestation.answer = True
+                    attestation.confirmed_at = now
+                    attestation.source = source
+                    attestation.save(update_fields=['answer', 'confirmed_at', 'source'])
             # Both assertions stay recorded. A contradicting source fact keeps
             # the attestation but leaves the derived answer unknown (None), so
             # the negative cannot confirm eligibility until reconciliation.
@@ -82,9 +91,8 @@ def write_answer(request, record, *, source, revision_writer=write_revisions):
         else:
             # Back to the source fact rather than a stale explicit value.
             setattr(record, field, derived_value(record, field))
-            ExplicitNegativeAnswer.objects.filter(
-                person_id=record.person_id, field=field,
-            ).delete()
+            if attestation is not None:
+                attestation.delete()
             conflicted = False
             detail = None
         record.save(update_fields=[field, 'updated_at'])

@@ -3939,15 +3939,17 @@ class ExplicitNegativeAnswer(models.Model):
     """A person's explicit confirmation of a derived negative state (#5666).
 
     ``no_active_infection_status`` and ``no_other_active_malignancies`` are
-    formulas over recorded facts, so a generic PATCH is undone by the next
+    answers over recorded facts, so a generic PATCH is undone by the next
     derivation. The confirmation is an attestation: it is answered through its
-    own endpoint with a snapshot, wins over the formula while it exists, and can
-    be withdrawn. Absence of the row means "not answered" -- the derived value
-    stays in charge.
+    own endpoint with a snapshot, wins over the source-fact derivation while
+    they agree, and can be withdrawn. Absence of the row means "not answered" --
+    the derived value stays in charge.
 
-    Only a confirmation of the negative is accepted here. A recorded active
-    infection or more than one active malignancy is the source fact; the
-    endpoint refuses to confirm against it instead of silently overwriting it.
+    The attestation and a contradicting recorded fact (an active infection or
+    more than one active malignancy) are both kept for audit in either arrival
+    order (#2493). While they conflict the answer is conflicted and its derived
+    value is unknown (None), so the negative cannot confirm eligibility until
+    the fact is corrected or the attestation is withdrawn.
     """
     ANSWER_FIELDS = ('no_active_infection_status', 'no_other_active_malignancies')
 

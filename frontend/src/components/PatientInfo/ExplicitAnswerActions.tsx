@@ -72,7 +72,10 @@ export default function ExplicitAnswerActions({
   const [loadFailure, setLoadFailure] = useState<{ key: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<{
+    text: string;
+    snapshotValue: unknown;
+  } | null>(null);
   const snapshot = loaded?.key === queryKey ? loaded.data : null;
   const loadError = loadFailure?.key === queryKey ? loadFailure.message : '';
 
@@ -106,7 +109,7 @@ export default function ExplicitAnswerActions({
         }
       });
     return () => { cancelled = true; };
-  }, [personId, endpoint, name, queryKey, store, answersRevision]);
+  }, [personId, endpoint, name, queryKey, store, answersRevision, value]);
 
   // The snapshot is the authority: the record value alone cannot tell a
   // confirmation from a derived answer, and the endpoint checks the source fact.
@@ -123,7 +126,7 @@ export default function ExplicitAnswerActions({
   const send = async (action: string) => {
     setBusy(true);
     setError('');
-    setMessage('');
+    setMessage(null);
     // The answer bypasses the save queue, so hold the host's listeners until the
     // response and `onSaved` land.
     store?.beginBypassWrite();
@@ -144,16 +147,20 @@ export default function ExplicitAnswerActions({
         )).data;
       setLoaded({ key: queryKey, data });
       await onSaved({ [name]: data.value });
-      setMessage(data.conflicted
-        ? 'Confirmation recorded with a conflict.'
-        : data.confirmed ? 'Answer confirmed.' : 'Confirmation withdrawn.');
+      setMessage({
+        text: data.conflicted
+          ? 'Confirmation recorded with a conflict.'
+          : data.confirmed ? 'Answer confirmed.' : 'Confirmation withdrawn.',
+        snapshotValue: data.value,
+      });
     } catch (caught) {
       const response = (caught as { response?: { status?: number; data?: { detail?: string } } }).response;
       const status = response?.status;
       const detail = response?.data?.detail;
-      // The server's own sentence answers any refusal (a conflict, a source
-      // fact to correct, read-only access); the generic text is only for a
-      // failure that never reached it.
+      // The server's own sentence answers any refusal (a stale snapshot or
+      // read-only access); the generic text is only for a failure that never
+      // reached it. A contradicting source fact is a 200 conflict snapshot,
+      // not a refused write.
       if (detail) setError(detail);
       else if (status === 409) setError('This answer changed. Reload before answering.');
       else setError('Could not verify whether the answer was saved. Reload before retrying.');
@@ -192,7 +199,9 @@ export default function ExplicitAnswerActions({
       </div>
     )}
     {busy && <p role="status" className="text-xs">Saving answer…</p>}
-    {message && <p role="status" className="text-xs">{message}</p>}
+    {!loadError && message && message.snapshotValue === snapshot?.value && (
+      <p role="status" className="text-xs">{message.text}</p>
+    )}
     {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
   </div>;
 }

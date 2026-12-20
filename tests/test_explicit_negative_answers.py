@@ -12,7 +12,7 @@ from django.db import IntegrityError
 
 from omop_core.models import (
     ConceptAncestor, ConditionOccurrence, ExplicitNegativeAnswer, FieldFormula,
-    GroupAccess,
+    GroupAccess, PatientRecord,
 )
 from omop_core.services.patient_record_service import (
     _compute_derived_fields,
@@ -514,6 +514,51 @@ def test_audit_classifies_every_confirmation_in_one_query():
             'more than one active malignancy is recorded') in output
     assert f'person={clean.person_id}' not in output
     assert '2 conflict(s) out of 3' in output
+
+
+def test_formula_derived_source_conflict_keeps_negative_unknown(editor):
+    record, _ = editor
+    assert answer(editor, INFECTION, 'confirm_negative').status_code == 200
+    FieldFormula.objects.create(
+        field_name='active_infection_status', formula='1', is_active=True,
+    )
+    record = PatientRecord.objects.get(pk=record.pk)
+    _compute_derived_fields(record)
+    assert bool(record.active_infection_status) is True
+    assert record.no_active_infection_status is None
+
+
+def test_recompute_formula_field_keeps_attested_negative_conflicted(editor):
+    from omop_core.services.patient_record_service import recompute_formula_field
+
+    record, _ = editor
+    assert answer(editor, INFECTION, 'confirm_negative').status_code == 200
+    formula = FieldFormula.objects.create(
+        field_name='active_infection_status', formula='1', is_active=False,
+    )
+    formula.is_active = True
+    formula.save(update_fields=['is_active'])
+    recompute_formula_field(formula)
+    record.refresh_from_db()
+    assert record.active_infection_status is True
+    assert record.no_active_infection_status is None
+
+
+def test_repeated_confirmation_keeps_original_provenance(editor):
+    record, _ = editor
+    original_time = timezone.now() - timedelta(days=5)
+    ExplicitNegativeAnswer.objects.create(
+        person=record.person, field=INFECTION, answer=True,
+        confirmed_at=original_time, source='patient-explicit',
+    )
+    record.no_active_infection_status = True
+    record.save(update_fields=['no_active_infection_status'])
+    response = answer(editor, INFECTION, 'confirm_negative')
+    assert response.status_code == 200, response.data
+    assert response.data['value'] is True
+    row = ExplicitNegativeAnswer.objects.get(person=record.person, field=INFECTION)
+    assert row.source == 'patient-explicit'
+    assert row.confirmed_at == original_time
 
 
 def test_snapshot_and_withdraw_agree_on_a_legacy_stale_conflict(editor):

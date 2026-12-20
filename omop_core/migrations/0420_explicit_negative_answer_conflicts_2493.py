@@ -20,39 +20,62 @@ from django.utils import timezone
 def clear_conflicted_negative_answers(apps, schema_editor):
     ExplicitNegativeAnswer = apps.get_model('omop_core', 'ExplicitNegativeAnswer')
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
-    confirmations = (
+    person_ids = list(
         ExplicitNegativeAnswer.objects.filter(answer=True)
-        .values_list('person_id', 'field')
-        .order_by('person_id', 'field')
+        .values_list('person_id', flat=True)
+        .distinct()
+        .order_by('person_id')
     )
+    if not person_ids:
+        return
+    # Lock the records first (the same order the answer endpoints take), then
+    # re-read both assertions under the lock so a concurrent withdrawal or
+    # source correction cannot be overwritten with NULL.
+    records = list(
+        PatientRecord.objects.select_for_update()
+        .filter(person_id__in=person_ids)
+        .order_by('pk')
+        .only('pk', 'person_id', 'active_infection_status', 'active_malignancies',
+              'no_active_infection_status', 'no_other_active_malignancies')
+    )
+    if not records:
+        return
+    confirmations = list(
+        ExplicitNegativeAnswer.objects.select_for_update()
+        .filter(answer=True, person_id__in=[record.person_id for record in records])
+        .values_list('person_id', 'field')
+    )
+    infection_people = {
+        person_id for person_id, field in confirmations
+        if field == 'no_active_infection_status'
+    }
+    malignancy_people = {
+        person_id for person_id, field in confirmations
+        if field == 'no_other_active_malignancies'
+    }
     now = timezone.now()
-    for person_id, field in confirmations.iterator():
-        if field not in ('no_active_infection_status', 'no_other_active_malignancies'):
-            continue
-        record = (
-            PatientRecord.objects.filter(person_id=person_id)
-            .only('pk', 'active_infection_status', 'active_malignancies',
-                  'no_active_infection_status', 'no_other_active_malignancies')
-            .first()
+    updated = []
+    for record in records:
+        changed = False
+        if (record.person_id in infection_people
+                and record.active_infection_status is True
+                and record.no_active_infection_status is not None):
+            record.no_active_infection_status = None
+            changed = True
+        if (record.person_id in malignancy_people
+                and len(record.active_malignancies or []) > 1
+                and record.no_other_active_malignancies is not None):
+            record.no_other_active_malignancies = None
+            changed = True
+        if changed:
+            record.updated_at = now
+            updated.append(record)
+    if updated:
+        PatientRecord.objects.bulk_update(
+            updated,
+            ['no_active_infection_status', 'no_other_active_malignancies', 'updated_at'],
+            batch_size=500,
         )
-        if record is None:
-            continue
-        if field == 'no_active_infection_status':
-            if record.active_infection_status is not True:
-                continue
-            if record.no_active_infection_status is None:
-                continue
-            PatientRecord.objects.filter(pk=record.pk).update(
-                no_active_infection_status=None, updated_at=now,
-            )
-        else:
-            if len(record.active_malignancies or []) <= 1:
-                continue
-            if record.no_other_active_malignancies is None:
-                continue
-            PatientRecord.objects.filter(pk=record.pk).update(
-                no_other_active_malignancies=None, updated_at=now,
-            )
 
 
 class Migration(migrations.Migration):

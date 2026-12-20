@@ -38,7 +38,9 @@ def derived_value(record, field):
 def contradicts_source(field, source):
     """Whether *source* contradicts the negative statement for *field*."""
     if field == 'no_active_infection_status':
-        return source is True
+        # A formula can leave an integer 1 in memory before the BooleanField
+        # save coerces it, so read truthiness rather than identity with True.
+        return source is not None and bool(source)
     if field == 'no_other_active_malignancies':
         return len(source or []) > 1
     raise ValueError(f'Unsupported explicit negative answer field: {field}')

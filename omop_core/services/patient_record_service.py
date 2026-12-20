@@ -8799,6 +8799,22 @@ def _apply_active_field_formulas(patient_info: PatientRecord) -> set[str]:
             setattr(patient_info, field_formula.field_name, value)
         values[field_formula.field_name] = value
         changed_fields.add(field_formula.field_name)
+    # A formula may target the source fact of an explicit negative answer
+    # (`active_infection_status` / `active_malignancies`). Re-evaluate the
+    # attested negative after formulas so the stored verdict agrees with the
+    # final source fact, including the standalone recompute_formula_field path.
+    if changed_fields & {'active_infection_status', 'active_malignancies'}:
+        from omop_core.services.explicit_negative_answers import (
+            FIELDS as NEGATIVE_FIELDS, attested_value,
+        )
+        attested = attested_negative_fields(patient_info)
+        for answer_field, source_field in NEGATIVE_FIELDS.items():
+            if source_field not in changed_fields or answer_field not in attested:
+                continue
+            value = attested_value(patient_info, answer_field)
+            if getattr(patient_info, answer_field) != value:
+                setattr(patient_info, answer_field, value)
+                changed_fields.add(answer_field)
     if custom_fields != (patient_info.custom_fields or {}):
         patient_info.custom_fields = custom_fields
     return changed_fields

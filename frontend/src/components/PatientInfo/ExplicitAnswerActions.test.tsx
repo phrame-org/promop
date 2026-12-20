@@ -140,10 +140,10 @@ describe('explicit negative answers', () => {
     expect(screen.queryByRole('button', { name: 'Withdraw confirmation' })).toBeNull();
   });
 
-  it('shows the server sentence when the fact contradicts the confirmation', async () => {
-    get.mockResolvedValue({ data: { value: false, confirmed: false, source: 'a,b' } });
-    post.mockRejectedValue({ response: { status: 400, data: {
-      detail: 'More than one active malignancy is recorded; correct that list before confirming none.',
+  it('shows the server sentence on a refused write', async () => {
+    get.mockResolvedValue({ data: { value: false, confirmed: false, source: [] } });
+    post.mockRejectedValue({ response: { status: 403, data: {
+      detail: 'You have read-only access to this patient.',
     } } });
     renderActions();
 
@@ -152,8 +152,33 @@ describe('explicit negative answers', () => {
     fireEvent.click(confirm);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'More than one active malignancy is recorded; correct that list before confirming none.',
+      'You have read-only access to this patient.',
     );
+  });
+
+  it('re-reads the snapshot when the displayed record value changes', async () => {
+    get
+      .mockResolvedValueOnce({ data: {
+        value: true, confirmed: true, conflicted: false, source: false,
+      } })
+      .mockResolvedValueOnce({ data: {
+        value: null, confirmed: true, conflicted: true, source: true,
+        conflict_detail: 'An active infection is recorded; the confirmation conflicts with that fact and needs reconciliation.',
+      } });
+    const saved = vi.fn();
+    const props = {
+      personId: 42, name: 'no_active_infection_status', endpoint: 'negative-answer',
+      actions: NEGATIVE.actions, actionLabels: NEGATIVE.actionLabels, onSaved: saved,
+    };
+    const { rerender } = render(<ExplicitAnswerActions {...props} value={true} />);
+    expect(await screen.findByText('Explicitly confirmed.')).toBeVisible();
+
+    rerender(<ExplicitAnswerActions {...props} value={null} />);
+    expect(await screen.findByText(
+      'Conflicted; the confirmation does not count until the recorded facts are reconciled.',
+    )).toBeVisible();
+    expect(screen.queryByText('Explicitly confirmed.')).toBeNull();
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it('does not confirm against an unloaded snapshot', async () => {

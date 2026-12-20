@@ -1877,11 +1877,12 @@ def build_writable_field_descriptor():
         ),
     }
 
-    # #5666: the two derived negatives are answers too. The formula is
-    # deactivated; while an attestation exists it wins, and withdrawing it
-    # hands the value back to the source facts. Only the negative is
-    # confirmed here — a recorded active infection or a second active
-    # malignancy is the fact to correct, not a value to overwrite.
+    # #5666/#2493: the two derived negatives are answers too. The formula is
+    # deactivated; while an attestation exists and agrees with the source facts
+    # it wins, and withdrawing it hands the value back to the source facts. A
+    # contradicting recorded fact keeps both assertions and leaves the derived
+    # answer conflicted (unknown) until reconciliation, rather than confirming
+    # the negative.
     for field_name, label, confirm_label in (
         ('no_active_infection_status', 'No Active Infection',
          'Confirm no active infection'),
