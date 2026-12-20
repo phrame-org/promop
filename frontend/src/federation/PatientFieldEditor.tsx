@@ -595,7 +595,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   const controlNode = <Field label={compact ? '' : shownLabel} ariaLabel={shownLabel}
     name={canonical} type={control}
     value={dated ? datedValue : value} options={choices}
-    triState={field.tri_state === true} answerLabels={field.answer_labels}
+    triState={field.tri_state === true}
+    unknownLabel={unresolvedVerdictLabel(canonical)}
+    answerLabels={field.answer_labels}
     precision={precision}
     onChange={onChangeValue} />;
   const unitPickerNode = showUnitPicker ? <><div className="flex items-end gap-2">
