@@ -215,8 +215,11 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('HER2 positive (see below)', 'her2', POSITIVE),
     ('HER2 positive, low grade tumor', 'her2', POSITIVE),
     ('HER2 (low-grade tumor) positive', 'her2', POSITIVE),
+    ('HER2 positive (low confidence)', 'her2', POSITIVE),
+    ('HER2 low-grade tumor positive', 'her2', POSITIVE),
     ('HER2 (low)', 'her2', HER2_LOW),
     ('HER2: low', 'her2', HER2_LOW),
+    ('(HER2-low)', 'her2', HER2_LOW),
     ('HER2-low', 'her2', HER2_LOW),
     ('ER positive, low-grade tumor', 'er', POSITIVE),
     ('ER positive low grade tumor', 'er', POSITIVE),
@@ -227,9 +230,50 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('Positive with high expression', 'er', POSITIVE_HIGH),
     ('ER+ with low expression', 'er', POSITIVE_LOW),
     ('ER+ with high expression', 'er', POSITIVE_HIGH),
+    ('ER/PR negative', 'er', NEGATIVE),
+    ('ER/PR negative', 'pr', NEGATIVE),
+    ('ER positive, PR negative', 'er', POSITIVE),
+    ('ER positive, PR negative', 'pr', NEGATIVE),
+    ('HER2 positive, ER negative', 'her2', POSITIVE),
+    ('HER2 positive, ER negative', 'er', NEGATIVE),
+    ('HER2-low (IHC 1+)', 'her2', HER2_LOW),
+    ('HER2-low (IHC 1+).', 'her2', HER2_LOW),
+    ('HER2-low.', 'her2', HER2_LOW),
+    ('HER2 low (1+)', 'her2', HER2_LOW),
+    ('HER2\u2011low', 'her2', HER2_LOW),
+    ('HER2\u2013low', 'her2', HER2_LOW),
+    ('ER positive, low expression', 'er', POSITIVE_LOW),
+    ('ER negative, PR-', 'pr', NEGATIVE),
+    ('ER and PR positive', 'er', POSITIVE),
+    ('ER, PR positive', 'er', POSITIVE),
+    ('ER positive (PR negative)', 'pr', NEGATIVE),
+    ('HER2 positive (ER negative)', 'er', NEGATIVE),
+    ('HER2-low (2+) / ER negative', 'her2', HER2_LOW),
+    ('HER2-low (2+) / ER negative', 'er', NEGATIVE),
+    ('Positive (ER/PR not reported)', 'her2', POSITIVE),
 ])
 def test_expression_labels_match_without_false_substring_hits(raw, kind, expected):
     assert normalize_receptor_status(raw, kind) == expected
+
+
+def test_ambiguous_her2_text_does_not_become_her2_low():
+    assert normalize_receptor_status('HER2 ultra-low', 'her2') == 'Her2 Ultra-Low'
+    assert derive_tnbc_status(NEGATIVE, NEGATIVE, 'HER2 ultra-low') is None
+
+
+@pytest.mark.parametrize('raw,kind', [
+    ('er_plus', 'her2'),
+    ('er+', 'her2'),
+    ('PR+ with high expression', 'er'),
+    ('her2_low', 'er'),
+    ('HER2-', 'er'),
+    ('her2_minus', 'pr'),
+    ('HER2-low', 'pr'),
+])
+def test_receptor_specific_aliases_stay_on_their_axis(raw, kind):
+    assert normalize_receptor_status(raw, kind) not in {
+        POSITIVE, POSITIVE_LOW, POSITIVE_HIGH, NEGATIVE, HER2_LOW,
+    }
 
 
 @pytest.mark.parametrize('field,raw,expected', [
@@ -448,15 +492,94 @@ def test_direct_edit_keeps_explicit_hr_when_receptors_become_inconclusive(
     client.force_authenticate(Identity.objects.create_user(
         email=f'explicit-hr-edit-{shared_form}@example.org', is_staff=True))
 
+    url = (f'/api/v1/patient-records/{record.person_id}/' if shared_form
+           else f'/api/patient-info/{record.person_id}/')
     response = client.patch(
-        f'/api/patient-info/{record.person_id}/',
+        url,
         {'estrogen_receptor_status': UNKNOWN}, format='json',
         **({'HTTP_X_PATIENT_FORM': '1'} if shared_form else {}))
 
     assert response.status_code == 200, response.data
+    if shared_form:
+        assert response.data['write']['applied'] == ['estrogen_receptor_status']
     record.refresh_from_db()
     assert record.estrogen_receptor_status == UNKNOWN
     assert record.hr_status == 'HR+'
+
+
+def test_direct_edit_keeps_imported_hr_the_old_derivation_could_not_produce(
+        settings):
+    settings.CELERY_BROKER_URL = ''
+    record = PatientRecordFactory(
+        estrogen_receptor_status=POSITIVE_HIGH,
+        progesterone_receptor_status=NEGATIVE,
+        hr_status='HR-',
+        derivation_version=61,
+    )
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email='imported-hr-edit@example.org', is_staff=True))
+
+    response = client.patch(
+        f'/api/patient-info/{record.person_id}/',
+        {'estrogen_receptor_status': UNKNOWN}, format='json')
+
+    assert response.status_code == 200, response.data
+    record.refresh_from_db()
+    assert record.estrogen_receptor_status == UNKNOWN
+    assert record.hr_status == 'HR-'
+
+
+@pytest.mark.parametrize('shared_form', [False, True])
+def test_direct_edit_clears_stale_generic_hr_before_rederivation(
+        settings, shared_form):
+    settings.CELERY_BROKER_URL = ''
+    record = PatientRecordFactory(
+        estrogen_receptor_status=POSITIVE_HIGH,
+        progesterone_receptor_status=NEGATIVE,
+        hr_status='HR+',
+        derivation_version=61,
+    )
+    client = APIClient()
+    client.force_authenticate(Identity.objects.create_user(
+        email=f'stale-hr-edit-{shared_form}@example.org', is_staff=True))
+
+    url = (f'/api/v1/patient-records/{record.person_id}/' if shared_form
+           else f'/api/patient-info/{record.person_id}/')
+    response = client.patch(
+        url,
+        {'estrogen_receptor_status': UNKNOWN}, format='json',
+        **({'HTTP_X_PATIENT_FORM': '1'} if shared_form else {}))
+
+    assert response.status_code == 200, response.data
+    if shared_form:
+        assert response.data['write']['applied'] == ['estrogen_receptor_status']
+    record.refresh_from_db()
+    assert record.estrogen_receptor_status == UNKNOWN
+    assert record.hr_status == UNKNOWN
+
+
+def test_clearing_last_inconclusive_receptor_clears_derived_unknown_hr():
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+
+    record = PatientRecordFactory(
+        estrogen_receptor_status=UNKNOWN,
+        progesterone_receptor_status=None,
+        hr_status=UNKNOWN,
+    )
+    record.estrogen_receptor_status = None
+    record.save(update_fields=['estrogen_receptor_status'])
+    recompute_patient_record_fields(
+        record,
+        changed_fields={'estrogen_receptor_status'},
+        previous_values={
+            'estrogen_receptor_status': UNKNOWN,
+            'progesterone_receptor_status': None,
+        },
+    )
+    assert record.hr_status is None
 
 
 def test_single_receptor_patch_derives_old_hr_from_full_pair(settings):

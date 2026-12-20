@@ -45,6 +45,10 @@ vi.mock('@/components/PatientInfo/tabs/BehaviorTab', () => ({
       <span>TNBC: {String(formData.tnbc_status)}</span>
       <span>HR: {String(formData.hr_status)}</span>
       <button onClick={() => onChange('estrogen_receptor_status', 'Negative')}>Set ER negative</button>
+      <button onClick={() => onChange('estrogen_receptor_status', 'Positive')}>Set ER positive</button>
+      <button onClick={() => onChange('estrogen_receptor_status', 'Equivocal')}>Set ER equivocal</button>
+      <button onClick={() => onChange('estrogen_receptor_status', null)}>Clear ER</button>
+      <button onClick={() => onChange('her2_status', 'Positive')}>Set HER2 positive</button>
       <button onClick={onRefresh}>Refresh patient</button>
     </>
   ),
@@ -62,6 +66,8 @@ const text = { kind: 'direct', writable: true, target: 'patient_record', value_k
 const DESCRIPTORS = {
   phone_number: text, city: text,
   estrogen_receptor_status: text,
+  her2_status: text,
+  hr_status: { kind: 'derived', writable: false, target: 'patient_record', value_kind: 'string' },
   tnbc_status: { kind: 'derived', writable: false, target: 'patient_record', value_kind: 'boolean' },
 };
 
@@ -311,6 +317,180 @@ describe('PatientDetail — a server refresh on the same patient', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
       fireEvent.click(screen.getByRole('button', { name: 'Set ER negative' }));
       expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('keeps explicit HR across a temporary conclusive receptor edit', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Equivocal',
+      progesterone_receptor_status: 'Unknown',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER positive' }));
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER equivocal' }));
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('clears a derived Unknown HR when the last inconclusive receptor is cleared', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Unknown',
+      hr_status: 'Unknown',
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Clear ER' }));
+      expect(screen.getByText('HR: null')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('does not keep a draft HR after clearing a temporary receptor', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = { ...original, hr_status: null };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER positive' }));
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear ER' }));
+      expect(screen.getByText('HR: null')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('shows imported HR- beside a conclusive tier on an inconclusive edit', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Positive with high expression',
+      progesterone_receptor_status: 'Negative',
+      her2_status: 'Negative',
+      hr_status: 'HR-',
+      derivation_version: 61,
+      derived_at: '2026-12-19T00:00:00Z',
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER equivocal' }));
+      expect(screen.getByText('HR: HR-')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('keeps provisional HR visible after an approved receptor save', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Positive with low expression',
+      progesterone_receptor_status: 'Negative',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+      provisional_fields: { estrogen_receptor_status: 70 },
+    };
+    (api.patch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: { hr_status: null },
+    });
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set HER2 positive' }));
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+      await flushAutosave();
+      await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+      expect(lastPatch()?.body).toEqual({ her2_status: 'Positive' });
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('keeps a provisional receptor out of the saved HR derivation', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Positive',
+      progesterone_receptor_status: 'Equivocal',
+      her2_status: 'Negative',
+      hr_status: 'HR-',
+      provisional_fields: { estrogen_receptor_status: 70 },
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER negative' }));
+      expect(screen.getByText('HR: HR-')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('adopts the returned HR after a receptor autosave', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Positive with high expression',
+      progesterone_receptor_status: 'Unknown',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+      derivation_version: 61,
+      derived_at: '2026-12-19T00:00:00Z',
+    };
+    (api.patch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: { hr_status: 'Unknown' },
+    });
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER negative' }));
+      expect(screen.getByText('HR: Unknown')).toBeInTheDocument();
+      await flushAutosave();
+      await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
+      expect(lastPatch()?.body).toEqual({ estrogen_receptor_status: 'Negative' });
+      await waitFor(() => expect(lastPatch()).not.toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER equivocal' }));
+      expect(screen.getByText('HR: Unknown')).toBeInTheDocument();
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('clears a stale generic HR in local state before rederivation', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Positive with high expression',
+      progesterone_receptor_status: 'Unknown',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+      derivation_version: 61,
+      derived_at: '2026-12-19T00:00:00Z',
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set ER negative' }));
+      expect(screen.getByText('HR: Unknown')).toBeInTheDocument();
     } finally {
       RECORDS['101'] = original;
     }

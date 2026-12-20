@@ -85,6 +85,7 @@ from omop_core.services.receptor_status import (
     PR as _RECEPTOR_PR,
     derive_tnbc_status as _derive_tnbc_status,
     derive_hr_status as _derive_hr_status,
+    legacy_derive_hr_status as _legacy_derive_hr_status,
     normalize_receptor_status as _normalize_receptor_status,
 )
 from omop_core.services.patient_record_revisions import write_record_revisions
@@ -307,7 +308,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 62
+DERIVATION_VERSION = 63
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -2521,12 +2522,29 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     attested = attested_negative_fields(patient_info)
     explicit_hr = None
     if patient_info.hr_status and previous_values is not None:
-        old_derived_hr = _derive_hr_status(
-            previous_values.get('estrogen_receptor_status'),
-            previous_values.get('progesterone_receptor_status'),
-        )
+        previous_er = previous_values.get('estrogen_receptor_status')
+        previous_pr = previous_values.get('progesterone_receptor_status')
+        old_derived_hr = _derive_hr_status(previous_er, previous_pr)
+        # Only a derivation with a stored answer that differs from it can be
+        # an explicit assessment: a derived Unknown is not one, and must clear
+        # when the last inconclusive input is removed. A generic HR+/HR- that
+        # matches the pre-v62 generic calculation beside receptors now deriving
+        # an expression tier is stale previous-version output, not an imported
+        # assessment; a stored answer that the old calculation could not have
+        # produced (for example HR- beside a positive tier) stays explicit.
         if patient_info.hr_status != old_derived_hr:
-            explicit_hr = patient_info.hr_status
+            legacy_derivation = (
+                patient_info.derivation_version < 62
+                and (patient_info.derived_at is not None
+                     or patient_info.derivation_version > 1)
+            )
+            stale_legacy_hr = (
+                legacy_derivation
+                and patient_info.hr_status == _legacy_derive_hr_status(
+                    previous_er, previous_pr)
+            )
+            if not stale_legacy_hr:
+                explicit_hr = patient_info.hr_status
     for result, inputs in {
         'hr_status': {'estrogen_receptor_status', 'progesterone_receptor_status'},
         'metastatic_status': {'distant_metastasis_stage'},

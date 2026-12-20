@@ -47,7 +47,7 @@ import { useAllDiseaseMappings, useCategoryObjects } from "@/hooks/useDiseaseCat
 import { useCustomPatientFields } from "@/hooks/useCustomPatientFields";
 import { ADDED_FIELDS, addedFieldNames, mergeAddedFields, pickAddedFields } from "@/utils/addedFieldEdits";
 import { canViewMappings, isOwnRecord } from "@/utils/roles";
-import { deriveHrStatus, deriveTnbcStatus } from "@/utils/receptorStatus";
+import { deriveHrStatus, deriveTnbcStatus, legacyDeriveHrStatus } from "@/utils/receptorStatus";
 
 const RECEPTOR_INPUT_FIELDS = [
   "estrogen_receptor_status",
@@ -751,6 +751,33 @@ export default function PatientDetail({
           }
           if (pendingDataRef.current?.info[f] === info[f]) dirtyFieldsRef.current.delete(f);
         }
+        // Receptor edits also re-derive the read-only HR answer on the server.
+        // Adopt the returned value into the baseline so the next edit compares
+        // against the saved record, not an earlier HR beside the new inputs.
+        const returnedHrData = response.data as { hr_status?: string | null } | undefined;
+        const hrProvisional = inputsProvisional(info, HR_INPUT_FIELDS, "hr_status");
+        if (RECEPTOR_INPUT_FIELDS.some((field) => field in patchFields)
+            && returnedHrData && "hr_status" in returnedHrData
+            && !hrProvisional) {
+          const returnedHr = returnedHrData.hr_status ?? null;
+          if (patientInfoRef.current) {
+            patientInfoRef.current = { ...patientInfoRef.current, hr_status: returnedHr };
+          }
+          if (pendingDataRef.current?.info
+              && pendingDataRef.current.info.hr_status === info.hr_status) {
+            pendingDataRef.current.info = {
+              ...pendingDataRef.current.info, hr_status: returnedHr,
+            };
+          }
+          if (editedInfoRef.current.hr_status === info.hr_status) {
+            editedInfoRef.current = { ...editedInfoRef.current, hr_status: returnedHr };
+            setEditedInfo((previous) => (
+              previous.hr_status === info.hr_status
+                ? { ...previous, hr_status: returnedHr }
+                : previous
+            ));
+          }
+        }
         // Saving a proposed value as the patient's own can clear other marks the
         // server holds (the disease group, a calculated field): read the record
         // again so the page and the confirmation banner follow it (#2761). The
@@ -973,8 +1000,28 @@ export default function PatientDetail({
         && "hr_status" in updated
         && !inputsProvisional(updated, HR_INPUT_FIELDS, "hr_status")
       ) {
+        const savedRecord = patientInfoRef.current;
+        const saved = savedRecord ?? {};
+        const savedMarks = marksOf(saved);
+        const savedReceptor = (name: string) => (
+          name in savedMarks ? null : saved[name]
+        );
+        const savedEr = savedReceptor("estrogen_receptor_status");
+        const savedPr = savedReceptor("progesterone_receptor_status");
+        const previousHr = deriveHrStatus(savedEr, savedPr);
+        const savedHr = "hr_status" in savedMarks ? null : saved.hr_status;
+        const hasSavedHr = savedHr !== null && savedHr !== undefined && savedHr !== "";
+        const differs = hasSavedHr && savedHr !== previousHr;
+        const savedVersion = Number(savedRecord?.derivation_version ?? 0);
+        const legacyDerivation = savedVersion < 62
+          && (savedRecord?.derived_at != null || savedVersion > 1);
+        const staleLegacy = legacyDerivation && differs
+          && savedHr === legacyDeriveHrStatus(savedEr, savedPr);
+        const explicitSaved = differs && !staleLegacy;
         const derivedHr = deriveHrStatus(er, pr);
-        if (!((derivedHr === null || derivedHr === "Unknown") && updated.hr_status)) {
+        if (explicitSaved && (derivedHr === null || derivedHr === "Unknown")) {
+          updated.hr_status = savedHr;
+        } else {
           updated.hr_status = derivedHr;
         }
       }

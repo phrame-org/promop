@@ -12,10 +12,32 @@ describe('normalizeReceptorStatus', () => {
     ['PR+ low expression', 'pr', RECEPTOR_POSITIVE_LOW],
     ['HER2 low', 'her2', HER2_LOW],
     ['HER2-low', 'her2', HER2_LOW],
+    ['(HER2-low)', 'her2', HER2_LOW],
+    ['HER2-low (IHC 1+)', 'her2', HER2_LOW],
+    ['HER2-low (IHC 1+).', 'her2', HER2_LOW],
+    ['HER2-low.', 'her2', HER2_LOW],
+    ['HER2 low (1+)', 'her2', HER2_LOW],
+    ['HER2\u2011low', 'her2', HER2_LOW],
+    ['HER2\u2013low', 'her2', HER2_LOW],
+    ['ER positive, low expression', 'er', RECEPTOR_POSITIVE_LOW],
+    ['ER negative, PR-', 'pr', RECEPTOR_NEGATIVE],
+    ['ER and PR positive', 'er', RECEPTOR_POSITIVE],
+    ['ER, PR positive', 'er', RECEPTOR_POSITIVE],
+    ['ER positive (PR negative)', 'pr', RECEPTOR_NEGATIVE],
+    ['HER2 positive (ER negative)', 'er', RECEPTOR_NEGATIVE],
+    ['HER2-low (2+) / ER negative', 'her2', HER2_LOW],
+    ['HER2-low (2+) / ER negative', 'er', RECEPTOR_NEGATIVE],
+    ['Positive (ER/PR not reported)', 'her2', RECEPTOR_POSITIVE],
     ['HER2 (low)', 'her2', HER2_LOW],
     ['ER low positive', 'er', RECEPTOR_POSITIVE_LOW],
     ['PR+ with high-expression', 'pr', RECEPTOR_POSITIVE_HIGH],
+    ['ER/PR negative', 'pr', RECEPTOR_NEGATIVE],
+    ['ER positive, PR negative', 'er', RECEPTOR_POSITIVE],
+    ['ER positive, PR negative', 'pr', RECEPTOR_NEGATIVE],
+    ['HER2 positive, ER negative', 'her2', RECEPTOR_POSITIVE],
+    ['HER2 positive, ER negative', 'er', RECEPTOR_NEGATIVE],
     ['HER2 positive (see below)', 'her2', RECEPTOR_POSITIVE],
+    ['HER2 positive (low confidence)', 'her2', RECEPTOR_POSITIVE],
     ['HER2 (low-grade tumor) positive', 'her2', RECEPTOR_POSITIVE],
     ['ER positive, low-grade tumor', 'er', RECEPTOR_POSITIVE],
     ['ER positive low grade tumor', 'er', RECEPTOR_POSITIVE],
@@ -23,6 +45,20 @@ describe('normalizeReceptorStatus', () => {
     ['Indeterminate', 'her2', RECEPTOR_EQUIVOCAL],
   ] as const)('normalizes %s for %s', (value, kind, expected) => {
     expect(normalizeReceptorStatus(value, kind)).toBe(expected);
+  });
+
+  it.each([
+    ['HER2 ultra-low', 'her2'],
+    ['er_plus', 'her2'],
+    ['PR+ with high expression', 'er'],
+    ['her2_low', 'er'],
+    ['HER2-', 'er'],
+  ] as const)('does not convert ambiguous/cross-axis %s for %s', (value, kind) => {
+    expect(normalizeReceptorStatus(value, kind)).not.toBe(HER2_LOW);
+    expect(normalizeReceptorStatus(value, kind)).not.toBe(RECEPTOR_POSITIVE);
+    expect(normalizeReceptorStatus(value, kind)).not.toBe(RECEPTOR_NEGATIVE);
+    expect(normalizeReceptorStatus(value, kind)).not.toBe(RECEPTOR_POSITIVE_LOW);
+    expect(normalizeReceptorStatus(value, kind)).not.toBe(RECEPTOR_POSITIVE_HIGH);
   });
 });
 
