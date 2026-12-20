@@ -1602,13 +1602,20 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             current_race=record.race,
             current_detail=record.race_other_detail,
             race_present=race_in_direct,
-            incoming_race=direct.get('race'),
+            incoming_race=changes.get('race'),
             detail_present=detail_in_direct,
-            incoming_detail=direct.get('race_other_detail'),
+            incoming_detail=changes.get('race_other_detail'),
         )
         if race_in_direct:
             direct['race'] = pair['race']
             profile_changes['race'] = pair['race']
+        if pair['detail_changed'] and not detail_in_direct:
+            detail_entry = descriptor.get('race_other_detail') or {}
+            if (not detail_entry.get('writable')
+                    or detail_entry.get('target') != 'patient_record'
+                    or detail_entry.get('read_only_for_caller')):
+                raise WriteRefused(
+                    'race: race_other_detail cannot be cleared for this caller.')
         if detail_in_direct or pair['detail_changed']:
             direct['race_other_detail'] = pair['detail']
             profile_changes['race_other_detail'] = pair['detail']

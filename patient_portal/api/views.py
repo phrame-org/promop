@@ -8975,7 +8975,11 @@ class PersonViewSet(viewsets.GenericViewSet):
                     current=person.race_other_detail)
             effective_category = current_race_category
             if race_source_accepted:
-                effective_category = normalized_source
+                # A coded concept still outranks a source-only fill.
+                if person.race_concept_id and person.race_concept_id != 0:
+                    effective_category = current_race_category
+                else:
+                    effective_category = normalized_source
             if race_key_present:
                 effective_category = normalized_race
             if race_key_present or race_source_accepted or detail_key_present:

@@ -6669,6 +6669,24 @@ class PersonDemographicPatchTest(_SmartBase):
         self.assertIsNone(self.person.race_source_value)
         self.assertIsNone(self.person.race_other_detail)
 
+    def test_source_only_other_race_fill_respects_existing_concept(self):
+        from tests.factories import ConceptFactory
+        self.person.race_concept = ConceptFactory(
+            concept_name='White', concept_code='5',
+        )
+        self.person.race_source_value = None
+        self.person.save(update_fields=['race_concept', 'race_source_value'])
+        resp = self.client.patch(
+            self._url(),
+            {'race_source_value': 'Other Race', 'race_other_detail': 'Anyvak'},
+            content_type='application/json',
+            **self._auth(),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST, resp.data)
+        self.person.refresh_from_db()
+        self.assertIsNone(self.person.race_source_value)
+        self.assertIsNone(self.person.race_other_detail)
+
     def test_unknown_person_returns_404(self):
         resp = self.client.patch(
             '/api/persons/999999/',

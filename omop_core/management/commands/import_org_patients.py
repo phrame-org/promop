@@ -496,9 +496,30 @@ class Command(BaseCommand):
         omop_data = patient.get('omop') or {}
         old_pid = person_data.get('person_id')
 
-        from omop_core.services.demographics import normalize_race_detail, normalize_race_source
-        normalize_race_source(person_data.get('race_source_value'))
-        normalize_race_detail(person_data.get('race_other_detail'))
+        from omop_core.services.demographics import (
+            RACE_OTHER_ANSWER, normalize_race_detail, normalize_race_source,
+            resolve_race_pair,
+        )
+        race_source = normalize_race_source(person_data.get('race_source_value'))
+        race_detail = normalize_race_detail(person_data.get('race_other_detail'))
+        race_concept_id = person_data.get('race_concept_id')
+        race_category = None
+        if (isinstance(race_concept_id, int) and race_concept_id > 0
+                and race_concept_id not in concept_map):
+            race_concept = Concept.objects.filter(concept_id=race_concept_id).first()
+            if race_concept is not None:
+                race_category = race_concept.concept_name
+        if race_category is None:
+            source_value = person_data.get('race_source_value')
+            if source_value and source_value != 'unknown':
+                race_category = race_source
+        if race_detail is not None or race_category == RACE_OTHER_ANSWER:
+            resolve_race_pair(
+                current_race=race_category,
+                current_detail=None,
+                detail_present=race_detail is not None,
+                incoming_detail=race_detail,
+            )
 
         # ---- Collision check ----
         was_replaced = False
@@ -519,6 +540,10 @@ class Command(BaseCommand):
             k: v for k, v in person_data.items() if k != 'person_id'
         }
         person_fields = _remap_concepts(person_fields, concept_map)
+        if 'race_source_value' in person_fields:
+            person_fields['race_source_value'] = race_source
+        if 'race_other_detail' in person_fields:
+            person_fields['race_other_detail'] = race_detail
         person = Person(person_id=new_pid, **person_fields)
         person.save()
 

@@ -610,6 +610,37 @@ class TestRaceOtherDetail:
         assert person.race_other_detail is None
         assert record.race_other_detail is None
 
+    def test_shared_form_rejects_structured_detail(self, staff_client, person):
+        resp = staff_client.patch(
+            f'/api/v1/patient-records/{person.person_id}/',
+            {'race': 'Other Race', 'race_other_detail': ['Anyvak']},
+            format='json', HTTP_X_PATIENT_FORM='1',
+        )
+
+        assert resp.status_code == 400, resp.data
+        person.refresh_from_db()
+        assert person.race_other_detail is None
+
+    def test_shared_form_refuses_race_change_when_detail_not_allowed(
+        self, staff_client, person,
+    ):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from omop_core.services.patient_form import apply_patient_form_patch
+
+        _patch(staff_client, person,
+               {'race': 'Other Race', 'race_other_detail': 'Anyvak'})
+        person.refresh_from_db()
+        with pytest.raises(DjangoValidationError, match='cannot be cleared'):
+            apply_patient_form_patch(
+                person, {'race': 'White'}, allowed_fields={'race'},
+            )
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_source_value == 'Other Race'
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race == 'Other Race'
+        assert record.race_other_detail == 'Anyvak'
+
     def test_shared_form_echo_does_not_rewrite_person_source(
         self, staff_client, person,
     ):

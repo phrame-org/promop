@@ -479,6 +479,12 @@ class Command(BaseCommand):
 
             # Extract extensions
             ext_data = self._parse_patient_extensions(patient_res)
+            from omop_core.services.demographics import (
+                normalize_demographic_source, normalize_race_source,
+            )
+            race_source_value = normalize_race_source(ext_data.get('race'))
+            ethnicity_source_value = normalize_demographic_source(
+                'ethnicity', ext_data.get('ethnicity'))
 
             # Location
             loc_id = _next(_li)
@@ -506,8 +512,8 @@ class Command(BaseCommand):
                 month_of_birth=mob,
                 day_of_birth=dob,
                 location_id=loc_id,
-                race_source_value=ext_data.get('race') or None,
-                ethnicity_source_value=(ext_data.get('ethnicity') or '')[:50] or None,
+                race_source_value=race_source_value,
+                ethnicity_source_value=ethnicity_source_value,
             )
             persons.append(person)
 
