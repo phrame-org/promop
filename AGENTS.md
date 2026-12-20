@@ -1234,7 +1234,8 @@ Health Connect codes its table maps); their lists are the single source. To add
 a code, add its row to the right list and nothing else: no data migration (a
 migration reaches an instance once, runs before the concept may be loaded, and
 cannot be re-run when a row is added later). Existing migrations that seed rows
-(0406, the Open Wearables ones) stay as they are.
+(the Open Wearables ones) stay as they are; #3320 reverted the one that loaded
+Oura and WHOOP rows (0406).
 
 - **`manage.py ensure_wearable_mappings`** runs on every deploy, from
   `scripts/prepare-deployment.sh`: Render staging's `preDeployCommand`,
@@ -1668,8 +1669,8 @@ since the phone sync stores them under the same concepts.
   temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
   seeded *proposed*, a curator approves them. Oura's temperature comes from `daily_readiness`, a fifth
   required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
-  Migration 0406 seeded these nine mapping rows (proposed) once; a row whose
-  concept was not loaded was skipped, and `ensure_wearable_mappings` (every deploy) adds it later. A curator must
+  The nine mapping rows (proposed) are in `seed_wearable_device_mappings`, which `ensure_wearable_mappings` runs
+  at every deploy; a row whose concept is not loaded waits and is added by a later deploy. A curator must
   approve the proposed mappings: until then the two new 30-day fields stay blank and nothing fails
   visibly. Oura's `total_calories` for the open day is
   skipped, and so is the basal energy taken from it (a partial day would pull both means down), as WHOOP's
