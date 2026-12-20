@@ -1,3 +1,4 @@
+import { sourceColor } from './wearableDevices';
 import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { ChartLine, ListTree } from 'lucide-react';
 import {
@@ -256,17 +257,6 @@ function Chart({ series, compact = false, bare = false, lineColor = '#64748b' }:
   );
 }
 
-// A device keeps its colour on every chart, whichever others are beside it:
-// Garmin green, Oura purple, WHOOP red. A source not listed here takes a spare colour.
-const DEVICE_COLORS: Record<string, string> = {
-  Garmin: '#0f766e', Oura: '#7c3aed', Whoop: '#b91c1c', Apple: '#c2410c', HealthConnect: '#0369a1', other: '#64748b',
-};
-const SPARE_COLORS = ['#be185d', '#a16207', '#4d7c0f'];
-
-function sourceColor(source: string, index: number) {
-  return DEVICE_COLORS[source] ?? SPARE_COLORS[index % SPARE_COLORS.length];
-}
-
 function formatValue(value: number | null) {
   return value == null ? 'no value' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
@@ -420,17 +410,20 @@ function InlineChart({ personId, field, label, value, refreshKey }: {
 export function MetricThumbnail({ field, value, label: given, children }: {
   field: string; value: unknown; label?: string; children?: (label: string) => ReactNode;
 }) {
-  const { personId, refreshKey } = useContext(MetricContext);
+  const { personId, refreshKey, onOpenOmopRows } = useContext(MetricContext);
   const { series } = useMetricSeries(personId, field, true, refreshKey);
+  const [chartOpen, setChartOpen] = useState(false);
   // The tab's own label where the strip knows it, so a metric has one name.
   const label = given ?? series?.label ?? field.replace(/_/g, ' ');
   const hasValue = value !== undefined && value !== null && value !== '';
+  // One formatting of the value, for the eye and for the button's spoken name.
+  const shownValue = hasValue ? String(value) : 'No value';
   const named = series?.sources ?? [];
-  return (
-    <div role="group" aria-label={label}>
+  const body = (
+    <>
       <p className="truncate pr-4 text-[11px] text-muted-foreground" title={label}>{label}</p>
       <p className="flex items-center gap-1 text-lg font-semibold leading-tight text-foreground/80">
-        {hasValue ? String(value) : 'No value'}
+        {shownValue}
         <ProvisionalBadge name={field} fromDevice />
       </p>
       {series && series.days.length > 0 && (
@@ -438,22 +431,50 @@ export function MetricThumbnail({ field, value, label: given, children }: {
           ? <MultiChart series={series} sources={named} compact bare />
           : <Chart series={series} compact bare />
       )}
+    </>
+  );
+  return (
+    <div role="group" aria-label={label}>
+      {/* The thumbnail is small, so all of it opens the metric's chart, as the chart button does below. */}
+      {personId != null ? (
+        <button
+          type="button"
+          onClick={() => setChartOpen(true)}
+          aria-label={`Chart ${label}, ${hasValue ? shownValue : 'no value'}, over time`}
+          title="Chart this value over time"
+          className="block w-full cursor-pointer rounded text-left hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
+        >
+          {body}
+        </button>
+      ) : body}
       {children?.(label)}
+      {chartOpen && personId != null && (
+        <ChartDialog
+          open={chartOpen}
+          onOpenChange={setChartOpen}
+          label={label}
+          personId={personId}
+          field={field}
+          refreshKey={refreshKey}
+          onOpenOmopRows={onOpenOmopRows}
+        />
+      )}
     </div>
   );
 }
 
 function ChartDialog({
-  open, onOpenChange, label, personId, field, onOpenOmopRows,
+  open, onOpenChange, label, personId, field, refreshKey, onOpenOmopRows,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
   personId: number | undefined;
   field: string;
+  refreshKey?: string;
   onOpenOmopRows?: (focus: OmopFocus) => void;
 }) {
-  const { series, state } = useMetricSeries(personId, field, open);
+  const { series, state } = useMetricSeries(personId, field, open, refreshKey);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[44rem]">
@@ -520,7 +541,7 @@ function ChartDialog({
 
 /** The buttons beside a 30-day value. The OMOP rows behind it are reached from the chart dialog. */
 function MetricTools({ field, label, hasValue }: { field: string; label: string; hasValue: boolean }) {
-  const { personId, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
+  const { personId, refreshKey, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
   const metricKey = (metricKeys as Record<string, string>)[field];
   const [chartOpen, setChartOpen] = useState(false);
   if (!hasValue || personId == null) return null;
@@ -555,6 +576,7 @@ function MetricTools({ field, label, hasValue }: { field: string; label: string;
           label={label}
           personId={personId}
           field={field}
+          refreshKey={refreshKey}
           onOpenOmopRows={onOpenOmopRows}
         />
       )}

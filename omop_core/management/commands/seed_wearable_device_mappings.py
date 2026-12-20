@@ -25,7 +25,7 @@ from omop_core.management.commands.seed_openwearables_mappings import (
 )
 from omop_core.models import Concept, SourceCodeConceptMapping
 from omop_core.services import repoint_jobs
-from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+from omop_core.services.mappings import WEARABLE_DEVICE_ONLY_METRICS, WEARABLE_PHONE_METRICS
 from omop_core.services.wearable_parsers import apple_metric_codes
 from omop_core.services.wearable_rows import HEALTH_CONNECT_CODES
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
@@ -176,6 +176,11 @@ OURA_METRICS = [
     ('oura_workout_minutes', 'Workout time', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
     ('oura_basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
     ('oura_distance', 'Walking + running distance (estimated from activity)', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
+    # Read by Oura and WHOOP both, so each has a 30-day field (#3288).
+    ('oura_sleep_efficiency', 'Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
+    ('oura_total_energy', 'Total energy expenditure (24 hours)', 'kcal', 'Measurement', 'LOINC', '41979-6', 'total_energy'),
+    *[(f'oura_{key}', row['name'], row['seed_unit'], 'Measurement', row['vocab'], row['code'], key)
+      for key, row in WEARABLE_DEVICE_ONLY_METRICS.items() if 'oura' in row['devices']],
 ]
 
 # Each metric's category in the wearable mapping proposal, as
@@ -225,8 +230,12 @@ OURA_CATEGORIES = by_code({
     'Blood & Respiratory': ('oura_spo2', 'oura_respiratory_rate'),
     'Fitness': ('oura_vo2_max',),
     'Sleep': ('oura_sleep_duration', 'oura_sleep_deep_duration', 'oura_sleep_light_duration',
-              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_time_in_bed'),
+              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_time_in_bed',
+              'oura_sleep_efficiency'),
+    'Body Composition': ('oura_skin_temperature_deviation',),
 })
+OURA_CATEGORIES['oura_total_energy'] = 'Activity'
+OURA_CATEGORIES['oura_breathing_disturbance_index'] = 'Blood & Respiratory'
 
 # How each adapter produces the metric's value, as
 # OPENWEARABLES_MEASURE_CLASSES is for the OpenWearables metrics.
@@ -271,7 +280,9 @@ OURA_MEASURE_CLASSES = by_code({
     'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy', 'oura_distance',
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
-                             'oura_sleep_awake', 'oura_sleep_time_in_bed'),
+                             'oura_sleep_awake', 'oura_sleep_time_in_bed', 'oura_sleep_efficiency',
+                             'oura_total_energy', 'oura_skin_temperature_deviation',
+                             'oura_breathing_disturbance_index'),
     'User-entered or device log': ('oura_workout_minutes',),
 })
 
@@ -300,6 +311,8 @@ WHOOP_DISPLAY = {
     'workout_minutes': ('Workout time', 'min'),
     'steps': ('Step count (waking to waking)', 'count'),
     'active_minutes': ('Exercise minutes (workout heart-rate zones 3 to 5)', 'min'),
+    'sleep_efficiency': ('Sleep efficiency (time asleep as a share of time in bed)', '%'),
+    'total_energy': ('Total energy expenditure (the cycle, from kilojoules)', 'kcal'),
 }
 _OURA_BY_KEY = {metric[6]: metric for metric in OURA_METRICS}
 _GARMIN_BY_KEY = {metric[6]: metric for metric in GARMIN_METRICS}
@@ -318,12 +331,19 @@ def _whoop_source(key):
     return _OURA_BY_KEY[key], OURA_CATEGORIES, OURA_MEASURE_CLASSES
 
 
+_WHOOP_ONLY = {key: row for key, row in WEARABLE_DEVICE_ONLY_METRICS.items() if 'whoop' in row['devices']}
 WHOOP_METRICS = [
     ('whoop_' + key, name, unit, *_whoop_source(key)[0][3:6], key)
     for key, (name, unit) in WHOOP_DISPLAY.items()
+] + [
+    # What only WHOOP reports: mapped from the metric's own entry (stored, no 30-day field).
+    ('whoop_' + key, row['name'], row['seed_unit'], 'Measurement', row['vocab'], row['code'], key)
+    for key, row in _WHOOP_ONLY.items()
 ]
 WHOOP_CATEGORIES = {'whoop_' + key: _whoop_source(key)[1][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
 WHOOP_MEASURE_CLASSES = {'whoop_' + key: _whoop_source(key)[2][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
+WHOOP_CATEGORIES.update({'whoop_' + key: row['category'] for key, row in _WHOOP_ONLY.items()})
+WHOOP_MEASURE_CLASSES.update({'whoop_' + key: row['measure_class'] for key, row in _WHOOP_ONLY.items()})
 WHOOP_METRIC_KEYS = {metric[0]: metric[6] for metric in WHOOP_METRICS}
 
 

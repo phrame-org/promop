@@ -339,4 +339,57 @@ describe('a Key Health Metrics thumbnail', () => {
     const tile = await screen.findByRole('group', { name: 'Median Daily Steps' });
     expect(within(tile).getByText('No value')).toBeInTheDocument();
   });
+
+  it('opens the metric\'s chart when the thumbnail is clicked', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    render(
+      <WearableMetricProvider value={{ personId: 7 }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={5400} label="Median Daily Steps" />
+      </WearableMetricProvider>,
+    );
+    // The label carries the value, since the button's name replaces its content for a screen reader.
+    await userEvent.click(screen.getByRole('button', { name: 'Chart Median Daily Steps, 5400, over time' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Median Daily Steps');
+  });
+
+  it('names a thumbnail without a value as having none', () => {
+    mockGet.mockResolvedValue({ data: series() });
+    render(
+      <WearableMetricProvider value={{ personId: 7 }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={null} label="Median Daily Steps" />
+      </WearableMetricProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'Chart Median Daily Steps, no value, over time' })).toBeInTheDocument();
+  });
+
+  it('reads the open chart again when the record\'s readings change', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    const view = (key: string) => (
+      <WearableMetricProvider value={{ personId: 7, refreshKey: key }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={5400} label="Median Daily Steps" />
+      </WearableMetricProvider>
+    );
+    const { rerender } = render(view('a'));
+    await userEvent.click(screen.getByRole('button', { name: /Chart Median Daily Steps/ }));
+    await screen.findByRole('dialog');
+    const before = mockGet.mock.calls.length;
+    rerender(view('b'));
+    await waitFor(() => expect(mockGet.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('keeps the remove button apart from the thumbnail\'s own button', async () => {
+    mockGet.mockResolvedValue({ data: series() });
+    const onRemove = vi.fn();
+    render(
+      <WearableMetricProvider value={{ personId: 7 }}>
+        <MetricThumbnail field="median_daily_steps_30d" value={5400} label="Median Daily Steps">
+          {(label) => <button type="button" onClick={onRemove}>Remove {label}</button>}
+        </MetricThumbnail>
+      </WearableMetricProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Median Daily Steps' }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });

@@ -19564,7 +19564,7 @@ class GarminSyncEndpointTest(TestCase):
             body={'api_key': f'  {self.KEY} ', 'days': 7, 'end_date': self.day.isoformat()})
 
         start = self.day - timedelta(days=6)
-        fetch.assert_called_once_with(self.KEY, start, self.day)
+        fetch.assert_called_once_with(self.KEY, start, self.day, sessions=[])
         self.assertEqual(resp.data, {
             'samples_created': 4, 'duplicates_skipped': 0, 'replaced': 0,
             'unmapped_samples': 0, 'unmapped_metrics': [],
@@ -19605,7 +19605,7 @@ class GarminSyncEndpointTest(TestCase):
         resp, fetch = self._sync([])
         today = timezone.now().date()
         fetch.assert_called_once_with(
-            self.KEY, today - timedelta(days=30), today - timedelta(days=1))
+            self.KEY, today - timedelta(days=30), today - timedelta(days=1), sessions=[])
         self.assertEqual(resp.data['samples_created'], 0)
         self.assertEqual(resp.data['replaced'], 0)
         self.assertEqual(resp.data['end_date'], (today - timedelta(days=1)).isoformat())
@@ -36793,6 +36793,78 @@ class OpenWearablesEndpointTest(TestCase):
         with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
             self.assertEqual(APIClient().get(url, **auth).status_code, 403)
 
+    def _sync_workouts(self, tokens, workouts, provider='apple'):
+        body = {'provider': provider, 'sdkVersion': '1.0.0', 'syncTimestamp': '2026-11-23T10:00:00Z',
+                'data': {'records': [], 'sleep': [], 'workouts': list(workouts)}}
+        return self._post(f'/api/v1/sdk/users/{tokens["user_id"]}/sync', body, token=tokens['access_token'])
+
+    def _workout(self, wid='w1', **more):
+        day = (timezone.now() - timedelta(days=3)).date().isoformat()
+        return {'id': wid, 'type': 'running', 'startDate': f'{day}T17:00:00Z', 'endDate': f'{day}T17:45:00Z',
+                'title': None,
+                'values': [{'type': 'activeEnergyBurned', 'value': 410.0, 'unit': 'kcal'},
+                           {'type': 'distance', 'value': 7250.0, 'unit': 'm'},
+                           {'type': 'averageHeartRate', 'value': 151.0, 'unit': 'bpm'},
+                           {'type': 'maxHeartRate', 'value': 178.0, 'unit': 'bpm'}], **more}
+
+    def test_a_phones_workouts_are_kept_one_each_and_listed_to_the_phone_and_the_web(self):
+        from omop_core.models import WearableWorkout
+        tokens = self._connect()
+        self.assertEqual(self._sync_workouts(tokens, [self._workout()]).status_code, 202)
+        # Sent again, and with a changed figure: still one row.
+        again = self._workout()
+        again['values'][1]['value'] = 7300.0
+        self.assertEqual(self._sync_workouts(tokens, [again]).status_code, 202)
+        self.assertEqual(WearableWorkout.objects.filter(person=self.person).count(), 1)
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        phone = APIClient().get(f'/api/v1/sdk/users/{tokens["user_id"]}/workouts/', **auth)
+        self.assertEqual(phone.status_code, 200, phone.content)
+        self.assertEqual(phone['Cache-Control'], 'no-store')
+        [one] = phone.json()['workouts']
+        self.assertEqual(set(one), {'id', 'source', 'source_label', 'activity_type', 'activity_label', 'title',
+                                    'start', 'end', 'duration_minutes', 'distance_km', 'active_energy_kcal',
+                                    'avg_heart_rate', 'max_heart_rate'})
+        self.assertEqual((one['source'], one['source_label'], one['activity_type'], one['activity_label']),
+                         ('Apple', 'Apple Health', 'running', 'Running'))
+        self.assertEqual((one['duration_minutes'], one['distance_km'], one['active_energy_kcal'],
+                          one['avg_heart_rate'], one['max_heart_rate']), (45.0, 7.3, 410.0, 151.0, 178.0))
+        self.assertIsNone(one['title'])
+        self.assertTrue(one['start'].endswith('Z'))
+        # The day totals are what they were.
+        web = self._as(self.identity).get(f'/api/v1/patient-records/{self.person.person_id}/workouts/')
+        self.assertEqual(web.status_code, 200)
+        self.assertEqual(web.json(), phone.json())
+        # Not another patient's.
+        theirs = self._as(self.identity).get(f'/api/v1/patient-records/{self.other_person.person_id}/workouts/')
+        self.assertIn(theirs.status_code, (403, 404))
+
+    def test_workouts_are_newest_first_and_only_the_last_90_days(self):
+        from omop_core.models import WearableWorkout
+        now = timezone.now()
+        for i, days in enumerate((100, 10, 2)):
+            WearableWorkout.objects.create(
+                person=self.person, source='Garmin', external_id=str(i), activity_type='cycling',
+                start=now - timedelta(days=days), end=now - timedelta(days=days) + timedelta(hours=1),
+                duration_minutes=60.0)
+        web = self._as(self.identity).get(f'/api/v1/patient-records/{self.person.person_id}/workouts/').json()
+        self.assertEqual([w['id'] for w in web['workouts']], ['Garmin:2', 'Garmin:1'])
+
+    def test_workouts_need_the_phones_own_token(self):
+        import uuid
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/workouts/'
+        self.assertEqual(APIClient().get(url).status_code, 401)
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        self.assertEqual(APIClient().get(f'/api/v1/sdk/users/{uuid.uuid4()}/workouts/', **auth).status_code, 403)
+
+    def test_workouts_are_off_when_the_record_is_switched_off(self):
+        from unittest import mock
+        tokens = self._connect()
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
+            self.assertEqual(
+                APIClient().get(f'/api/v1/sdk/users/{tokens["user_id"]}/workouts/', **auth).status_code, 403)
+
     def test_a_code_is_eight_characters_shown_once_and_stored_as_a_digest(self):
         from omop_core.models import OpenWearablesConnection
         made = self._as(self.identity).post(self.CODE, {'time_zone': 'Europe/Warsaw'}, format='json')
@@ -39140,7 +39212,7 @@ class WhoopOAuthEndpointTest(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['documents_returned'],
                          {'cycle': 1, 'recovery': 1, 'sleep': 1, 'workout': 1})
-        self.assertEqual(response.data['samples_read'], 13)
+        self.assertEqual(response.data['samples_read'], 15)
         self.assertGreater(response.data['samples_created'], 0)
         self.assertEqual(self._resting(), [52.0])
         stored = set(Measurement.objects.filter(person=self.person).values_list(
@@ -39150,7 +39222,8 @@ class WhoopOAuthEndpointTest(TestCase):
             'whoop_resting_hr', 'whoop_hrv_rmssd', 'whoop_spo2', 'whoop_hr_24h_mean', 'whoop_hr_24h_max',
             'whoop_sleep_duration', 'whoop_sleep_light_duration', 'whoop_sleep_deep_duration',
             'whoop_sleep_rem_duration', 'whoop_sleep_awake', 'whoop_sleep_time_in_bed',
-            'whoop_respiratory_rate', 'whoop_workout_minutes'})
+            'whoop_respiratory_rate', 'whoop_workout_minutes',
+            'whoop_skin_temperature', 'whoop_total_energy'})
         # Filed in the patient's inventory under WHOOP's own vocabulary.
         self.assertEqual(set(PatientSourceCode.objects.filter(person=self.person).values_list(
             'source_vocabulary_id', flat=True)), {'Whoop'})
