@@ -64,7 +64,7 @@ _AXIS_POSTFIX_RE = re.compile(
     r'^(?P<label>.+?)\s+(?:for|in)\s+(?:the\s+)?(?P<axis>er|pr|her2)'
     r'(?:\s+receptor)?$')
 _SIGNED_POSITIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*\+')
-_SIGNED_NEGATIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*-')
+_SIGNED_NEGATIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*-(?!\w)')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
 
