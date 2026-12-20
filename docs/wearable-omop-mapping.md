@@ -1057,7 +1057,9 @@ be a decision about what a sample means, and is not made here.
 ### Tracing a 30-day value to its rows (#2887)
 
 Each 30-day value on the Wearables tab has a chart icon, and for a reader who
-has the OMOP tab a link to the rows behind it. `GET
+has the OMOP tab a link to the rows behind it.
+The Wearables tab no longer shows the exercise-minutes field (#3290), and the Clinical Summary
+no longer sends it; the server still stores it. `GET
 /api/v1/patient-records/<id>/wearable-metric/?field=<30-day field>`
 (`omop_core/services/wearable_metric_series.py`) returns the metric's daily
 values (the newest 365 days, oldest first, each with its row count and whether

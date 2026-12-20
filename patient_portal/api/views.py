@@ -6291,6 +6291,9 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 "You have read-only access to this patient. Contact a doctor or org admin to delete patient data."
                             )
                             continue
+                    # Defensive: the helper suppresses the refresh for its own deletes. This outer
+                    # scope also covers the record, Identity and Person deletes below, in case a row
+                    # with a refresh receiver is inserted concurrently or gains a cascade later.
                     with transaction.atomic(), suppress_patient_record_refresh():
                         # Delete OMOP clinical rows in FK dependency order.
                         _delete_omop_clinical_rows(person)
