@@ -10,31 +10,53 @@ without changing an answer.
 ## Identity is exact
 
 A disease value resolves to one catalog code by an **exact** legacy spelling
-(`BC`, `MM`, `FL`, `CLL`, `MCL`, `DLBCL`, and the six titles), or by an
-exact `Disease.code` / `Disease.title`. There is no substring match and the
-legacy `DiseaseCategoryMapping` is **not** a catalog identity source. `Other`
-is a sentinel: `disease_code('Other')` still returns `'Other'` for legacy
-callers, but `catalog_code` returns `None` and no disease-specific catalog is
-served.
+(`BC`, `MM`, `FL`, `CLL`, `MCL`, `DLBCL`, and the six titles), by an exact
+`Disease.code` / `Disease.title`, or by a **reviewed per-name target** from
+`docs/disease_taxonomy_crosswalk.csv` (the Phase 1 dispositions in
+`docs/disease_taxonomy_code_dispositions.md`). There is no substring match and
+the legacy `DiseaseCategoryMapping` is **not** a catalog identity source: a
+curator mapping row never promotes a name on its own. `Other` is a sentinel:
+`disease_code('Other')` still returns `'Other'` for legacy callers, but
+`catalog_code` returns `None` and no disease-specific catalog is served.
+
+The per-name targets are in `omop_core/services/disease_taxonomy.py`:
+
+- **Therapy and outcomes** resolve a reviewed diagnosis target (`dx-*`) to the
+  proposed `Disease.code` in `docs/disease_taxonomy_codes.csv`. A name is
+  supported when its code is one of the six catalog-backed codes or its exact
+  `Disease` row has a `DiseaseTherapyRegimen` or `TherapyOutcome` link.
+- **Relevance and explicit `writable-fields/?disease=` reads** resolve a
+  reviewed category target: the legacy category for the six existing diseases,
+  the taxonomy category for a new diagnosis (only when that category exists),
+  or an installation category from the crosswalk (`PC`, `LEU`) even when there
+  is no `dx-*` and therefore no therapy catalog.
+- **Context-only history/risk spellings, `needs_review` spellings and
+  unreviewed names have no target and never promote**, even when a
+  `DiseaseCategoryMapping` row files them under a category. The General-tab
+  picker keeps listing all 136 normalized seeded names (141 spellings minus
+  the five case-only pairs); the Disease tab's `record_category` keeps its
+  legacy lookup through Phase 3/4.
 
 The 25-disease list splits `MM`, `FL` and `CLL` into finer diagnoses:
 `Smoldering Multiple Myeloma`, `Monoclonal Gammopathy of Undetermined
 Significance`, `Plasma Cell Leukemia`, `Follicular Large B-Cell Lymphoma`,
-`Monoclonal B-Cell Lymphocytosis, CLL-Type` and the rest. A legacy row that
-files one of those under `MM`/`FL`/`CLL` is a category suggestion, not evidence
-that the subtype has the parent's regimens or outcomes. Those three categories
-are listed in `omop_core/services/disease_taxonomy.py` as
-`UNSAFE_CATEGORY_PROMOTIONS`; the catalog and relevance resolvers do not follow
-them. A category the list does **not** split (`BC`, `MCL`, `DLBCL`, an
-installation's own category) still resolves through its legacy spelling. The
-General-tab picker keeps listing all 136 normalized seeded names, while a name
-that resolves only through an `MM`/`FL`/`CLL` category row is unsupported.
+`Monoclonal B-Cell Lymphocytosis, CLL-Type` and the rest. Those names resolve
+only to their own reviewed target (for example `dx-smm`, `dx-pcl`,
+`dx-flbcl`), never to the parent's catalog or relevance set. A reviewed
+remission or grade alias whose target is still the parent (`Multiple myeloma
+in remission`, `Follicular lymphoma grade 3a`, `Chronic lymphoid leukemia in
+remission` to their reviewed `dx-*` parent) does resolve to that parent by
+name; the split diagnoses themselves do not.
 
-The 88 `Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in
-Tissue` strings and one `Follicular lymphoma grade 3b` string are `needs_review`
-in the Phase 1 crosswalk. They have no exact alias, so they are unsupported -
-no parent catalog and no relevance set - until #3097 dispositions them. Do not
-add them to the category-wide fallback.
+`DLBCL` is resolved by its reviewed exact spellings (`DLBCL`, `Diffuse large
+B-cell lymphoma`, `dx-dlbcl`), not by its category: the large B-cell family is
+split (`PMBCL`, `HGBL`, `LBCL`, `FLBCL`) and `DiseaseCategoryMapping` is
+curator-editable, so a non-exact DLBCL name gets no DLBCL catalog and no
+relevance set. The 88 `Diffuse large B-cell lymphoma.activated B-cell subtype
+[Likelihood] in Tissue` strings and the one `Follicular lymphoma grade 3b`
+string are `needs_review` in the crosswalk: they have no target and remain
+unsupported (no parent catalog, no relevance set) until #3097 dispositions
+them.
 
 Three things are deliberately still on the legacy path until their phase:
 
@@ -47,16 +69,14 @@ Three things are deliberately still on the legacy path until their phase:
   category until Phase 4 rewrites the scopes, so an SMM record can show the MM
   section while its catalog/relevance set is empty. That is the known Phase 4
   gap, not a second identity rule.
-- **A condition-derived secondary cancer** is still canonicalized by
-  derivation, so a PCL condition becomes the `multiple-myeloma` key. The
-  relevance reader drops the primary's own legacy parent from the secondary set
-  (so a PCL primary does not get MM back), but a genuinely distinct parent
-  cancer on the same record is not distinguishable until Phase 7; that
-  correction is the Phase 7 audit, not a new identity rule.
+- **Derived episode and line slugs** still come from `_canonicalize_disease`,
+  so a PCL line or episode can carry the `multiple-myeloma` slug until Phase 7.
+  Patient relevance reads the raw condition names, not the derived slugs: a
+  PCL-only record gets no set, while a PCL record with a genuine MM condition
+  still resolves `MM`.
 
 `Disease.code` and every primary key stay as they are. The 19 new codes are the
-proposal in `docs/disease_taxonomy_codes.csv` in the Phase 1 artifact (#3064;
-that file is not on this branch yet):
+proposal in `docs/disease_taxonomy_codes.csv` in the Phase 1 artifact (#3064):
 six existing codes unchanged, 19 NCIt candidates or documented `LOCAL-*` keys,
 and lung `C4872`, colorectal `C5105` and `other` uncategorised, inactive and
 legacy-only. The terminology lookup is owned by Leo (`@LeoMo42`); clinical
@@ -129,8 +149,11 @@ and the category tab (`diseaseType`) is used only when no diagnosis is named.
 
 Tests: `tests/test_disease_catalog_unsupported.py` (resolver, outcomes,
 regimens, relevance, writable fields and signals over HTTP, both API mounts;
-FLBCL, SMM and PCL), `tests/test_disease_category_mapping.py`,
-`tests/test_disease_profiles.py`, `frontend/src/api/therapyContext.test.ts`,
+FLBCL, SMM and PCL; reviewed per-name targets versus context-only, unreviewed
+and `needs_review` names; exact versus non-exact DLBCL; PCL-only and PCL+MM
+patient relevance; the serializer list-read query count),
+`tests/test_disease_category_mapping.py`, `tests/test_disease_profiles.py`,
+`frontend/src/api/therapyContext.test.ts`,
 `frontend/src/federation/patientFormStore.test.ts`,
 `frontend/src/components/PatientInfo/TherapyLineDialog.test.tsx`.
 

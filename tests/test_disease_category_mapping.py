@@ -307,10 +307,10 @@ class TestDiseaseCategoryWiring:
         DiseaseCategoryMapping.objects.create(
             disease_name='Smoldering myeloma', category='MM')
         assert disease_code('Smoldering myeloma') is None
-        # A category with no finer diagnosis in the list still resolves
+        # A legacy category row is not a per-name target (#3098).
         DiseaseCategoryMapping.objects.create(
             disease_name='Atypical teratoid/rhabdoid tumor', category='PANC')
-        assert disease_code('Atypical teratoid/rhabdoid tumor') == 'PANC'
+        assert disease_code('Atypical teratoid/rhabdoid tumor') is None
 
     def test_canonicalize_disease_fallback(self):
         """_canonicalize_disease() consults the table for unknown names."""
@@ -330,14 +330,14 @@ class TestDiseaseCategoryWiring:
         from omop_core.services.treatment_catalog import disease_code
         # Exact legacy spelling
         assert disease_code('breast') == 'C9335'
-        # Not a substring of 'follicular lymphoma', and the category table does
-        # not promote it to FL
-        assert disease_code('Marginal zone lymphoma') == 'Marginal zone lymphoma'
+        # A reviewed per-name target resolves to its own candidate code; the
+        # curator's category row does not turn it into FL's code.
+        assert disease_code('Marginal zone lymphoma') == 'C4341'
         DiseaseCategoryMapping.objects.create(
             disease_name='Marginal zone lymphoma', category='FL')
-        assert disease_code('Marginal zone lymphoma') == 'Marginal zone lymphoma'
-        assert disease_code('Smoldering Multiple Myeloma') == 'Smoldering Multiple Myeloma'
-        assert disease_code('Plasma Cell Leukemia') == 'Plasma Cell Leukemia'
+        assert disease_code('Marginal zone lymphoma') == 'C4341'
+        assert disease_code('Smoldering Multiple Myeloma') == 'C7149'
+        assert disease_code('Plasma Cell Leukemia') == 'C3180'
         # An exact Disease row still resolves, for the Phase 2 seeds
         from omop_core.models import Disease
         Disease.objects.create(code='C4341', title='Marginal Zone Lymphoma')

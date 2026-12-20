@@ -184,11 +184,12 @@ def resolver() -> Callable[[object], str | None]:
     The categories are read once and each answer is remembered, so resolving
     a batch costs no query for a code and one lookup per distinct name. In
     order: a category code exactly as stored; a category code in another
-    case; a name ``disease_code`` resolves; a name ``DiseaseCategoryMapping``
-    maps to ``Other``. Anything else is ``None``.
+    case; a name ``disease_code`` resolves through its reviewed per-name
+    target; a name ``DiseaseCategoryMapping`` maps to ``Other`` (the base
+    record, which is an answer, not a diagnostic promotion). Every other
+    name, including a context-only or unreviewed spelling, is ``None``.
     """
     from omop_core.models import DiseaseCategoryMapping
-    from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
     from omop_core.services.genomics_catalog import disease_code
 
     known = category_codes()
@@ -207,11 +208,9 @@ def resolver() -> Callable[[object], str | None]:
             if code is None:
                 # disease_code leaves a name mapped to Other unresolved; its
                 # profile is the base record, which is an answer, not an error.
-                code = (DiseaseCategoryMapping.objects.filter(disease_name__iexact=text)
-                        .values_list('category', flat=True).first())
-                if code in UNSAFE_CATEGORY_PROMOTIONS:
-                    # A subtype of MM/FL/CLL is not the parent category (#3098).
-                    code = None
+                mapped = (DiseaseCategoryMapping.objects.filter(disease_name__iexact=text)
+                          .values_list('category', flat=True).first())
+                code = OTHER if mapped == OTHER else None
             answers[text] = code if code in known else None
         return answers[text]
 

@@ -241,12 +241,12 @@ def test_a_subtype_does_not_get_its_parents_profile():
     assert disease_relevance.patient_diseases(record.person) == []
 
 
-def test_a_disease_name_mapped_to_a_single_disease_category_gets_that_profile():
-    """A category the 25-disease list does not split still resolves."""
+def test_a_reviewed_disease_name_gets_its_profile_without_the_mapping_row():
+    """A reviewed per-name target resolves; a curator row does not override it."""
     record = PatientRecordFactory(disease='Carcinoma of breast')
-    assert disease_relevance.patient_diseases(record.person) == []
+    assert disease_relevance.patient_diseases(record.person) == ['BC']
     DiseaseCategoryMapping.objects.create(
-        disease_name='Carcinoma of breast', category='BC')
+        disease_name='Carcinoma of breast', category='FL')
     assert disease_relevance.patient_diseases(record.person) == ['BC']
 
 
@@ -307,15 +307,13 @@ def test_receiving_signals_reads_the_categories_once_not_once_per_signal(staff):
     assert post(concepts[:1]) == post(concepts[1:]) == 1
     assert RelevanceSignal.objects.count() == 6
 
-    # A disease name is looked up once however many signals carry it.
-    DiseaseCategoryMapping.objects.create(
-        disease_name='Carcinoma of breast', category='BC')
+    # A reviewed per-name target resolves without touching the mapping table.
     with CaptureQueriesContext(connection) as queries:
         response = staff.post('/api/v1/relevance/signals/', [
             {'disease': 'Carcinoma of breast', 'concept_id': concept_id, 'document_count': 1, 'period': '2026-12'}
             for concept_id in concepts], format='json')
     assert response.status_code in (200, 201), response.data
-    assert sum('FROM "disease_category_mapping"' in q['sql'] for q in queries) == 1
+    assert sum('FROM "disease_category_mapping"' in q['sql'] for q in queries) == 0
 
 
 # ── Scope by field name ───────────────────────────────────────────────────

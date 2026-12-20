@@ -4,16 +4,19 @@ The migration seeds TherapyOutcome; defaults also make newly provisioned/test
 installations usable before the vocabulary data has been loaded.
 
 A disease is resolved exactly (#3098): by a legacy category/title spelling the
-six catalog-backed diseases have always used, by a safe legacy category
-spelling (BC/MCL/DLBCL), or by a ``Disease`` row's code or title. There is no substring match and no promotion of a subtype through the
-legacy ``DiseaseCategoryMapping`` category. ``Smoldering Multiple Myeloma``,
-``Follicular Large B-Cell Lymphoma`` and ``Plasma Cell Leukemia`` are their own
-diagnoses; they must not inherit the MM or FL catalog, outcomes or trial key.
+six catalog-backed diseases have always used, by an exact ``Disease`` row's
+code or title, or by one of the reviewed per-name diagnosis targets in
+``docs/disease_taxonomy_crosswalk.csv``. There is no substring match and the
+legacy ``DiseaseCategoryMapping`` table is never an identity source: a name
+promotes only when the crosswalk gives it a diagnosis target. ``Smoldering
+Multiple Myeloma``, ``Follicular Large B-Cell Lymphoma``, ``Plasma Cell
+Leukemia`` and the other split diagnoses resolve only to their own code, never
+to the parent's catalog, outcomes or trial key.
 """
 from django.db import DatabaseError
 from django.db.models import Q
 
-from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
+from omop_core.services.disease_taxonomy import target_disease_code
 
 OUTCOMES = [
     ('CR', 'Complete Response', 'Complete Response (CR)'),
@@ -26,12 +29,6 @@ OUTCOMES = [
 ]
 REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory', 'Multi-Refractory']
 
-
-
-_CATEGORY_TO_NCI = {
-    'BC': 'C9335', 'MM': 'C3242', 'FL': 'C3209',
-    'CLL': 'C2987', 'MCL': 'MCL', 'DLBCL': 'DLBCL', 'Other': '',
-}
 
 
 DISEASE_TITLES = {
@@ -90,6 +87,23 @@ def disease_row(value):
     )
 
 
+def _resolve(value):
+    """``(code, row)`` for a value: exact row, alias or reviewed target."""
+    text = _normalise(value)
+    if text in _ALIASES:
+        return _ALIASES[text], None
+    try:
+        row = disease_row(value)
+    except DatabaseError:
+        row = None  # Table may not exist during early migrations
+    if row is not None:
+        return row.code, row
+    target_code = target_disease_code(value)
+    if target_code:
+        return target_code, None
+    return value or '', None
+
+
 def disease_code(value):
     """The catalog code a value names exactly, else the value itself.
 
@@ -97,58 +111,33 @@ def disease_code(value):
     caller can tell "no row matched" (the filter then matches nothing) from a
     resolved code. It is never promoted to a parent category.
     """
-    text = _normalise(value)
-    if text in _ALIASES:
-        return _ALIASES[text]
-    row = disease_row(value)
-    if row is not None:
-        return row.code
-    # A legacy spelling the DiseaseCategoryMapping files under a category that
-    # is still one disease (BC, MCL, DLBCL) resolves through that category.
-    # MM/FL/CLL now hold subtypes, so a name mapped there must not inherit the
-    # parent (#3098). An installation's own category has no catalog code here
-    # yet; it stays unsupported until Phase 2/5 gives it one.
-    try:
-        from omop_core.models import DiseaseCategoryMapping
-        category = (
-            DiseaseCategoryMapping.objects
-            .filter(disease_name__iexact=str(value or '').strip())
-            .values_list('category', flat=True)
-            .first()
-        )
-        if category and category not in UNSAFE_CATEGORY_PROMOTIONS:
-            code = _CATEGORY_TO_NCI.get(category)
-            if code:
-                return code
-            # An installation's own category may be a Disease row itself.
-            row = disease_row(category)
-            if row is not None:
-                return row.code
-    except DatabaseError:
-        pass  # Table may not exist during early migrations
-    return value or ''
+    return _resolve(value)[0]
 
 
 def catalog_code(value):
     """The catalog code the value names, or ``None`` (#3098).
 
     The six legacy diseases are supported by contract. Every other ``Disease``
-    row is supported once a ``DiseaseTherapyRegimen`` link exists; a row with no
-    link is an explicitly unsupported diagnosis, not a parent's catalog.
-    ``Other`` and an absent disease have no code.
+    row is supported once a ``DiseaseTherapyRegimen`` or ``TherapyOutcome``
+    link exists; a row with no link is an explicitly unsupported diagnosis, not
+    a parent's catalog. ``Other`` and an absent disease have no code.
     """
     if _normalise(value) in ('', 'other'):
         return None
-    code = disease_code(value)
+    code, row = _resolve(value)
     if code in SUPPORTED_DISEASE_CODES:
         return code
-    row = disease_row(value)
+    if row is None and code != (value or ''):
+        try:
+            row = disease_row(code)
+        except DatabaseError:
+            row = None
     if row is None:
         return None
     from omop_core.models import DiseaseTherapyRegimen, TherapyOutcome
     if (DiseaseTherapyRegimen.objects.filter(disease=row).exists()
             or TherapyOutcome.objects.filter(diseases=row).exists()):
-        return code
+        return row.code
     return None
 
 

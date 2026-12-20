@@ -224,6 +224,29 @@ def relevance(codes) -> dict:
     }
 
 
+def _condition_names_on_record(person) -> set[str]:
+    """The raw diagnosis names on the person's conditions, before derivation.
+
+    Reading the raw names (not the derived ``PatientRecord.disease_slugs``)
+    keeps a PCL condition from contributing its flattened ``multiple-myeloma``
+    slug: a genuine MM condition on the same record still resolves to MM,
+    while PCL alone does not (#3098).
+    """
+    from omop_core.models import ConditionOccurrence
+    from omop_core.services.patient_record_service import _usable_concept_name
+
+    names = set()
+    rows = ConditionOccurrence.objects.filter(
+        person=person, is_erroneous=False, confidence__isnull=True,
+    ).select_related('condition_concept')
+    for row in rows:
+        name = (_usable_concept_name(row.condition_concept) if row.condition_concept_id else None) \
+            or row.condition_source_value
+        if name:
+            names.add(name)
+    return names
+
+
 def patient_diseases(person) -> list[str]:
     """Every Disease Category the record names, primary first: its profile.
 
@@ -234,37 +257,10 @@ def patient_diseases(person) -> list[str]:
     profile is the base record.
     """
     from omop_core.models import PatientRecord
-    from omop_core.services.disease_episodes import disease_keys_on_record
 
     record = PatientRecord.objects.filter(person=person).only('disease').first()
     known = set(diseases())
     primary = disease_code(record.disease) if record else None
-    others = {disease_code(key) for key in disease_keys_on_record(person)}
-    # A condition whose name derivation flattened to the primary's old parent
-    # (PCL -> MM, SMM -> MM) must not add that parent set back (#3098). The
-    # record's own exact identity is `primary`; derivation's flattening stays
-    # the Phase 7 case.
-    parent = _unsafe_parent(record.disease) if record else None
-    others = {
-        c for c in others
-        if not (parent and c == parent)
-        and c in known and c != primary
-    }
+    others = {disease_code(name) for name in _condition_names_on_record(person)}
+    others = {c for c in others if c in known and c != primary}
     return ([primary] if primary in known else []) + sorted(others)
-
-
-def _unsafe_parent(value) -> str | None:
-    """The legacy category a subtype is filed under, when it is unsafe (#3098)."""
-    from omop_core.models import DiseaseCategoryMapping
-    from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
-
-    text = str(value or '').strip()
-    if not text:
-        return None
-    category = (
-        DiseaseCategoryMapping.objects
-        .filter(disease_name__iexact=text)
-        .values_list('category', flat=True)
-        .first()
-    )
-    return category if category in UNSAFE_CATEGORY_PROMOTIONS else None

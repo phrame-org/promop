@@ -8,7 +8,7 @@ from django.utils import timezone
 from functools import lru_cache
 from pathlib import Path
 
-from omop_core.services.disease_taxonomy import UNSAFE_CATEGORY_PROMOTIONS
+from omop_core.services.disease_taxonomy import LEGACY_CATEGORY_TARGETS, category_target
 
 
 @lru_cache(maxsize=1)
@@ -69,6 +69,15 @@ def gene_concept_id(gene):
 
 
 def disease_code(value):
+    """The relevance set key for a disease spelling, or ``None`` (#3098).
+
+    A name resolves through the exact legacy spellings or the reviewed
+    per-name targets in ``docs/disease_taxonomy_crosswalk.csv``; a legacy
+    ``DiseaseCategoryMapping`` row is never evidence on its own. A reviewed
+    new diagnosis whose taxonomy category is not installed yet (``PCD``,
+    ``BCL``, ...) has no set in this phase. Installation categories such as
+    ``PC``/``LEU`` resolve only when the category exists.
+    """
     key = str(value or '').strip().lower().replace('_', ' ').replace('-', ' ')
     aliases = {
         'bc': 'BC', 'breast': 'BC', 'breast cancer': 'BC',
@@ -86,16 +95,15 @@ def disease_code(value):
     code = aliases.get(key)
     if code:
         return code
-    # Fallback: consult the DiseaseCategoryMapping table for a category that is
-    # still one disease. MM/FL/CLL now hold subtypes, so a name mapped there is
-    # not evidence for the parent and gets no set until Phase 2 aliases it.
+    target = category_target(value)
+    if target is None:
+        return None
+    if target in LEGACY_CATEGORY_TARGETS:
+        return target
     try:
-        from omop_core.models import DiseaseCategoryMapping
-        row = DiseaseCategoryMapping.objects.filter(
-            disease_name__iexact=(value or '').strip(),
-        ).values_list('category', flat=True).first()
-        if row and row != 'Other' and row not in UNSAFE_CATEGORY_PROMOTIONS:
-            return row
+        from omop_core.models import DiseaseCategoryChoice
+        if DiseaseCategoryChoice.objects.filter(code__iexact=target).exists():
+            return target
     except DatabaseError:
         pass  # Table may not exist during early migrations
     return None

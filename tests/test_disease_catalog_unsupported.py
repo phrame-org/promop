@@ -29,6 +29,19 @@ UNSUPPORTED = (
     'Plasma Cell Leukemia',
 )
 
+#: The reviewed dx-* target code each of those names resolves to. It is their
+#: own diagnosis code, never the parent's catalog code (C3242 / C3209).
+OWN_CODES = {
+    'Smoldering Multiple Myeloma': 'C7149',
+    'Follicular Large B-Cell Lymphoma': 'C7192',
+    'Plasma Cell Leukemia': 'C3180',
+}
+
+NEEDS_REVIEW = (
+    'Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue',
+    'Follicular lymphoma grade 3b',
+)
+
 PACKAGED = dict(ROOT_URLCONF='tests.urls_packaged_api')
 
 
@@ -85,7 +98,7 @@ def staff_api():
 
 @pytest.mark.parametrize('value', UNSUPPORTED)
 def test_a_subtype_is_not_resolved_to_its_parent(value):
-    assert disease_code(value) == value
+    assert disease_code(value) == OWN_CODES[value]
     assert catalog_supported(value) is False
     assert outcomes_for_disease(value) == []
     assert relevance_code(value) is None
@@ -103,8 +116,7 @@ def test_a_legacy_breast_spelling_keeps_the_breast_catalog():
 
 
 def test_the_legacy_category_row_does_not_promote_a_subtype(catalog):
-    assert disease_code('Smoldering Multiple Myeloma') == (
-        'Smoldering Multiple Myeloma')
+    assert disease_code('Smoldering Multiple Myeloma') == 'C7149'
     assert outcomes_for_disease('Smoldering Multiple Myeloma') == []
 
 
@@ -335,3 +347,236 @@ def test_relevance_signal_write_is_index_keyed(staff_api, catalog):
     assert body['1']['disease'][0].startswith(
         "Unsupported disease 'Smoldering Multiple Myeloma'.")
     assert RelevanceSignal.objects.count() == 0
+
+
+def test_the_per_name_targets_match_the_reviewed_crosswalk():
+    """The in-code targets are exactly the reviewed Phase 1 dispositions."""
+    import csv
+    from pathlib import Path
+
+    from omop_core.services.disease_taxonomy import (
+        DIAGNOSIS_TARGETS, INSTALLATION_CATEGORY_TARGETS,
+        TAXONOMY_CATEGORY_TARGETS, TAXONOMY_DISEASE_CODES, normalise_name,
+    )
+
+    rows = list(csv.DictReader(
+        (Path(__file__).resolve().parent.parent / 'docs/disease_taxonomy_crosswalk.csv')
+        .open()))
+    diagnosis = {
+        normalise_name(row['source']): row['target_code']
+        for row in rows if row['disposition'] == 'diagnosis'
+    }
+    assert sum(1 for row in rows if row['disposition'] == 'diagnosis') == 133
+    assert len(diagnosis) == 128  # the five case-only pairs fold together
+    assert set(diagnosis) <= set(DIAGNOSIS_TARGETS)
+    assert {normalise_name(row['target_disease']) for row in rows
+            if row['disposition'] == 'diagnosis'} <= set(DIAGNOSIS_TARGETS)
+    install = {
+        normalise_name(row['source']): row['installation_category']
+        for row in rows if row['installation_category']
+    }
+    assert INSTALLATION_CATEGORY_TARGETS == install
+    for row in rows:
+        name = normalise_name(row['source'])
+        if row['disposition'] == 'diagnosis':
+            assert DIAGNOSIS_TARGETS[name] == row['target_code']
+            assert row['target_code'] in TAXONOMY_DISEASE_CODES
+            assert row['target_code'] in TAXONOMY_CATEGORY_TARGETS
+        elif not row['installation_category']:
+            # Context-only history/risk, other and needs_review have no target.
+            assert name not in DIAGNOSIS_TARGETS
+            assert name not in INSTALLATION_CATEGORY_TARGETS
+
+
+def test_the_141_seeded_names_cover_the_136_normalized_spellings():
+    import csv
+    from pathlib import Path
+
+    import importlib
+    seed = importlib.import_module(
+        'omop_core.migrations.0318_seed_disease_category_mappings')
+    from omop_core.services.disease_taxonomy import normalise_name
+
+    seeded = {normalise_name(name) for name, _ in seed._SEED}
+    assert len(seed._SEED) == 141
+    assert len(seeded) == 136
+    crosswalk = {
+        normalise_name(row['source']) for row in csv.DictReader(
+            (Path(__file__).resolve().parent.parent
+             / 'docs/disease_taxonomy_crosswalk.csv').open())
+    }
+    assert seeded <= crosswalk
+
+
+@pytest.mark.parametrize('value,code,category,regimen', (
+    ('Multiple myeloma in remission', 'C3242', 'MM', 'vrd'),
+    ('Relapse multiple myeloma', 'C3242', 'MM', 'vrd'),
+    ('Chronic lymphoid leukemia in remission', 'C2987', 'CLL', None),
+    ('Follicular lymphoma grade 3a', 'C3209', 'FL', 'rchop'),
+))
+def test_a_reviewed_parent_alias_is_promoted_by_name(
+        catalog, value, code, category, regimen):
+    """A reviewed per-name target still resolves to the parent, unlike a subtype."""
+    from omop_core.api.regimens import regimen_list_payload
+    from omop_core.services.genomics_catalog import disease_code as relevance_code
+
+    assert disease_code(value) == code
+    assert catalog_supported(value) is True
+    assert outcomes_for_disease(value)
+    rows = regimen_list_payload({
+        'disease': value, 'round': 'first_line_therapy'})
+    assert [row['code'] for row in rows] == ([regimen] if regimen else [])
+    assert relevance_code(value) == category
+
+
+def test_a_context_only_history_name_is_not_promoted(catalog, staff_api):
+    """Family history is context, not a diagnosis or a relevance set."""
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Family history of breast cancer', category='BC')
+    assert disease_code('Family history of breast cancer') == (
+        'Family history of breast cancer')
+    assert catalog_supported('Family history of breast cancer') is False
+    assert outcomes_for_disease('Family history of breast cancer') == []
+    assert relevance_code('Family history of breast cancer') is None
+    response = staff_api.get('/api/v1/relevance/', {
+        'disease': 'Family history of breast cancer'})
+    assert response.status_code == 400
+    writable = staff_api.get('/api/v1/patient-records/writable-fields/', {
+        'disease': 'Family history of breast cancer'})
+    assert writable.status_code == 400
+
+
+def test_an_unreviewed_spelling_is_not_promoted(catalog):
+    """A curator-added mapping row is not a per-name target."""
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Unreviewed breast spelling', category='BC')
+    assert disease_code('Unreviewed breast spelling') == 'Unreviewed breast spelling'
+    assert catalog_supported('Unreviewed breast spelling') is False
+    assert relevance_code('Unreviewed breast spelling') is None
+
+
+def test_dlbcl_resolves_by_exact_reviewed_spelling_only(audio_factory=None):
+    """DLBCL's category no longer promotes a non-exact name (#3098)."""
+    from omop_core.api.regimens import regimen_list_payload
+
+    round_obj = TherapyRound.objects.create(
+        code='first_line_therapy', title='First Line Therapy')
+    dlbcl = Disease.objects.create(
+        code='DLBCL', title='Diffuse Large B-Cell Lymphoma')
+    regimen = TherapyRegimen.objects.create(code='rchop', title='R-CHOP')
+    DiseaseTherapyRegimen.objects.create(
+        disease=dlbcl, round=round_obj, regimen=regimen)
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Diffuse large B-cell lymphoma', category='DLBCL')
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Diffuse large B-cell lymphoma activated B-cell subtype',
+        category='DLBCL')
+
+    assert disease_code('Diffuse large B-cell lymphoma') == 'DLBCL'
+    assert [row['code'] for row in regimen_list_payload({
+        'disease': 'Diffuse large B-cell lymphoma', 'round': 'first_line_therapy'})
+    ] == ['rchop']
+    assert relevance_code('Diffuse large B-cell lymphoma') == 'DLBCL'
+
+    nonexact = 'Diffuse large B-cell lymphoma activated B-cell subtype'
+    assert disease_code(nonexact) == nonexact
+    assert catalog_supported(nonexact) is False
+    assert regimen_list_payload({
+        'disease': nonexact, 'round': 'first_line_therapy'}) == []
+    assert relevance_code(nonexact) is None
+
+
+@pytest.mark.parametrize('value', NEEDS_REVIEW)
+def test_needs_review_names_stay_unsupported(catalog, value, staff_api):
+    DiseaseCategoryMapping.objects.create(
+        disease_name=value,
+        category='DLBCL' if 'activated' in value else 'FL')
+    assert disease_code(value) == value
+    assert catalog_supported(value) is False
+    assert outcomes_for_disease(value) == []
+    assert relevance_code(value) is None
+    response = staff_api.get('/api/v1/relevance/', {'disease': value})
+    assert response.status_code == 400
+
+
+def test_patient_relevance_pcl_only_and_pcl_plus_mm(staff_api):
+    from tests.factories import ConditionOccurrenceFactory, ConceptFactory
+
+    def pcl(name='Plasma cell leukemia'):
+        record = PatientRecordFactory(disease=name)
+        return record
+
+    only = pcl()
+    ConditionOccurrenceFactory(
+        person=only.person,
+        condition_concept=ConceptFactory(
+            concept_name='Plasma cell leukemia', concept_code='PCL-ONLY'),
+        condition_source_value='Plasma cell leukemia',
+    )
+    ok = staff_api.get('/api/v1/relevance/', {'person_id': only.person_id})
+    assert ok.status_code == 200
+    assert ok.data['diseases'] == [] and ok.data['concepts'] == []
+
+    both = pcl()
+    ConditionOccurrenceFactory(
+        person=both.person,
+        condition_concept=ConceptFactory(
+            concept_name='Plasma cell leukemia', concept_code='PCL-BOTH'),
+        condition_source_value='Plasma cell leukemia',
+    )
+    ConditionOccurrenceFactory(
+        person=both.person,
+        condition_concept=ConceptFactory(
+            concept_name='Multiple Myeloma', concept_code='MM-BOTH'),
+        condition_source_value='Multiple Myeloma',
+    )
+    ok = staff_api.get('/api/v1/relevance/', {'person_id': both.person_id})
+    assert ok.status_code == 200
+    assert ok.data['diseases'] == ['MM']
+
+
+def test_supportive_therapy_write_refuses_an_unsupported_diagnosis(staff_api, catalog):
+    from omop_core.models import SupportiveTherapyCourse
+
+    record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    round_obj = TherapyRound.objects.get(code='first_line_therapy')
+    supportive_round, _ = TherapyRound.objects.get_or_create(
+        code='supportive_therapy', defaults={'title': 'Supportive Therapy'})
+    regimen = TherapyRegimen.objects.create(code='zoledronic', title='Zoledronic acid')
+    DiseaseTherapyRegimen.objects.create(
+        disease=Disease.objects.get(code='C3242'),
+        round=supportive_round, regimen=regimen)
+    response = staff_api.post('/api/v1/supportive-therapies/', {
+        'person': record.person_id, 'regimen_code': 'zoledronic',
+        'start_date': '2025-01-01', 'intent': 'Supportive',
+    }, format='json')
+    assert response.status_code == 400
+    assert response.json()['regimen_code'] == [
+        'Select an available supportive therapy for this disease.']
+    assert SupportiveTherapyCourse.objects.count() == 0
+
+
+def test_the_patient_read_caches_disease_catalog_code_by_distinct_text():
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from omop_core.models import PatientRecord
+    from patient_portal.api.serializers import PatientRecordSerializer
+
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Diffuse large B-cell lymphoma activated b-cell subtype',
+        category='DLBCL')
+    text = 'Diffuse large B-cell lymphoma activated B-cell subtype'
+    records = [PatientRecordFactory(disease=text) for _ in range(6)]
+
+    def catalog_queries_for(rows):
+        with CaptureQueriesContext(connection) as queries:
+            data = PatientRecordSerializer(rows, many=True).data
+        assert [row['disease_catalog_code'] for row in data] == [None] * len(rows)
+        return sum('vocabulary_disease' in q['sql'] for q in queries)
+
+    one = PatientRecord.objects.filter(pk=records[0].pk).select_related('person')
+    many = PatientRecord.objects.filter(pk__in=[r.pk for r in records]).select_related('person')
+    one_count = catalog_queries_for(one)
+    assert one_count > 0
+    assert catalog_queries_for(many) == one_count

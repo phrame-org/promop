@@ -596,11 +596,18 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         The server owns disease identity, so the standalone and federated
         therapy surfaces ask with this code instead of duplicating the legacy
         spelling table. ``None`` means the record names no supported diagnosis.
+        Resolved once per distinct disease text in the serializer context, so
+        a list read with many records carrying the same unreviewed name (the
+        88 activated-B-cell DLBCL strings) does not query per record.
         """
         if self.context.get('skip_disease_catalog'):
             return None
         from omop_core.services.treatment_catalog import catalog_code
-        return catalog_code(obj.disease)
+        cache = self.context.setdefault('disease_catalog_code_cache', {})
+        key = obj.disease
+        if key not in cache:
+            cache[key] = catalog_code(key)
+        return cache[key]
 
     def get_disease_catalog_for(self, obj):
         """The disease text `disease_catalog_code` was resolved for (#3098).
