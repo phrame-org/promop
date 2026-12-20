@@ -39,7 +39,7 @@ def test_owned_writable_fields_are_what_the_applier_persists():
     from omop_core.services.write_descriptor import build_writable_field_descriptor, KIND_PROFILE
     ConceptFactory(concept_code='718-7', concept_name='Hemoglobin')  # make a LOINC field resolvable
     owned = owned_writable_fields()
-    assert {'gender', 'race', 'ethnicity', 'city', 'region'} <= owned
+    assert {'gender', 'race', 'race_other_detail', 'ethnicity', 'city', 'region'} <= owned
     # email is _PROFILE_REPLACEABLE — descriptor-writable but bucketed by the applier → not owned.
     desc = build_writable_field_descriptor()
     if desc.get('email', {}).get('kind') == KIND_PROFILE and desc['email'].get('writable'):
@@ -155,14 +155,44 @@ def test_location_write_upserts_and_links_a_location_row():
     assert (loc.city, loc.state) == ('Boston', 'MA')  # region → OMOP Location.state
 
 
+def test_race_demographic_write_keeps_long_value_and_detail():
+    person = _person_with_loinc('718-7', 'Hemoglobin [Mass/volume] in Blood')
+    long_race = 'X' * 120
+
+    result = apply_field_writes(
+        person, {'race': 'Other Race', 'race_other_detail': long_race},
+        today=date(2026, 8, 23),
+    )
+
+    assert {'race', 'race_other_detail'} <= set(result.applied)
+    assert not result.rejected
+    person.refresh_from_db()
+    assert person.race_source_value == 'Other Race'
+    assert person.race_other_detail == long_race
+
+
+def test_race_demographic_write_refuses_over_255():
+    from omop_core.services.write_refusal import WriteRefused
+
+    person = _person_with_loinc('718-7', 'Hemoglobin [Mass/volume] in Blood')
+
+    with pytest.raises(WriteRefused):
+        apply_field_writes(
+            person, {'race': 'Other Race', 'race_other_detail': 'X' * 256},
+            today=date(2026, 8, 23),
+        )
+    person.refresh_from_db()
+    assert person.race_other_detail is None
+
+
 def test_replaceable_identity_field_is_bucketed_not_written():
     # An identity/admin KIND_PROFILE field this applier does not own (email/phone/validated/…) is
     # handed back in `profile`, never silently written here. Pick one from the live descriptor so the
     # test tracks the real contract rather than a guessed field name.
     from omop_core.services.write_descriptor import build_writable_field_descriptor, KIND_PROFILE
     desc = build_writable_field_descriptor()
-    owned = set(('gender', 'race', 'ethnicity', 'city', 'region', 'postal_code', 'country',
-                 'latitude', 'longitude'))
+    owned = set(('gender', 'race', 'race_other_detail', 'ethnicity', 'city', 'region',
+                 'postal_code', 'country', 'latitude', 'longitude'))
     replaceable = [f for f, e in desc.items()
                    if e.get('kind') == KIND_PROFILE and e.get('writable') and f not in owned]
     if not replaceable:

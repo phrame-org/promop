@@ -83,7 +83,10 @@ SECTION_LABELS = {
     'imaging': 'Imaging testing',
 }
 ABOUT_GROUPS = {
-    'details': ('date_of_birth', 'gender', 'race', 'ethnicity', 'blood_type'),
+    'details': (
+        'date_of_birth', 'gender', 'race', 'race_other_detail', 'ethnicity',
+        'blood_type',
+    ),
     'contact': ('phone', 'email', 'address'),
 }
 ABOUT_LABELS = {'details': 'Personal details', 'contact': 'Contact information and address'}

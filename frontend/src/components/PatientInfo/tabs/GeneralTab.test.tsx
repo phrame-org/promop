@@ -51,9 +51,18 @@ const DESCRIPTORS: Record<string, unknown> = {
               { value: 'Unknown', code: 'UNK' }],
   },
   race: {
-    kind: 'profile', writable: true, target: 'person', payload_field: 'race',
+    kind: 'direct', writable: true, target: 'patient_record',
+    projection_target: 'person', person_field: 'race', payload_field: 'race',
     value_kind: 'string',
-    options: [{ value: 'Asian', code: '2028-9' }, { value: 'White', code: '2106-3' }],
+    options: [
+      { value: 'Asian', code: '2028-9' }, { value: 'White', code: '2106-3' },
+      { value: 'Other Race' },
+    ],
+  },
+  race_other_detail: {
+    kind: 'direct', writable: true, target: 'patient_record',
+    projection_target: 'person', person_field: 'race_other_detail',
+    payload_field: 'race_other_detail', value_kind: 'string',
   },
   email: { kind: 'profile', writable: true, target: 'person', payload_field: 'email', value_kind: 'string' },
   city: { kind: 'profile', writable: true, target: 'person', payload_field: 'city', value_kind: 'string' },
@@ -186,6 +195,31 @@ describe('GeneralTab', () => {
     expect(screen.queryByText('Organ Function')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Hepatic adequacy')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Haematological adequacy')).not.toBeInTheDocument();
+  });
+
+  it('shows Please specify only when race is Other Race', async () => {
+    await renderTab({ race: 'Other Race', race_other_detail: 'Anyvak' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    expect(await screen.findByRole('textbox', { name: 'Please specify' })).toHaveValue('Anyvak');
+  });
+
+  it('hides Please specify for another race', async () => {
+    await renderTab({ race: 'White', race_other_detail: 'Anyvak' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    expect(screen.queryByRole('textbox', { name: 'Please specify' })).not.toBeInTheDocument();
+  });
+
+  it('reports the free-text race detail', async () => {
+    const onChange = vi.fn();
+    await renderTab({ race: 'Other Race', race_other_detail: 'Anyvak' }, onChange);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Please specify' }), {
+      target: { value: 'Another detail' },
+    });
+    expect(onChange).toHaveBeenCalledWith('race_other_detail', 'Another detail');
   });
 
   it('fetches the descriptor', async () => {

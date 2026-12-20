@@ -285,13 +285,16 @@ def test_withdrawal_takes_sex_race_ethnicity_and_birth_day_off_the_person_but_ke
 
     person = member['person']
     Person.objects.filter(pk=person.pk).update(
-        gender_source_value='F', race_source_value='asian', ethnicity_source_value='hispanic',
+        gender_source_value='F', race_source_value='asian',
+        race_other_detail='some detail',
+        ethnicity_source_value='hispanic',
         year_of_birth=1980, month_of_birth=4, day_of_birth=9)
 
     assert withdraw(member['client'], 'my_record').status_code == 200
 
     person.refresh_from_db()
     assert (person.gender_source_value, person.race_source_value, person.ethnicity_source_value) == (None, None, None)
+    assert person.race_other_detail is None
     assert (person.gender_concept_id, person.race_concept_id, person.ethnicity_concept_id) == (None, None, None)
     assert (person.month_of_birth, person.day_of_birth, person.birth_datetime) == (None, None, None)
     assert person.year_of_birth == 1980

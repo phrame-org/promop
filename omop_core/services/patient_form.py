@@ -22,6 +22,7 @@ from omop_core.services.patient_record_service import (
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from omop_core.services.write_refusal import WriteRefused
 from omop_core.services.boolean_answers import BOOLEAN_ANSWERS
+from omop_core.services.demographics import resolve_race_pair
 from omop_core.services.creatinine_units import (
     CANONICAL_FIELD as CREATININE_CANONICAL,
     DEFAULT_UNIT as CREATININE_DEFAULT_UNIT,
@@ -337,6 +338,7 @@ COMPATIBILITY_GATES = {
 # these; the shared form must agree with them, including inside computed
 # subforms (MIPI, #4559).
 FORM_LABELS = {
+    'race_other_detail': ('Please specify', None),
     # #5986 qualitative organ-function answers. No native tab renders these
     # since cancerbot#6155; the labels stay for the shared form.
     'hepatic_adequacy_status': ('Hepatic adequacy', None),
@@ -1589,6 +1591,39 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     and value is not None and len(str(value)) > 60):
                 raise WriteRefused(f'{name}: this scalar write supports at most 60 characters; no value was saved.')
             facts[name] = value
+    # Validate the EFFECTIVE Race category/detail pair before any write. The
+    # detail exists only while the category is "Other Race"; leaving it clears
+    # the detail, and a new non-empty detail beside another category is refused.
+    profile_echoes = set()
+    race_in_direct = 'race' in direct
+    detail_in_direct = 'race_other_detail' in direct
+    if race_in_direct or detail_in_direct:
+        pair = resolve_race_pair(
+            current_race=record.race,
+            current_detail=record.race_other_detail,
+            race_present=race_in_direct,
+            incoming_race=changes.get('race'),
+            detail_present=detail_in_direct,
+            incoming_detail=changes.get('race_other_detail'),
+        )
+        if race_in_direct:
+            direct['race'] = pair['race']
+            profile_changes['race'] = pair['race']
+        if pair['detail_changed'] and not detail_in_direct:
+            detail_entry = descriptor.get('race_other_detail') or {}
+            if (not detail_entry.get('writable')
+                    or detail_entry.get('target') != 'patient_record'
+                    or detail_entry.get('read_only_for_caller')):
+                raise WriteRefused(
+                    'race: race_other_detail cannot be cleared for this caller.')
+        if detail_in_direct or pair['detail_changed']:
+            direct['race_other_detail'] = pair['detail']
+            profile_changes['race_other_detail'] = pair['detail']
+        pending = set(record.user_edited_fields or [])
+        for name in ('race', 'race_other_detail'):
+            if (name in profile_changes and name not in pending
+                    and getattr(record, name) == profile_changes[name]):
+                profile_echoes.add(name)
     # Validate the EFFECTIVE pair, not the stored birth date alone: a PATCH
     # may submit a new DOB and a death date together (the native serializer
     # validates the submitted pair), a DOB-only edit must be checked against a
@@ -1673,8 +1708,6 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         from omop_core.services.field_write_service import (
             validate_location_pair, validate_profile_changes,
         )
-        validate_profile_changes(profile_changes)
-        validate_location_pair(person, profile_changes, record=record)
         coordinate_keys = {'latitude', 'longitude'} & set(profile_changes)
         if coordinate_keys:
             final_lat = profile_changes.get('latitude', record.latitude)
@@ -1684,6 +1717,12 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 # leave a half-set Location behind.
                 profile_changes.setdefault('latitude', None)
                 profile_changes.setdefault('longitude', None)
+        projection_changes = {
+            name: value for name, value in profile_changes.items()
+            if name not in profile_echoes
+        }
+        validate_profile_changes(projection_changes)
+        validate_location_pair(person, projection_changes, record=record)
     previous_receptors = None
     if direct:
         previous_direct = {name: getattr(record, name, None) for name in direct}
@@ -1928,40 +1967,46 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 # coordinate: a half-set Location breaks the next derivation.
                 profile_changes['latitude'] = record.latitude
                 profile_changes['longitude'] = record.longitude
+                projection_changes = {
+                    name: value for name, value in profile_changes.items()
+                    if name not in profile_echoes
+                }
             # The record already holds the profile value; mirror it onto
             # Person/Location without re-deriving the whole record. A profile
             # projection failure must not undo the saved record value.
             result.applied.extend(profile_changes)
-            try:
-                profile_result = apply_field_writes(
-                    person, profile_changes, descriptor=descriptor, refresh=False)
-            except Exception:
-                # Keep the record value pending so a later derivation cannot
-                # restore the old Person/Location value over the saved edit.
-                record.user_edited_fields = sorted(
-                    set(record.user_edited_fields or []) | set(profile_changes))
-                record.save(update_fields=['user_edited_fields'])
-                logger.warning(
-                    'Profile projection failed; the PatientRecord value is saved')
-            else:
-                result.applied.extend(profile_result.applied)
-                result.rejected.update(profile_result.rejected)
-                result.profile.update(profile_result.profile)
-                profile_applied.update(profile_result.applied)
-                if profile_result.profile:
-                    # A deferred Person field was saved on PatientRecord but
-                    # not projected; protect it until the backing write lands.
+            if projection_changes:
+                try:
+                    profile_result = apply_field_writes(
+                        person, projection_changes, descriptor=descriptor, refresh=False)
+                except Exception:
+                    # Keep the record value pending so a later derivation cannot
+                    # restore the old Person/Location value over the saved edit.
                     record.user_edited_fields = sorted(
                         set(record.user_edited_fields or [])
-                        | set(profile_result.profile))
+                        | set(projection_changes))
                     record.save(update_fields=['user_edited_fields'])
-                if profile_result.applied:
-                    # The projection now backs the record value, so it no longer
-                    # needs pending protection.
-                    record.user_edited_fields = sorted(
-                        set(record.user_edited_fields or [])
-                        - set(profile_result.applied))
-                    record.save(update_fields=['user_edited_fields'])
+                    logger.warning(
+                        'Profile projection failed; the PatientRecord value is saved')
+                else:
+                    result.applied.extend(profile_result.applied)
+                    result.rejected.update(profile_result.rejected)
+                    result.profile.update(profile_result.profile)
+                    profile_applied.update(profile_result.applied)
+                    if profile_result.profile:
+                        # A deferred Person field was saved on PatientRecord but
+                        # not projected; protect it until the backing write lands.
+                        record.user_edited_fields = sorted(
+                            set(record.user_edited_fields or [])
+                            | set(profile_result.profile))
+                        record.save(update_fields=['user_edited_fields'])
+                    if profile_result.applied:
+                        # The projection now backs the record value, so it no longer
+                        # needs pending protection.
+                        record.user_edited_fields = sorted(
+                            set(record.user_edited_fields or [])
+                            - set(profile_result.applied))
+                        record.save(update_fields=['user_edited_fields'])
             result.applied = list(dict.fromkeys(result.applied))
     if facts:
         previous_facts = {name: getattr(record, name, None) for name in facts}

@@ -986,6 +986,17 @@ export default function PatientDetail({
     // field's value is a key of custom_fields, marked `custom_fields.<name>`.
     const proposed = field in marksOf(patientInfoRef.current);
     const updated = withoutMarks({ ...base, [field]: value }, [field, ...alsoApproved]);
+    // The free-text detail belongs only to "Other Race": a category change
+    // clears it in the same draft so a stale queued detail cannot outlive it.
+    // Re-emitting "Other Race" is not a category change and keeps the detail.
+    const isOtherRace = typeof value === 'string'
+      && value.trim().toLowerCase() === 'other race';
+    if (field === 'race' && !isOtherRace && updated.race_other_detail != null) {
+      updated.race_other_detail = null;
+      if (patientInfoRef.current?.race_other_detail == null) dirtyFieldsRef.current.delete('race_other_detail');
+      else dirtyFieldsRef.current.add('race_other_detail');
+      delete pendingDatesRef.current.race_other_detail;
+    }
     if (date) pendingDatesRef.current[field] = date;
     else delete pendingDatesRef.current[field];
     if (value === patientInfoRef.current?.[field] && !proposed) dirtyFieldsRef.current.delete(field);

@@ -490,7 +490,16 @@ export class PatientFormStore {
       this.publish({ errors: { ...this.snapshot.errors, [name]: STALE_DATES_ERROR } });
       return;
     }
-    this.enqueueEntries({ [name]: value });
+    const entries: Record<string, unknown> = { [name]: value };
+    const isOtherRace = typeof value === 'string'
+      && value.trim().toLowerCase() === 'other race';
+    if (name === 'race' && !isOtherRace) {
+      const detail = this.snapshot.fields.race_other_detail;
+      if (detail?.writable && detail.target === 'patient_record') {
+        entries.race_other_detail = null;
+      }
+    }
+    this.enqueueEntries(entries);
   };
 
   /** Queue a source value and its companion unit as one assertion (#5700).

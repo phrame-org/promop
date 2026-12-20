@@ -42,6 +42,7 @@ export interface PatientInfo {
   height_cm?: number;
   bmi?: number;
   race?: string | null;
+  race_other_detail?: string | null;
   ethnicity?: string | null;
 
   // Flattened language capabilities, derived from PersonLanguageSkill (#827).

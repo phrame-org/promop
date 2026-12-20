@@ -76,7 +76,15 @@ from omop_core.services.patient_cleanup import delete_omop_clinical_rows
 from omop_core.services.lot_inference_service import infer_lot_for_person
 from omop_core.services.episode_service import upsert_therapy_line_episode
 from omop_core.services.mappings import CONCEPT_GENERIC_LAB, CONCEPT_PATIENT_REPORTED_TYPE, get_gender_concept
-from omop_core.services.demographics import resolve_concept as resolve_demographic_concept
+from omop_core.services.demographics import (
+    is_other_race,
+    normalize_race_detail,
+    normalize_race_source,
+    person_race_category,
+    resolve_concept as resolve_demographic_concept,
+    resolve_race_pair,
+)
+from omop_core.services.write_refusal import WriteRefused
 from omop_core.services.pk import next_pk, next_pk_batch
 from omop_core.mapping.table_relocation import relocatable, relocate_clinical_rows
 from omop_core.services.concept_lock import ConceptLocked, check_concept_lock, check_concept_locks
@@ -472,6 +480,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         # Match derivation's lock order and serialize the read/modify/write
         # of user_edited_fields as well as same-day OMOP projection.
         patient_info = PatientRecord.objects.select_for_update().get(pk=patient_info.pk)
+        person.refresh_from_db()
         # A blank value for a field the record shows only a proposal on is the user
         # rejecting that proposal (#2671). The record holds nothing to clear, so it
         # is not written as an edit: it is remembered below, and the field leaves
@@ -480,6 +489,33 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         rejected = proposal_clears(patient_info, patch_data, declared_rejections)
         if rejected:
             patch_data = {key: value for key, value in patch_data.items() if key not in rejected}
+        # Race's category and its free-text detail are one logical answer stored
+        # in two columns. Validate and settle the pair against the locked row
+        # before the serializer saves anything (#3327).
+        race_present = 'race' in demographics
+        detail_present = 'race_other_detail' in patch_data
+        detail_raw = patch_data.pop('race_other_detail', None) if detail_present else None
+        if race_present or detail_present:
+            try:
+                pair = resolve_race_pair(
+                    current_race=patient_info.race,
+                    current_detail=patient_info.race_other_detail,
+                    race_present=race_present,
+                    incoming_race=demographics.get('race'),
+                    detail_present=detail_present,
+                    incoming_detail=detail_raw,
+                )
+            except WriteRefused as exc:
+                message = str(exc)
+                field_name = (
+                    'race_other_detail'
+                    if message.startswith('race_other_detail:') else 'race'
+                )
+                raise ValidationError({field_name: [message]}) from exc
+            if race_present:
+                demographics['race'] = pair['race']
+            if detail_present or pair['detail_changed']:
+                patch_data['race_other_detail'] = pair['detail']
         # The same for a created field, named ``custom_fields.<name>`` (#2857): the
         # blank is a rejection, not an edit, so its key leaves the values to write.
         rejected_created = created_proposal_clears(patient_info, custom_payload, declared_rejections)
@@ -707,6 +743,16 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         # so Person.gender_source_value gets the display text.
         profile_patch_data = dict(serializer.validated_data)
         profile_patch_data.update(demographics)
+        if ('race' in demographics
+                and person_race_category(person) != demographics['race']):
+            # An explicitly supplied category also repairs a diverged Person
+            # even when PatientRecord already held that same value.
+            direct_fields.add('race')
+            if (patient_info.race_other_detail is not None
+                    or person.race_other_detail != patient_info.race_other_detail):
+                direct_fields.add('race_other_detail')
+                profile_patch_data['race_other_detail'] = (
+                    patient_info.race_other_detail)
         profile_projected = _project_profile_fields(
             person, direct_fields, profile_patch_data, patient_info,
         )
@@ -1331,8 +1377,9 @@ def _apply_patient_name(person, name):
 # them to PatientRecord.
 
 _PROFILE_SIMPLE_PERSON_FIELDS = frozenset({
-    'email', 'phone_number', 'facility_name', 'validated', 'validated_by',
-    'validation_date', 'suppress_demographics_for_others',
+    'email', 'phone_number', 'facility_name', 'race_other_detail',
+    'validated', 'validated_by', 'validation_date',
+    'suppress_demographics_for_others',
 })
 
 _PROFILE_DEMOGRAPHIC_FIELDS = {
@@ -1435,6 +1482,29 @@ def _project_profile_fields(person, direct_fields, patch_data, patient_info=None
         return set()
 
     person_changed = []
+
+    if 'race_other_detail' in profile_fields:
+        detail_value = patch_data.get('race_other_detail')
+        if detail_value is not None:
+            detail_value = normalize_race_detail(detail_value)
+        if detail_value is not None:
+            supplied_race = patch_data.get('race')
+            if 'race' in profile_fields:
+                effective_race = supplied_race
+            elif (supplied_race is not None
+                  and not is_other_race(person_race_category(person))):
+                # The record and Person disagree and the request explicitly
+                # supplied the category: project both values together.
+                profile_fields.add('race')
+                effective_race = supplied_race
+            else:
+                effective_race = person_race_category(person)
+            if not is_other_race(effective_race):
+                raise ValidationError({
+                    'race_other_detail': [
+                        'only allowed when race is Other Race.',
+                    ],
+                })
 
     # ---- Simple Person columns ----
     for field in profile_fields & _PROFILE_SIMPLE_PERSON_FIELDS:
@@ -2919,10 +2989,15 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     with transaction.atomic(), suppress_patient_record_refresh():
                         gender_source = (row.get('gender') or 'unknown').strip()
                         gender_concept = get_gender_concept(gender_source)
+                        race_source = (row.get('race') or 'unknown').strip()
+                        try:
+                            normalize_race_source(race_source)
+                        except WriteRefused as exc:
+                            raise ValueError(str(exc)) from exc
                         person_defaults = {
                             'gender_concept': gender_concept,
                             'gender_source_value': gender_source,
-                            'race_source_value': (row.get('race') or 'unknown').strip(),
+                            'race_source_value': race_source,
                             'ethnicity_source_value': (row.get('ethnicity') or 'unknown').strip(),
                         }
                         if dob:
@@ -3405,6 +3480,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     sct_eligibility_str     = ext_results.get(f'{base}mm-sct-eligibility')
                     
                     # Get gender concept from FHIR
+                    try:
+                        race = normalize_race_source(race)
+                    except WriteRefused as exc:
+                        raise ValueError(str(exc)) from exc
                     gender_concept = get_gender_concept(patient_resource.get('gender', ''))
                     
                     # Extract name from FHIR
@@ -8901,12 +8980,65 @@ class PersonViewSet(viewsets.GenericViewSet):
             'suppress_demographics_for_others': 'bool',
         }
 
+        # Validate Race's category/detail pair and every value this request would
+        # write before mutating the Person row (the endpoint has no outer atomic
+        # block covering all writes).
+        race_key_present = 'race' in request.data
+        source_key_present = 'race_source_value' in request.data
+        detail_key_present = 'race_other_detail' in request.data
+        current_race_category = person_race_category(person)
+        current_race_source = person.race_source_value
+        race_source_accepted = (
+            source_key_present
+            and (current_race_source in _PERSON_STR_PLACEHOLDERS
+                 or current_race_source is None)
+        )
+        normalized_race = None
+        normalized_source = None
+        normalized_detail = None
+        pair = None
+        try:
+            if race_key_present:
+                normalized_race = normalize_race_source(
+                    request.data['race'], current=current_race_category)
+            if race_source_accepted:
+                normalized_source = normalize_race_source(
+                    request.data['race_source_value'])
+            if detail_key_present:
+                normalized_detail = normalize_race_detail(
+                    request.data['race_other_detail'],
+                    current=person.race_other_detail)
+            effective_category = current_race_category
+            if race_source_accepted:
+                # A coded concept still outranks a source-only fill.
+                if person.race_concept_id and person.race_concept_id != 0:
+                    effective_category = current_race_category
+                else:
+                    effective_category = normalized_source
+            if race_key_present:
+                effective_category = normalized_race
+            if race_key_present or race_source_accepted or detail_key_present:
+                pair = resolve_race_pair(
+                    current_race=current_race_category,
+                    current_detail=person.race_other_detail,
+                    race_present=race_key_present or race_source_accepted,
+                    incoming_race=effective_category,
+                    detail_present=detail_key_present,
+                    incoming_detail=normalized_detail,
+                )
+        except WriteRefused as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         changed = []
         for field, (kind, placeholders) in _PERSON_PATCHABLE_FIELDS.items():
             if field not in request.data:
                 continue
             incoming = request.data[field]
-            if kind == 'int' and incoming is not None:
+            if field == 'race_source_value':
+                if not race_source_accepted:
+                    continue
+                incoming = normalized_source
+            elif kind == 'int' and incoming is not None:
                 try:
                     incoming = int(incoming)
                 except (TypeError, ValueError):
@@ -8915,9 +9047,10 @@ class PersonViewSet(viewsets.GenericViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             current = getattr(person, field)
-            if current in placeholders or current is None:
-                setattr(person, field, incoming)
-                changed.append(field)
+            if field == 'race_source_value' or current in placeholders or current is None:
+                if getattr(person, field) != incoming:
+                    setattr(person, field, incoming)
+                    changed.append(field)
 
         for field, kind in _PERSON_REPLACEABLE_FIELDS.items():
             if field not in request.data:
@@ -8971,7 +9104,10 @@ class PersonViewSet(viewsets.GenericViewSet):
             if field not in request.data:
                 continue
             incoming = request.data[field]
-            incoming = str(incoming).strip() or None if incoming is not None else None
+            if field == 'race':
+                incoming = normalized_race
+            else:
+                incoming = str(incoming).strip() or None if incoming is not None else None
             concept = resolve_demographic_concept(field, incoming)
             if getattr(person, f'{concept_attr}_id') != (concept.concept_id if concept else None):
                 setattr(person, concept_attr, concept)
@@ -8979,6 +9115,12 @@ class PersonViewSet(viewsets.GenericViewSet):
             if getattr(person, source_attr) != incoming:
                 setattr(person, source_attr, incoming)
                 changed.append(source_attr)
+
+        if detail_key_present or (pair is not None and pair['detail_changed']):
+            detail_value = pair['detail']
+            if getattr(person, 'race_other_detail') != detail_value:
+                person.race_other_detail = detail_value
+                changed.append('race_other_detail')
 
         # Location fields — validate and project.
         location_updates = {}

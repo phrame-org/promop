@@ -42,7 +42,7 @@
         "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
         "frontend/src/components/PatientInfo/tabs/GarminAccountLink.tsx": "abcb1e03c5cc3e360217710af6f564286d1ce85f9d3a9cf074dc7512f54f19a6",
         "frontend/src/components/PatientInfo/tabs/GarminConnectSync.tsx": "cd71de12ba4ab6b0be54063417239e83165cc1796b579ffc2e3252efc4b347ad",
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
         "frontend/src/components/PatientInfo/tabs/GenomicsTab.tsx": "ebfac81e6219cdff4dfe41cfa7ab168e3ec45dc797510c6a039185d4380d666c",
         "frontend/src/components/PatientInfo/tabs/LabsTab.tsx": "9529a5ab8153cd41a7c39a1814cdd41c48935da0dd7dce54a443c7d4e089c769",
         "frontend/src/components/PatientInfo/tabs/LegacyCytogeneticHistory.tsx": "48760510fc5d0a1cf73e9144253b43afc430f966a549e04e7c3f79390f4b697a",
@@ -58,7 +58,7 @@
         "frontend/src/components/PatientInfo/tabs/wearableMetricContext.ts": "9276b29e2aa60c413e12cfd3f3edef5daaebe53017a7a309d71d64156df7938f",
         "frontend/src/components/PatientInfo/tabs/wearableResult.ts": "43aaff3a461177afd8ee4dbfd5546e42a44082c0a803d536201d3559a00b46f8",
         "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9",
-        "omop_core/data/field_inventory_frontend_providers.json": "13b0070e079cfe613149d3acf2261b52ed3ad9b641abc372f5a7536dadf1fea0",
+        "omop_core/data/field_inventory_frontend_providers.json": "1d72efea76b72a641c91db11154a06339a4a9c9edc63ea03873eea208530bdcb",
         "omop_core/data/genomics_catalog_v1.json": "8fba62ada44d05eaf54d2eb3d3f7f33926b8af2d6f9b52310317f7e5ce0c28d1",
         "omop_core/management/commands/export_cancerbot_reference_options.py": "7f02d74d67345501b30a31a381122abeac3e7e49185cedf70c52d191f05f7973",
         "omop_core/management/commands/export_field_mapping_inventory.py": "9c3f987ea98f492506ac4914736fa5fd07f14188983011d5c55957dce4e9299d",
@@ -484511,7 +484511,7 @@
         {
           "method": "reviewed_source_provider_fallback",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -484613,7 +484613,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -484714,7 +484714,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -484791,7 +484791,7 @@
         {
           "method": "reviewed_source_provider_fallback",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -484871,7 +484871,7 @@
         {
           "method": "reviewed_source_provider_fallback",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -484975,7 +484975,7 @@
         {
           "method": "reviewed_source_provider_fallback",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485077,7 +485077,7 @@
         {
           "method": "reviewed_source_provider_fallback",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485153,7 +485153,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485226,7 +485226,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485299,7 +485299,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485372,7 +485372,7 @@
         {
           "method": "reviewed_source_provider_fallback",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485448,7 +485448,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485523,7 +485523,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_choice",
@@ -485600,7 +485600,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -485681,7 +485681,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -485762,7 +485762,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -485841,7 +485841,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -485927,7 +485927,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486018,7 +486018,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486103,7 +486103,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486185,7 +486185,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486266,7 +486266,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486347,7 +486347,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486428,7 +486428,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486509,7 +486509,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486590,7 +486590,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486671,7 +486671,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486752,7 +486752,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486833,7 +486833,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -486919,7 +486919,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487006,7 +487006,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487093,7 +487093,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487179,7 +487179,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487260,7 +487260,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487341,7 +487341,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487422,7 +487422,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487503,7 +487503,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487587,7 +487587,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487671,7 +487671,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487753,7 +487753,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487835,7 +487835,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -487919,7 +487919,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488003,7 +488003,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488092,7 +488092,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488181,7 +488181,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488262,7 +488262,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488343,7 +488343,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488424,7 +488424,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488505,7 +488505,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488587,7 +488587,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488669,7 +488669,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488751,7 +488751,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488833,7 +488833,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -488916,7 +488916,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489003,7 +489003,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489088,7 +489088,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489169,7 +489169,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489252,7 +489252,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489333,7 +489333,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489412,7 +489412,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489493,7 +489493,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489574,7 +489574,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489656,7 +489656,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489743,7 +489743,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489829,7 +489829,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489908,7 +489908,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -489985,7 +489985,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490064,7 +490064,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490143,7 +490143,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490224,7 +490224,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490308,7 +490308,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490392,7 +490392,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490475,7 +490475,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490558,7 +490558,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490641,7 +490641,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490722,7 +490722,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490801,7 +490801,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490880,7 +490880,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -490964,7 +490964,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491050,7 +491050,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491133,7 +491133,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491215,7 +491215,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491297,7 +491297,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491380,7 +491380,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491464,7 +491464,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491546,7 +491546,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491627,7 +491627,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491708,7 +491708,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491790,7 +491790,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491870,7 +491870,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -491949,7 +491949,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492031,7 +492031,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492113,7 +492113,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492194,7 +492194,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492275,7 +492275,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492358,7 +492358,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492444,7 +492444,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492529,7 +492529,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492613,7 +492613,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492697,7 +492697,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492787,7 +492787,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492876,7 +492876,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -492957,7 +492957,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493041,7 +493041,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493126,7 +493126,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493208,7 +493208,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493293,7 +493293,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493378,7 +493378,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493459,7 +493459,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493538,7 +493538,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493621,7 +493621,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493706,7 +493706,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493787,7 +493787,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493868,7 +493868,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -493953,7 +493953,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494038,7 +494038,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494119,7 +494119,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494200,7 +494200,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494282,7 +494282,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494369,7 +494369,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494456,7 +494456,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494538,7 +494538,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494619,7 +494619,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494702,7 +494702,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494785,7 +494785,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494866,7 +494866,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -494947,7 +494947,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495029,7 +495029,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495112,7 +495112,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495194,7 +495194,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495277,7 +495277,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495360,7 +495360,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495441,7 +495441,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495522,7 +495522,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495604,7 +495604,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495686,7 +495686,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495775,7 +495775,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495862,7 +495862,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -495941,7 +495941,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496023,7 +496023,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496112,7 +496112,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496203,7 +496203,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496288,7 +496288,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496370,7 +496370,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496451,7 +496451,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496533,7 +496533,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496615,7 +496615,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496701,7 +496701,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496788,7 +496788,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496870,7 +496870,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -496951,7 +496951,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -497035,7 +497035,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -497119,7 +497119,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -497201,7 +497201,7 @@
         {
           "method": "reviewed_source_provider",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reference_table": "disease_category_mapping",
@@ -647882,7 +647882,7 @@
       },
       "frontend": {
         "coverage": "source_providers_accounted_for",
-        "controls": 197,
+        "controls": 198,
         "unresolved_constants": [],
         "dynamic_controls": []
       }
@@ -684461,7 +684461,7 @@
       "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
       "frontend/src/components/PatientInfo/tabs/GarminAccountLink.tsx": "abcb1e03c5cc3e360217710af6f564286d1ce85f9d3a9cf074dc7512f54f19a6",
       "frontend/src/components/PatientInfo/tabs/GarminConnectSync.tsx": "cd71de12ba4ab6b0be54063417239e83165cc1796b579ffc2e3252efc4b347ad",
-      "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+      "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
       "frontend/src/components/PatientInfo/tabs/GenomicsTab.tsx": "ebfac81e6219cdff4dfe41cfa7ab168e3ec45dc797510c6a039185d4380d666c",
       "frontend/src/components/PatientInfo/tabs/LabsTab.tsx": "9529a5ab8153cd41a7c39a1814cdd41c48935da0dd7dce54a443c7d4e089c769",
       "frontend/src/components/PatientInfo/tabs/LegacyCytogeneticHistory.tsx": "48760510fc5d0a1cf73e9144253b43afc430f966a549e04e7c3f79390f4b697a",
@@ -684914,6 +684914,19 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
+        "line": 119,
+        "name": "ANDROGEN_RECEPTOR_OPTIONS",
+        "root_name": "ANDROGEN_RECEPTOR_OPTIONS",
+        "parent_keys": [],
+        "values": [
+          "Positive",
+          "Negative",
+          "Equivocal",
+          "Unknown"
+        ]
+      },
+      {
+        "file": "frontend/src/components/PatientInfo/patientConstants.ts",
         "line": 120,
         "name": "HR_OPTIONS",
         "root_name": "HR_OPTIONS",
@@ -684928,7 +684941,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 106,
+        "line": 121,
         "name": "HRD_OPTIONS",
         "root_name": "HRD_OPTIONS",
         "parent_keys": [],
@@ -684940,7 +684953,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 107,
+        "line": 122,
         "name": "MENOPAUSAL_OPTIONS",
         "root_name": "MENOPAUSAL_OPTIONS",
         "parent_keys": [],
@@ -684953,7 +684966,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 108,
+        "line": 123,
         "name": "BREAST_TUMOR_LATERALITY_OPTIONS",
         "root_name": "BREAST_TUMOR_LATERALITY_OPTIONS",
         "parent_keys": [],
@@ -684966,7 +684979,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 109,
+        "line": 124,
         "name": "BREAST_TUMOR_LOCATION_OPTIONS",
         "root_name": "BREAST_TUMOR_LOCATION_OPTIONS",
         "parent_keys": [],
@@ -684985,7 +684998,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 121,
+        "line": 136,
         "name": "DISTANT_METASTASIS_SITE_OPTIONS",
         "root_name": "DISTANT_METASTASIS_SITE_OPTIONS",
         "parent_keys": [],
@@ -685004,7 +685017,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 133,
+        "line": 148,
         "name": "FLIPI_RISK_OPTIONS",
         "root_name": "FLIPI_RISK_OPTIONS",
         "parent_keys": [],
@@ -685016,7 +685029,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 134,
+        "line": 149,
         "name": "FLIPI_FACTOR_OPTIONS",
         "root_name": "FLIPI_FACTOR_OPTIONS",
         "parent_keys": [],
@@ -685030,7 +685043,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 135,
+        "line": 150,
         "name": "GELF_OPTIONS",
         "root_name": "GELF_OPTIONS",
         "parent_keys": [],
@@ -685042,7 +685055,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 136,
+        "line": 151,
         "name": "FL_TUMOR_GRADE_OPTIONS",
         "root_name": "FL_TUMOR_GRADE_OPTIONS",
         "parent_keys": [],
@@ -685056,7 +685069,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 137,
+        "line": 152,
         "name": "MYELOMA_TYPE_OPTIONS",
         "root_name": "MYELOMA_TYPE_OPTIONS",
         "parent_keys": [],
@@ -685077,7 +685090,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 143,
+        "line": 158,
         "name": "ISS_STAGE_OPTIONS",
         "root_name": "ISS_STAGE_OPTIONS",
         "parent_keys": [],
@@ -685092,7 +685105,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 144,
+        "line": 159,
         "name": "MRD_STATUS_OPTIONS",
         "root_name": "MRD_STATUS_OPTIONS",
         "parent_keys": [],
@@ -685107,7 +685120,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 152,
+        "line": 167,
         "name": "MM_PROGRESSION_OPTIONS",
         "root_name": "MM_PROGRESSION_OPTIONS",
         "parent_keys": [],
@@ -685122,7 +685135,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 153,
+        "line": 168,
         "name": "STEM_CELL_TRANSPLANT_OPTIONS",
         "root_name": "STEM_CELL_TRANSPLANT_OPTIONS",
         "parent_keys": [],
@@ -685134,7 +685147,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 158,
+        "line": 173,
         "name": "SCT_ELIGIBILITY_OPTIONS",
         "root_name": "SCT_ELIGIBILITY_OPTIONS",
         "parent_keys": [],
@@ -685147,7 +685160,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 164,
+        "line": 179,
         "name": "CYTOGENETIC_RISK_OPTIONS",
         "root_name": "CYTOGENETIC_RISK_OPTIONS",
         "parent_keys": [],
@@ -685159,7 +685172,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 165,
+        "line": 180,
         "name": "THERAPY_OUTCOME_OPTIONS",
         "root_name": "THERAPY_OUTCOME_OPTIONS",
         "parent_keys": [],
@@ -685172,7 +685185,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 168,
+        "line": 183,
         "name": "SMOKING_STATUS_OPTIONS",
         "root_name": "SMOKING_STATUS_OPTIONS",
         "parent_keys": [],
@@ -685185,7 +685198,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 169,
+        "line": 184,
         "name": "ALCOHOL_USE_OPTIONS",
         "root_name": "ALCOHOL_USE_OPTIONS",
         "parent_keys": [],
@@ -685199,7 +685212,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 170,
+        "line": 185,
         "name": "EXERCISE_FREQUENCY_OPTIONS",
         "root_name": "EXERCISE_FREQUENCY_OPTIONS",
         "parent_keys": [],
@@ -685215,7 +685228,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 171,
+        "line": 186,
         "name": "REFRACTORY_STATUS_OPTIONS",
         "root_name": "REFRACTORY_STATUS_OPTIONS",
         "parent_keys": [],
@@ -685229,7 +685242,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 172,
+        "line": 187,
         "name": "THERAPY_INTENT_OPTIONS",
         "root_name": "THERAPY_INTENT_OPTIONS",
         "parent_keys": [],
@@ -685241,7 +685254,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 173,
+        "line": 188,
         "name": "DISCONTINUATION_REASON_OPTIONS",
         "root_name": "DISCONTINUATION_REASON_OPTIONS",
         "parent_keys": [],
@@ -685253,7 +685266,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 174,
+        "line": 189,
         "name": "DIET_TYPE_OPTIONS",
         "root_name": "DIET_TYPE_OPTIONS",
         "parent_keys": [],
@@ -685269,7 +685282,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 175,
+        "line": 190,
         "name": "SLEEP_QUALITY_OPTIONS",
         "root_name": "SLEEP_QUALITY_OPTIONS",
         "parent_keys": [],
@@ -685283,7 +685296,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 176,
+        "line": 191,
         "name": "STRESS_LEVEL_OPTIONS",
         "root_name": "STRESS_LEVEL_OPTIONS",
         "parent_keys": [],
@@ -685297,7 +685310,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 177,
+        "line": 192,
         "name": "SOCIAL_SUPPORT_OPTIONS",
         "root_name": "SOCIAL_SUPPORT_OPTIONS",
         "parent_keys": [],
@@ -685311,7 +685324,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 178,
+        "line": 193,
         "name": "EMPLOYMENT_STATUS_OPTIONS",
         "root_name": "EMPLOYMENT_STATUS_OPTIONS",
         "parent_keys": [],
@@ -685328,7 +685341,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 179,
+        "line": 194,
         "name": "EDUCATION_LEVEL_OPTIONS",
         "root_name": "EDUCATION_LEVEL_OPTIONS",
         "parent_keys": [],
@@ -685345,7 +685358,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 180,
+        "line": 195,
         "name": "MARITAL_STATUS_OPTIONS",
         "root_name": "MARITAL_STATUS_OPTIONS",
         "parent_keys": [],
@@ -685360,7 +685373,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 181,
+        "line": 196,
         "name": "INSURANCE_TYPE_OPTIONS",
         "root_name": "INSURANCE_TYPE_OPTIONS",
         "parent_keys": [],
@@ -685376,7 +685389,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 183,
+        "line": 198,
         "name": "GENE_OPTIONS",
         "root_name": "GENE_OPTIONS",
         "parent_keys": [],
@@ -685390,7 +685403,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 184,
+        "line": 199,
         "name": "MUTATION_OPTIONS[\"BRCA1\"]",
         "root_name": "MUTATION_OPTIONS",
         "parent_keys": [
@@ -685406,7 +685419,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 184,
+        "line": 199,
         "name": "MUTATION_OPTIONS[\"BRCA2\"]",
         "root_name": "MUTATION_OPTIONS",
         "parent_keys": [
@@ -685422,7 +685435,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 184,
+        "line": 199,
         "name": "MUTATION_OPTIONS[\"TP53\"]",
         "root_name": "MUTATION_OPTIONS",
         "parent_keys": [
@@ -685438,7 +685451,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 184,
+        "line": 199,
         "name": "MUTATION_OPTIONS[\"PIK3CA\"]",
         "root_name": "MUTATION_OPTIONS",
         "parent_keys": [
@@ -685454,7 +685467,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 184,
+        "line": 199,
         "name": "MUTATION_OPTIONS[\"ESR1\"]",
         "root_name": "MUTATION_OPTIONS",
         "parent_keys": [
@@ -685470,7 +685483,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 191,
+        "line": 206,
         "name": "ORIGIN_OPTIONS",
         "root_name": "ORIGIN_OPTIONS",
         "parent_keys": [],
@@ -685482,7 +685495,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 192,
+        "line": 207,
         "name": "INTERPRETATION_OPTIONS",
         "root_name": "INTERPRETATION_OPTIONS",
         "parent_keys": [],
@@ -685496,7 +685509,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 194,
+        "line": 209,
         "name": "BINET_STAGE_OPTIONS",
         "root_name": "BINET_STAGE_OPTIONS",
         "parent_keys": [],
@@ -685508,7 +685521,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 200,
+        "line": 215,
         "name": "PROTEIN_EXPRESSION_OPTIONS",
         "root_name": "PROTEIN_EXPRESSION_OPTIONS",
         "parent_keys": [],
@@ -685535,7 +685548,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 211,
+        "line": 226,
         "name": "RICHTER_TRANSFORMATION_OPTIONS",
         "root_name": "RICHTER_TRANSFORMATION_OPTIONS",
         "parent_keys": [],
@@ -685549,7 +685562,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 219,
+        "line": 234,
         "name": "TUMOR_BURDEN_OPTIONS",
         "root_name": "TUMOR_BURDEN_OPTIONS",
         "parent_keys": [],
@@ -685561,7 +685574,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 220,
+        "line": 235,
         "name": "DISEASE_ACTIVITY_OPTIONS",
         "root_name": "DISEASE_ACTIVITY_OPTIONS",
         "parent_keys": [],
@@ -685575,7 +685588,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 326,
+        "line": 341,
         "name": "SUPPORTIVE_THERAPIES_OPTIONS",
         "root_name": "SUPPORTIVE_THERAPIES_OPTIONS",
         "parent_keys": [],
@@ -685656,7 +685669,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 435,
+        "line": 450,
         "name": "MCL_DISEASE_BEHAVIOR_OPTIONS",
         "root_name": "MCL_DISEASE_BEHAVIOR_OPTIONS",
         "parent_keys": [],
@@ -685667,7 +685680,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 436,
+        "line": 451,
         "name": "MCL_DISEASE_SUBTYPE_OPTIONS",
         "root_name": "MCL_DISEASE_SUBTYPE_OPTIONS",
         "parent_keys": [],
@@ -685680,7 +685693,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 437,
+        "line": 452,
         "name": "MCL_MORPHOLOGIC_VARIANT_OPTIONS",
         "root_name": "MCL_MORPHOLOGIC_VARIANT_OPTIONS",
         "parent_keys": [],
@@ -685692,7 +685705,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 438,
+        "line": 453,
         "name": "MCL_STAGE_OPTIONS",
         "root_name": "MCL_STAGE_OPTIONS",
         "parent_keys": [],
@@ -685736,19 +685749,6 @@
           "stable",
           "declining",
           "insufficient_data"
-        ]
-      },
-      {
-        "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 119,
-        "name": "ANDROGEN_RECEPTOR_OPTIONS",
-        "root_name": "ANDROGEN_RECEPTOR_OPTIONS",
-        "parent_keys": [],
-        "values": [
-          "Positive",
-          "Negative",
-          "Equivocal",
-          "Unknown"
         ]
       }
     ],
@@ -687363,7 +687363,7 @@
           "expression": "extra.options",
           "kind": "helper_calls",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c"
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f"
           },
           "reason": "The field helper passes literal call-site name/type/options to ClinicalField. Call sites are enumerated separately by the TypeScript parser.",
           "status": "source_provider_accounted_for",
@@ -687452,7 +687452,7 @@
           "expression": "categories.map((c) => ({ value: c.value, label: c.label }))",
           "kind": "catalog_options",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reason": "Disease category choices come from the managed disease_category_choice catalog read by useCategoryObjects, with the DiseaseCategory enum as the empty-table fallback; GeneralTab only maps them to value/label options.",
@@ -687518,7 +687518,7 @@
           "expression": "categoryDiseaseOptions.map((d) => ({ value: d, label: d }))",
           "kind": "catalog_options",
           "sources": {
-            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+            "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
             "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
           },
           "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab filters by the selected category and maps the selected name to the disease field.",
@@ -687786,7 +687786,18 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 362,
+        "line": 364,
+        "field": "race_other_detail",
+        "type": "text",
+        "component": "GeneralTab",
+        "options": null,
+        "expression": null,
+        "constant": null,
+        "helper": "field"
+      },
+      {
+        "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
+        "line": 365,
         "field": "ethnicity",
         "type": "select",
         "component": "GeneralTab",
@@ -687797,7 +687808,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 368,
+        "line": 371,
         "field": "ecog_performance_status",
         "type": "select",
         "component": "GeneralTab",
@@ -687808,7 +687819,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 369,
+        "line": 372,
         "field": "ecog_assessment_date",
         "type": "date",
         "component": "GeneralTab",
@@ -687819,7 +687830,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 370,
+        "line": 373,
         "field": "karnofsky_performance_score",
         "type": "select",
         "component": "GeneralTab",
@@ -687830,7 +687841,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 371,
+        "line": 374,
         "field": "disease_management",
         "type": "select",
         "component": "GeneralTab",
@@ -687841,7 +687852,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 372,
+        "line": 375,
         "field": "disease_status",
         "type": "select",
         "component": "GeneralTab",
@@ -687852,7 +687863,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 373,
+        "line": 376,
         "field": "care_setting",
         "type": "select",
         "component": "GeneralTab",
@@ -687863,7 +687874,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 399,
+        "line": 402,
         "field": "peripheral_neuropathy_grade",
         "type": "number",
         "component": "GeneralTab",
@@ -687874,7 +687885,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 400,
+        "line": 403,
         "field": "no_other_active_malignancies",
         "type": "boolean",
         "component": "GeneralTab",
@@ -687885,7 +687896,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 401,
+        "line": 404,
         "field": "no_active_infection_status",
         "type": "boolean",
         "component": "GeneralTab",
@@ -687896,7 +687907,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 407,
+        "line": 410,
         "field": "hiv_status",
         "type": "boolean",
         "component": "GeneralTab",
@@ -687907,7 +687918,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 408,
+        "line": 411,
         "field": "hepatitis_b_status",
         "type": "boolean",
         "component": "GeneralTab",
@@ -687918,7 +687929,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 409,
+        "line": 412,
         "field": "hepatitis_c_status",
         "type": "boolean",
         "component": "GeneralTab",
@@ -687929,7 +687940,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 415,
+        "line": 418,
         "field": "weight",
         "type": "number",
         "component": "GeneralTab",
@@ -687940,7 +687951,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 416,
+        "line": 419,
         "field": "height",
         "type": "number",
         "component": "GeneralTab",
@@ -687951,7 +687962,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 417,
+        "line": 420,
         "field": "bmi",
         "type": "number",
         "component": "GeneralTab",
@@ -687962,7 +687973,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 418,
+        "line": 421,
         "field": "systolic_blood_pressure",
         "type": "number",
         "component": "GeneralTab",
@@ -687973,7 +687984,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 419,
+        "line": 422,
         "field": "diastolic_blood_pressure",
         "type": "number",
         "component": "GeneralTab",
@@ -687984,7 +687995,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 420,
+        "line": 423,
         "field": "heartrate",
         "type": "number",
         "component": "GeneralTab",
@@ -687995,7 +688006,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
-        "line": 426,
+        "line": 429,
         "field": "death_date",
         "type": "date",
         "component": "GeneralTab",
@@ -688292,7 +688303,7 @@
         "expression": "extra.options",
         "kind": "helper_calls",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c"
+          "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f"
         },
         "reason": "The field helper passes literal call-site name/type/options to ClinicalField. Call sites are enumerated separately by the TypeScript parser.",
         "status": "source_provider_accounted_for",
@@ -688486,7 +688497,7 @@
         "expression": "categories.map((c) => ({ value: c.value, label: c.label }))",
         "kind": "catalog_options",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+          "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
           "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
         },
         "reason": "Disease category choices come from the managed disease_category_choice catalog read by useCategoryObjects, with the DiseaseCategory enum as the empty-table fallback; GeneralTab only maps them to value/label options.",
@@ -688542,7 +688553,7 @@
         "expression": "categoryDiseaseOptions.map((d) => ({ value: d, label: d }))",
         "kind": "catalog_options",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+          "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
           "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
         },
         "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab filters by the selected category and maps the selected name to the disease field.",

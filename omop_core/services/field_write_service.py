@@ -388,6 +388,23 @@ def apply_field_writes(person, changes, today=None, descriptor=None, dates=None,
         record, _ = PatientRecord.objects.get_or_create(person=person)
         PatientRecord.objects.select_for_update().get(pk=record.pk)
         list(Person.objects.select_for_update(no_key=True).filter(pk=person.pk))
+        person.refresh_from_db()
+    if 'race' in changes or 'race_other_detail' in changes:
+        from omop_core.services.demographics import (
+            person_race_category, resolve_race_pair,
+        )
+        pair = resolve_race_pair(
+            current_race=person_race_category(person),
+            current_detail=person.race_other_detail,
+            race_present='race' in changes,
+            incoming_race=changes.get('race'),
+            detail_present='race_other_detail' in changes,
+            incoming_detail=changes.get('race_other_detail'),
+        )
+        if 'race' in changes:
+            changes['race'] = pair['race']
+        if 'race_other_detail' in changes or pair['detail_changed']:
+            changes['race_other_detail'] = pair['detail']
 
     for field, value in changes.items():
         if field in clinical:
@@ -536,7 +553,7 @@ def owned_writable_fields(descriptor=None):
     facts + the demographic/location KIND_PROFILE groups this applier writes on the Person."""
     if descriptor is None:
         descriptor = build_writable_field_descriptor()
-    owned = set(_DEMOGRAPHIC_FIELDS) | set(_LOCATION_COLUMN)
+    owned = set(_DEMOGRAPHIC_FIELDS) | set(_LOCATION_COLUMN) | {'race_other_detail'}
     fields = {
         f for f, e in descriptor.items()
         if f != 'genetic_mutations' and e.get('writable') and (
@@ -616,9 +633,16 @@ def validate_profile_changes(changes):
     length errors must be raised before that save, not by the Location upsert
     or a database constraint afterwards.
     """
+    from omop_core.services.demographics import (
+        normalize_demographic_source, normalize_race_detail,
+    )
     for field, value in changes.items():
         if field in _LOCATION_COLUMN:
             _clean_location_value(field, value)
+        elif field in _DEMOGRAPHIC_FIELDS:
+            normalize_demographic_source(field, value)
+        elif field == 'race_other_detail':
+            normalize_race_detail(value)
 
 
 def validate_location_pair(person, changes, record=None):
@@ -683,13 +707,23 @@ def _stage_profile_write(person, field, value, person_dirty, location_updates):
             setattr(person, field, cleaned)
             person_dirty.add(field)
         return True
+    if field == 'race_other_detail':
+        from omop_core.services.demographics import normalize_race_detail
+        cleaned = normalize_race_detail(value)
+        if getattr(person, field) != cleaned:
+            setattr(person, field, cleaned)
+            person_dirty.add(field)
+        return True
     if field in _DEMOGRAPHIC_FIELDS:
-        from omop_core.services.demographics import resolve_concept
+        from omop_core.services.demographics import (
+            normalize_demographic_source, resolve_concept,
+        )
         # resolve_concept returns None for a non-curated value OR an unloaded vocabulary; per its
         # contract the caller must then clear the stale concept and keep the raw text in
         # *_source_value (which still derives), so an unmapped value never keeps an old concept.
-        setattr(person, f'{field}_concept', resolve_concept(field, value))
-        setattr(person, f'{field}_source_value', None if value is None else str(value)[:50])
+        cleaned = normalize_demographic_source(field, value)
+        setattr(person, f'{field}_concept', resolve_concept(field, cleaned))
+        setattr(person, f'{field}_source_value', cleaned)
         person_dirty.update({f'{field}_concept', f'{field}_source_value'})
         return True
     if field in _LOCATION_COLUMN:
