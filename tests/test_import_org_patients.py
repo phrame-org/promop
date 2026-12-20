@@ -204,6 +204,25 @@ class TestRoundTrip:
         assert 'ERROR' in out.getvalue()
         assert 'at most 255 characters' in out.getvalue()
 
+    def test_dry_run_reports_overlong_snapshot_detail(self, tmp_path):
+        org = _build_cohort(n=1)
+        path = _export(tmp_path)
+        _wipe_source(org)
+        payload = json.loads(path.read_text())
+        payload['patients'][0]['patient_record']['race'] = 'Other Race'
+        payload['patients'][0]['patient_record']['race_other_detail'] = 'A' * 256
+        path.write_text(json.dumps(payload))
+
+        out = StringIO()
+        call_command(
+            'import_org_patients', str(path),
+            org='dest-org', create_org=True, dry_run=True,
+            snapshot_patient_record=True, stdout=out,
+        )
+
+        assert 'ERROR' in out.getvalue()
+        assert 'at most 255 characters' in out.getvalue()
+
     def test_dry_run_writes_nothing(self, tmp_path):
         org = _build_cohort(n=2)
         path = _export(tmp_path)

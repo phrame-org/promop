@@ -151,7 +151,8 @@ def resolve_race_pair(*, current_race, current_detail, race_present=False,
         detail_value = normalize_race_detail(incoming_detail, current=current_detail)
     race_changed = race_present and race_value != current_race
     if is_other_race(race_value):
-        if race_changed and not detail_present:
+        if (race_changed and not detail_present
+                and not is_other_race(current_race)):
             effective_detail = None
         else:
             effective_detail = detail_value

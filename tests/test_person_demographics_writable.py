@@ -682,6 +682,42 @@ class TestRaceOtherDetail:
         assert record.race == 'White'
         assert record.race_other_detail is None
 
+    def test_canonical_other_race_keeps_detail_on_lowercase_category(
+        self, staff_client, person,
+    ):
+        _patch(
+            staff_client, person,
+            {'race': 'other race', 'race_other_detail': 'Anyvak'},
+        )
+        person.refresh_from_db()
+
+        resp = _patch(staff_client, person, {'race': 'Other Race'})
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record = PatientRecord.objects.get(person=person)
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race_other_detail == 'Anyvak'
+
+    def test_native_detail_projection_rejects_diverged_person_category(
+        self, staff_client, person,
+    ):
+        person.race_source_value = 'White'
+        person.race_concept = resolve_concept('race', 'White')
+        person.save(update_fields=['race_source_value', 'race_concept'])
+        record = PatientRecord.objects.get(person=person)
+        record.race = 'Other Race'
+        record.race_other_detail = None
+        record.save(update_fields=['race', 'race_other_detail'])
+
+        resp = _patch(staff_client, person, {'race_other_detail': 'Anyvak'})
+
+        assert resp.status_code == 400, resp.data
+        record.refresh_from_db()
+        person.refresh_from_db()
+        assert record.race_other_detail is None
+        assert person.race_other_detail is None
+
     def test_lowercase_other_race_accepts_detail(self, staff_client, person):
         resp = _patch(
             staff_client, person,

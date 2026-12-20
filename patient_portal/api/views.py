@@ -77,6 +77,7 @@ from omop_core.services.lot_inference_service import infer_lot_for_person
 from omop_core.services.episode_service import upsert_therapy_line_episode
 from omop_core.services.mappings import CONCEPT_GENERIC_LAB, CONCEPT_PATIENT_REPORTED_TYPE, get_gender_concept
 from omop_core.services.demographics import (
+    is_other_race,
     normalize_race_detail,
     normalize_race_source,
     person_race_category,
@@ -1470,6 +1471,22 @@ def _project_profile_fields(person, direct_fields, patch_data, patient_info=None
         return set()
 
     person_changed = []
+
+    if 'race_other_detail' in profile_fields:
+        detail_value = patch_data.get('race_other_detail')
+        if detail_value is not None:
+            detail_value = normalize_race_detail(detail_value)
+        if detail_value is not None:
+            effective_race = (
+                patch_data.get('race')
+                if 'race' in profile_fields else person_race_category(person)
+            )
+            if not is_other_race(effective_race):
+                raise ValidationError({
+                    'race_other_detail': [
+                        'only allowed when race is Other Race.',
+                    ],
+                })
 
     # ---- Simple Person columns ----
     for field in profile_fields & _PROFILE_SIMPLE_PERSON_FIELDS:
@@ -8888,8 +8905,12 @@ class PersonViewSet(viewsets.GenericViewSet):
         another organization owns was left where it is.
         """
         try:
-            person = Person.objects.select_for_update().get(person_id=person_id)
+            person = Person.objects.get(person_id=person_id)
         except (Person.DoesNotExist, ValueError):
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        from patient_portal.locks import lock_patient_rows
+        person = lock_patient_rows(person)
+        if person is None:
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         # Trusted backend (service-token): skip per-person row-level ACL.

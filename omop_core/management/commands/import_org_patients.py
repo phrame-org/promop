@@ -460,6 +460,9 @@ class Command(BaseCommand):
             if dry_run:
                 try:
                     _normalize_race_fields(person_data, concept_map)
+                    if options['snapshot_patient_record']:
+                        self._filter_patient_record_fields(
+                            patient.get('patient_record') or {})
                 except ValueError as exc:
                     self.stdout.write(self.style.ERROR(f' — ERROR: {exc}'))
                     counts['errors'] += 1
