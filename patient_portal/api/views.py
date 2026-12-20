@@ -522,6 +522,10 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             for field in serializer.validated_data
             if hasattr(patient_info, field)
         }
+        previous_receptors = {
+            field: getattr(patient_info, field, None)
+            for field in ('estrogen_receptor_status', 'progesterone_receptor_status')
+        }
         derived_from_pair = set(getattr(serializer, '_derived_from_pair', ()))
         date_only_fields = {
             # A date with an unchanged value is a correction, not a new
@@ -798,6 +802,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             recompute_patient_record_fields(
                 patient_info,
                 changed_fields=clinical_fields,
+                previous_values=previous_receptors,
                 pair_derived=derived_from_pair,
                 crab_trigger_fields={
                     # The editor PATCHes the representation it read, so an
@@ -5513,24 +5518,18 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                         _patch['measurable_disease_by_recist_status'] = measurable_disease_by_recist_status
                     if clonal_bone_marrow_b_lymphocytes is not None:
                         _patch['clonal_bone_marrow_b_lymphocytes'] = clonal_bone_marrow_b_lymphocytes
-                    def _norm_receptor(raw):
-                        if not raw:
-                            return raw
-                        s = raw.strip().lower()
-                        if 'positive' in s:
-                            return 'Positive'
-                        if 'negative' in s:
-                            return 'Negative'
-                        if 'equivocal' in s:
-                            return 'Equivocal'
-                        return raw.strip().title()
-
+                    from omop_core.services.receptor_status import (
+                        normalize_receptor_status,
+                    )
                     if er_status:
-                        _patch['estrogen_receptor_status'] = _norm_receptor(er_status)
+                        _patch['estrogen_receptor_status'] = normalize_receptor_status(
+                            er_status, 'er')
                     if pr_status:
-                        _patch['progesterone_receptor_status'] = _norm_receptor(pr_status)
+                        _patch['progesterone_receptor_status'] = normalize_receptor_status(
+                            pr_status, 'pr')
                     if her2_status:
-                        _patch['her2_status'] = _norm_receptor(her2_status)
+                        _patch['her2_status'] = normalize_receptor_status(
+                            her2_status, 'her2')
                     if ki67_index is not None:
                         _patch['ki67_proliferation_index'] = ki67_index
                     if pdl1_percentage is not None:

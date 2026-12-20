@@ -115,16 +115,20 @@ def profile_values(record, disease):
         put('tumor_grade', rng.choice(['1', '2', '3']))
         if age is not None:
             put('menopausal_status', 'Post-menopausal' if age >= 55 else 'Pre-menopausal' if age < 45 else 'Peri-menopausal')
-        er = str(get('estrogen_receptor_status', '')).lower()
-        pr = str(get('progesterone_receptor_status', '')).lower()
-        her2 = str(get('her2_status', '')).lower()
+        from omop_core.services.receptor_status import (
+            ER_PR_POSITIVE, NEGATIVE, derive_tnbc_status,
+            normalize_receptor_status,
+        )
+        er = normalize_receptor_status(get('estrogen_receptor_status'), 'er')
+        pr = normalize_receptor_status(get('progesterone_receptor_status'), 'pr')
+        her2 = normalize_receptor_status(get('her2_status'), 'her2')
         metastatic = stage.startswith('IV') or str(get('distant_metastasis_stage', '')).startswith('M1')
-        hr_positive = er == 'positive' or pr == 'positive'
+        hr_positive = er in ER_PR_POSITIVE or pr in ER_PR_POSITIVE
         early = stage.startswith(('I', 'II')) and not advanced
         nodes = str(get('nodes_stage', '')).upper()
-        if hr_positive and her2 == 'negative' and early and nodes.startswith(('N0', 'N1')):
+        if hr_positive and her2 == NEGATIVE and early and nodes.startswith(('N0', 'N1')):
             put('oncotype_dx_score', rng.randint(5, 38))
-        if er == pr == her2 == 'negative' and metastatic:
+        if derive_tnbc_status(er, pr, her2) is True and metastatic:
             put('pd_l1_assay', '22C3')
             put('pd_l1_combined_positive_score', rng.choice([0, 2, 5, 10, 15, 25, 40]))
         if metastatic: put('bone_only_metastasis_status', rng.random() < .3)

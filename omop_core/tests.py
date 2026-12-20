@@ -749,9 +749,9 @@ class RefreshPatientRecordReceptorStatusTest(_OmopBase):
 
     def test_her2_nonstandard_value_preserved(self):
         """A non-standard receptor value is preserved (title-cased), not dropped."""
-        self._make_her2(92407, value_as_string='Indeterminate')
+        self._make_her2(92407, value_as_string='Not performed')
         pi = refresh_patient_record(self.person)
-        self.assertEqual(pi.her2_status, 'Indeterminate')
+        self.assertEqual(pi.her2_status, 'Not Performed')
 
 
 class ERStatusLoincMappingTest(_OmopBase):

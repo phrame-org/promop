@@ -1684,8 +1684,13 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 # leave a half-set Location behind.
                 profile_changes.setdefault('latitude', None)
                 profile_changes.setdefault('longitude', None)
+    previous_receptors = None
     if direct:
         previous_direct = {name: getattr(record, name, None) for name in direct}
+        previous_receptors = {
+            name: getattr(record, name, None)
+            for name in ('estrogen_receptor_status', 'progesterone_receptor_status')
+        }
         # An unchanged ECOG score is not a new assessment. The shared form can
         # echo it on a save of another field; projecting that echo would write
         # a same-day fact and, with the date pairing, redate the record
@@ -2002,6 +2007,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             PatientRecord.objects.select_for_update().get(pk=record.pk),
             changed_fields=(
                 set(direct) | profile_applied | therapy_overrides_applied),
+            previous_values=previous_receptors,
             pair_derived=pair_derived,
             slim_components=slim_components,
             slim_trigger_fields=recompute_fields,
