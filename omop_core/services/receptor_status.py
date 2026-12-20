@@ -60,6 +60,11 @@ _AXIS_ALIAS_RE = re.compile(
     r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2)\b')
 _PGR_RE = re.compile(r'\bpgr\b')
 _ESR1_RE = re.compile(r'\besr1\b')
+_AXIS_POSTFIX_RE = re.compile(
+    r'^(?P<label>.+?)\s+(?:for|in)\s+(?:the\s+)?(?P<axis>er|pr|her2)'
+    r'(?:\s+receptor)?$')
+_SIGNED_POSITIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*\+')
+_SIGNED_NEGATIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*-')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
 
@@ -173,11 +178,17 @@ def _canonical_from_axis_text(folded: str, kind: str | None) -> str | None:
     if kind in (None, HER2) and _is_her2_low(folded):
         return HER2_LOW
     phrase_folded = ' '.join(folded.replace('-', ' ').split())
-    positive_present = (_has_word(folded, 'positive')
-                        or _has_word(folded, 'plus')
-                        or folded.startswith(('er+', 'pr+')))
-    negative_present = (_has_word(folded, 'negative')
-                        or _has_word(folded, 'minus'))
+    positive_present = (
+        _has_word(folded, 'positive')
+        or _has_word(folded, 'plus')
+        or folded.startswith(('er+', 'pr+'))
+        or _SIGNED_POSITIVE_RE.search(folded) is not None
+    )
+    negative_present = (
+        _has_word(folded, 'negative')
+        or _has_word(folded, 'minus')
+        or _SIGNED_NEGATIVE_RE.search(folded) is not None
+    )
     if positive_present and negative_present:
         return None
     if kind != HER2:
@@ -261,14 +272,19 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     if ';' in folded:
         # Mixed report text is preserved, not guessed.
         return text.title()
-    axis_mentions = set(_AXIS_WORD_RE.findall(folded))
-    if len(axis_mentions) > 1:
-        # A label naming several receptors states no single-field answer.
+    axis_tokens = _AXIS_WORD_RE.findall(folded)
+    if len(axis_tokens) > 1:
+        # Repeated or mixed receptor mentions state no single-field answer.
         return text.title()
-    if axis_mentions:
-        axis = next(iter(axis_mentions))
+    if axis_tokens:
+        axis = axis_tokens[0]
         if kind is not None and axis != kind:
             return text.title()
+        reversed_match = _AXIS_POSTFIX_RE.match(folded)
+        if reversed_match and reversed_match.group('axis') == axis:
+            answer = _canonical_from_axis_text(
+                reversed_match.group('label').strip(), kind)
+            return answer if answer is not None else text.title()
         match = _AXIS_WORD_RE.search(folded)
         scope = folded[match.start():] if match else folded
         answer = _canonical_from_axis_text(scope, kind)
