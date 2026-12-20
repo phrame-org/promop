@@ -29104,9 +29104,8 @@ class CodeMappingSourceVocabTabsTest(TestCase):
     def setUpTestData(cls):
         # These tests exercise their own ICD-10 proposals, independently of
         # the authoritative mappings installed by deployment migrations.
-        # The Oura and WHOOP rows migration 0406 seeds would add a Wearables tab ahead of the others.
         SourceCodeConceptMapping.objects.filter(
-            source_vocabulary_id__in=('ICD10', 'ICD10CM', 'Oura', 'Whoop')).delete()
+            source_vocabulary_id__in=('ICD10', 'ICD10CM')).delete()
         cls.staff = Identity.objects.create_user(
             email='svt_staff@t.com', password='x', is_staff=True,
         )
@@ -37571,6 +37570,44 @@ class OpenWearablesEndpointTest(TestCase):
         rows = Measurement.objects.filter(
             person=self.person, measurement_source_value='HKQuantityTypeIdentifierHeartRate#max')
         self.assertEqual([m.value_as_number for m in rows], [140.0])
+
+    def test_a_synced_night_stores_time_awake_time_in_bed_and_efficiency_once(self):
+        """#3309: the night's spans are stored under the phone's own codes on the
+        wake date, a re-sent body changes nothing, and the same night sent
+        later in pieces gives the same figures."""
+        from omop_core.models import Measurement, Observation
+        tokens = self._connect()
+        day, before = self.day.isoformat(), (self.day - timedelta(days=1)).isoformat()
+        span = lambda rid, stage, start, end: {
+            'id': rid, 'stage': stage, 'startDate': start, 'endDate': end}
+        night = [
+            span('b', 'in_bed', f'{before}T22:00:00Z', f'{day}T06:00:00Z'),
+            span('l', 'light', f'{before}T22:30:00Z', f'{day}T01:30:00Z'),
+            span('a', 'awake', f'{day}T01:30:00Z', f'{day}T02:00:00Z'),
+            span('d', 'deep', f'{day}T02:00:00Z', f'{day}T05:30:00Z'),
+        ]
+
+        def stored():
+            code = 'HKCategoryTypeIdentifierSleepAnalysis#'
+            night_codes = tuple(code + name for name in ('awake', 'in_bed', 'efficiency'))
+            rows = {o.observation_source_value: (o.observation_date, round(float(o.value_as_number), 2))
+                    for o in Observation.objects.filter(person=self.person, observation_source_value__in=night_codes)}
+            rows.update({m.measurement_source_value: (m.measurement_date, round(float(m.value_as_number), 2))
+                         for m in Measurement.objects.filter(person=self.person,
+                                                             measurement_source_value__in=night_codes)})
+            return rows
+
+        first = self._sync_body(tokens, sleep=night)
+        self.assertEqual(first.status_code, 202, first.content)
+        expected = {'HKCategoryTypeIdentifierSleepAnalysis#awake': (self.day, 0.5),
+                    'HKCategoryTypeIdentifierSleepAnalysis#in_bed': (self.day, 8.0),
+                    'HKCategoryTypeIdentifierSleepAnalysis#efficiency': (self.day, 81.2)}
+        self.assertEqual(stored(), expected)
+        again = self._sync_body(tokens, sleep=night)
+        self.assertEqual(again.status_code, 202, again.content)
+        self.assertEqual(stored(), expected)
+        self.assertEqual(Measurement.objects.filter(
+            person=self.person, measurement_source_value__endswith='#efficiency').count(), 1)
 
     def test_unrecognized_types_are_counted_per_connection_and_an_administrator_reads_them(self):
         tokens = self._connect()

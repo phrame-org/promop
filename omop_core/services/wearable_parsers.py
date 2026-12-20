@@ -6,6 +6,7 @@ Supported formats:
 """
 import io
 import logging
+import math
 import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -26,6 +27,23 @@ CUMULATIVE_METRICS = frozenset({
     'sleep_rem_duration', 'sleep_deep_duration', 'sleep_light_duration',
     'sleep_awake', 'sedentary_time', 'sleep_time_in_bed', 'total_energy',
 })
+
+
+def sleep_efficiency_pct(asleep, awake):
+    """Time asleep as a percentage of time in bed, for a source that gives no
+    efficiency of its own but gives time asleep and time awake in bed (Garmin).
+
+    In bed is asleep + awake (#3307). ``None`` unless both are known and
+    positive, so a night without an awake figure gets no efficiency (not 100%
+    by default). Any one unit, as long as both are in it. Never above 100, the
+    top of the metric's range.
+    """
+    if (isinstance(asleep, bool) or isinstance(awake, bool)
+            or not isinstance(asleep, (int, float)) or not isinstance(awake, (int, float))):
+        return None
+    if not (math.isfinite(asleep) and math.isfinite(awake)) or not (asleep > 0 and awake > 0):
+        return None
+    return min(100.0, 100.0 * asleep / (asleep + awake))
 
 
 class WearableSample(NamedTuple):
@@ -437,6 +455,10 @@ _APPLE_DERIVED_CODES = {
     'sleep_rem_duration': 'HKCategoryTypeIdentifierSleepAnalysis#rem',
     'sleep_deep_duration': 'HKCategoryTypeIdentifierSleepAnalysis#deep',
     'sleep_light_duration': 'HKCategoryTypeIdentifierSleepAnalysis#light',
+    # The night's awake and in-bed spans, and the efficiency worked out from them (#3309).
+    'sleep_awake': 'HKCategoryTypeIdentifierSleepAnalysis#awake',
+    'sleep_time_in_bed': 'HKCategoryTypeIdentifierSleepAnalysis#in_bed',
+    'sleep_efficiency': 'HKCategoryTypeIdentifierSleepAnalysis#efficiency',
     'workout_minutes': 'HKWorkoutType#minutes',
     'workout_count': 'HKWorkoutType#count',
 }

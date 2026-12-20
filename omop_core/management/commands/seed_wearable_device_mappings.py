@@ -118,6 +118,32 @@ HEALTH_CONNECT_DERIVED_MEASURE_CLASSES = {
     HEALTH_CONNECT_CODES[key]: WEARABLE_PHONE_METRICS[key]['measure_class'] for key in HEALTH_CONNECT_DERIVED_KEYS}
 HEALTH_CONNECT_DERIVED_METRIC_KEYS = {metric[0]: metric[6] for metric in HEALTH_CONNECT_DERIVED_METRICS}
 
+# What the phone sync derives from a night's awake and in-bed spans (#3309): the same
+# three metrics Garmin, Oura and WHOOP feed, at their concepts, filed under the
+# record's code plus a suffix on each phone (``_APPLE_DERIVED_CODES``, ``HEALTH_CONNECT_CODES``).
+# Seeded *proposed*, as the other phone-derived rows are.
+PHONE_NIGHT_METRICS = {
+    'sleep_awake': ('Time awake during the night', 'h', 'Observation', 'LOINC', '93828-2',
+                    'Algorithmic estimate'),
+    'sleep_time_in_bed': ('Time in bed', 'h', 'Measurement', 'LOINC', '103213-5',
+                          'Algorithmic estimate'),
+    'sleep_efficiency': ('Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement',
+                         'phrame-wearable', 'phrame-wear-sleep-efficiency', 'Algorithmic estimate'),
+}
+APPLE_NIGHT_METRICS = [
+    (_APPLE_CODES[key], name, unit, domain, vocab, code, key)
+    for key, (name, unit, domain, vocab, code, _cls) in PHONE_NIGHT_METRICS.items()]
+APPLE_NIGHT_CATEGORIES = {row[0]: 'Sleep' for row in APPLE_NIGHT_METRICS}
+APPLE_NIGHT_MEASURE_CLASSES = {_APPLE_CODES[key]: spec[5] for key, spec in PHONE_NIGHT_METRICS.items()}
+APPLE_NIGHT_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_NIGHT_METRICS}
+HEALTH_CONNECT_NIGHT_METRICS = [
+    (HEALTH_CONNECT_CODES[key], name, unit, domain, vocab, code, key)
+    for key, (name, unit, domain, vocab, code, _cls) in PHONE_NIGHT_METRICS.items()]
+HEALTH_CONNECT_NIGHT_CATEGORIES = {row[0]: 'Sleep' for row in HEALTH_CONNECT_NIGHT_METRICS}
+HEALTH_CONNECT_NIGHT_MEASURE_CLASSES = {
+    HEALTH_CONNECT_CODES[key]: spec[5] for key, spec in PHONE_NIGHT_METRICS.items()}
+HEALTH_CONNECT_NIGHT_METRIC_KEYS = {metric[0]: metric[6] for metric in HEALTH_CONNECT_NIGHT_METRICS}
+
 GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
     ('active_minutes', 'Active minutes', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
@@ -134,6 +160,8 @@ GARMIN_METRICS = [
     ('sleep_light_duration', 'Light sleep duration', 'h', 'Observation', 'LOINC', '93830-8', 'sleep_light_duration'),
     ('sleep_rem_duration', 'REM sleep duration', 'h', 'Observation', 'LOINC', '93829-0', 'sleep_rem_duration'),
     ('sleep_awake', 'Time awake during the night', 'h', 'Observation', 'LOINC', '93828-2', 'sleep_awake'),
+    # Computed from asleep and awake time (#3307); Garmin supplies none.
+    ('sleep_efficiency', 'Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
     ('hr_24h_mean', 'Heart rate, mean of the day', 'bpm', 'Measurement', 'LOINC', '41924-2', 'hr_24h_mean'),
     ('hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
     ('hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
@@ -219,7 +247,7 @@ GARMIN_CATEGORIES = by_code({
                          'body_muscle_mass', 'body_bone_mass'),
     'Fitness': ('vo2_max',),
     'Sleep': ('sleep_duration', 'sleep_deep_duration', 'sleep_light_duration',
-              'sleep_rem_duration', 'sleep_awake'),
+              'sleep_rem_duration', 'sleep_awake', 'sleep_efficiency'),
 })
 
 OURA_CATEGORIES = by_code({
@@ -268,7 +296,8 @@ GARMIN_MEASURE_CLASSES = by_code({
         'steps', 'active_minutes', 'resting_hr', 'distance', 'sleep_duration', 'hrv_rmssd',
         'flights_climbed', 'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'hrv_sdnn'),
     'Algorithmic estimate': ('vo2_max', 'active_energy', 'basal_energy', 'sleep_deep_duration',
-                             'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake'),
+                             'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake',
+                             'sleep_efficiency'),
     'User-entered or device log': ('workout_minutes',),
 })
 
@@ -386,7 +415,8 @@ class Command(BaseCommand):
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
         for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS,
-                        GARMIN_METRICS, OURA_METRICS, WHOOP_METRICS, HEALTH_CONNECT_DERIVED_METRICS):
+                        GARMIN_METRICS, OURA_METRICS, WHOOP_METRICS, HEALTH_CONNECT_DERIVED_METRICS,
+                        APPLE_NIGHT_METRICS, HEALTH_CONNECT_NIGHT_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
                 lookup_keys.add((d_vocab, d_code))
 
@@ -414,6 +444,8 @@ class Command(BaseCommand):
              APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
             ('Apple', APPLE_RMSSD_METRICS, 'phrame-wearables-apple-watch',
              APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS, 'proposed'),
+            ('Apple', APPLE_NIGHT_METRICS, 'phrame-wearables-apple-watch',
+             APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES, APPLE_NIGHT_METRIC_KEYS, 'proposed'),
             ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
              GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
             # Not yet reviewed by a curator: proposed, so an Oura reading is
@@ -426,6 +458,9 @@ class Command(BaseCommand):
             ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
              HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
              HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
+            ('HealthConnect', HEALTH_CONNECT_NIGHT_METRICS, 'phrame-wearables-health-connect',
+             HEALTH_CONNECT_NIGHT_CATEGORIES, HEALTH_CONNECT_NIGHT_MEASURE_CLASSES,
+             HEALTH_CONNECT_NIGHT_METRIC_KEYS, 'proposed'),
         ]
 
         total_created = total_existed = total_unresolved = source_units_filled = 0
@@ -593,7 +628,8 @@ class Command(BaseCommand):
 
         total = (len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(APPLE_RMSSD_METRICS)
                  + len(GARMIN_METRICS) + len(OURA_METRICS) + len(WHOOP_METRICS)
-                 + len(HEALTH_CONNECT_DERIVED_METRICS))
+                 + len(HEALTH_CONNECT_DERIVED_METRICS) + len(APPLE_NIGHT_METRICS)
+                 + len(HEALTH_CONNECT_NIGHT_METRICS))
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '
