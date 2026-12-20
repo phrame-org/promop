@@ -491,7 +491,7 @@ export class PatientFormStore {
       return;
     }
     const entries: Record<string, unknown> = { [name]: value };
-    if (name === 'race') {
+    if (name === 'race' && value !== 'Other Race') {
       const detail = this.snapshot.fields.race_other_detail;
       if (detail?.writable && detail.target === 'patient_record') {
         entries.race_other_detail = null;

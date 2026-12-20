@@ -207,6 +207,8 @@ def _normalize_race_fields(person_data, concept_map):
     )
     race_source = normalize_race_source(person_data.get('race_source_value'))
     race_detail = normalize_race_detail(person_data.get('race_other_detail'))
+    if race_detail is None:
+        return race_source, race_detail
     race_concept_id = person_data.get('race_concept_id')
     race_category = None
     if (isinstance(race_concept_id, int) and race_concept_id > 0
@@ -218,7 +220,7 @@ def _normalize_race_fields(person_data, concept_map):
         source_value = person_data.get('race_source_value')
         if source_value and source_value != 'unknown':
             race_category = race_source
-    if race_detail is not None and race_category != RACE_OTHER_ANSWER:
+    if race_category != RACE_OTHER_ANSWER:
         logger.warning(
             'Dropping race_other_detail for imported person %s: race category %r is not %r',
             person_data.get('person_id'), race_category, RACE_OTHER_ANSWER,
@@ -771,6 +773,14 @@ class Command(BaseCommand):
                 kept[key] = value
             else:
                 dropped.append(key)
+        if 'race_other_detail' in kept:
+            from omop_core.services.demographics import normalize_race_detail
+            detail = normalize_race_detail(kept['race_other_detail'])
+            if detail is not None and kept.get('race') != 'Other Race':
+                logger.warning(
+                    'Dropping exported PatientRecord race_other_detail: race is not Other Race')
+                detail = None
+            kept['race_other_detail'] = detail
         if dropped and not self._warned_dropped_fields:
             # Once per run, not once per patient — the set is identical for every
             # row in a single export.

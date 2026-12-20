@@ -158,6 +158,10 @@ def about_fields(record: PatientRecord | None, person=None) -> list[dict[str, An
         field('email', record.email),
         field('address', address, 'city', 'postal_code', 'country'),
         field('race', record.race),
+        field(
+            'race_other_detail',
+            record.race_other_detail if record.race == 'Other Race' else None,
+        ),
         field('ethnicity', record.ethnicity),
     ]
     typed = blood_type(person) if person is not None else None

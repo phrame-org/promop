@@ -90,6 +90,25 @@ describe('race free-text detail', () => {
       expect.anything(),
     );
   });
+
+  it('keeps the detail when Other Race is re-emitted', async () => {
+    const raceFields = {
+      race: { writable: true, target: 'patient_record' },
+      race_other_detail: { writable: true, target: 'patient_record' },
+    };
+    const get = vi.fn(async (url: string) => ({ data: url.includes('writable-fields')
+      ? raceFields
+      : { patient_info: { person_id: 12, race: 'Other Race', race_other_detail: 'Anyvak' },
+          write_enabled: true } }));
+    const store = new PatientFormStore(
+      { get, patch: vi.fn() } as unknown as AxiosInstance, '/api',
+    );
+    await store.load();
+
+    store.enqueue('race', 'Other Race');
+
+    expect(store.getSnapshot().pending).toEqual({ race: 'Other Race' });
+  });
 });
 
 describe('planned-therapy options from a host catalog', () => {
