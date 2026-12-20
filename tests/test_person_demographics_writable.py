@@ -85,6 +85,7 @@ class TestResolver:
         ('Asian', '2'), ('American Indian or Alaska Native', '1'),
         ('Middle Eastern or North African', '5.02'),
         ('middle eastern or north african', '5.02'), ('MENA', '5.02'),
+        ('Middle Eastern', '5.02'), ('North African', '5.02'), ('5.02', '5.02'),
     ])
     def test_race_spellings_resolve(self, value, expected):
         assert resolve_concept_code('race', value) == expected
