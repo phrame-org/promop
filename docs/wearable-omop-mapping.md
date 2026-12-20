@@ -335,9 +335,9 @@ A blank means "not yet described", not "none": a curator who clears a category, 
 or metric key gets it back from the next fill, which for the device seed is every vocabulary
 load (`load_athena_vocabularies` runs it). A value a curator changed is never replaced.
 
-**After deploying the columns.** Nothing runs `seed_openwearables_mappings` or
-`seed_hl7_phr_mappings` automatically, so on an instance seeded earlier those rows show a blank
-Category and Metric until both commands are run with `--update-seeded`:
+**After deploying the columns.** Each deploy runs `ensure_wearable_mappings`, which creates the
+rows these seeds lack but never updates one that exists, so on an instance seeded earlier those
+rows show a blank Category and Metric until both commands are run with `--update-seeded`:
 
 ```bash
 python manage.py seed_openwearables_mappings --update-seeded --dry-run
