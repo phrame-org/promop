@@ -6,6 +6,8 @@ export interface Workout {
   id: string | number;
   source: string;
   source_label: string;
+  /** Every device that recorded it, the longest recording first. Older servers send none. */
+  sources?: { source: string; source_label: string }[];
   activity_type: string;
   activity_label: string;
   title: string | null;
@@ -16,6 +18,11 @@ export interface Workout {
   active_energy_kcal: number | null;
   avg_heart_rate: number | null;
   max_heart_rate: number | null;
+}
+
+/** Every device that recorded a workout. */
+function devicesOf(w: Workout): { source: string; source_label: string }[] {
+  return w.sources && w.sources.length > 0 ? w.sources : [{ source: w.source, source_label: w.source_label }];
 }
 
 /** "Whoop", "whoop" and "WHOOP" are one device for colouring. */
@@ -76,7 +83,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
 
   const devices = useMemo(() => {
     const seen = new Map<string, string>();
-    (workouts ?? []).forEach((w) => { if (!seen.has(w.source)) seen.set(w.source, w.source_label); });
+    (workouts ?? []).forEach((w) => devicesOf(w).forEach((d) => { if (!seen.has(d.source)) seen.set(d.source, d.source_label); }));
     return [...seen.entries()];
   }, [workouts]);
   // A device the refreshed list no longer has is forgotten, so it does not filter again if it returns.
@@ -89,7 +96,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
     const ordered = [...(workouts ?? [])]
       .filter((w) => { const id = `${w.source}-${w.id}`; if (seenIds.has(id)) return false; seenIds.add(id); return true; })
       .sort((a, b) => when(b.start) - when(a.start));
-    ordered.filter((w) => chosen === 'all' || w.source === chosen).forEach((w) => {
+    ordered.filter((w) => chosen === 'all' || devicesOf(w).some((d) => d.source === chosen)).forEach((w) => {
       const key = dayKey(w.start);
       const last = groups[groups.length - 1];
       if (last && last.key === key) last.items.push(w);
@@ -144,7 +151,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
                   <span className="flex min-w-[8rem] items-center gap-2 text-gray-600">
                     <span className="inline-block h-2.5 w-2.5 rounded-full" aria-hidden="true"
                       style={{ background: colorFor(w.source, Math.max(index, 0)) }} />
-                    {w.source_label}
+                    {devicesOf(w).map((d) => d.source_label).join(' + ')}
                   </span>
                   <span className="min-w-[10rem] font-medium text-portal-text-primary">
                     {w.title || w.activity_label}

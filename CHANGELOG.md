@@ -8,6 +8,13 @@ All notable changes to PRomop are documented here.
 
 ### Changed
 
+- **A workout recorded by several devices is one workout** (#3313) — sessions of the same
+  activity from different sources that overlap by at least half of the shorter one are listed once. It
+  names every device (`sources`; `source` and `source_label` stay the longest recording's), takes the longest
+  recording's times, and keeps the superset of the figures: the highest distance, energy and max heart rate,
+  and any average heart rate or title only one device had. Merged when listed; stored rows stay one per device.
+  Two sessions of one device are never merged.
+
 - **The Garmin backfill asks for at most 85 days, ending a minute ago** — a 90-day
   range ending the same second has failed on prod with a Cloudflare 502 from
   Garmin's own server (`origin_bad_gateway`) on every try. The endpoint still accepts
