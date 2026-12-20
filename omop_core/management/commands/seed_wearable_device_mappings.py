@@ -176,7 +176,7 @@ OURA_METRICS = [
     ('oura_workout_minutes', 'Workout time', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
     ('oura_basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
     ('oura_distance', 'Walking + running distance (estimated from activity)', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
-    # Read by Oura and WHOOP both, so each has a 30-day field (#3290).
+    # Read by Oura and WHOOP both, so each has a 30-day field (#3288).
     ('oura_sleep_efficiency', 'Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
     ('oura_total_energy', 'Total energy expenditure (24 hours)', 'kcal', 'Measurement', 'LOINC', '41979-6', 'total_energy'),
     *[(f'oura_{key}', row['name'], row['seed_unit'], 'Measurement', row['vocab'], row['code'], key)

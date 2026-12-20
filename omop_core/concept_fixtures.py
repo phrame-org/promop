@@ -530,7 +530,7 @@ _CONCEPTS = [
     _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-count'),
     # Oura's movement-based activity time (#3048), minted by migration 0393.
     _hk(21, 'Activity time, medium and high intensity (movement-based)', 'Observation', 'Clinical Observation', 'phrame-wear-activity-time'),
-    # What Oura and WHOOP report that no LOINC means (#3290), minted by migration 0403.
+    # What Oura and WHOOP report that no LOINC means (#3288), minted by migration 0403.
     _hk(22, 'Sleep efficiency', 'Measurement', 'Clinical Observation', 'phrame-wear-sleep-efficiency'),
     _hk(23, 'Skin temperature deviation from baseline', 'Measurement', 'Clinical Observation', 'phrame-wear-skin-temp-deviation'),
     _hk(24, 'Breathing disturbance index', 'Measurement', 'Clinical Observation', 'phrame-wear-breathing-disturbance'),
