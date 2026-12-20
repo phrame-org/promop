@@ -416,12 +416,14 @@ export function MetricThumbnail({ field, value, label: given, children }: {
   // The tab's own label where the strip knows it, so a metric has one name.
   const label = given ?? series?.label ?? field.replace(/_/g, ' ');
   const hasValue = value !== undefined && value !== null && value !== '';
+  // One formatting of the value, for the eye and for the button's spoken name.
+  const shownValue = hasValue ? String(value) : 'No value';
   const named = series?.sources ?? [];
   const body = (
     <>
       <p className="truncate pr-4 text-[11px] text-muted-foreground" title={label}>{label}</p>
       <p className="flex items-center gap-1 text-lg font-semibold leading-tight text-foreground/80">
-        {hasValue ? String(value) : 'No value'}
+        {shownValue}
         <ProvisionalBadge name={field} fromDevice />
       </p>
       {series && series.days.length > 0 && (
@@ -438,7 +440,7 @@ export function MetricThumbnail({ field, value, label: given, children }: {
         <button
           type="button"
           onClick={() => setChartOpen(true)}
-          aria-label={`Chart ${label} over time`}
+          aria-label={`Chart ${label}, ${hasValue ? shownValue : 'no value'}, over time`}
           title="Chart this value over time"
           className="block w-full cursor-pointer rounded text-left hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
         >
@@ -453,6 +455,7 @@ export function MetricThumbnail({ field, value, label: given, children }: {
           label={label}
           personId={personId}
           field={field}
+          refreshKey={refreshKey}
           onOpenOmopRows={onOpenOmopRows}
         />
       )}
@@ -461,16 +464,17 @@ export function MetricThumbnail({ field, value, label: given, children }: {
 }
 
 function ChartDialog({
-  open, onOpenChange, label, personId, field, onOpenOmopRows,
+  open, onOpenChange, label, personId, field, refreshKey, onOpenOmopRows,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
   personId: number | undefined;
   field: string;
+  refreshKey?: string;
   onOpenOmopRows?: (focus: OmopFocus) => void;
 }) {
-  const { series, state } = useMetricSeries(personId, field, open);
+  const { series, state } = useMetricSeries(personId, field, open, refreshKey);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[44rem]">
@@ -537,7 +541,7 @@ function ChartDialog({
 
 /** The buttons beside a 30-day value. The OMOP rows behind it are reached from the chart dialog. */
 function MetricTools({ field, label, hasValue }: { field: string; label: string; hasValue: boolean }) {
-  const { personId, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
+  const { personId, refreshKey, onOpenOmopRows, canOpenMappings } = useContext(MetricContext);
   const metricKey = (metricKeys as Record<string, string>)[field];
   const [chartOpen, setChartOpen] = useState(false);
   if (!hasValue || personId == null) return null;
@@ -572,6 +576,7 @@ function MetricTools({ field, label, hasValue }: { field: string; label: string;
           label={label}
           personId={personId}
           field={field}
+          refreshKey={refreshKey}
           onOpenOmopRows={onOpenOmopRows}
         />
       )}
