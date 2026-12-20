@@ -1,4 +1,4 @@
-"""Migration 0405 seeds the Oura and WHOOP sleep, energy and temperature mappings, so a deploy
+"""Migration 0406 seeds the Oura and WHOOP sleep, energy and temperature mappings, so a deploy
 needs no manual seed run; the seed command then adds nothing it already made."""
 from importlib import import_module
 
@@ -11,7 +11,7 @@ from tests.factories import ConceptFactory, VocabularyFactory
 
 pytestmark = pytest.mark.django_db
 
-migration = import_module('omop_core.migrations.0405_seed_oura_whoop_sleep_energy_temperature_mappings')
+migration = import_module('omop_core.migrations.0406_seed_oura_whoop_sleep_energy_temperature_mappings')
 LOINC = {'39106-0': 'Temperature of Skin', '41979-6': 'Calories burned in 24 hour Calculated'}
 
 

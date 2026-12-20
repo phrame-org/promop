@@ -64,7 +64,7 @@ def seed(apps, schema_editor):
          measure_class, origin_system, evidence) in ROWS:
         target = Concept.objects.filter(vocabulary_id=target_vocab, concept_code=target_code).first()
         if target is None:
-            logger.warning('0405: concept %s %s is not here; %s %s is left to seed_wearable_device_mappings.',
+            logger.warning('0406: concept %s %s is not here; %s %s is left to seed_wearable_device_mappings.',
                            target_vocab, target_code, vocabulary, code)
             continue
         _row, created = Mapping.objects.get_or_create(
@@ -96,7 +96,7 @@ def reverse_noop(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0404_wearable_sleep_efficiency_total_energy_fields'),
+        ('omop_core', '0405_wearable_workout'),
     ]
 
     operations = [
