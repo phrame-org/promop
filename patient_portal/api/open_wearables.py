@@ -454,6 +454,11 @@ def _ingest(device, provider, device_type, batch):
     mapped = {key for key, code in codes.items() if can_wait or code.concept is not None}
     readings = [reading for reading in batch.readings if reading.metric_key in mapped]
     outcome['unmapped'] = len(batch.readings) - len(readings)
+    # The night's time awake, time in bed and efficiency (#3309) are counted
+    # only when all three have a code on this device: efficiency needs the others.
+    night_codes = wearable_rows.device_codes(device_type, ['sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'])
+    spans = batch.spans if len(night_codes) == 3 and all(
+        can_wait or code.concept is not None for code in night_codes.values()) else ()
 
     with transaction.atomic():
         person = (Person.objects.select_for_update(no_key=True, of=('self',))
@@ -465,6 +470,10 @@ def _ingest(device, provider, device_type, batch):
         if not record_permitted(person):
             return None, outcome    # the record is off: nothing is kept
         applied = open_wearables.apply_readings(row, device_type, readings, now)
+        nights = open_wearables.apply_nights(row, device_type, spans, now)
+        applied = open_wearables.Applied(
+            applied.samples + nights.samples, applied.counted + nights.counted,
+            applied.repeated + nights.repeated, applied.late + nights.late)
         workouts.store(person, batch.workouts)
         # After, never before: a day this batch added to is not idle.
         open_wearables.close_idle_days(row, now)
