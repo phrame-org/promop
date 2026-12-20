@@ -16,7 +16,9 @@ their own record, with consent model v2, therapy-line self-report and a PDF/FHIR
 export; and code mapping gets faster saves, LOINC axis variants and a better
 Suggest. No migration is new since the last release to production (0405 shipped
 with it); the Oura/WHOOP mapping seed migration (#3292) was reverted (#3320) and
-those rows load at deploy instead (`ensure_wearable_mappings`, #3317).
+those rows load at deploy instead (`ensure_wearable_mappings`, #3317), the nine for
+sleep efficiency, total energy and temperature approved (#3323). A database that already
+holds any of them as proposed keeps them proposed until a curator approves them.
 
 This release also carries: one workout from several devices (#3313, #3314), phone
 sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
