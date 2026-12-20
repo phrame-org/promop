@@ -30,7 +30,7 @@ import logging
 import re
 import zipfile
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from omop_core.services.wearable_parsers import CUMULATIVE_METRICS, WearableSample
 
@@ -124,7 +124,7 @@ def _spo2(raw) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def _collect(kind: str, rows, daily, sleep_sessions) -> None:
+def _collect(kind: str, rows, daily, sleep_sessions, open_day=None) -> None:
     for row in rows:
         day = _day(row.get('day'))
         if day is None:
@@ -139,10 +139,13 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             # Oura's total_calories is the day's whole expenditure, active
             # energy included, so what is left is the basal part.
             total = _number(row.get('total_calories'))
-            if total:
+            # The open day's total is a partial day (800 kcal at 9 am): it would pull the 30-day
+            # means down, so total and basal energy wait for the next sync, as WHOOP's open
+            # cycle does. ``open_day`` is the wearer's local today (see ``_open_day``).
+            if total and (open_day is None or day < open_day):
                 daily['total_energy'][day] = [total]
-            if total and calories is not None and total > calories:
-                daily['basal_energy'][day] = [total - calories]
+                if calories is not None and total > calories:
+                    daily['basal_energy'][day] = [total - calories]
             meters = _number(row.get('equivalent_walking_distance'))
             if meters:
                 daily['distance'][day] = [meters / 1000.0]
@@ -297,7 +300,41 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
     ]
 
 
-def samples_from_documents(documents: dict[str, list], today: date | None = None) -> list[WearableSample]:
+def _open_day(activity, today, now=None) -> date | None:
+    """The day still being lived, in the wearer's own zone, or None when nothing is open.
+
+    Oura's ``day`` is the wearer's local date, so the server's UTC date is the wrong
+    "today" for a user in the evening in the Americas or the morning east of UTC. The
+    zone comes from the offset on the activity documents' own ``timestamp``; without
+    one, only the newest fetched day is held back, and only when it is within a day of
+    the server's date (so it could be today). ``today`` None (a file import) holds
+    nothing back.
+    """
+    if today is None:
+        return None
+    offset = None
+    newest = None
+    for row in activity:
+        day = _day(row.get('day'))
+        if day is None:
+            continue
+        stamp = row.get('timestamp')
+        try:
+            moment = datetime.fromisoformat(stamp.replace('Z', '+00:00')) if isinstance(stamp, str) else None
+        except ValueError:
+            moment = None
+        if newest is None or day >= newest:
+            newest = day
+            offset = moment.utcoffset() if moment is not None and moment.tzinfo else offset
+    if offset is not None:
+        return ((now or datetime.now(dt_timezone.utc)) + offset).date()
+    if newest is not None and newest >= today - timedelta(days=1):
+        return newest
+    return None
+
+
+def samples_from_documents(documents: dict[str, list], today: date | None = None,
+                           now: datetime | None = None) -> list[WearableSample]:
     """Daily samples from what Oura's API returned, by document kind
     (``activity``, ``sleep``, ``spo2``, ``vo2``, ``readiness``): the JSON objects of
     ``daily_activity``, ``sleep``, ``daily_spo2``, ``vO2_max`` and ``daily_readiness``. They are
@@ -305,9 +342,10 @@ def samples_from_documents(documents: dict[str, list], today: date | None = None
     models. A document that is not an object is skipped."""
     daily: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
     sleep_sessions: dict[date, list[dict]] = defaultdict(list)
+    open_day = _open_day([i for i in documents.get('activity') or () if isinstance(i, dict)], today, now)
     for kind, items in documents.items():
         if kind in ('activity', 'sleep', 'spo2', 'vo2', 'readiness'):
-            _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions)
+            _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions, open_day)
     _collect_heartrate([i for i in documents.get('heartrate') or () if isinstance(i, dict)], today, daily)
     _collect_workouts([i for i in documents.get('workout') or () if isinstance(i, dict)], daily)
     return _samples(daily, sleep_sessions)
