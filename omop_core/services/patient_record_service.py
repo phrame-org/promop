@@ -307,7 +307,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 61
+DERIVATION_VERSION = 62
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -8655,7 +8655,12 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
     pr = patient_info.progesterone_receptor_status
     her2 = patient_info.her2_status
     patient_info.tnbc_status = _derive_tnbc_status(er, pr, her2)
-    patient_info.hr_status = _derive_hr_status(er, pr)
+    # An explicit imported HR assessment wins over a missing or inconclusive
+    # ER/PR derivation; clearing an input already cleared hr_status in
+    # recompute_patient_record_fields before reaching here.
+    derived_hr = _derive_hr_status(er, pr)
+    if not (derived_hr in (None, 'Unknown') and patient_info.hr_status):
+        patient_info.hr_status = derived_hr
 
     # Metastatic status — True when M stage is M1
     m_stage = patient_info.distant_metastasis_stage

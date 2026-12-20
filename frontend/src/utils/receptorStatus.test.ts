@@ -2,8 +2,21 @@ import { describe, expect, it } from 'vitest';
 import {
   HER2_LOW, RECEPTOR_EQUIVOCAL, RECEPTOR_NEGATIVE, RECEPTOR_POSITIVE,
   RECEPTOR_POSITIVE_HIGH, RECEPTOR_POSITIVE_LOW, RECEPTOR_UNKNOWN,
-  deriveHrStatus, deriveTnbcStatus,
+  deriveHrStatus, deriveTnbcStatus, normalizeReceptorStatus,
 } from './receptorStatus';
+
+describe('normalizeReceptorStatus', () => {
+  it.each([
+    ['ER+ with low expression', 'er', RECEPTOR_POSITIVE_LOW],
+    ['er_plus_with_hi_exp', 'er', RECEPTOR_POSITIVE_HIGH],
+    ['PR+ low expression', 'pr', RECEPTOR_POSITIVE_LOW],
+    ['HER2 low', 'her2', HER2_LOW],
+    ['HER2-low', 'her2', HER2_LOW],
+    ['Indeterminate', 'her2', RECEPTOR_EQUIVOCAL],
+  ] as const)('normalizes %s for %s', (value, kind, expected) => {
+    expect(normalizeReceptorStatus(value, kind)).toBe(expected);
+  });
+});
 
 describe('deriveHrStatus', () => {
   it.each([

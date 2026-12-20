@@ -35,7 +35,7 @@
       "expression": "histOptions",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
         "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "histologic_type",
@@ -48,7 +48,7 @@
       "expression": "txOutcomeOptions.length ? txOutcomeOptions.map((o: { value: string }) => o.value) : []",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
         "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "post_transformation_outcome",
@@ -61,7 +61,7 @@
       "expression": "myelomaTypeOptions.length ? myelomaTypeOptions.map((o: { value: string }) => o.value) : MYELOMA_TYPE_OPTIONS",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
         "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "myeloma_type",
@@ -74,7 +74,7 @@
       "expression": "sctTypeOptions.length ? sctTypeOptions.map((o: { value: string }) => o.value) : STEM_CELL_TRANSPLANT_OPTIONS",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
         "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "stem_cell_transplant_history",
@@ -87,7 +87,7 @@
       "expression": "sctEligibilityOptions.length ? sctEligibilityOptions.map((o: { value: string }) => o.value) : SCT_ELIGIBILITY_OPTIONS",
       "kind": "lookup_titles",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
         "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
       },
       "field": "sct_eligibility",

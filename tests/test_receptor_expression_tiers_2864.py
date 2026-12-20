@@ -4,12 +4,14 @@ Covers the new vocabulary/FieldChoice rows from migration 0417, preservation
 through entry, OMOP projection and refresh (including HER2-low distinct from
 Equivocal), legacy values from migrations 0196/0197, and the HR/TNBC tables.
 """
+from datetime import date
+
 import pytest
 from rest_framework.test import APIClient
 
 from omop_core.models import (
     EstrogenReceptorStatus, FieldChoice, FieldChoiceAlias,
-    FieldConceptMapping, Her2Status, Measurement, PatientRecord,
+    FieldConceptMapping, Her2Status, Measurement, Observation, PatientRecord,
     ProgesteroneReceptorStatus,
 )
 from omop_core.services.patient_record_service import (
@@ -20,9 +22,11 @@ from omop_core.services.receptor_status import (
     UNKNOWN, derive_hr_status, derive_tnbc_status, normalize_receptor_status,
 )
 from omop_core.services.write_descriptor import answer_options
+from omop_core.signals import suppress_patient_record_refresh
 from patient_portal.models import Identity
 from tests.factories import (
-    ConceptFactory, MeasurementFactory, PatientRecordFactory, PersonFactory,
+    ConceptFactory, MeasurementFactory, ObservationFactory, PatientRecordFactory,
+    PersonFactory,
 )
 from tests.migration_utils import run_data_migration
 
@@ -97,6 +101,13 @@ def test_migration_adds_vocab_choices_aliases_and_normalises_legacy_records():
         progesterone_receptor_status='PR+ with high expression',
         her2_status='HER2 low',
     )
+    # The old reader title-cased unrecognized values before storing them.
+    title_cased = PatientRecord.objects.create(
+        person=PersonFactory(),
+        estrogen_receptor_status='Er+ With Low Expression',
+        progesterone_receptor_status='Pr+ With High Expression',
+        her2_status='Her2 Low',
+    )
     seed_loinc_choices_and_mappings()
 
     assert set(EstrogenReceptorStatus.objects.filter(
@@ -136,6 +147,10 @@ def test_migration_adds_vocab_choices_aliases_and_normalises_legacy_records():
     assert record.estrogen_receptor_status == POSITIVE_LOW
     assert record.progesterone_receptor_status == POSITIVE_HIGH
     assert record.her2_status == HER2_LOW
+    title_cased.refresh_from_db()
+    assert title_cased.estrogen_receptor_status == POSITIVE_LOW
+    assert title_cased.progesterone_receptor_status == POSITIVE_HIGH
+    assert title_cased.her2_status == HER2_LOW
 
     # Replaying the data migration is idempotent.
     before = (
@@ -193,6 +208,20 @@ def test_enforced_descriptor_options_offer_every_new_choice():
     ('Indeterminate', 'her2', EQUIVOCAL),
 ])
 def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expected):
+    assert normalize_receptor_status(raw, kind) == expected
+
+
+@pytest.mark.parametrize('raw,expected', [
+    ('HER2 positive (see below)', POSITIVE),
+    ('HER2 positive, low grade tumor', POSITIVE),
+    ('ER positive, low-grade tumor', POSITIVE),
+    ('Positive with low expression (IHC 10%)', POSITIVE_LOW),
+    ('Positive with high expression', POSITIVE_HIGH),
+    ('ER+ with low expression', POSITIVE_LOW),
+    ('ER+ with high expression', POSITIVE_HIGH),
+])
+def test_expression_tokens_match_the_whole_word_only(raw, expected):
+    kind = 'her2' if raw.startswith('HER2') else 'er'
     assert normalize_receptor_status(raw, kind) == expected
 
 
@@ -360,6 +389,43 @@ def test_derived_hr_and_tnbc_are_written_on_record(
     _compute_derived_fields(record)
     assert record.hr_status == expected_hr
     assert record.tnbc_status is expected_tnbc
+
+
+def test_refresh_preserves_explicit_hr_assessment_without_receptors():
+    person = PersonFactory()
+    record = PatientRecord.objects.create(person=person, disease='Breast cancer')
+    breast = ConceptFactory(
+        concept_code='C50.9', concept_name='Breast cancer',
+        vocabulary__vocabulary_id='ICD10CM',
+    )
+    from tests.test_phr_read_model import condition
+    diagnosis = condition(record, breast, '2024-01-01')
+    event = ConceptFactory(
+        vocabulary__vocabulary_id='CDM', domain__domain_id='Metadata',
+        concept_code='CDM183', concept_name='condition_occurrence.condition_occurrence_id',
+    )
+    concept = ConceptFactory(
+        concept_code='310871000000100', vocabulary__vocabulary_id='SNOMED',
+        domain__domain_id='Observation', concept_name='Hormone receptor status',
+    )
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=person, observation_concept=concept,
+            observation_source_value='310871000000100',
+            observation_date=date(2024, 1, 1), value_as_string='HR+',
+            observation_event_id=diagnosis.pk,
+            obs_event_field_concept=event,
+        )
+    for code, value in (('16112-5', EQUIVOCAL), ('16113-3', UNKNOWN)):
+        MeasurementFactory(
+            person=person, measurement_concept=unit_concept(code),
+            measurement_source_value=code, value_as_string=value,
+        )
+
+    record = refresh_patient_record(person)
+    assert record.estrogen_receptor_status == EQUIVOCAL
+    assert record.progesterone_receptor_status == UNKNOWN
+    assert record.hr_status == 'HR+'
 
 
 def test_refresh_applies_hr_and_tnbc_rules_to_tiered_and_her2_low_results():

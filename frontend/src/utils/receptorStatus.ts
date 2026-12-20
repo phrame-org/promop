@@ -19,18 +19,96 @@ const ER_PR_POSITIVE = new Set([
   RECEPTOR_POSITIVE_HIGH,
 ]);
 
-function canonical(value: unknown): string | null {
+const LOW_ALIASES = new Set([
+  'positive with low expression',
+  'positive low expression',
+  'positive low',
+  'er+ with low expression',
+  'pr+ with low expression',
+  'er+ low expression',
+  'pr+ low expression',
+  'er plus with low expression',
+  'pr plus with low expression',
+  'er plus with low exp',
+  'pr plus with low exp',
+  'er plus low expression',
+  'pr plus low expression',
+  'er+ low',
+  'pr+ low',
+]);
+const HIGH_ALIASES = new Set([
+  'positive with high expression',
+  'positive with hi expression',
+  'positive high expression',
+  'positive high',
+  'er+ with high expression',
+  'pr+ with high expression',
+  'er+ with hi expression',
+  'pr+ with hi expression',
+  'er+ high expression',
+  'pr+ high expression',
+  'er plus with high expression',
+  'pr plus with high expression',
+  'er plus with hi expression',
+  'pr plus with hi expression',
+  'er plus with hi exp',
+  'pr plus with hi exp',
+  'er plus high expression',
+  'pr plus high expression',
+  'er+ high',
+  'pr+ high',
+]);
+const HER2_LOW_ALIASES = new Set(['her2 low', 'her2-low', 'her2 low expression']);
+const NEGATIVE_ALIASES = new Set([
+  'negative', 'er-', 'pr-', 'her2-', 'er minus', 'pr minus', 'her2 minus',
+]);
+const POSITIVE_ALIASES = new Set([
+  'positive', 'er+', 'pr+', 'her2+', 'er plus', 'pr plus', 'her2 plus',
+]);
+const EQUIVOCAL_ALIASES = new Set(['equivocal', 'indeterminate']);
+const LOW_PHRASE = /\blow\s+(?:expression|exp)\b/;
+const HIGH_PHRASE = /\bhigh\s+(?:expression|exp)\b/;
+const HER2_LOW_PHRASE = /\bher2\s+low\b/;
+
+function fold(value: unknown): string {
+  return String(value).trim().toLowerCase().replace(/[\s_]+/g, ' ').trim();
+}
+
+export function normalizeReceptorStatus(
+  value: unknown,
+  kind: 'er' | 'pr' | 'her2',
+): string | null {
   if (value === undefined || value === null) return null;
   const text = String(value).trim();
-  return text ? text : null;
+  if (!text) return null;
+  const folded = fold(text);
+  if (kind === 'her2') {
+    if (HER2_LOW_ALIASES.has(folded)) return HER2_LOW;
+    if (HER2_LOW_PHRASE.test(folded.replace(/-/g, ' '))) return HER2_LOW;
+  } else {
+    const otherAxis = kind === 'er'
+      ? folded.startsWith('pr+') || folded.startsWith('pr plus')
+      : folded.startsWith('er+') || folded.startsWith('er plus');
+    if (!otherAxis) {
+      const positive = /\bpositive\b/.test(folded) || /\bplus\b/.test(folded)
+        || folded.startsWith('er+') || folded.startsWith('pr+');
+      if (LOW_ALIASES.has(folded) || (LOW_PHRASE.test(folded) && positive)) return RECEPTOR_POSITIVE_LOW;
+      if (HIGH_ALIASES.has(folded) || (HIGH_PHRASE.test(folded) && positive)) return RECEPTOR_POSITIVE_HIGH;
+    }
+  }
+  if (POSITIVE_ALIASES.has(folded) || /\bpositive\b/.test(folded)) return RECEPTOR_POSITIVE;
+  if (NEGATIVE_ALIASES.has(folded) || /\bnegative\b/.test(folded)) return RECEPTOR_NEGATIVE;
+  if (EQUIVOCAL_ALIASES.has(folded) || /\bequivocal\b/.test(folded)) return RECEPTOR_EQUIVOCAL;
+  if (/\bunknown\b/.test(folded)) return RECEPTOR_UNKNOWN;
+  return text;
 }
 
 export function deriveHrStatus(
   erValue: unknown,
   prValue: unknown,
 ): string | null {
-  const er = canonical(erValue);
-  const pr = canonical(prValue);
+  const er = normalizeReceptorStatus(erValue, 'er');
+  const pr = normalizeReceptorStatus(prValue, 'pr');
   if (er === null && pr === null) return null;
   const values = [er, pr];
   if (values.includes(RECEPTOR_POSITIVE_HIGH)) return 'HR+ with high expression';
@@ -53,9 +131,9 @@ export function deriveTnbcStatus(
   prValue: unknown,
   her2Value: unknown,
 ): boolean | null {
-  const er = canonical(erValue);
-  const pr = canonical(prValue);
-  const her2 = canonical(her2Value);
+  const er = normalizeReceptorStatus(erValue, 'er');
+  const pr = normalizeReceptorStatus(prValue, 'pr');
+  const her2 = normalizeReceptorStatus(her2Value, 'her2');
   if (
     (er !== null && ER_PR_POSITIVE.has(er))
     || (pr !== null && ER_PR_POSITIVE.has(pr))

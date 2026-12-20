@@ -33,13 +33,13 @@
         "frontend/src/components/PatientInfo/controls/SelectControl.tsx": "de4d156879b3a60a4824ece67887729b5554267b02d93db3abfa89ed6c2350ee",
         "frontend/src/components/PatientInfo/controls/TextNumberControl.tsx": "01eb07b0188826508325235806ce3a8b9a98a2ea81661a92c184cb0772647297",
         "frontend/src/components/PatientInfo/fieldMappingLinks.ts": "155988ca6db9af135ad8c5780613aea36edc78f319256c466a8ce625bfaf3e2f",
-        "frontend/src/components/PatientInfo/patientConstants.ts": "1f370886b6a38ee388b56836791dd889e45ac4ca754e01f2e0ac43060db91a6f",
+        "frontend/src/components/PatientInfo/patientConstants.ts": "8d794e74188c30b41c01465f4965d4853d8f97f5060c4417b89dd6d585c9babc",
         "frontend/src/components/PatientInfo/provisional.ts": "8d33bbcca21c315f6d95c1367e2a8449d280f3385b1ffc18fb1e2d89542fc83f",
         "frontend/src/components/PatientInfo/provisionalConfirm.ts": "fdf262a289da8f90957611bdfcdbeecb53ac379984cf62d0798124a021354feb",
         "frontend/src/components/PatientInfo/tabs/BehaviorTab.roundtrip.itest.tsx": "821de9f08397cb1f71d491a21d6994bb92b266cc56e2bd84f599730e5aa6921c",
         "frontend/src/components/PatientInfo/tabs/BehaviorTab.tsx": "549a7f614f46729a4333e49af596a71962015890ef764510a17b0869b02b5c5b",
         "frontend/src/components/PatientInfo/tabs/ClinicalSummaryTab.tsx": "7b9ca36df36db34a246d99162d677a67a696295a14c9323a834aea6baf77d555",
-        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+        "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
         "frontend/src/components/PatientInfo/tabs/GarminAccountLink.tsx": "abcb1e03c5cc3e360217710af6f564286d1ce85f9d3a9cf074dc7512f54f19a6",
         "frontend/src/components/PatientInfo/tabs/GarminConnectSync.tsx": "cd71de12ba4ab6b0be54063417239e83165cc1796b579ffc2e3252efc4b347ad",
         "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
@@ -58,7 +58,7 @@
         "frontend/src/components/PatientInfo/tabs/wearableMetricContext.ts": "9276b29e2aa60c413e12cfd3f3edef5daaebe53017a7a309d71d64156df7938f",
         "frontend/src/components/PatientInfo/tabs/wearableResult.ts": "43aaff3a461177afd8ee4dbfd5546e42a44082c0a803d536201d3559a00b46f8",
         "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9",
-        "omop_core/data/field_inventory_frontend_providers.json": "99a0aea29d08dc25a9958f9972405e0f0017bad496bc1ea0ec0a36ac9ca09538",
+        "omop_core/data/field_inventory_frontend_providers.json": "13b0070e079cfe613149d3acf2261b52ed3ad9b641abc372f5a7536dadf1fea0",
         "omop_core/data/genomics_catalog_v1.json": "8fba62ada44d05eaf54d2eb3d3f7f33926b8af2d6f9b52310317f7e5ce0c28d1",
         "omop_core/management/commands/export_cancerbot_reference_options.py": "7f02d74d67345501b30a31a381122abeac3e7e49185cedf70c52d191f05f7973",
         "omop_core/management/commands/export_field_mapping_inventory.py": "9c3f987ea98f492506ac4914736fa5fd07f14188983011d5c55957dce4e9299d",
@@ -684439,7 +684439,7 @@
       "frontend/src/components/PatientInfo/FlipiAssessment.tsx": "2b0ba0fc99ed0eb8705128dbc185866a7033dd7357c2690fff81312d1021ee8c",
       "frontend/src/components/PatientInfo/GelfAssessment.tsx": "8c9d519bc784a50d1b0b856eb8f8fba7901d9836b1ad5cd11ba2e68dc69c0d7c",
       "frontend/src/components/PatientInfo/GenomicsFindings.tsx": "c81c52e2203a92cfe30c018b522ac90ee19daa1721a92eb2af07781025fcf108",
-      "frontend/src/components/PatientInfo/patientConstants.ts": "1f370886b6a38ee388b56836791dd889e45ac4ca754e01f2e0ac43060db91a6f",
+      "frontend/src/components/PatientInfo/patientConstants.ts": "8d794e74188c30b41c01465f4965d4853d8f97f5060c4417b89dd6d585c9babc",
       "frontend/src/components/PatientInfo/PreexistingConditionsAnswer.tsx": "8079741b08a27806c500c307c899be89646b21a647775bc3ad47d20705cb8465",
       "frontend/src/components/PatientInfo/provisional.ts": "8d33bbcca21c315f6d95c1367e2a8449d280f3385b1ffc18fb1e2d89542fc83f",
       "frontend/src/components/PatientInfo/ProvisionalBadge.tsx": "8abecb3cf49b28ddd181dfcc33d61ddfbdac27d1c8f8a18237cc0fafdeccceca",
@@ -684450,7 +684450,7 @@
       "frontend/src/components/PatientInfo/tabs/BehaviorTab.roundtrip.itest.tsx": "821de9f08397cb1f71d491a21d6994bb92b266cc56e2bd84f599730e5aa6921c",
       "frontend/src/components/PatientInfo/tabs/BehaviorTab.tsx": "549a7f614f46729a4333e49af596a71962015890ef764510a17b0869b02b5c5b",
       "frontend/src/components/PatientInfo/tabs/ClinicalSummaryTab.tsx": "7b9ca36df36db34a246d99162d677a67a696295a14c9323a834aea6baf77d555",
-      "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+      "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
       "frontend/src/components/PatientInfo/tabs/GarminAccountLink.tsx": "abcb1e03c5cc3e360217710af6f564286d1ce85f9d3a9cf074dc7512f54f19a6",
       "frontend/src/components/PatientInfo/tabs/GarminConnectSync.tsx": "cd71de12ba4ab6b0be54063417239e83165cc1796b579ffc2e3252efc4b347ad",
       "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
@@ -684868,6 +684868,8 @@
         "parent_keys": [],
         "values": [
           "Positive",
+          "Positive with low expression",
+          "Positive with high expression",
           "Negative",
           "Equivocal",
           "Unknown"
@@ -684875,12 +684877,14 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 103,
+        "line": 110,
         "name": "PR_OPTIONS",
         "root_name": "PR_OPTIONS",
         "parent_keys": [],
         "values": [
           "Positive",
+          "Positive with low expression",
+          "Positive with high expression",
           "Negative",
           "Equivocal",
           "Unknown"
@@ -684888,20 +684892,21 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 104,
+        "line": 118,
         "name": "HER2_OPTIONS",
         "root_name": "HER2_OPTIONS",
         "parent_keys": [],
         "values": [
           "Positive",
           "Negative",
+          "HER2-low",
           "Equivocal",
           "Unknown"
         ]
       },
       {
         "file": "frontend/src/components/PatientInfo/patientConstants.ts",
-        "line": 105,
+        "line": 120,
         "name": "HR_OPTIONS",
         "root_name": "HR_OPTIONS",
         "parent_keys": [],
@@ -685723,6 +685728,19 @@
           "stable",
           "declining",
           "insufficient_data"
+        ]
+      },
+      {
+        "file": "frontend/src/components/PatientInfo/patientConstants.ts",
+        "line": 119,
+        "name": "ANDROGEN_RECEPTOR_OPTIONS",
+        "root_name": "ANDROGEN_RECEPTOR_OPTIONS",
+        "parent_keys": [],
+        "values": [
+          "Positive",
+          "Negative",
+          "Equivocal",
+          "Unknown"
         ]
       }
     ],
@@ -688278,7 +688296,7 @@
         "expression": "histOptions",
         "kind": "lookup_titles",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
           "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
         },
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -688308,7 +688326,7 @@
         "expression": "txOutcomeOptions.length ? txOutcomeOptions.map((o: { value: string }) => o.value) : []",
         "kind": "lookup_titles",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
           "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
         },
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -688332,7 +688350,7 @@
         "expression": "myelomaTypeOptions.length ? myelomaTypeOptions.map((o: { value: string }) => o.value) : MYELOMA_TYPE_OPTIONS",
         "kind": "lookup_titles",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
           "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
         },
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -688362,7 +688380,7 @@
         "expression": "sctTypeOptions.length ? sctTypeOptions.map((o: { value: string }) => o.value) : STEM_CELL_TRANSPLANT_OPTIONS",
         "kind": "lookup_titles",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
           "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
         },
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",
@@ -688383,7 +688401,7 @@
         "expression": "sctEligibilityOptions.length ? sctEligibilityOptions.map((o: { value: string }) => o.value) : SCT_ELIGIBILITY_OPTIONS",
         "kind": "lookup_titles",
         "sources": {
-          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "e3d94ff2f69e65510700e0f2897f68dd0d1ab04fcd0ce423d2698a760556f7eb",
+          "frontend/src/components/PatientInfo/tabs/DiseaseTab.tsx": "0bb48030488cb012111c751e20e6693c8d3834dba4160f2bafa360df91343e10",
           "frontend/src/hooks/useVocabulary.ts": "153f19f91a2c7e3b01957b5bd89c97b601913dc543eb2665faebd3501aa5c135"
         },
         "reason": "useVocabulary title values when the reference result is nonempty, otherwise the stated fallback; ClinicalField descriptor options have final precedence.",

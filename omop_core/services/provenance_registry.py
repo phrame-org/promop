@@ -532,7 +532,10 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
         lookup_strategy="composite",
         extractor="_compute_derived_fields",
         selection_rule="composite",
-        description="HR+ if ER+ or PR+; HR- if both negative",
+        description=(
+            "Derived from ER/PR: HR+ if either is positive; HR+ with high/low "
+            "expression carries the expression tier; HR- if both negative"
+        ),
         constituent_fields=["estrogen_receptor_status", "progesterone_receptor_status"],
     ),
     "metastatic_status": FieldProvenance(

@@ -43,6 +43,7 @@ vi.mock('@/components/PatientInfo/tabs/BehaviorTab', () => ({
   }) => (
     <>
       <span>TNBC: {String(formData.tnbc_status)}</span>
+      <span>HR: {String(formData.hr_status)}</span>
       <button onClick={() => onChange('estrogen_receptor_status', 'Negative')}>Set ER negative</button>
       <button onClick={onRefresh}>Refresh patient</button>
     </>
@@ -254,6 +255,25 @@ describe('PatientDetail — a server refresh on the same patient', () => {
       expect(lastPatch()?.body).toEqual({ estrogen_receptor_status: 'Negative' });
       fireEvent.click(screen.getByRole('button', { name: 'Refresh patient' }));
       await waitFor(() => expect(screen.getByText('TNBC: true')).toBeInTheDocument());
+    } finally {
+      RECORDS['101'] = original;
+    }
+  });
+
+  it('keeps approved HR when a receptor input is provisional', async () => {
+    const original = RECORDS['101'];
+    RECORDS['101'] = {
+      ...original,
+      estrogen_receptor_status: 'Positive with low expression',
+      progesterone_receptor_status: 'Negative',
+      her2_status: 'Negative',
+      hr_status: 'HR+',
+      provisional_fields: { progesterone_receptor_status: 70 },
+    };
+    try {
+      await renderAt('101');
+      fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
+      expect(screen.getByText('HR: HR+')).toBeInTheDocument();
     } finally {
       RECORDS['101'] = original;
     }

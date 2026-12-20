@@ -50,6 +50,9 @@ HER2_CHOICES = (
 )
 
 _SPACE_RE = re.compile(r'[\s_]+')
+_LOW_PHRASE_RE = re.compile(r'\blow\s+(?:expression|exp)\b')
+_HIGH_PHRASE_RE = re.compile(r'\bhigh\s+(?:expression|exp)\b')
+_HER2_LOW_RE = re.compile(r'\bher2\s+low\b')
 
 _LOW_ALIASES = frozenset({
     'positive with low expression',
@@ -127,6 +130,19 @@ def _folded(text: str) -> str:
     return ' '.join(_SPACE_RE.sub(' ', text.strip().casefold()).split())
 
 
+def _has_word(folded: str, word: str) -> bool:
+    return re.search(rf'\b{re.escape(word)}\b', folded) is not None
+
+
+def _other_axis(folded: str, kind: str | None) -> bool:
+    """Whether a label names the other ER/PR receptor than *kind*."""
+    if kind == ER:
+        return folded.startswith(('pr+', 'pr plus'))
+    if kind == PR:
+        return folded.startswith(('er+', 'er plus'))
+    return False
+
+
 def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     """Return the canonical receptor answer for *raw*, or None for blank.
 
@@ -144,35 +160,28 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
         return None
     folded = _folded(text)
 
-    if folded in _LOW_ALIASES:
-        return POSITIVE_LOW
-    if folded in _HIGH_ALIASES:
-        return POSITIVE_HIGH
-    if folded in _HER2_LOW_ALIASES:
-        return HER2_LOW
+    if kind in (None, HER2):
+        if folded in _HER2_LOW_ALIASES:
+            return HER2_LOW
+        hyphen_folded = ' '.join(folded.replace('-', ' ').split())
+        if _HER2_LOW_RE.search(hyphen_folded):
+            return HER2_LOW
+    if kind != HER2 and not _other_axis(folded, kind):
+        positive = (_has_word(folded, 'positive')
+                    or _has_word(folded, 'plus')
+                    or folded.startswith(('er+', 'pr+')))
+        if folded in _LOW_ALIASES or (_LOW_PHRASE_RE.search(folded) and positive):
+            return POSITIVE_LOW
+        if folded in _HIGH_ALIASES or (_HIGH_PHRASE_RE.search(folded) and positive):
+            return POSITIVE_HIGH
 
-    if ('low' in folded
-            and ('positive' in folded or 'plus' in folded
-                 or folded.startswith(('er+', 'pr+')))
-            and not (kind == HER2 and 'her2' in folded)):
-        return POSITIVE_LOW
-    if ('high' in folded
-            and ('positive' in folded or 'plus' in folded
-                 or folded.startswith(('er+', 'pr+')))
-            and not (kind == HER2 and 'her2' in folded)):
-        return POSITIVE_HIGH
-    if kind == HER2 and 'her2' in folded and 'low' in folded:
-        return HER2_LOW
-    if 'her2' in folded and 'low' in folded:
-        return HER2_LOW
-
-    if folded in _POSITIVE_ALIASES or 'positive' in folded:
+    if folded in _POSITIVE_ALIASES or _has_word(folded, 'positive'):
         return POSITIVE
-    if folded in _NEGATIVE_ALIASES or 'negative' in folded:
+    if folded in _NEGATIVE_ALIASES or _has_word(folded, 'negative'):
         return NEGATIVE
-    if folded in _EQUIVOCAL_ALIASES or 'equivocal' in folded:
+    if folded in _EQUIVOCAL_ALIASES or _has_word(folded, 'equivocal'):
         return EQUIVOCAL
-    if folded in _UNKNOWN_ALIASES or 'unknown' in folded:
+    if folded in _UNKNOWN_ALIASES or _has_word(folded, 'unknown'):
         return UNKNOWN
     return text.title()
 

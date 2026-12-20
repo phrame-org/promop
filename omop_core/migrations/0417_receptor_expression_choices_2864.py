@@ -144,17 +144,31 @@ def _ensure_alias(apps, choice, alias):
 
 
 def _remap_records(apps, field_name, mapping):
+    import logging
+
+    logger = logging.getLogger(__name__)
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
+    folded = {_fold(key): value for key, value in mapping.items()}
     records = PatientRecord.objects.exclude(
         **{f'{field_name}__isnull': True},
-    ).exclude(**{field_name: ''})
+    ).exclude(**{field_name: ''}).only('pk', field_name)
     changed = []
-    for record in records.iterator():
+    for record in records.iterator(chunk_size=1000):
         current = getattr(record, field_name)
-        target = mapping.get(current)
-        if target is not None and target != current:
+        target = mapping.get(current) or folded.get(_fold(current))
+        if target is None:
+            if current not in mapping.values():
+                logger.warning(
+                    'PatientRecord %s has unrecognized %s %r; preserving as-is.',
+                    record.pk, field_name, current,
+                )
+            continue
+        if target != current:
             setattr(record, field_name, target)
             changed.append(record)
+            if len(changed) >= 1000:
+                PatientRecord.objects.bulk_update(changed, [field_name])
+                changed = []
     if changed:
         PatientRecord.objects.bulk_update(changed, [field_name])
 
@@ -175,28 +189,12 @@ def add_receptor_choices(apps, schema_editor):
     _remap_records(apps, 'her2_status', _HER2_VALUE_REMAP)
 
 
-def remove_receptor_choices(apps, schema_editor):
-    for model_name, codes in (
-        ('EstrogenReceptorStatus', [code for code, _ in _ER_PR_NEW_VOCAB]),
-        ('ProgesteroneReceptorStatus', [code for code, _ in _PR_NEW_VOCAB]),
-        ('Her2Status', [code for code, _ in _HER2_NEW_VOCAB]),
-    ):
-        Model = apps.get_model('omop_core', model_name)
-        Model.objects.filter(code__in=codes).delete()
-
-    FieldChoice = apps.get_model('omop_core', 'FieldChoice')
-    for field_name, entries in _FIELD_CHOICES.items():
-        FieldChoice.objects.filter(
-            field_name=field_name,
-            context_key='',
-            code__in=[code for code, _d, _a, _s in entries],
-        ).delete()
-
-
 class Migration(migrations.Migration):
 
     dependencies = [('omop_core', '0416_conditionprojection')]
 
     operations = [
-        migrations.RunPython(add_receptor_choices, remove_receptor_choices),
+        # Additive data plus legacy remapping; rolling back cannot reconstruct
+        # whether a choice pre-existed or restore collapsed old values.
+        migrations.RunPython(add_receptor_choices, migrations.RunPython.noop),
     ]
