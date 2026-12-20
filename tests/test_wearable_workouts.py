@@ -102,3 +102,19 @@ def test_idless_phone_workouts_with_equal_times_stay_apart():
     a = workouts.from_phone({**base, 'type': 'running', 'source': {'appId': 'a'}}, 'android')
     b = workouts.from_phone({**base, 'type': 'cycling', 'source': {'appId': 'b'}}, 'android')
     assert a.external_id != b.external_id
+
+
+def test_an_idless_phone_workout_keeps_one_identity_across_syncs():
+    item = {'startDate': '2026-12-01T07:00:00Z', 'endDate': '2026-12-01T07:30:00Z', 'type': 'Running',
+            'source': {'name': 'Watch', 'appId': 'a', 'version': '1'}}
+    other = {**item, 'source': {'appId': 'a', 'version': '2', 'name': 'Watch'}}
+    assert workouts.from_phone(item, 'android').external_id == workouts.from_phone(other, 'android').external_id
+    bare = {'startDate': item['startDate'], 'endDate': item['endDate']}
+    assert workouts.from_phone(bare, 'android').external_id == workouts.from_phone(bare, 'android').external_id
+
+
+def test_garmin_gmt_start_wins_over_the_local_one():
+    [draft] = workouts.from_garmin([{'activityId': 6, 'activityType': {'typeKey': 'running'},
+                                     'startTimeGMT': '2026-12-01 12:00:00', 'startTimeLocal': '2026-12-01 07:00:00',
+                                     'duration': 1800}])
+    assert draft.start == datetime(2026, 12, 1, 12, 0, tzinfo=tz.utc)

@@ -118,8 +118,11 @@ def from_phone(item, device_type: str) -> WorkoutDraft | None:
     pick = lambda *names: next((v for n in names for v in (figures.get(n), item.get(n)) if v is not None), None)  # noqa: E731
     identity = item.get('id')
     if not isinstance(identity, str) or not identity.strip():
-        kind = item.get('type') or item.get('activityType') or ''
-        identity = hashlib.sha256(f'{start}|{end}|{kind}|{item.get("source")}'.encode()).hexdigest()[:32]
+        kind = slug(item.get('type') or item.get('activityType'))
+        src = item.get('source') if isinstance(item.get('source'), dict) else {}
+        # Only stable text goes into the identity: never a dict's repr (key order, extra keys).
+        app = '|'.join(str(src.get(k) or '').strip() for k in ('appId', 'name'))
+        identity = hashlib.sha256(f'{start}|{end}|{kind}|{app}'.encode()).hexdigest()[:32]
     return _draft(
         PHONE_SOURCE.get(device_type, HEALTH_CONNECT), identity,
         item.get('type') or item.get('activityType'), start, end,
@@ -164,7 +167,7 @@ def from_whoop(records) -> list[WorkoutDraft]:
 
 def from_garmin(activities) -> list[WorkoutDraft]:
     """Garmin Connect's activity search: ``activityId``, ``activityName``, ``activityType.typeKey``,
-    ``startTimeGMT``, ``duration`` (s), ``distance`` (m), ``calories``, ``averageHR``, ``maxHR``."""
+    ``startTimeGMT`` (else ``startTimeLocal``, read as UTC), ``duration`` (s), ``distance`` (m), ``calories``, ``averageHR``, ``maxHR``."""
     out = []
     for item in activities if isinstance(activities, list) else ():
         if not isinstance(item, dict):
