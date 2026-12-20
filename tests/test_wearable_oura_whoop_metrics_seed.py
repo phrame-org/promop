@@ -93,6 +93,8 @@ STORED_ONLY = {
 
 
 def test_every_stored_only_metric_has_a_unit_and_bounds():
+    # Intended: adding a stored-only metric fails this equality until its expected unit and
+    # bounds are written into STORED_ONLY above, so a new metric cannot skip the check.
     assert set(WEARABLE_DEVICE_ONLY_METRICS) == set(STORED_ONLY)
     for key, (unit, bounds) in STORED_ONLY.items():
         assert WEARABLE_DEVICE_ONLY_UNITS[key] == unit, key

@@ -939,8 +939,7 @@ Design choices:
 **Not available through the SDK**, so nothing is mapped: exercise minutes,
 stand minutes, walking heart rate average, environmental and headphone audio
 levels, AFib burden and ECG. (Exercise minutes and walking heart rate arrive
-only from an `export.zip`. The web no longer shows or sends the exercise-minutes
-30-day field, #3290; the server still stores it.)
+only from an `export.zip`.)
 
 **What a phone sends that is not read** is counted per HealthKit type on the
 connection (`unrecognized_types`: records, first and last seen; no values) and
@@ -1058,7 +1057,9 @@ be a decision about what a sample means, and is not made here.
 ### Tracing a 30-day value to its rows (#2887)
 
 Each 30-day value on the Wearables tab has a chart icon, and for a reader who
-has the OMOP tab a link to the rows behind it. `GET
+has the OMOP tab a link to the rows behind it.
+The Wearables tab no longer shows the exercise-minutes field (#3290), and the Clinical Summary
+no longer sends it; the server still stores it. `GET
 /api/v1/patient-records/<id>/wearable-metric/?field=<30-day field>`
 (`omop_core/services/wearable_metric_series.py`) returns the metric's daily
 values (the newest 365 days, oldest first, each with its row count and whether

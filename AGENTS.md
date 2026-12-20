@@ -1634,8 +1634,10 @@ since the phone sync stores them under the same concepts.
   required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
   **An existing instance needs `manage.py seed_wearable_device_mappings` run once** after the deploy, and a
   curator must approve the proposed mappings: until both happen the two new 30-day fields stay blank and
-  nothing fails visibly, so put the step on the deploy checklist. Oura's `total_calories` for today is
-  skipped (a partial day would pull the mean down), as WHOOP's open cycle is.
+  nothing fails visibly, so put the step on the deploy checklist. Oura's `total_calories` for the open day is
+  skipped, and so is the basal energy taken from it (a partial day would pull both means down), as WHOOP's
+  open cycle is. The open day is the wearer's local today, read from the offset on the activity documents'
+  `timestamp`; with no offset only the newest fetched day within a day of the server's date is held back.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
   before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
   tab says so. A refused series never holds the sync window back (it is not in `unavailable`).
