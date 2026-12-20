@@ -480,6 +480,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         # Match derivation's lock order and serialize the read/modify/write
         # of user_edited_fields as well as same-day OMOP projection.
         patient_info = PatientRecord.objects.select_for_update().get(pk=patient_info.pk)
+        person.refresh_from_db()
         # A blank value for a field the record shows only a proposal on is the user
         # rejecting that proposal (#2671). The record holds nothing to clear, so it
         # is not written as an edit: it is remembered below, and the field leaves
@@ -1477,10 +1478,17 @@ def _project_profile_fields(person, direct_fields, patch_data, patient_info=None
         if detail_value is not None:
             detail_value = normalize_race_detail(detail_value)
         if detail_value is not None:
-            effective_race = (
-                patch_data.get('race')
-                if 'race' in profile_fields else person_race_category(person)
-            )
+            supplied_race = patch_data.get('race')
+            if 'race' in profile_fields:
+                effective_race = supplied_race
+            elif (supplied_race is not None
+                  and not is_other_race(person_race_category(person))):
+                # The record and Person disagree and the request explicitly
+                # supplied the category: project both values together.
+                profile_fields.add('race')
+                effective_race = supplied_race
+            else:
+                effective_race = person_race_category(person)
             if not is_other_race(effective_race):
                 raise ValidationError({
                     'race_other_detail': [

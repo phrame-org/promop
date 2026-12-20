@@ -71,10 +71,13 @@ def purge_unaccepted_invitations(days: int, *, now=None, dry_run: bool = False) 
                     or (inv.person_id, inv.email.lower()) in kept):
                 continue
             restore[inv.person_id] = (inv.email, inv.replaced_email)
-        persons = {
-            p.person_id: p for p in Person.objects.select_for_update().filter(person_id__in=restore)
-            if p.email and p.email.lower() == restore[p.person_id][0].lower()
-        }
+        persons = {}
+        from patient_portal.locks import lock_patient_rows
+        for person in Person.objects.filter(person_id__in=restore).order_by('person_id'):
+            locked = lock_patient_rows(person)
+            if (locked is not None and locked.email
+                    and locked.email.lower() == restore[locked.person_id][0].lower()):
+                persons[locked.person_id] = locked
         result = Purged(invitations=len(ids), emails_cleared=len(persons), persons=sorted(persons))
         if dry_run:
             transaction.set_rollback(True)

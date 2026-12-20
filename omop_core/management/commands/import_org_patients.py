@@ -460,9 +460,6 @@ class Command(BaseCommand):
             if dry_run:
                 try:
                     _normalize_race_fields(person_data, concept_map)
-                    if options['snapshot_patient_record']:
-                        self._filter_patient_record_fields(
-                            patient.get('patient_record') or {})
                 except ValueError as exc:
                     self.stdout.write(self.style.ERROR(f' — ERROR: {exc}'))
                     counts['errors'] += 1
@@ -471,12 +468,21 @@ class Command(BaseCommand):
                 if already_exists and not replace:
                     self.stdout.write(self.style.WARNING(' — would skip (person_id exists)'))
                     counts['skipped'] += 1
-                elif already_exists:
-                    self.stdout.write(f' — would replace')
-                    counts['replaced'] += 1
                 else:
-                    self.stdout.write(' — would import')
-                    counts['imported'] += 1
+                    if options['snapshot_patient_record']:
+                        try:
+                            self._filter_patient_record_fields(
+                                patient.get('patient_record') or {})
+                        except ValueError as exc:
+                            self.stdout.write(self.style.ERROR(f' — ERROR: {exc}'))
+                            counts['errors'] += 1
+                            continue
+                    if already_exists:
+                        self.stdout.write(f' — would replace')
+                        counts['replaced'] += 1
+                    else:
+                        self.stdout.write(' — would import')
+                        counts['imported'] += 1
                 continue
 
             try:
@@ -765,6 +771,8 @@ class Command(BaseCommand):
         dropped with a warning — losing a retired column is recoverable, failing
         the whole import is not.
         """
+        if not isinstance(pr_data, dict):
+            raise ValueError('patient_record must be an object.')
         valid = {
             f.name for f in PatientRecord._meta.get_fields() if hasattr(f, 'column')
         }

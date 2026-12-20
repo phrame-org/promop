@@ -718,6 +718,30 @@ class TestRaceOtherDetail:
         assert record.race_other_detail is None
         assert person.race_other_detail is None
 
+    def test_native_explicit_race_pair_repairs_diverged_person(
+        self, staff_client, person,
+    ):
+        person.race_source_value = 'White'
+        person.race_concept = resolve_concept('race', 'White')
+        person.save(update_fields=['race_source_value', 'race_concept'])
+        record = PatientRecord.objects.get(person=person)
+        record.race = 'Other Race'
+        record.race_other_detail = None
+        record.save(update_fields=['race', 'race_other_detail'])
+
+        resp = _patch(
+            staff_client, person,
+            {'race': 'Other Race', 'race_other_detail': 'Anyvak'},
+        )
+
+        assert resp.status_code == 200, resp.data
+        person.refresh_from_db()
+        record.refresh_from_db()
+        assert person.race_source_value == 'Other Race'
+        assert person.race_concept_id is None
+        assert person.race_other_detail == 'Anyvak'
+        assert record.race_other_detail == 'Anyvak'
+
     def test_lowercase_other_race_accepts_detail(self, staff_client, person):
         resp = _patch(
             staff_client, person,
