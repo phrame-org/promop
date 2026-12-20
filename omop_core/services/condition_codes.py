@@ -511,10 +511,16 @@ def project_condition_codes(person, edits, *, fact_date=None, dates=None,
             ops_logger.warning(
                 'Condition onset metadata cleanup failed: person_id=%s fields=%s error=%s',
                 getattr(person, 'pk', None), sorted(edits), type(exc).__name__)
-    pre_title_diagnosis = (
-        _title_only_condition_diagnosis(person, effective_type)
-        if withdraw_title and edits else None
-    )
+    pre_title_diagnosis = None
+    if withdraw_title and edits:
+        try:
+            with transaction.atomic():
+                pre_title_diagnosis = _title_only_condition_diagnosis(
+                    person, effective_type)
+        except Exception as exc:
+            ops_logger.warning(
+                'Condition onset lookup failed: person_id=%s fields=%s error=%s',
+                getattr(person, 'pk', None), sorted(edits), type(exc).__name__)
 
     record_row = (
         PatientRecord.objects.filter(person=person)
