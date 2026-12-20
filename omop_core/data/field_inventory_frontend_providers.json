@@ -7,7 +7,7 @@
       "expression": "choices",
       "kind": "descriptor_or_prop",
       "sources": {
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0"
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
       },
       "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence."
     },
@@ -16,7 +16,7 @@
       "expression": "optionObjects",
       "kind": "forwarded_options",
       "sources": {
-        "frontend/src/components/PatientInfo/Field.tsx": "09804b1396594956b48c5c900468da5386423519d7266a722aec019ba2f21737",
+        "frontend/src/components/PatientInfo/Field.tsx": "eb1d8197b2942d39743fce7a23d29886925e04f62ee79464dd300c334baa21e3",
         "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9"
       },
       "reason": "optionsToObjects preserves string values and labels supplied by the caller, and object value/label/code without adding a catalog; this wrapper owns no additional mutable catalog."
@@ -129,8 +129,8 @@
       "expression": "options",
       "kind": "forwarded_options",
       "sources": {
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "7dac891acf8e9a6eea0fa1454fac1aa3f84f577afd26e0b069fed9a9e038bee0",
-        "frontend/src/federation/PatientFieldEditor.tsx": "28943906c6fcc3bdf78c67ae3ba0bd113b872fa838f9196503fb2e81a0798f56"
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
+        "frontend/src/federation/PatientFieldEditor.tsx": "f4924bbd2e780f2b480ba21d3aabe27241c405a6641607c5c0c16863dee40dae"
       },
       "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog."
     },
@@ -145,12 +145,12 @@
     },
     {
       "file": "frontend/src/components/PatientInfo/controls/BooleanControl.tsx",
-      "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: \"Unknown\" }] : []),\n      ]",
+      "expression": "[\n        { value: \"true\", label: trueLabel },\n        { value: \"false\", label: falseLabel },\n        ...(triState ? [{ value: \"unknown\", label: unknownLabel }] : []),\n      ]",
       "kind": "boolean_options",
       "sources": {
-        "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "520c455eab65572042a3b593bf73039234aa816dcbf0c8ef1a32890b4df2360c"
+        "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "4b8dbdb25dd9bc4de797ca8245a1a73c190c971dee148e91e10fe667f97ea316"
       },
-      "reason": "BooleanControl renders the fixed true/false answers with the caller labels and an optional tri-state Unknown; the conditional literal owns no clinical catalog."
+      "reason": "BooleanControl renders the fixed true/false answers with the caller labels and an optional tri-state answer label (Unknown by default); the conditional literal owns no clinical catalog."
     },
     {
       "file": "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx",
