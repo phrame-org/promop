@@ -622,7 +622,11 @@ def _sleep(entry, keep, _average):
         stage = _positive(entry.get(key))
         keep(metric, None if stage is None else stage / 3600.0)
     # Garmin gives no efficiency: time asleep over time in bed (asleep + awake) (#3307).
-    keep('sleep_efficiency', sleep_efficiency_pct(seconds, _positive(entry.get('awakeDurationInSeconds'))))
+    # Only from the stages: the whole-night duration they fall back to is the
+    # span of the sleep, awake time included, so it is not time asleep.
+    staged = any(s is not None for s in stages)
+    keep('sleep_efficiency',
+         sleep_efficiency_pct(seconds, _positive(entry.get('awakeDurationInSeconds'))) if staged else None)
 
 
 def _hrv(entry, keep, _average):

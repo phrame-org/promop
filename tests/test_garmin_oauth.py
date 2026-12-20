@@ -458,6 +458,9 @@ def test_sleep_efficiency_is_computed_where_awake_time_is_known():
          'remSleepInSeconds': 5400, 'awakeDurationInSeconds': 1800},
         # No awake figure: nothing, rather than 100%.
         {'userId': 'other-user', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000},
+        # Awake time but no stages: the duration is the whole night, awake included.
+        {'userId': 'unstaged', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000,
+         'awakeDurationInSeconds': 1800},
         {'userId': 'zero-awake', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000,
          'deepSleepDurationInSeconds': 9000, 'awakeDurationInSeconds': 0},
         {'userId': 'no-sleep', 'calendarDate': '2026-11-20', 'durationInSeconds': 0,
@@ -467,6 +470,7 @@ def test_sleep_efficiency_is_computed_where_awake_time_is_known():
     assert values(push)[('sleep_efficiency', DAY)] == 93.33
     assert ('sleep_efficiency', DAY) not in values(push, 'other-user')
     assert ('sleep_efficiency', DAY) not in values(push, 'zero-awake')
+    assert ('sleep_efficiency', DAY) not in values(push, 'unstaged')
     # Awake time with no time asleep: no night to rate.
     assert ('sleep_efficiency', DAY) not in values(push, 'no-sleep')
 
