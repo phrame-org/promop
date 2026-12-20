@@ -26,7 +26,7 @@
       "expression": "extra.options",
       "kind": "helper_calls",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c"
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f"
       },
       "reason": "The field helper passes literal call-site name/type/options to ClinicalField. Call sites are enumerated separately by the TypeScript parser."
     },
@@ -186,7 +186,7 @@
         }
       ],
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
         "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
       },
       "reason": "Disease category choices come from the managed disease_category_choice catalog read by useCategoryObjects, with the DiseaseCategory enum as the empty-table fallback; GeneralTab only maps them to value/label options."
@@ -201,7 +201,7 @@
       "scope_column": "category",
       "destination": "disease",
       "sources": {
-        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "3cbf51233dbd1a72ff47a2e3db28893fcb54cc6f66c667834367d19070c7643c",
+        "frontend/src/components/PatientInfo/tabs/GeneralTab.tsx": "c5d0b55ee44612b781f4d8cdfcb71d92ef30b26d3591642243f9330edcc2521f",
         "frontend/src/hooks/useDiseaseCategories.ts": "fde1c764c1c5ce9204a00ec5a306b7bcc3d8fadb934b74b635f946d675530cae"
       },
       "reason": "Disease choices are the managed disease_category_mapping catalog grouped by category in useAllDiseaseMappings; GeneralTab filters by the selected category and maps the selected name to the disease field."
