@@ -56,10 +56,15 @@ _HIGH_PHRASE_RE = re.compile(r'\b(?:high\s+(?:expression|exp|positive))\b')
 _PUNCTUATION_RE = re.compile(r'[():]')
 _AXIS_PREFIX_RE = re.compile(r'^(er|pr|her2)\b')
 _AXIS_WORD_RE = re.compile(r'\b(er|pr|her2)\b')
+_AXIS_ALIAS_RE = re.compile(
+    r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2)\b')
+_PGR_RE = re.compile(r'\bpgr\b')
+_ESR1_RE = re.compile(r'\besr1\b')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
 
 _LOW_ALIASES = frozenset({
+    'low positive',
     'positive with low expression',
     'positive low expression',
     'positive low',
@@ -77,6 +82,7 @@ _LOW_ALIASES = frozenset({
     'pr+ low',
 })
 _HIGH_ALIASES = frozenset({
+    'high positive',
     'positive with high expression',
     'positive with hi expression',
     'positive high expression',
@@ -132,7 +138,10 @@ _UNKNOWN_ALIASES = frozenset({
 def _folded(text: str) -> str:
     """Fold dashes, separators and case for matching labels and legacy titles."""
     folded = ' '.join(_SPACE_RE.sub(' ', text.strip().casefold()).split())
-    return _DASH_RE.sub('-', folded)
+    folded = _DASH_RE.sub('-', folded)
+    folded = _AXIS_ALIAS_RE.sub(HER2, folded)
+    folded = _PGR_RE.sub(PR, folded)
+    return _ESR1_RE.sub(ER, folded)
 
 
 def _has_word(folded: str, word: str) -> bool:
