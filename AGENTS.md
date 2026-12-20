@@ -1632,10 +1632,9 @@ since the phone sync stores them under the same concepts.
   temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
   seeded *proposed*, a curator approves them. Oura's temperature comes from `daily_readiness`, a fifth
   required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
-  Migration 0406 seeds these nine mapping rows (proposed), so no manual seed run is needed; a row whose
-  concept is not loaded is skipped and `seed_wearable_device_mappings` adds it later. A curator must
-  approve the proposed mappings: until then the two new 30-day fields stay blank and nothing fails
-  visibly. Oura's `total_calories` for the open day is
+  **An existing instance needs `manage.py seed_wearable_device_mappings` run once** after the deploy, and a
+  curator must approve the proposed mappings: until both happen the two new 30-day fields stay blank and
+  nothing fails visibly, so put the step on the deploy checklist. Oura's `total_calories` for the open day is
   skipped, and so is the basal energy taken from it (a partial day would pull both means down), as WHOOP's
   open cycle is. The open day is the wearer's local today, read from the offset on the activity documents'
   `timestamp`; with no offset only the newest fetched day within a day of the server's date is held back.
