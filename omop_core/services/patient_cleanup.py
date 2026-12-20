@@ -90,23 +90,33 @@ def delete_omop_clinical_rows(person):
 
     Call this inside an atomic transaction before deleting the Person. The caller is
     still responsible for deleting the linked Identity, then the Person itself.
+
+    The record is about to go (or be rebuilt by the caller), so no row deleted here
+    may re-derive it: each ``post_delete`` receiver would run the whole derivation
+    per row, which timed out a patient with a few thousand measurements (#3284).
     """
-    delete_provenance(person, person_tables(), about_the_person=True)
-    delete_unkeyed_rows(person)
-    Episode.objects.filter(person=person).delete()
+    from omop_core.signals import suppress_patient_record_refresh
 
-    ConditionOccurrence.objects.filter(person=person).delete()
-    DrugExposure.objects.filter(person=person).delete()
-    Measurement.objects.filter(person=person).delete()
-    Observation.objects.filter(person=person).delete()
-    ProcedureOccurrence.objects.filter(person=person).delete()
-    VisitOccurrence.objects.filter(person=person).delete()
-    Death.objects.filter(person=person).delete()
+    with suppress_patient_record_refresh():
+        delete_provenance(person, person_tables(), about_the_person=True)
+        delete_unkeyed_rows(person)
+        Episode.objects.filter(person=person).delete()
 
-    PatientDocument.objects.filter(person=person).delete()
-    PatientTrialEnrollment.objects.filter(person=person).delete()
-    PatientGroupMembership.objects.filter(person_id=person.person_id).delete()
-    PersonalRepresentative.objects.filter(person_id=person.person_id).delete()
+        ConditionOccurrence.objects.filter(person=person).delete()
+        DrugExposure.objects.filter(person=person).delete()
+        # Nothing hangs off these two, and the one receiver on them is the
+        # refresh suppressed above, so a set-based delete is the same result
+        # without loading every (wearable) row into memory (#3284).
+        Measurement.objects.filter(person=person)._raw_delete(using=Measurement.objects.db)
+        Observation.objects.filter(person=person)._raw_delete(using=Observation.objects.db)
+        ProcedureOccurrence.objects.filter(person=person).delete()
+        VisitOccurrence.objects.filter(person=person).delete()
+        Death.objects.filter(person=person).delete()
+
+        PatientDocument.objects.filter(person=person).delete()
+        PatientTrialEnrollment.objects.filter(person=person).delete()
+        PatientGroupMembership.objects.filter(person_id=person.person_id).delete()
+        PersonalRepresentative.objects.filter(person_id=person.person_id).delete()
 
 
 def delete_omop_clinical_rows_bulk(person_ids):

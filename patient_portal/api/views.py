@@ -6291,7 +6291,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 "You have read-only access to this patient. Contact a doctor or org admin to delete patient data."
                             )
                             continue
-                    with transaction.atomic():
+                    with transaction.atomic(), suppress_patient_record_refresh():
                         # Delete OMOP clinical rows in FK dependency order.
                         _delete_omop_clinical_rows(person)
                         # PatientGroupMembership uses a plain BigIntegerField (no DB FK)
