@@ -2,6 +2,14 @@
 
 Read-only findings for #3100, 2026-12-07. Base: `cb-v2`.
 
+> **2026-12-21 update:** the leaves have moved since this snapshot: cb-v2
+> (`origin/cb-v2` @ `e64b84374`) is at `0419_race_other_detail_3327` and
+> `origin/dev` @ `2980b0f16` is at `0405_wearable_workout`. They still diverge
+> at `0382` (`0382_merge_cb_v2_and_dev_20261129` vs
+> `0382_open_wearables_unrecognized_types`), and there is still no merge
+> migration joining the two histories. The 0390/0393 leaves below are the
+> historical 2026-12-07 evidence.
+
 ## The cb-v2 / dev fork
 
 Both branches descend from `0381_rankers_disagree`, but their migration
@@ -78,6 +86,6 @@ records the fixture and the gap.
 
 - `omop_core/management/commands/check_taxonomy_seed.py`;
 - the `fresh_migrate` CI step;
-- `tests/test_check_taxonomy_seed.py` (4 tests).
+- `tests/test_check_taxonomy_seed.py` (4 tests in that commit; 7 on this branch).
 
 It does not change the migration graph and does not depend on dev.

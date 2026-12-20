@@ -5,7 +5,11 @@ NCIt release **26.11e**, on 2026-12-07. The lookup is engineering provenance:
 it records what NCIt calls each code. It does **not** approve clinical
 equivalence; that remains #3097/#3099.
 
-## The 19 proposed codes
+## The 15 NCIt candidate codes and existing reference rows
+
+This table has the 15 NCIt candidates for new `Disease.code` values plus four
+existing rows for reference. The other four new `Disease.code` values are the
+`LOCAL-*` keys listed below.
 
 | Disease (catalog title) | Proposed `Disease.code` | NCIt preferred name | Match | Note |
 |---|---|---|---|---|

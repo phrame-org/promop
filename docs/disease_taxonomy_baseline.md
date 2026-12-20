@@ -1,10 +1,9 @@
 # Disease taxonomy Phase 1 baseline — `ctomop_dev`
 
 Read-only baseline for #2968, first captured 2026-12-06 and re-run
-2026-12-21 from `ctomop_dev` (`PROMOP_DB_URL` in
-`/Users/lm/work/biblum/cancerbot/.env`). Every query ran in a read-only
-transaction. This document contains aggregates only; no names, addresses or
-other patient identifiers.
+2026-12-21 from `ctomop_dev`. Every query ran in a read-only transaction. This
+document contains aggregates only; no names, addresses or other patient
+identifiers.
 
 ## Re-run 2026-12-21
 
@@ -94,13 +93,20 @@ matches `disease__iexact` against its mapping names/labels **or** a
 |---|---:|---|
 | `BC` | 1,000 | 999 `Breast Cancer` + 1 `Follicular Lymphoma` with a secondary `breast-cancer` slug |
 | `MM` | 1,000 | all `Multiple Myeloma` |
-| `FL` | 1,003 | 912 `Follicular Lymphoma` + 2 `Follicular lymphoma grade I...` + 88 DLBCL activated-B-cell with a secondary `follicular-lymphoma` slug + 1 `Mantle Cell Lymphoma` with a secondary `follicular-lymphoma` slug |
+| `FL` | 1,003 | 912 `Follicular Lymphoma` + 2 `Follicular lymphoma grade I...` + 88 DLBCL activated-B-cell with a secondary `follicular-lymphoma` slug + 1 `Mantle Cell Lymphoma` whose only slug is `follicular-lymphoma` |
 | `MCL` | 1 | `Mantle Cell Lymphoma` |
 | `CLL` | 0 | — |
 | `DLBCL` | 0 | the 88 activated-B-cell strings do not match the `Diffuse large B-cell lymphoma` mapping row |
 | `Other` | 0 | no patient carries an exact `Other` mapping name |
 | `PC` | 1 | `Prostate Cancer` |
 | `LEU` | 0 | — |
+
+The 1 `Follicular Lymphoma` record with only a `breast-cancer` slug and the 1
+`Mantle Cell Lymphoma` record with only a `follicular-lymphoma` slug are
+primary-text/slug mismatches, not multi-slug records. The 89 multi-slug
+records are the 88 activated-B-cell records (raw slug + `follicular-lymphoma`)
+and one `Follicular Lymphoma` record (`follicular-lymphoma` +
+`follicular-lymphoma-grade-3b`).
 
 ### `?disease=`
 
@@ -164,9 +170,10 @@ explains the difference.
 | `Follicular lymphoma grade 3b` | 0 as primary | one `Follicular Lymphoma` record carries the `follicular-lymphoma-grade-3b` slug alongside `follicular-lymphoma` |
 
 The 88-record DLBCL string needs source concept/domain/provenance review before
-it is assigned `dx-dlbcl`: doing so would move 88 patients out of the legacy
-FL cohort. That is a cohort change and must be explicit in the clinical
-disposition.
+it is assigned `dx-dlbcl`: that changes the legacy FL cohort if the secondary
+`follicular-lymphoma` slug is removed or reclassified (if the slug is kept,
+the 88 stay in FL and also become reachable through DLBCL). That is a cohort
+change and must be explicit in the clinical disposition.
 
 ## Implications for Phase 1/2
 
@@ -177,7 +184,7 @@ disposition.
 2. **Preserving the legacy FL cohort means 1,003, not 912.** The 88
    DLBCL/FL overlap, the secondary-slug MCL and the 2 FL grade I records are
    data, not a filter bug; the taxonomy migration must decide whether those
-   patients are FL, DLBCL, or both.
+   patients stay FL, become DLBCL-only, or carry both diagnoses.
 3. **`?disease=Other` is empty at this snapshot.** The explicit `Other`
    membership in the new taxonomy must be seeded from the current complement
    and then corrected; it is not a safe baseline for "unclassified".

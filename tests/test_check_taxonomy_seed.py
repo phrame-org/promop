@@ -5,12 +5,14 @@ import pytest
 from django.core.exceptions import FieldDoesNotExist
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 
 from omop_core.models import (
     Disease,
     DiseaseCategoryChoice,
     FieldDiseaseMembership,
     PatientRecord,
+    PatientRecordProvisional,
 )
 from omop_core.services import disease_profiles
 
@@ -57,6 +59,17 @@ def test_missing_breast_column_fails(seeded_taxonomy, monkeypatch):
 
     monkeypatch.setattr(PatientRecord._meta, 'get_field', get_field)
     with pytest.raises(CommandError, match='PatientRecord is missing breast_tumor_location'):
+        run()
+
+
+def test_missing_database_breast_column_fails(seeded_taxonomy):
+    table = PatientRecordProvisional._meta.db_table
+    with connection.cursor() as cursor:
+        cursor.execute(f'ALTER TABLE {table} DROP COLUMN breast_tumor_location')
+    with pytest.raises(
+        CommandError,
+        match='PatientRecordProvisional is missing database column',
+    ):
         run()
 
 

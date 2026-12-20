@@ -418,7 +418,9 @@ The 188 rows include three installation category overrides on `ctomop_dev`
 (the three leukaemias assigned `LEU`), two PC-only rows, and two unmatched
 patient strings: the 88-record
 `Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue`
-and the 1-record `Follicular lymphoma grade 3b`. `Diffuse large B-cell
+and the `Follicular lymphoma grade 3b` string (1 record on the 2026-12-06
+snapshot; 0 primaries on 2026-12-21, where it remains only as a secondary
+`follicular-lymphoma-grade-3b` slug). `Diffuse large B-cell
 lymphoma` is assigned `DLBCL` by the clean seed after `0325` as well as on
 `ctomop_dev`, so it is not an installation override. The five blank primary
 values are a separate cohort and must be counted in the Phase 1 baseline, not
@@ -730,10 +732,13 @@ FROM patient_record
 WHERE jsonb_array_length(COALESCE(disease_slugs, '[]'::jsonb)) > 1;
 
 -- 7. Alias-equivalent Disease Episodes and the lines they own
-SELECT person_id, episode_source_value, count(*) AS episodes
+-- Each (person, episode_source_value) is unique, so aliases such as
+-- disease:MM and disease:multiple-myeloma appear as separate rows for one
+-- person. Count those rows per person; grouping by raw source_value hides them.
+SELECT person_id, count(*) AS disease_episodes
 FROM episode
 WHERE episode_concept_id = 32528
-GROUP BY 1, 2 HAVING count(*) > 1;
+GROUP BY 1 HAVING count(*) > 1;
 
 SELECT person_id, episode_parent_id, count(*) AS lines
 FROM episode
@@ -756,28 +761,67 @@ JOIN disease_category_mapping m
   ON lower(m.disease_name) = lower(p.disease)
 WHERE m.category = 'Other';
 
--- 10. ?disease=Other: the current complement over non-Other names/labels
-WITH known AS (
-    SELECT lower(disease_name) AS name
+-- 10. ?disease=Other: the current complement over non-Other names/labels/slugs.
+-- Match the view's trimmed primary text, the historical five enum labels, the
+-- canonicalized label slug of each non-Other mapping name, and raw slugs of
+-- context-only mapping names (which _canonicalize_disease returns unchanged).
+WITH known_names AS (
+    SELECT lower(trim(disease_name)) AS name
     FROM disease_category_mapping WHERE category <> 'Other'
     UNION
-    SELECT lower(label) FROM disease_category_choice WHERE code <> 'Other'
+    SELECT lower(label)
+    FROM disease_category_choice
+    WHERE code IN ('BC', 'MM', 'FL', 'CLL', 'MCL')
+),
+known_slugs AS (
+    SELECT regexp_replace(lower(trim(COALESCE(c.label,
+             CASE m.category WHEN 'BC' THEN 'Breast Cancer'
+                              WHEN 'MM' THEN 'Multiple Myeloma'
+                              WHEN 'FL' THEN 'Follicular Lymphoma'
+                              WHEN 'CLL' THEN 'Chronic Lymphocytic Leukemia'
+                              WHEN 'MCL' THEN 'Mantle Cell Lymphoma'
+                              ELSE m.category END))), '[^a-z0-9]+', '-', 'g') AS slug
+    FROM disease_category_mapping m
+    LEFT JOIN disease_category_choice c ON c.code = m.category
+    WHERE m.category <> 'Other'
+    UNION
+    SELECT regexp_replace(lower(label), '[^a-z0-9]+', '-', 'g')
+    FROM disease_category_choice
+    WHERE code IN ('BC', 'MM', 'FL', 'CLL', 'MCL')
+    UNION
+    SELECT regexp_replace(lower(trim(disease_name)), '[^a-z0-9]+', '-', 'g')
+    FROM disease_category_mapping
+    WHERE category <> 'Other'
+      AND (lower(trim(disease_name)) LIKE 'family history%'
+           OR lower(trim(disease_name)) LIKE 'fh of %'
+           OR lower(trim(disease_name)) LIKE 'fh:%'
+           OR lower(trim(disease_name)) LIKE 'at high risk%'
+           OR lower(trim(disease_name)) LIKE 'at increased risk%'
+           OR lower(trim(disease_name)) LIKE 'at risk for %'
+           OR lower(trim(disease_name)) LIKE 'at risk of %'
+           OR lower(trim(disease_name)) LIKE 'risk of %'
+           OR lower(trim(disease_name)) LIKE 'screening for %')
 )
 SELECT count(DISTINCT p.person_id) AS persons
 FROM patient_record p
-WHERE p.disease IS NOT NULL AND p.disease <> ''
-  AND lower(p.disease) NOT IN (SELECT name FROM known);
+WHERE p.disease IS NOT NULL AND trim(p.disease) <> ''
+  AND lower(trim(p.disease)) NOT IN (SELECT name FROM known_names)
+  AND NOT EXISTS (
+      SELECT 1 FROM known_slugs ks
+      WHERE p.disease_slugs IS NOT NULL
+        AND p.disease_slugs @> jsonb_build_array(ks.slug)
+  );
 
 -- 11. Blank primary values (a separate cohort from Other)
 SELECT count(*) AS blank_primary
 FROM patient_record
-WHERE disease IS NULL OR disease = '';
+WHERE disease IS NULL OR trim(disease) = '';
 
 -- 12. ?disease=DLBCL: today's literal name/slug path, outside the enum
 SELECT count(DISTINCT person_id) AS persons
 FROM patient_record
 WHERE lower(disease) = 'dlbcl'
-   OR disease_slug = 'diffuse-large-b-cell-lymphoma';
+   OR COALESCE(disease_slugs, '[]'::jsonb) @> '["dlbcl"]'::jsonb;
 ```
 
 ### 11.1 `ctomop_dev` baseline (re-run 2026-12-21)
@@ -804,7 +848,7 @@ Filter cohorts:
 |---|---:|---|
 | `?disease_category=BC` | 1,000 | 999 BC + 1 FL with a secondary breast slug |
 | `?disease_category=MM` | 1,000 | — |
-| `?disease_category=FL` | 1,003 | 912 FL + 2 FL grade I + 88 DLBCL activated via secondary FL slug + 1 MCL via secondary FL slug |
+| `?disease_category=FL` | 1,003 | 912 FL + 2 FL grade I + 88 DLBCL activated via secondary FL slug + 1 MCL whose only slug is FL |
 | `?disease_category=DLBCL` | 0 | the 88 activated-B-cell strings do not match the DLBCL mapping row |
 | `?disease_category=Other` | 0 | — |
 | `?disease_category=PC` | 1 | — |
@@ -821,17 +865,27 @@ so the 97/BC-27 scope counts are not the current code's 99/BC-31. Re-run this
 baseline after the migration graph is current before using it as a release
 number.
 
+The 89 multi-slug records are the 88 activated-B-cell records (raw slug +
+`follicular-lymphoma`) and one FL record (`follicular-lymphoma` +
+`follicular-lymphoma-grade-3b`); the one FL record with only a `breast-cancer`
+slug and the one MCL record with only a `follicular-lymphoma` slug are
+primary-text/slug mismatches, not multi-slug.
+
 The 88-record activated-B-cell DLBCL cohort is the main Phase 1 decision: on
 2026-12-21 all 88 are in the FL cohort through a secondary
 `follicular-lymphoma` slug and 0 are in `?disease=Other` (on 2026-12-06 the
-split was 37 FL / 51 `Other`). Assigning them `dx-dlbcl` moves all 88 out of the
-FL cohort.
+split was 37 FL / 51 `Other`). Assigning them `dx-dlbcl` leaves them in FL if
+the secondary slug is retained; removing or reclassifying that slug moves all
+88 out of the FL cohort.
 
 Migration lineage and environment ownership are recorded separately in
-[`disease_taxonomy_migration_lineage.md`](disease_taxonomy_migration_lineage.md):
-cb-v2 and dev diverge at `0382`, cb-v2 ends at `0390`, dev at `0393`, and no
-merge migration joins them. The graph join is owned by `@LeoMo42`; Phase 2
-must not add a numbered migration until that owner is named.
+[`disease_taxonomy_migration_lineage.md`](disease_taxonomy_migration_lineage.md).
+The 2026-12-07 lineage snapshot recorded cb-v2 ending at `0390` and dev at
+`0393`, both diverging at `0382`; on 2026-12-21 the observed leaves are cb-v2
+`0419_race_other_detail_3327` and `origin/dev`
+`0405_wearable_workout`. The graphs still diverge at `0382`, and no merge
+migration joins them. The graph join is owned by `@LeoMo42`; Phase 2 must not
+add a numbered migration until that owner is named.
 
 ## 12. Independent review findings and disposition
 
@@ -868,7 +922,7 @@ recorded in this branch:
 | # | Correction | Resolution |
 |---|---|---|
 | 1 | 19 new `Disease.code` values, not 16. Of the 25 diseases, six already have a `Disease` row; the other 19 are new, while all nine existing rows (including lung, colorectal and `other`) stay. | `docs/disease_taxonomy_plan.md` now says 19 in §4, the Phase 1 child row, §9 and §12. The crosswalk allocates all 25 `dx-*` codes. |
-| 2 | Two unmatched patient strings were missing: the 88-record DLBCL activated-B-cell value and the 1-record `Follicular lymphoma grade 3b`. | Both are in `docs/disease_taxonomy_crosswalk.csv` with `disposition=needs_review`; the review must settle concept/provenance for the first and FL/FLBCL precedence for the second. The five blank primary values are called out as a separate baseline cohort. |
+| 2 | Two unmatched patient strings were missing: the 88-record DLBCL activated-B-cell value and the `Follicular lymphoma grade 3b` value. | Both are in `docs/disease_taxonomy_crosswalk.csv` with `disposition=needs_review`; the review must settle concept/provenance for the first and FL/FLBCL precedence for the second. The grade 3b string was 1 primary record on 2026-12-06 and is a secondary slug only on 2026-12-21. The five blank primary values are called out as a separate baseline cohort. |
 | 3 | `?disease=` and `?disease_category=` need separate baselines; `Other` and `DLBCL` take different paths. | §11 now separates the two parameters, includes the complement-over-slugs `?disease=Other`, the explicit `?disease_category=Other`, the literal `?disease=DLBCL` path, and requires preserving `Other` and installation-specific `PC`/`LEU`. |
 | 4 | The seed count hid six installation differences on `ctomop_dev`: four category overrides (`LEU` ×3, `DLBCL` ×1) and two PC-only rows. | The crosswalk has `installation_category`/`installation_note` columns, records the three leukaemia overrides and adds `Malignant neoplasm of prostate` and `Prostate Cancer` under `PC`. `Diffuse large B-cell lymphoma` matches the clean `0325` seed, not an installation override. The audit asserts the five case-only pairs agree on their target. |
 | 5 | §11 was an occurrence count, not a Phase 1 baseline. | §11 now counts distinct persons, separates user-edited identity, cross-tabs scalar `disease_slug` against `disease_slugs` (37 dual records on 2026-12-06; 89 on the 2026-12-21 re-run), aggregates alias-equivalent Episode keys and line parents, and covers field/answer scopes by disease. |

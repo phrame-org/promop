@@ -8,7 +8,8 @@ code expects. This command asserts the seed a fresh instance gets:
 * the seven seeded disease-category codes;
 * every `SEED_DISEASE_FIELDS` `disease-tab-seed v1` field/disease pair
   (99 on current cb-v2: BC 31, CLL 21, FL 13, MCL 8, MM 26);
-* the two breast attribute columns on the record and its provisional mirror.
+* the two breast attribute columns on the record and its provisional mirror,
+  in both the models and the migrated database schema.
 
 It writes nothing. Run it after `migrate` on a disposable database.
 """
@@ -16,6 +17,7 @@ from collections import Counter
 
 from django.core.exceptions import FieldDoesNotExist
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError, connection
 
 from omop_core.models import (
     Disease,
@@ -82,11 +84,26 @@ class Command(BaseCommand):
             )
 
         for model in (PatientRecord, PatientRecordProvisional):
+            table = model._meta.db_table
+            try:
+                with connection.cursor() as cursor:
+                    db_columns = {
+                        column.name
+                        for column in connection.introspection.get_table_description(cursor, table)
+                    }
+            except DatabaseError:
+                db_columns = set()
             for name in BREAST_COLUMNS:
                 try:
-                    model._meta.get_field(name)
+                    field = model._meta.get_field(name)
                 except FieldDoesNotExist:
                     errors.append('%s is missing %s' % (model.__name__, name))
+                    continue
+                if field.column not in db_columns:
+                    errors.append(
+                        '%s is missing database column %s.%s'
+                        % (model.__name__, table, field.column)
+                    )
 
         by_category = Counter(
             FieldDiseaseMembership.objects
