@@ -5,7 +5,8 @@ the existing hard-coded mapping tables in wearable_parsers.py and mappings.py.
 These mappings represent the code paths that are already proven in production.
 The Oura Ring codes (#2889) are seeded *proposed*: a curator approves them, and
 until then an Oura reading is provisional or unresolved, like any unreviewed code.
-The WHOOP codes are seeded *proposed* as well, every one of them.
+The WHOOP codes are seeded *proposed* as well. The exceptions are the rows listed in
+``APPROVED_ROWS``, which are created *approved* (a row that already exists is never changed).
 
 Idempotent: uses get_or_create on (source_vocabulary_id, source_code). All it
 adds to a row that exists is the metric's source unit, its category, its
@@ -386,10 +387,23 @@ PROPOSED_ROWS = frozenset({
 })
 
 # Oura rows seeded approved, where the rest of Oura's are proposed: standard
-# LOINC codes for exactly what the ring reports (#3048).
+# LOINC codes for exactly what the ring reports (#3048), and the sleep, energy and
+# temperature rows (#3288) that give the two shared 30-day fields (sleep efficiency,
+# total energy) and the device-only metrics, for both Oura and WHOOP (the rest of
+# WHOOP's are proposed). Only a row this seed creates takes this status: one that
+# exists is never changed, so a database that already holds them keeps its status.
 APPROVED_ROWS = frozenset({
     ('Oura', 'oura_sleep_time_in_bed'),
     ('Oura', 'oura_workout_minutes'),
+    ('Oura', 'oura_sleep_efficiency'),
+    ('Oura', 'oura_total_energy'),
+    ('Oura', 'oura_skin_temperature_deviation'),
+    ('Oura', 'oura_breathing_disturbance_index'),
+    ('Whoop', 'whoop_sleep_efficiency'),
+    ('Whoop', 'whoop_total_energy'),
+    ('Whoop', 'whoop_skin_temperature'),
+    ('Whoop', 'whoop_sleep_debt'),
+    ('Whoop', 'whoop_sleep_consistency'),
 })
 
 # A seeded row whose destination this seed has since changed: (vocabulary, code)
