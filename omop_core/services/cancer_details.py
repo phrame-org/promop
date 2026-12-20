@@ -12,6 +12,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from omop_core.models import Concept, FieldConceptMapping, Measurement, Observation
+from omop_core.services.receptor_status import (
+    RECEPTOR_FIELDS, normalize_receptor_status,
+)
 
 CONDITION_FIELD = 'condition_occurrence.condition_occurrence_id'
 EVENT_FIELDS = {Measurement: ('measurement_event_id', 'meas_event_field_concept_id'),
@@ -193,6 +196,10 @@ def select_details(rows, groups, event_concepts, fields, measurement_concepts=()
         text = value(row)
         if not field or text is None:
             continue
+        if field in RECEPTOR_FIELDS:
+            text = normalize_receptor_status(text, RECEPTOR_FIELDS[field])
+            if text is None:
+                continue
         if field == 'cytogenetic_markers':
             marker_rows[group].append(row)
             continue

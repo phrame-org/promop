@@ -195,6 +195,29 @@ def test_migrate_builds_an_empty_database(empty_database):
             ('Other', 'Other', 'other', 4),
         ]
 
+        # #2864: ER/PR tiers and HER2-low are present on a fresh install.
+        er_titles = {
+            title for (title,) in conn.execute(
+                'SELECT title FROM vocabulary_estrogen_receptor_status')
+        }
+        assert {
+            'Positive', 'Positive with low expression', 'Positive with high expression',
+            'Negative', 'Equivocal', 'Unknown',
+        } <= er_titles
+        her2_titles = {
+            title for (title,) in conn.execute(
+                'SELECT title FROM vocabulary_her2_status')
+        }
+        assert {'Positive', 'Negative', 'HER2-low', 'Equivocal', 'Unknown'} <= her2_titles
+        receptor_choices = {
+            (field, display) for field, display in conn.execute(
+                "SELECT field_name, display FROM field_choice WHERE field_name IN "
+                "('estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status')")
+        }
+        assert ('estrogen_receptor_status', 'Positive with low expression') in receptor_choices
+        assert ('progesterone_receptor_status', 'Positive with high expression') in receptor_choices
+        assert ('her2_status', 'HER2-low') in receptor_choices
+
 
 def test_a_hung_migrate_keeps_its_output(monkeypatch):
     """The timeout exists to report a *why*, so it must not discard stdout."""

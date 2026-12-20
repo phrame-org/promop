@@ -247,7 +247,8 @@ describe('PatientDetail — a server refresh on the same patient', () => {
       await renderAt('101');
       fireEvent.click(screen.getByRole('button', { name: 'Behavior' }));
       fireEvent.click(screen.getByRole('button', { name: 'Set ER negative' }));
-      expect(screen.getByText('TNBC: false')).toBeInTheDocument();
+      // With PR/HER2 missing, er-/pr?/her2? establishes no TNBC answer yet.
+      expect(screen.getByText('TNBC: null')).toBeInTheDocument();
       await flushAutosave();
       await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
       expect(lastPatch()?.body).toEqual({ estrogen_receptor_status: 'Negative' });

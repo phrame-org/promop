@@ -15,6 +15,9 @@ from omop_core.models import (
 from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
 from omop_core.services.mappings import CONCEPT_PATIENT_REPORTED_TYPE
 from omop_core.services.pk import next_pk
+from omop_core.services.receptor_status import (
+    RECEPTOR_FIELDS, normalize_receptor_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -456,6 +459,10 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 value = _invert_inverse_assertion(
                     name, value, source_value, mapping['concept__concept_code'])
                 value = readable_fields[name].to_python(value)
+            if name in RECEPTOR_FIELDS:
+                value = normalize_receptor_status(value, RECEPTOR_FIELDS[name])
+                if value is None:
+                    continue
             if name == 'cytogenetic_markers':
                 from omop_core.services.cytogenetics import (
                     normalise_cytogenetic_markers, read_cytogenetic_summary,

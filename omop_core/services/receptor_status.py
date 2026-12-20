@@ -1,0 +1,229 @@
+"""ER, PR and HER2 receptor answers, their legacy spellings and HR/TNBC rules.
+
+The ER/PR choices keep the expression tier as part of the answer rather than
+collapsing it into a generic ``Positive`` (promop#2864): ``Positive``,
+``Positive with low expression``, ``Positive with high expression``,
+``Negative``, ``Equivocal`` and ``Unknown``. HER2 has its own ``HER2-low``
+answer, distinct from ``Equivocal``.
+
+The helpers here are shared by the OMOP reader, the curated mapping refresh,
+the record derivation and the HR/TNBC calculations, so a label written by the
+editor, an imported fact and a legacy value all read back the same way.
+"""
+from __future__ import annotations
+
+import re
+
+ER = 'er'
+PR = 'pr'
+HER2 = 'her2'
+
+RECEPTOR_FIELDS = {
+    'estrogen_receptor_status': ER,
+    'progesterone_receptor_status': PR,
+    'her2_status': HER2,
+}
+
+POSITIVE = 'Positive'
+POSITIVE_LOW = 'Positive with low expression'
+POSITIVE_HIGH = 'Positive with high expression'
+NEGATIVE = 'Negative'
+EQUIVOCAL = 'Equivocal'
+UNKNOWN = 'Unknown'
+HER2_LOW = 'HER2-low'
+
+ER_PR_POSITIVE = frozenset({POSITIVE, POSITIVE_LOW, POSITIVE_HIGH})
+ER_PR_CHOICES = (
+    POSITIVE,
+    POSITIVE_LOW,
+    POSITIVE_HIGH,
+    NEGATIVE,
+    EQUIVOCAL,
+    UNKNOWN,
+)
+HER2_CHOICES = (
+    POSITIVE,
+    NEGATIVE,
+    HER2_LOW,
+    EQUIVOCAL,
+    UNKNOWN,
+)
+
+_SPACE_RE = re.compile(r'[\s_]+')
+
+_LOW_ALIASES = frozenset({
+    'positive with low expression',
+    'positive low expression',
+    'positive low',
+    'er+ with low expression',
+    'pr+ with low expression',
+    'er+ low expression',
+    'pr+ low expression',
+    'er plus with low expression',
+    'pr plus with low expression',
+    'er plus with low exp',
+    'pr plus with low exp',
+    'er plus low expression',
+    'pr plus low expression',
+    'er+ low',
+    'pr+ low',
+})
+_HIGH_ALIASES = frozenset({
+    'positive with high expression',
+    'positive with hi expression',
+    'positive high expression',
+    'positive high',
+    'er+ with high expression',
+    'pr+ with high expression',
+    'er+ with hi expression',
+    'pr+ with hi expression',
+    'er+ high expression',
+    'pr+ high expression',
+    'er plus with high expression',
+    'pr plus with high expression',
+    'er plus with hi expression',
+    'pr plus with hi expression',
+    'er plus with hi exp',
+    'pr plus with hi exp',
+    'er plus high expression',
+    'pr plus high expression',
+    'er+ high',
+    'pr+ high',
+})
+_HER2_LOW_ALIASES = frozenset({
+    'her2 low',
+    'her2-low',
+    'her2 low expression',
+})
+_POSITIVE_ALIASES = frozenset({
+    'positive',
+    'er+',
+    'pr+',
+    'her2+',
+    'er plus',
+    'pr plus',
+    'her2 plus',
+})
+_NEGATIVE_ALIASES = frozenset({
+    'negative',
+    'er-',
+    'pr-',
+    'her2-',
+    'er minus',
+    'pr minus',
+    'her2 minus',
+})
+_EQUIVOCAL_ALIASES = frozenset({
+    'equivocal',
+    'indeterminate',
+})
+_UNKNOWN_ALIASES = frozenset({
+    'unknown',
+})
+
+
+def _folded(text: str) -> str:
+    """Fold separators and case for matching labels and legacy titles."""
+    return ' '.join(_SPACE_RE.sub(' ', text.strip().casefold()).split())
+
+
+def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
+    """Return the canonical receptor answer for *raw*, or None for blank.
+
+    The migration inputs from 0196/0197 (``ER+ with low expression``,
+    ``HER2 low``, uppercase values, ``Indeterminate``) keep their meaning
+    instead of being collapsed to a generic Positive/Equivocal. Values the
+    canonical set does not know are preserved (title-cased), as before.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raw = str(raw)
+    text = raw.strip()
+    if not text:
+        return None
+    folded = _folded(text)
+
+    if folded in _LOW_ALIASES:
+        return POSITIVE_LOW
+    if folded in _HIGH_ALIASES:
+        return POSITIVE_HIGH
+    if folded in _HER2_LOW_ALIASES:
+        return HER2_LOW
+
+    if ('low' in folded
+            and ('positive' in folded or 'plus' in folded
+                 or folded.startswith(('er+', 'pr+')))
+            and not (kind == HER2 and 'her2' in folded)):
+        return POSITIVE_LOW
+    if ('high' in folded
+            and ('positive' in folded or 'plus' in folded
+                 or folded.startswith(('er+', 'pr+')))
+            and not (kind == HER2 and 'her2' in folded)):
+        return POSITIVE_HIGH
+    if kind == HER2 and 'her2' in folded and 'low' in folded:
+        return HER2_LOW
+    if 'her2' in folded and 'low' in folded:
+        return HER2_LOW
+
+    if folded in _POSITIVE_ALIASES or 'positive' in folded:
+        return POSITIVE
+    if folded in _NEGATIVE_ALIASES or 'negative' in folded:
+        return NEGATIVE
+    if folded in _EQUIVOCAL_ALIASES or 'equivocal' in folded:
+        return EQUIVOCAL
+    if folded in _UNKNOWN_ALIASES or 'unknown' in folded:
+        return UNKNOWN
+    return text.title()
+
+
+def _canonical(value, kind: str | None = None) -> str | None:
+    return normalize_receptor_status(value, kind)
+
+
+def derive_hr_status(er, pr) -> str | None:
+    """Derive HR status from ER and PR answers (Samar, 2026-12-20).
+
+    - HR+: at least one positive, regardless of expression level;
+    - HR+ with high expression: at least one positive with high expression;
+    - HR+ with low expression: at least one positive low, and the other is
+      negative or positive low;
+    - HR-: both negative;
+    - Unknown: no confirmed positive and at least one Unknown or Equivocal.
+    """
+    er = _canonical(er, ER)
+    pr = _canonical(pr, PR)
+    if er is None and pr is None:
+        return None
+    values = (er, pr)
+    if POSITIVE_HIGH in values:
+        return 'HR+ with high expression'
+    if ((er == POSITIVE_LOW and pr in (NEGATIVE, POSITIVE_LOW))
+            or (pr == POSITIVE_LOW and er in (NEGATIVE, POSITIVE_LOW))):
+        return 'HR+ with low expression'
+    if any(value in ER_PR_POSITIVE for value in values):
+        return 'HR+'
+    if er == NEGATIVE and pr == NEGATIVE:
+        return 'HR-'
+    if any(value in (UNKNOWN, EQUIVOCAL) for value in values):
+        return UNKNOWN
+    return None
+
+
+def derive_tnbc_status(er, pr, her2) -> bool | None:
+    """Derive TNBC (True / False / None) from the receptor answers.
+
+    - Yes (True): ER and PR negative, HER2 negative or HER2-low;
+    - No (False): ER or PR positive (any tier), or HER2 positive;
+    - Unknown (None): no confirmed positive and at least one Unknown/Equivocal,
+      or any receptor missing.
+    """
+    er = _canonical(er, ER)
+    pr = _canonical(pr, PR)
+    her2 = _canonical(her2, HER2)
+    if (er in ER_PR_POSITIVE) or (pr in ER_PR_POSITIVE) or her2 == POSITIVE:
+        return False
+    if (er == NEGATIVE and pr == NEGATIVE
+            and her2 in (NEGATIVE, HER2_LOW)):
+        return True
+    return None

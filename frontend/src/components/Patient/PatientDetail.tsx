@@ -47,6 +47,7 @@ import { useAllDiseaseMappings, useCategoryObjects } from "@/hooks/useDiseaseCat
 import { useCustomPatientFields } from "@/hooks/useCustomPatientFields";
 import { ADDED_FIELDS, addedFieldNames, mergeAddedFields, pickAddedFields } from "@/utils/addedFieldEdits";
 import { canViewMappings, isOwnRecord } from "@/utils/roles";
+import { deriveHrStatus, deriveTnbcStatus } from "@/utils/receptorStatus";
 
 type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error";
 
@@ -352,10 +353,17 @@ function normalizeRecord(raw: Record<string, unknown>): Record<string, unknown> 
     d.ecog_performance_status = String(d.ecog_performance_status);
 
   if (d.estrogen_receptor_status && d.progesterone_receptor_status && d.her2_status) {
-    const erNeg = d.estrogen_receptor_status === "Negative";
-    const prNeg = d.progesterone_receptor_status === "Negative";
-    const her2Neg = d.her2_status === "Negative";
-    d.tnbc_status = erNeg && prNeg && her2Neg;
+    d.tnbc_status = deriveTnbcStatus(
+      d.estrogen_receptor_status,
+      d.progesterone_receptor_status,
+      d.her2_status,
+    );
+  }
+  if ("hr_status" in d && d.estrogen_receptor_status && d.progesterone_receptor_status) {
+    d.hr_status = deriveHrStatus(
+      d.estrogen_receptor_status,
+      d.progesterone_receptor_status,
+    );
   }
   return d;
 }
@@ -939,12 +947,11 @@ export default function PatientDetail({
     else dirtyFieldsRef.current.add(field);
 
     if (["estrogen_receptor_status", "progesterone_receptor_status", "her2_status"].includes(field)) {
-      const er = String(field === "estrogen_receptor_status" ? value : updated.estrogen_receptor_status ?? "");
-      const pr = String(field === "progesterone_receptor_status" ? value : updated.progesterone_receptor_status ?? "");
-      const her2 = String(field === "her2_status" ? value : updated.her2_status ?? "");
-      const neg = (v: string) => v === "Negative";
-      if (neg(er) && neg(pr) && neg(her2)) updated.tnbc_status = true;
-      else if (er || pr || her2) updated.tnbc_status = false;
+      const er = field === "estrogen_receptor_status" ? value : updated.estrogen_receptor_status;
+      const pr = field === "progesterone_receptor_status" ? value : updated.progesterone_receptor_status;
+      const her2 = field === "her2_status" ? value : updated.her2_status;
+      updated.tnbc_status = deriveTnbcStatus(er, pr, her2);
+      if ("hr_status" in updated) updated.hr_status = deriveHrStatus(er, pr);
     }
 
     setEditedInfo(updated);

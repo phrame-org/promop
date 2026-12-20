@@ -99,9 +99,24 @@ export const STAGING_MODALITIES_OPTIONS = [
   'yp → Pathological after neoadjuvant therapy',
 ];
 
-export const ER_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
-export const PR_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
-export const HER2_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
+export const ER_OPTIONS = [
+  'Positive',
+  'Positive with low expression',
+  'Positive with high expression',
+  'Negative',
+  'Equivocal',
+  'Unknown',
+];
+export const PR_OPTIONS = [
+  'Positive',
+  'Positive with low expression',
+  'Positive with high expression',
+  'Negative',
+  'Equivocal',
+  'Unknown',
+];
+export const HER2_OPTIONS = ['Positive', 'Negative', 'HER2-low', 'Equivocal', 'Unknown'];
+export const ANDROGEN_RECEPTOR_OPTIONS = ['Positive', 'Negative', 'Equivocal', 'Unknown'];
 export const HR_OPTIONS = ['HR+', 'HR-', 'HR+ with low expression', 'HR+ with high expression', 'Unknown'];
 export const HRD_OPTIONS = ['HRD+', 'HRD-', 'Unknown'];
 export const MENOPAUSAL_OPTIONS = ['Pre-menopausal', 'Peri-menopausal', 'Post-menopausal', 'Unknown'];

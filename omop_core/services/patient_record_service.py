@@ -79,6 +79,14 @@ from omop_core.services.blood_count_source_pairs import (
     source_from_canonical as count_source_from_canonical,
 )
 from omop_core.services import direct_bilirubin_units, egfr_units
+from omop_core.services.receptor_status import (
+    HER2 as _RECEPTOR_HER2,
+    ER as _RECEPTOR_ER,
+    PR as _RECEPTOR_PR,
+    derive_tnbc_status as _derive_tnbc_status,
+    derive_hr_status as _derive_hr_status,
+    normalize_receptor_status as _normalize_receptor_status,
+)
 from omop_core.services.patient_record_revisions import write_record_revisions
 from omop_core.services.source_pair_dates import (
     SOURCE_PAIR_CANONICALS as _SOURCE_PAIR_CANONICALS,
@@ -5045,14 +5053,13 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         # None is an explicit clear and must clear a demo/profile fallback.
         data['pd_l1_assay'] = pdl1_assay[1]
 
-    def _receptor_status(measurement):
-        """Return a normalized receptor status from a Measurement row.
+    def _receptor_status(measurement, kind):
+        """Return a canonical receptor status from a Measurement row.
 
-        Returns LOINC answer list LL2160-7 display names: ``Positive``,
-        ``Negative``, ``Equivocal``.  Any other non-empty value is preserved
-        (title-cased) rather than dropped, so clinically meaningful results
-        such as a HER2 'Equivocal' (IHC 2+) reading are not silently lost.
-        Returns None only when no value is present at all.
+        Keeps the ER/PR expression tier and HER2-low distinct from Equivocal,
+        and normalises the legacy titles from migrations 0196/0197. Values the
+        canonical set does not know are preserved (title-cased) rather than
+        dropped. Returns None only when no value is present at all.
         """
         raw = None
         if measurement.value_as_concept:
@@ -5063,38 +5070,32 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             raw = measurement.value_source_value
         if not raw:
             return None
-        s = raw.strip().lower()
-        if 'positive' in s:
-            return 'Positive'
-        if 'negative' in s:
-            return 'Negative'
-        if 'equivocal' in s:
-            return 'Equivocal'
-        return raw.strip().title()
+        return _normalize_receptor_status(raw, kind)
 
     er_measurement = _first_by_code(snapshot, '16112-5')
     if er_measurement:
-        status = _receptor_status(er_measurement)
+        status = _receptor_status(er_measurement, _RECEPTOR_ER)
         if status:
             data['estrogen_receptor_status'] = status
 
     pr_measurement = _first_by_code(snapshot, '16113-3')
     if pr_measurement:
-        status = _receptor_status(pr_measurement)
+        status = _receptor_status(pr_measurement, _RECEPTOR_PR)
         if status:
             data['progesterone_receptor_status'] = status
 
     her2_measurement = _first_by_code(snapshot, '48676-1')
     if her2_measurement:
-        status = _receptor_status(her2_measurement)
+        status = _receptor_status(her2_measurement, _RECEPTOR_HER2)
         if status:
             data['her2_status'] = status
 
-    if 'estrogen_receptor_status' in data and 'progesterone_receptor_status' in data and 'her2_status' in data:
-        data['tnbc_status'] = (
-            data['estrogen_receptor_status'] == 'Negative'
-            and data['progesterone_receptor_status'] == 'Negative'
-            and data['her2_status'] == 'Negative'
+    if any(field in data for field in (
+            'estrogen_receptor_status', 'progesterone_receptor_status', 'her2_status')):
+        data['tnbc_status'] = _derive_tnbc_status(
+            data.get('estrogen_receptor_status'),
+            data.get('progesterone_receptor_status'),
+            data.get('her2_status'),
         )
 
     def _first_m(concept_code):
@@ -8649,19 +8650,12 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
         if height_m >= 0.5:  # sanity-check: skip implausible heights
             patient_info.bmi = round(weight_kg / (height_m ** 2), 1)
 
-    # HR status — derived from ER and PR receptor status (HR+ = ER+ or PR+)
+    # HR status and TNBC — derived from the receptor answers (promop#2864).
     er = patient_info.estrogen_receptor_status
     pr = patient_info.progesterone_receptor_status
     her2 = patient_info.her2_status
-    patient_info.tnbc_status = (
-        all(status == 'Negative' for status in (er, pr, her2))
-        if all(status is not None for status in (er, pr, her2)) else None
-    )
-    if er is not None or pr is not None:
-        if (er and 'positive' in er.lower()) or (pr and 'positive' in pr.lower()):
-            patient_info.hr_status = 'HR+'
-        elif er == 'Negative' and pr == 'Negative':
-            patient_info.hr_status = 'HR-'
+    patient_info.tnbc_status = _derive_tnbc_status(er, pr, her2)
+    patient_info.hr_status = _derive_hr_status(er, pr)
 
     # Metastatic status — True when M stage is M1
     m_stage = patient_info.distant_metastasis_stage
