@@ -48,7 +48,7 @@ from:
 | Need | Environment | Status |
 |---|---|---|
 | Schema + seed baseline | CI `fresh_migrate` disposable `promop_fresh` | **Authoritative.** Rebuilt from the PR SHA; now runs `manage.py check_taxonomy_seed`. |
-| Local schema + seed | `promop_taxonomy_fresh` on port 5433 | Verified 2026-12-07: `Disease=9`, `Category=7`, `seed_pairs=98` (BC 30, CLL 21, FL 13, MCL 8, MM 26); `makemigrations --check` clean. |
+| Local schema + seed | `promop_taxonomy_fresh` on port 5433 | Verified 2026-12-07: `Disease=9`, `Category=7`, `seed_pairs=98` (BC 30, CLL 21, FL 13, MCL 8, MM 26); `makemigrations --check` clean. Re-run on 2026-12-21 with #3069: `seed_pairs=99` (BC 31). |
 | Installation distribution | `ctomop_dev` (`PROMOP_DB_URL`) | Read-only, dev lineage, pre-#2969 (`0389`/`0390` are the dev migrations; no breast columns). Use only for the Phase 1 distribution; never for a cb-v2 upgrade test. |
 | Behavior / Episode ownership | pytest fixtures, especially `tests/test_lines_per_cancer.py` | Covers two cancers on one patient, two line 1s, a parented and an unparented line, a primary switch and a removed diagnosis. |
 | Patient-level cb-v2 upgrade | none available | Needs a staging copy or a cb-v2 patient database; owner/access not yet named. |

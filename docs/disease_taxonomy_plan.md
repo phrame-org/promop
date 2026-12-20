@@ -89,7 +89,7 @@ are changed, these readers collapse distinct diseases into one:
 |---|---|---|
 | `patient_record_service._canonicalize_disease` (`:2608`) | A mapped name becomes the **category label**; exact FL/MCL names hit `_DISEASE_ALIASES` first, and DLBCL has its own category today. `_CATEGORY_TITLES_FALLBACK` (`:2524`) is the 5-category map. | Repointing the mappings to BCL makes FL grade/site variants and DLBCL names enter `PatientRecord.disease` as `B-Cell Lymphomas`; `disease_slug` becomes `b-cell-lymphomas`. |
 | `_CANONICAL_DISEASES` (`:2678`) | Five exact strings shared with EXACT/CancerBot: MM, FL, BC, CLL, MCL. | New/collapsed names stop matching CancerBot's trial disease keys; adding titles is a **precedence** change, not proof of eligibility. **[Astra]** |
-| `disease_profiles.SEED_DISEASE_FIELDS` (`:45`) | 98 field memberships keyed by category code (BC 30, FL 13, MM 26, CLL 21, MCL 8). Migrations `0347` (88), `0383` (8) and `0390` (2 breast attributes) seed them. | Merging FL/MCL/DLBCL gives them one extension; a disease can no longer own a field. |
+| `disease_profiles.SEED_DISEASE_FIELDS` (`:45`) | 99 field memberships keyed by category code (BC 31, FL 13, MM 26, CLL 21, MCL 8). Migrations `0347` (88), `0383` (8), `0390` (2 breast attributes) and `0407` (1 distant-metastasis field, #3069) seed them. | Merging FL/MCL/DLBCL gives them one extension; a disease can no longer own a field. |
 | `FieldDiseaseMembership` / `FieldChoiceDisease` | `disease` columns hold `DiseaseCategoryChoice` codes. | Same collapse for field scope and answer scope. |
 | `DiseaseTab.tsx:417` | A `switch` on a disease type derived from the category picks the hand-authored section (breast, lymphoma/FL, myeloma, CLL, MCL). DLBCL has no section. | `B-Cell Lymphomas` can render only one section; DLBCL still has none. |
 | `patient_visible_fields.DISEASE_TYPE_CATEGORY` (`:91`) | Maps `breast/lymphoma/myeloma/cll/mcl` → `BC/FL/MM/CLL/MCL`. | One category cannot map to five sections. |
@@ -136,7 +136,7 @@ are changed, these readers collapse distinct diseases into one:
 | `0318` | 141 `DiseaseCategoryMapping` rows |
 | `0321` | 6 `DiseaseCategoryChoice` rows |
 | `0325` | `DLBCL` category and remap |
-| `0347`, `0383`, `0390` | 98 `FieldDiseaseMembership` rows (BC 30, FL 13, MM 26, CLL 21, MCL 8) |
+| `0347`, `0383`, `0390`, `0407` | 99 `FieldDiseaseMembership` rows (BC 31, FL 13, MM 26, CLL 21, MCL 8; `0407` is #3069's distant-metastasis field) |
 | `0389`, `0390` | Breast tumor laterality/location columns, answers and BC scope (#2969, already merged) |
 | `0376` | Hematologic spread scope by category (five diagnoses including DLBCL) |
 
@@ -403,8 +403,8 @@ strings from `ctomop_dev`. Columns:
 | Column | Meaning |
 |---|---|
 | `source` | The spelling or acronym |
-| `current_category` | Today's `DiseaseCategoryMapping.category`; blank for canonical/acronym/installation rows |
-| `installation_category` | The category this installation assigns when it differs from the seed (`LEU`, `PC`, `DLBCL`) |
+| `current_category` | Today's `DiseaseCategoryMapping.category`; blank for canonical/acronym/installation rows, `unmatched` for patient strings with no mapping row |
+| `installation_category` | The category this installation assigns when it differs from the seed or is installation-only (`LEU`, `PC`) |
 | `installation_note` | The reported provenance of that override |
 | `target_code` | `dx-*` taxonomy key, or blank for `context_only`/`other`/`needs_review` |
 | `target_disease` | Canonical display name |
@@ -414,13 +414,15 @@ strings from `ctomop_dev`. Columns:
 | `status` | `proposed` until a clinical owner approves |
 | `owner` / `reviewed_at` | Sign-off |
 
-The 188 rows include four installation overrides on `ctomop_dev` (three
-leukaemias assigned `LEU`, DLBCL assigned `DLBCL`), two PC-only rows, and two
-unmatched patient strings: the 88-record
+The 188 rows include three installation category overrides on `ctomop_dev`
+(the three leukaemias assigned `LEU`), two PC-only rows, and two unmatched
+patient strings: the 88-record
 `Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue`
-and the 1-record `Follicular lymphoma grade 3b`. The five blank primary values
-are a separate cohort and must be counted in the Phase 1 baseline, not silently
-folded into `Other`.
+and the 1-record `Follicular lymphoma grade 3b`. `Diffuse large B-cell
+lymphoma` is assigned `DLBCL` by the clean seed after `0325` as well as on
+`ctomop_dev`, so it is not an installation override. The five blank primary
+values are a separate cohort and must be counted in the Phase 1 baseline, not
+silently folded into `Other`.
 
 All rows start `proposed`; Phase 1 is done when every row is `approved` or
 explicitly `context_only`/`other` with an owner and date. The audit command
@@ -672,10 +674,11 @@ command names it explicitly as `DATABASE_URL="${STAGING_DATABASE_URL:?...}"`;
 a production read-only check leaves `.env`'s own `DATABASE_URL` unchanged.
 There is no `PROD_DATABASE_URL`.
 
-The numbers quoted in the PR #3064 review comment (143 `DiseaseCategoryMapping`
-rows on `ctomop_dev`, 88/1 unmatched records, 37 dual-slug records) are
-provisional until re-run with the queries below. **Phase 1 is not complete
-until both filter parameters are baselined separately**:
+The `ctomop_dev` baseline was first captured 2026-12-06 and re-run
+2026-12-21 for the engineering review of PR #3064; the database changed between
+snapshots (details in
+[`disease_taxonomy_baseline.md`](disease_taxonomy_baseline.md)). Both filter
+parameters are baselined separately:
 
 - `?disease_category=` expands the explicit mapping rows for that category;
 - `?disease=` first matches a `DiseaseCategory` enum value (the historical
@@ -721,7 +724,7 @@ SELECT (disease_slug IS NOT NULL AND disease_slug <> '') AS has_scalar,
 FROM patient_record
 GROUP BY 1, 2 ORDER BY 1, 2;
 
--- 6. Dual-slug records (the comment reports 37 on ctomop_dev)
+-- 6. Dual-slug records (37 on the 2026-12-06 snapshot; 89 on 2026-12-21)
 SELECT person_id, disease, disease_slug, disease_slugs
 FROM patient_record
 WHERE jsonb_array_length(COALESCE(disease_slugs, '[]'::jsonb)) > 1;
@@ -777,7 +780,7 @@ WHERE lower(disease) = 'dlbcl'
    OR disease_slug = 'diffuse-large-b-cell-lymphoma';
 ```
 
-### 11.1 `ctomop_dev` baseline (2026-12-06)
+### 11.1 `ctomop_dev` baseline (re-run 2026-12-21)
 
 The baseline is recorded in
 [`disease_taxonomy_baseline.md`](disease_taxonomy_baseline.md). Key results:
@@ -787,11 +790,11 @@ The baseline is recorded in
 | Patient records | 3,008 |
 | `DiseaseCategoryMapping` rows | 143 (141 seed + 2 PC) |
 | Categories | 9 (`LEU` and `PC` installation-only) |
-| Distinct non-blank `disease` values | 8 |
+| Distinct non-blank `disease` values | 7 |
 | Blank primary | 5 |
-| User-edited `disease` | 5 |
-| Scalar `disease_slug` only / both / neither | 1,606 / 1,395 / 7 |
-| Multi-cancer (`disease_slugs` > 1) | 37 |
+| User-edited `disease` | 4 |
+| Scalar `disease_slug` only / both / neither | 0 / 3,001 / 7 |
+| Multi-cancer (`disease_slugs` > 1) | 89 |
 | `FieldDiseaseMembership` rows | 97 |
 | `FieldChoiceDisease` rows | 0 |
 
@@ -801,23 +804,28 @@ Filter cohorts:
 |---|---:|---|
 | `?disease_category=BC` | 1,000 | 999 BC + 1 FL with a secondary breast slug |
 | `?disease_category=MM` | 1,000 | — |
-| `?disease_category=FL` | 950 | 911 FL + 2 FL grade I + 37 DLBCL activated via secondary FL slug |
+| `?disease_category=FL` | 1,003 | 912 FL + 2 FL grade I + 88 DLBCL activated via secondary FL slug + 1 MCL via secondary FL slug |
 | `?disease_category=DLBCL` | 0 | the 88 activated-B-cell strings do not match the DLBCL mapping row |
 | `?disease_category=Other` | 0 | — |
 | `?disease_category=PC` | 1 | — |
-| `?disease=FL` | 950 | same as category |
-| `?disease=Other` | 52 | 51 DLBCL activated + 1 FL grade 3b |
+| `?disease_category=MCL` | 1 | — |
+| `?disease=FL` | 1,003 | same as category |
+| `?disease=MCL` | 1 | same as category |
+| `?disease=Other` | 0 | was 52 (51 DLBCL activated + 1 FL grade 3b) on 2026-12-06 |
 | `?disease=DLBCL` | 0 | literal path |
 
 The database has no Disease Episodes (`episode_concept_id = 32528`): all 5,296
 episodes are treatment-regimen episodes and no row has a parent. It is also
-pre-#2969 (no breast attribute columns), so the 97/BC-27 scope counts are not
-the current code's 98/BC-30. Re-run this baseline after the migration graph is
-current before using it as a release number.
+pre-#2969/pre-#3069 (no breast attribute or distant-metastasis-site columns),
+so the 97/BC-27 scope counts are not the current code's 99/BC-31. Re-run this
+baseline after the migration graph is current before using it as a release
+number.
 
-The 88-record activated-B-cell DLBCL cohort is the main Phase 1 decision: 37
-are currently in the FL cohort through a secondary `follicular-lymphoma` slug
-and 51 are in `?disease=Other`. Assigning them `dx-dlbcl` moves both cohorts.
+The 88-record activated-B-cell DLBCL cohort is the main Phase 1 decision: on
+2026-12-21 all 88 are in the FL cohort through a secondary
+`follicular-lymphoma` slug and 0 are in `?disease=Other` (on 2026-12-06 the
+split was 37 FL / 51 `Other`). Assigning them `dx-dlbcl` moves all 88 out of the
+FL cohort.
 
 Migration lineage and environment ownership are recorded separately in
 [`disease_taxonomy_migration_lineage.md`](disease_taxonomy_migration_lineage.md):
@@ -862,11 +870,12 @@ recorded in this branch:
 | 1 | 19 new `Disease.code` values, not 16. Of the 25 diseases, six already have a `Disease` row; the other 19 are new, while all nine existing rows (including lung, colorectal and `other`) stay. | `docs/disease_taxonomy_plan.md` now says 19 in §4, the Phase 1 child row, §9 and §12. The crosswalk allocates all 25 `dx-*` codes. |
 | 2 | Two unmatched patient strings were missing: the 88-record DLBCL activated-B-cell value and the 1-record `Follicular lymphoma grade 3b`. | Both are in `docs/disease_taxonomy_crosswalk.csv` with `disposition=needs_review`; the review must settle concept/provenance for the first and FL/FLBCL precedence for the second. The five blank primary values are called out as a separate baseline cohort. |
 | 3 | `?disease=` and `?disease_category=` need separate baselines; `Other` and `DLBCL` take different paths. | §11 now separates the two parameters, includes the complement-over-slugs `?disease=Other`, the explicit `?disease_category=Other`, the literal `?disease=DLBCL` path, and requires preserving `Other` and installation-specific `PC`/`LEU`. |
-| 4 | The seed count hid six installation differences on `ctomop_dev`: four category overrides (`LEU` ×3, `DLBCL` ×1) and two PC-only rows. | The crosswalk has `installation_category`/`installation_note` columns, records the four overrides, and adds `Malignant neoplasm of prostate` and `Prostate Cancer` under `PC`. The audit asserts the five case-only pairs agree on their target. |
-| 5 | §11 was an occurrence count, not a Phase 1 baseline. | §11 now counts distinct persons, separates user-edited identity, cross-tabs scalar `disease_slug` against `disease_slugs` (including the reported 37 dual records), aggregates alias-equivalent Episode keys and line parents, and covers field/answer scopes by disease. |
+| 4 | The seed count hid six installation differences on `ctomop_dev`: four category overrides (`LEU` ×3, `DLBCL` ×1) and two PC-only rows. | The crosswalk has `installation_category`/`installation_note` columns, records the three leukaemia overrides and adds `Malignant neoplasm of prostate` and `Prostate Cancer` under `PC`. `Diffuse large B-cell lymphoma` matches the clean `0325` seed, not an installation override. The audit asserts the five case-only pairs agree on their target. |
+| 5 | §11 was an occurrence count, not a Phase 1 baseline. | §11 now counts distinct persons, separates user-edited identity, cross-tabs scalar `disease_slug` against `disease_slugs` (37 dual records on 2026-12-06; 89 on the 2026-12-21 re-run), aggregates alias-equivalent Episode keys and line parents, and covers field/answer scopes by disease. |
 
-The reported `ctomop_dev` numbers are provisional until the Phase 1 queries
-are re-run; the crosswalk is still `proposed`, not clinically approved.
+The `ctomop_dev` baseline was re-run on 2026-12-21 and the drift from the
+2026-12-06 snapshot is recorded in the baseline document; the crosswalk is
+still `proposed`, not clinically approved.
 
 The low-severity review findings (line references pointing at docstrings,
 `PROD_DATABASE_URL`) are corrected above. The plan remains a **planning**

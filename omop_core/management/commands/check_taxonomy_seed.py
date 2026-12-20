@@ -6,13 +6,15 @@ code expects. This command asserts the seed a fresh instance gets:
 
 * the nine existing `Disease` natural keys;
 * the seven seeded disease-category codes;
-* the 98 `disease-tab-seed v1` field/disease pairs;
+* every `SEED_DISEASE_FIELDS` `disease-tab-seed v1` field/disease pair
+  (99 on current cb-v2: BC 31, CLL 21, FL 13, MCL 8, MM 26);
 * the two breast attribute columns on the record and its provisional mirror.
 
 It writes nothing. Run it after `migrate` on a disposable database.
 """
 from collections import Counter
 
+from django.core.exceptions import FieldDoesNotExist
 from django.core.management.base import BaseCommand, CommandError
 
 from omop_core.models import (
@@ -83,7 +85,7 @@ class Command(BaseCommand):
             for name in BREAST_COLUMNS:
                 try:
                     model._meta.get_field(name)
-                except Exception:
+                except FieldDoesNotExist:
                     errors.append('%s is missing %s' % (model.__name__, name))
 
         by_category = Counter(

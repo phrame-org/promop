@@ -2,10 +2,16 @@
 from io import StringIO
 
 import pytest
+from django.core.exceptions import FieldDoesNotExist
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from omop_core.models import Disease, DiseaseCategoryChoice, FieldDiseaseMembership
+from omop_core.models import (
+    Disease,
+    DiseaseCategoryChoice,
+    FieldDiseaseMembership,
+    PatientRecord,
+)
 from omop_core.services import disease_profiles
 
 
@@ -32,6 +38,25 @@ def test_fresh_seed_passes(seeded_taxonomy):
 def test_missing_disease_row_fails(seeded_taxonomy):
     Disease.objects.filter(code='MCL').delete()
     with pytest.raises(CommandError, match='Disease codes differ'):
+        run()
+
+
+def test_missing_category_row_fails(seeded_taxonomy):
+    DiseaseCategoryChoice.objects.filter(code='DLBCL').delete()
+    with pytest.raises(CommandError, match='DiseaseCategoryChoice codes differ'):
+        run()
+
+
+def test_missing_breast_column_fails(seeded_taxonomy, monkeypatch):
+    original = PatientRecord._meta.get_field
+
+    def get_field(name):
+        if name == 'breast_tumor_location':
+            raise FieldDoesNotExist(name)
+        return original(name)
+
+    monkeypatch.setattr(PatientRecord._meta, 'get_field', get_field)
+    with pytest.raises(CommandError, match='PatientRecord is missing breast_tumor_location'):
         run()
 
 

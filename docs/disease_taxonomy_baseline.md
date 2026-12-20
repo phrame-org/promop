@@ -1,9 +1,26 @@
 # Disease taxonomy Phase 1 baseline — `ctomop_dev`
 
-Read-only baseline for #2968, captured 2026-12-06 from `ctomop_dev`
-(`PROMOP_DB_URL` in `/Users/lm/work/biblum/cancerbot/.env`). Every query ran in
-a read-only transaction. This document contains aggregates only; no names,
-addresses or other patient identifiers.
+Read-only baseline for #2968, first captured 2026-12-06 and re-run
+2026-12-21 from `ctomop_dev` (`PROMOP_DB_URL` in
+`/Users/lm/work/biblum/cancerbot/.env`). Every query ran in a read-only
+transaction. This document contains aggregates only; no names, addresses or
+other patient identifiers.
+
+## Re-run 2026-12-21
+
+The 2026-12-06 snapshot did not reproduce unchanged: 3,006 patient records were
+updated on 2026-12-09 and 2 on 2026-12-20. The tables below are the 2026-12-21
+re-run. The main changes from 2026-12-06 are:
+
+- `Follicular Lymphoma` 911 → 912; `Follicular lymphoma grade 3b` is no longer
+  a stored primary value (one `Follicular Lymphoma` record carries a secondary
+  `follicular-lymphoma-grade-3b` slug instead).
+- User-edited `disease`: 5 → 4.
+- Multi-slug records: 37 → 89; all 88 activated-B-cell DLBCL records now carry
+  a secondary `follicular-lymphoma` slug.
+- `?disease_category=FL`: 950 → 1,003; `?disease=Other`: 52 → 0.
+- Scalar `disease_slug` only / scalar + `disease_slugs`: 1,606 / 1,395 →
+  0 / 3,001.
 
 ## Environment
 
@@ -13,7 +30,7 @@ addresses or other patient identifiers.
 | Patient records | 3,008 |
 | `DiseaseCategoryMapping` rows | 143 |
 | Categories | 9: `BC`, `CLL`, `DLBCL`, `FL`, `LEU`, `MCL`, `MM`, `Other`, `PC` |
-| Latest `omop_core` migrations | `0393`, `0392`, `0391`, `0390_wearable_loinc_metric_fields`, `0389_field_mapping_read_only` |
+| Latest `omop_core` migrations | `0406`, `0405`, `0404`, `0403`, `0402`, `0401` |
 
 The database is not on the current `cb-v2` migration lineage: its `0389`/`0390`
 are not the #2969 breast-attribute migrations, and `patient_record` has no
@@ -41,11 +58,13 @@ Seed comparison:
 - 141 seed names are present; no seed name is missing.
 - Two rows are installation-only: `Malignant neoplasm of prostate` and
   `Prostate Cancer`, both under `PC`.
-- Four seed rows have an installation category override:
-  `Diffuse large B-cell lymphoma` (`Other` → `DLBCL`) and three leukaemias
-  (`Other` → `LEU`): `Acute lymphoid leukemia`,
-  `Acute myeloid leukemia, disease`, `Acute myeloid leukemia in remission`.
-- `Other` is 38 rows here, not 41/42, because of those four overrides.
+- Three seed rows have an installation category override:
+  `Acute lymphoid leukemia`, `Acute myeloid leukemia, disease` and
+  `Acute myeloid leukemia in remission` (`Other` → `LEU`).
+- `Diffuse large B-cell lymphoma` (`DLBCL`) matches the clean seed after
+  migration `0325`; it is not an installation override.
+- `Other` is 38 rows here, not 41 on the clean seed, because of those three
+  leukaemia overrides.
 
 ## Patient disease values
 
@@ -53,15 +72,14 @@ Seed comparison:
 |---|---:|
 | `Multiple Myeloma` | 1,000 |
 | `Breast Cancer` | 999 |
-| `Follicular Lymphoma` | 911 |
+| `Follicular Lymphoma` | 912 |
 | `Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue` | 88 |
 | `Follicular lymphoma grade I, extranodal and solid organ sites` | 2 |
 | `Mantle Cell Lymphoma` | 1 |
-| `Follicular lymphoma grade 3b` | 1 |
 | `Prostate Cancer` | 1 |
 | blank | 5 |
 
-Five records carry a user-edited `disease` (`user_edited_fields` contains
+Four records carry a user-edited `disease` (`user_edited_fields` contains
 `disease`). Blank primary values are a separate cohort from `Other`.
 
 ## Current filter cohorts
@@ -76,7 +94,7 @@ matches `disease__iexact` against its mapping names/labels **or** a
 |---|---:|---|
 | `BC` | 1,000 | 999 `Breast Cancer` + 1 `Follicular Lymphoma` with a secondary `breast-cancer` slug |
 | `MM` | 1,000 | all `Multiple Myeloma` |
-| `FL` | 950 | 911 `Follicular Lymphoma` + 2 `Follicular lymphoma grade I...` + 37 DLBCL activated-B-cell with a secondary `follicular-lymphoma` slug |
+| `FL` | 1,003 | 912 `Follicular Lymphoma` + 2 `Follicular lymphoma grade I...` + 88 DLBCL activated-B-cell with a secondary `follicular-lymphoma` slug + 1 `Mantle Cell Lymphoma` with a secondary `follicular-lymphoma` slug |
 | `MCL` | 1 | `Mantle Cell Lymphoma` |
 | `CLL` | 0 | — |
 | `DLBCL` | 0 | the 88 activated-B-cell strings do not match the `Diffuse large B-cell lymphoma` mapping row |
@@ -90,27 +108,26 @@ matches `disease__iexact` against its mapping names/labels **or** a
 |---|---:|---|
 | `BC` | 1,000 | same as the category cohort |
 | `MM` | 1,000 | same |
-| `FL` | 950 | same; includes the 37 DLBCL/FL overlap |
+| `FL` | 1,003 | same; includes the 88 DLBCL/FL overlap and the secondary-slug MCL |
 | `MCL` | 1 | same |
 | `CLL` | 0 | — |
-| `Other` | 52 | 51 DLBCL activated-B-cell + 1 `Follicular lymphoma grade 3b` |
+| `Other` | 0 | complement over non-Other names/labels/slugs; every non-blank record resolves to a known non-Other value or slug |
 | `DLBCL` | 0 | outside the six-value enum; literal name/slug path finds nothing |
 | `BN/PCD/BCL/CLLR` | 0 | codes do not exist yet |
 
 `?disease=Other` is the current complement over non-Other names/labels/slugs,
-not an explicit `Other` membership. It currently contains mostly the DLBCL
-activated-B-cell cohort.
+not an explicit `Other` membership.
 
 ## Structural counts
 
 | Measure | Count |
 |---|---:|
-| Scalar `disease_slug` only | 1,606 |
-| Scalar + `disease_slugs` | 1,395 |
+| Scalar `disease_slug` only | 0 |
+| Scalar + `disease_slugs` | 3,001 |
 | Neither | 7 |
-| Multi-cancer (`disease_slugs` length > 1) | 37 |
+| Multi-cancer (`disease_slugs` length > 1) | 89 |
 | Blank primary `disease` | 5 |
-| User-edited `disease` | 5 |
+| User-edited `disease` | 4 |
 
 ## Disease Episodes and line parents
 
@@ -135,42 +152,45 @@ Disease Episodes.
 | **Total** | **97** |
 
 `FieldChoiceDisease` has **0** rows on this database. The current code seeds
-98 memberships (BC 30) including the #2969 breast attributes; this database
-pre-dates those migrations, which explains the difference.
+99 memberships (BC 31) including the #2969 breast attributes and the #3069
+distant-metastasis sites; this database pre-dates those migrations, which
+explains the difference.
 
 ## Unmatched patient values
 
 | Stored value | Persons | Current reachability |
 |---|---:|---|
-| `Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue` | 88 | 37 via FL secondary slug, 51 via `?disease=Other`, 0 via DLBCL |
-| `Follicular lymphoma grade 3b` | 1 | `?disease=Other` |
+| `Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue` | 88 | 88 via FL secondary slug, 0 via `?disease=Other`, 0 via DLBCL |
+| `Follicular lymphoma grade 3b` | 0 as primary | one `Follicular Lymphoma` record carries the `follicular-lymphoma-grade-3b` slug alongside `follicular-lymphoma` |
 
 The 88-record DLBCL string needs source concept/domain/provenance review before
-it is assigned `dx-dlbcl`: doing so would move 37 patients out of the legacy
-FL cohort and 51 out of `?disease=Other`. That is a cohort change and must be
-explicit in the clinical disposition.
+it is assigned `dx-dlbcl`: doing so would move 88 patients out of the legacy
+FL cohort. That is a cohort change and must be explicit in the clinical
+disposition.
 
 ## Implications for Phase 1/2
 
 1. **The activated-B-cell DLBCL cohort is effectively invisible to DLBCL
-   filters today.** It is split between FL (37) and `Other` (51). The
-   crosswalk row stays `needs_review`.
-2. **Preserving the legacy FL cohort means 950, not 911.** The 37
-   DLBCL/FL overlap is data, not a filter bug; the taxonomy migration must
-   decide whether those patients are FL, DLBCL, or both.
-3. **`?disease=Other` is not a safe "Other" baseline.** 51 of its 52 patients
-   are the DLBCL activated-B-cell cohort; the explicit `Other` membership in
-   the new taxonomy must be seeded from the current complement and then
-   corrected.
+   filters today.** All 88 are currently in FL through a secondary
+   `follicular-lymphoma` slug; none is in `?disease=Other` or
+   `?disease_category=DLBCL`. The crosswalk row stays `needs_review`.
+2. **Preserving the legacy FL cohort means 1,003, not 912.** The 88
+   DLBCL/FL overlap, the secondary-slug MCL and the 2 FL grade I records are
+   data, not a filter bug; the taxonomy migration must decide whether those
+   patients are FL, DLBCL, or both.
+3. **`?disease=Other` is empty at this snapshot.** The explicit `Other`
+   membership in the new taxonomy must be seeded from the current complement
+   and then corrected; it is not a safe baseline for "unclassified".
 4. **BC's 1,000 includes one FL patient with a secondary breast slug.** The
    category cohort and the primary-disease count differ; preserve the cohort
    explicitly.
 5. **This database has no Disease Episodes.** The Phase 3 Episode alias test
    needs a populated database or a fixture; this baseline cannot prove line
    ownership.
-6. **The database is pre-#2969.** The field-scope counts (97, BC 27) are not
-   the current code seed (98, BC 30); re-run the baseline after the migration
-   graph is current before treating these as release numbers.
+6. **The database is pre-#2969 and pre-#3069.** The field-scope counts
+   (97, BC 27) are not the current code seed (99, BC 31); re-run the baseline
+   after the migration graph is current before treating these as release
+   numbers.
 
 ## Queries
 
