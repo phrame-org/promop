@@ -89,6 +89,9 @@ from omop_core.services.receptor_status import (
     legacy_derive_hr_status as _legacy_derive_hr_status,
     normalize_receptor_status as _normalize_receptor_status,
 )
+from omop_core.services.receptor_status_legacy import (
+    legacy_pre_contract_derive_hr_status as _legacy_pre_contract_derive_hr_status,
+)
 from omop_core.services.patient_record_revisions import write_record_revisions
 from omop_core.services.source_pair_dates import (
     SOURCE_PAIR_CANONICALS as _SOURCE_PAIR_CANONICALS,
@@ -309,7 +312,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 70
+DERIVATION_VERSION = 71
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -2546,7 +2549,15 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                 and patient_info.hr_status == _legacy_derive_hr_status(
                     previous_er, previous_pr)
             )
-            if not stale_legacy_hr:
+            # Records below version 71 may hold a raw receptor label whose
+            # old normalization derived this HR verdict; do not mistake it
+            # for an explicit assessment when an edit makes it inconclusive.
+            stale_pre_contract_hr = (
+                patient_info.derivation_version < DERIVATION_VERSION
+                and patient_info.hr_status == _legacy_pre_contract_derive_hr_status(
+                    previous_er, previous_pr)
+            )
+            if not stale_legacy_hr and not stale_pre_contract_hr:
                 explicit_hr = patient_info.hr_status
     for result, inputs in {
         'hr_status': {'estrogen_receptor_status', 'progesterone_receptor_status'},

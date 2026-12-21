@@ -683,7 +683,7 @@ _RECEPTOR_CASES = {
     'empty string falls through to the source value': ([
         ('m', _HER2, _HER2, '2020-01-01',
          {'value_as_string': '', 'value_source_value': 'Equivocal (IHC 2+)'}),
-    ], 'Equivocal'),
+    ], 'Equivocal (Ihc 2+)'),
     # Unlike stage, the newest row wins even without an answer.
     'empty newest row over an older positive': ([
         ('m', _HER2, _HER2, '2020-01-01', {'value_as_string': 'Positive'}),
