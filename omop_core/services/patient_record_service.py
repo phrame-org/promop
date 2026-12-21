@@ -139,6 +139,7 @@ _CORRECTED_CALCIUM_PAIR = 'albumin_corrected_serum_calcium_level'
 _SERUM_CALCIUM_FIELD = 'serum_calcium_mg_dl'
 _IONIZED_CALCIUM_FIELD = 'ionized_calcium_mg_dl'
 _ALBUMIN_FIELD = 'albumin_g_dl'
+_MOLAR_CALCIUM_LOINC_CODES = frozenset({'1995-0', '29265-6'})
 
 
 def corrected_calcium_from_pair(total_mg_dl, albumin_g_dl):
@@ -2257,6 +2258,12 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             derive_crab=patient_info.meets_crab is None,
             crab_reference_ranges=lab_ranges,
             slim_components=slim_components,
+            calcium_import_dates={
+                _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value']:
+                    lab_dates.get(_SERUM_CALCIUM_FIELD),
+                _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value']:
+                    lab_dates.get(_ALBUMIN_FIELD),
+            },
         )
         if retired_values:
             write_record_revisions(record, retired_values, changed_by='system')
@@ -2293,7 +2300,8 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                                     combined_trigger_fields=None,
                                     imwg_flc_component=_FLC_COMPONENT_UNSET,
                                     imwg_trigger_fields=None,
-                                    derive_calcium_correction=True) -> PatientRecord:
+                                    derive_calcium_correction=True,
+                                    calcium_import_dates=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
@@ -2490,12 +2498,22 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         or pending_fields & calcium_canonical_fields)
     if (derive_calcium_correction and calcium_touched
             and not corrected_canonical_import
+            and _CORRECTED_CALCIUM_FIELD not in pending_fields
             and getattr(patient_info, _CORRECTED_CALCIUM_PAIR, None) is None):
         pair_dates = _stored_pair_dates(patient_info)
+        imported_dates = calcium_import_dates or {}
         total_source = _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value']
         albumin_source = _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value']
         total_day = pair_dates.get(total_source)
+        if (total_day is None
+                and total_source not in pending_fields
+                and _SERUM_CALCIUM_FIELD not in pending_fields):
+            total_day = imported_dates.get(total_source)
         albumin_day = pair_dates.get(albumin_source)
+        if (albumin_day is None
+                and albumin_source not in pending_fields
+                and _ALBUMIN_FIELD not in pending_fields):
+            albumin_day = imported_dates.get(albumin_source)
         if total_day is not None or albumin_day is not None:
             same_day = total_day is not None and total_day == albumin_day
         else:
@@ -7935,9 +7953,15 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             )
             continue
         spec = _CHEMISTRY_PAIRS[field]
+        default_unit = spec['canonical_unit']
+        if (field in (_IONIZED_CALCIUM_FIELD, _CORRECTED_CALCIUM_FIELD)
+                and _measurement_code(measurement) in _MOLAR_CALCIUM_LOINC_CODES):
+            # A molar LOINC property defines moles/volume even when the row
+            # carries no unit text or unit concept.
+            default_unit = 'MMOL/L'
         reported_unit, unit_code = _resolve_reported_unit(
             measurement, lambda unit, field=field: normalize_chemistry_unit(field, unit),
-            spec['canonical_unit'])
+            default_unit)
         recognised, canonical_value = chemistry_canonical_from_pair(
             field, measurement.value_as_number, unit_code)
         if (unit_code is None or not recognised

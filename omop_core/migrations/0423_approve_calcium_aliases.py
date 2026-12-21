@@ -51,16 +51,20 @@ def approve_calcium_aliases(apps, schema_editor):
                 and existing.suggestion_confidence is None
             )
             if machine_identity or untouched_gap:
-                Source.objects.using(db).filter(pk=existing.pk).update(
-                    source_concept_id=existing.source_concept_id or source_id,
-                    target_concept_id=target_id,
-                    destination_vocabulary_id='LOINC',
-                    domain_id='Measurement', omop_table='measurement',
-                    status='approved',
-                    origin_system='lab-extractor-alias-v1', source='HealthKey',
-                    notes=(f'Unambiguous extractor alias for approved PatientRecord '
-                           f'field {field}.'),
-                )
+                updates = {
+                    'source_concept_id': existing.source_concept_id or source_id,
+                    'target_concept_id': target_id,
+                    'destination_vocabulary_id': 'LOINC',
+                    'domain_id': 'Measurement', 'omop_table': 'measurement',
+                    'status': 'approved',
+                    'origin_system': 'lab-extractor-alias-v1', 'source': 'HealthKey',
+                }
+                if existing.curator_note_at is None:
+                    updates['notes'] = (
+                        f'Unambiguous extractor alias for approved PatientRecord '
+                        f'field {field}.'
+                    )
+                Source.objects.using(db).filter(pk=existing.pk).update(**updates)
             continue
         Source.objects.using(db).create(
             organization_id=None, source_vocabulary_id='LOINC', source_code=code,

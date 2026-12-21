@@ -28,7 +28,14 @@ def seed_mappings(apps, schema_editor):
         concept = Concept.objects.using(db).filter(
             vocabulary_id='LOINC', concept_code=code,
         ).first()
-        source_value = code if code not in taken_sources else ''
+        source_value = code
+        if source_value in taken_sources:
+            candidate = f'{code}#{field}'
+            suffix = 2
+            while candidate in taken_sources:
+                candidate = f'{code}#{field}_{suffix}'
+                suffix += 1
+            source_value = candidate
         Mapping.objects.using(db).create(
             field_name=field,
             concept=concept,
