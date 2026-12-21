@@ -56,20 +56,10 @@ _HIGH_PHRASE_RE = re.compile(r'\b(?:high\s+(?:expression|exp|positive))\b')
 _PUNCTUATION_RE = re.compile(r'[():]')
 _AXIS_PREFIX_RE = re.compile(r'^(er|pr|her2)\b')
 _AXIS_WORD_RE = re.compile(r'\b(er|pr|her2)\b')
-_AXIS_ALIAS_RE = re.compile(
-    r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2)\b')
-_PGR_RE = re.compile(r'\bpgr\b')
-_ESR1_RE = re.compile(r'\besr1\b')
-_AXIS_POSTFIX_RE = re.compile(
-    r'^(?P<label>.+?)\s+(?:for|in)\s+(?:the\s+)?(?P<axis>er|pr|her2)'
-    r'(?:\s+receptor)?$')
-_SIGNED_POSITIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*\+')
-_SIGNED_NEGATIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*-(?!\w)')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
 
 _LOW_ALIASES = frozenset({
-    'low positive',
     'positive with low expression',
     'positive low expression',
     'positive low',
@@ -87,7 +77,6 @@ _LOW_ALIASES = frozenset({
     'pr+ low',
 })
 _HIGH_ALIASES = frozenset({
-    'high positive',
     'positive with high expression',
     'positive with hi expression',
     'positive high expression',
@@ -143,10 +132,7 @@ _UNKNOWN_ALIASES = frozenset({
 def _folded(text: str) -> str:
     """Fold dashes, separators and case for matching labels and legacy titles."""
     folded = ' '.join(_SPACE_RE.sub(' ', text.strip().casefold()).split())
-    folded = _DASH_RE.sub('-', folded)
-    folded = _AXIS_ALIAS_RE.sub(HER2, folded)
-    folded = _PGR_RE.sub(PR, folded)
-    return _ESR1_RE.sub(ER, folded)
+    return _DASH_RE.sub('-', folded)
 
 
 def _has_word(folded: str, word: str) -> bool:
@@ -178,17 +164,11 @@ def _canonical_from_axis_text(folded: str, kind: str | None) -> str | None:
     if kind in (None, HER2) and _is_her2_low(folded):
         return HER2_LOW
     phrase_folded = ' '.join(folded.replace('-', ' ').split())
-    positive_present = (
-        _has_word(folded, 'positive')
-        or _has_word(folded, 'plus')
-        or folded.startswith(('er+', 'pr+'))
-        or _SIGNED_POSITIVE_RE.search(folded) is not None
-    )
-    negative_present = (
-        _has_word(folded, 'negative')
-        or _has_word(folded, 'minus')
-        or _SIGNED_NEGATIVE_RE.search(folded) is not None
-    )
+    positive_present = (_has_word(folded, 'positive')
+                        or _has_word(folded, 'plus')
+                        or folded.startswith(('er+', 'pr+')))
+    negative_present = (_has_word(folded, 'negative')
+                        or _has_word(folded, 'minus'))
     if positive_present and negative_present:
         return None
     if kind != HER2:
@@ -272,19 +252,14 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     if ';' in folded:
         # Mixed report text is preserved, not guessed.
         return text.title()
-    axis_tokens = _AXIS_WORD_RE.findall(folded)
-    if len(axis_tokens) > 1:
-        # Repeated or mixed receptor mentions state no single-field answer.
+    axis_mentions = set(_AXIS_WORD_RE.findall(folded))
+    if len(axis_mentions) > 1:
+        # A label naming several receptors states no single-field answer.
         return text.title()
-    if axis_tokens:
-        axis = axis_tokens[0]
+    if axis_mentions:
+        axis = next(iter(axis_mentions))
         if kind is not None and axis != kind:
             return text.title()
-        reversed_match = _AXIS_POSTFIX_RE.match(folded)
-        if reversed_match and reversed_match.group('axis') == axis:
-            answer = _canonical_from_axis_text(
-                reversed_match.group('label').strip(), kind)
-            return answer if answer is not None else text.title()
         match = _AXIS_WORD_RE.search(folded)
         scope = folded[match.start():] if match else folded
         answer = _canonical_from_axis_text(scope, kind)

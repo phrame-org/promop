@@ -20,7 +20,6 @@ const ER_PR_POSITIVE = new Set([
 ]);
 
 const LOW_ALIASES = new Set([
-  'low positive',
   'positive with low expression',
   'positive low expression',
   'positive low',
@@ -38,7 +37,6 @@ const LOW_ALIASES = new Set([
   'pr+ low',
 ]);
 const HIGH_ALIASES = new Set([
-  'high positive',
   'positive with high expression',
   'positive with hi expression',
   'positive high expression',
@@ -72,9 +70,6 @@ const LOW_PHRASE = /\b(?:low\s+(?:expression|exp|positive))\b/;
 const HIGH_PHRASE = /\b(?:high\s+(?:expression|exp|positive))\b/;
 const AXIS_PREFIX = /^(er|pr|her2)\b/;
 const AXIS_WORD = /\b(?:er|pr|her2)\b/g;
-const AXIS_POSTFIX = /^(.+?)\s+(?:for|in)\s+(?:the\s+)?(er|pr|her2)(?:\s+receptor)?$/;
-const SIGNED_POSITIVE = /\b(?:er|pr|her2)\s*\+/;
-const SIGNED_NEGATIVE = /\b(?:er|pr|her2)\s*-(?!\w)/;
 const TRAILING_PAREN = /\s*\([^()]*\)\s*$/;
 const TERMINAL_PUNCT = /[.!?]+$/;
 const DASHES = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
@@ -83,11 +78,7 @@ type ReceptorKind = 'er' | 'pr' | 'her2';
 
 function fold(value: unknown, separators = /[\s_]+/g): string {
   return String(value).trim().toLowerCase()
-    .replace(DASHES, '-')
-    .replace(/\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2)\b/g, 'her2')
-    .replace(/\bpgr\b/g, 'pr')
-    .replace(/\besr1\b/g, 'er')
-    .replace(separators, ' ').trim();
+    .replace(DASHES, '-').replace(separators, ' ').trim();
 }
 
 function stripTerminal(value: string): string {
@@ -112,9 +103,8 @@ function canonicalFromAxisText(scope: string, kind: ReceptorKind): string | null
   if (kind === 'her2' && isHer2Low(scope)) return HER2_LOW;
   const phraseFolded = fold(scope, /[\s_-]+/g);
   const positivePresent = /\bpositive\b/.test(scope) || /\bplus\b/.test(scope)
-    || scope.startsWith('er+') || scope.startsWith('pr+') || SIGNED_POSITIVE.test(scope);
-  const negativePresent = /\bnegative\b/.test(scope) || /\bminus\b/.test(scope)
-    || SIGNED_NEGATIVE.test(scope);
+    || scope.startsWith('er+') || scope.startsWith('pr+');
+  const negativePresent = /\bnegative\b/.test(scope) || /\bminus\b/.test(scope);
   if (positivePresent && negativePresent) return null;
   if (kind !== 'her2') {
     if (aliasIn(scope, LOW_ALIASES, kind) || aliasIn(phraseFolded, LOW_ALIASES, kind)
@@ -176,15 +166,11 @@ export function normalizeReceptorStatus(
   if (!text) return null;
   const folded = stripTerminal(fold(text));
   if (folded.includes(';')) return titleCase(text);
-  const axisTokens = folded.match(AXIS_WORD) ?? [];
-  if (axisTokens.length > 1) return titleCase(text);
-  if (axisTokens.length === 1) {
-    const axis = axisTokens[0];
+  const axes = new Set(folded.match(AXIS_WORD) ?? []);
+  if (axes.size > 1) return titleCase(text);
+  if (axes.size === 1) {
+    const axis = [...axes][0];
     if (axis !== kind) return titleCase(text);
-    const reversed = AXIS_POSTFIX.exec(folded);
-    if (reversed && reversed[2] === axis) {
-      return canonicalFromAxisText(reversed[1].trim(), kind) ?? titleCase(text);
-    }
     const match = new RegExp(`\\b${kind}\\b`).exec(folded);
     const scope = match ? folded.slice(match.index) : folded;
     return canonicalFromAxisText(scope, kind) ?? titleCase(text);
