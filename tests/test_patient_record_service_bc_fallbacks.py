@@ -249,3 +249,39 @@ def test_mm_specific_data_merges_measurement_and_observation_sources():
 
     assert data['bone_lesions'] == 'Present'
     assert data['plasma_cell_leukemia'] is True
+
+
+def _energy_rows(person, day, code, value):
+    MeasurementFactory(person=person, measurement_date=day,
+                       measurement_source_value=code, value_as_number=value)
+
+
+def test_total_energy_falls_back_to_active_plus_basal():
+    """Apple, Garmin and phone syncs report no total; a day with both is their sum."""
+    person = PersonFactory()
+    anchor = date(2024, 1, 30)
+    for offset in range(3):
+        day = anchor - timedelta(days=offset)
+        _energy_rows(person, day, '93819-1', 500)
+        _energy_rows(person, day, 'phrame-wear-basal-energy', 1700)
+
+    data = _get_wearable_data(person)
+
+    assert float(data['total_energy_per_day_30d']) == 2200
+
+
+def test_reported_total_energy_beats_the_sum():
+    person = PersonFactory()
+    day = date(2024, 1, 30)
+    _energy_rows(person, day, '93819-1', 500)
+    _energy_rows(person, day, 'phrame-wear-basal-energy', 1700)
+    _energy_rows(person, day, '41979-6', 2500)
+
+    assert float(_get_wearable_data(person)['total_energy_per_day_30d']) == 2500
+
+
+def test_total_energy_needs_both_active_and_basal():
+    person = PersonFactory()
+    _energy_rows(person, date(2024, 1, 30), '93819-1', 500)
+
+    assert 'total_energy_per_day_30d' not in _get_wearable_data(person)
