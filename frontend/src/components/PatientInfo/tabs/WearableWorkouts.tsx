@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { sourceColor } from './wearableDevices';
+import WorkoutInsights from './WorkoutInsights';
 
 export interface Workout {
   id: string | number;
@@ -125,6 +126,7 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
           </label>
         )}
       </div>
+      {(workouts ?? []).length > 0 && <WorkoutInsights personId={personId} refreshKey={refreshKey} />}
       {failed && <p className="mb-3 text-sm text-red-600">Could not load workouts. Try again later.</p>}
       {!failed && days.length === 0 && (
         <p className="text-sm italic text-gray-500">

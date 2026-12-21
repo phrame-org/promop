@@ -235,25 +235,36 @@ def _evidence(person, key: str, fields: dict, anchor) -> dict:
     return {'section': SECTIONS[key][0], 'metrics': metrics}
 
 
+def ask(client, system: str, schema: dict, evidence: dict):
+    """``(answer, stop_reason)``: Claude's structured answer to *evidence*.
+
+    The answer is the decoded JSON, or None when Claude stopped short of one.
+    Raises whatever the client raises; the caller decides what a failure shows.
+    """
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        system=system,
+        output_config={
+            'effort': 'low',
+            'format': {'type': 'json_schema', 'schema': schema},
+        },
+        messages=[{'role': 'user', 'content': json.dumps(evidence)}],
+    )
+    if response.stop_reason != 'end_turn':
+        return None, response.stop_reason
+    text = next((block.text for block in response.content if block.type == 'text'), '')
+    return json.loads(text), response.stop_reason
+
+
 def _write(client, evidence: dict) -> dict | None:
     """Ask Claude for one section's note. None when it cannot be asked or does not answer usably."""
     try:
-        response = client.messages.create(
-            model=MODEL,
-            max_tokens=2000,
-            system=_SYSTEM,
-            output_config={
-                'effort': 'low',
-                'format': {'type': 'json_schema', 'schema': _SCHEMA},
-            },
-            messages=[{'role': 'user', 'content': json.dumps(evidence)}],
-        )
-        if response.stop_reason != 'end_turn':
+        answer, stop_reason = ask(client, _SYSTEM, _SCHEMA, evidence)
+        if answer is None:
             logger.warning('wearable_section_summary_unusable stop_reason=%s section=%s',
-                           response.stop_reason, evidence.get('section'))
+                           stop_reason, evidence.get('section'))
             return None
-        text = next((block.text for block in response.content if block.type == 'text'), '')
-        answer = json.loads(text)
         summary = str(answer['summary']).strip()
         if not summary:
             return None

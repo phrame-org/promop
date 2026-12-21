@@ -7326,6 +7326,32 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         response['Cache-Control'] = 'no-store'
         return response
 
+    @action(detail=True, methods=['get'], url_path='workout-insights',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def workout_insights(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../workout-insights/[?tz=<IANA zone>]
+
+        The tips at the top of the Workouts tab: the pattern of the last 30
+        days of sessions, the last three days, and what to do more of or ease
+        off, written by Claude (``omop_core.services.workout_insights``) as
+        ``{available, pending, insights}``. ``tz`` is the reader's zone, so
+        "today" is theirs. Same access as the workout list.
+        """
+        from omop_core.services import workout_insights as insight_service
+
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        synced = patient_info.wearable_last_sync_at
+        anchor = timezone.localtime(synced).date() if synced else None
+        response = Response(insight_service.insights(
+            person, patient_info, anchor, zone=insight_service.zone_for(request.query_params.get('tz'))))
+        response['Cache-Control'] = 'no-store'
+        return response
+
     def _patch_source_code(self, request: Request, person: Person) -> Response:
         """Correct displayed source context without rewriting ETL evidence."""
         from omop_core.models import PatientSourceCode
