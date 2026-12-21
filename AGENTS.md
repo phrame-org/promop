@@ -1867,8 +1867,8 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
   nothing. With no `CELERY_BROKER_URL` there is no beat, and the tab's sync on opening is what
   a deployment gets. Production's worker start command is in `render.yaml`, so it takes a
   Blueprint sync to gain `--beat`; staging's is `start-worker.sh`. This is a patient's standing
-  connection being read, the one exception to "a sync is the person's own act"; Garmin's saved
-  key and WHOOP are still read only when their patient asks.
+  connection being read, an exception to "a sync is the person's own act" that WHOOP shares
+  (below, #3367); Garmin's saved key is still read only when its patient asks.
 - **Not verified against a live account.** Whether the `sleep` endpoint filters by
   `day` or by bedtime is not known: if by bedtime, the first day of a window could
   return only part of a night and `replace_daily` would replace a correct total.
@@ -1884,7 +1884,7 @@ Tests: `tests/test_oura_oauth.py`, `patient_portal.tests.OuraOAuthEndpointTest`,
 
 A patient links their WHOOP account once and this server **pulls** their days
 from WHOOP's developer API (v2), as it does for an Oura account: OAuth2, read on
-demand with history, no webhook, nothing while the tab is closed. The **WHOOP**
+demand with history, no webhook, and in the background every four hours. The **WHOOP**
 section of the Wearables tab sits directly below Oura Ring. It is the Oura
 feature again, and every rule under
 [Oura Account by OAuth](#wearables--oura-account-by-oauth) holds unless stated
@@ -1900,7 +1900,8 @@ on `/api/v1/` only.
 | `GET whoop/oauth/callback/` | the same browser, back from WHOOP | stores the connection, redirects to `/?whoop=connected\|denied\|error` |
 | `POST whoop/sync/` | a signed-in patient | reads their days from WHOOP and stores them |
 
-- **Configuration, per deployment, on the web service**: `WHOOP_CLIENT_ID`,
+- **Configuration, per deployment, on the web service and the worker** (the worker reads WHOOP
+  in the background, below): `WHOOP_CLIENT_ID`,
   `WHOOP_CLIENT_SECRET`, and the wearable token key (`GARMIN_TOKEN_KEY`, with
   its fallbacks). All three or the tab offers nothing. Register the app in
   WHOOP's developer dashboard with the redirect URL
@@ -1976,6 +1977,34 @@ on `/api/v1/` only.
   day's total replaces (`replace_daily=True`), history is one
   "WHOOP sync <YYYY-MM>" upload per patient per month, and the record is
   re-derived through the derivation dispatcher.
+- **Read in the background every four hours** (#3367), as Oura is: beat runs
+  `patient_portal.sync_whoop_accounts` every 15 minutes, which queues one
+  `patient_portal.sync_whoop_account` per connection not read in `WHOOP_BACKGROUND_SYNC_HOURS`
+  (default 4; 0 switches it off), never-read first; a ten-minute lock keeps two schedulers from
+  queuing the same round. Each task is `run_sync` in `patient_portal/api/whoop_oauth.py`, which
+  the route also calls, with a worker's 45 seconds, written as the account that connected, only
+  while `connected_by` is active and still that record's patient. Before this a patient who used
+  only the phone app got no WHOOP days at all unless they tapped Sync. **What differs from Oura
+  is WHOOP's allowance**, shared by every patient of the deployment's app, syncs by hand
+  included: 100 requests a minute and 10,000 a day. A sync is four requests, and eight to ten
+  for a first one or one after two weeks unread. So:
+  - Tasks are queued six seconds apart (`WHOOP_DISPATCH_SPACING_SECONDS` in
+    `patient_portal/tasks.py`, a constant) and the task's Celery `rate_limit` holds a worker to
+    that pace when it gets to them late; the limit is per worker process. 100 accounts a round
+    at most (`WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS`).
+  - A 429 from WHOOP stops everything for ten minutes: the rest of the round answers
+    `rate-limited` without asking, and no round is queued.
+  - An account that could not be read is not queued again at once: 24 hours when it needs its
+    patient (WHOOP refused the tokens until they reconnect, which ends the wait; the record is
+    off), an hour for a failure that may pass (WHOOP down, a read that ran out of time). One
+    whose `connected_by` is missing, inactive or no longer the record's patient is never queued.
+    Such accounts would otherwise hold the first places of every round.
+  - At six reads a day an account costs about 24 requests, so a few hundred accounts fit in the
+    day's allowance; a deployment with more raises the hours, not the round. Nothing enforces
+    the daily figure but the 429.
+  **The worker needs `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET` and `GARMIN_TOKEN_KEY`**; they
+  are not in `render.yaml`, so they are set on each worker by hand, and without them the round
+  logs `skipped=not_configured` and queues nothing. With no `CELERY_BROKER_URL` there is no beat.
 - **The tab** (`WhoopAccountLink.tsx`) draws the section itself, only with
   `canSyncOwnDevice`, and nothing where no app is configured and nothing was
   ever synced. `/?whoop=<outcome>` opens the settings and is carried to the
@@ -1987,7 +2016,7 @@ on `/api/v1/` only.
   the heart-rate figures of a cycle that is still open, are not known.
 - **Not built**: a file upload (WHOOP's export), body measurements and the
   profile (`read:body_measurement`, `read:profile` are not asked for), a
-  heart-rate series, webhooks or any scheduled sync, and WHOOP's own
+  heart-rate series, webhooks, and WHOOP's own
   scores (recovery, strain, sleep performance), which are proprietary.
 
 Tests: `tests/test_whoop_oauth.py`, `tests/test_whoop_parser.py`,
@@ -2261,6 +2290,7 @@ in `omop_core/services/open_wearables.py`, routes in
 | `POST sdk/users/<user_id>/sync` | the SDK | a batch of records, sleep stages and workouts; 202 |
 | `GET sdk/users/<user_id>/sync/status` | the SDK | `{provider, historicalSyncCompleted: null, syncedUntil, dataTypes: []}` |
 | `POST sdk/users/<user_id>/logs` | the SDK | accepted and dropped unread |
+| `GET sdk/users/<user_id>/wearable-summary/` | the app | `{last_sync_at, last_received_at, coverage_ratio, metrics}`: every 30-day value on the Wearables tab with its daily series. `last_sync_at` is `wearable_last_sync_at`, the **last day of the 30-day window at midnight**, a day and not a time; `last_received_at` is when a source was last read or last sent, new values or not (#3366, `_last_received`): the newest of the Garmin connection's `last_push_at`, the saved Garmin Connect key's `last_used_at`, the Oura, WHOOP and phone connections' `last_sync_at`, and the newest `WearableUpload` (every file upload and key sync leaves one); null when nothing has arrived. It can step back when an account is disconnected or connected again, since the times live on the connections |
 | `DELETE users/<user_id>/connections/<provider>` | the SDK | the user signed out in the app: that phone's tokens stop |
 
 The SDK's paths are Open Wearables' own, to the letter, and answer with or
