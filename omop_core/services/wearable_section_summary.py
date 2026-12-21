@@ -42,6 +42,8 @@ MIN_REWRITE_SECONDS = 12 * 3600
 # A section that could not be written is not asked for again for this long.
 RETRY_SECONDS = 2 * 60
 RECENT_DAYS = 7
+# How many of the newest days the model is shown by name, so a note can speak of today or last night.
+NEWEST_DAYS = 3
 # Fewer days than this on either side is no comparison.
 MIN_DAYS_TO_COMPARE = 3
 
@@ -79,12 +81,16 @@ _SYSTEM = """You write the short notes shown beside each section of a person's w
 page in a personal health record. Many of its users are living with cancer or are in treatment, \
 so some will be fatigued, anaemic or on medicines that change heart rate, sleep and weight.
 
-You are given, per section, each metric's 30-day figure and, where there are enough days, the \
-mean of the last 7 days against the mean of the days before. For the section write:
+You are given, per section, each metric's 30-day figure, the figures of its newest days \
+(newest first) and, where there are enough days, the mean of the last 7 days against the mean of \
+the days before. For the section write:
 
-- summary: one plain sentence, 35 words at most, on what the numbers show: where they sit against typical \
-adult ranges and what has changed lately. Quote the figures that matter. Say nothing about a \
-metric that has no figure.
+- summary: one plain sentence, 40 words at most, on what the numbers show: where they sit against typical \
+adult ranges and what has changed lately. Quote the figures that matter. When the newest days say something \
+useful, mention them by name as the rules below allow: sleep or activity well above or below the \
+30-day figure, or a day so far above it that rest would help. Skip them when they only match the \
+average, and keep the mention optional if the sentence would run long. \
+Say nothing about a metric that has no figure.
 - recommendations: two or three things the person can do this week, most important first. The \
 first is their one thing to focus on: the metric furthest from a healthy range or moving the \
 wrong way. Each is one sentence of 30 words at most that starts with a verb and says what to do, \
@@ -99,6 +105,19 @@ somewhere a clinician would want to know about (for example resting blood pressu
 140/90, oxygen saturation dipping below 90%, a resting heart rate that has climbed by ten beats, \
 weight that has moved by several percent in a month), make the first recommendation to raise it \
 with the care team and put the lifestyle steps after it.
+
+About the newest days. days_ago counts days on the server's clock, so it can be a day out for a \
+person in another time zone. A sleep entry is a night and is complete: days_ago 0 or 1 is last night; \
+older than that, say "your most recent night" and how many days ago, never "last night". An entry \
+with so_far true is the latest day of a total that grows through the day (steps, distance, minutes, \
+energy, sedentary time) and may still be running: it is a part of a day, so never call it low or \
+compare it with a full day; say "so far today" or "your latest day so far". Any other activity entry \
+is a complete day: days_ago 1 is yesterday, older ones "N days ago". When the newest day is 2 or \
+more days old the device has not synced lately: say "your latest day", not "today". The days listed \
+are the newest that have data, not always consecutive. A missing day, a near-zero day or one short \
+sleep can simply mean the device was not worn, was charging or was not synced, or that it was a \
+nap: never read it as no movement or no sleep, never blame or alarm the person over one day, and \
+describe a quiet or short day neutrally with a gentle, rest-friendly step first.
 
 Write to the person as "you". Keep every step gentle and achievable for someone who may be \
 tired: small steps, not training plans, and rest counts. Do not diagnose, name a disease, or \
@@ -150,32 +169,58 @@ def cache_key(person_id, section: str) -> str:
     return f'wearable-section-summary:{person_id}:{section}'
 
 
-def _usable(entry, digest: str, now: float):
-    """What a cached entry says: a note, ``False`` for "do not ask yet", or None for "write it"."""
+def _usable(entry, digest: str, now: float, today: str = ''):
+    """What a cached entry says: a note, ``False`` for "do not ask yet", or None for "write it".
+
+    A note names days ("last night", "so far today"), so one written on an earlier day is not
+    shown, whatever its figures: the 30-day values are in the digest, the day it was written is not.
+    """
     if not isinstance(entry, dict):
         return None
     age = now - entry.get('at', 0)
     if entry.get('note') is None:
         return False if age < RETRY_SECONDS else None
+    if today and entry.get('day') != today:
+        return None
     if entry.get('digest') == digest or age < MIN_REWRITE_SECONDS:
         return entry['note']
     return None
 
 
 def _recent_change(person, field: str, anchor):
-    """The last seven days' mean against the mean of the window's earlier days, accepted days only."""
+    """The newest days' figures, and the last seven days' mean against the mean of the window's
+    earlier days (accepted days only), as far as there are days for each."""
     found = metric_series.series(person, field, anchor, include_groups=False)
     if not found['window']:
         return None
+    result = {}
+    today = date.today()
+    window_start = found['window']['start']
+    newest = [day for day in found['days']
+              if day['status'] == 'accepted' and day['date'] >= window_start][-NEWEST_DAYS:]
+    if newest:
+        # Days ago, not dates: the model is told how recent a day is, never when. The server's
+        # clock is not the wearer's, so it can be a day out: never below 0, and the newest day of
+        # a total that grows through the day, within a day of now, is marked as maybe still running.
+        runs = metric_series.FIELD_METRICS[field][0] in metric_series.RUNNING_DAY_METRICS
+        entries = []
+        for index, day in enumerate(reversed(newest)):
+            days_ago = max(0, (today - date.fromisoformat(day['date'])).days)
+            entry = {'days_ago': days_ago, 'value': day['value']}
+            if index == 0 and runs and days_ago <= 1:
+                entry['so_far'] = True
+            entries.append(entry)
+        result['newest_days'] = entries
     week_start = date.fromisoformat(found['window']['end']) - timedelta(days=RECENT_DAYS - 1)
     days = [day for day in found['days'] if day['counted'] and day['status'] == 'accepted']
     recent = [day for day in days if date.fromisoformat(day['date']) >= week_start]
     earlier = [day for day in days if date.fromisoformat(day['date']) < week_start]
     if len(recent) < MIN_DAYS_TO_COMPARE or len(earlier) < MIN_DAYS_TO_COMPARE:
-        return None
+        return result or None
     mean = lambda rows: round(sum(row['value'] for row in rows) / len(rows), 2)  # noqa: E731
-    return {'last_7_days_mean': mean(recent), 'earlier_days_mean': mean(earlier),
-            'days_with_data': len(days)}
+    result.update({'last_7_days_mean': mean(recent), 'earlier_days_mean': mean(earlier),
+                   'days_with_data': len(days)})
+    return result
 
 
 def _evidence(person, key: str, fields: dict, anchor) -> dict:
@@ -247,7 +292,9 @@ def summaries(person, record, anchor) -> dict:
     keys = {section: cache_key(person.person_id, section) for section in values}
     digests = {section: _digest(fields) for section, fields in values.items()}
     cached = cache.get_many(list(keys.values()))
-    found = {section: _usable(cached.get(key), digests[section], now) for section, key in keys.items()}
+    today = date.today().isoformat()
+    found = {section: _usable(cached.get(key), digests[section], now, today)
+             for section, key in keys.items()}
     sections = {section: note for section, note in found.items() if note}
     missing = [section for section, note in found.items() if note is None]
     if missing:
@@ -257,8 +304,8 @@ def summaries(person, record, anchor) -> dict:
 
         def write(section):
             note = _write(client, evidence[section])
-            cache.set(keys[section], {'digest': digests[section], 'note': note, 'at': time.time()},
-                      CACHE_SECONDS)
+            cache.set(keys[section], {'digest': digests[section], 'note': note, 'at': time.time(),
+                                      'day': today}, CACHE_SECONDS)
             return note
 
         pool = ThreadPoolExecutor(max_workers=len(missing))

@@ -1251,6 +1251,13 @@ Oura and WHOOP rows (0406).
   next deploy, or the vocabulary load (which runs the device seed), adds it.
   It never fails a deploy: the script runs it as `... || echo WARNING`, and a
   waiting row is not an error.
+- **One owner per source code** (#3338). The three seeders hold distinct
+  `(vocabulary, code)` pairs: `seed_wearable_device_mappings` owns every code it lists
+  (Apple, Garmin, Oura, WHOOP, Health Connect, including the phone sync's and the night's
+  codes), `seed_openwearables_mappings` owns OpenWearables, and `seed_hl7_phr_mappings`
+  runs last and holds only the HL7 PHR table's rest, leaving out any HealthKit or Health
+  Connect code the device seed holds. A code added to two seeders fails
+  `test_the_seeders_own_distinct_source_codes`; move it to one, do not list it twice.
 - **`ensure_wearable_mappings --check`** writes nothing. Exit 1 when a row a run
   would load is missing, or when a code the ingest paths can emit has no seed
   row; exit 0 otherwise (rows waiting on a concept are warnings, an error with
@@ -1522,6 +1529,14 @@ sentence on what the section's numbers show and two or three specific, doable re
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
   (`SectionSummary.tsx`); the bubble says it was written by AI and is not medical advice.
+- Each metric is sent with its three newest days (`newest_days`: `days_ago` and value, newest first, no dates)
+  so a note can speak of today, yesterday or last night when that is the insight. `days_ago` is counted on
+  the server's clock (UTC), which is not the wearer's, so it can be a day out; it is never below 0. The
+  newest day of a total that grows through the day (`RUNNING_DAY_METRICS`: every summed metric but the sleep
+  ones), within a day of now, carries `so_far: true`: the prompt says never to call it low or compare it with
+  a full day. A night older than a day is never "last night"; a missing or near-zero day can mean the device
+  was not worn, so it is never read as no movement or no sleep. A note names days, so a cached one is not
+  served on a later server day, whatever the digest says (`_usable`, entry `day`).
 
 Tests: `tests/test_wearable_section_summary.py`, `SectionSummary.test.tsx`.
 
