@@ -58,8 +58,12 @@ _AXIS_PREFIX_RE = re.compile(r'^(er|pr|her2)\b')
 _AXIS_WORD_RE = re.compile(r'\b(er|pr|her2)\b')
 _AXIS_MENTION_RE = re.compile(
     r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2|pgr|esr1|er|pr)\b')
-_SIGNED_POSITIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*\+')
-_SIGNED_NEGATIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*-(?!\w)')
+_RECEPTOR_AXIS_PATTERN = r'her[\s-]?2(?:[\s/-]*neu)?|erbb2|pgr|esr1|er|pr'
+_SIGNED_POSITIVE_RE = re.compile(
+    rf'\b(?:{_RECEPTOR_AXIS_PATTERN})\s*\+')
+_SIGNED_NEGATIVE_RE = re.compile(
+    rf'\b(?:{_RECEPTOR_AXIS_PATTERN})\s*-(?!\w)')
+_MIXED_SIGN_RE = re.compile(r'\+\s*/\s*-|-\s*/\s*\+')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
 
@@ -167,6 +171,8 @@ def _canonical_from_axis_text(folded: str, kind: str | None) -> str | None:
     """Read a label that mentions at most one receptor axis."""
     if kind in (None, HER2) and _is_her2_low(folded):
         return HER2_LOW
+    if _MIXED_SIGN_RE.search(folded):
+        return None
     phrase_folded = ' '.join(folded.replace('-', ' ').split())
     positive_present = (
         _has_word(folded, 'positive')

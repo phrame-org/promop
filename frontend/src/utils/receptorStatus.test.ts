@@ -87,6 +87,9 @@ describe('normalizeReceptorStatus', () => {
     ['ER unknown, HER-2 negative', 'er'],
     ['ER negative, PgR positive', 'er'],
     ['ER- (positive control present)', 'er'],
+    ['ER +/\u2212 (low expression)', 'er'],
+    ['HER2/neu+ negative', 'her2'],
+    ['HER2/neu- positive', 'her2'],
   ] as const)('preserves negated/repeated/mixed/signed report %s for %s exactly', (value, kind) => {
     expect(normalizeReceptorStatus(value, kind)).toBe(titleCase(value));
   });
