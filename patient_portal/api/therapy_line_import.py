@@ -79,20 +79,28 @@ def _line_disease_on_record(person, primary, line_disease, record_keys=None):
     return slug in record_keys
 
 
+def _line_outcome_aliases(disease, cache):
+    key = str(disease or '').strip().casefold()
+    if key not in cache:
+        cache[key] = {
+            alias.casefold(): value
+            for alias, value in outcome_aliases(disease).items()
+        }
+    return cache[key]
+
+
 def _revalidate_outcomes(person: Person, lines: list[ImportLine]) -> None:
     """Recheck disease-specific outcome labels against the locked patient state."""
     record = PatientRecord.objects.filter(person=person).only('disease').first()
     primary = record.disease if record else ''
     record_keys = None
+    aliases_cache = {}
     for index, line in enumerate(lines):
         original = line.get('_outcome_input')
         if not original:
             continue
         disease = line.get('disease') or primary
-        aliases = {
-            alias.casefold(): value
-            for alias, value in outcome_aliases(disease).items()
-        }
+        aliases = _line_outcome_aliases(disease, aliases_cache)
         if not aliases:
             if record_keys is None and line.get('disease'):
                 record_keys = disease_keys_on_record(person)
@@ -206,6 +214,7 @@ class TherapyLineImportSerializer(serializers.Serializer):
         )
         errors: list[dict[str, str]] = []
         record_keys = None
+        aliases_cache = {}
         for index, line in enumerate(lines):
             error: dict[str, str] = {}
             if index in duplicate_indexes:
@@ -215,10 +224,8 @@ class TherapyLineImportSerializer(serializers.Serializer):
                 error['regimen_concept_id'] = f'{concept_id} is not a valid HemOnc or HK-Regimen regimen concept.'
             if line.get('outcome'):
                 line['_outcome_input'] = line['outcome']
-                aliases = {
-                    alias.casefold(): value
-                    for alias, value in outcome_aliases(line.get('disease') or primary).items()
-                }
+                aliases = _line_outcome_aliases(
+                    line.get('disease') or primary, aliases_cache)
                 if not aliases:
                     if record_keys is None and line.get('disease'):
                         record_keys = disease_keys_on_record(person)

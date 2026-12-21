@@ -232,19 +232,9 @@ def _condition_names_on_record(person) -> set[str]:
     slug: a genuine MM condition on the same record still resolves to MM,
     while PCL alone does not (#3098).
     """
-    from omop_core.models import ConditionOccurrence
-    from omop_core.services.patient_record_service import _usable_concept_name
+    from omop_core.services.disease_episodes import condition_names_on_record
 
-    names = set()
-    rows = ConditionOccurrence.objects.filter(
-        person=person, is_erroneous=False, confidence__isnull=True,
-    ).select_related('condition_concept')
-    for row in rows:
-        name = (_usable_concept_name(row.condition_concept) if row.condition_concept_id else None) \
-            or row.condition_source_value
-        if name:
-            names.add(name)
-    return names
+    return condition_names_on_record(person)
 
 
 def patient_diseases(person) -> list[str]:
