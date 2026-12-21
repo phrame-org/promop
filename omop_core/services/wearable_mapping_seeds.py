@@ -43,27 +43,51 @@ class SeedRow:
         return (self.vocabulary, self.code)
 
 
+def overlapping_codes() -> dict:
+    """``(vocabulary, code)`` held by more than one seeder -> the seeders that hold it. Should be empty.
+
+    The seeders each own distinct source codes (#3338). A code in two would be seeded by whichever
+    runs first, with that seeder's destination, category and status.
+    """
+    holders = {}
+    for seeder, rows in _rows_by_seeder():
+        for row in rows:
+            holders.setdefault(row.key, []).append(seeder)
+    return {key: seeders for key, seeders in holders.items() if len(set(seeders)) > 1}
+
+
 def seed_rows() -> list[SeedRow]:
-    """Every wearable mapping row the seeders hold, once each (the first seeder to hold a code wins)."""
+    """Every wearable mapping row the seeders hold, once each.
+
+    The seeders own distinct codes (``overlapping_codes`` is empty, and a test says so). Were one
+    ever held twice, the first seeder to hold it wins here rather than the deploy-time load failing.
+    """
+    rows = {}
+    for _seeder, seeder_rows in _rows_by_seeder():
+        for row in seeder_rows:
+            rows.setdefault(row.key, row)
+    return list(rows.values())
+
+
+def _rows_by_seeder() -> list:
+    """``[(seeder, [SeedRow, ...]), ...]``: what each seeder holds, in the order they run."""
     command = 'omop_core.management.commands.'
     device = importlib.import_module(command + 'seed_wearable_device_mappings')
     openwearables = importlib.import_module(command + 'seed_openwearables_mappings')
     hl7 = importlib.import_module(command + 'seed_hl7_phr_mappings')
 
-    rows = {}
-
-    def add(vocabulary, code, seeder, target):
-        rows.setdefault((vocabulary, code), SeedRow(vocabulary, code, seeder, target))
-
+    device_rows, ow_rows, hl7_rows = [], [], []
     for vocabulary, metrics, *_rest in device.device_seed_sets():
         for code, _name, _unit, _domain, t_vocab, t_code, _key in metrics:
-            add(vocabulary, code, SEEDERS[0], (t_vocab, t_code))
+            device_rows.append(SeedRow(vocabulary, code, SEEDERS[0], (t_vocab, t_code)))
     for code, _name, _unit, _domain, t_vocab, t_code in openwearables.OPENWEARABLES_METRICS:
-        add(openwearables.VOCABULARY_ID, code, SEEDERS[1], (t_vocab, t_code) if t_vocab and t_code else None)
+        ow_rows.append(SeedRow(openwearables.VOCABULARY_ID, code, SEEDERS[1],
+                               (t_vocab, t_code) if t_vocab and t_code else None))
     for vocabulary, metrics, *_rest in hl7.SEED_SETS:
         for code, _name, _unit, _domain, t_vocab, t_code in metrics:
-            add(vocabulary, code, SEEDERS[2], (t_vocab, t_code) if t_vocab and t_code else None)
-    return list(rows.values())
+            hl7_rows.append(SeedRow(vocabulary, code, SEEDERS[2],
+                                    (t_vocab, t_code) if t_vocab and t_code else None))
+    return [(SEEDERS[0], device_rows), (SEEDERS[1], ow_rows), (SEEDERS[2], hl7_rows)]
 
 
 def present_keys(rows=None) -> set:
