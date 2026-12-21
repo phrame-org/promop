@@ -32,6 +32,9 @@ pytestmark = pytest.mark.django_db
     ('albumin_g_dl', 4.2, 'g/dL', Decimal('4.2')),
     ('serum_calcium_mg_dl', 2.50, 'mmol/L', Decimal('10.0')),
     ('serum_calcium_mg_dl', 10.0, 'mg/dL', Decimal('10.0')),
+    ('ionized_calcium_mg_dl', 1.25, 'mmol/L', Decimal('5.0')),
+    ('ionized_calcium_mg_dl', 5.0, 'mg/dL', Decimal('5.0')),
+    ('albumin_corrected_serum_calcium_mg_dl', 2.50, 'mmol/L', Decimal('10.0')),
     ('bilirubin_total_mg_dl', 17.1, 'umol/L', Decimal('1.0')),
     ('bilirubin_total_mg_dl', 1.2, 'mg/dL', Decimal('1.2')),
 ])
@@ -91,6 +94,8 @@ def test_the_canonical_column_range():
     ('albumin_g_dl', '1751-7', 40, 'g/L', Decimal('4.0')),
     ('serum_calcium_mg_dl', '17861-6', 2.50, 'mmol/L', Decimal('10.0')),
     ('serum_calcium_mg_dl', '49765-1', 10.0, 'mg/dL', Decimal('10.0')),
+    ('ionized_calcium_mg_dl', '17863-2', 1.25, 'mmol/L', Decimal('5.0')),
+    ('albumin_corrected_serum_calcium_mg_dl', '46099-8', 2.50, 'mmol/L', Decimal('10.0')),
     ('bilirubin_total_mg_dl', '1975-2', 17.1, 'umol/L', Decimal('1.0')),
 ])
 def test_a_loinc_import_is_projected_in_the_canonical_unit(
@@ -194,7 +199,10 @@ def test_a_newer_unconvertible_display_row_supersedes_the_coded_result(
 
 
 def test_the_registry_names_all_three_pairs():
-    assert set(PAIRS) == {'albumin_g_dl', 'serum_calcium_mg_dl', 'bilirubin_total_mg_dl'}
+    assert set(PAIRS) == {
+        'albumin_g_dl', 'serum_calcium_mg_dl', 'bilirubin_total_mg_dl',
+        'ionized_calcium_mg_dl', 'albumin_corrected_serum_calcium_mg_dl',
+    }
 
 
 @pytest.mark.parametrize('code,unit,value,field,expected', [

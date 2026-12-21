@@ -25,6 +25,8 @@ CANONICAL = {
     'serum_creatinine_mg_dl': Decimal('1.25'),
     'albumin_g_dl': Decimal('3.4'),
     'serum_calcium_mg_dl': Decimal('9.8'),
+    'ionized_calcium_mg_dl': Decimal('5.0'),
+    'albumin_corrected_serum_calcium_mg_dl': Decimal('9.8'),
     'bilirubin_total_mg_dl': Decimal('1.2'),
     'anc_thousand_per_ul': Decimal('1.5'),
     'alc_thousand_per_ul': Decimal('0.9'),

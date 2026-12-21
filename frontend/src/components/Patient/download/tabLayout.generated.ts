@@ -816,6 +816,14 @@ export const TAB_LAYOUT: TabLayout = {
           "serum_calcium_mg_dl"
         ],
         [
+          "Ionized Calcium (mg/dL)",
+          "ionized_calcium_mg_dl"
+        ],
+        [
+          "Albumin-Corrected Serum Calcium (mg/dL)",
+          "albumin_corrected_serum_calcium_mg_dl"
+        ],
+        [
           "Magnesium (mg/dL)",
           "magnesium_mg_dl"
         ],

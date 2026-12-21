@@ -95,6 +95,7 @@ from omop_core.services.receptor_status_legacy import (
 from omop_core.services.patient_record_revisions import write_record_revisions
 from omop_core.services.source_pair_dates import (
     SOURCE_PAIR_CANONICALS as _SOURCE_PAIR_CANONICALS,
+    entry_default_sources as _entry_default_pair_sources,
     forget_unedited_dates as _forget_unedited_pair_dates,
     fields_for as _source_pair_fields,
     stored_dates as _stored_pair_dates,
@@ -130,6 +131,40 @@ _CHEMISTRY_SELECTED_FIELDS = _CHEMISTRY_CANONICAL_FIELDS | {_DIRECT_PAIR_FIELD}
 _UNIT_PAIR_SELECTED_FIELDS = _CHEMISTRY_SELECTED_FIELDS | {
     HEMOGLOBIN_CANONICAL, CREATININE_CANONICAL,
 }
+
+#: Corrected calcium is reported by some labs and otherwise computed from the
+#: total calcium and albumin of the SAME collection day. This is the only
+#: fallback: a patient with total calcium but no albumin stays Unknown.
+_CORRECTED_CALCIUM_FIELD = 'albumin_corrected_serum_calcium_mg_dl'
+_CORRECTED_CALCIUM_PAIR = 'albumin_corrected_serum_calcium_level'
+_SERUM_CALCIUM_FIELD = 'serum_calcium_mg_dl'
+_IONIZED_CALCIUM_FIELD = 'ionized_calcium_mg_dl'
+_ALBUMIN_FIELD = 'albumin_g_dl'
+_MOLAR_CALCIUM_LOINC_CODES = frozenset({'1995-0', '29265-6'})
+
+
+def corrected_calcium_from_pair(total_mg_dl, albumin_g_dl):
+    """Corrected calcium (mg/dL) = total + 0.8 * (4 - albumin), or None.
+
+    Missing or non-finite inputs stay unknown: there is deliberately no
+    fallback to uncorrected total calcium.
+    """
+    if total_mg_dl is None or albumin_g_dl is None:
+        return None
+    try:
+        total = Decimal(str(total_mg_dl))
+        albumin = Decimal(str(albumin_g_dl))
+        if total <= 0 or albumin <= 0:
+            return None
+        corrected = total + Decimal('0.8') * (Decimal('4') - albumin)
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not corrected.is_finite():
+        return None
+    corrected = corrected.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)
+    if not chemistry_canonical_in_range(_CORRECTED_CALCIUM_FIELD, corrected):
+        return None
+    return corrected
 
 
 def _unit_skip_reason(unit_code, recognised):
@@ -312,7 +347,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 72
+DERIVATION_VERSION = 73
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -446,6 +481,10 @@ _LOINC_LAB_FIELDS = {
     # CMP
     '17861-6': ('serum_calcium_mg_dl',            float),
     '49765-1': ('serum_calcium_mg_dl',            float),  # mCODE: Calcium in Blood
+    '17863-2': ('ionized_calcium_mg_dl',          float),  # Calcium.ionized [Mass/volume] in Serum or Plasma
+    '1995-0':  ('ionized_calcium_mg_dl',          float),  # Calcium.ionized [Moles/volume] in Serum or Plasma
+    '46099-8': ('albumin_corrected_serum_calcium_mg_dl', float),  # Calcium corrected for albumin [Mass/volume] in Serum or Plasma
+    '29265-6': ('albumin_corrected_serum_calcium_mg_dl', float),  # Calcium corrected for albumin [Moles/volume] in Serum or Plasma
     '2160-0':  ('serum_creatinine_mg_dl',         float),
     '38483-4': ('serum_creatinine_mg_dl',         float),  # mCODE: Creatinine in Blood
     '2164-2':  ('creatinine_clearance_ml_min',    float),
@@ -546,6 +585,8 @@ _FLC_FIELDS = frozenset({'kappa_flc', 'lambda_flc'})
 # test_no_canonical_is_listed_twice guards the shape.
 _LAB_FIELD_ALIASES = {
     'serum_calcium_mg_dl':    ['calcium_mg_dl', 'serum_calcium_level'],
+    'ionized_calcium_mg_dl':  ['ionized_calcium_level'],
+    'albumin_corrected_serum_calcium_mg_dl': ['albumin_corrected_serum_calcium_level'],
     'serum_creatinine_mg_dl': ['creatinine_mg_dl', 'serum_creatinine_level'],
     'egfr_ml_min_173m2':      ['egfr', 'estimated_glomerular_filtration_rate'],
     'bun_mg_dl':              ['blood_urea_nitrogen'],
@@ -609,9 +650,13 @@ _SOURCE_VALUE_LAB_FIELDS = {
     'Lymphocytes [#/volume] in Blood':            'alc_thousand_per_ul',
     'Monocytes [#/volume] in Blood':              'amc_thousand_per_ul',
     'Calcium [Mass/volume] in Serum or Plasma':   'serum_calcium_mg_dl',
+    'Calcium.ionized [Mass/volume] in Serum or Plasma': 'ionized_calcium_mg_dl',
+    'Calcium [Mass/volume] corrected for albumin in Serum or Plasma': 'albumin_corrected_serum_calcium_mg_dl',
     # Short aliases used by the FHIR bundle generator
     'Serum Calcium':                              'serum_calcium_mg_dl',
     'Calcium':                                    'serum_calcium_mg_dl',
+    'Ionized Calcium':                            'ionized_calcium_mg_dl',
+    'Albumin-Corrected Serum Calcium':            'albumin_corrected_serum_calcium_mg_dl',
     'Creatinine [Mass/volume] in Serum or Plasma': 'serum_creatinine_mg_dl',
     'Serum Creatinine':                           'serum_creatinine_mg_dl',
     'Creatinine':                                 'serum_creatinine_mg_dl',
@@ -772,6 +817,10 @@ _LEGACY_LAB_CONCEPT_FIELDS = {
     'creatinine': 'serum_creatinine_level',
     'creatinine in serum': 'serum_creatinine_level',
     'calcium': 'serum_calcium_level',
+    'calcium ionized': 'ionized_calcium_level',
+    'ionized calcium': 'ionized_calcium_level',
+    'calcium corrected for albumin': 'albumin_corrected_serum_calcium_level',
+    'albumin corrected calcium': 'albumin_corrected_serum_calcium_level',
     'bilirubin total': 'serum_bilirubin_level_total',
     'bilirubin.total [mass/volume] in serum or plasma': 'serum_bilirubin_level_total',
     'albumin': 'albumin_level',
@@ -1951,6 +2000,7 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         lab_derived_fields = set()
         lab_dates = {}
         lab_ranges = {}
+        lab_unusable = set()
         performance_facts = {}
         for section_fn in _section_readers():
             if section_fn is _get_laboratory_data:
@@ -1958,7 +2008,8 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 # fact per field; a newer import retires an older pending pair
                 # (#2426) without re-implementing those rules here.
                 section_values = _get_laboratory_data(
-                    person, snapshot, dates_out=lab_dates, ranges_out=lab_ranges)
+                    person, snapshot, dates_out=lab_dates, ranges_out=lab_ranges,
+                    unusable_out=lab_unusable)
                 lab_derived_fields = set(section_values)
             elif section_fn is _get_performance_data:
                 # Its ECOG fact is handed to the curated pass below, so a mapped
@@ -2210,6 +2261,15 @@ def refresh_patient_record(person: Person) -> PatientRecord:
             derive_crab=patient_info.meets_crab is None,
             crab_reference_ranges=lab_ranges,
             slim_components=slim_components,
+            calcium_import_dates={
+                _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value']:
+                    lab_dates.get(_SERUM_CALCIUM_FIELD),
+                _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value']:
+                    lab_dates.get(_ALBUMIN_FIELD),
+            },
+            calcium_reported_unusable=(
+                _CORRECTED_CALCIUM_FIELD in lab_unusable
+            ),
         )
         if retired_values:
             write_record_revisions(record, retired_values, changed_by='system')
@@ -2245,7 +2305,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                                     presence_trigger_fields=None,
                                     combined_trigger_fields=None,
                                     imwg_flc_component=_FLC_COMPONENT_UNSET,
-                                    imwg_trigger_fields=None) -> PatientRecord:
+                                    imwg_trigger_fields=None,
+                                    derive_calcium_correction=True,
+                                    calcium_import_dates=None,
+                                    calcium_reported_unusable=False,
+                                    calcium_authored_fields=None) -> PatientRecord:
     """Save aliases and calculations from the current record without reading OMOP facts.
 
     This does not advance derived_at/version: those describe the last full
@@ -2419,6 +2483,92 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
                 dependency_changed.add(canonical)
             chemistry_pair_authoritative_canonicals.add(canonical)
 
+    # A direct edit of total calcium or albumin, or clearing the reported
+    # corrected value, recomputes corrected calcium on the record itself. A
+    # formula falls back only to a pair of results collected on the same day:
+    # the pending pair dates are that evidence, and a single save that authored
+    # both canonical entries is the legacy undated case. A reported corrected
+    # value (the source pair or a canonical import) always wins.
+    calcium_changed_fields = (
+        set(changed_fields) if calcium_authored_fields is None
+        else set(calcium_authored_fields)
+    ) - set(pair_derived)
+    corrected_canonical_import = (
+        _CORRECTED_CALCIUM_FIELD in calcium_changed_fields
+        and _CORRECTED_CALCIUM_FIELD not in pair_derived)
+    calcium_canonical_fields = {
+        _SERUM_CALCIUM_FIELD, _ALBUMIN_FIELD, _CORRECTED_CALCIUM_FIELD,
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value'],
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['unit'],
+        _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value'],
+        _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['unit'],
+        _CORRECTED_CALCIUM_PAIR,
+        _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit'],
+    }
+    calcium_formula_inputs = calcium_canonical_fields - {
+        _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit'],
+    }
+    calcium_touched = bool(
+        calcium_changed_fields & calcium_formula_inputs
+        or (calcium_import_dates is not None
+            and pending_fields & calcium_formula_inputs))
+    if (derive_calcium_correction and calcium_touched
+            and not corrected_canonical_import
+            and not calcium_reported_unusable
+            and _CORRECTED_CALCIUM_FIELD not in pending_fields
+            and getattr(patient_info, _CORRECTED_CALCIUM_PAIR, None) is None):
+        pending_sources = {
+            source for source, spec in _CHEMISTRY_PAIRS.items()
+            if spec['value'] in pending_aliases
+        } | {
+            source for source in (pending_fields & _SOURCE_PAIR_FIELDS)
+        }
+        pair_dates = {
+            source: day for source, day in _stored_pair_dates(patient_info).items()
+            if source in pending_aliases
+        }
+        entered_default = _entry_default_pair_sources(patient_info)
+        imported_dates = calcium_import_dates or {}
+        total_source = _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value']
+        albumin_source = _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value']
+        total_day = (None if total_source in entered_default
+                     else pair_dates.get(total_source))
+        if (total_day is None and total_source not in entered_default
+                and total_source not in pending_aliases
+                and _SERUM_CALCIUM_FIELD not in pending_fields):
+            total_day = imported_dates.get(total_source)
+        albumin_day = (None if albumin_source in entered_default
+                       else pair_dates.get(albumin_source))
+        if (albumin_day is None and albumin_source not in entered_default
+                and albumin_source not in pending_aliases
+                and _ALBUMIN_FIELD not in pending_fields):
+            albumin_day = imported_dates.get(albumin_source)
+        if total_day is not None or albumin_day is not None:
+            same_day = total_day is not None and total_day == albumin_day
+        else:
+            same_day = bool(
+                calcium_changed_fields & {
+                    _SERUM_CALCIUM_FIELD, total_source,
+                    _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['unit'],
+                }
+                and calcium_changed_fields & {
+                    _ALBUMIN_FIELD, albumin_source,
+                    _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['unit'],
+                }
+            )
+        calculated = (
+            corrected_calcium_from_pair(
+                getattr(patient_info, _SERUM_CALCIUM_FIELD, None),
+                getattr(patient_info, _ALBUMIN_FIELD, None),
+            )
+            if same_day else None
+        )
+        if not same_number(
+                getattr(patient_info, _CORRECTED_CALCIUM_FIELD, None),
+                calculated):
+            setattr(patient_info, _CORRECTED_CALCIUM_FIELD, calculated)
+            dependency_changed.add(_CORRECTED_CALCIUM_FIELD)
+
     # The same rule for the cell-count source pairs: the trial row edits
     # cells/µL (`absolute_neutrophile_count`, ...), and the canonical
     # thousands/µL column must follow it rather than the inverse.
@@ -2483,6 +2633,15 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             aliases = [alias for alias in aliases
                        if alias != _CHEMISTRY_PAIRS[canonical]['value']]
         retire_aliases = canonical in changed_fields and canonical not in pair_derived
+        skip_chemistry_units = False
+        if (canonical == _CORRECTED_CALCIUM_FIELD
+                and getattr(patient_info, _CORRECTED_CALCIUM_PAIR, None) is None
+                and not retire_aliases
+                and _CORRECTED_CALCIUM_FIELD not in pending_fields):
+            # A formula-derived corrected calcium is a read-model only; it is
+            # not a reported lab pair and must not start masquerading as one.
+            aliases = []
+            skip_chemistry_units = True
         if retire_aliases:
             # A new canonical edit supersedes an older pending edit to a field
             # that is now an alias — including the alias's chosen unit, which
@@ -2501,7 +2660,11 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         for alias in aliases:
             if alias not in pending_aliases:
                 setattr(patient_info, alias, _lab_alias_value(canonical, value))
-        if not any(alias in pending_aliases for alias in aliases):
+        if skip_chemistry_units:
+            unit_field = _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit']
+            if unit_field not in pending_aliases:
+                setattr(patient_info, unit_field, None)
+        elif not any(alias in pending_aliases for alias in aliases):
             unit_updates = _lab_alias_units(canonical, value)
             if canonical == CREATININE_CANONICAL and creatinine_pair_authoritative:
                 # The pair owns its own unit; only the ordinary alias is updated.
@@ -7350,7 +7513,8 @@ def _latest_blood_count_measurements(
 
 
 def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
-                         dates_out: dict = None, ranges_out: dict = None) -> dict:
+                         dates_out: dict = None, ranges_out: dict = None,
+                         unusable_out: set = None) -> dict:
     """Derive lab values; optionally record the winning fact's date and range.
 
     ``dates_out`` lets the editor name the day the value it shows was measured
@@ -7628,6 +7792,7 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
     # Deciding per representation let a newer unconvertible row be defeated by
     # an older convertible one from another path. Measurements are newest-first.
     chemistry_winners = {}
+    chemistry_by_date = defaultdict(dict)
     for measurement in measurements:
         if measurement.value_as_number is None:
             continue
@@ -7808,23 +7973,45 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 dates_out[_DIRECT_PAIR_FIELD] = measurement.measurement_date
                 dates_out[_DIRECT_ALIAS_FIELD] = measurement.measurement_date
             continue
-        if field == 'serum_calcium_mg_dl' and _operator_is_bounded(measurement):
+        if field in (_SERUM_CALCIUM_FIELD, _IONIZED_CALCIUM_FIELD,
+                     _CORRECTED_CALCIUM_FIELD, _ALBUMIN_FIELD) and _operator_is_bounded(measurement):
             # `>11 mg/dL` read as 11 is not hypercalcaemia by the fixed
             # threshold, and the relative arm has no exact value to compare
-            # (#3101 review). Unknown, like creatinine.
+            # (#3101 review). A bounded albumin (`<2 g/dL`) is likewise not
+            # an exact correction input. Unknown, like creatinine.
             data[field] = None
             data[_CHEMISTRY_PAIRS[field]['value']] = None
             data[_CHEMISTRY_PAIRS[field]['unit']] = None
+            if unusable_out is not None:
+                unusable_out.add(field)
             logger.warning(
-                'Serum calcium projection skipped for person_id=%s: stated '
-                'comparison (unit %s)',
-                person.person_id, unit_presence(measurement.unit_source_value),
+                'Calcium/albumin projection skipped for person_id=%s field=%s: '
+                'stated comparison (unit %s)',
+                person.person_id, field,
+                unit_presence(measurement.unit_source_value),
             )
             continue
         spec = _CHEMISTRY_PAIRS[field]
+        default_unit = spec['canonical_unit']
+        codes = {
+            _measurement_code(measurement),
+            measurement.measurement_source_value,
+            getattr(measurement.measurement_concept, 'concept_code', None),
+        }
+        molar_for_field = any(
+            code in _MOLAR_CALCIUM_LOINC_CODES
+            and code_fields.get(code, (None,))[0] == field
+            for code in codes
+        )
+        if (field in (_IONIZED_CALCIUM_FIELD, _CORRECTED_CALCIUM_FIELD)
+                and molar_for_field):
+            # A molar LOINC property defines moles/volume even when the row
+            # carries no unit text or unit concept. Only the alias that routes
+            # to this field may set its scale.
+            default_unit = 'MMOL/L'
         reported_unit, unit_code = _resolve_reported_unit(
             measurement, lambda unit, field=field: normalize_chemistry_unit(field, unit),
-            spec['canonical_unit'])
+            default_unit)
         recognised, canonical_value = chemistry_canonical_from_pair(
             field, measurement.value_as_number, unit_code)
         if (unit_code is None or not recognised
@@ -7843,8 +8030,15 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             data[field] = None
             data[spec['value']] = None
             data[spec['unit']] = None
+            if unusable_out is not None:
+                unusable_out.add(field)
             continue
         data[field] = canonical_value
+        if (field in (_SERUM_CALCIUM_FIELD, _ALBUMIN_FIELD,
+                      _CORRECTED_CALCIUM_FIELD)
+                and measurement.measurement_date is not None):
+            chemistry_by_date[field].setdefault(
+                measurement.measurement_date, canonical_value)
         _remember_crab_bounds(
             ranges_out, field, measurement, canonical_value, unit_code)
         selected_dates[field] = measurement.measurement_date
@@ -7860,6 +8054,26 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
         selected_dates[spec['value']] = measurement.measurement_date
         if dates_out is not None:
             dates_out[spec['value']] = measurement.measurement_date
+
+    # Corrected calcium: a reported corrected result wins; otherwise calculate
+    # it from total calcium and albumin drawn on the SAME collection day.
+    # Never fall back to uncorrected total calcium when albumin is missing.
+    if _CORRECTED_CALCIUM_FIELD not in chemistry_winners:
+        shared_days = (
+            set(chemistry_by_date[_SERUM_CALCIUM_FIELD])
+            & set(chemistry_by_date[_ALBUMIN_FIELD])
+        )
+        if shared_days:
+            day = max(shared_days)
+            calculated = corrected_calcium_from_pair(
+                chemistry_by_date[_SERUM_CALCIUM_FIELD][day],
+                chemistry_by_date[_ALBUMIN_FIELD][day],
+            )
+            if calculated is not None:
+                data[_CORRECTED_CALCIUM_FIELD] = calculated
+                selected_dates[_CORRECTED_CALCIUM_FIELD] = day
+                if dates_out is not None:
+                    dates_out[_CORRECTED_CALCIUM_FIELD] = day
 
     # --- Copy canonical values to legacy aliases (issue #471) ---
     for canonical, aliases in _LAB_FIELD_ALIASES.items():

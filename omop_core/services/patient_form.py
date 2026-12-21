@@ -242,6 +242,8 @@ FIELD_BINDINGS = {
     'wbc_count_thousand_per_ul': ['whiteBloodCellCount'],
     'anc_thousand_per_ul': ['absoluteNeutrophileCount'],
     'serum_calcium_mg_dl': ['serumCalciumLevel'],
+    'ionized_calcium_mg_dl': ['ionizedCalciumLevel'],
+    'albumin_corrected_serum_calcium_mg_dl': ['albuminCorrectedSerumCalciumLevel'],
     'creatinine_clearance_rate': ['creatinineClearanceRate'],
     'serum_creatinine_mg_dl': ['serumCreatinineLevel'],
     'estrogen_receptor_status': ['estrogenReceptorStatus'],
@@ -650,6 +652,7 @@ def patient_form_descriptors(descriptor=None, *, readable_fields=None, writable=
 
 
 def _pair_write_plan(direct, pair_pending, fact_dates, record):
+    from omop_core.services.source_pair_dates import entry_default_sources
     """The day to remember per source pair this form wrote, and unchanged echoes.
 
     Called before the submitted values are written to ``record``, so an
@@ -666,11 +669,12 @@ def _pair_write_plan(direct, pair_pending, fact_dates, record):
     sent = set(direct) | set(pair_pending)
     sources = pair_sources_in(sent)
     if not sources:
-        return {}, set()
+        return {}, set(), set(), set()
     stored = stored_dates(record)
+    stored_defaults = entry_default_sources(record)
     pending = set(record.user_edited_fields or [])
     today = timezone.localdate()
-    dates, echoes = {}, set()
+    dates, echoes, entered_default, retried = {}, set(), set(), set()
     for source in sources:
         canonical = SOURCE_PAIR_CANONICALS[source]
         day = fact_dates.get(source) or fact_dates.get(canonical)
@@ -685,10 +689,15 @@ def _pair_write_plan(direct, pair_pending, fact_dates, record):
         changed = not pair_fields_match(fields, direct, record)
         if not changed and source in pending and source in stored:
             day = stored[source]
+            retried.add(source)
+            if source in stored_defaults:
+                entered_default.add(source)
         elif changed:
             # The canonical projection carries the date; without this a new
             # answer would be written on the day it is retried instead.
             day = today
+            if source in ('serum_calcium_level', 'albumin_level'):
+                entered_default.add(source)
         elif not changed and source not in pending:
             echoes.add(source)
             continue
@@ -699,7 +708,7 @@ def _pair_write_plan(direct, pair_pending, fact_dates, record):
             continue
         fact_dates[canonical] = day
         dates[source] = day
-    return dates, echoes
+    return dates, echoes, entered_default, retried
 
 
 #: The 400 sentence for a write that failed for a reason that is not a
@@ -1055,6 +1064,15 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         )
         unit_entry = descriptor.get(unit_field) or {}
         explicit_unit = unit_field in changes
+        # An empty reported pair echoed back over an empty stored pair is not
+        # a write; in particular it must not clear a formula-derived canonical
+        # read-model such as corrected calcium.
+        if (pair_field in changes
+                and changes.get(pair_field) is None
+                and getattr(record, pair_field, None) is None):
+            changes.pop(pair_field, None)
+            changes.pop(unit_field, None)
+            continue
         stored_code = normalize_chemistry_unit(
             canonical, getattr(record, unit_field, None))
         requested_code = (normalize_chemistry_unit(canonical, changes.get(unit_field))
@@ -1724,6 +1742,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         validate_profile_changes(projection_changes)
         validate_location_pair(person, projection_changes, record=record)
     previous_receptors = None
+    retried_pairs = set()
     if direct:
         previous_direct = {name: getattr(record, name, None) for name in direct}
         previous_receptors = {
@@ -1806,8 +1825,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         }
         # Before the write: an unchanged pair is only an echo, and comparing
         # after `setattr` would make every write look like one (#2426).
-        pair_date_values, echo_pairs = _pair_write_plan(
-            direct, pair_pending, fact_dates, record)
+        pair_date_values, echo_pairs, entry_default_dates, retried_pairs = (
+            _pair_write_plan(direct, pair_pending, fact_dates, record))
         echo_fields = set()
         for source in echo_pairs:
             echo_fields |= SOURCE_PAIR_FIELDS[source]
@@ -1915,7 +1934,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             | (clinical_direct - pair_derived) | pair_pending)
         from omop_core.services.legacy_answer_preservation import release as release_legacy
         legacy_released = release_legacy(record, clinical_direct)
-        remember_dates(record, pair_date_values)
+        remember_dates(record, pair_date_values, entry_default_dates)
         record.save(update_fields=sorted(set(direct) | unit_fields)
                     + ['user_edited_fields', 'pending_source_pair_dates']
                     + (['legacy_preserved_fields'] if legacy_released else []))
@@ -2048,10 +2067,19 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             person, trigger_fields=trigger_fields)
         imwg_flc_component = imwg_flc_component_for_edit(
             person, trigger_fields=recompute_fields)
+        retried_canonicals = {
+            SOURCE_PAIR_CANONICALS[source] for source in retried_pairs
+        }
+        calcium_authored_fields = {
+            name for name in direct
+            if name not in retried_canonicals
+            and (name in fact_dates or direct[name] != previous_direct.get(name))
+        }
         record = recompute_patient_record_fields(
             PatientRecord.objects.select_for_update().get(pk=record.pk),
             changed_fields=(
                 set(direct) | profile_applied | therapy_overrides_applied),
+            calcium_authored_fields=calcium_authored_fields,
             previous_values=previous_receptors,
             pair_derived=pair_derived,
             slim_components=slim_components,

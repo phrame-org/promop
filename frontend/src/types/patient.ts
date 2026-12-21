@@ -203,6 +203,8 @@ export interface PatientInfo {
   sodium_meq_l?: number;
   potassium_meq_l?: number;
   serum_calcium_mg_dl?: number;
+  ionized_calcium_mg_dl?: number;
+  albumin_corrected_serum_calcium_mg_dl?: number;
   calcium_mg_dl?: number;
   magnesium_mg_dl?: number;
   

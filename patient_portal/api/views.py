@@ -263,18 +263,21 @@ def _authored_pair_dates(serializer, fact_dates, as_of=None):
     sources = pair_sources_in(getattr(serializer, '_source_pairs', ()))
     today = timezone.localdate()
     dates = {}
+    entered_default = set()
     for source in sources:
         canonical = SOURCE_PAIR_CANONICALS[source]
         # apply_patient_record_patch propagated as_of to the canonical, so the
         # source's own entry is always the one that carries the reading's day.
         when = (as_of or {}).get(source)
-        dates[source] = (
+        explicit = (
             fact_dates.get(source)
             or fact_dates.get(canonical)
             or (when[0] if when else None)
-            or today
         )
-    return dates
+        if explicit is None and source in ('serum_calcium_level', 'albumin_level'):
+            entered_default.add(source)
+        dates[source] = explicit or today
+    return dates, entered_default
 
 
 def _patient_author(actor, person):
@@ -776,8 +779,10 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             from omop_core.services.legacy_answer_preservation import release as release_legacy
             legacy_released = release_legacy(patient_info, clinical_fields)
             from omop_core.services.source_pair_dates import remember_dates
+            authored_dates, entry_default_dates = _authored_pair_dates(
+                serializer, fact_dates, as_of)
             remember_dates(
-                patient_info, _authored_pair_dates(serializer, fact_dates, as_of))
+                patient_info, authored_dates, entry_default_dates)
             patient_info.save(update_fields=[
                 'user_edited_fields', 'pending_source_pair_dates']
                 + (['legacy_preserved_fields'] if legacy_released else []))
@@ -890,9 +895,15 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             }
             imwg_flc_component = imwg_flc_component_for_edit(
                 person, trigger_fields=changed_imwg_inputs)
+            retried_canonicals = {
+                SOURCE_PAIR_CANONICALS[source] for source in retried_pairs
+            }
             recompute_patient_record_fields(
                 patient_info,
                 changed_fields=clinical_fields,
+                calcium_authored_fields=(
+                    set(clinical_fields) - retried_canonicals
+                ),
                 previous_values=previous_receptors,
                 pair_derived=derived_from_pair,
                 crab_trigger_fields={

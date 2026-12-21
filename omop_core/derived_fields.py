@@ -59,6 +59,8 @@ _OMOP_DERIVED_FIELDS = [
     'serum_creatinine_level', 'serum_creatinine_level_units',
     'platelet_count', 'platelet_count_units',
     'serum_calcium_level', 'serum_calcium_level_units',
+    'ionized_calcium_level', 'ionized_calcium_level_units',
+    'albumin_corrected_serum_calcium_level', 'albumin_corrected_serum_calcium_level_units',
     'serum_bilirubin_level_total', 'serum_bilirubin_level_total_units',
     'albumin_level', 'albumin_level_units',
     # CBC (LOINC-derived)
@@ -66,7 +68,9 @@ _OMOP_DERIVED_FIELDS = [
     'rbc_million_per_ul', 'platelet_count_thousand_per_ul',
     'anc_thousand_per_ul', 'alc_thousand_per_ul', 'amc_thousand_per_ul',
     # CMP (LOINC-derived)
-    'serum_calcium_mg_dl', 'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
+    'serum_calcium_mg_dl', 'ionized_calcium_mg_dl',
+    'albumin_corrected_serum_calcium_mg_dl',
+    'serum_creatinine_mg_dl', 'creatinine_clearance_ml_min',
     'egfr_ml_min_173m2', 'bun_mg_dl', 'sodium_meq_l', 'potassium_meq_l', 'magnesium_mg_dl',
     # LFT / cardiac (LOINC-derived)
     'bilirubin_total_mg_dl', 'serum_bilirubin_level_direct', 'alt_u_l', 'ast_u_l', 'alkaline_phosphatase_u_l',

@@ -362,6 +362,7 @@ _TAB_LABS = frozenset({
     'magnesium', 'phosphorus', 'albumin_level', 'total_protein',
     'liver_enzyme_levels_ast', 'liver_enzyme_levels_alt', 'liver_enzyme_levels_alp',
     'serum_bilirubin_level_total', 'serum_bilirubin_level_direct', 'albumin_g_dl',
+    'ionized_calcium_level', 'albumin_corrected_serum_calcium_level',
     'ldh', 'alkaline_phosphatase', 'c_reactive_protein', 'esr',
     'pulmonary_function_test_result', 'bone_imaging_result',
     # Additional laboratory and organ-function measurements.
@@ -369,7 +370,9 @@ _TAB_LABS = frozenset({
     'bun_mg_dl', 'creatinine_clearance_ml_min', 'creatinine_mg_dl',
     'egfr_ml_min_173m2', 'estimated_glomerular_filtration_rate',
     'lactate_dehydrogenase_level', 'renal_adequacy_status',
-    'serum_calcium_mg_dl', 'serum_creatinine_mg_dl',
+    'serum_calcium_mg_dl', 'ionized_calcium_mg_dl',
+    'albumin_corrected_serum_calcium_mg_dl',
+    'serum_creatinine_mg_dl',
     'liver_enzyme_levels',
 })
 
