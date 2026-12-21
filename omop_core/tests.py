@@ -8137,7 +8137,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         device = dict(origin_system__in=('phrame-wearables-apple', 'phrame-wearables-garmin'))
         before = self._snapshot(**device)
-        self.assertEqual(len(before), 46)
+        self.assertEqual(len(before), 47)
         # Approved, but for the one Garmin row that is a judgement call.
         self.assertEqual({row['status'] for row in before if row['source_code'] != 'sleep_awake'}, {'approved'})
         # A blank this command could fill, were the row its own.
@@ -8196,34 +8196,37 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(resolve_wearable_mappings('apple'), resolved)
 
-    def test_oura_rows_are_seeded_proposed_and_reach_no_adapter_until_approved(self):
+    def test_oura_rows_are_seeded_proposed_but_the_approved_ones_and_reach_no_adapter_until_approved(self):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
         from omop_core.management.commands.seed_wearable_device_mappings import APPROVED_ROWS
         self.assertEqual(oura.count(), 24)
-        # All proposed but the rows #3048 seeds approved.
-        approved = {code for _vocabulary, code in APPROVED_ROWS}
+        # All proposed but the rows #3048 and #3288 seed approved.
+        approved = {code for vocabulary, code in APPROVED_ROWS if vocabulary == 'Oura'}
         self.assertEqual(set(oura.filter(status='approved').values_list('source_code', flat=True)), approved)
-        self.assertEqual(oura.exclude(status='approved').count(), 22)
+        self.assertEqual(oura.exclude(status='approved').count(), 24 - len(approved))
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')
         self.assertFalse(oura.filter(source_code__contains='sdnn').exists())
         # Oura's codes are not Garmin's spellings.
         self.assertFalse(oura.filter(source_code='steps').exists())
-        self.assertEqual(set(resolve_wearable_mappings('oura')),
-                         {'sleep_time_in_bed', 'workout_minutes'})
+        self.assertEqual(set(resolve_wearable_mappings('oura')), {
+            'sleep_time_in_bed', 'workout_minutes', 'sleep_efficiency', 'total_energy',
+            'skin_temperature_deviation', 'breathing_disturbance_index'})
         oura.filter(source_code='oura_steps').update(status='approved')
         self.assertIn('steps', resolve_wearable_mappings('oura'))
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})
 
-    def test_whoop_rows_are_all_seeded_proposed_where_ouras_are_and_reach_no_adapter(self):
+    def test_whoop_rows_are_seeded_proposed_but_the_approved_ones_and_reach_no_adapter_until_approved(self):
         from omop_core.management.commands import seed_wearable_device_mappings as seed
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         whoop = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Whoop', organization=None)
         self.assertEqual(whoop.count(), 20)
-        self.assertEqual(set(whoop.values_list('status', flat=True)), {'proposed'})
+        approved = {code for vocabulary, code in seed.APPROVED_ROWS if vocabulary == 'Whoop'}
+        self.assertEqual(set(whoop.filter(status='approved').values_list('source_code', flat=True)), approved)
+        self.assertEqual(set(whoop.exclude(status='approved').values_list('status', flat=True)), {'proposed'})
         self.assertEqual(set(whoop.values_list('origin_system', flat=True)), {'phrame-wearables-whoop'})
         # The key behind a prefix, never Garmin's or Oura's spelling; RMSSD, never SDNN.
         self.assertEqual(set(whoop.values_list('source_code', flat=True)),
@@ -8241,9 +8244,10 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                 (row.target_concept_id, row.omop_table, row.domain_id, row.category, row.measure_class),
                 (twin.target_concept_id, twin.omop_table, twin.domain_id, twin.category, twin.measure_class),
                 row.source_code)
-        self.assertEqual(resolve_wearable_mappings('whoop'), {})
+        self.assertEqual(set(resolve_wearable_mappings('whoop')), {
+            'sleep_efficiency', 'total_energy', 'skin_temperature', 'sleep_debt', 'sleep_consistency'})
         whoop.filter(source_code='whoop_resting_hr').update(status='approved')
-        self.assertEqual(set(resolve_wearable_mappings('whoop')), {'resting_hr'})
+        self.assertIn('resting_hr', resolve_wearable_mappings('whoop'))
         # Seeding again adds nothing.
         call_command('seed_wearable_device_mappings', verbosity=0)
         self.assertEqual(whoop.count(), 20)
@@ -8487,13 +8491,15 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.management.commands.seed_wearable_device_mappings import (
             APPLE_METRIC_KEYS, APPLE_PHONE_METRIC_KEYS, APPLE_RMSSD_METRIC_KEYS,
             GARMIN_METRIC_KEYS, HEALTH_CONNECT_DERIVED_METRIC_KEYS,
+            APPLE_NIGHT_METRIC_KEYS, HEALTH_CONNECT_NIGHT_METRIC_KEYS,
         )
         call_command('seed_openwearables_mappings', verbosity=0)
         call_command('seed_wearable_device_mappings', verbosity=0)
         call_command('seed_hl7_phr_mappings', verbosity=0)
         # The phone sync's Apple codes (#2963, and iOS 27's RMSSD, #3032) the HL7 table
         # does not also list.
-        phone_only = ((set(APPLE_PHONE_METRIC_KEYS) | set(APPLE_RMSSD_METRIC_KEYS))
+        phone_only = ((set(APPLE_PHONE_METRIC_KEYS) | set(APPLE_RMSSD_METRIC_KEYS)
+                       | set(APPLE_NIGHT_METRIC_KEYS))
                       - set(APPLE_METRIC_KEYS)
                       - {row[7] for row in PHR_SOURCE_METRICS})
         wearable = SourceCodeConceptMapping.objects.filter(source_vocabulary_id__in=(
@@ -8503,6 +8509,9 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         seeded_phone = [code for code in phone_only if ('Apple', code) in stored]
         # So are an Android phone's derived codes (#3057), which no proposal lists.
         seeded_phone += [code for code in HEALTH_CONNECT_DERIVED_METRIC_KEYS
+                         if ('HealthConnect', code) in stored]
+        # ... and the night's awake, in-bed and efficiency codes of both phones (#3309).
+        seeded_phone += [code for code in HEALTH_CONNECT_NIGHT_METRIC_KEYS
                          if ('HealthConnect', code) in stored]
         self.assertEqual(
             len(stored) - len(seeded_phone),
@@ -8885,13 +8894,17 @@ class SeedWearableDeviceSourceUnitsTest(TestCase):
             APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS,
             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS,
             APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS,
+            APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES, APPLE_NIGHT_METRIC_KEYS,
             GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS,
         )
         call_command('seed_wearable_device_mappings', verbosity=0)
         for vocabulary, categories, measure_classes, metric_keys in (
-            ('Apple', {**APPLE_CATEGORIES, **APPLE_PHONE_CATEGORIES, **APPLE_RMSSD_CATEGORIES},
-             {**APPLE_MEASURE_CLASSES, **APPLE_PHONE_MEASURE_CLASSES, **APPLE_RMSSD_MEASURE_CLASSES},
-             {**APPLE_METRIC_KEYS, **APPLE_PHONE_METRIC_KEYS, **APPLE_RMSSD_METRIC_KEYS}),
+            ('Apple', {**APPLE_CATEGORIES, **APPLE_PHONE_CATEGORIES, **APPLE_RMSSD_CATEGORIES,
+                       **APPLE_NIGHT_CATEGORIES},
+             {**APPLE_MEASURE_CLASSES, **APPLE_PHONE_MEASURE_CLASSES, **APPLE_RMSSD_MEASURE_CLASSES,
+              **APPLE_NIGHT_MEASURE_CLASSES},
+             {**APPLE_METRIC_KEYS, **APPLE_PHONE_METRIC_KEYS, **APPLE_RMSSD_METRIC_KEYS,
+              **APPLE_NIGHT_METRIC_KEYS}),
             ('Garmin', GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS),
         ):
             rows = self._rows().filter(source_vocabulary_id=vocabulary)

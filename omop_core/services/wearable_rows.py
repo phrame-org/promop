@@ -92,6 +92,9 @@ HEALTH_CONNECT_CODES = {
     'sleep_rem_duration': 'SleepSessionRecord#rem',
     'sleep_deep_duration': 'SleepSessionRecord#deep',
     'sleep_light_duration': 'SleepSessionRecord#light',
+    'sleep_awake': 'SleepSessionRecord#awake',
+    'sleep_time_in_bed': 'SleepSessionRecord#in_bed',
+    'sleep_efficiency': 'SleepSessionRecord#efficiency',
     'workout_minutes': 'ExerciseSessionRecord#minutes',
     'workout_count': 'ExerciseSessionRecord#count',
 }

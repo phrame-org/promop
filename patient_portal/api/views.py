@@ -5935,6 +5935,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     named[entry['metric']].add(_date.fromisoformat(str(entry.get('date'))))
                 except ValueError:
                     continue
+        # A night's efficiency has no row of its own: it is worked out from the
+        # night's rows, so deleting any of its values closes the night's sleep too,
+        # or the next span would write the figure back (#3309).
+        for metric in ('sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'):
+            if metric in named:
+                named['sleep_night_asleep'] |= named[metric]
         for metric_key, days in named.items():
             OpenWearablesDay.objects.filter(
                 connection__person=person, device_type=upload.device_type,

@@ -40,7 +40,7 @@ import re
 import time
 from datetime import date, timedelta
 
-from omop_core.services.wearable_parsers import WearableSample
+from omop_core.services.wearable_parsers import WearableSample, sleep_efficiency_pct
 
 logger = logging.getLogger(__name__)
 
@@ -376,6 +376,9 @@ def _read_sleep(payload, keep):
                             ('sleep_awake', 'awakeSleepSeconds')):
             stage = _positive(record.get(key))
             keep(metric, record.get('calendarDate'), None if stage is None else stage / 3600.0)
+        # Garmin gives no efficiency: time asleep over time in bed (asleep + awake) (#3307).
+        keep('sleep_efficiency', record.get('calendarDate'),
+             sleep_efficiency_pct(seconds, _positive(record.get('awakeSleepSeconds'))))
 
 
 def _read_vo2_max(payload, keep):
