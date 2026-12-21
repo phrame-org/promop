@@ -1,7 +1,7 @@
 """The mappings that carry what Oura and WHOOP report beyond the shared metrics: sleep
 efficiency and total energy (read by both, each with a 30-day field), the nightly skin
 temperature (WHOOP's, LOINC 39106-0) and its deviation from baseline (Oura's, a concept of its
-own), and the metrics only one of the two reports. All seeded *proposed*: a curator approves."""
+own), and the metrics only one of the two reports. All seeded *approved*."""
 import pytest
 from django.core.management import call_command
 
@@ -46,12 +46,12 @@ def concepts():
                            domain_id='Measurement', standard_concept=None)
 
 
-def test_each_device_code_is_seeded_proposed_at_its_concept(concepts):
+def test_each_device_code_is_seeded_approved_at_its_concept(concepts):
     call_command('seed_wearable_device_mappings', verbosity=0)
     for (vocabulary, code), (target_vocab, target_code, metric) in EXPECTED.items():
         mapping = SCCM.objects.select_related('target_concept').get(
             organization=None, source_vocabulary_id=vocabulary, source_code=code)
-        assert mapping.status == 'proposed', code
+        assert mapping.status == 'approved', code
         assert (mapping.target_concept.vocabulary_id, mapping.target_concept.concept_code) == (
             target_vocab, target_code), code
         assert mapping.metric_key == metric and mapping.category and mapping.measure_class, code
@@ -99,3 +99,23 @@ def test_every_stored_only_metric_has_a_unit_and_bounds():
     for key, (unit, bounds) in STORED_ONLY.items():
         assert WEARABLE_DEVICE_ONLY_UNITS[key] == unit, key
         assert tuple(WEARABLE_ARTIFACT_BOUNDS[key]) == bounds, key
+
+
+def test_a_row_that_already_has_a_destination_keeps_its_status(concepts):
+    """Seeding never changes a row it did not create: one with a destination stays as it is."""
+    target = Concept.objects.get(vocabulary_id='phrame-wearable', concept_code='phrame-wear-sleep-debt')
+    SCCM.objects.create(organization=None, source_vocabulary_id='Whoop', source_code='whoop_sleep_debt',
+                        source_code_description='x', status='proposed', origin='import',
+                        domain_id='Measurement', target_concept=target)
+    call_command('seed_wearable_device_mappings', verbosity=0)
+    assert SCCM.objects.get(organization=None, source_code='whoop_sleep_debt').status == 'proposed'
+    assert SCCM.objects.get(organization=None, source_code='whoop_sleep_efficiency').status == 'approved'
+
+
+def test_a_code_queued_without_a_destination_is_given_one_and_approved(concepts):
+    SCCM.objects.create(organization=None, source_vocabulary_id='Oura', source_code='oura_total_energy',
+                        source_code_description='', status='proposed', origin='import',
+                        domain_id='Measurement')
+    call_command('seed_wearable_device_mappings', verbosity=0)
+    row = SCCM.objects.get(organization=None, source_code='oura_total_energy')
+    assert row.status == 'approved' and row.target_concept.concept_code == '41979-6'

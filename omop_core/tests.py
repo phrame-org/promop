@@ -8196,34 +8196,37 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(resolve_wearable_mappings('apple'), resolved)
 
-    def test_oura_rows_are_seeded_proposed_and_reach_no_adapter_until_approved(self):
+    def test_oura_rows_are_seeded_proposed_but_the_approved_ones_and_reach_no_adapter_until_approved(self):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         oura = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Oura')
         from omop_core.management.commands.seed_wearable_device_mappings import APPROVED_ROWS
         self.assertEqual(oura.count(), 24)
-        # All proposed but the rows #3048 seeds approved.
-        approved = {code for _vocabulary, code in APPROVED_ROWS}
+        # All proposed but the rows #3048 and #3288 seed approved.
+        approved = {code for vocabulary, code in APPROVED_ROWS if vocabulary == 'Oura'}
         self.assertEqual(set(oura.filter(status='approved').values_list('source_code', flat=True)), approved)
-        self.assertEqual(oura.exclude(status='approved').count(), 22)
+        self.assertEqual(oura.exclude(status='approved').count(), 24 - len(approved))
         # Oura's HRV is RMSSD, never SDNN.
         self.assertEqual(oura.get(source_code='oura_hrv_rmssd').metric_key, 'hrv_rmssd')
         self.assertFalse(oura.filter(source_code__contains='sdnn').exists())
         # Oura's codes are not Garmin's spellings.
         self.assertFalse(oura.filter(source_code='steps').exists())
-        self.assertEqual(set(resolve_wearable_mappings('oura')),
-                         {'sleep_time_in_bed', 'workout_minutes'})
+        self.assertEqual(set(resolve_wearable_mappings('oura')), {
+            'sleep_time_in_bed', 'workout_minutes', 'sleep_efficiency', 'total_energy',
+            'skin_temperature_deviation', 'breathing_disturbance_index'})
         oura.filter(source_code='oura_steps').update(status='approved')
         self.assertIn('steps', resolve_wearable_mappings('oura'))
         self.assertEqual(set(resolve_wearable_mappings('garmin')) & {'steps'}, {'steps'})
 
-    def test_whoop_rows_are_all_seeded_proposed_where_ouras_are_and_reach_no_adapter(self):
+    def test_whoop_rows_are_seeded_proposed_but_the_approved_ones_and_reach_no_adapter_until_approved(self):
         from omop_core.management.commands import seed_wearable_device_mappings as seed
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         whoop = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Whoop', organization=None)
         self.assertEqual(whoop.count(), 20)
-        self.assertEqual(set(whoop.values_list('status', flat=True)), {'proposed'})
+        approved = {code for vocabulary, code in seed.APPROVED_ROWS if vocabulary == 'Whoop'}
+        self.assertEqual(set(whoop.filter(status='approved').values_list('source_code', flat=True)), approved)
+        self.assertEqual(set(whoop.exclude(status='approved').values_list('status', flat=True)), {'proposed'})
         self.assertEqual(set(whoop.values_list('origin_system', flat=True)), {'phrame-wearables-whoop'})
         # The key behind a prefix, never Garmin's or Oura's spelling; RMSSD, never SDNN.
         self.assertEqual(set(whoop.values_list('source_code', flat=True)),
@@ -8241,9 +8244,10 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                 (row.target_concept_id, row.omop_table, row.domain_id, row.category, row.measure_class),
                 (twin.target_concept_id, twin.omop_table, twin.domain_id, twin.category, twin.measure_class),
                 row.source_code)
-        self.assertEqual(resolve_wearable_mappings('whoop'), {})
+        self.assertEqual(set(resolve_wearable_mappings('whoop')), {
+            'sleep_efficiency', 'total_energy', 'skin_temperature', 'sleep_debt', 'sleep_consistency'})
         whoop.filter(source_code='whoop_resting_hr').update(status='approved')
-        self.assertEqual(set(resolve_wearable_mappings('whoop')), {'resting_hr'})
+        self.assertIn('resting_hr', resolve_wearable_mappings('whoop'))
         # Seeding again adds nothing.
         call_command('seed_wearable_device_mappings', verbosity=0)
         self.assertEqual(whoop.count(), 20)
