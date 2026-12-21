@@ -14,6 +14,11 @@ spec = importlib.util.spec_from_file_location(
 )
 filter_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(filter_module)
+_gate_spec = importlib.util.spec_from_file_location(
+    "application_ci_gate", ROOT / ".github/scripts/application_ci_gate.py",
+)
+gate = importlib.util.module_from_spec(_gate_spec)
+_gate_spec.loader.exec_module(gate)
 
 
 @pytest.mark.parametrize("path", [
@@ -107,6 +112,8 @@ def test_event_selection_and_job_output(tmp_path, monkeypatch, event_name, paths
             filter_module.is_docs_only(paths),
             filter_module.requires_backend(paths),
             filter_module.requires_browser_runtime(paths),
+            False if filter_module.is_docs_only(paths)
+            else filter_module.requires_fresh_migrate(paths),
         )
 
     monkeypatch.setattr(filter_module, "select_checks", select_checks)
@@ -117,11 +124,16 @@ def test_event_selection_and_job_output(tmp_path, monkeypatch, event_name, paths
         event_name not in {"pull_request", "push"}
         or filter_module.requires_browser_runtime(paths)
     )
+    fresh_migrate = (
+        event_name not in {"pull_request", "push"}
+        or (not docs_only and filter_module.requires_fresh_migrate(paths))
+    )
     assert output.read_text() == (
         f"async_e2e={expected}\n"
         f"docs_only={str(docs_only).lower()}\n"
         f"backend={str(backend).lower()}\n"
         f"browser_runtime={str(browser_runtime).lower()}\n"
+        f"fresh_migrate={str(fresh_migrate).lower()}\n"
     )
 
 
@@ -134,7 +146,7 @@ def test_new_branch_push_runs_without_a_comparison(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     filter_module.main()
     assert output.read_text() == (
-        "async_e2e=true\ndocs_only=false\nbackend=true\nbrowser_runtime=true\n"
+        "async_e2e=true\ndocs_only=false\nbackend=true\nbrowser_runtime=true\nfresh_migrate=true\n"
     )
 
 
@@ -214,7 +226,7 @@ def test_docs_diff_uses_merge_base_and_includes_deleted_code_on_rename(tmp_path,
     (tmp_path / "README.md").write_text("Guide\n")
     git("add", ".")
     git("commit", "-qm", "docs PR")
-    assert filter_module.select_checks(base, "HEAD") == (False, True, False, False)
+    assert filter_module.select_checks(base, "HEAD") == (False, True, False, False, False)
     before_push = git("rev-parse", "HEAD")
     (tmp_path / "docs").mkdir()
     git("mv", "app.py", "docs/example.md")
@@ -312,17 +324,14 @@ def test_unknown_browser_diff_runs_runtime_smoke():
     ('skipped', 'false', 'skipped', False),
     ('', 'false', 'skipped', False),
 ])
-def test_required_backend_gate_rejects_incomplete_matrix(
+def test_required_gate_rejects_incomplete_matrix(
         backend_result, browser_required, browser_result, passes):
-    import os
     import yaml
     workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
     assert workflow['permissions'] == {'contents': 'read'}
     jobs = workflow['jobs']
-    gate = jobs['backend']
-    assert gate['name'] == 'Backend tests'
-    assert set(gate['needs']) == {'changes', 'backend_suites', 'athena_browser'}
-    assert 'always()' in gate['if']
+    assert 'backend' not in jobs  # folded into Application CI (#3333)
+    assert {'backend_suites', 'athena_browser', 'fresh_migrate'} <= set(jobs['application_ci']['needs'])
     legs = jobs['backend_suites']['strategy']['matrix']['include']
     assert {leg['suite'] for leg in legs} == {'django', 'pytest'}
     # Every suite runs all of its shards: shard i of n for each i in 1..n, once.
@@ -330,30 +339,61 @@ def test_required_backend_gate_rejects_incomplete_matrix(
         mine = [leg for leg in legs if leg['suite'] == suite]
         assert {leg['shards'] for leg in mine} == {len(mine)}
         assert sorted(leg['shard'] for leg in mine) == list(range(1, len(mine) + 1))
-    command = gate['steps'][0]['run']
-    process = subprocess.run(['bash', '-c', command], env={
-        **os.environ,
-        'CHANGES_RESULT': 'success',
-        'BACKEND_RESULT': backend_result,
-        'BROWSER_REQUIRED': browser_required,
-        'BROWSER_RESULT': browser_result,
-    })
-    assert (process.returncode == 0) is passes
+    assert gate.application_ci_passes(
+        changes='success', docs_only='false', backend_required='true',
+        backend=backend_result, frontend='success',
+        browser_required=browser_required, browser=browser_result,
+        fresh_migrate_required='false', fresh_migrate='skipped') is passes
 
 
-def test_required_backend_gate_runs_browser_when_detection_fails():
-    import os
+def test_required_gate_runs_browser_when_detection_fails():
+    assert gate.application_ci_passes(
+        changes='failure', docs_only='false', backend_required='',
+        backend='success', frontend='success', browser_required='', browser='success',
+        fresh_migrate_required='', fresh_migrate='success')
+    assert not gate.application_ci_passes(
+        changes='failure', docs_only='false', backend_required='',
+        backend='success', frontend='success', browser_required='', browser='skipped',
+        fresh_migrate_required='', fresh_migrate='success')
+
+
+@pytest.mark.parametrize('required,result,passes', [
+    ('true', 'success', True), ('true', 'failure', False), ('true', 'skipped', False),
+    ('true', 'cancelled', False), ('false', 'skipped', True), ('false', 'failure', False),
+])
+def test_fresh_migrate_job_is_required_only_when_its_paths_change(required, result, passes):
+    assert gate.application_ci_passes(
+        changes='success', docs_only='false', backend_required='true',
+        backend='success', frontend='success', browser_required='false', browser='skipped',
+        fresh_migrate_required=required, fresh_migrate=result) is passes
+
+
+@pytest.mark.parametrize('paths,expected', [
+    (['omop_core/migrations/0401_x.py'], True),
+    (['omop_genomics/migrations/0009_x.py'], True),
+    (['omop_core/models.py'], True),
+    (['omop_core/data/field_curation_v1.json'], True),
+    (['requirements.txt'], True),
+    (['tests/test_fresh_migrate.py'], True),
+    ([], True),
+    (['frontend/src/App.tsx'], False),
+    (['patient_portal/api/views.py'], False),
+    (['tests/test_mapping_browse.py'], False),
+])
+def test_fresh_migrate_runs_only_for_paths_that_can_break_it(paths, expected):
+    assert filter_module.requires_fresh_migrate(paths) is expected
+
+
+def test_fresh_migrate_is_a_separate_job_and_leaves_the_pytest_shards():
     import yaml
     workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
-    command = workflow['jobs']['backend']['steps'][0]['run']
-    process = subprocess.run(['bash', '-c', command], env={
-        **os.environ,
-        'CHANGES_RESULT': 'failure',
-        'BACKEND_RESULT': 'success',
-        'BROWSER_REQUIRED': '',
-        'BROWSER_RESULT': 'success',
-    })
-    assert process.returncode == 0
+    job = workflow['jobs']['fresh_migrate']
+    assert job['needs'] == 'changes'
+    assert "outputs.fresh_migrate == 'true'" in job['if']
+    assert any('tests/test_fresh_migrate.py' in step.get('run', '') for step in job['steps'])
+    shard = next(step['run'] for step in workflow['jobs']['backend_suites']['steps']
+                 if step.get('name') == 'Run tests (pytest)')
+    assert '--ignore=tests/test_fresh_migrate.py' in shard
 
 
 def test_backend_suites_are_bounded_and_do_not_migrate_twice():
@@ -375,7 +415,8 @@ def test_backend_suites_are_bounded_and_do_not_migrate_twice():
     assert setup_uv['with']['version'] == '0.12.20'
     assert setup_uv['with']['enable-cache'] is True
     install = next(step['run'] for step in steps if step.get('name') == 'Install dependencies')
-    assert install == 'uv pip install --system -r requirements.txt'
+    assert install.startswith('uv pip install --system -r requirements.txt')
+    assert 'https://download.pytorch.org/whl/cpu' in install
     pytest_command = next(
         step['run'] for step in steps if step.get('name') == 'Run tests (pytest)'
     )
