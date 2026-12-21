@@ -312,7 +312,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 71
+DERIVATION_VERSION = 72
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -8589,6 +8589,10 @@ def _derive_last_treatment(patient_info: PatientRecord):
         for field in PatientRecord._meta.fields:
             if not field.name.startswith(prefix) or field.name in exclude:
                 continue
+            # Assertions survive retraction for audit (the Episode is kept);
+            # non-counted metadata alone is not evidence that a line happened.
+            if field.name.endswith(('_intent', '_discontinuation_reason')):
+                continue
             value = getattr(patient_info, field.name, None)
             if value not in (None, '', [], {}):
                 return True
@@ -8611,9 +8615,11 @@ def _derive_last_treatment(patient_info: PatientRecord):
         )
 
     later_entries = getattr(patient_info, 'later_therapies', None)
+    has_structured_later = False
     if later_entries not in (None, '', []):
         if not isinstance(later_entries, list):
             return None
+        has_structured_later = True
         for index, entry in enumerate(later_entries):
             if not isinstance(entry, dict):
                 return None
@@ -8628,7 +8634,11 @@ def _derive_last_treatment(patient_info: PatientRecord):
                 entry.get('endDate') or entry.get('end_date') or entry.get('end'),
             )
 
-    if line_fields_present('later_', exclude=('later_therapies',)):
+    # Structured later lines are authoritative, including an explicit null end
+    # for an ongoing line. The flat later_* projection is a legacy fallback
+    # only when no structured list exists (and holds one line, not all 3L+).
+    if not has_structured_later and line_fields_present(
+            'later_', exclude=('later_therapies',)):
         add_line(
             3,
             getattr(patient_info, 'later_start_date', None)
@@ -8667,14 +8677,34 @@ def _derive_last_treatment(patient_info: PatientRecord):
     if latest_end is None:
         return None
 
+    # Validate the history in LOT order: starts and ends must not go backwards,
+    # a line cannot end before it starts, and a later line cannot start before
+    # the previous line ended (missing dates are tolerated, never invented).
+    previous_start = None
+    previous_end = None
     end_dates = []
-    for number, line in lines.items():
+    for number, line in sorted(lines.items()):
         start, end = line['start'], line['end']
         if start is not None and end is not None and end < start:
             return None
-        if end is not None:
-            if number != latest_number and end > latest_end:
+        if end is None and start is not None and number != latest_number:
+            # An earlier line left open before a later one completed is a
+            # conflicting history; do not assume an end date for it.
+            return None
+        if start is not None:
+            if previous_start is not None and start < previous_start:
                 return None
+            if previous_end is not None and start < previous_end:
+                return None
+        if end is not None:
+            if previous_end is not None and end < previous_end:
+                return None
+            if previous_start is not None and end < previous_start:
+                return None
+        if start is not None:
+            previous_start = start
+        if end is not None:
+            previous_end = end
             end_dates.append(end)
     return max(end_dates)
 

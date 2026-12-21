@@ -135,6 +135,83 @@ def test_malformed_date_is_unknown():
     assert record.last_treatment is None
 
 
+def test_non_monotonic_line_ends_are_unknown():
+    record = _record(
+        first_line_end_date=date(2024, 6, 1),
+        second_line_end_date=date(2024, 3, 1),
+        later_therapies=[
+            {'lineNumber': 3, 'startDate': '2024-05-01', 'endDate': '2024-07-01'},
+        ],
+    )
+
+    assert record.last_treatment is None
+
+
+def test_earlier_open_line_starting_after_latest_end_is_unknown():
+    record = _record(
+        first_line_start_date=date(2025, 1, 1),
+        later_therapies=[
+            {'lineNumber': 3, 'startDate': '2024-05-01', 'endDate': '2024-07-01'},
+        ],
+    )
+
+    assert record.last_treatment is None
+
+
+def test_retracted_line_metadata_does_not_create_a_latest_line():
+    # Intent/discontinuation metadata can survive a retracted Episode for audit.
+    record = _record(
+        first_line_start_date=date(2024, 1, 1),
+        first_line_end_date=date(2024, 3, 1),
+        second_line_intent='Salvage',
+    )
+
+    assert record.last_treatment == date(2024, 3, 1)
+
+
+def test_earlier_started_line_without_end_is_unknown():
+    record = _record(
+        first_line_start_date=date(2024, 1, 1),
+        second_line_start_date=date(2024, 6, 1),
+        second_line_end_date=date(2024, 9, 1),
+    )
+
+    assert record.last_treatment is None
+
+
+def test_duplicate_structured_line_with_conflicting_end_is_unknown():
+    record = _record(
+        first_line_end_date=date(2024, 1, 1),
+        later_therapies=[
+            {'lineNumber': 3, 'startDate': '2024-05-01', 'endDate': '2024-05-15'},
+            {'lineNumber': 3, 'startDate': '2024-05-01', 'endDate': '2024-06-15'},
+        ],
+    )
+
+    assert record.last_treatment is None
+
+
+def test_malformed_later_therapies_is_unknown():
+    record = _record(
+        first_line_end_date=date(2024, 1, 1),
+        later_therapies='not-a-list',
+    )
+
+    assert record.last_treatment is None
+
+
+def test_structured_ongoing_later_line_wins_over_flat_end_date():
+    record = _record(
+        first_line_end_date=date(2024, 3, 1),
+        later_end_date=date(2024, 7, 1),
+        later_therapies=[
+            {'lineNumber': 3, 'startDate': '2024-06-01', 'endDate': None},
+        ],
+    )
+
+    assert record.last_treatment is None
+
+
 def _drug_event_field():
     return Concept.objects.filter(pk=1147094).first() or ConceptFactory(
         concept_id=1147094, concept_name='drug_exposure.drug_exposure_id')

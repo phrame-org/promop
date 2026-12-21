@@ -211,6 +211,29 @@ def test_last_treatment_is_unknown_when_only_start_dates_exist(monkeypatch):
     assert record.last_treatment is None
 
 
+def test_backfills_last_treatment_from_completed_line_end(monkeypatch):
+    org = _make_org('bmm-foundation', 'BMM Foundation')
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person,
+        organization=org,
+        first_line_therapy='VRd',
+        first_line_start_date=date(2024, 1, 1),
+        first_line_end_date=date(2024, 3, 1),
+        last_treatment=None,
+    )
+
+    monkeypatch.setattr(
+        'omop_core.management.commands.fill_org_analytics_gaps.refresh_patient_record',
+        _refresh_from_db,
+    )
+
+    call_command('fill_org_analytics_gaps', org_slugs='bmm-foundation', confirm=True, stdout=StringIO())
+
+    record.refresh_from_db()
+    assert record.last_treatment == date(2024, 3, 1)
+
+
 def test_backfills_lot_outcome_observations_from_existing_episodes(monkeypatch):
     org = _make_org('afl', 'AFL')
     person = PersonFactory()
