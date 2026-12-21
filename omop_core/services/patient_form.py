@@ -242,6 +242,8 @@ FIELD_BINDINGS = {
     'wbc_count_thousand_per_ul': ['whiteBloodCellCount'],
     'anc_thousand_per_ul': ['absoluteNeutrophileCount'],
     'serum_calcium_mg_dl': ['serumCalciumLevel'],
+    'ionized_calcium_mg_dl': ['ionizedCalciumLevel'],
+    'albumin_corrected_serum_calcium_mg_dl': ['albuminCorrectedSerumCalciumLevel'],
     'creatinine_clearance_rate': ['creatinineClearanceRate'],
     'serum_creatinine_mg_dl': ['serumCreatinineLevel'],
     'estrogen_receptor_status': ['estrogenReceptorStatus'],

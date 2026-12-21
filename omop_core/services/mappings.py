@@ -33,6 +33,8 @@ LAB_FIELD_TO_LOINC = {
     # Kidney / electrolytes
     'serum_creatinine_mg_dl':         ('2160-0',   'mg/dL',           'Creatinine [Mass/volume] in Serum or Plasma'),
     'serum_calcium_mg_dl':            ('17861-6',  'mg/dL',           'Calcium [Mass/volume] in Serum or Plasma'),
+    'ionized_calcium_mg_dl':          ('17863-2',  'mg/dL',           'Calcium.ionized [Mass/volume] in Serum or Plasma'),
+    'albumin_corrected_serum_calcium_mg_dl': ('46099-8', 'mg/dL',      'Calcium [Mass/volume] corrected for albumin in Serum or Plasma'),
     'egfr_ml_min_173m2':              ('62238-1',  'mL/min/1.73m2',   'GFR/BSA pred CKD-EPI ArA'),
     'bun_mg_dl':                      ('3094-0',   'mg/dL',           'Urea nitrogen [Mass/volume] in Serum or Plasma'),
     'sodium_meq_l':                   ('2951-2',   'mEq/L',           'Sodium [Moles/volume] in Serum or Plasma'),
@@ -137,6 +139,8 @@ FIELD_COMMON_UNITS: dict[str, list[str]] = {
     # Kidney / electrolytes
     'serum_creatinine_mg_dl':         ['mg/dL', 'umol/L'],
     'serum_calcium_mg_dl':            ['mg/dL', 'mmol/L'],
+    'ionized_calcium_mg_dl':          ['mg/dL', 'mmol/L'],
+    'albumin_corrected_serum_calcium_mg_dl': ['mg/dL', 'mmol/L'],
     'egfr_ml_min_173m2':              ['mL/min/1.73m2'],
     'bun_mg_dl':                      ['mg/dL', 'mmol/L'],
     'sodium_meq_l':                   ['mEq/L', 'mmol/L'],
@@ -192,6 +196,8 @@ FIELD_COMMON_UNITS: dict[str, list[str]] = {
     'hemoglobin_level':               ['g/dL', 'g/L', 'mmol/L'],
     'serum_bilirubin_level_total':    ['mg/dL', 'umol/L'],
     'serum_calcium_level':            ['mg/dL', 'mmol/L'],
+    'ionized_calcium_level':          ['mg/dL', 'mmol/L'],
+    'albumin_corrected_serum_calcium_level': ['mg/dL', 'mmol/L'],
     'serum_creatinine_level':         ['mg/dL', 'umol/L'],
     'serum_beta2_microglobulin_level': ['mg/L', 'nmol/L'],
     'white_blood_cell_count':         ['10*3/uL', '10*9/L'],
@@ -674,6 +680,8 @@ SUGGESTED_FIELD_CODES: dict[str, tuple[str, str]] = {
     'liver_enzyme_levels':           ('1742-6',    'LOINC'),   # ALT [Enzymatic activity/volume] in Serum
     'serum_bilirubin_level_total':   ('1975-2',    'LOINC'),   # Bilirubin.total [Mass/volume] in Serum
     'serum_calcium_level':           ('17861-6',   'LOINC'),   # Calcium [Mass/volume] in Serum
+    'ionized_calcium_level':         ('17863-2',   'LOINC'),   # Calcium.ionized [Mass/volume] in Serum or Plasma
+    'albumin_corrected_serum_calcium_level': ('46099-8', 'LOINC'),  # Calcium corrected for albumin in Serum or Plasma
     'serum_creatinine_level':        ('2160-0',    'LOINC'),   # Creatinine [Mass/volume] in Serum
     'serum_beta2_microglobulin_level': ('32731-2', 'LOINC'),   # Beta-2-Microglobulin [Mass/volume]
     'bone_imaging_result':           ('1343575007', 'SNOMED'),  # Imaging of skeletal system (#3066)

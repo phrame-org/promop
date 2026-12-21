@@ -1,0 +1,144 @@
+"""Ionized and albumin-corrected calcium derivation (#6282)."""
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from omop_core.models import Measurement
+from omop_core.services.patient_record_service import refresh_patient_record
+from tests.factories import ConceptFactory, MeasurementFactory, PersonFactory
+
+pytestmark = pytest.mark.django_db
+
+DAY1 = date(2026, 1, 1)
+DAY2 = date(2026, 1, 2)
+
+
+def _measure(person, code, value, unit, day=DAY1):
+    return MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(concept_code=code),
+        measurement_source_value=code,
+        measurement_date=day,
+        value_as_number=value,
+        unit_source_value=unit,
+    )
+
+
+def test_ionized_calcium_converts_a_coded_mmol_result():
+    person = PersonFactory()
+    _measure(person, '17863-2', 1.25, 'mmol/L')
+
+    record = refresh_patient_record(person)
+
+    assert record.ionized_calcium_mg_dl == Decimal('5.0')
+
+
+def test_ionized_calcium_legacy_pair_keeps_reported_unit_and_canonical():
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(concept_name='ionized calcium'),
+        measurement_date=DAY1,
+        value_as_number=1.25,
+        unit_source_value='mmol/L',
+    )
+
+    record = refresh_patient_record(person)
+
+    assert record.ionized_calcium_level == Decimal('1.25')
+    assert record.ionized_calcium_level_units == 'MMOL/L'
+    assert record.ionized_calcium_mg_dl == Decimal('5.0')
+
+
+def test_reported_corrected_calcium_wins_over_calculation():
+    person = PersonFactory()
+    _measure(person, '17861-6', 8.0, 'mg/dL', DAY1)
+    _measure(person, '1751-7', 3.0, 'g/dL', DAY1)
+    _measure(person, '46099-8', 13.5, 'mg/dL', DAY2)
+
+    record = refresh_patient_record(person)
+
+    assert record.albumin_corrected_serum_calcium_mg_dl == Decimal('13.5')
+    assert record.serum_calcium_mg_dl == Decimal('8.0')
+
+
+def test_corrected_calcium_is_calculated_from_same_collection_day():
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+    _measure(person, '1751-7', 3.0, 'g/dL', DAY1)
+
+    record = refresh_patient_record(person)
+
+    # 9.0 + 0.8 * (4 - 3.0) = 9.8
+    assert record.albumin_corrected_serum_calcium_mg_dl == Decimal('9.8')
+    # The calculated value is not falsely recorded as a reported lab pair.
+    assert record.albumin_corrected_serum_calcium_level is None
+
+
+def test_corrected_calcium_uses_albumin_in_g_per_litre():
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+    _measure(person, '1751-7', 30, 'g/L', DAY1)
+
+    record = refresh_patient_record(person)
+
+    assert record.albumin_g_dl == Decimal('3.0')
+    assert record.albumin_corrected_serum_calcium_mg_dl == Decimal('9.8')
+
+
+def test_missing_albumin_leaves_corrected_calcium_unknown_without_total_fallback():
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+
+    record = refresh_patient_record(person)
+
+    assert record.serum_calcium_mg_dl == Decimal('9.0')
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
+
+
+def test_missing_total_leaves_corrected_calcium_unknown():
+    person = PersonFactory()
+    _measure(person, '1751-7', 3.0, 'g/dL', DAY1)
+
+    record = refresh_patient_record(person)
+
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
+
+
+def test_corrected_calcium_requires_the_same_collection_day():
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+    _measure(person, '1751-7', 3.0, 'g/dL', DAY2)
+
+    record = refresh_patient_record(person)
+
+    assert record.serum_calcium_mg_dl == Decimal('9.0')
+    assert record.albumin_g_dl == Decimal('3.0')
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
+
+
+def test_a_newer_unpaired_total_does_not_pair_with_an_older_albumin():
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+    _measure(person, '1751-7', 3.0, 'g/dL', DAY1)
+    _measure(person, '17861-6', 10.0, 'mg/dL', DAY2)
+
+    record = refresh_patient_record(person)
+
+    assert record.serum_calcium_mg_dl == Decimal('10.0')
+    assert record.albumin_g_dl == Decimal('3.0')
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
+
+
+def test_record_clear_removes_derived_calcium_fields():
+    person = PersonFactory()
+    _measure(person, '17863-2', 5.0, 'mg/dL', DAY1)
+    _measure(person, '46099-8', 10.0, 'mg/dL', DAY1)
+    refresh_patient_record(person)
+
+    Measurement.objects.filter(person=person).delete()
+    record = refresh_patient_record(person)
+
+    assert record.ionized_calcium_mg_dl is None
+    assert record.albumin_corrected_serum_calcium_mg_dl is None

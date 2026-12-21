@@ -4289,6 +4289,22 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
+    ionized_calcium_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    ionized_calcium_level_units = models.CharField(
+        max_length=15,
+        choices=SerumCalciumUnits.choices,
+        blank=True,
+        null=True,
+        default='MG/DL'
+    )
+    albumin_corrected_serum_calcium_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    albumin_corrected_serum_calcium_level_units = models.CharField(
+        max_length=15,
+        choices=SerumCalciumUnits.choices,
+        blank=True,
+        null=True,
+        default='MG/DL'
+    )
     creatinine_clearance_rate = models.IntegerField(blank=True, null=True)
     serum_creatinine_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
     serum_creatinine_level_units = models.CharField(
@@ -4322,6 +4338,8 @@ class PatientRecord(models.Model):
     
     # Additional kidney and electrolyte fields (simplified names for UI)
     serum_calcium_mg_dl = models.DecimalField(decimal_places=1, max_digits=5, blank=True, null=True, help_text="Serum Calcium (mg/dL)")
+    ionized_calcium_mg_dl = models.DecimalField(decimal_places=1, max_digits=5, blank=True, null=True, help_text="Ionized Calcium (mg/dL)")
+    albumin_corrected_serum_calcium_mg_dl = models.DecimalField(decimal_places=1, max_digits=5, blank=True, null=True, help_text="Albumin-Corrected Serum Calcium (mg/dL)")
     serum_creatinine_mg_dl = models.DecimalField(decimal_places=2, max_digits=5, blank=True, null=True, help_text="Serum Creatinine (mg/dL)")
     creatinine_clearance_ml_min = models.DecimalField(decimal_places=1, max_digits=6, blank=True, null=True, help_text="Creatinine Clearance (mL/min)")
     creatinine_mg_dl = models.DecimalField(decimal_places=2, max_digits=5, blank=True, null=True, help_text="Creatinine (mg/dL)")
