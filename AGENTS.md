@@ -613,7 +613,8 @@ cd frontend && npm test -- --run
 **There are two backend suites, and CI runs both.** Django's test runner
 discovers only `omop_core.tests` and `patient_portal.tests`; the `tests/`
 package is pytest-based and is invisible to it. CI runs them as isolated
-parallel jobs, and the required `Backend tests` check passes only when both do.
+parallel jobs, and the required `Application CI` check passes only when both do
+(plus the path-gated `Fresh install migrate` and `Athena browser runtime` jobs).
 The commands above are for running a suite, or part of one, locally — see the
 rule below for when that is called for.
 
@@ -5259,7 +5260,7 @@ Run generator:
 - Frontend-only changes (including recognized frontend assets/configuration and
   accompanying documentation) skip the backend suites. Backend, dependency,
   runtime-data, shared configuration, mixed, and unknown changes run them.
-- Django and pytest run in isolated parallel jobs. The required `Backend tests`
+- Django and pytest run in isolated parallel jobs. The required `Application CI`
   check succeeds only when both pass; detector failures retain full coverage.
 - CI is the gate for the full suites. Before a push, run only the tests the
   change touches (plus `npm run lint` and `npm run build` for frontend work);
