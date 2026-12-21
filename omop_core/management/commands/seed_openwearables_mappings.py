@@ -558,6 +558,13 @@ class Command(BaseCommand):
                     # waits for it rather than being created without a destination.
                     skipped += 1
                     continue
+                if (row is None and skip_unresolved and not no_unit
+                        and UCUM_BY_UNIT.get(unit) and unit_concept is None):
+                    # Same for the unit: the deploy-time load never refills a
+                    # row's unit, so wait for the UCUM concept rather than
+                    # create the row without it (#3338).
+                    skipped += 1
+                    continue
                 if row is None and target and target.pk in locked:
                     # A curator holds this concept (#2390), and the API would
                     # refuse a save that names it. The row is created without

@@ -7983,6 +7983,38 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         self.assertEqual(row.target_concept_id, self.steps_concept.concept_id)
         self.assertEqual((row.domain_id, row.omop_table), ('Observation', 'observation'))
 
+    def test_an_apple_code_the_device_seed_does_not_hold_keeps_its_hl7_row(self):
+        # Apple rows this command still owns (the app never sends them) carry the
+        # proposal's description, key, unit and status like every other vocabulary.
+        milligrams = self._ucum(8840, 'mg/dL')
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        row = self._row('Apple', 'HKQuantityTypeIdentifierBloodGlucose')
+        self.assertEqual(row.source_code_description, 'Blood glucose (mg/dL)')
+        self.assertEqual(row.status, 'proposed')
+        self.assertEqual(row.origin_system, 'HL7 PHR')
+        self.assertEqual((row.domain_id, row.omop_table), ('Measurement', 'measurement'))
+        self.assertEqual(row.destination_unit_concept_id, milligrams.pk)
+        self.assertEqual(row.source_unit_evidence[0]['code'], 'mg/dL')
+        # Blank the described fields and a fill run brings them back.
+        self._rows('Apple').filter(source_code='HKQuantityTypeIdentifierBloodGlucose').update(
+            category='', measure_class='', metric_key='', source_unit_evidence=[])
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        self.assertEqual(self._row('Apple', 'HKQuantityTypeIdentifierBloodGlucose').metric_key, '')
+        call_command('seed_hl7_phr_mappings', '--update-seeded', verbosity=0)
+        row = self._row('Apple', 'HKQuantityTypeIdentifierBloodGlucose')
+        self.assertNotEqual(row.metric_key, '')
+        self.assertEqual(row.source_unit_evidence[0]['code'], 'mg/dL')
+
+    def test_ensure_waits_for_a_unit_concept_that_is_not_loaded(self):
+        # The deploy-time load never refills a unit, so a row whose UCUM unit is
+        # missing waits for it rather than being created without one (#3338).
+        call_command('seed_hl7_phr_mappings', '--skip-unresolved', verbosity=0)
+        self.assertFalse(self._rows('HL7-PHR').filter(source_code='heartRate').exists())
+        per_minute = self._ucum(8541, '/min')
+        call_command('seed_hl7_phr_mappings', '--skip-unresolved', verbosity=0)
+        self.assertEqual(
+            self._row('HL7-PHR', 'heartRate').destination_unit_concept_id, per_minute.pk)
+
     def test_a_metric_the_proposal_gives_no_target_has_no_destination(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
         for vocabulary, code in (('HealthConnect', 'PowerRecord'),

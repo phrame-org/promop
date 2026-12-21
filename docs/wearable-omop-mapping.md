@@ -936,8 +936,8 @@ Design choices:
 - **A unit is converted or the record is refused**, as for the existing
   metrics; a temperature in anything but Celsius is refused, not converted.
 - Every code is a **proposed** `Apple` mapping (`seed_wearable_device_mappings`),
-  so rows are provisional or unresolved until a curator approves one. A row
-  the HL7 PHR seed already queued with no destination only gets the
+  so rows are provisional or unresolved until a curator approves one. A legacy
+  row the HL7 PHR seed queued with no destination only gets the
   destination; one with a destination is kept.
 - Minted concepts (14, ids 2029606357-2029606370): migration 0383 and
   `concept_fixtures.py`, matched on (vocabulary, code) like 0343.
