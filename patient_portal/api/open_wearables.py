@@ -631,6 +631,41 @@ def _slim_days(days, end):
              'counted': d['counted'], 'status': d['status']} for d in days]
 
 
+def _last_received(person):
+    """When a wearable source of *person*'s was last read or last sent, or
+    None: the newest of each source's own time. ``wearable_last_sync_at`` is
+    not that: it is the last day of the 30-day window at midnight (#3366).
+
+    A connected account's last read or push (Oura, WHOOP, Garmin, a phone),
+    the last sync by a saved Garmin Connect key, and the newest history row
+    (every file upload and key sync leaves one; the other sources fold a
+    month's history into its first row, so theirs are older than their
+    syncs). A read or push that brought nothing new still counts: the record
+    is up to date as of then.
+
+    The times live on the connections, so this can step back when an account
+    is disconnected or connected again: its row goes, or its time is cleared,
+    and what is left is the other sources and the history."""
+    from django.db.models import Max
+
+    from omop_core.models import (
+        GarminConnection, GarminPersonalKey, OuraConnection, WearableUpload, WhoopConnection,
+    )
+
+    def one(model, field):
+        return model.objects.filter(person=person).values_list(field, flat=True).first()
+
+    times = [
+        one(GarminConnection, 'last_push_at'),
+        one(GarminPersonalKey, 'last_used_at'),
+        one(OuraConnection, 'last_sync_at'),
+        one(WhoopConnection, 'last_sync_at'),
+        one(OpenWearablesConnection, 'last_sync_at'),
+        WearableUpload.objects.filter(person=person).aggregate(newest=Max('uploaded_at'))['newest'],
+    ]
+    return max((t for t in times if t is not None), default=None)
+
+
 @require_http_methods(['GET'])
 def wearable_summary(request, user_id):
     """Every 30-day aggregate on the Wearables tab, with the daily series behind it.
@@ -678,8 +713,13 @@ def wearable_summary(request, user_id):
                         for src in (one.get('sources') or []) if len(one['sources']) > 1],
         })
     coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
+    received = _last_received(person)
     return _json({
+        # The last day of the window, at midnight: a day, not a time (the
+        # phone shows it as "Data through"). When data last arrived is
+        # last_received_at.
         'last_sync_at': synced.isoformat() if synced else None,
+        'last_received_at': received.isoformat() if received else None,
         'coverage_ratio': _number(coverage),
         'metrics': metrics,
     })
