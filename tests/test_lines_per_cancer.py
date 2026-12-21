@@ -375,3 +375,62 @@ def test_a_second_cancers_outcome_works_when_the_primary_is_unsupported():
     assert Observation.objects.get(
         person=record.person, observation_event_id=episode_id,
         observation_source_value='LOT-1-outcome').value_as_string == 'Partial Response'
+
+
+def test_patch_cannot_use_a_spoofed_disease_outcome_catalog():
+    drugs = _concepts()
+    record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    line = author_therapy_line(
+        record.person, line_number=1, drugs=[_drug(drugs, 'lenalidomide')],
+        start_date=date(2024, 4, 1))
+    staff = get_user_model().objects.create_user(
+        email='lot-spoof@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    response = client.patch(f'/api/v1/therapy-lines/{line.episode.episode_id}/', {
+        'disease': 'Multiple Myeloma', 'outcome': 'CR',
+    }, format='json')
+
+    assert response.status_code == 400, response.data
+    assert 'disease' in response.data
+    assert not Observation.objects.filter(
+        person=record.person, observation_event_id=line.episode.episode_id,
+        observation_source_value='LOT-1-outcome').exists()
+
+
+def test_patch_uses_an_installed_secondary_cancers_outcome_catalog():
+    from omop_core.models import (
+        ConditionOccurrence, Disease, TherapyOutcome,
+    )
+    from tests.factories import ConditionOccurrenceFactory, ConceptFactory
+
+    drugs = _concepts()
+    record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    Disease.objects.create(code='PROSTATE-TEST', title='Prostate Cancer')
+    outcome = TherapyOutcome.objects.create(
+        code='CR-PROSTATE', title='Complete Response', value='Complete Response')
+    outcome.diseases.add(Disease.objects.get(code='PROSTATE-TEST'))
+    with suppress_patient_record_refresh():
+        ConditionOccurrenceFactory(
+            person=record.person,
+            condition_concept=ConceptFactory(
+                concept_name='Prostate Cancer', concept_code='C61-TEST'),
+            condition_source_value='Prostate Cancer',
+        )
+    line = author_therapy_line(
+        record.person, line_number=1, drugs=[_drug(drugs, 'bicalutamide')],
+        start_date=date(2019, 6, 1), disease='Prostate Cancer')
+    staff = get_user_model().objects.create_user(
+        email='lot-installed@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    response = client.patch(f'/api/v1/therapy-lines/{line.episode.episode_id}/', {
+        'outcome': 'CR-PROSTATE',
+    }, format='json')
+
+    assert response.status_code == 200, response.data
+    assert Observation.objects.get(
+        person=record.person, observation_event_id=line.episode.episode_id,
+        observation_source_value='LOT-1-outcome').value_as_string == 'Complete Response'

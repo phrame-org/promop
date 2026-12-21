@@ -393,3 +393,5 @@ def test_shared_form_outcome_options_follow_the_record_disease():
     assert smm_fields['first_line_outcome']['options'] == []
     assert smm_fields['second_line_outcome']['options'] == []
     assert smm_fields['later_outcome']['options'] == []
+    assert smm_fields['first_line_outcome']['control'] == 'select'
+    assert 'No disease-specific outcome catalog' in smm_fields['first_line_outcome']['options_note']

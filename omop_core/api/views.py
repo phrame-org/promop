@@ -192,6 +192,33 @@ class TherapyLineViewSet(viewsets.ViewSet):
             'patient_info': self.patient_info_payload(record),
         })
 
+    def _line_disease_for_validation(self, episode):
+        """The diagnosis name a PATCH outcome validates against.
+
+        Uses the same ownership rule as ``primary_disease_ids``: a line without
+        a parent, or whose parent is no longer on the record, is the primary
+        cancer's. A second cancer's slug is mapped back to the diagnosis name
+        on the record so an installed ``Disease`` row's catalog resolves.
+        """
+        from omop_core.models import PatientRecord
+        from omop_core.services.disease_episodes import (
+            condition_names_on_record, disease_key, disease_slug,
+            primary_disease_ids, primary_disease_slug, slug_of,
+        )
+
+        primary_slug = primary_disease_slug(episode.person)
+        primary_ids = primary_disease_ids(episode.person, primary_slug)
+        if episode.episode_parent_id is not None and episode.episode_parent_id not in primary_ids:
+            parent = (Episode.objects.filter(pk=episode.episode_parent_id)
+                      .only('episode_source_value').first())
+            parent_slug = slug_of(parent) if parent is not None else ''
+            if parent_slug:
+                for name in condition_names_on_record(episode.person):
+                    if disease_key(disease_slug(name)) == disease_key(parent_slug):
+                        return name
+        record = PatientRecord.objects.filter(person=episode.person).only('disease').first()
+        return record.disease if record else ''
+
     def partial_update(self, request, pk=None):
         try:
             episode_id = int(pk)
@@ -221,15 +248,17 @@ class TherapyLineViewSet(viewsets.ViewSet):
         payload = dict(request.data)
         payload['person'] = episode.person_id
         payload['line_number'] = episode.episode_number
-        if not (isinstance(payload.get('disease'), str) and payload['disease'].strip()):
-            # A PATCH of a second cancer's line does not repeat `disease`; its
-            # outcome belongs to that line's cancer, not the record's primary.
-            parent = (Episode.objects.filter(pk=episode.episode_parent_id)
-                      .only('episode_source_value').first()
-                      if episode.episode_parent_id else None)
-            if parent is not None and parent.episode_source_value.startswith('disease:'):
-                from omop_core.services.disease_episodes import slug_of
-                payload['disease'] = slug_of(parent)
+        line_disease = self._line_disease_for_validation(episode)
+        requested = payload.get('disease')
+        if isinstance(requested, str) and requested.strip():
+            from omop_core.services.disease_episodes import disease_key, disease_slug
+            if (line_disease and disease_key(disease_slug(requested))
+                    != disease_key(disease_slug(line_disease))):
+                return Response(
+                    {'disease': 'A therapy line cannot change its cancer.'},
+                    status=status.HTTP_400_BAD_REQUEST)
+        if line_disease:
+            payload['disease'] = line_disease
         from omop_core.services.client_timezone import use_request_timezone
         serializer = TherapyLineWriteSerializer(data=payload, partial=True)
         with use_request_timezone(request):

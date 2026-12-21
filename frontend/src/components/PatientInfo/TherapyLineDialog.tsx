@@ -106,6 +106,7 @@ export default function TherapyLineDialog({
         // defaults an absent disease receives (#3098). Clear any choices
         // loaded before the diagnosis changed while the dialog was open.
         setOutcomes([]);
+        setOutcome(line?.outcome ?? '');
         setOutcomeError('');
         setLoadingOutcomes(false);
         return;
@@ -121,7 +122,7 @@ export default function TherapyLineDialog({
       }
     })();
     return () => { active = false; };
-  }, [diseaseCode, diseaseUnsupported, connection]);
+  }, [diseaseCode, diseaseUnsupported, connection, line?.outcome]);
 
   // Regimen picker state
   const [selectedRegimen, setSelectedRegimen] = useState<TherapyRegimen | null>(null);

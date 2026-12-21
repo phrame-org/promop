@@ -616,6 +616,10 @@ def patient_form_descriptors(descriptor=None, *, readable_fields=None, writable=
                 {'value': row['value'], 'label': row['label']}
                 for row in outcome_options
             ]
+            entry['control'] = 'select'
+            if not outcome_options:
+                entry['options_note'] = (
+                    'No disease-specific outcome catalog is available for this diagnosis yet.')
         if name in COMPATIBILITY_GATES:
             entry['compatibility_reason'] = COMPATIBILITY_GATES[name]
             # The gate withholds permission to author the RESULT, not permission
