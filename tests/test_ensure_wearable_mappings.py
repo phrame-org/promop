@@ -22,6 +22,17 @@ def _load_concepts(skip=()):
         VocabularyFactory(vocabulary_id=vocabulary) if vocabulary != 'LOINC' else None
         ConceptFactory(vocabulary_id=vocabulary, concept_code=code, concept_name=code,
                        domain_id='Measurement', standard_concept='S')
+    # The units the rows name: a row waits for its UCUM unit as it does for its target.
+    if 'UCUM' not in skip:
+        from omop_core.management.commands.seed_openwearables_mappings import UCUM_BY_UNIT
+        VocabularyFactory(vocabulary_id='UCUM') if not Concept.objects.filter(vocabulary_id='UCUM').exists() else None
+        from omop_core.models import Domain
+        Domain.objects.get_or_create(
+            domain_id='Unit', defaults=dict(domain_name='Unit', domain_concept_id=0))
+        for code in sorted(set(UCUM_BY_UNIT.values())):
+            if not Concept.objects.filter(vocabulary_id='UCUM', concept_code=code).exists():
+                ConceptFactory(vocabulary_id='UCUM', concept_code=code, concept_name=code,
+                               domain_id='Unit', standard_concept='S')
 
 
 def _ensure(*args):
