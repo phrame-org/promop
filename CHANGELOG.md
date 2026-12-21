@@ -11,8 +11,8 @@ All notable changes to PRomop are documented here.
 - **The phone summary says when data last arrived** (#3366) — `wearable-summary/` sent only
   `last_sync_at`, which is the last day of the 30-day window at midnight, and the phone apps
   showed it as "Last sync 00:00" in the afternoon. It now also sends `last_received_at`: the
-  newest of the connected accounts' own times (a Garmin push, an Oura, WHOOP or phone sync)
-  and the newest file upload or Garmin Connect key sync. `last_sync_at` is unchanged.
+  newest of the connected accounts' own times (a Garmin push or key sync, an Oura, WHOOP or
+  phone sync) and the newest file upload. `last_sync_at` is unchanged.
 - **The Total Energy chart shows the days added up from active and basal energy** (#3363) —
   the 30-day value has counted such a day since #3353, but the daily series behind the chart
   (`wearable-metric/`, and the phone's `wearable-summary/`) read only reported totals, so a

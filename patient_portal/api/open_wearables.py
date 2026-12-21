@@ -637,13 +637,15 @@ def _last_received(person):
     last day of the 30-day window at midnight (#3366).
 
     A connected account's last read or push (Oura, WHOOP, Garmin, a phone),
-    and the newest file upload or Garmin Connect key sync, which leave a
-    history row each. An Oura or WHOOP read that found nothing new still
+    the last sync by a saved Garmin Connect key, and the newest history row,
+    which is what a file upload or a sync by a key that was not saved leaves.
+    (The other sources fold a month's history into its first row, so their
+    rows are older than their syncs.) A read that found nothing new still
     counts: the record is up to date as of then."""
     from django.db.models import Max
 
     from omop_core.models import (
-        GarminConnection, OuraConnection, WearableUpload, WhoopConnection,
+        GarminConnection, GarminPersonalKey, OuraConnection, WearableUpload, WhoopConnection,
     )
 
     def one(model, field):
@@ -651,6 +653,7 @@ def _last_received(person):
 
     times = [
         one(GarminConnection, 'last_push_at'),
+        one(GarminPersonalKey, 'last_used_at'),
         one(OuraConnection, 'last_sync_at'),
         one(WhoopConnection, 'last_sync_at'),
         one(OpenWearablesConnection, 'last_sync_at'),

@@ -36791,7 +36791,7 @@ class OpenWearablesEndpointTest(TestCase):
     def test_summary_says_when_data_last_arrived_which_is_not_the_windows_last_day(self):
         from datetime import datetime
         from omop_core.models import (
-            GarminConnection, OpenWearablesConnection, WearableUpload, WhoopConnection,
+            GarminConnection, GarminPersonalKey, OpenWearablesConnection, WearableUpload, WhoopConnection,
         )
         tokens = self._connect()
         url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
@@ -36823,7 +36823,11 @@ class OpenWearablesEndpointTest(TestCase):
         garmin = phone + timedelta(minutes=20)
         GarminConnection.objects.create(person=self.person, garmin_user_id='g-1', last_push_at=garmin)
         self.assertEqual(received(), garmin)
-        # A file upload or a Garmin Connect key sync leaves a history row.
+        # A sync by the saved Garmin Connect key, which is how a patient without
+        # Garmin's own connection gets their days.
+        GarminPersonalKey.objects.create(person=self.person, api_key='x', last_used_at=phone + timedelta(minutes=25))
+        self.assertEqual(received(), phone + timedelta(minutes=25))
+        # A file upload leaves a history row.
         upload = WearableUpload.objects.create(person=self.person, device_type='garmin', filename='walk.fit')
         WearableUpload.objects.filter(pk=upload.pk).update(uploaded_at=phone + timedelta(minutes=30))
         self.assertEqual(received(), phone + timedelta(minutes=30))
