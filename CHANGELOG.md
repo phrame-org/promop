@@ -32,6 +32,17 @@ All notable changes to PRomop are documented here.
   reading of 0 (no active energy burned, no steps) was left out of the chart's days though the
   stored 30-day value counts it. It is now plotted and counted, per device and combined, for
   steps, active minutes, distance, flights, energy, sleep and the other daily totals.
+- **A derived Total Energy day is one device's own active + basal** (#3365) — the two halves
+  were each taken from the device with the larger figure for the day, so a patient with two
+  devices could get one's active energy added to the other's basal energy: a total nobody
+  measured. A day is now one device's sum, the larger where several devices have both, and a
+  day no single device has both halves for is not derived. Stored values change at each
+  record's next derivation.
+- **Total Energy no longer counts a day in progress as a full day** (#3365) — a device's
+  active and basal energy so far today was averaged in with the finished days, pulling the
+  30-day value down, and so was the last day of a device that stopped syncing part way
+  through it. A device's newest day is now left out until that device sends a later one.
+  Reported totals (Oura, WHOOP) already left the open day out. The chart follows both rules.
 
 ## [1.4.0] — 2026-12-20
 

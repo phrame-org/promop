@@ -285,3 +285,27 @@ def test_total_energy_needs_both_active_and_basal():
     _energy_rows(person, date(2024, 1, 30), '93819-1', 500)
 
     assert 'total_energy_per_day_30d' not in _get_wearable_data(person)
+
+
+def test_total_energy_leaves_out_the_newest_day():
+    """A device's newest day was synced part way through: its energy so far is not a day's (#3365)."""
+    person = PersonFactory()
+    newest = date(2024, 1, 30)
+    _energy_rows(person, newest, '93819-1', 100)
+    _energy_rows(person, newest, 'phrame-wear-basal-energy', 600)
+    for offset in (1, 2):
+        _energy_rows(person, newest - timedelta(days=offset), '93819-1', 500)
+        _energy_rows(person, newest - timedelta(days=offset), 'phrame-wear-basal-energy', 1700)
+
+    assert float(_get_wearable_data(person)['total_energy_per_day_30d']) == 2200
+
+
+def test_total_energy_has_no_day_until_a_later_one_arrives():
+    person = PersonFactory()
+    day = date(2024, 1, 30)
+    _energy_rows(person, day, '93819-1', 500)
+    _energy_rows(person, day, 'phrame-wear-basal-energy', 1700)
+    assert 'total_energy_per_day_30d' not in _get_wearable_data(person)
+
+    _energy_rows(person, day + timedelta(days=1), 'phrame-wear-basal-energy', 600)
+    assert float(_get_wearable_data(person)['total_energy_per_day_30d']) == 2200

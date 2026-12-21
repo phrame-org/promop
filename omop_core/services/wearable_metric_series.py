@@ -22,10 +22,10 @@ provisional rows' value (marked ``provisional``). A provisional row beside an
 accepted one on the same day is counted in ``provisional_rows_excluded``, not
 added to the value, so the plotted days reproduce the aggregate.
 
-Total energy has days with no row of its own: the derivation counts a day with
-active and basal energy and no reported total as their sum (#3353), and so does
-this (``_with_derived``), as a source of its own beside the devices that report
-a total.
+Total energy has days with no row of its own: the derivation counts a day on
+which one device has active and basal energy, and no total was reported, as
+that device's sum (#3353, #3365), and so does this (``_with_derived``), as a
+source of its own beside the devices that report a total.
 
 Nothing here decides who may read a patient; the caller does. A value is never
 logged.
@@ -71,7 +71,7 @@ AGGREGATES = {
     'activity_trend_30d': 'Compares the mean daily steps of the window\'s first and second halves',
     'oxygen_saturation_min_30d': 'The lowest single reading in the window',
     'total_energy_per_day_30d': (
-        'Mean of the days\' totals; a day with no reported total is its active plus basal energy'),
+        'Mean of the days\' totals; a day with no reported total is one device\'s active plus basal energy'),
 }
 
 
@@ -173,7 +173,7 @@ DERIVED_SOURCE = 'derived'
 _DERIVED_FROM = {'total_energy': ('active_energy', 'basal_energy')}
 
 
-def _source_of(person) -> dict:
+def source_devices(person) -> dict:
     """``{(table key, source value as a row stores it): device vocabulary}`` from the patient's inventory."""
     owner = {}
     for table, vocabulary, value in PatientSourceCode.objects.filter(
@@ -197,7 +197,7 @@ def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
     that spells a code like a device's (``spo2``) is not. A row no device
     claims is ``other``.
     """
-    owner = _source_of(person) if owner is None else owner
+    owner = source_devices(person) if owner is None else owner
     by_source: dict[str, dict] = {}
     for table in _TABLES:
         spec, qs = _rows(person, table, metric)
@@ -223,47 +223,62 @@ def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
 def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
     """*by_source* with the days the derivation works out for *metric*, as ``DERIVED_SOURCE``.
 
-    The stored total energy counts a day that has active and basal energy and no
-    reported total as their sum, each of the two taken from the device with the
-    larger figure for the day, as a day's total is everywhere. The same here,
-    for the accepted rows and the provisional ones apart, since the stored
-    aggregate and the provisional one are each computed from their own rows:
-    an accepted half and a provisional half are never added together. A
-    provisional sum is a day only where no total was reported at all; beside
-    an accepted total it would only be counted as rows left out of the day,
-    and they are not rows of this metric. A derived day's ``n`` is the number
-    of rows it was added up from. Only a metric a day adds up belongs in
-    ``_DERIVED_FROM``: the parts are merged as totals.
+    The stored total energy counts a day on which one device has both active
+    and basal energy, and no total was reported, as that device's sum; where
+    several devices have both, the one with the larger sum stands, and the two
+    halves are never taken from two devices. A device's newest day with either
+    half is not a day yet: it was synced part way through and is whole only
+    once the device has sent a later one (#3365). The same here, for the
+    accepted rows and the provisional ones apart, since the stored aggregate
+    and the provisional one are each computed from their own rows: an accepted
+    half and a provisional half are never added together, and each side has
+    its own newest day. A provisional sum is a day only where no total was
+    reported at all; beside an accepted total it would only be counted as rows
+    left out of the day, and they are not rows of this metric. A derived day's
+    ``n`` is the number of rows it was added up from. Only a metric a day adds
+    up belongs in ``_DERIVED_FROM``.
 
-    Which device a row is, is this module's rule (the patient's inventory and
-    the wearable type concept), where the derivation goes by the source value
-    alone. The two agree for rows an importer wrote; rows no device holds are
-    one source here and added together, so two unheld devices' halves of one
-    day can add up to more than the stored value counts.
+    Which device a row is, is one rule here and there: the patient's inventory
+    (``source_devices``) and the wearable type concept. Rows no device holds
+    are one source in both; here they are added together, where the derivation
+    takes the larger writer's, so the two can differ for a day two unheld
+    writers both reported.
     """
     parts = _DERIVED_FROM.get(metric)
     if not parts:
         return by_source
     reported = _merge_days(by_source, summed=True)
-    merged = [_merge_days(_daily_by_source(person, part, owner), summed=True) for part in parts]
-    derived = {}
-    for day in set.intersection(*(set(days) for days in merged)):
-        entry = {side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES}
-        for side in _SIDES:
+    halves = [_daily_by_source(person, part, owner) for part in parts]
+    # Per side, each day's largest one-device sum.
+    paired: dict[str, dict] = {side: {} for side in _SIDES}
+    for device in sorted(set.intersection(*(set(half) for half in halves))):
+        days = [half[device] for half in halves]
+        newest = {side: max((day for daily in days for day, entry in daily.items() if entry[side]['n']),
+                            default=None)
+                  for side in _SIDES}
+        for day in set.intersection(*(set(daily) for daily in days)):
+            for side in _SIDES:
+                found = [daily[day][side] for daily in days]
+                if day == newest[side] or not all(part['n'] for part in found):
+                    continue
+                total = sum(part['total'] for part in found)
+                best = paired[side].get(day)
+                if best is None or total > best['total']:
+                    paired[side][day] = {
+                        'total': total, 'n': sum(part['n'] for part in found), 'low': total}
+    derived: dict[date, dict] = {}
+    for side in _SIDES:
+        for day, entry in paired[side].items():
             if day in reported and (reported[day][side]['n'] or reported[day]['accepted']['n']):
                 continue
-            found = [days[day][side] for days in merged]
-            if all(part['n'] for part in found):
-                total = sum(part['total'] for part in found)
-                entry[side] = {'total': total, 'n': sum(part['n'] for part in found), 'low': total}
-        if any(entry[side]['n'] for side in _SIDES):
-            derived[day] = entry
+            derived.setdefault(day, {
+                each: {'total': 0.0, 'n': 0, 'low': None} for each in _SIDES})[side] = entry
     return {**by_source, DERIVED_SOURCE: derived} if derived else by_source
 
 
 def _metric_days(person, metric: str) -> dict:
     """``_daily_by_source`` for *metric*, with its derived days where it has any."""
-    owner = _source_of(person)
+    owner = source_devices(person)
     return _with_derived(person, metric, _daily_by_source(person, metric, owner), owner)
 
 
