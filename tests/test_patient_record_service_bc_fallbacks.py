@@ -309,18 +309,3 @@ def test_total_energy_has_no_day_until_a_later_one_arrives():
 
     _energy_rows(person, day + timedelta(days=1), 'phrame-wear-basal-energy', 600)
     assert float(_get_wearable_data(person)['total_energy_per_day_30d']) == 2200
-
-
-def test_a_days_energy_is_paired_by_the_device_that_reports_it():
-    from omop_core.services.patient_record_service import _energy_device
-    pairs = {
-        'apple': ('HKQuantityTypeIdentifierActiveEnergyBurned', 'HKQuantityTypeIdentifierBasalEnergyBurned'),
-        'android': ('ActiveCaloriesBurnedRecord', 'BasalMetabolicRateRecord'),
-        'garmin': ('active_energy', 'basal_energy'),
-        'oura': ('oura_active_energy', 'oura_basal_energy'),
-        'whoop': ('whoop_active_energy', 'whoop_basal_energy'),
-        # rows no device can be named for: a concept's own code, a hospital's, none
-        'other': ('93819-1', 'phrame-wear-basal-energy', 'hospital-kcal', '', None),
-    }
-    for device, codes in pairs.items():
-        assert {_energy_device(code) for code in codes} == {device}

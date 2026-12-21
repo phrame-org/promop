@@ -1398,8 +1398,10 @@ Oura and WHOOP rows (0406).
   ("Active + basal"), beside the devices that report a total (`_with_derived`,
   `_DERIVED_FROM`). The two halves are never taken from two devices: where several
   devices have both, the larger sum stands, and a day no single device has both for is
-  not derived (`_energy_device`: Oura, WHOOP, Apple, Health Connect, Garmin, and the rows
-  no device can be named for as one). A device's newest day with either half is not a
+  not derived. The device is the one that holds the row's code in the patient's inventory,
+  and only an importer's row is a device's: the chart's own rule (`source_devices`), read
+  by the derivation only for a patient with both halves, since the spelling of a source
+  value cannot put a device's two metrics together. Rows no device holds are one group. A device's newest day with either half is not a
   day yet: it was synced part way through, and is whole only once that device has sent a
   later day, so a patient's first day of energy gives no total and the value trails the
   device by a day. Another device's later day does not close it. Only the derived total

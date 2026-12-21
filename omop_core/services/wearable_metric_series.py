@@ -173,7 +173,7 @@ DERIVED_SOURCE = 'derived'
 _DERIVED_FROM = {'total_energy': ('active_energy', 'basal_energy')}
 
 
-def _source_of(person) -> dict:
+def source_devices(person) -> dict:
     """``{(table key, source value as a row stores it): device vocabulary}`` from the patient's inventory."""
     owner = {}
     for table, vocabulary, value in PatientSourceCode.objects.filter(
@@ -197,7 +197,7 @@ def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
     that spells a code like a device's (``spo2``) is not. A row no device
     claims is ``other``.
     """
-    owner = _source_of(person) if owner is None else owner
+    owner = source_devices(person) if owner is None else owner
     by_source: dict[str, dict] = {}
     for table in _TABLES:
         spec, qs = _rows(person, table, metric)
@@ -238,11 +238,11 @@ def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
     ``n`` is the number of rows it was added up from. Only a metric a day adds
     up belongs in ``_DERIVED_FROM``.
 
-    Which device a row is, is this module's rule (the patient's inventory and
-    the wearable type concept), where the derivation goes by the source value
-    alone. The two agree for rows an importer wrote. Rows no device holds are
-    one source here, added together, where the derivation takes the larger
-    writer's, so the two can differ for such rows.
+    Which device a row is, is one rule here and there: the patient's inventory
+    (``source_devices``) and the wearable type concept. Rows no device holds
+    are one source in both; here they are added together, where the derivation
+    takes the larger writer's, so the two can differ for a day two unheld
+    writers both reported.
     """
     parts = _DERIVED_FROM.get(metric)
     if not parts:
@@ -278,7 +278,7 @@ def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
 
 def _metric_days(person, metric: str) -> dict:
     """``_daily_by_source`` for *metric*, with its derived days where it has any."""
-    owner = _source_of(person)
+    owner = source_devices(person)
     return _with_derived(person, metric, _daily_by_source(person, metric, owner), owner)
 
 

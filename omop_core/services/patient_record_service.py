@@ -33,6 +33,7 @@ from omop_core.services.mappings import (
     CONCEPT_DISEASE_FIRST_OCCURRENCE,
     CONCEPT_DRUG_EXPOSURE_FIELD,
     WEARABLE_CONCEPT_CODE, WEARABLE_FIELD_CODES, WEARABLE_ARTIFACT_BOUNDS, WEARABLE_MIN_VALID_DAYS,
+    WEARABLE_TYPE_CONCEPT_ID,
     WEARABLE_TREND_IMPROVING_PCT, WEARABLE_TREND_DECLINING_PCT,
 )
 from omop_core.services.clinical_units import (
@@ -5789,18 +5790,20 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # Measurement and Observation rows are merged into one index keyed by code,
     # so a metric is read the same way regardless of which table its concept's
     # domain routed it to.
-    for concept_code, source_value, mdate, val, type_concept_id in measurement_rows + observation_rows:
-        code = concept_code if concept_code in _wearable_codes else source_value
-        if code not in _wearable_codes:
-            continue
-        rows_by_code.setdefault(code, []).append((mdate, float(val), source_value))
+    for table, table_rows in (('measurements', measurement_rows), ('observations', observation_rows)):
+        for concept_code, source_value, mdate, val, type_concept_id in table_rows:
+            code = concept_code if concept_code in _wearable_codes else source_value
+            if code not in _wearable_codes:
+                continue
+            rows_by_code.setdefault(code, []).append(
+                (mdate, float(val), source_value, table, type_concept_id))
 
     def _metric_daily(metric_key):
         loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
         daily: dict[date, list[float]] = {}
         by_device: dict[date, dict[str, list[float]]] = {}
-        for mdate, val, source_value in rows_by_code.get(loinc_code, []):
+        for mdate, val, source_value, _table, _type in rows_by_code.get(loinc_code, []):
             if lo <= val <= hi:
                 daily.setdefault(mdate, []).append(val)
                 by_device.setdefault(mdate, {}).setdefault(
@@ -5813,20 +5816,26 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                     daily[mdate] = max(devices.values(), key=sum)
         return daily
 
-    def _device_totals(metric_key):
+    def _device_totals(metric_key, owner):
         """``{day: {device: the day's total}}`` for a metric a day adds up.
 
-        The device is the one that reports a day's energy as a whole
-        (``_energy_device``). Where it covers several writers (rows no device
-        can be named for), the larger writer's total stands, as in
-        ``_metric_daily``.
+        The device is the one that holds the row's code in the patient's
+        inventory (*owner*), and only an importer's row can be a device's: the
+        chart's own rule (``wearable_metric_series``), so the two name the same
+        device. ``_metric_daily`` goes by the spelling of the source value,
+        which cannot put a device's two metrics together: Garmin files each
+        under its own bare key, and a row from before #2835 carries its
+        concept's code. Rows no device holds are one group, where the larger
+        writer's total stands, as in ``_metric_daily``.
         """
         loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
         writers: dict[date, dict[str, dict[str, float]]] = {}
-        for mdate, val, source_value in rows_by_code.get(loinc_code, []):
+        for mdate, val, source_value, table, type_concept_id in rows_by_code.get(loinc_code, []):
             if lo <= val <= hi:
-                totals = writers.setdefault(mdate, {}).setdefault(_energy_device(source_value), {})
+                device = (owner.get((table, source_value or ''), _UNHELD_DEVICE)
+                          if type_concept_id == WEARABLE_TYPE_CONCEPT_ID else _UNHELD_DEVICE)
+                totals = writers.setdefault(mdate, {}).setdefault(device, {})
                 writer = _wearable_device(source_value)
                 totals[writer] = totals.get(writer, 0.0) + val
         return {day: {device: max(totals.values()) for device, totals in devices.items()}
@@ -5863,8 +5872,13 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # through, so its energy so far is not the day's, and it is whole only once
     # the device has sent a later day (#3365). Worked out over every day, before
     # the window is cut, so a device's newest day is the same whatever the window.
-    active_by_device = _device_totals('active_energy')
-    basal_by_device = _device_totals('basal_energy')
+    energy_owner = {}
+    if all(rows_by_code.get(WEARABLE_FIELD_CODES[half]) for half in ('active_energy', 'basal_energy')):
+        # Read only for a patient with both halves: one query, and none for the rest.
+        from omop_core.services.wearable_metric_series import source_devices
+        energy_owner = source_devices(person)
+    active_by_device = _device_totals('active_energy', energy_owner)
+    basal_by_device = _device_totals('basal_energy', energy_owner)
     newest_energy_day: dict[str, date] = {}
     for by_device in (active_by_device, basal_by_device):
         for day, devices in by_device.items():
@@ -6161,19 +6175,8 @@ def _wearable_device(source_value) -> str:
     return value
 
 
-def _energy_device(source_value) -> str:
-    """The device whose active and basal energy make one day's total.
-
-    ``_wearable_device`` tells a metric's writers apart, and there Garmin's
-    ``active_energy`` and ``basal_energy`` are two names. Here they are one
-    device, and so are the rows no device can be named for (a concept's own code
-    as the source value, a hospital's), which were added together before any
-    device was told apart.
-    """
-    device = _wearable_device(source_value)
-    if device in ('oura', 'whoop', 'apple', 'android'):
-        return device
-    return 'garmin' if device in WEARABLE_FIELD_CODES else 'other'
+# The rows of a metric no device holds in the patient's inventory, as one group.
+_UNHELD_DEVICE = 'other'
 
 
 def _compute_lymphocyte_doubling_time(alc_points):

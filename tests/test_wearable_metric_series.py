@@ -397,9 +397,9 @@ def energy(w):
                                vocabulary=local if metric == 'basal_energy' else loinc, domain=domain)
         for metric in ('active_energy', 'basal_energy', 'total_energy')}
 
-    def row(metric, day, value, source, **more):
+    def row(metric, day, value, source, type_id=WEARABLE_TYPE_CONCEPT_ID, **more):
         return measurement(w, concepts[metric].concept_id, day, value=value, source=source,
-                           type_id=WEARABLE_TYPE_CONCEPT_ID, unit='kcal', **more)
+                           type_id=type_id, unit='kcal', **more)
     return row
 
 
@@ -539,6 +539,36 @@ def test_a_device_with_one_half_does_not_borrow_the_others(world):
     stored = stored_total(w)
     day, = get(w, 'staff', FIELD).json()['days']
     assert day['value'] == stored == 2200
+
+
+@pytest.mark.parametrize('codes', [
+    ('93819-1', 'HK-WEAR-BASAL-ENERGY'),      # rows from before #2835: the concept's code of the time
+    ('energy', 'basal_energy'),               # another producer's codes, one spelled like Garmin's
+])
+def test_rows_no_device_holds_are_one_devices_halves(world, codes):
+    """A device is named by the patient's inventory, never by how a code is spelled (#3365)."""
+    w = world
+    row = energy(w)
+    pair(row, DAY, 500, 1700, codes)
+    close(row, codes[0])
+    stored = stored_total(w)
+    day, = get(w, 'staff', FIELD).json()['days']
+    assert day['value'] == stored == 2200
+
+
+def test_a_hospital_row_spelled_like_a_devices_code_is_not_its_half(world):
+    """Only an importer's row is a device's, here as in the chart's own split."""
+    from omop_core.services.patient_record_service import refresh_patient_record
+    w = world
+    row = energy(w)
+    devices(w, Garmin=GARMIN)
+    row('active_energy', DAY, 400, GARMIN[0], type_id=HOSPITAL_TYPE_ID)
+    row('basal_energy', DAY, 1800, GARMIN[1])
+    close(row, GARMIN[0])
+    close(row, GARMIN[0], type_id=HOSPITAL_TYPE_ID)
+    refresh_patient_record(w['person'])
+    assert PatientRecord.objects.get(person=w['person']).total_energy_per_day_30d is None
+    assert get(w, 'staff', FIELD).json()['days'] == []
 
 
 def test_a_devices_newest_day_is_not_a_derived_day(world):
