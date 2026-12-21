@@ -1529,6 +1529,14 @@ sentence on what the section's numbers show and two or three specific, doable re
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
   (`SectionSummary.tsx`); the bubble says it was written by AI and is not medical advice.
+- Each metric is sent with its three newest days (`newest_days`: `days_ago` and value, newest first, no dates)
+  so a note can speak of today, yesterday or last night when that is the insight. `days_ago` is counted on
+  the server's clock (UTC), which is not the wearer's, so it can be a day out; it is never below 0. The
+  newest day of a total that grows through the day (`RUNNING_DAY_METRICS`: every summed metric but the sleep
+  ones), within a day of now, carries `so_far: true`: the prompt says never to call it low or compare it with
+  a full day. A night older than a day is never "last night"; a missing or near-zero day can mean the device
+  was not worn, so it is never read as no movement or no sleep. A note names days, so a cached one is not
+  served on a later server day, whatever the digest says (`_usable`, entry `day`).
 
 Tests: `tests/test_wearable_section_summary.py`, `SectionSummary.test.tsx`.
 
