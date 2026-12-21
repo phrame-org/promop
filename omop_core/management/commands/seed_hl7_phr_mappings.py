@@ -7,9 +7,12 @@ table is where each code's association with a metric comes from:
 
 - ``HL7-PHR``: the HL7 PHR code value (``stepCount``),
 - ``Apple``: the HealthKit identifier (``HKQuantityTypeIdentifierStepCount``),
-  except the codes ``seed_wearable_device_mappings`` seeds as approved, which
-  this command never writes,
-- ``HealthConnect``: the Health Connect record type (``StepsRecord``).
+  except every code ``seed_wearable_device_mappings`` holds (approved or proposed),
+  which this command leaves to it,
+- ``HealthConnect``: the Health Connect record type (``StepsRecord``), likewise.
+
+Each source code has one owner (#3338): this command runs last and holds only what the
+other seeders do not, and every row it writes is proposed.
 
 ``HL7_PHR_METRICS`` is the first list of HL7 PHR codes, for metrics no device
 vocabulary carried. ``PHR_SOURCE_METRICS`` is the wearable metrics of the
@@ -569,7 +572,6 @@ def _vocabulary_lists(column, seeded_elsewhere=()):
     )
 
 
-_HL7_PHR_ADDED = _vocabulary_lists(6, seeded_elsewhere=HL7_PHR_METRIC_KEYS)
 def _device_codes(vocabulary):
     """The source codes the device seed holds in *vocabulary*, whichever of its lists they sit in."""
     return {metric[0] for vocab, metrics, *_rest in device_seed_sets() if vocab == vocabulary

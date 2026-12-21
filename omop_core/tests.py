@@ -8407,9 +8407,8 @@ class SeedHl7PhrSourceCodesTest(TestCase):
 
     def test_update_seeded_fills_blanks_in_every_vocabulary(self):
         call_command('seed_hl7_phr_mappings', verbosity=0)
-        for vocabulary, code in (('HealthConnect', 'HeartRateRecord'),):
-            self._rows(vocabulary).filter(source_code=code).update(
-                category='', measure_class='', metric_key='', source_unit_evidence=[])
+        self._rows('HealthConnect').filter(source_code='HeartRateRecord').update(
+            category='', measure_class='', metric_key='', source_unit_evidence=[])
         call_command('seed_hl7_phr_mappings', verbosity=0)
         self.assertEqual(self._row('HealthConnect', 'HeartRateRecord').metric_key, '')
         call_command('seed_hl7_phr_mappings', '--update-seeded', verbosity=0)
@@ -8420,6 +8419,41 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                     (row.category, row.measure_class, row.metric_key),
                     ('Heart & Cardiovascular', 'Direct measurement', 'heart_rate'))
                 self.assertEqual(row.source_unit_evidence[0]['code'], '/min')
+
+    def test_every_row_this_command_writes_is_proposed_even_after_the_device_seed(self):
+        """It runs last and holds only what the other seeds do not: none of its rows is approved."""
+        call_command('seed_openwearables_mappings', verbosity=0)
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        hl7 = SourceCodeConceptMapping.objects.filter(origin_system='HL7 PHR', organization=None)
+        self.assertEqual(hl7.count(), 240)
+        self.assertEqual(set(hl7.values_list('status', flat=True)), {'proposed'})
+        # None of the codes it wrote is one the device seed holds.
+        from omop_core.services.wearable_mapping_seeds import overlapping_codes
+        self.assertEqual(overlapping_codes(), {})
+
+    def test_every_row_takes_the_proposals_unit_where_the_proposal_has_one(self):
+        """The proposal's unit is the row's destination unit, for every code of every vocabulary."""
+        from omop_core.management.commands.seed_openwearables_mappings import UCUM_BY_UNIT
+        codes = sorted(set(UCUM_BY_UNIT.values()))
+        for index, code in enumerate(codes):
+            self._ucum(2_000_000_000 + index, code)
+        call_command('seed_hl7_phr_mappings', verbosity=0)
+        with_unit = without_unit = 0
+        for vocabulary, metrics, *_maps in self.seed_sets.values():
+            for code, _name, unit, *_rest in metrics:
+                row = self._row(vocabulary, code)
+                with self.subTest(f'{vocabulary}:{code}'):
+                    if unit:
+                        with_unit += 1
+                        self.assertEqual(row.destination_unit_concept.concept_code, UCUM_BY_UNIT[unit])
+                        self.assertEqual(row.source_unit_evidence[0]['display'], unit)
+                    else:
+                        without_unit += 1
+                        self.assertIsNone(row.destination_unit_concept)
+                        self.assertEqual(row.source_unit_evidence, [])
+        # 77 rows (symptoms and the like) have no unit in the proposal: nothing to put in.
+        self.assertEqual((with_unit, without_unit), (163, 77))
 
     # ── Units ───────────────────────────────────────────────────────────
 
@@ -8514,6 +8548,15 @@ class SeedHl7PhrSourceCodesTest(TestCase):
             len(OPENWEARABLES_METRIC_KEYS) + len(APPLE_METRIC_KEYS) + len(GARMIN_METRIC_KEYS)
             + 240)
 
+        # A code the device seed holds waits for its destination concept (#3338): this test
+        # database lacks the LOINC concepts of exactly these three, so they have no row yet. Any
+        # other missing row fails the loop below.
+        waiting_for_a_concept = {
+            ('Apple', 'HKQuantityTypeIdentifierDistanceCycling'),
+            ('Apple', 'HKQuantityTypeIdentifierSixMinuteWalkTestDistance'),
+            ('Apple', 'HKQuantityTypeIdentifierWaistCircumference')}
+        self.assertEqual({('Apple', code) for code in phone_only if ('Apple', code) not in stored},
+                         waiting_for_a_concept)
         # Every code the proposal lists for a metric is a row with that key.
         self.assertEqual(len({row[0] for row in PHR_SOURCE_METRICS}), len(PHR_SOURCE_METRICS))
         ow_code = {key: code for code, key in OPENWEARABLES_METRIC_KEYS.items()}
@@ -8524,9 +8567,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                      ('OpenWearables', ow_code.get(key)), ('Garmin', garmin_code.get(key)))
             for vocabulary, code in codes:
                 if code:
-                    # A code the device seed owns waits for its destination concept (#3338):
-                    # this database does not hold every LOINC concept, so it may not be here yet.
-                    if (vocabulary, code) not in stored and vocabulary == 'Apple' and code in phone_only:
+                    if (vocabulary, code) in waiting_for_a_concept:
                         continue
                     with self.subTest(key=key, vocabulary=vocabulary):
                         self.assertEqual(stored[(vocabulary, code)].metric_key, key)

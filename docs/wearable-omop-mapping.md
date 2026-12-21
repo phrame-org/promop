@@ -364,12 +364,17 @@ tab (`WEARABLE_SOURCE_VOCABULARIES`):
 
 | Source vocabulary | Source code | Example | Rows |
 |---|---|---|---|
-| `HL7-PHR` | the HL7 PHR code value | `stepCount` | 122 |
-| `Apple` | the HealthKit identifier | `HKQuantityTypeIdentifierHeartRate` | 60 |
+| `HL7-PHR` | the HL7 PHR code value | `stepCount` | 161 |
+| `Apple` | the HealthKit identifier | `HKQuantityTypeIdentifierForcedVitalCapacity` | 44 |
 | `HealthConnect` | the Health Connect record type | `HeartRateRecord` | 35 |
 
 Every row has status `proposed`, provenance (`origin_system`) `HL7 PHR` — the table is where
 the code's association with a metric comes from — and no reviewer. The command never approves.
+Each source code has one owner (#3338): this command runs last and holds only the codes the
+other seeders do not, so a HealthKit or Health Connect code `seed_wearable_device_mappings`
+holds (approved or proposed) is left to it. Each row takes the proposal's unit as its
+destination unit where the proposal names one and the UCUM concept is loaded; 77 rows
+(symptoms and the like) have no unit in the proposal.
 
 ### What is seeded
 
@@ -389,10 +394,10 @@ or Health Connect row.
 
 A code is seeded only where the proposal names a single code for the metric:
 
-- A HealthKit identifier `seed_wearable_device_mappings` already seeds is skipped. Those 17
-  rows are approved, are what the Apple adapter resolves through, and are never read or written
-  by this command. The 60 `Apple` rows it adds are proposed, so `resolve_wearable_mappings`
-  does not see them.
+- A HealthKit identifier `seed_wearable_device_mappings` holds is skipped, whichever of its lists
+  it sits in (the 17 approved codes the Apple adapter resolves through, the phone sync's, RMSSD and
+  night codes, approved or proposed). Those rows are never read or written by this command. The 44
+  `Apple` rows it adds are proposed, so `resolve_wearable_mappings` does not see them.
 - An HL7 cell that is a note (`sleepAHI (related)`), a pair (`cyclingCadence / stepsCadence`)
   or a FHIR profile is not a code value and seeds nothing.
 - One HL7 code is one mapping. The HL7 table has a single glucose code, `bloodGlucose`, which
@@ -446,14 +451,14 @@ run creates what is missing and changes no row that exists. The report has a lin
 vocabulary and a total:
 
 ```
-DRY RUN [HL7-PHR]: would have 122 created, 0 already existed, 79 without target concept (of 122 total).
-DRY RUN [Apple]: would have 60 created, 0 already existed, 42 without target concept (of 60 total).
-DRY RUN [HealthConnect]: would have 35 created, 0 already existed, 16 without target concept (of 35 total).
-DRY RUN total: would have 217 created, 0 already existed, 137 without target concept (of 217 total).
+DRY RUN [HL7-PHR]: would have 161 created, 0 already existed, ... without target concept (of 161 total).
+DRY RUN [Apple]: would have 44 created, 0 already existed, ... without target concept (of 44 total).
+DRY RUN [HealthConnect]: would have 35 created, 0 already existed, ... without target concept (of 35 total).
+DRY RUN total: would have 240 created, 0 already existed, ... without target concept (of 240 total).
 ```
 
-(The "without target concept" counts are those of an instance with every proposal target
-loaded; a missing or non-standard concept adds to them.)
+(The "without target concept" counts depend on which proposal targets are loaded: a missing
+or non-standard concept adds to them, and so does a metric the proposal gives no target.)
 
 Nothing ingests under these codes yet: the rows record the agreed destination so a source that
 starts sending HealthKit, Health Connect or HL7 PHR codes finds a curated mapping waiting.
@@ -499,10 +504,11 @@ shared writer: the device's own code (the metric key behind `oura_`, so a bare
 - **Not verified against a real export.** The names are Oura's documented API
   V2 ones; a file or column that is absent is skipped, never guessed, and the
   separator (`;` or `,`) is detected per file.
-- **Mappings.** `seed_wearable_device_mappings` seeds nine `Oura` rows at the
-  concepts Garmin's use, **proposed** (`origin_system` `phrame-wearables-oura`):
-  an Oura reading is provisional or unresolved until a curator approves the
-  mapping. `Oura` is one of `WEARABLE_DEVICE_VOCABULARIES`, so the device-code
+- **Mappings.** `seed_wearable_device_mappings` seeds the `Oura` rows at the
+  concepts Garmin's use, **proposed** (`origin_system` `phrame-wearables-oura`),
+  except the rows in its `APPROVED_ROWS` (time in bed, workout minutes, and the
+  sleep, energy and temperature rows): an Oura reading is provisional or
+  unresolved until a curator approves the mapping. `Oura` is one of `WEARABLE_DEVICE_VOCABULARIES`, so the device-code
   rules under [Row shape written today](#row-shape-written-today) hold for it,
   and the Code Mapping Wearables tab lists its rows.
 - Zip limits: 200 files, 50 MB per CSV, 150 MB in all uncompressed, checked
@@ -556,7 +562,7 @@ from a recovery; `hr_24h_mean` and `hr_24h_max` from an ended cycle;
 `respiratory_rate` from sleeps; `workout_minutes` from workouts; `steps` from the
 cycle's `step_count` (waking to waking); `active_minutes` from a scored workout's minutes in
 heart-rate zones 3 to 5. The fifteen
-mappings are seeded proposed at the concepts Oura's use. WHOOP's scores,
+mappings are seeded proposed (except the five in `APPROVED_ROWS`: sleep efficiency, total energy, skin temperature, sleep debt and sleep consistency) at the concepts Oura's use. WHOOP's scores,
 body measurements and a heart-rate series are not read. Not verified against a
 live account.
 
