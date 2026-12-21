@@ -1528,20 +1528,23 @@ sentence on what the section's numbers show and two or three specific, doable re
   last three days (today and the two before), and up to four typed tips (`do_more`, `ease_off`, `keep_up`,
   `insight`). `GET /api/v1/patient-records/<id>/workout-insights/?tz=<IANA zone>` (web session, as `workouts/`)
   and `GET /api/v1/sdk/users/<user_id>/workout-insights/` (phone token; the connection's zone unless `tz` is
-  sent) answer `{available, pending, insights: {summary, recent, tips: [{kind, text}]} | null}`.
+  sent) answer `{available, pending, insights: {summary, recent, tips: [{kind, text}]} | null}`. On the web route
+  a `tz` that is no IANA zone is a 400, and a user gets 120 reads an hour (`WorkoutInsightsThrottle`).
   - **What is sent**: built from `workouts.listing`, so a session two devices recorded counts once. Totals, the
-    last four weeks, each activity kind, and each session of the last three days as `days_ago` and a part of
-    the day. No date, device, id or workout title (a title is the person's own text), and an activity kind
+    last four weeks, each activity kind (with distance and mean heart rate), and each session of the last
+    three days as `days_ago` and a part of the day, with its minutes, distance, active energy and heart rates. No date, device, id or workout title (a title is the person's own text), and an activity kind
     longer than a device would name is sent as "Other". Days before the first recorded workout are not sent
-    as empty weeks (`days_of_workout_history`; the week recording began in carries `days_known`). Resting heart rate, HRV and sleep
+    as empty weeks (`days_of_workout_history`, from the earliest workout ever stored, so a return after a long
+    gap is a gap; the week recording began in carries `days_known`). A session dated more than a day ahead is
+    a wrong clock and is left out. Resting heart rate, HRV and sleep
     are added from the approved record, with their recent change, when it has them.
   - **Cached** per person and per digest of the workouts sent (not the recovery figures), for two days: a new
     session or a new day writes it again at once, an unchanged list does not, and asking under another zone
     and back finds each zone's own note. One request, same model, limits and off-switch as the section notes.
     A failure is not asked for again for two minutes; an answer not back in 12 s is `pending`, the page asks
     again every 6 s (three times), and a read while one is being written starts no second request. At most
-    12 notes are written for a person in a day (`MAX_WRITES_PER_DAY`): what is sent follows the zone the
-    reader names, and a phone can add workouts. The marker and the notes assume a cache every worker shares
+    12 notes are written for a person in a day (`MAX_WRITES_PER_DAY`, a failed request counts): what is sent
+    follows the zone the reader names, and a phone can add workouts. The marker and the notes assume a cache every worker shares
     (`CACHE_URL` or a Redis broker); with the per-process one each worker writes its own.
   - No workout in the 30 days, no key or a failure shows no panel. Neither the sessions nor the reply are
     logged. Tests: `tests/test_workout_insights.py`, `WorkoutInsights.test.tsx`.

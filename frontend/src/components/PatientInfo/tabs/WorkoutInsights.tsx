@@ -29,7 +29,8 @@ function usable(data: unknown): Insights | null {
   const found = (data as { insights?: Partial<Insights> | null } | null)?.insights;
   if (!found || typeof found.summary !== 'string' || !found.summary) return null;
   const tips = (Array.isArray(found.tips) ? found.tips : [])
-    .filter((tip): tip is Tip => !!tip && typeof tip.text === 'string' && Object.prototype.hasOwnProperty.call(KINDS, tip.kind));
+    .filter((tip): tip is Tip => !!tip && typeof tip.kind === 'string' && typeof tip.text === 'string'
+      && tip.text.trim() !== '' && Object.prototype.hasOwnProperty.call(KINDS, tip.kind));
   return { summary: found.summary, recent: typeof found.recent === 'string' ? found.recent : '', tips };
 }
 
@@ -94,7 +95,7 @@ export default function WorkoutInsights({ personId, refreshKey }: { personId?: n
         </p>
       )}
       {insights.tips.length > 0 && (
-        <ul className="mt-2 space-y-1.5">
+        <ul role="list" className="mt-2 space-y-1.5">
           {insights.tips.map((tip, index) => (
             <li key={index} className="flex items-start gap-2">
               <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${KINDS[tip.kind].className}`}>
@@ -106,7 +107,7 @@ export default function WorkoutInsights({ personId, refreshKey }: { personId?: n
         </ul>
       )}
       <p className="mt-2 text-xs text-portal-text-secondary">
-        Written by AI from the workouts your devices recorded. Not medical advice.
+        Written by AI from every device&apos;s recorded workouts of the last 30 days. Not medical advice.
       </p>
     </section>
   );

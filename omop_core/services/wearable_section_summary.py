@@ -235,7 +235,7 @@ def _evidence(person, key: str, fields: dict, anchor) -> dict:
     return {'section': SECTIONS[key][0], 'metrics': metrics}
 
 
-def ask(client, system: str, schema: dict, evidence: dict):
+def ask(client, system: str, schema: dict, evidence: dict) -> tuple[dict | None, str | None]:
     """``(answer, stop_reason)``: Claude's structured answer to *evidence*.
 
     The answer is the decoded JSON, or None when Claude stopped short of one.

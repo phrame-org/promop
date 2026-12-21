@@ -110,6 +110,8 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
 
   return (
     <div data-testid="wearable-workouts">
+      {/* Above the heading: the tips are about every device, whatever the Device filter below shows. */}
+      {workouts.length > 0 && <WorkoutInsights personId={personId} refreshKey={refreshKey} />}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold text-portal-text-primary">Workouts (last 90 days)</h3>
         {devices.length > 1 && (
@@ -126,7 +128,6 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
           </label>
         )}
       </div>
-      {workouts.length > 0 && <WorkoutInsights personId={personId} refreshKey={refreshKey} />}
       {failed && <p className="mb-3 text-sm text-red-600">Could not load workouts. Try again later.</p>}
       {!failed && days.length === 0 && (
         <p className="text-sm italic text-gray-500">

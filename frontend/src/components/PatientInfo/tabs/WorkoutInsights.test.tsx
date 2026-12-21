@@ -99,6 +99,30 @@ describe('the tips above the workout list', () => {
     expect(screen.getByText(insights.summary)).toBeInTheDocument();
   });
 
+  it('ignores an answer to an earlier read, and stops asking once the page has moved on', async () => {
+    vi.useFakeTimers();
+    let answerOld: (value: unknown) => void = () => {};
+    get.mockReturnValueOnce(new Promise((resolve) => { answerOld = resolve; }))
+      .mockResolvedValueOnce({ data: { available: true, pending: false, insights } });
+    const view = render(<WorkoutInsights personId={7} refreshKey="a" />);
+    view.rerender(<WorkoutInsights personId={7} refreshKey="b" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText(insights.summary)).toBeInTheDocument();
+    await act(async () => {
+      answerOld({ data: { available: true, pending: false, insights: null } });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(insights.summary)).toBeInTheDocument();   // the late "a" answer changed nothing
+
+    get.mockReset();
+    get.mockResolvedValue({ data: { available: true, pending: true, insights: null } });
+    view.rerender(<WorkoutInsights personId={7} refreshKey="c" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    view.unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(PENDING_RETRY_MS * 2); });
+    expect(get).toHaveBeenCalledTimes(1);                              // no retry after unmount
+  });
+
   it('does not show one person\'s tips on another\'s page, and reads again after a sync', async () => {
     get.mockResolvedValue({ data: { available: true, pending: false, insights } });
     const view = render(<WorkoutInsights personId={7} refreshKey="a" />);
@@ -123,13 +147,16 @@ describe('the tips above the workout list', () => {
     const view = render(<WearableWorkouts personId={7} />);
     await screen.findByText(insights.summary);
     const text = screen.getByTestId('wearable-workouts').textContent ?? '';
-    expect(text.indexOf(insights.summary)).toBeLessThan(text.indexOf('Morning run'));
+    // Above the heading and its Device filter, which govern only the list.
+    expect(text.indexOf(insights.summary)).toBeLessThan(text.indexOf('Workouts (last 90 days)'));
+    expect(text.indexOf('Workouts (last 90 days)')).toBeLessThan(text.indexOf('Morning run'));
     view.unmount();
 
     get.mockReset();
     get.mockResolvedValue({ data: { workouts: [] } });
     render(<WearableWorkouts personId={7} />);
     await screen.findByText(/No workouts recorded/);
-    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => { await Promise.resolve(); });
+    expect(get.mock.calls.map(([url]) => url)).toEqual(['/v1/patient-records/7/workouts/']);
   });
 });

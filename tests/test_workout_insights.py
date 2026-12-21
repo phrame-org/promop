@@ -162,6 +162,24 @@ def test_an_activity_kind_no_device_would_name_is_sent_as_other():
         'Other', 'Other', 'Other', 'High Intensity Interval Training']
 
 
+def test_history_is_from_the_first_workout_ever_stored_not_the_ninety_day_list():
+    """Back after a long gap is a gap, not a device that only just began recording."""
+    back = listed((2, 7, 30, 'Walking'))
+    assert insights.evidence(back, NOW, UTC)['days_of_workout_history'] == 3
+    sent = insights.evidence(back, NOW, UTC, first=NOW - timedelta(days=400))
+    assert sent['days_of_workout_history'] == 30 and len(sent['weeks']) == 4
+    assert all('days_known' not in week for week in sent['weeks'])
+
+
+def test_a_session_dated_after_tomorrow_is_a_wrong_clock_not_a_workout():
+    ahead = listed((-30, 7, 30, 'Running'), (3, 7, 40, 'Walking'))
+    sent = insights.evidence(ahead, NOW, UTC)
+    assert sent['totals']['sessions'] == 1 and sent['totals']['days_since_last_workout'] == 3
+    assert insights.evidence(listed((-30, 7, 30, 'Running')), NOW, UTC) is None
+    # A start a few hours ahead (a local time stored as UTC) is still a session, of today.
+    assert insights.evidence(listed((0, 23, 30, 'Running')), NOW, UTC)['totals']['days_since_last_workout'] == 0
+
+
 def test_no_workout_in_the_window_is_nothing_to_send():
     assert insights.evidence([], NOW, UTC) is None
     assert insights.evidence(listed((40, 7, 30, 'Running')), NOW, UTC) is None
@@ -309,11 +327,13 @@ def test_the_marker_is_given_back_when_the_request_cannot_be_started(world, clau
     def broken():
         raise RuntimeError('no client')
 
+    monkeypatch.setattr(insights, 'MAX_WRITES_PER_DAY', 1)
     with monkeypatch.context() as patch:
         patch.setattr(section_summary, '_client', broken)
         with pytest.raises(RuntimeError):
             insights.insights(world['person'])
     assert cache.get(f"{insights.cache_key(world['person'].person_id)}:writing") is None
+    # A request that was never sent is not one of the day's notes either.
     # So the next read is a write, not a wait for one that never started.
     assert insights.insights(world['person'])['insights'] == NOTE
 
@@ -336,15 +356,57 @@ def test_a_person_gets_only_so_many_notes_written_in_a_day(world, claude, monkey
                for zone in ('Pacific/Kiritimati', 'Asia/Tokyo', 'UTC', 'America/Denver', 'Pacific/Pago_Pago')]
     assert len(claude.calls) == 2
     assert [bool(answer['insights']) for answer in answers[:2]] == [True, True]
-    assert all(answer == {'available': True, 'pending': False, 'insights': None} for answer in answers[3:])
+    assert all(answer == {'available': True, 'pending': False, 'insights': None} for answer in answers[2:])
     # A note already written is still read.
     assert client_as(world['org_admin']).get(url(world), {'tz': 'Asia/Tokyo'}).json()['insights'] == NOTE
+
+
+def test_a_note_the_cache_will_not_keep_is_still_the_answer(world, claude, monkeypatch):  # noqa: F811
+    workout(world['person'], 1)
+    real = cache.set
+
+    def refuse(key, value, *args, **kwargs):
+        if isinstance(value, dict) and 'note' in value:
+            raise ConnectionError('cache down')
+        return real(key, value, *args, **kwargs)
+
+    monkeypatch.setattr(cache, 'set', refuse)
+    assert insights.insights(world['person'])['insights'] == NOTE
+    assert cache.get(f"{insights.cache_key(world['person'].person_id)}:writing") is None
+
+
+def test_a_zone_that_is_none_is_refused_and_writes_nothing(world, claude):  # noqa: F811
+    workout(world['person'], 1)
+    for bad in ('Mars/Olympus', '', '../etc/passwd'):
+        response = client_as(world['org_admin']).get(url(world), {'tz': bad})
+        assert response.status_code == 400 and set(response.json()) == {'tz'}
+    assert claude.calls == []
+
+
+def test_a_read_of_a_note_already_written_costs_the_same_however_many_workouts(world, claude):  # noqa: F811
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    def cached_read():
+        client = client_as(world['org_admin'])
+        client.get(url(world))                      # writes the note
+        with CaptureQueriesContext(connection) as queries:
+            assert client.get(url(world)).json()['insights'] == NOTE
+        return len(queries)
+
+    workout(world['person'], 1)
+    few = cached_read()
+    for day in range(2, 30):
+        workout(world['person'], day)
+        workout(world['person'], day, hour=18, kind='cycling')
+    assert cached_read() == few
+    assert len(claude.calls) == 2
 
 
 def test_who_may_read(world, claude):  # noqa: F811
     workout(world['person'], 1)
     for who in ('analyst', 'outsider'):
-        assert client_as(world[who]).get(url(world)).status_code in (403, 404)
+        assert client_as(world[who]).get(url(world)).status_code == 404
     assert claude.calls == []
     assert client_as(world['patient']).get(url(world)).status_code == 200
     assert client_as(world['doctor']).get(url(world)).status_code == 200

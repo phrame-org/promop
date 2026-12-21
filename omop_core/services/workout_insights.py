@@ -6,7 +6,8 @@ did to earn those figures, so their note is about the doing: the pattern of the
 last 30 days, what happened in the last three, and typed tips (do more of
 this, ease off that, keep this up, and what else is worth knowing).
 
-What leaves this deployment is counts, minutes, heart rates and the names of
+What leaves this deployment is counts, minutes, distances, active energy,
+heart rates, the part of the day of each recent session and the names of
 activity kinds: no name, no identifier, no date (a session is "2 days ago"),
 no device, and no workout title, which is the person's own text. The recovery
 figures (resting heart rate, HRV, sleep) come from the approved record only.
@@ -19,10 +20,11 @@ import logging
 import secrets
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, wait
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
+from django.db.models import Min
 from django.utils import timezone
 
 from omop_core.services import open_wearables
@@ -55,7 +57,8 @@ CACHE_SECONDS = 2 * 24 * 3600
 WRITING_SECONDS = section_summary.TIMEOUT_SECONDS + 10
 #: The most notes written for one person in a day. What is sent depends on the reader's zone
 #: (their "today"), which the reader names, so without a limit a reader could ask for a new note
-#: under every zone there is. A day needs two or three: a new day, a workout or two.
+#: under every zone there is. A day needs two or three: a new day, a workout or two. A request
+#: Claude refused or failed counts: it was asked.
 MAX_WRITES_PER_DAY = 12
 
 # Named by days_ago, the way the sessions are: 0 is today.
@@ -181,20 +184,26 @@ def _run_to_now(days_ago: set[int]) -> int:
     return run
 
 
-def evidence(workouts, now: datetime, zone) -> dict | None:
+def evidence(workouts, now: datetime, zone, first: datetime | None = None) -> dict | None:
     """What the model is shown of the listed sessions, or None when the window holds none.
 
     *workouts* is ``workouts.listing``'s merged list, so a session two devices
     recorded counts once. Days are the reader's own (*zone*), as the tab groups
-    them, and are sent as how long ago, never as dates.
+    them, and are sent as how long ago, never as dates. *first* is when the
+    person's earliest stored workout began, which the 90-day list cannot say
+    for somebody back after a long gap.
     """
     today = now.astimezone(zone).date()
-    sessions, oldest = [], 0
+    sessions = []
+    oldest = max(0, (today - first.astimezone(zone).date()).days) if first is not None else 0
     for item in workouts:
         try:
             start = datetime.fromisoformat(str(item['start']).replace('Z', '+00:00')).astimezone(zone)
             minutes = float(item['duration_minutes'])
         except (KeyError, TypeError, ValueError):
+            continue
+        if start > now + timedelta(days=1):
+            # A clock that was wrong, not a session: it would be "today" on every day until its date.
             continue
         days_ago = max(0, (today - start.date()).days)
         oldest = max(oldest, days_ago)
@@ -309,14 +318,24 @@ def _digest(sent: dict) -> str:
     return hashlib.sha256(f'{section_summary.MODEL}\n{_SYSTEM}\n{text}'.encode()).hexdigest()
 
 
-def _may_write(person_id, today) -> bool:
+def _writes_counter(person_id, now) -> str:
+    return f'{cache_key(person_id)}:writes:{now.astimezone(dt_timezone.utc).date().isoformat()}'
+
+
+def _may_write(person_id, now) -> bool:
     """Whether another note may be written for this person today (``MAX_WRITES_PER_DAY``)."""
-    counter = f'{cache_key(person_id)}:writes:{today.isoformat()}'
+    written = cache.get(_writes_counter(person_id, now))
+    return not isinstance(written, int) or written < MAX_WRITES_PER_DAY
+
+
+def _count_write(person_id, now) -> None:
+    """One more request to Claude for this person today. Counted when it is sent, not before."""
+    counter = _writes_counter(person_id, now)
     cache.add(counter, 0, 2 * 24 * 3600)
     try:
-        return cache.incr(counter) <= MAX_WRITES_PER_DAY
+        cache.incr(counter)
     except ValueError:      # the counter lapsed between the two calls
-        return True
+        pass
 
 
 def _shape(answer) -> dict | None:
@@ -359,7 +378,10 @@ def insights(person, record=None, anchor=None, zone=None, now=None) -> dict:
         return {'available': False, 'pending': False, 'insights': None}
     now = now or timezone.now()
     zone = zone or timezone.get_current_timezone()
-    sent = evidence(workout_service.listing(person, now)['workouts'], now, zone)
+    from omop_core.models import WearableWorkout
+
+    first = WearableWorkout.objects.filter(person=person).aggregate(first=Min('start'))['first']
+    sent = evidence(workout_service.listing(person, now)['workouts'], now, zone, first)
     if sent is None:
         return {'available': True, 'pending': False, 'insights': None}
     key = cache_key(person.person_id, _digest(sent))
@@ -379,7 +401,10 @@ def insights(person, record=None, anchor=None, zone=None, now=None) -> dict:
     def write(client, asked):
         try:
             note = _write(client, asked)
-            cache.set(key, {'note': note}, CACHE_SECONDS if note else section_summary.RETRY_SECONDS)
+            try:
+                cache.set(key, {'note': note}, CACHE_SECONDS if note else section_summary.RETRY_SECONDS)
+            except Exception as exc:  # noqa: BLE001 - the note is still this request's answer
+                logger.warning('workout_insights_not_kept kind=%s', type(exc).__name__)
             return note
         finally:
             release()
@@ -387,14 +412,19 @@ def insights(person, record=None, anchor=None, zone=None, now=None) -> dict:
     try:
         # The request that held the marker a moment ago may just have kept this very note.
         entry = cache.get(key)
-        if isinstance(entry, dict) or not _may_write(person.person_id, now.astimezone(dt_timezone.utc).date()):
+        limited = not isinstance(entry, dict) and not _may_write(person.person_id, now)
+        if limited:
+            logger.info('workout_insights_day_limit')
+        if isinstance(entry, dict) or limited:
             release()
             return {'available': True, 'pending': False,
                     'insights': entry.get('note') if isinstance(entry, dict) else None}
         # The rows are read here; only the request to Claude leaves this thread.
         recovery = _recovery(person, record, anchor) if record is not None else []
+        client = section_summary._client()
         pool = ThreadPoolExecutor(max_workers=1)
-        future = pool.submit(write, section_summary._client(), {**sent, 'recovery': recovery} if recovery else sent)
+        _count_write(person.person_id, now)
+        future = pool.submit(write, client, {**sent, 'recovery': recovery} if recovery else sent)
     except Exception:
         release()
         raise
