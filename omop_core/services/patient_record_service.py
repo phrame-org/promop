@@ -8576,9 +8576,12 @@ def _derive_last_treatment(patient_info: PatientRecord):
     - the latest line (highest LOT number) must be completed: an ongoing
       latest line or one missing its end date makes the value Unknown, with no
       fallback to an earlier line;
-    - when every line has an end, the latest confirmed end date wins;
-    - malformed, conflicting or non-monotonic dates make the value Unknown
-      instead of inventing a date.
+    - when the latest line has an end, the latest confirmed end date wins;
+      an earlier missing end is not invented and does not invalidate a
+      confirmed latest end;
+    - malformed, conflicting or non-monotonic dates (reversed line dates,
+      starts/ends going backwards in LOT order, or duplicate conflicting
+      lines) make the value Unknown instead of inventing a date.
     """
     raw_lines = []
 
@@ -8677,24 +8680,20 @@ def _derive_last_treatment(patient_info: PatientRecord):
     if latest_end is None:
         return None
 
-    # Validate the history in LOT order: starts and ends must not go backwards,
-    # a line cannot end before it starts, and a later line cannot start before
-    # the previous line ended (missing dates are tolerated, never invented).
+    # Validate the history in LOT order: a line cannot end before it starts,
+    # starts and ends cannot go backwards across lines, and a line cannot end
+    # before an earlier line's start. Overlaps are allowed (the writer accepts
+    # them and the washout-gap calculation treats them as no positive gap);
+    # missing historical dates are tolerated, never invented.
     previous_start = None
     previous_end = None
     end_dates = []
-    for number, line in sorted(lines.items()):
+    for _number, line in sorted(lines.items()):
         start, end = line['start'], line['end']
         if start is not None and end is not None and end < start:
             return None
-        if end is None and start is not None and number != latest_number:
-            # An earlier line left open before a later one completed is a
-            # conflicting history; do not assume an end date for it.
-            return None
         if start is not None:
             if previous_start is not None and start < previous_start:
-                return None
-            if previous_end is not None and start < previous_end:
                 return None
         if end is not None:
             if previous_end is not None and end < previous_end:

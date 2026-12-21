@@ -169,14 +169,25 @@ def test_retracted_line_metadata_does_not_create_a_latest_line():
     assert record.last_treatment == date(2024, 3, 1)
 
 
-def test_earlier_started_line_without_end_is_unknown():
+def test_earlier_missing_end_keeps_confirmed_latest_end():
     record = _record(
         first_line_start_date=date(2024, 1, 1),
         second_line_start_date=date(2024, 6, 1),
         second_line_end_date=date(2024, 9, 1),
     )
 
-    assert record.last_treatment is None
+    assert record.last_treatment == date(2024, 9, 1)
+
+
+def test_overlapping_completed_lines_use_latest_end():
+    record = _record(
+        first_line_start_date=date(2024, 1, 1),
+        first_line_end_date=date(2024, 5, 1),
+        second_line_start_date=date(2024, 4, 1),
+        second_line_end_date=date(2024, 9, 1),
+    )
+
+    assert record.last_treatment == date(2024, 9, 1)
 
 
 def test_duplicate_structured_line_with_conflicting_end_is_unknown():
