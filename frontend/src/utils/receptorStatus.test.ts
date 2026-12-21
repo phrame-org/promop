@@ -25,6 +25,8 @@ describe('normalizeReceptorStatus', () => {
     ['ER-positive', 'er', RECEPTOR_POSITIVE],
     ['PR-positive', 'pr', RECEPTOR_POSITIVE],
     ['HER2-positive', 'her2', RECEPTOR_POSITIVE],
+    ['ER positive (IHC 90%, +/- background staining)', 'er', RECEPTOR_POSITIVE],
+    ['HER2/neu \u2014 positive (IHC 3+)', 'her2', RECEPTOR_POSITIVE],
     ['ER negative', 'er', RECEPTOR_NEGATIVE],
     ['HER2/neu negative', 'her2', RECEPTOR_NEGATIVE],
     ['HER2 (low)', 'her2', HER2_LOW],

@@ -73,8 +73,9 @@ const AXIS_WORD = /\b(?:er|pr|her2)\b/g;
 const AXIS_MENTION = /\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2|pgr|esr1|er|pr)\b/g;
 const RECEPTOR_AXIS_PATTERN = 'her[\\s-]?2(?:[\\s/-]*neu)?|erbb2|pgr|esr1|er|pr';
 const SIGNED_POSITIVE = new RegExp(`\\b(?:${RECEPTOR_AXIS_PATTERN})\\s*\\+`);
-const SIGNED_NEGATIVE = new RegExp(`\\b(?:${RECEPTOR_AXIS_PATTERN})\\s*-(?!\\w)`);
+const SIGNED_NEGATIVE = new RegExp(`\\b(?:${RECEPTOR_AXIS_PATTERN})-(?!\\w)`);
 const MIXED_SIGN = /\+\s*\/\s*-|-\s*\/\s*\+/;
+const RESULT_WORD = /\b(?:positive|negative|equivocal|unknown|low|high)\b/;
 const TRAILING_PAREN = /\s*\([^()]*\)\s*$/;
 const TERMINAL_PUNCT = /[.!?]+$/;
 const DASHES = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
@@ -106,7 +107,11 @@ function stripQualifier(folded: string): string {
 
 function canonicalFromAxisText(scope: string, kind: ReceptorKind): string | null {
   if (kind === 'her2' && isHer2Low(scope)) return HER2_LOW;
-  if (MIXED_SIGN.test(scope)) return null;
+  const mixedSign = MIXED_SIGN.exec(scope);
+  if (mixedSign && !RESULT_WORD.test(scope.slice(0, mixedSign.index))) {
+    // The +/- pair is the receptor result itself, not a later assay note.
+    return null;
+  }
   const phraseFolded = fold(scope, /[\s_-]+/g);
   const positivePresent = /\bpositive\b/.test(scope) || /\bplus\b/.test(scope)
     || scope.startsWith('er+') || scope.startsWith('pr+') || SIGNED_POSITIVE.test(scope);

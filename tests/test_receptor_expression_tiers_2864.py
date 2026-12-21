@@ -301,6 +301,8 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('ER-positive', 'er', POSITIVE),
     ('PR-positive', 'pr', POSITIVE),
     ('HER2-positive', 'her2', POSITIVE),
+    ('ER positive (IHC 90%, +/- background staining)', 'er', POSITIVE),
+    ('HER2/neu \u2014 positive (IHC 3+)', 'her2', POSITIVE),
     ('ER negative', 'er', NEGATIVE),
     ('HER2/neu negative', 'her2', NEGATIVE),
 ])
