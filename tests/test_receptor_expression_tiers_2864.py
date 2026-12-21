@@ -273,57 +273,200 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
 
 
 @pytest.mark.parametrize('raw,kind,expected', [
-    ('HER2 positive (see below)', 'her2', POSITIVE),
-    ('HER2 positive, low grade tumor', 'her2', POSITIVE),
-    ('HER2 (low-grade tumor) positive', 'her2', POSITIVE),
-    ('HER2 positive (low confidence)', 'her2', POSITIVE),
-    ('HER2 low-grade tumor positive', 'her2', POSITIVE),
     ('HER2 (low)', 'her2', HER2_LOW),
     ('HER2: low', 'her2', HER2_LOW),
     ('(HER2-low)', 'her2', HER2_LOW),
     ('HER2-low', 'her2', HER2_LOW),
-    ('ER positive, low-grade tumor', 'er', POSITIVE),
-    ('ER positive low grade tumor', 'er', POSITIVE),
-    ('ER positive high grade tumor', 'er', POSITIVE),
     ('ER low positive', 'er', POSITIVE_LOW),
     ('PR+ with high-expression', 'pr', POSITIVE_HIGH),
-    ('Positive with low expression (IHC 10%)', 'er', POSITIVE_LOW),
     ('Positive with high expression', 'er', POSITIVE_HIGH),
     ('ER+ with low expression', 'er', POSITIVE_LOW),
     ('ER+ with high expression', 'er', POSITIVE_HIGH),
-    ('HER2-low (IHC 1+)', 'her2', HER2_LOW),
-    ('HER2-low (IHC 1+).', 'her2', HER2_LOW),
     ('HER2-low.', 'her2', HER2_LOW),
-    ('HER2 low (1+)', 'her2', HER2_LOW),
     ('HER2\u2011low', 'her2', HER2_LOW),
     ('HER2\u2013low', 'her2', HER2_LOW),
-    ('ER positive, low expression', 'er', POSITIVE_LOW),
+    ('HER-2 positive', 'her2', POSITIVE),
+    ('HER2/neu negative', 'her2', NEGATIVE),
+    ('PgR positive', 'pr', POSITIVE),
+    ('Low positive', 'er', POSITIVE_LOW),
+    ('Low positive', 'pr', POSITIVE_LOW),
+    ('High positive', 'er', POSITIVE_HIGH),
+    ('Negative for ER', 'er', NEGATIVE),
+    ('Positive for ER', 'er', POSITIVE),
+    ('Low positive for PR', 'pr', POSITIVE_LOW),
+    ('Positive with low expression for ER', 'er', POSITIVE_LOW),
+    ('Positive with high expression for PR', 'pr', POSITIVE_HIGH),
+    ('Indeterminate for HER2', 'her2', EQUIVOCAL),
+    ('Negative for HER2', 'her2', NEGATIVE),
     ('ER-positive', 'er', POSITIVE),
     ('PR-positive', 'pr', POSITIVE),
     ('HER2-positive', 'her2', POSITIVE),
-    ('ER positive (IHC 90%, +/- background staining)', 'er', POSITIVE),
-    ('HER2/neu \u2014 positive (IHC 3+)', 'her2', POSITIVE),
     ('ER negative', 'er', NEGATIVE),
-    ('HER2/neu negative', 'her2', NEGATIVE),
+    ('ER positive', 'er', POSITIVE),
+    ('PR positive', 'pr', POSITIVE),
+    ('PR negative', 'pr', NEGATIVE),
+    ('HER2 positive', 'her2', POSITIVE),
+    ('ER +', 'er', POSITIVE),
+    ('ER + with low expression', 'er', POSITIVE_LOW),
+    ('ER  +  low expression', 'er', POSITIVE_LOW),
+    ('ER - unknown', 'er', UNKNOWN),
+    ('ER- unknown', 'er', UNKNOWN),
+    ('HER2 - equivocal', 'her2', EQUIVOCAL),
+    ('HER2- equivocal', 'her2', EQUIVOCAL),
+    ('Estrogen receptor positive', 'er', POSITIVE),
+    ('Estrogen receptor negative', 'er', NEGATIVE),
+    ('Progesterone receptor positive', 'pr', POSITIVE),
+    ('Human epidermal growth factor 2 positive', 'her2', POSITIVE),
 ])
-def test_expression_labels_match_without_false_substring_hits(raw, kind, expected):
+def test_closed_vocabulary_labels_normalize(raw, kind, expected):
     assert normalize_receptor_status(raw, kind) == expected
 
 
 @pytest.mark.parametrize('raw,kind', [
+    # Free-text prose from the issue body is outside the closed vocabulary.
+    ('Estrogen receptor positive tumor', 'er'),
+    ('Estrogen receptor negative neoplasm', 'er'),
+    ('Progesterone receptor positive tumor', 'pr'),
+    ('Progesterone receptor negative neoplasm', 'pr'),
+    ('Human epidermal growth factor 2 positive carcinoma of breast', 'her2'),
+    ('Estrogen_receptor_positive_tumor', 'er'),
+    ('ER+ (5%) with low expression', 'er'),
+    ('ER (IHC) low positive', 'er'),
+    ('ER positive with low expression (H-score 200)', 'er'),
+    ('ER positive, low expression (SP1)', 'er'),
+    ('ER positive with low expression seen in tumor', 'er'),
+    ('ER-low positive (5% of nuclei)', 'er'),
+    ('ER weakly positive', 'er'),
+    ('ER report positive', 'er'),
+    ('ER (SP1) positive', 'er'),
+    ('Estrogen receptor positive tumor with low expression', 'er'),
+    ('ER positive invasive carcinoma with high expression', 'er'),
+    ('ER+, Ki-67 high expression', 'er'),
+    ('Positive for ER, PD-L1 negative', 'er'),
+    ('Low positive for PR, Ki-67 high expression', 'pr'),
+    ('PD-L1 negative, equivocal for estrogen receptor', 'er'),
+    # Foreign-biomarker qualifiers and clauses.
+    ('ER positive, Ki-67 high expression', 'er'),
+    ('ER positive, high expression of Ki-67', 'er'),
+    ('ER positive, Ki-67 positive and high expression', 'er'),
+    ('ER+ with low expression of Ki-67', 'er'),
+    ('ER+ with low-expression of Ki-67', 'er'),
+    ('ER positive, Ki-67 +/-', 'er'),
+    ('ER positive, PD-L1 +/-', 'er'),
+    ('ER negative, TTF-1 positive', 'er'),
+    ('ER positive, TTF-1 negative', 'er'),
+    ('ER negative, PAX-8 positive', 'er'),
+    ('ER negative, GCDFP-15 positive', 'er'),
+    ('ER negative, CA-125 positive', 'er'),
+    # Not tested, conflicting and mixed-sign reports.
+    ('Estrogen receptor not tested, PD-L1 negative', 'er'),
+    ('Estrogen receptor not tested, PD-L1: TPS 10%, positive', 'er'),
+    ('ER not tested with positive staining for PD-L1', 'er'),
+    ('ER positive in primary, negative in metastasis', 'er'),
+    ('ER negative vs. positive', 'er'),
+    ('ER +/-', 'er'),
+    ('ER+/-', 'er'),
+    ('ER+-', 'er'),
+    ('ER+ -', 'er'),
+    ('HER2+-', 'her2'),
+    ('ER--positive', 'er'),
+    ('ER -- positive', 'er'),
+    ('HER2- -', 'her2'),
+    ('Node-positive breast cancer (ER unknown)', 'er'),
+    ('Negative margins (ER not tested)', 'er'),
+    ('ER clone SP1 positive', 'er'),
+    ('ER positive in block A1, negative in block B1', 'er'),
+    ('ER + in primary, negative in metastasis', 'er'),
+    ('ER (IHC, SP1) positive', 'er'),
+    ('ER (SP1/SP2) positive', 'er'),
+    # Mutation/fusion statements are not receptor expression.
+    ('ESR1 mutation positive', 'er'),
+    ('ESR1 mutant positive', 'er'),
+    ('ERBB2 mutation negative', 'her2'),
+    ('ERBB2 fused positive', 'her2'),
+    # Negated / absent staining reports.
     ('No positive staining for ER', 'er'),
     ('Not positive for ER', 'er'),
+    ('ER not positive', 'er'),
+    ('ER (not positive)', 'er'),
+    ('ER: (no positive staining)', 'er'),
+    ('ER no positive staining', 'er'),
+    ('ER positive staining absent', 'er'),
+    ('ER positive staining is absent', 'er'),
+    ('ER positive staining not detected', 'er'),
+    ('Absent positive staining for ER', 'er'),
+    ('Positive control only, no staining for ER', 'er'),
+    # Confirming qualifier prose.
+    ('PR negative (no nuclear staining)', 'pr'),
+    ('PR negative, no nuclear staining', 'pr'),
+    ('ER negative with no staining', 'er'),
+    ('ER positive, no stromal staining', 'er'),
+    ('Negative (no staining) for ER', 'er'),
+    # Unrelated negations in the report.
+    ('No lymphovascular invasion ER positive', 'er'),
+    ('No lymphovascular invasion, ER positive', 'er'),
+    ('Invasive carcinoma of no special type ER positive', 'er'),
+    ('No residual disease ER positive', 'er'),
+    # Assay controls / pending reports.
+    ('Negative control for HER2', 'her2'),
+    ('HER2 amplification pending (negative control passed)', 'her2'),
+    ('Strongly positive (control only) for ER', 'er'),
+    # Free-text or qualifier-bearing variants outside the exact vocabulary.
+    ('HER2 positive (see below)', 'her2'),
+    ('HER2 positive, low grade tumor', 'her2'),
+    ('HER2 (low-grade tumor) positive', 'her2'),
+    ('HER2 positive (low confidence)', 'her2'),
+    ('HER2 low-grade tumor positive', 'her2'),
+    ('HER2 low (1+)', 'her2'),
+    ('HER2-low (IHC 1+)', 'her2'),
+    ('ER positive, low-grade tumor', 'er'),
+    ('ER positive low grade tumor', 'er'),
+    ('ER positive high grade tumor', 'er'),
+    ('Positive with low expression (IHC 10%)', 'er'),
+    ('ER positive, low expression', 'er'),
+    ('ER positive (IHC 90%, +/- background staining)', 'er'),
+    ('HER2/neu \u2014 positive (IHC 3+)', 'her2'),
     ('ER: No positive staining for ER', 'er'),
     ('ER- / ER+ with high expression', 'er'),
     ('ER unknown, HER-2 negative', 'er'),
     ('ER negative, PgR positive', 'er'),
     ('ER- (positive control present)', 'er'),
-    ('ER +/\u2212 (low expression)', 'er'),
+    ('ER +\u2212 (low expression)', 'er'),
     ('HER2/neu+ negative', 'her2'),
     ('HER2/neu- positive', 'her2'),
+    # Question-marked results state uncertainty instead of a definite answer.
+    ('Estrogen receptor negative?', 'er'),
+    ('ER -?', 'er'),
+    ('HER2 -?', 'her2'),
+    ('ER positive?', 'er'),
+    ('ER positive?!', 'er'),
+    ('ER positive?.', 'er'),
+    ('(ER positive)?!', 'er'),
+    ('ER2positive', 'er'),
 ])
-def test_negated_repeated_mixed_or_signed_reports_are_preserved(raw, kind):
+def test_text_outside_closed_vocabulary_is_preserved_title_cased(raw, kind):
     assert normalize_receptor_status(raw, kind) == raw.title()
+    assert normalize_receptor_status(raw, kind) not in {
+        POSITIVE, POSITIVE_LOW, POSITIVE_HIGH, NEGATIVE, HER2_LOW, EQUIVOCAL,
+        UNKNOWN,
+    }
+
+
+def test_negated_and_mutation_reports_do_not_derive_hr_or_tnbc():
+    assert derive_hr_status('No positive staining for ER', NEGATIVE) is None
+    assert derive_tnbc_status(
+        'No positive staining for ER',
+        'No positive staining for PR',
+        'Negative control for HER2',
+    ) is None
+    assert derive_tnbc_status(
+        'ESR1 mutation positive', NEGATIVE, 'ERBB2 mutation negative',
+    ) is None
+    assert derive_hr_status('ER+-', NEGATIVE) is None
+    assert derive_tnbc_status('ER+-', NEGATIVE, NEGATIVE) is None
+    assert derive_tnbc_status(NEGATIVE, NEGATIVE, 'HER2+-') is None
+    assert derive_tnbc_status('ER -?', NEGATIVE, NEGATIVE) is None
+    assert derive_tnbc_status(NEGATIVE, NEGATIVE, 'HER2 -?') is None
 
 
 @pytest.mark.parametrize('raw,kind', [
@@ -341,6 +484,12 @@ def test_negated_repeated_mixed_or_signed_reports_are_preserved(raw, kind):
     ('HER2-low (2+) / ER negative', 'her2'),
     ('Positive (ER/PR not reported)', 'her2'),
     ('ER not tested; PR-; HER2-', 'er'),
+    ('ER+ with low expression / ER-', 'er'),
+    ('ER- positive', 'er'),
+    ('ER- / ER+ with high expression', 'er'),
+    ('ER unknown, HER-2 negative', 'er'),
+    ('ER negative, PgR positive', 'er'),
+    ('ER positive, HER2/neu negative', 'pr'),
     ('HER2/ER/PR positive with low expression', 'er'),
     ('ER/PR/HER2 low', 'er'),
     ('Positive, HER2 negative', 'er'),
@@ -664,6 +813,58 @@ def test_direct_edit_clears_stale_generic_hr_before_rederivation(
     record.refresh_from_db()
     assert record.estrogen_receptor_status == UNKNOWN
     assert record.hr_status == UNKNOWN
+
+
+def test_direct_edit_clears_hr_derived_before_closed_vocabulary_contract():
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+
+    record = PatientRecordFactory(
+        estrogen_receptor_status='ER positive?',
+        progesterone_receptor_status=NEGATIVE,
+        her2_status=NEGATIVE,
+        hr_status='HR+',
+        derivation_version=68,
+    )
+    previous = {
+        'estrogen_receptor_status': 'ER positive?',
+        'progesterone_receptor_status': NEGATIVE,
+    }
+    record.estrogen_receptor_status = None
+    record.save(update_fields=['estrogen_receptor_status'])
+    recompute_patient_record_fields(
+        record,
+        changed_fields={'estrogen_receptor_status'},
+        previous_values=previous,
+    )
+    assert record.hr_status is None
+
+
+def test_direct_edit_keeps_explicit_hr_beside_pre_contract_raw_label():
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+
+    record = PatientRecordFactory(
+        estrogen_receptor_status='Estrogen receptor positive tumor',
+        progesterone_receptor_status=NEGATIVE,
+        her2_status=NEGATIVE,
+        hr_status='HR+',
+        derivation_version=68,
+    )
+    previous = {
+        'estrogen_receptor_status': 'Estrogen receptor positive tumor',
+        'progesterone_receptor_status': NEGATIVE,
+    }
+    record.estrogen_receptor_status = None
+    record.save(update_fields=['estrogen_receptor_status'])
+    recompute_patient_record_fields(
+        record,
+        changed_fields={'estrogen_receptor_status'},
+        previous_values=previous,
+    )
+    assert record.hr_status == 'HR+'
 
 
 def test_clearing_last_inconclusive_receptor_clears_derived_unknown_hr():

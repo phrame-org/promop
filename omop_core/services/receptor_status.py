@@ -6,6 +6,14 @@ collapsing it into a generic ``Positive`` (promop#2864): ``Positive``,
 ``Negative``, ``Equivocal`` and ``Unknown``. HER2 has its own ``HER2-low``
 answer, distinct from ``Equivocal``.
 
+Normalization is a safe fallback to an exact closed vocabulary (promop#3340):
+only canonical/legacy labels, explicit receptor-scoped aliases, explicit
+postfix labels (``Negative for ER``) and exact separator-dash uncertainty
+forms (``ER - unknown``, ``HER2 - equivocal``) normalize. Everything else --
+free-text report prose, mixed axes, mixed signs, negated/absent/control/
+mutation statements, foreign markers and assay qualifiers -- is preserved
+title-cased instead of guessed. See ``docs/DERIVATION_CHANGELOG.md`` version 71.
+
 The helpers here are shared by the OMOP reader, the curated mapping refresh,
 the record derivation and the HR/TNBC calculations, so a label written by the
 editor, an imported fact and a legacy value all read back the same way.
@@ -51,215 +59,207 @@ HER2_CHOICES = (
 
 _SPACE_RE = re.compile(r'[\s_]+')
 _DASH_RE = re.compile(r'[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]')
-_LOW_PHRASE_RE = re.compile(r'\b(?:low\s+(?:expression|exp|positive))\b')
-_HIGH_PHRASE_RE = re.compile(r'\b(?:high\s+(?:expression|exp|positive))\b')
-_PUNCTUATION_RE = re.compile(r'[():]')
-_AXIS_PREFIX_RE = re.compile(r'^(er|pr|her2)\b')
-_AXIS_WORD_RE = re.compile(r'\b(er|pr|her2)\b')
-_AXIS_MENTION_RE = re.compile(
-    r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2|pgr|esr1|er|pr)\b')
-_RECEPTOR_AXIS_PATTERN = r'her[\s-]?2(?:[\s/-]*neu)?|erbb2|pgr|esr1|er|pr'
-_SIGNED_POSITIVE_RE = re.compile(
-    rf'\b(?:{_RECEPTOR_AXIS_PATTERN})\s*\+')
-_SIGNED_NEGATIVE_RE = re.compile(
-    rf'\b(?:{_RECEPTOR_AXIS_PATTERN})-(?!\w)')
-_MIXED_SIGN_RE = re.compile(r'\+\s*/\s*-|-\s*/\s*\+')
-_RESULT_WORD_RE = re.compile(
-    r'\b(?:positive|negative|equivocal|unknown|low|high)\b')
-_TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
+_AXIS_ALIAS_RE = re.compile(
+    r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2)\b')
+_PGR_RE = re.compile(r'\bpgr\b')
+_ESR1_RE = re.compile(r'\besr1\b')
+_ER_SPELLED_RE = re.compile(r'\b(?:estrogen|oestrogen)\s+receptor\b')
+_PR_SPELLED_RE = re.compile(r'\bprogesterone\s+receptor\b')
+_HER2_SPELLED_RE = re.compile(
+    r'\bhuman\s+epidermal\s+growth\s+factor(?:\s+receptor)?\s+2\b')
+_POSTFIX_RE = re.compile(
+    r'^(?P<label>.+?) (?:for|in) (?:the )?'
+    r'(?P<axis>er|pr|her2)(?: receptor)?$')
+_MORPH_HYPHEN_RE = re.compile(r'^[a-z0-9]+(?:-[a-z0-9]+)+$')
 
-_LOW_ALIASES = frozenset({
-    'positive with low expression',
-    'positive low expression',
-    'positive low',
-    'er+ with low expression',
-    'pr+ with low expression',
-    'er+ low expression',
-    'pr+ low expression',
-    'er plus with low expression',
-    'pr plus with low expression',
-    'er plus with low exp',
-    'pr plus with low exp',
-    'er plus low expression',
-    'pr plus low expression',
-    'er+ low',
-    'pr+ low',
-})
-_HIGH_ALIASES = frozenset({
-    'positive with high expression',
-    'positive with hi expression',
-    'positive high expression',
-    'positive high',
-    'er+ with high expression',
-    'pr+ with high expression',
-    'er+ with hi expression',
-    'pr+ with hi expression',
-    'er+ high expression',
-    'pr+ high expression',
-    'er plus with high expression',
-    'pr plus with high expression',
-    'er plus with hi expression',
-    'pr plus with hi expression',
-    'er plus with hi exp',
-    'pr plus with hi exp',
-    'er plus high expression',
-    'pr plus high expression',
-    'er+ high',
-    'pr+ high',
-})
-_HER2_LOW_ALIASES = frozenset({
-    'her2 low',
-    'her2 low expression',
-})
-_POSITIVE_ALIASES = frozenset({
-    'positive',
-    'er+',
-    'pr+',
-    'her2+',
-    'er plus',
-    'pr plus',
-    'her2 plus',
-})
-_NEGATIVE_ALIASES = frozenset({
-    'negative',
-    'er-',
-    'pr-',
-    'her2-',
-    'er minus',
-    'pr minus',
-    'her2 minus',
-})
-_EQUIVOCAL_ALIASES = frozenset({
-    'equivocal',
-    'indeterminate',
-})
-_UNKNOWN_ALIASES = frozenset({
-    'unknown',
-})
+_NEUTRAL_ANSWERS = {
+    'positive': POSITIVE,
+    'negative': NEGATIVE,
+    'equivocal': EQUIVOCAL,
+    'indeterminate': EQUIVOCAL,
+    'unknown': UNKNOWN,
+    'low positive': POSITIVE_LOW,
+    'high positive': POSITIVE_HIGH,
+    'positive with low expression': POSITIVE_LOW,
+    'positive with low exp': POSITIVE_LOW,
+    'positive low expression': POSITIVE_LOW,
+    'positive low': POSITIVE_LOW,
+    'positive with high expression': POSITIVE_HIGH,
+    'positive with hi expression': POSITIVE_HIGH,
+    'positive high expression': POSITIVE_HIGH,
+    'positive high': POSITIVE_HIGH,
+}
+
+
+def _build_aliases() -> dict[str, tuple[str, str | None]]:
+    aliases: dict[str, tuple[str, str | None]] = {
+        key: (answer, None) for key, answer in _NEUTRAL_ANSWERS.items()
+    }
+    for axis in (ER, PR):
+        aliases.update({
+            f'{axis}+': (POSITIVE, axis),
+            f'{axis} plus': (POSITIVE, axis),
+            f'{axis} positive': (POSITIVE, axis),
+            f'{axis}-': (NEGATIVE, axis),
+            f'{axis} minus': (NEGATIVE, axis),
+            f'{axis} negative': (NEGATIVE, axis),
+            f'{axis} low positive': (POSITIVE_LOW, axis),
+            f'{axis} high positive': (POSITIVE_HIGH, axis),
+            f'{axis}+ with low expression': (POSITIVE_LOW, axis),
+            f'{axis}+ with low exp': (POSITIVE_LOW, axis),
+            f'{axis}+ low expression': (POSITIVE_LOW, axis),
+            f'{axis}+ low': (POSITIVE_LOW, axis),
+            f'{axis} plus with low expression': (POSITIVE_LOW, axis),
+            f'{axis} plus with low exp': (POSITIVE_LOW, axis),
+            f'{axis} plus low expression': (POSITIVE_LOW, axis),
+            f'{axis} plus low exp': (POSITIVE_LOW, axis),
+            f'{axis}+ with high expression': (POSITIVE_HIGH, axis),
+            f'{axis}+ with high exp': (POSITIVE_HIGH, axis),
+            f'{axis}+ with hi expression': (POSITIVE_HIGH, axis),
+            f'{axis}+ with hi exp': (POSITIVE_HIGH, axis),
+            f'{axis}+ high expression': (POSITIVE_HIGH, axis),
+            f'{axis}+ high': (POSITIVE_HIGH, axis),
+            f'{axis} plus with high expression': (POSITIVE_HIGH, axis),
+            f'{axis} plus with high exp': (POSITIVE_HIGH, axis),
+            f'{axis} plus with hi expression': (POSITIVE_HIGH, axis),
+            f'{axis} plus with hi exp': (POSITIVE_HIGH, axis),
+            f'{axis} plus high expression': (POSITIVE_HIGH, axis),
+            f'{axis} plus high': (POSITIVE_HIGH, axis),
+            f'{axis} positive with low expression': (POSITIVE_LOW, axis),
+            f'{axis} positive with high expression': (POSITIVE_HIGH, axis),
+            f'{axis} positive low expression': (POSITIVE_LOW, axis),
+            f'{axis} positive high expression': (POSITIVE_HIGH, axis),
+        })
+    aliases.update({
+        'her2+': (POSITIVE, HER2),
+        'her2 plus': (POSITIVE, HER2),
+        'her2 positive': (POSITIVE, HER2),
+        'her2-': (NEGATIVE, HER2),
+        'her2 minus': (NEGATIVE, HER2),
+        'her2 negative': (NEGATIVE, HER2),
+        'her2 low': (HER2_LOW, HER2),
+        'her2 low expression': (HER2_LOW, HER2),
+        'her2 (low)': (HER2_LOW, HER2),
+        'her2: low': (HER2_LOW, HER2),
+    })
+    for axis in (ER, PR, HER2):
+        for label, answer in (
+            ('unknown', UNKNOWN),
+            ('equivocal', EQUIVOCAL),
+            ('indeterminate', EQUIVOCAL),
+        ):
+            aliases[f'{axis} {label}'] = (answer, axis)
+            # A dash before an uncertainty label is a separator, not a
+            # negative sign (HER2- equivocal, ER- unknown).
+            aliases[f'{axis}- {label}'] = (answer, axis)
+    return aliases
+
+
+_ALIASES = _build_aliases()
 
 
 def _folded(text: str) -> str:
-    """Fold dashes, separators and case for matching labels and legacy titles."""
+    """Fold case, separators, dashes and explicit receptor aliases."""
     folded = ' '.join(_SPACE_RE.sub(' ', text.strip().casefold()).split())
-    return _DASH_RE.sub('-', folded)
+    folded = _DASH_RE.sub('-', folded)
+    folded = _AXIS_ALIAS_RE.sub(HER2, folded)
+    folded = _PGR_RE.sub(PR, folded)
+    folded = _ESR1_RE.sub(ER, folded)
+    folded = _ER_SPELLED_RE.sub(ER, folded)
+    folded = _PR_SPELLED_RE.sub(PR, folded)
+    folded = _HER2_SPELLED_RE.sub(HER2, folded)
+    return folded
 
 
-def _has_word(folded: str, word: str) -> bool:
-    return re.search(rf'\b{re.escape(word)}\b', folded) is not None
+def _strip_outer_parens(text: str) -> str:
+    """Strip parentheses that wrap the whole label, e.g. ``(HER2-low)``."""
+    result = text.strip()
+    while result.startswith('(') and result.endswith(')'):
+        depth = 0
+        wraps_all = True
+        for index, char in enumerate(result):
+            if char == '(':
+                depth += 1
+            elif char == ')':
+                depth -= 1
+                if depth == 0 and index != len(result) - 1:
+                    wraps_all = False
+                    break
+        if not wraps_all or depth != 0:
+            break
+        result = result[1:-1].strip()
+    return result
 
 
-def _her2_low_key(folded: str) -> str:
-    """Fold hyphens and label punctuation so ``(HER2-low)`` is its answer."""
-    without_hyphens = folded.replace('-', ' ')
-    return ' '.join(_PUNCTUATION_RE.sub(' ', without_hyphens).split())
+def _label_key(folded: str) -> str:
+    """Normalize a folded label into the exact closed-vocabulary key.
+
+    Whitespace around a signed ``+``/``-`` attaches to its axis token so
+    ``ER +`` and ``ER+`` compare alike, and morphological hyphens inside a
+    token (``ER-positive``, ``high-expression``, ``HER2-low``) become spaces.
+    A dash kept as its own token before an answer is attached to the axis
+    (``ER - unknown`` -> ``er- unknown``), where only the explicit
+    separator-dash uncertainty aliases match; ``ER- positive`` stays distinct
+    from ``ER positive`` and is preserved.
+    """
+    tokens = _strip_outer_parens(folded).split()
+    normalized: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in ('+', '-') and normalized and normalized[-1] in (ER, PR, HER2):
+            normalized[-1] += token
+        elif (token in (ER, PR, HER2) and index + 1 < len(tokens)
+              and tokens[index + 1] in ('+', '-')):
+            normalized.append(token + tokens[index + 1])
+            index += 1
+        elif token in ('er-', 'pr-', 'her2-'):
+            normalized.append(token)
+        elif _MORPH_HYPHEN_RE.match(token):
+            normalized.extend(token.split('-'))
+        else:
+            normalized.append(token)
+        index += 1
+    return ' '.join(normalized)
 
 
-def _is_her2_low(folded: str) -> bool:
-    for candidate in (folded, _TRAILING_PAREN_RE.sub('', folded)):
-        candidate = _TERMINAL_PUNCT_RE.sub('', candidate.strip()).strip()
-        if _her2_low_key(candidate) in _HER2_LOW_ALIASES:
-            return True
-    return False
+def _allowed_for_kind(answer: str, kind: str | None) -> bool:
+    if kind == HER2:
+        return answer in HER2_CHOICES
+    if kind in (ER, PR):
+        return answer in ER_PR_CHOICES
+    return answer in set(ER_PR_CHOICES) | set(HER2_CHOICES)
 
 
-def _strip_qualifier(folded: str) -> str:
-    """Drop a trailing parenthetical assay qualifier for exact label checks."""
-    cleaned = _TRAILING_PAREN_RE.sub('', folded.strip())
-    return _TERMINAL_PUNCT_RE.sub('', cleaned).strip()
-
-
-def _canonical_from_axis_text(folded: str, kind: str | None) -> str | None:
-    """Read a label that mentions at most one receptor axis."""
-    if kind in (None, HER2) and _is_her2_low(folded):
-        return HER2_LOW
-    mixed_sign = _MIXED_SIGN_RE.search(folded)
-    if mixed_sign and not _RESULT_WORD_RE.search(folded[:mixed_sign.start()]):
-        # The +/- pair is the receptor result itself, not a later assay note.
-        return None
-    phrase_folded = ' '.join(folded.replace('-', ' ').split())
-    positive_present = (
-        _has_word(folded, 'positive')
-        or _has_word(folded, 'plus')
-        or folded.startswith(('er+', 'pr+'))
-        or _SIGNED_POSITIVE_RE.search(folded) is not None
-    )
-    negative_present = (
-        _has_word(folded, 'negative')
-        or _has_word(folded, 'minus')
-        or _SIGNED_NEGATIVE_RE.search(folded) is not None
-    )
-    if positive_present and negative_present:
-        return None
-    if kind != HER2:
-        if (_alias_in(folded, _LOW_ALIASES, kind)
-                or _alias_in(phrase_folded, _LOW_ALIASES, kind)
-                or (_LOW_PHRASE_RE.search(phrase_folded)
-                    and positive_present)):
-            return POSITIVE_LOW
-        if (_alias_in(folded, _HIGH_ALIASES, kind)
-                or _alias_in(phrase_folded, _HIGH_ALIASES, kind)
-                or (_HIGH_PHRASE_RE.search(phrase_folded)
-                    and positive_present)):
-            return POSITIVE_HIGH
-    if (_alias_in(folded, _POSITIVE_ALIASES, kind)
-            or _has_word(folded, 'positive')):
-        return POSITIVE
-    if (_alias_in(folded, _NEGATIVE_ALIASES, kind)
-            or _has_word(folded, 'negative')):
-        return NEGATIVE
-    if folded in _EQUIVOCAL_ALIASES or _has_word(folded, 'equivocal'):
-        return EQUIVOCAL
-    if folded in _UNKNOWN_ALIASES or _has_word(folded, 'unknown'):
-        return UNKNOWN
+def _answer_for_key(key: str, kind: str | None) -> str | None:
+    alias = _ALIASES.get(key)
+    if alias is not None:
+        answer, axis = alias
+        if axis is not None and kind is not None and axis != kind:
+            return None
+        if not _allowed_for_kind(answer, kind):
+            return None
+        return answer
+    postfix = _POSTFIX_RE.match(key)
+    if postfix is not None:
+        axis = postfix.group('axis')
+        if kind is not None and axis != kind:
+            return None
+        answer = _NEUTRAL_ANSWERS.get(postfix.group('label').strip())
+        if answer is not None and _allowed_for_kind(answer, kind):
+            return answer
     return None
-
-
-def _canonical_from_unlabelled(folded: str, kind: str | None) -> str | None:
-    """Read a receptor-neutral label only through the explicit vocabulary."""
-    clean = _strip_qualifier(folded)
-    phrase_folded = ' '.join(clean.replace('-', ' ').split())
-    if kind in (None, HER2) and _is_her2_low(clean):
-        return HER2_LOW
-    if kind != HER2:
-        if (_alias_in(clean, _LOW_ALIASES, kind)
-                or _alias_in(phrase_folded, _LOW_ALIASES, kind)):
-            return POSITIVE_LOW
-        if (_alias_in(clean, _HIGH_ALIASES, kind)
-                or _alias_in(phrase_folded, _HIGH_ALIASES, kind)):
-            return POSITIVE_HIGH
-    if _alias_in(clean, _POSITIVE_ALIASES, kind):
-        return POSITIVE
-    if _alias_in(clean, _NEGATIVE_ALIASES, kind):
-        return NEGATIVE
-    if clean in _EQUIVOCAL_ALIASES:
-        return EQUIVOCAL
-    if clean in _UNKNOWN_ALIASES:
-        return UNKNOWN
-    return None
-
-
-def _prefix_axis(folded: str) -> str | None:
-    """The receptor an axis-specific label names, e.g. ``er_plus`` or ``HER2-``."""
-    match = _AXIS_PREFIX_RE.match(folded)
-    return match.group(1) if match else None
-
-
-def _alias_in(folded: str, aliases: frozenset[str], kind: str | None) -> bool:
-    """Whether *folded* is an alias for *kind* (or an axis-neutral alias)."""
-    if folded not in aliases:
-        return False
-    axis = _prefix_axis(folded)
-    return axis is None or kind is None or axis == kind
 
 
 def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     """Return the canonical receptor answer for *raw*, or None for blank.
 
-    The migration inputs from 0196/0197 (``ER+ with low expression``,
-    ``HER2 low``, uppercase values, ``Indeterminate``) keep their meaning
-    instead of being collapsed to a generic Positive/Equivocal. Values the
-    canonical set does not know are preserved (title-cased), as before.
+    Only the exact closed vocabulary and explicit aliases normalize. Any
+    other text, including free-text report prose, mixed axes, mixed signs,
+    negated staining, mutation/fusion statements and assay controls, is
+    preserved title-cased. Values the canonical set does not know are
+    preserved as before.
     """
     if raw is None:
         return None
@@ -268,26 +268,11 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     text = raw.strip()
     if not text:
         return None
+    if '?' in text:
+        # A question mark states uncertainty; do not normalize a guessed answer.
+        return text.title()
     folded = _TERMINAL_PUNCT_RE.sub('', _folded(text).strip()).strip()
-    if ';' in folded:
-        # Mixed report text is preserved, not guessed.
-        return text.title()
-    if len(_AXIS_MENTION_RE.findall(folded)) > 1:
-        # Repeated or mixed receptor mentions state no single-field answer.
-        return text.title()
-    axis_mentions = set(_AXIS_WORD_RE.findall(folded))
-    if len(axis_mentions) > 1:
-        # A label naming several receptors states no single-field answer.
-        return text.title()
-    if axis_mentions:
-        axis = next(iter(axis_mentions))
-        if kind is not None and axis != kind:
-            return text.title()
-        match = _AXIS_WORD_RE.search(folded)
-        scope = folded[match.start():] if match else folded
-        answer = _canonical_from_axis_text(scope, kind)
-    else:
-        answer = _canonical_from_unlabelled(folded, kind)
+    answer = _answer_for_key(_label_key(folded), kind)
     return answer if answer is not None else text.title()
 
 

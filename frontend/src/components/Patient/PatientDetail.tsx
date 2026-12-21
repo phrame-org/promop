@@ -48,6 +48,7 @@ import { useCustomPatientFields } from "@/hooks/useCustomPatientFields";
 import { ADDED_FIELDS, addedFieldNames, mergeAddedFields, pickAddedFields } from "@/utils/addedFieldEdits";
 import { canViewMappings, isOwnRecord } from "@/utils/roles";
 import { deriveHrStatus, deriveTnbcStatus, legacyDeriveHrStatus } from "@/utils/receptorStatus";
+import { legacyPreContractHrStatus } from "@/utils/receptorStatusLegacy";
 
 const RECEPTOR_INPUT_FIELDS = [
   "estrogen_receptor_status",
@@ -1028,7 +1029,9 @@ export default function PatientDetail({
           && (savedRecord?.derived_at != null || savedVersion > 1);
         const staleLegacy = legacyDerivation && differs
           && savedHr === legacyDeriveHrStatus(savedEr, savedPr);
-        const explicitSaved = differs && !staleLegacy;
+        const stalePreContract = savedVersion < 71 && differs
+          && savedHr === legacyPreContractHrStatus(savedEr, savedPr);
+        const explicitSaved = differs && !staleLegacy && !stalePreContract;
         const derivedHr = deriveHrStatus(er, pr);
         if (explicitSaved && (derivedHr === null || derivedHr === "Unknown")) {
           updated.hr_status = savedHr;
