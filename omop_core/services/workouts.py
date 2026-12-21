@@ -232,14 +232,12 @@ def store(person, drafts) -> int:
 MERGE_OVERLAP = 0.5
 
 
-def _same_activity(a: str, b: str) -> bool:
-    return a == b or 'other' in (a, b)
-
-
 def _same_workout(longest, row) -> bool:
-    """Whether ``row`` is the session ``longest`` (a group's longest member) recorded by another device."""
-    if not _same_activity(longest.activity_type, row.activity_type):
-        return False
+    """Whether ``row`` is the session ``longest`` (a group's longest member) recorded by another device.
+
+    Only the overlap in time says so: devices name one activity differently
+    (Whoop's Weightlifting is Oura's Strength Training).
+    """
     covered = (min(longest.end, row.end) - max(longest.start, row.start)).total_seconds() / 60.0
     return covered > 0 and covered >= MERGE_OVERLAP * min(longest.duration_minutes, row.duration_minutes)
 
@@ -254,10 +252,7 @@ def _group(rows) -> list[list]:
     for row in sorted(rows, key=lambda w: (w.start, w.pk)):
         for group in groups:
             longest = max(group, key=lambda w: w.duration_minutes)
-            # The group's activity is its first specific one: an `other` longest member must not let any kind in.
-            kind = next((m.activity_type for m in group if m.activity_type != 'other'), 'other')
-            if (all(m.source != row.source for m in group) and _same_activity(kind, row.activity_type)
-                    and _same_workout(longest, row)):
+            if all(m.source != row.source for m in group) and _same_workout(longest, row):
                 group.append(row)
                 break
         else:
@@ -265,8 +260,17 @@ def _group(rows) -> list[list]:
     return groups
 
 
+def _metric_count(w) -> int:
+    """How many of the figures a recording carries."""
+    return sum(getattr(w, name) is not None
+               for name in ('distance_km', 'active_energy_kcal', 'avg_heart_rate', 'max_heart_rate'))
+
+
 def _merged(group) -> dict:
-    """One workout from a group: the longest member's times, every device, the superset of the figures."""
+    """One workout from a group: the longest member's times, every device, the superset of the figures.
+
+    The activity is named by the recording with the most figures (the longest on a tie).
+    """
     ordered = sorted(group, key=lambda w: (-w.duration_minutes, w.source, w.pk))
     lead = ordered[0]
 
@@ -277,7 +281,8 @@ def _merged(group) -> dict:
         values = [getattr(w, name) for w in ordered if getattr(w, name) is not None]
         return max(values) if values else None
 
-    kind = next((w.activity_type for w in ordered if w.activity_type != 'other'), 'other')
+    richest = sorted(ordered, key=lambda w: -_metric_count(w))     # stable: the longest first among equals
+    kind = next((w.activity_type for w in richest if w.activity_type != 'other'), 'other')
     sources = []
     for w in ordered:
         if all(w.source != s['source'] for s in sources):

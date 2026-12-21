@@ -27,6 +27,11 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
 
 ### Changed
 
+- **Devices that name an activity differently are still one workout** (#3356) — a session counts as
+  recorded twice when two devices' recordings overlap by at least half of the shorter one, whatever each
+  called it (Whoop's Weightlifting and Oura's Strength Training). The workout takes the name of the
+  recording with the most figures (distance, energy, average and max heart rate), the longest on a tie.
+
 - **A workout recorded by several devices is one workout** (#3313) — sessions of the same
   activity from different sources that overlap by at least half of the shorter one are listed once. It
   names every device (`sources`; `source` and `source_label` stay the longest recording's), takes the longest

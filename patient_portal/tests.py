@@ -36916,13 +36916,20 @@ class OpenWearablesEndpointTest(TestCase):
             ('Apple', 'a1', 'cycling', 5, 50, {'avg_heart_rate': 133.0, 'distance_km': 20.0}))
         self.assertEqual((one['source'], one['avg_heart_rate'], one['distance_km']), ('Garmin', 133.0, 20.0))
 
-    def test_sessions_that_do_not_overlap_or_differ_in_kind_stay_apart(self):
+    def test_sessions_that_do_not_overlap_stay_apart(self):
         rows = self._workout_rows(
             ('Garmin', 'g1', 'running', 0, 30, {}),
             ('Apple', 'a1', 'running', 120, 30, {}),      # later the same day
-            ('Apple', 'a2', 'yoga', 0, 30, {}),           # same time, another activity
             ('Oura', 'o1', 'running', 25, 30, {}))        # touches the end only
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 3)
+
+    def test_devices_that_name_one_session_differently_are_one_workout(self):
+        # #3356: Whoop's Weightlifting and Oura's Strength Training; the name follows the richer recording.
+        [one] = self._workout_rows(
+            ('Whoop', 'w1', 'weightlifting', 0, 55, {'avg_heart_rate': 118.0, 'max_heart_rate': 151.0}),
+            ('Oura', 'o1', 'strength_training', 1, 52, {}))
+        self.assertEqual((one['activity_type'], one['activity_label'], len(one['sources'])),
+                         ('weightlifting', 'Weightlifting', 2))
 
     def test_two_sessions_of_one_device_are_never_merged(self):
         rows = self._workout_rows(
@@ -36936,12 +36943,13 @@ class OpenWearablesEndpointTest(TestCase):
             ('Garmin', 'g1', 'swimming', 0, 32, {}))
         self.assertEqual((one['activity_type'], len(one['sources'])), ('swimming', 2))
 
-    def test_an_unclassified_longest_session_does_not_let_another_activity_in(self):
-        rows = self._workout_rows(
+    def test_a_third_session_that_only_overlaps_the_longest_joins_it(self):
+        # Overlap with the group's longest recording is the whole test, whatever the activity is called.
+        [one] = self._workout_rows(
             ('Apple', 'a1', 'other', 0, 60, {}),
             ('Garmin', 'g1', 'running', 5, 30, {}),
             ('Oura', 'o1', 'cycling', 40, 20, {}))
-        self.assertEqual(sorted(w['activity_type'] for w in rows), ['cycling', 'running'])
+        self.assertEqual((one['activity_type'], len(one['sources'])), ('running', 3))
 
     def test_workouts_need_the_phones_own_token(self):
         import uuid

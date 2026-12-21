@@ -118,3 +118,49 @@ def test_garmin_gmt_start_wins_over_the_local_one():
                                      'startTimeGMT': '2026-12-01 12:00:00', 'startTimeLocal': '2026-12-01 07:00:00',
                                      'duration': 1800}])
     assert draft.start == datetime(2026, 12, 1, 12, 0, tzinfo=tz.utc)
+
+
+def _row(source, ext, activity, start, end, **figures):
+    minutes = (end - start).total_seconds() / 60.0
+    return WearableWorkout(person_id=1, source=source, external_id=ext, activity_type=activity,
+                           start=start, end=end, duration_minutes=minutes, **figures)
+
+
+def test_weightlifting_and_strength_training_that_overlap_are_one_workout():
+    # 16 Dec, 11:11am: Whoop calls it Weightlifting, Oura Strength Training.
+    at = lambda h, m: datetime(2026, 12, 16, h, m, tzinfo=tz.utc)  # noqa: E731
+    whoop = _row('Whoop', 'w', 'weightlifting', at(11, 11), at(12, 6), active_energy_kcal=310.0,
+                 avg_heart_rate=118.0, max_heart_rate=151.0)
+    oura = _row('Oura', 'o', 'strength_training', at(11, 12), at(12, 4), active_energy_kcal=290.0)
+    [group] = workouts._group([oura, whoop])
+    merged = workouts._merged(group)
+    assert [s['source'] for s in merged['sources']] == ['Whoop', 'Oura']
+    assert merged['activity_type'] == 'weightlifting'      # Whoop has the most figures
+    assert merged['activity_label'] == 'Weightlifting'
+    # And the other way round: the name follows the figures, not the device.
+    oura.avg_heart_rate, oura.max_heart_rate, oura.distance_km = 120.0, 150.0, 0.1
+    assert workouts._merged(workouts._group([oura, whoop])[0])['activity_type'] == 'strength_training'
+
+
+def test_equal_figures_are_named_by_the_longest_recording():
+    at = lambda h, m: datetime(2026, 12, 16, h, m, tzinfo=tz.utc)  # noqa: E731
+    a = _row('Whoop', 'w', 'weightlifting', at(11, 0), at(12, 0), avg_heart_rate=110.0)
+    b = _row('Oura', 'o', 'strength_training', at(11, 5), at(11, 50), avg_heart_rate=112.0)
+    assert workouts._merged(workouts._group([a, b])[0])['activity_type'] == 'weightlifting'
+
+
+def test_other_activity_name_is_not_chosen_over_a_specific_one():
+    at = lambda h, m: datetime(2026, 12, 16, h, m, tzinfo=tz.utc)  # noqa: E731
+    a = _row('Whoop', 'w', 'other', at(11, 0), at(12, 0), avg_heart_rate=110.0, max_heart_rate=140.0)
+    b = _row('Oura', 'o', 'strength_training', at(11, 5), at(11, 50))
+    assert workouts._merged(workouts._group([a, b])[0])['activity_type'] == 'strength_training'
+
+
+def test_sessions_that_do_not_overlap_or_share_a_device_stay_apart():
+    at = lambda h, m: datetime(2026, 12, 16, h, m, tzinfo=tz.utc)  # noqa: E731
+    morning = _row('Whoop', 'w', 'weightlifting', at(7, 0), at(8, 0))
+    later = _row('Oura', 'o', 'strength_training', at(11, 0), at(12, 0))
+    assert len(workouts._group([morning, later])) == 2
+    # Same device, overlapping: two sessions, never one.
+    twin = _row('Whoop', 'w2', 'running', at(7, 10), at(7, 50))
+    assert len(workouts._group([morning, twin])) == 2
