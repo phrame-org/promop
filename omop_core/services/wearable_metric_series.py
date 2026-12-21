@@ -52,6 +52,10 @@ _SUMMED = frozenset({
     'sleep_awake', 'sedentary_time', 'sleep_time_in_bed', 'workout_minutes', 'total_energy',
 })
 
+# The sums that grow through the day, for a reader that must not call a day in progress low:
+# every summed metric but the sleep ones, which are a night's and complete once it is over.
+RUNNING_DAY_METRICS = frozenset(metric for metric in _SUMMED if not metric.startswith('sleep'))
+
 # What each field's number is, in words, for the chart's caption.
 AGGREGATES = {
     'median_daily_steps_30d': 'Median of the days\' step totals',

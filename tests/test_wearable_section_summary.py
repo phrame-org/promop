@@ -199,7 +199,7 @@ def test_a_metric_with_too_few_days_to_compare_still_shows_its_newest(monkeypatc
         'days': [{'date': end.isoformat(), 'value': 3200.0, 'counted': True, 'status': 'accepted'}]})
     monkeypatch.setattr(summary, 'date', type('D', (date,), {'today': staticmethod(lambda: end)}))
     assert summary._recent_change(None, 'median_daily_steps_30d', end) == {
-        'newest_days': [{'days_ago': 0, 'value': 3200.0}]}
+        'newest_days': [{'days_ago': 0, 'value': 3200.0, 'so_far': True}]}
 
 
 def test_who_may_read(world, claude):  # noqa: F811
@@ -212,3 +212,100 @@ def test_who_may_read(world, claude):  # noqa: F811
     # A credential that can be presented without the person is refused.
     assert token_client(world['org_admin']).get(url(world)).status_code == 403
     assert len(claude.calls) == 1
+
+
+def _series_with(monkeypatch, end, rows):
+    from datetime import timedelta
+    days = [{'date': day.isoformat(), 'value': value, 'counted': True, 'status': 'accepted'}
+            for day, value in rows]
+    monkeypatch.setattr(summary.metric_series, 'series', lambda *a, **k: {
+        'window': {'start': (end - timedelta(days=29)).isoformat(), 'end': end.isoformat()},
+        'days': sorted(days, key=lambda day: day['date'])})
+
+
+def _today_is(monkeypatch, day):
+    from datetime import date
+    monkeypatch.setattr(summary, 'date', type('D', (date,), {'today': staticmethod(lambda: day)}))
+
+
+def test_days_ago_is_never_negative_when_the_wearer_is_ahead_of_the_server(monkeypatch):
+    """A wearer ahead of UTC has a day dated after the server's date: it is today, not tomorrow."""
+    from datetime import date, timedelta
+    end = date(2026, 11, 30)
+    _series_with(monkeypatch, end, [(end + timedelta(days=1), 9000.0), (end, 4000.0)])
+    _today_is(monkeypatch, end)
+    days = summary._recent_change(None, 'median_daily_steps_30d', end)['newest_days']
+    assert [day['days_ago'] for day in days] == [0, 0]
+
+
+def test_the_newest_day_of_a_running_total_is_marked_so_far(monkeypatch):
+    """A wearer behind UTC at 6pm has a running day the server dates yesterday: still marked, not "yesterday"."""
+    from datetime import date, timedelta
+    end = date(2026, 11, 30)
+    _series_with(monkeypatch, end, [(end - timedelta(days=2), 5000.0), (end - timedelta(days=1), 6000.0),
+                                    (end, 1200.0)])
+    for server_today in (end, end + timedelta(days=1)):
+        _today_is(monkeypatch, server_today)
+        days = summary._recent_change(None, 'median_daily_steps_30d', end)['newest_days']
+        assert days[0].get('so_far') is True, server_today
+        assert 'so_far' not in days[1] and 'so_far' not in days[2]
+    # A newest day that is two days old is complete: not a running day.
+    _today_is(monkeypatch, end + timedelta(days=2))
+    assert 'so_far' not in summary._recent_change(None, 'median_daily_steps_30d', end)['newest_days'][0]
+
+
+@pytest.mark.parametrize('field', ['sleep_duration_hours_avg_30d', 'resting_heart_rate_avg_30d',
+                                   'time_in_bed_hours_avg_30d'])
+def test_a_night_and_a_mean_are_never_marked_so_far(monkeypatch, field):
+    from datetime import date
+    end = date(2026, 11, 30)
+    _series_with(monkeypatch, end, [(end, 6.0)])
+    _today_is(monkeypatch, end)
+    assert summary._recent_change(None, field, end)['newest_days'] == [{'days_ago': 0, 'value': 6.0}]
+
+
+@pytest.mark.parametrize('field', ['median_daily_steps_30d', 'distance_km_per_day_30d',
+                                   'total_energy_per_day_30d', 'workout_minutes_per_day_30d'])
+def test_every_total_that_grows_through_the_day_is_a_running_total(field):
+    if field in wearable_metric_series.FIELD_METRICS:
+        assert wearable_metric_series.FIELD_METRICS[field][0] in wearable_metric_series.RUNNING_DAY_METRICS
+
+
+def test_sleep_sums_are_not_running_totals():
+    assert {'sleep_duration', 'sleep_awake', 'sleep_time_in_bed'}.isdisjoint(
+        wearable_metric_series.RUNNING_DAY_METRICS)
+    assert {'steps', 'distance', 'flights_climbed', 'active_energy', 'total_energy', 'sedentary_time',
+            'workout_minutes'} <= wearable_metric_series.RUNNING_DAY_METRICS
+
+
+def test_the_prompt_says_what_a_running_gap_or_stale_day_means():
+    system = summary._SYSTEM
+    for phrase in ('so_far true', 'never call it low', "server's clock", 'never "last night"',
+                   'not always consecutive', 'never blame or alarm'):
+        assert phrase in system, phrase
+    assert 'too little' not in system and 'no movement yesterday' not in system
+
+
+def test_a_note_written_on_an_earlier_day_is_not_served_the_next_day(world, claude, monkeypatch):  # noqa: F811
+    """Its 30-day figures are unchanged, so the digest matches: the day it names does not."""
+    from datetime import date, timedelta
+    set_values(world, resting_heart_rate_avg_30d=58)
+    client_as(world['org_admin']).get(url(world))
+    client_as(world['org_admin']).get(url(world))
+    assert len(claude.calls) == 1
+    tomorrow = date.today() + timedelta(days=1)
+    monkeypatch.setattr(summary, 'date', type('D', (date,), {'today': staticmethod(lambda: tomorrow)}))
+    client_as(world['org_admin']).get(url(world))
+    assert len(claude.calls) == 2
+
+
+def test_the_payload_carries_so_far_and_days_ago_only(world, claude, monkeypatch):  # noqa: F811
+    """End to end: the newest days reach the model as days_ago, value and the so_far mark, nothing else."""
+    from datetime import date
+    set_values(world, median_daily_steps_30d=4000)
+    today = date.today()
+    _series_with(monkeypatch, today, [(today, 800.0)])
+    client_as(world['org_admin']).get(url(world))
+    body = json.loads(claude.calls[0]['messages'][0]['content'])
+    metric = body['metrics'][0]
+    assert metric['newest_days'] == [{'days_ago': 0, 'value': 800.0, 'so_far': True}]
