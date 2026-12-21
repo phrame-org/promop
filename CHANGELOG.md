@@ -8,6 +8,12 @@ All notable changes to PRomop are documented here.
 
 ### Fixed
 
+- **The phone summary says when data last arrived** (#3366) — `wearable-summary/` sent only
+  `last_sync_at`, which is the last day of the 30-day window at midnight, and the phone apps
+  showed it as "Last sync 00:00" in the afternoon. It now also sends `last_received_at`: the
+  newest of the connected accounts' own times (a Garmin push or key sync, an Oura, WHOOP or
+  phone sync, whether or not it brought new values) and the newest file upload. `last_sync_at`
+  is unchanged.
 - **A connected WHOOP account is read in the background** (#3367) — WHOOP pushes nothing, and
   only Oura had a scheduled read, so a patient who used only the phone app saw no new WHOOP
   days or workouts until they opened the website's Wearables tab or tapped Sync. The worker

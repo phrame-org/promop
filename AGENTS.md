@@ -2279,6 +2279,7 @@ in `omop_core/services/open_wearables.py`, routes in
 | `POST sdk/users/<user_id>/sync` | the SDK | a batch of records, sleep stages and workouts; 202 |
 | `GET sdk/users/<user_id>/sync/status` | the SDK | `{provider, historicalSyncCompleted: null, syncedUntil, dataTypes: []}` |
 | `POST sdk/users/<user_id>/logs` | the SDK | accepted and dropped unread |
+| `GET sdk/users/<user_id>/wearable-summary/` | the app | `{last_sync_at, last_received_at, coverage_ratio, metrics}`: every 30-day value on the Wearables tab with its daily series. `last_sync_at` is `wearable_last_sync_at`, the **last day of the 30-day window at midnight**, a day and not a time; `last_received_at` is when a source was last read or last sent, new values or not (#3366, `_last_received`): the newest of the Garmin connection's `last_push_at`, the saved Garmin Connect key's `last_used_at`, the Oura, WHOOP and phone connections' `last_sync_at`, and the newest `WearableUpload` (every file upload and key sync leaves one); null when nothing has arrived. It can step back when an account is disconnected or connected again, since the times live on the connections |
 | `DELETE users/<user_id>/connections/<provider>` | the SDK | the user signed out in the app: that phone's tokens stop |
 
 The SDK's paths are Open Wearables' own, to the letter, and answer with or
