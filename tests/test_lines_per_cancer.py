@@ -401,12 +401,18 @@ def test_patch_cannot_use_a_spoofed_disease_outcome_catalog():
 
 def test_patch_uses_an_installed_secondary_cancers_outcome_catalog():
     from omop_core.models import (
-        ConditionOccurrence, Disease, TherapyOutcome,
+        Disease, DiseaseCategoryChoice, DiseaseCategoryMapping, TherapyOutcome,
     )
     from tests.factories import ConditionOccurrenceFactory, ConceptFactory
 
     drugs = _concepts()
     record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    DiseaseCategoryChoice.objects.get_or_create(
+        code='PC', defaults={'label': 'Prostate Cancer'})
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Malignant neoplasm of prostate', category='PC')
+    from omop_core.services.patient_record_service import invalidate_category_titles_cache
+    invalidate_category_titles_cache()
     Disease.objects.create(code='PROSTATE-TEST', title='Prostate Cancer')
     outcome = TherapyOutcome.objects.create(
         code='CR-PROSTATE', title='Complete Response', value='Complete Response')
@@ -415,8 +421,9 @@ def test_patch_uses_an_installed_secondary_cancers_outcome_catalog():
         ConditionOccurrenceFactory(
             person=record.person,
             condition_concept=ConceptFactory(
-                concept_name='Prostate Cancer', concept_code='C61-TEST'),
-            condition_source_value='Prostate Cancer',
+                concept_name='Malignant neoplasm of prostate',
+                concept_code='C61-TEST'),
+            condition_source_value='Malignant neoplasm of prostate',
         )
     line = author_therapy_line(
         record.person, line_number=1, drugs=[_drug(drugs, 'bicalutamide')],
@@ -434,3 +441,45 @@ def test_patch_uses_an_installed_secondary_cancers_outcome_catalog():
     assert Observation.objects.get(
         person=record.person, observation_event_id=line.episode.episode_id,
         observation_source_value='LOT-1-outcome').value_as_string == 'Complete Response'
+
+
+def test_patch_date_only_works_with_a_long_stored_diagnosis():
+    drugs = _concepts()
+    long_disease = 'Smoldering Multiple Myeloma ' + ('x' * 120)
+    record = PatientRecordFactory(disease=long_disease)
+    line = author_therapy_line(
+        record.person, line_number=1, drugs=[_drug(drugs, 'lenalidomide')],
+        start_date=date(2024, 4, 1))
+    staff = get_user_model().objects.create_user(
+        email='lot-long-diagnosis@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    response = client.patch(f'/api/v1/therapy-lines/{line.episode.episode_id}/', {
+        'end_date': '2024-06-01',
+    }, format='json')
+
+    assert response.status_code == 200, response.data
+    assert Episode.objects.get(pk=line.episode.episode_id).episode_end_date == date(2024, 6, 1)
+
+
+def test_patch_without_a_line_diagnosis_rejects_a_supplied_disease():
+    drugs = _concepts()
+    record = PatientRecordFactory(disease='')
+    line = author_therapy_line(
+        record.person, line_number=1, drugs=[_drug(drugs, 'lenalidomide')],
+        start_date=date(2024, 4, 1))
+    staff = get_user_model().objects.create_user(
+        email='lot-no-diagnosis@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    response = client.patch(f'/api/v1/therapy-lines/{line.episode.episode_id}/', {
+        'disease': 'Multiple Myeloma', 'outcome': 'CR',
+    }, format='json')
+
+    assert response.status_code == 400, response.data
+    assert 'disease' in response.data
+    assert not Observation.objects.filter(
+        person=record.person, observation_event_id=line.episode.episode_id,
+        observation_source_value='LOT-1-outcome').exists()

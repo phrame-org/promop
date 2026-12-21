@@ -197,25 +197,62 @@ class TherapyLineViewSet(viewsets.ViewSet):
 
         Uses the same ownership rule as ``primary_disease_ids``: a line without
         a parent, or whose parent is no longer on the record, is the primary
-        cancer's. A second cancer's slug is mapped back to the diagnosis name
-        on the record so an installed ``Disease`` row's catalog resolves.
+        cancer's. A second cancer's slug is resolved through the parent
+        episode's diagnosis concept and the record's condition names, preferring
+        the spelling an installed ``Disease`` row can serve.
         """
         from omop_core.models import PatientRecord
         from omop_core.services.disease_episodes import (
             condition_names_on_record, disease_key, disease_slug,
             primary_disease_ids, primary_disease_slug, slug_of,
         )
+        from omop_core.services.patient_record_service import (
+            _canonicalize_disease, canonical_disease_names,
+        )
+        from omop_core.services.treatment_catalog import (
+            catalog_supported, disease_row, outcomes_for_disease,
+        )
 
         primary_slug = primary_disease_slug(episode.person)
         primary_ids = primary_disease_ids(episode.person, primary_slug)
         if episode.episode_parent_id is not None and episode.episode_parent_id not in primary_ids:
-            parent = (Episode.objects.filter(pk=episode.episode_parent_id)
-                      .only('episode_source_value').first())
+            parent = (Episode.objects.select_related('episode_object_concept')
+                      .filter(pk=episode.episode_parent_id).first())
             parent_slug = slug_of(parent) if parent is not None else ''
-            if parent_slug:
-                for name in condition_names_on_record(episode.person):
-                    if disease_key(disease_slug(name)) == disease_key(parent_slug):
-                        return name
+            names = condition_names_on_record(episode.person)
+            raw_candidates = []
+            if (parent is not None and parent.episode_object_concept_id
+                    and parent.episode_object_concept_id != 0):
+                concept = parent.episode_object_concept
+                concept_name = getattr(concept, 'concept_name', None)
+                if concept_name:
+                    raw_candidates.append(concept_name)
+            all_names = set(names) | set(raw_candidates)
+            canonical = {}
+            with canonical_disease_names(all_names):
+                for name in all_names:
+                    canonical[name] = _canonicalize_disease(name)
+                parent_key = disease_key(parent_slug)
+                if parent_key:
+                    for name in sorted(names):
+                        if disease_key(disease_slug(name)) == parent_key:
+                            raw_candidates.append(name)
+            ordered = []
+            seen = set()
+            for name in raw_candidates:
+                for candidate in (name, canonical.get(name, name)):
+                    text = str(candidate or '').strip()
+                    if text and text.casefold() not in seen:
+                        seen.add(text.casefold())
+                        ordered.append(text)
+            for candidate in ordered:
+                if disease_row(candidate) is not None and catalog_supported(candidate):
+                    return candidate
+            for candidate in ordered:
+                if outcomes_for_disease(candidate):
+                    return candidate
+            if ordered:
+                return ordered[0]
         record = PatientRecord.objects.filter(person=episode.person).only('disease').first()
         return record.disease if record else ''
 
@@ -230,6 +267,9 @@ class TherapyLineViewSet(viewsets.ViewSet):
         if episode is None:
             return Response({'detail': 'Therapy line not found.'},
                             status=status.HTTP_404_NOT_FOUND)
+        denied = self.patient_write_denied(request, episode.person)
+        if denied is not None:
+            return denied
         if episode.episode_number is None:
             return Response({'detail': 'Therapy line has no episode_number to edit.'},
                             status=status.HTTP_400_BAD_REQUEST)
@@ -248,19 +288,22 @@ class TherapyLineViewSet(viewsets.ViewSet):
         payload = dict(request.data)
         payload['person'] = episode.person_id
         payload['line_number'] = episode.episode_number
-        line_disease = self._line_disease_for_validation(episode)
-        requested = payload.get('disease')
-        if isinstance(requested, str) and requested.strip():
+        requested = payload.pop('disease', None)
+        has_requested = isinstance(requested, str) and bool(requested.strip())
+        has_outcome = bool(payload.get('outcome'))
+        line_disease = None
+        if has_requested or has_outcome:
+            line_disease = self._line_disease_for_validation(episode)
+        if has_requested:
             from omop_core.services.disease_episodes import disease_key, disease_slug
-            if (line_disease and disease_key(disease_slug(requested))
+            if (not line_disease or disease_key(disease_slug(requested))
                     != disease_key(disease_slug(line_disease))):
                 return Response(
                     {'disease': 'A therapy line cannot change its cancer.'},
                     status=status.HTTP_400_BAD_REQUEST)
-        if line_disease:
-            payload['disease'] = line_disease
         from omop_core.services.client_timezone import use_request_timezone
-        serializer = TherapyLineWriteSerializer(data=payload, partial=True)
+        context = {'disease': line_disease} if line_disease is not None else {}
+        serializer = TherapyLineWriteSerializer(data=payload, partial=True, context=context)
         with use_request_timezone(request):
             serializer.is_valid(raise_exception=True)
         return self._write(

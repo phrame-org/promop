@@ -103,10 +103,13 @@ class TherapyLineWriteSerializer(serializers.Serializer):
                 'regimen, or composition_unknown=true to record the line alone.',
             )
         if attrs.get('outcome'):
-            disease = attrs.get('disease')
-            if not (isinstance(disease, str) and disease.strip()):
-                record = PatientRecord.objects.filter(person=attrs['person']).first()
-                disease = record.disease if record else ''
+            if 'disease' in self.context:
+                disease = self.context['disease']
+            else:
+                disease = attrs.get('disease')
+                if not (isinstance(disease, str) and disease.strip()):
+                    record = PatientRecord.objects.filter(person=attrs['person']).first()
+                    disease = record.disease if record else ''
             aliases = outcome_aliases(disease)
             value = attrs['outcome']
             if value not in aliases:

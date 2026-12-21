@@ -95,6 +95,20 @@ def disease_row(value):
     )
 
 
+def _disease_row_by_slug(value):
+    """An installed ``Disease`` row whose canonical slug names this value."""
+    from omop_core.models import Disease
+    from omop_core.services.patient_record_service import _disease_name_to_slug
+
+    slug = str(value or '').strip().casefold()
+    if not slug or '-' not in slug:
+        return None
+    for row in Disease.objects.only('code', 'title').order_by('code'):
+        if _disease_name_to_slug(row.title or '') == slug:
+            return row
+    return None
+
+
 def _resolve(value):
     """``(code, row)`` for a value: exact row, alias or reviewed target."""
     text = _normalise(value)
@@ -109,6 +123,12 @@ def _resolve(value):
     target_code = target_disease_code(value)
     if target_code:
         return target_code, None
+    try:
+        row = _disease_row_by_slug(value)
+    except DatabaseError:
+        row = None
+    if row is not None:
+        return row.code, row
     return value or '', None
 
 

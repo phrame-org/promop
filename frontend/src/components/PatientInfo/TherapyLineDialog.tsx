@@ -101,13 +101,13 @@ export default function TherapyLineDialog({
   useEffect(() => {
     let active = true;
     (async () => {
+      setOutcomes([]);
+      setOutcome(line?.outcome ?? '');
+      setOutcomeError('');
       if (diseaseUnsupported) {
         // A named unsupported diagnosis gets no catalog, not the unscoped
         // defaults an absent disease receives (#3098). Clear any choices
         // loaded before the diagnosis changed while the dialog was open.
-        setOutcomes([]);
-        setOutcome(line?.outcome ?? '');
-        setOutcomeError('');
         setLoadingOutcomes(false);
         return;
       }
@@ -169,6 +169,7 @@ export default function TherapyLineDialog({
   }, [line]);
 
   const regimenRequest = useRef(0);
+  const previousDiseaseCode = useRef(diseaseCode);
   const loadAvailableRegimens = useCallback(async (disease: string, r: string) => {
     const request = ++regimenRequest.current;
     // Only clear a previously-selected regimen when the round changes after
@@ -194,9 +195,14 @@ export default function TherapyLineDialog({
 
   useEffect(() => {
     (async () => {
+      const changed = previousDiseaseCode.current !== diseaseCode;
+      previousDiseaseCode.current = diseaseCode;
+      if (changed || diseaseUnsupported || !diseaseCode) {
+        setSelectedRegimen(null);
+        setAvailableRegimens([]);
+      }
       if (diseaseUnsupported) {
         regimenRequest.current += 1;
-        setAvailableRegimens([]);
         setLoadingAvailable(false);
         restoreLineRegimen([]);
         return;
@@ -204,7 +210,6 @@ export default function TherapyLineDialog({
       if (!diseaseCode) {
         // No disease code — still restore the regimen if editing.
         regimenRequest.current += 1;
-        setAvailableRegimens([]);
         setLoadingAvailable(false);
         restoreLineRegimen([]);
         return;

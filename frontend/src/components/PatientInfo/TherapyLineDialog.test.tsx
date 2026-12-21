@@ -391,9 +391,12 @@ describe('TherapyLineDialog', () => {
     );
     const { rerender } = render(view(false));
     await screen.findByRole('option', { name: 'Very Good Partial Response (VGPR)' });
+    const regimenSelect = await screen.findByLabelText('Select regimen');
     await waitFor(() => expect(mockGet.mock.calls.some(
       ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
     )).toBe(true));
+    fireEvent.change(regimenSelect, { target: { value: 'rd' } });
+    await waitFor(() => expect(screen.getByText('Rd')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText(/outcome/i), {
       target: { value: 'Very Good Partial Response' } });
 
@@ -402,6 +405,7 @@ describe('TherapyLineDialog', () => {
     await waitFor(() => expect(screen.queryByRole('option', {
       name: 'Very Good Partial Response (VGPR)' })).not.toBeInTheDocument());
     expect((screen.getByLabelText(/outcome/i) as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByText('Rd')).not.toBeInTheDocument();
     expect(screen.getByText(
       /No disease-specific regimens are available for this diagnosis yet/,
     )).toBeInTheDocument();
