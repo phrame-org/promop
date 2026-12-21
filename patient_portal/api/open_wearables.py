@@ -631,6 +631,34 @@ def _slim_days(days, end):
              'counted': d['counted'], 'status': d['status']} for d in days]
 
 
+def _last_received(person):
+    """When wearable data last reached *person*'s record, or None: the newest
+    of each source's own time. ``wearable_last_sync_at`` is not that: it is the
+    last day of the 30-day window at midnight (#3366).
+
+    A connected account's last read or push (Oura, WHOOP, Garmin, a phone),
+    and the newest file upload or Garmin Connect key sync, which leave a
+    history row each. An Oura or WHOOP read that found nothing new still
+    counts: the record is up to date as of then."""
+    from django.db.models import Max
+
+    from omop_core.models import (
+        GarminConnection, OuraConnection, WearableUpload, WhoopConnection,
+    )
+
+    def one(model, field):
+        return model.objects.filter(person=person).values_list(field, flat=True).first()
+
+    times = [
+        one(GarminConnection, 'last_push_at'),
+        one(OuraConnection, 'last_sync_at'),
+        one(WhoopConnection, 'last_sync_at'),
+        one(OpenWearablesConnection, 'last_sync_at'),
+        WearableUpload.objects.filter(person=person).aggregate(newest=Max('uploaded_at'))['newest'],
+    ]
+    return max((t for t in times if t is not None), default=None)
+
+
 @require_http_methods(['GET'])
 def wearable_summary(request, user_id):
     """Every 30-day aggregate on the Wearables tab, with the daily series behind it.
@@ -678,8 +706,13 @@ def wearable_summary(request, user_id):
                         for src in (one.get('sources') or []) if len(one['sources']) > 1],
         })
     coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
+    received = _last_received(person)
     return _json({
+        # The last day of the window, at midnight: a day, not a time (the
+        # phone shows it as "Data through"). When data last arrived is
+        # last_received_at.
         'last_sync_at': synced.isoformat() if synced else None,
+        'last_received_at': received.isoformat() if received else None,
         'coverage_ratio': _number(coverage),
         'metrics': metrics,
     })

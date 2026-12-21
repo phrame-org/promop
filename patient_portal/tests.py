@@ -36778,7 +36778,7 @@ class OpenWearablesEndpointTest(TestCase):
         answer = APIClient().get(url, **auth)
         self.assertEqual(answer.status_code, 200, answer.content)
         body = answer.json()
-        self.assertEqual(set(body), {'last_sync_at', 'coverage_ratio', 'metrics'})
+        self.assertEqual(set(body), {'last_sync_at', 'last_received_at', 'coverage_ratio', 'metrics'})
         by_field = {m['field']: m for m in body['metrics']}
         steps = by_field['median_daily_steps_30d']
         self.assertEqual(steps['value'], 7000)
@@ -36787,6 +36787,50 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertTrue(any(d['value'] == 10000 for d in steps['days']))
         self.assertIsNone(by_field['vo2_max_avg_30d']['value'])
         self.assertEqual(answer['Cache-Control'], 'no-store')
+
+    def test_summary_says_when_data_last_arrived_which_is_not_the_windows_last_day(self):
+        from datetime import datetime
+        from omop_core.models import (
+            GarminConnection, OpenWearablesConnection, WearableUpload, WhoopConnection,
+        )
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+
+        def received():
+            value = APIClient().get(url, **auth).json()['last_received_at']
+            return datetime.fromisoformat(value) if value else None
+
+        # Nothing has arrived from anywhere.
+        self.assertIsNone(received())
+        # The phone's own sync: when it arrived, not midnight of that day.
+        before = timezone.now()
+        self._sync(tokens, self._steps_records(4000))
+        phone = received()
+        self.assertGreaterEqual(phone, OpenWearablesConnection.objects.get(person=self.person).last_sync_at)
+        self.assertTrue(before <= phone <= timezone.now())
+        # last_sync_at stays the window's day, for a caller that reads it as one.
+        PatientRecord.objects.filter(person=self.person).update(
+            wearable_last_sync_at=timezone.now().replace(hour=0, minute=0, second=0, microsecond=0))
+        body = APIClient().get(url, **auth).json()
+        self.assertTrue(body['last_sync_at'].split('T')[1].startswith('00:00:00'))
+        self.assertEqual(datetime.fromisoformat(body['last_received_at']), phone)
+        # The newest of the sources wins: a WHOOP read after the phone's sync,
+        # then a Garmin push after that.
+        whoop = phone + timedelta(minutes=10)
+        WhoopConnection.objects.create(person=self.person, last_sync_at=whoop)
+        self.assertEqual(received(), whoop)
+        garmin = phone + timedelta(minutes=20)
+        GarminConnection.objects.create(person=self.person, garmin_user_id='g-1', last_push_at=garmin)
+        self.assertEqual(received(), garmin)
+        # A file upload or a Garmin Connect key sync leaves a history row.
+        upload = WearableUpload.objects.create(person=self.person, device_type='garmin', filename='walk.fit')
+        WearableUpload.objects.filter(pk=upload.pk).update(uploaded_at=phone + timedelta(minutes=30))
+        self.assertEqual(received(), phone + timedelta(minutes=30))
+        # Another patient's sources are not this record's.
+        other = Person.objects.create(person_id=99031, family_name='Else', given_name='Eve')
+        WhoopConnection.objects.create(person=other, last_sync_at=phone + timedelta(hours=5))
+        self.assertEqual(received(), phone + timedelta(minutes=30))
 
     def test_summary_needs_the_phones_own_token(self):
         tokens = self._connect()
