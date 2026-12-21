@@ -155,7 +155,7 @@ jobs:
         # this database-heavy suite. Keep the faster scheduler inside a shard;
         # the timing report shows whether the shard weights need refreshing.
         # test_fresh_migrate.py has its own parallel job (fresh_migrate, #3333).
-        run: pytest -n auto --dist loadfile -q --durations=20 --ignore=tests/test_fresh_migrate.py
+        run: pytest -n auto --dist loadfile -q --durations=0 --durations-min=0 --ignore=tests/test_fresh_migrate.py
 
   athena_browser:
     name: Athena browser runtime
