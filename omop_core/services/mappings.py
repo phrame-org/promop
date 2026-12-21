@@ -458,7 +458,8 @@ WEARABLE_PHONE_METRICS = {
     'six_minute_walk_test_distance': dict(
         name='Six minute walk test distance', unit='m', seed_unit='m', vocab='LOINC',
         code='64098-7', bounds=(0.0, 2000.0), category='Fitness',
-        measure_class='Algorithmic estimate'),
+        # The proposal's class for the metric, as the HL7 PHR table gives it for every code (#3338).
+        measure_class='Aggregate over interval'),
     'body_temperature': dict(
         name='Body temperature', unit='Cel', seed_unit='\u00b0C', vocab='LOINC', code='8310-5',
         bounds=(30.0, 45.0), category='Body Composition', measure_class='Direct measurement'),
