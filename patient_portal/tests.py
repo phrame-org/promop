@@ -36828,6 +36828,41 @@ class OpenWearablesEndpointTest(TestCase):
         with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False):
             self.assertEqual(APIClient().get(url, **auth).status_code, 403)
 
+    def test_workout_insights_are_given_to_a_phone_by_its_own_token(self):
+        from unittest import mock
+        from zoneinfo import ZoneInfo
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/workout-insights/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        notes = {'available': True, 'pending': False,
+                 'insights': {'summary': 'Three runs.', 'recent': 'A rest day.', 'tips': []}}
+        with mock.patch('omop_core.services.workout_insights.insights', return_value=notes) as written:
+            answer = APIClient().get(url, **auth)
+            APIClient().get(url + '?tz=Europe/Oslo', **auth)
+            APIClient().get(url.rstrip('/') + '?tz=nowhere', **auth)
+        self.assertEqual(answer.status_code, 200, answer.content)
+        self.assertEqual(answer.json(), notes)
+        self.assertEqual(answer['Cache-Control'], 'no-store')
+        # It is this phone's own record that is written from, by the day of the zone it connected in
+        # unless the app names another; a zone that is none falls back to the connection's.
+        self.assertEqual(written.call_args_list[0].args[0].pk, self.person.pk)
+        self.assertEqual([call.kwargs['zone'] for call in written.call_args_list],
+                         [ZoneInfo('America/Denver'), ZoneInfo('Europe/Oslo'), ZoneInfo('America/Denver')])
+
+    def test_workout_insights_need_the_phones_own_token_and_a_record_that_is_on(self):
+        import uuid
+        from unittest import mock
+        tokens = self._connect()
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/workout-insights/'
+        self.assertEqual(APIClient().get(url).status_code, 401)
+        other = f'/api/v1/sdk/users/{uuid.uuid4()}/workout-insights/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        self.assertEqual(APIClient().get(other, **auth).status_code, 403)
+        with mock.patch('patient_portal.api.open_wearables.record_permitted', return_value=False), \
+                mock.patch('omop_core.services.workout_insights.insights') as written:
+            self.assertEqual(APIClient().get(url, **auth).status_code, 403)
+        written.assert_not_called()
+
     def _sync_workouts(self, tokens, workouts, provider='apple'):
         body = {'provider': provider, 'sdkVersion': '1.0.0', 'syncTimestamp': '2026-11-23T10:00:00Z',
                 'data': {'records': [], 'sleep': [], 'workouts': list(workouts)}}

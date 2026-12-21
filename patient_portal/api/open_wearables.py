@@ -738,6 +738,36 @@ def workout_list(request, user_id):
     return _json(workouts.listing(person))
 
 
+@require_http_methods(['GET'])
+def workout_insight_notes(request, user_id):
+    """The tips above the phone's Workouts tab, as ``GET patient-records/<id>/workout-insights/`` gives them.
+
+    ``{available, pending, insights}``, asked with the phone's token, which
+    names one record and no other. "Today" is by ``?tz=`` when the app sends an
+    IANA zone, else the zone the connection was made in. Same cache as the
+    page's, so the phone and the page read one note.
+    """
+    from omop_core.models import PatientRecord
+    from omop_core.services import workout_insights
+
+    if not open_wearables.enabled():
+        return _off()
+    device, refused = _device(request, user_id)
+    if refused is not None:
+        return refused
+    person = Person.objects.filter(open_wearables_connection=device.connection_id).first()
+    if person is None:
+        return _json({'detail': NOT_SIGNED_IN}, 401)
+    if not record_permitted(person):
+        return _json({'detail': 'This record is switched off.'}, 403)
+    record = PatientRecord.objects.filter(person=person).first()
+    synced = record.wearable_last_sync_at if record is not None else None
+    anchor = timezone.localtime(synced).date() if synced else None
+    zone = (workout_insights.zone_for(request.GET.get('tz'))
+            or workout_insights.zone_for(device.connection.time_zone))
+    return _json(workout_insights.insights(person, record, anchor, zone=zone))
+
+
 @csrf_exempt
 @require_POST
 def logs(request, user_id):
