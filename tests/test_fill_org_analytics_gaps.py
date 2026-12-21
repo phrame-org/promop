@@ -80,7 +80,8 @@ def test_backfills_analytics_fields_for_specified_org(monkeypatch):
     assert DrugExposure.objects.filter(person=person, drug_source_value='VRd').exists()
     assert record.first_line_start_date == date(2024, 1, 15)
     assert record.diagnosis_date == date(2024, 1, 15)
-    assert record.last_treatment == date(2024, 1, 15)
+    # A start date is never substituted for a missing end date (cb#5652).
+    assert record.last_treatment is None
     assert refresh_calls == [person.person_id]
 
     assert untouched.first_line_start_date is None
@@ -185,7 +186,7 @@ def test_dry_run_does_not_persist_changes(monkeypatch):
     assert 'would update' in stdout.getvalue()
 
 
-def test_last_treatment_uses_latest_treatment_start_when_no_end_dates(monkeypatch):
+def test_last_treatment_is_unknown_when_only_start_dates_exist(monkeypatch):
     org = _make_org('bmm-foundation', 'BMM Foundation')
     person = PersonFactory()
     record = PatientRecordFactory(
@@ -207,7 +208,7 @@ def test_last_treatment_uses_latest_treatment_start_when_no_end_dates(monkeypatc
     call_command('fill_org_analytics_gaps', org_slugs='bmm-foundation', confirm=True, stdout=StringIO())
 
     record.refresh_from_db()
-    assert record.last_treatment == date(2024, 6, 1)
+    assert record.last_treatment is None
 
 
 def test_backfills_lot_outcome_observations_from_existing_episodes(monkeypatch):
