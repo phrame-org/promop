@@ -5813,6 +5813,25 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                     daily[mdate] = max(devices.values(), key=sum)
         return daily
 
+    def _device_totals(metric_key):
+        """``{day: {device: the day's total}}`` for a metric a day adds up.
+
+        The device is the one that reports a day's energy as a whole
+        (``_energy_device``). Where it covers several writers (rows no device
+        can be named for), the larger writer's total stands, as in
+        ``_metric_daily``.
+        """
+        loinc_code = WEARABLE_FIELD_CODES[metric_key]
+        lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
+        writers: dict[date, dict[str, dict[str, float]]] = {}
+        for mdate, val, source_value in rows_by_code.get(loinc_code, []):
+            if lo <= val <= hi:
+                totals = writers.setdefault(mdate, {}).setdefault(_energy_device(source_value), {})
+                writer = _wearable_device(source_value)
+                totals[writer] = totals.get(writer, 0.0) + val
+        return {day: {device: max(totals.values()) for device, totals in devices.items()}
+                for day, devices in writers.items()}
+
     steps_daily = _metric_daily('steps')
     active_daily = _metric_daily('active_minutes')
     rhr_daily = _metric_daily('resting_hr')
@@ -5836,6 +5855,29 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # stages, daily heart-rate range, sedentary time, scale and cuff readings),
     # each one 30-day field: a day's sum or mean, then the mean over the days.
     extra_daily = {metric: _metric_daily(metric) for metric in _EXTRA_WEARABLE_FIELDS}
+
+    # A day's total energy where no device reported one: one device's own
+    # active + basal, the device with the larger sum standing for the day. The
+    # two halves are never taken from two devices, which would be a total nobody
+    # measured. A device's newest day is not a day yet: it was synced part way
+    # through, so its energy so far is not the day's, and it is whole only once
+    # the device has sent a later day (#3365). Worked out over every day, before
+    # the window is cut, so a device's newest day is the same whatever the window.
+    active_by_device = _device_totals('active_energy')
+    basal_by_device = _device_totals('basal_energy')
+    newest_energy_day: dict[str, date] = {}
+    for by_device in (active_by_device, basal_by_device):
+        for day, devices in by_device.items():
+            for device in devices:
+                if device not in newest_energy_day or day > newest_energy_day[device]:
+                    newest_energy_day[device] = day
+    derived_energy = {}
+    for day in active_by_device.keys() & basal_by_device.keys():
+        paired = [active_by_device[day][device] + basal_by_device[day][device]
+                  for device in active_by_device[day].keys() & basal_by_device[day].keys()
+                  if day != newest_energy_day[device]]
+        if paired:
+            derived_energy[day] = max(paired)
 
     # Sleep needs no special-casing now that observation rows are merged above.
     sleep_daily = _metric_daily('sleep_duration')
@@ -6041,12 +6083,13 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 
     # ---- Total energy: a device's own figure, else active + basal --------
     # Only Oura and WHOOP report a day's total. Every other source reports active
-    # and basal energy, so a day with both and no reported total is their sum.
+    # and basal energy, so a day on which one device has both, and no total was
+    # reported, is that device's sum (``derived_energy`` above; not the device's
+    # newest day, which is still in progress).
     total_daily = extra_daily['total_energy']
-    for day in active_energy_daily.keys() & basal_energy_daily.keys():
-        if day not in total_daily:
-            total_daily[day] = [
-                sum(active_energy_daily[day]) + sum(basal_energy_daily[day])]
+    for day, total in derived_energy.items():
+        if window_start <= day <= window_end and day not in total_daily:
+            total_daily[day] = [total]
 
     # ---- The other LOINC-coded metrics ----------------------------------
     for metric, (field, summed, places) in _EXTRA_WEARABLE_FIELDS.items():
@@ -6116,6 +6159,21 @@ def _wearable_device(source_value) -> str:
     if value.partition('#')[0].endswith('Record'):
         return 'android'
     return value
+
+
+def _energy_device(source_value) -> str:
+    """The device whose active and basal energy make one day's total.
+
+    ``_wearable_device`` tells a metric's writers apart, and there Garmin's
+    ``active_energy`` and ``basal_energy`` are two names. Here they are one
+    device, and so are the rows no device can be named for (a concept's own code
+    as the source value, a hospital's), which were added together before any
+    device was told apart.
+    """
+    device = _wearable_device(source_value)
+    if device in ('oura', 'whoop', 'apple', 'android'):
+        return device
+    return 'garmin' if device in WEARABLE_FIELD_CODES else 'other'
 
 
 def _compute_lymphocyte_doubling_time(alc_points):

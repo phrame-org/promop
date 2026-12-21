@@ -1392,11 +1392,20 @@ Oura and WHOOP rows (0406).
   window the aggregate covers; `groups` (the OMOP tab's concept groups) only for an administrator.
   A new 30-day field needs an entry in `WEARABLE_METRIC_FIELDS`; the series reads
   it from there, and `tests/test_wearable_metric_series.py` holds the two.
-  **Total energy has derived days** (#3353, #3363): the stored value counts a day with
-  active and basal energy and no reported total as their sum, and the series adds the
-  same days as a source of its own, `derived` ("Active + basal"), beside the devices
-  that report a total (`_with_derived`, `_DERIVED_FROM`). A change to that rule in
-  `_get_wearable_data` is a change there too; the tests compare the two.
+  **Total energy has derived days** (#3353, #3363, #3365): the stored value counts a day
+  on which one device has both active and basal energy, and no total was reported, as that
+  device's sum, and the series adds the same days as a source of its own, `derived`
+  ("Active + basal"), beside the devices that report a total (`_with_derived`,
+  `_DERIVED_FROM`). The two halves are never taken from two devices: where several
+  devices have both, the larger sum stands, and a day no single device has both for is
+  not derived (`_energy_device`: Oura, WHOOP, Apple, Health Connect, Garmin, and the rows
+  no device can be named for as one). A device's newest day with either half is not a
+  day yet: it was synced part way through, and is whole only once that device has sent a
+  later day, so a patient's first day of energy gives no total and the value trails the
+  device by a day. Another device's later day does not close it. Only the derived total
+  does this; Active and Basal Energy, like steps, still count the day in progress. A
+  change to these rules in `_get_wearable_data` is a change in the series too; the tests
+  compare the two.
 - **From a 30-day value to its mappings (#2943).** Beside each value on the
   Wearables tab a list icon opens `/code-mappings?direction=forward&metric=<key>`
   in a new tab: the Code Mapping page on the Wearables tab, searching
