@@ -427,9 +427,6 @@ class PatientListSerializer(serializers.ModelSerializer):
         # read the approved lists, and the proposed items are the record read's.
         instance, marks = overlay(instance, lists=False, custom=False)
         data = super().to_representation(instance)
-        if self.context.get('skip_disease_catalog'):
-            data.pop('disease_catalog_code', None)
-            data.pop('disease_catalog_for', None)
         if marks:
             data['provisional_fields'] = marks
         # A reader without curation access -- a demo-org browse by an
@@ -2185,9 +2182,6 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
         from omop_core.services import disease_profiles
         from omop_core.models import FieldDiseaseMembership
         data = super().to_representation(instance)
-        if self.context.get('skip_disease_catalog'):
-            data.pop('disease_catalog_code', None)
-            data.pop('disease_catalog_for', None)
         data['diseases'] = sorted(FieldDiseaseMembership.objects.filter(
             field_name=instance.field_name).values_list('disease', flat=True))
         data['scope'] = disease_profiles.scope_of(data['diseases'])
@@ -2805,9 +2799,6 @@ class FieldChoiceSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if self.context.get('skip_disease_catalog'):
-            data.pop('disease_catalog_code', None)
-            data.pop('disease_catalog_for', None)
         data['retired'] = instance.retired_at is not None
         data['aliases'] = sorted(a.alias for a in instance.aliases.all())
         data['diseases'] = sorted(d.disease for d in instance.disease_scope.all())

@@ -103,8 +103,11 @@ class TherapyLineWriteSerializer(serializers.Serializer):
                 'regimen, or composition_unknown=true to record the line alone.',
             )
         if attrs.get('outcome'):
-            record = PatientRecord.objects.filter(person=attrs['person']).first()
-            aliases = outcome_aliases(record.disease if record else '')
+            disease = attrs.get('disease')
+            if not (isinstance(disease, str) and disease.strip()):
+                record = PatientRecord.objects.filter(person=attrs['person']).first()
+                disease = record.disease if record else ''
+            aliases = outcome_aliases(disease)
             value = attrs['outcome']
             if value not in aliases:
                 # Preserve legacy values on a no-op edit; new selections must

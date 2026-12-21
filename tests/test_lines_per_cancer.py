@@ -174,7 +174,7 @@ def test_editing_a_line_by_id_never_touches_another_cancers_line_with_the_same_n
     client.force_authenticate(staff)
 
     edited = client.patch(f'/api/v1/therapy-lines/{prostate.episode.episode_id}/', {
-        'drugs': [_drug(drugs, 'bicalutamide')], 'end_date': '2019-12-01', 'outcome': 'Complete Response',
+        'drugs': [_drug(drugs, 'bicalutamide')], 'end_date': '2019-12-01',
     }, format='json')
     assert edited.status_code == 200, edited.data
     assert edited.data['episode_id'] == prostate.episode.episode_id
@@ -337,3 +337,41 @@ def test_a_lines_observations_name_the_episode_field_they_point_at():
     rows = Observation.objects.filter(person=person, observation_event_id=line.episode.episode_id)
     assert rows.count() == 2
     assert set(rows.values_list('obs_event_field_concept_id', flat=True)) == {field.concept_id}
+
+
+def test_a_second_cancers_outcome_works_when_the_primary_is_unsupported():
+    """The write serializer validates against the line's cancer, not the primary."""
+    from tests.factories import ConditionOccurrenceFactory, ConceptFactory
+
+    drugs = _concepts()
+    record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    with suppress_patient_record_refresh():
+        ConditionOccurrenceFactory(
+            person=record.person,
+            condition_concept=ConceptFactory(
+                concept_name='Breast Cancer', concept_code='C50.919'),
+            condition_source_value='Breast Cancer',
+        )
+    staff = get_user_model().objects.create_user(
+        email='lot-secondary@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    created = client.post('/api/v1/therapy-lines/', {
+        'person': record.person_id, 'line_number': 1, 'start_date': '2020-01-01',
+        'drugs': [_drug(drugs, 'bicalutamide')], 'disease': 'Breast Cancer',
+        'outcome': 'CR',
+    }, format='json')
+    assert created.status_code == 201, created.data
+    episode_id = created.data['episode_id']
+    assert Observation.objects.get(
+        person=record.person, observation_event_id=episode_id,
+        observation_source_value='LOT-1-outcome').value_as_string == 'Complete Response'
+
+    edited = client.patch(f'/api/v1/therapy-lines/{episode_id}/', {
+        'outcome': 'PR',
+    }, format='json')
+    assert edited.status_code == 200, edited.data
+    assert Observation.objects.get(
+        person=record.person, observation_event_id=episode_id,
+        observation_source_value='LOT-1-outcome').value_as_string == 'Partial Response'

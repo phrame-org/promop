@@ -231,11 +231,8 @@ def test_the_patient_read_serves_the_server_resolved_catalog_code():
 
 
 def test_relevance_does_not_promote_a_subtype(monkeypatch):
-    import omop_core.services.disease_episodes as episodes
     record = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
     monkeypatch.setattr(disease_relevance, 'diseases', lambda: ('MM', 'FL'))
-    monkeypatch.setattr(
-        episodes, 'disease_keys_on_record', lambda person: ())
 
     assert disease_relevance.patient_diseases(record.person) == []
 
@@ -453,9 +450,10 @@ def test_an_unreviewed_spelling_is_not_promoted(catalog):
     assert disease_code('Unreviewed breast spelling') == 'Unreviewed breast spelling'
     assert catalog_supported('Unreviewed breast spelling') is False
     assert relevance_code('Unreviewed breast spelling') is None
+    assert relevance_code('lymphoma') is None
 
 
-def test_dlbcl_resolves_by_exact_reviewed_spelling_only(audio_factory=None):
+def test_dlbcl_resolves_by_exact_reviewed_spelling_only():
     """DLBCL's category no longer promotes a non-exact name (#3098)."""
     from omop_core.api.regimens import regimen_list_payload
 
@@ -580,3 +578,28 @@ def test_the_patient_read_caches_disease_catalog_code_by_distinct_text():
     one_count = catalog_queries_for(one)
     assert one_count > 0
     assert catalog_queries_for(many) == one_count
+
+
+@pytest.mark.parametrize('slug,code,category', (
+    ('multiple-myeloma', 'C3242', 'MM'),
+    ('follicular-lymphoma', 'C3209', 'FL'),
+    ('breast-cancer', 'C9335', 'BC'),
+    ('chronic-lymphocytic-leukemia', 'C2987', 'CLL'),
+    ('mantle-cell-lymphoma', 'MCL', 'MCL'),
+    ('diffuse-large-b-cell-lymphoma', 'DLBCL', 'DLBCL'),
+))
+def test_the_canonical_disease_slugs_keep_their_catalog(catalog, slug, code, category):
+    """An ETL names the primary cancer by its derived slug (#3098)."""
+    assert disease_code(slug) == code
+    assert catalog_supported(slug) is True
+    assert outcomes_for_disease(slug)
+    assert relevance_code(slug) == category
+
+
+def test_an_installation_category_keeps_its_stored_case():
+    from omop_core.models import DiseaseCategoryChoice
+    from omop_core.services import disease_profiles
+
+    DiseaseCategoryChoice.objects.create(code='pc', label='Prostate Cancer')
+    assert relevance_code('Prostate Cancer') == 'pc'
+    assert disease_profiles.resolver()('Prostate Cancer') == 'pc'

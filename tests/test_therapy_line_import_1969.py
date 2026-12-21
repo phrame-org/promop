@@ -315,6 +315,24 @@ def test_an_unsupported_primary_cannot_take_an_arbitrary_outcome(etl):
         observation_source_value__endswith='-outcome').exists()
 
 
+def test_an_explicit_subtype_primary_slug_cannot_take_an_arbitrary_outcome(etl):
+    """The writer's stored primary key decides, not a re-canonicalized slug."""
+    from omop_core.models import DiseaseCategoryMapping
+    _seed_episode_writer_concepts()
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Plasma cell leukemia', category='MM')
+    record = PatientRecordFactory(disease='Plasma Cell Leukemia')
+    PatientRecord.objects.filter(pk=record.pk).update(
+        disease_slug='plasma-cell-leukemia')
+    response = _post(etl, record.person, [
+        TICKET_LINES[0] | {'disease': 'plasma-cell-leukemia'}])
+
+    assert response.status_code == 400, response.data
+    assert response.data['lines'][0]['outcome'] == (
+        'This diagnosis has no outcome catalog yet.')
+    assert not Episode.objects.filter(person=record.person).exists()
+
+
 def test_a_line_the_writer_refuses_rolls_back_the_whole_batch(etl, person):
     response = _post(etl, person, [
         TICKET_LINES[0],

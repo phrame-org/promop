@@ -64,11 +64,15 @@ def _duplicate_line_indexes(person: Person, lines: list[ImportLine]) -> set[int]
 
 
 def _line_disease_on_record(person, primary, line_disease, record_keys=None):
-    """Whether a line's disease is the record's own (or a named second cancer)."""
+    """Whether a line's disease is the record's own (or a named second cancer).
+
+    Uses the stored primary slug the writer compares against, so a directly
+    edited subtype and its line agree on what the primary is (#3098).
+    """
     if not line_disease or not str(line_disease).strip():
         return True
     slug = disease_key(disease_slug(line_disease))
-    if slug == disease_key(disease_slug(primary)):
+    if slug == disease_key(primary_disease_slug(person)):
         return True
     if record_keys is None:
         record_keys = disease_keys_on_record(person)
@@ -79,7 +83,7 @@ def _revalidate_outcomes(person: Person, lines: list[ImportLine]) -> None:
     """Recheck disease-specific outcome labels against the locked patient state."""
     record = PatientRecord.objects.filter(person=person).only('disease').first()
     primary = record.disease if record else ''
-    record_keys = disease_keys_on_record(person)
+    record_keys = None
     for index, line in enumerate(lines):
         original = line.get('_outcome_input')
         if not original:
@@ -90,6 +94,8 @@ def _revalidate_outcomes(person: Person, lines: list[ImportLine]) -> None:
             for alias, value in outcome_aliases(disease).items()
         }
         if not aliases:
+            if record_keys is None and line.get('disease'):
+                record_keys = disease_keys_on_record(person)
             if _line_disease_on_record(
                     person, primary, line.get('disease'), record_keys):
                 # The record names a diagnosis with no outcome catalog; the
@@ -199,7 +205,7 @@ class TherapyLineImportSerializer(serializers.Serializer):
             {line['regimen_concept_id'] for line in lines if line.get('regimen_concept_id')}
         )
         errors: list[dict[str, str]] = []
-        record_keys = disease_keys_on_record(person)
+        record_keys = None
         for index, line in enumerate(lines):
             error: dict[str, str] = {}
             if index in duplicate_indexes:
@@ -214,6 +220,8 @@ class TherapyLineImportSerializer(serializers.Serializer):
                     for alias, value in outcome_aliases(line.get('disease') or primary).items()
                 }
                 if not aliases:
+                    if record_keys is None and line.get('disease'):
+                        record_keys = disease_keys_on_record(person)
                     if _line_disease_on_record(
                             person, primary, line.get('disease'), record_keys):
                         # The record names a diagnosis with no outcome catalog;

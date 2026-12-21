@@ -608,6 +608,14 @@ def patient_form_descriptors(descriptor=None, *, readable_fields=None, writable=
             entry.update(kind='computed', writable=False)
         if name == 'planned_therapies':
             entry.update(options_source='therapy_regimens', multiple=True)
+        if record is not None and name in (
+                'first_line_outcome', 'second_line_outcome', 'later_outcome'):
+            from omop_core.services.treatment_catalog import outcomes_for_disease
+            outcome_options = outcomes_for_disease(getattr(record, 'disease', '') or '')
+            entry['options'] = [
+                {'value': row['value'], 'label': row['label']}
+                for row in outcome_options
+            ]
         if name in COMPATIBILITY_GATES:
             entry['compatibility_reason'] = COMPATIBILITY_GATES[name]
             # The gate withholds permission to author the RESULT, not permission

@@ -221,6 +221,15 @@ class TherapyLineViewSet(viewsets.ViewSet):
         payload = dict(request.data)
         payload['person'] = episode.person_id
         payload['line_number'] = episode.episode_number
+        if not (isinstance(payload.get('disease'), str) and payload['disease'].strip()):
+            # A PATCH of a second cancer's line does not repeat `disease`; its
+            # outcome belongs to that line's cancer, not the record's primary.
+            parent = (Episode.objects.filter(pk=episode.episode_parent_id)
+                      .only('episode_source_value').first()
+                      if episode.episode_parent_id else None)
+            if parent is not None and parent.episode_source_value.startswith('disease:'):
+                from omop_core.services.disease_episodes import slug_of
+                payload['disease'] = slug_of(parent)
         from omop_core.services.client_timezone import use_request_timezone
         serializer = TherapyLineWriteSerializer(data=payload, partial=True)
         with use_request_timezone(request):

@@ -83,7 +83,7 @@ def disease_code(value):
         'bc': 'BC', 'breast': 'BC', 'breast cancer': 'BC',
         'mm': 'MM', 'myeloma': 'MM', 'multiple myeloma': 'MM',
         'multiple myeloma (disorder)': 'MM',
-        'fl': 'FL', 'lymphoma': 'FL', 'follicular lymphoma': 'FL',
+        'fl': 'FL', 'follicular lymphoma': 'FL',
         'follicular lymphoma (disorder)': 'FL',
         'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
         'cll': 'CLL', 'chronic lymphocytic leukemia': 'CLL',
@@ -102,8 +102,8 @@ def disease_code(value):
         return target
     try:
         from omop_core.models import DiseaseCategoryChoice
-        if DiseaseCategoryChoice.objects.filter(code__iexact=target).exists():
-            return target
+        return (DiseaseCategoryChoice.objects.filter(code__iexact=target)
+                .values_list('code', flat=True).first())
     except DatabaseError:
         pass  # Table may not exist during early migrations
     return None

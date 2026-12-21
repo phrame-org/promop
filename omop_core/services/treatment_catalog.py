@@ -62,6 +62,14 @@ _ALIASES = {
     'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
     'dlbcl': 'DLBCL', 'diffuse large b-cell lymphoma': 'DLBCL',
     'other': 'Other',
+    # The canonical slugs derivation stores in PatientRecord.disease_slug; the
+    # therapy-line writer accepts a disease name or slug (#3098).
+    'multiple-myeloma': 'C3242',
+    'follicular-lymphoma': 'C3209',
+    'breast-cancer': 'C9335',
+    'chronic-lymphocytic-leukemia': 'C2987',
+    'mantle-cell-lymphoma': 'MCL',
+    'diffuse-large-b-cell-lymphoma': 'DLBCL',
 }
 
 

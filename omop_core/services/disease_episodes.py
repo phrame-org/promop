@@ -96,16 +96,21 @@ def find_disease_episode(person, slug: str) -> Episode | None:
 
 def disease_keys_on_record(person) -> set[str]:
     """The cancers (any diagnosis, in key form) the person's record names."""
-    from omop_core.services.patient_record_service import _usable_concept_name
+    from omop_core.services.patient_record_service import (
+        _usable_concept_name, canonical_disease_names,
+    )
 
-    keys = set()
-    rows = ConditionOccurrence.objects.filter(
+    rows = list(ConditionOccurrence.objects.filter(
         person=person, is_erroneous=False, confidence__isnull=True,
-    ).select_related('condition_concept')
-    for row in rows:
-        name = (_usable_concept_name(row.condition_concept) if row.condition_concept_id else None) \
-            or row.condition_source_value
-        if name:
+    ).select_related('condition_concept'))
+    names = {
+        (_usable_concept_name(row.condition_concept) if row.condition_concept_id else None)
+        or row.condition_source_value
+        for row in rows
+    } - {None, ''}
+    keys = set()
+    with canonical_disease_names(names):
+        for name in names:
             keys.add(disease_key(disease_slug(name)))
     return keys
 
