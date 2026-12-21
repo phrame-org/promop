@@ -379,3 +379,209 @@ def test_the_query_count_does_not_grow_with_the_devices_rows(world):
         device_obs(w, w['steps'].concept_id, day, value=8000, source='steps')
         device_obs(w, w['steps'].concept_id, day, value=7000, source='oura_steps')
     assert count() == few
+
+
+# ── Total energy: the days the derivation adds up from active + basal (#3363) ─────────
+
+FIELD = 'total_energy_per_day_30d'
+
+
+def energy(w):
+    """The three energy concepts, and a writer of a device's row at one of them."""
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    loinc = VocabularyFactory(vocabulary_id='LOINC')
+    local = VocabularyFactory(vocabulary_id='phrame-wearable')
+    domain = DomainFactory(domain_id='Measurement')
+    concepts = {
+        metric: ConceptFactory(concept_name=metric, concept_code=WEARABLE_FIELD_CODES[metric],
+                               vocabulary=local if metric == 'basal_energy' else loinc, domain=domain)
+        for metric in ('active_energy', 'basal_energy', 'total_energy')}
+
+    def row(metric, day, value, source, **more):
+        return measurement(w, concepts[metric].concept_id, day, value=value, source=source,
+                           type_id=WEARABLE_TYPE_CONCEPT_ID, unit='kcal', **more)
+    return row
+
+
+def stored_total(w):
+    from omop_core.services.patient_record_service import refresh_patient_record
+    refresh_patient_record(w['person'])
+    return float(PatientRecord.objects.get(person=w['person']).total_energy_per_day_30d)
+
+
+def counted_mean(days):
+    values = [d['value'] for d in days if d['counted']]
+    return round(sum(values) / len(values))
+
+
+def test_total_energy_days_are_active_plus_basal_where_no_total_is_reported(world):
+    """A patient whose devices report no total still has the days behind the number."""
+    w = world
+    row = energy(w)
+    hold(w, 'Apple', 'hk_active', table='measurement')
+    hold(w, 'Apple', 'hk_basal', table='measurement')
+    for offset, (active, basal) in enumerate(((500, 1700), (700, 1700))):
+        day = DAY - timedelta(days=offset)
+        row('active_energy', day, active, 'hk_active')
+        row('basal_energy', day, basal, 'hk_basal')
+    row('active_energy', DAY - timedelta(days=2), 600, 'hk_active')   # no basal: not a day
+    stored = stored_total(w)
+    body = get(w, 'staff', FIELD).json()
+
+    assert [(d['date'], d['value'], d['status'], d['rows']) for d in body['days']] == [
+        ('2026-11-19', 2400, 'accepted', 2), ('2026-11-20', 2200, 'accepted', 2)]
+    assert [(s['source'], s['label'], s['value']) for s in body['sources']] == [
+        ('derived', 'Active + basal', 2300)]
+    assert 'active plus basal' in body['aggregate']
+    # the plotted days reproduce the stored aggregate
+    assert counted_mean(body['days']) == stored == 2300
+
+
+def test_a_reported_total_stands_and_the_other_days_are_derived(world):
+    w = world
+    row = energy(w)
+    for code in ('oura_active_energy', 'oura_basal_energy', 'oura_total_energy'):
+        hold(w, 'Oura', code, table='measurement')
+    for offset in (0, 1):
+        day = DAY - timedelta(days=offset)
+        row('active_energy', day, 500, 'oura_active_energy')
+        row('basal_energy', day, 1700, 'oura_basal_energy')
+    row('total_energy', DAY, 2500, 'oura_total_energy')
+    stored = stored_total(w)
+    body = get(w, 'staff', FIELD).json()
+
+    assert [(d['date'], d['value']) for d in body['days']] == [('2026-11-19', 2200), ('2026-11-20', 2500)]
+    by = {s['source']: s for s in body['sources']}
+    assert [s['source'] for s in body['sources']] == ['Oura', 'derived']
+    assert [d['value'] for d in by['Oura']['days']] == [2500]
+    assert [d['value'] for d in by['derived']['days']] == [2200]
+    assert counted_mean(body['days']) == stored == 2350
+
+
+def test_each_of_active_and_basal_is_the_larger_devices_as_the_stored_total_counts_it(world):
+    w = world
+    row = energy(w)
+    for vocabulary, codes in (('Apple', ('hk_active', 'hk_basal')), ('Garmin', ('active_energy', 'basal_energy'))):
+        for code in codes:
+            hold(w, vocabulary, code, table='measurement')
+    row('active_energy', DAY, 900, 'hk_active')
+    row('active_energy', DAY, 400, 'active_energy')
+    row('basal_energy', DAY, 1500, 'hk_basal')
+    row('basal_energy', DAY, 1800, 'basal_energy')
+    stored = stored_total(w)
+    day, = get(w, 'staff', FIELD).json()['days']
+    assert day['value'] == stored == 2700
+
+
+def test_a_proposed_total_does_not_hide_the_day_accepted_rows_add_up_to(world):
+    """The stored aggregate reads accepted rows alone, so a proposed total is beside the day, not it."""
+    w = world
+    row = energy(w)
+    row('active_energy', DAY, 500, 'hk_active')
+    row('basal_energy', DAY, 1700, 'hk_basal')
+    row('total_energy', DAY, 2600, 'oura_total_energy', confidence=70)
+    day, = get(w, 'staff', FIELD).json()['days']
+    assert (day['value'], day['status'], day['provisional_rows_excluded']) == (2200, 'accepted', 1)
+
+
+def test_proposed_active_and_basal_alone_are_a_provisional_day(world):
+    w = world
+    row = energy(w)
+    row('active_energy', DAY, 500, 'hk_active', confidence=70)
+    row('basal_energy', DAY, 1700, 'hk_basal', confidence=70)
+    day, = get(w, 'staff', FIELD).json()['days']
+    assert (day['value'], day['status']) == (2200, 'provisional')
+
+
+def test_an_accepted_and_a_proposed_half_are_not_added_together(world):
+    w = world
+    row = energy(w)
+    row('active_energy', DAY, 500, 'hk_active')
+    row('basal_energy', DAY, 1700, 'hk_basal', confidence=70)
+    assert get(w, 'staff', FIELD).json()['days'] == []
+
+
+def test_a_derived_days_rows_are_the_active_and_basal_ones(world):
+    w = world
+    row = energy(w)
+    active = row('active_energy', DAY, 500, 'hk_active')
+    basal = row('basal_energy', DAY, 1700, 'hk_basal')
+    groups = get(w, 'staff', FIELD).json()['groups']
+    assert {(g['concept_id'], g['rows']) for g in groups} == {
+        (active.measurement_concept_id, 1), (basal.measurement_concept_id, 1)}
+    assert get(w, 'staff', 'active_energy_per_day_30d').json()['sources'] == []
+
+
+def test_with_a_total_reported_every_day_the_rows_are_the_totals_alone(world):
+    w = world
+    row = energy(w)
+    row('active_energy', DAY, 500, 'oura_active_energy')
+    row('basal_energy', DAY, 1700, 'oura_basal_energy')
+    total = row('total_energy', DAY, 2500, 'oura_total_energy')
+    body = get(w, 'staff', FIELD).json()
+    assert [g['concept_id'] for g in body['groups']] == [total.measurement_concept_id]
+    assert body['sources'] == []          # no inventory names the row's device, and no day is derived
+
+
+def test_a_day_with_no_active_energy_burned_is_still_a_day(world):
+    """A device's 0 is a reading: the stored total counts the day as its basal energy."""
+    w = world
+    row = energy(w)
+    hold(w, 'Apple', 'hk_active', table='measurement')
+    hold(w, 'Apple', 'hk_basal', table='measurement')
+    row('active_energy', DAY, 0, 'hk_active')
+    row('basal_energy', DAY, 1700, 'hk_basal')
+    stored = stored_total(w)
+    day, = get(w, 'staff', FIELD).json()['days']
+    assert day['value'] == stored == 1700
+    zero, = get(w, 'staff', 'active_energy_per_day_30d').json()['days']
+    assert (zero['value'], zero['rows']) == (0, 1)
+
+
+def test_proposed_halves_beside_an_accepted_total_are_not_a_day_of_their_own(world):
+    w = world
+    row = energy(w)
+    row('total_energy', DAY, 2500, 'oura_total_energy')
+    row('active_energy', DAY, 500, 'hk_active', confidence=70)
+    row('basal_energy', DAY, 1700, 'hk_basal', confidence=70)
+    body = get(w, 'staff', FIELD).json()
+    day, = body['days']
+    assert (day['value'], day['status'], day['provisional_rows_excluded']) == (2500, 'accepted', 0)
+
+
+def test_derived_days_are_listed_after_the_devices_and_before_other_rows(world):
+    w = world
+    row = energy(w)
+    hold(w, 'Oura', 'oura_total_energy', table='measurement')
+    row('total_energy', DAY, 2500, 'oura_total_energy')
+    measurement(w, row('total_energy', DAY - timedelta(days=1), 2400, 'hospital').measurement_concept_id,
+                DAY - timedelta(days=2), value=2300, source='hospital-total')
+    row('active_energy', DAY - timedelta(days=3), 500, 'hk_active')
+    row('basal_energy', DAY - timedelta(days=3), 1700, 'hk_basal')
+    listed = get(w, 'staff', FIELD).json()['sources']
+    assert [s['source'] for s in listed] == ['Oura', 'derived', 'other']
+
+
+def test_the_total_energy_query_count_does_not_grow_with_the_rows(world):
+    w = world
+    row = energy(w)
+    hold(w, 'Apple', 'hk_active', table='measurement')
+    hold(w, 'Apple', 'hk_basal', table='measurement')
+
+    def count():
+        with CaptureQueriesContext(connection) as queries:
+            assert get(w, 'staff', FIELD).status_code == 200
+        return len(queries)
+
+    row('active_energy', DAY, 500, 'hk_active')
+    row('basal_energy', DAY, 1700, 'hk_basal')
+    few = count()
+    for offset in range(1, 20):
+        row('active_energy', DAY - timedelta(days=offset), 500, 'hk_active')
+        row('basal_energy', DAY - timedelta(days=offset), 1700, 'hk_basal')
+    assert count() == few
+    # Three metrics are read where another field reads one: two tables, accepted
+    # and provisional, for the days (8 more) and two tables for the groups (4 more).
+    with CaptureQueriesContext(connection) as queries:
+        assert get(w, 'staff', 'active_energy_per_day_30d').status_code == 200
+    assert few - len(queries) == 12
