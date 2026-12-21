@@ -1034,9 +1034,10 @@ if OURA_BACKGROUND_SYNC_HOURS > 0:
         'schedule': 15 * 60,
     }
 # The same for connected WHOOP accounts (#3367). WHOOP allows this deployment's
-# app 10,000 requests a day in all, and a sync is four: at the default six
-# rounds a day an account costs about 24, so some 400 accounts fit. More
-# accounts than that want more hours here, not more accounts a round.
+# app 10,000 requests a day in all, syncs by hand included, and a sync is four
+# or more: at the default six reads a day an account costs about 24, so a few
+# hundred accounts fit. More accounts than that want more hours here, not more
+# accounts a round (a round of 100, six seconds apart, takes ten minutes).
 WHOOP_BACKGROUND_SYNC_HOURS = float(os.environ.get('WHOOP_BACKGROUND_SYNC_HOURS', '4'))
 WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS = int(os.environ.get('WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS', '100'))
 if WHOOP_BACKGROUND_SYNC_HOURS > 0:

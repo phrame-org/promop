@@ -1966,22 +1966,34 @@ on `/api/v1/` only.
   day's total replaces (`replace_daily=True`), history is one
   "WHOOP sync <YYYY-MM>" upload per patient per month, and the record is
   re-derived through the derivation dispatcher.
-- **Read in the background every four hours** (#3367), as Oura is and by the same rules:
-  beat runs `patient_portal.sync_whoop_accounts` every 15 minutes, which queues one
+- **Read in the background every four hours** (#3367), as Oura is: beat runs
+  `patient_portal.sync_whoop_accounts` every 15 minutes, which queues one
   `patient_portal.sync_whoop_account` per connection not read in `WHOOP_BACKGROUND_SYNC_HOURS`
-  (default 4; 0 switches it off), never-read first, one round per ten minutes. Each task is
-  `run_sync` in `patient_portal/api/whoop_oauth.py`, which the route also calls, with a worker's
-  45 seconds, written as the account that connected, only while `connected_by` is active and
-  still that record's patient (else `unlinked`), and a connection WHOOP refuses waits 24 hours
-  for its patient to reconnect. Before this a patient who used only the phone app got no WHOOP
-  days at all unless they tapped Sync. **What differs is WHOOP's allowance**, shared by every
-  patient of the deployment's app: 100 requests a minute and 10,000 a day. A sync is four
-  requests (eight for a first one), so tasks are queued five seconds apart
-  (`WHOOP_DISPATCH_SPACING_SECONDS`), 100 a round at most (`WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS`),
-  and at six rounds a day an account costs about 24 requests: some 400 accounts fit, and a
-  deployment with more raises the hours, not the round. **The worker needs `WHOOP_CLIENT_ID`,
-  `WHOOP_CLIENT_SECRET` and `GARMIN_TOKEN_KEY`**; without them the round logs
-  `skipped=not_configured` and queues nothing. With no `CELERY_BROKER_URL` there is no beat.
+  (default 4; 0 switches it off), never-read first; a ten-minute lock keeps two schedulers from
+  queuing the same round. Each task is `run_sync` in `patient_portal/api/whoop_oauth.py`, which
+  the route also calls, with a worker's 45 seconds, written as the account that connected, only
+  while `connected_by` is active and still that record's patient. Before this a patient who used
+  only the phone app got no WHOOP days at all unless they tapped Sync. **What differs from Oura
+  is WHOOP's allowance**, shared by every patient of the deployment's app, syncs by hand
+  included: 100 requests a minute and 10,000 a day. A sync is four requests, and eight to ten
+  for a first one or one after two weeks unread. So:
+  - Tasks are queued six seconds apart (`WHOOP_DISPATCH_SPACING_SECONDS` in
+    `patient_portal/tasks.py`, a constant) and the task's Celery `rate_limit` holds a worker to
+    that pace when it gets to them late; the limit is per worker process. 100 accounts a round
+    at most (`WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS`).
+  - A 429 from WHOOP stops everything for ten minutes: the rest of the round answers
+    `rate-limited` without asking, and no round is queued.
+  - An account that could not be read is not queued again at once: 24 hours when it needs its
+    patient (WHOOP refused the tokens until they reconnect, which ends the wait; the record is
+    off), an hour for a failure that may pass (WHOOP down, a read that ran out of time). One
+    whose `connected_by` is missing, inactive or no longer the record's patient is never queued.
+    Such accounts would otherwise hold the first places of every round.
+  - At six reads a day an account costs about 24 requests, so a few hundred accounts fit in the
+    day's allowance; a deployment with more raises the hours, not the round. Nothing enforces
+    the daily figure but the 429.
+  **The worker needs `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET` and `GARMIN_TOKEN_KEY`**; they
+  are not in `render.yaml`, so they are set on each worker by hand, and without them the round
+  logs `skipped=not_configured` and queues nothing. With no `CELERY_BROKER_URL` there is no beat.
 - **The tab** (`WhoopAccountLink.tsx`) draws the section itself, only with
   `canSyncOwnDevice`, and nothing where no app is configured and nothing was
   ever synced. `/?whoop=<outcome>` opens the settings and is carried to the
