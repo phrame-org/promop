@@ -137,7 +137,7 @@ _UNIT_SUFFIX = '_units'
 # Specific explanations for computed therapy fields.
 _COMPUTED_THERAPY_EXPLANATIONS = {
     'therapy_lines_count': 'Count of therapy line Episode records',
-    'last_treatment': 'Latest therapy end date across all lines',
+    'last_treatment': 'End date of the latest completed therapy line; Unknown when ongoing or missing',
     'prior_therapy': 'Derived from therapy_lines_count',
     'treatment_refractory_status': 'Computed from therapy line outcomes',
     'relapse_count': 'Computed from therapy line outcomes',

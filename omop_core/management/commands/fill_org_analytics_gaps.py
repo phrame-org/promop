@@ -45,7 +45,10 @@ from omop_core.models import (
     PatientRecord,
     Vocabulary,
 )
-from omop_core.services.patient_record_service import refresh_patient_record
+from omop_core.services.patient_record_service import (
+    _derive_last_treatment,
+    refresh_patient_record,
+)
 from omop_core.services.lot_regimens import get_regimen_concept_id_by_name
 from omop_core.services.pk import next_pk
 
@@ -371,13 +374,6 @@ def _apply_projection_backfills(record: PatientRecord) -> list[str]:
         record.supportive_therapy_start_date,
         record.sct_date,
     ])
-    treatment_end_dates = _sorted_unique_dates([
-        record.first_line_end_date,
-        record.second_line_end_date,
-        record.later_end_date,
-        record.supportive_therapy_end_date,
-    ])
-
     if record.diagnosis_date is None and treatment_start_dates:
         # NOTE: diagnosis_date is in _OMOP_DERIVED_FIELDS and will be cleared on the
         # next refresh_patient_record call. This value is only durable if
@@ -388,10 +384,11 @@ def _apply_projection_backfills(record: PatientRecord) -> list[str]:
         record.diagnosis_date = treatment_start_dates[0]
         changed_fields.append('diagnosis_date')
 
-    last_treatment_candidates = treatment_end_dates or treatment_start_dates
-    if record.last_treatment is None and last_treatment_candidates:
-        record.last_treatment = last_treatment_candidates[-1]
-        changed_fields.append('last_treatment')
+    if record.last_treatment is None:
+        last_treatment = _derive_last_treatment(record)
+        if last_treatment is not None:
+            record.last_treatment = last_treatment
+            changed_fields.append('last_treatment')
 
     return changed_fields
 
