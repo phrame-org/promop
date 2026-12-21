@@ -352,6 +352,66 @@ describe('TherapyLineDialog', () => {
     expect((regimenCall![1] as { params: Record<string, unknown> }).params).not.toHaveProperty('disease');
   });
 
+  it('says an unsupported diagnosis has no disease-specific regimens yet', async () => {
+    mockGet.mockResolvedValue({ data: [] });
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseUnsupported
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+
+    expect(await screen.findByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+    // No disease code means no parent catalog is requested.
+    expect(mockGet.mock.calls.some(
+      ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
+    )).toBe(false);
+  });
+
+  it('clears stale outcomes and regimens when the diagnosis becomes unsupported', async () => {
+    const rd = { code: 'rd', title: 'Rd', concept_id: 35806112 };
+    mockGet.mockResolvedValue({ data: [rd] });
+    mockOutcomes.mockResolvedValue({ data: [{
+      code: 'VGPR', value: 'Very Good Partial Response',
+      label: 'Very Good Partial Response (VGPR)' }] });
+    const view = (unsupported: boolean) => (
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        diseaseCode={unsupported ? undefined : 'C3242'}
+        diseaseUnsupported={unsupported}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />
+    );
+    const { rerender } = render(view(false));
+    await screen.findByRole('option', { name: 'Very Good Partial Response (VGPR)' });
+    const regimenSelect = await screen.findByLabelText('Select regimen');
+    await waitFor(() => expect(mockGet.mock.calls.some(
+      ([url]) => typeof url === 'string' && url.includes('therapy-regimens'),
+    )).toBe(true));
+    fireEvent.change(regimenSelect, { target: { value: 'rd' } });
+    await waitFor(() => expect(screen.getByText('Rd')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/outcome/i), {
+      target: { value: 'Very Good Partial Response' } });
+
+    rerender(view(true));
+
+    await waitFor(() => expect(screen.queryByRole('option', {
+      name: 'Very Good Partial Response (VGPR)' })).not.toBeInTheDocument());
+    expect((screen.getByLabelText(/outcome/i) as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByText('Rd')).not.toBeInTheDocument();
+    expect(screen.getByText(
+      /No disease-specific regimens are available for this diagnosis yet/,
+    )).toBeInTheDocument();
+    expect(screen.queryByLabelText('Select regimen')).not.toBeInTheDocument();
+  });
+
   it('pre-selects existing regimen by concept_id when editing', async () => {
     const rd = { code: 'rd', title: 'Rd', concept_id: 35806112 };
     mockGet.mockResolvedValue({ data: [rd] });

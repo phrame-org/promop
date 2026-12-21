@@ -377,3 +377,21 @@ def test_a_wrong_typed_line_value_is_a_400_not_a_500(patient, field, value):
     assert response.status_code == 400, response.content
     assert field in response.data['rejected']
     assert not _lines(patient, 3).exists()
+
+
+def test_shared_form_outcome_options_follow_the_record_disease():
+    from omop_core.services.patient_form import patient_form_descriptors
+
+    mm = PatientRecordFactory(disease='Multiple Myeloma')
+    mm_fields = patient_form_descriptors(
+        build_writable_field_descriptor(), record=mm)
+    assert mm_fields['first_line_outcome']['options']
+
+    smm = PatientRecordFactory(disease='Smoldering Multiple Myeloma')
+    smm_fields = patient_form_descriptors(
+        build_writable_field_descriptor(), record=smm)
+    assert smm_fields['first_line_outcome']['options'] == []
+    assert smm_fields['second_line_outcome']['options'] == []
+    assert smm_fields['later_outcome']['options'] == []
+    assert smm_fields['first_line_outcome']['control'] == 'select'
+    assert 'No disease-specific outcome catalog' in smm_fields['first_line_outcome']['options_note']

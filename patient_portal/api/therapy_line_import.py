@@ -27,7 +27,9 @@ from omop_core.mapping.therapy import (
     is_assertable_regimen, normalize_regimen_name, resolve_regimen_label,
 )
 from omop_core.models import Concept, PatientRecord, Person, ProvenanceRecord
-from omop_core.services.disease_episodes import disease_key, disease_slug, primary_disease_slug
+from omop_core.services.disease_episodes import (
+    disease_key, disease_keys_on_record, disease_slug, primary_disease_slug,
+)
 from omop_core.services.episode_service import TherapyLineEpisodeResult, author_therapy_lines
 from omop_oncology.models import TherapyLineExposure
 from omop_core.services.patient_record_service import refresh_patient_record
@@ -61,19 +63,56 @@ def _duplicate_line_indexes(person: Person, lines: list[ImportLine]) -> set[int]
     return duplicates
 
 
+def _line_disease_on_record(person, primary, line_disease, record_keys=None):
+    """Whether a line's disease is the record's own (or a named second cancer).
+
+    Uses the stored primary slug the writer compares against, so a directly
+    edited subtype and its line agree on what the primary is (#3098).
+    """
+    if not line_disease or not str(line_disease).strip():
+        return True
+    slug = disease_key(disease_slug(line_disease))
+    if slug == disease_key(primary_disease_slug(person)):
+        return True
+    if record_keys is None:
+        record_keys = disease_keys_on_record(person)
+    return slug in record_keys
+
+
+def _line_outcome_aliases(disease, cache):
+    key = str(disease or '').strip().casefold()
+    if key not in cache:
+        cache[key] = {
+            alias.casefold(): value
+            for alias, value in outcome_aliases(disease).items()
+        }
+    return cache[key]
+
+
 def _revalidate_outcomes(person: Person, lines: list[ImportLine]) -> None:
     """Recheck disease-specific outcome labels against the locked patient state."""
     record = PatientRecord.objects.filter(person=person).only('disease').first()
     primary = record.disease if record else ''
+    record_keys = None
+    aliases_cache = {}
     for index, line in enumerate(lines):
         original = line.get('_outcome_input')
         if not original:
             continue
         disease = line.get('disease') or primary
-        aliases = {
-            alias.casefold(): value
-            for alias, value in outcome_aliases(disease).items()
-        }
+        aliases = _line_outcome_aliases(disease, aliases_cache)
+        if not aliases:
+            if record_keys is None and line.get('disease'):
+                record_keys = disease_keys_on_record(person)
+            if _line_disease_on_record(
+                    person, primary, line.get('disease'), record_keys):
+                # The record names a diagnosis with no outcome catalog; the
+                # authoring path would accept the text as primary (#3098).
+                raise TherapyLineRejected(
+                    'This diagnosis has no outcome catalog yet.', index=index)
+            # A line for an unknown second cancer is refused by the authoring
+            # path as unknown_disease; do not turn that into an outcome error.
+            continue
         value = aliases.get(original.strip().casefold())
         if value is None:
             raise TherapyLineRejected(
@@ -174,6 +213,8 @@ class TherapyLineImportSerializer(serializers.Serializer):
             {line['regimen_concept_id'] for line in lines if line.get('regimen_concept_id')}
         )
         errors: list[dict[str, str]] = []
+        record_keys = None
+        aliases_cache = {}
         for index, line in enumerate(lines):
             error: dict[str, str] = {}
             if index in duplicate_indexes:
@@ -183,10 +224,19 @@ class TherapyLineImportSerializer(serializers.Serializer):
                 error['regimen_concept_id'] = f'{concept_id} is not a valid HemOnc or HK-Regimen regimen concept.'
             if line.get('outcome'):
                 line['_outcome_input'] = line['outcome']
-                aliases = {
-                    alias.casefold(): value
-                    for alias, value in outcome_aliases(line.get('disease') or primary).items()
-                }
+                aliases = _line_outcome_aliases(
+                    line.get('disease') or primary, aliases_cache)
+                if not aliases:
+                    if record_keys is None and line.get('disease'):
+                        record_keys = disease_keys_on_record(person)
+                    if _line_disease_on_record(
+                            person, primary, line.get('disease'), record_keys):
+                        # The record names a diagnosis with no outcome catalog;
+                        # the authoring path would accept the text as primary.
+                        error['outcome'] = 'This diagnosis has no outcome catalog yet.'
+                    # Else the authoring path refuses the unknown disease.
+                    errors.append(error)
+                    continue
                 value = aliases.get(line['outcome'].strip().casefold())
                 if value is None:
                     error['outcome'] = (

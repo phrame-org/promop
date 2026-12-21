@@ -8,6 +8,8 @@ from django.utils import timezone
 from functools import lru_cache
 from pathlib import Path
 
+from omop_core.services.disease_taxonomy import LEGACY_CATEGORY_TARGETS, category_target
+
 
 @lru_cache(maxsize=1)
 def catalog():
@@ -67,26 +69,41 @@ def gene_concept_id(gene):
 
 
 def disease_code(value):
+    """The relevance set key for a disease spelling, or ``None`` (#3098).
+
+    A name resolves through the exact legacy spellings or the reviewed
+    per-name targets in ``docs/disease_taxonomy_crosswalk.csv``; a legacy
+    ``DiseaseCategoryMapping`` row is never evidence on its own. A reviewed
+    new diagnosis whose taxonomy category is not installed yet (``PCD``,
+    ``BCL``, ...) has no set in this phase. Installation categories such as
+    ``PC``/``LEU`` resolve only when the category exists.
+    """
     key = str(value or '').strip().lower().replace('_', ' ').replace('-', ' ')
     aliases = {
         'bc': 'BC', 'breast': 'BC', 'breast cancer': 'BC',
         'mm': 'MM', 'myeloma': 'MM', 'multiple myeloma': 'MM',
-        'fl': 'FL', 'lymphoma': 'FL', 'follicular lymphoma': 'FL',
+        'multiple myeloma (disorder)': 'MM',
+        'fl': 'FL', 'follicular lymphoma': 'FL',
+        'follicular lymphoma (disorder)': 'FL',
         'mcl': 'MCL', 'mantle cell lymphoma': 'MCL',
         'cll': 'CLL', 'chronic lymphocytic leukemia': 'CLL',
         'chronic lymphocytic leukaemia': 'CLL',
+        'chronic lymphocytic leukemia (disorder)': 'CLL',
+        'chronic lymphocytic leukaemia (disorder)': 'CLL',
+        'dlbcl': 'DLBCL', 'diffuse large b cell lymphoma': 'DLBCL',
     }
     code = aliases.get(key)
     if code:
         return code
-    # Fallback: consult the DiseaseCategoryMapping table
+    target = category_target(value)
+    if target is None:
+        return None
+    if target in LEGACY_CATEGORY_TARGETS:
+        return target
     try:
-        from omop_core.models import DiseaseCategoryMapping
-        row = DiseaseCategoryMapping.objects.filter(
-            disease_name__iexact=(value or '').strip(),
-        ).values_list('category', flat=True).first()
-        if row and row != 'Other':
-            return row
+        from omop_core.models import DiseaseCategoryChoice
+        return (DiseaseCategoryChoice.objects.filter(code__iexact=target)
+                .values_list('code', flat=True).first())
     except DatabaseError:
         pass  # Table may not exist during early migrations
     return None
