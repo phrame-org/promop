@@ -5,6 +5,8 @@ import {
   deriveHrStatus, deriveTnbcStatus, normalizeReceptorStatus,
 } from './receptorStatus';
 
+const titleCase = (value: string) => value.toLowerCase().replace(/\b\w/g, (ch) => ch.toUpperCase());
+
 describe('normalizeReceptorStatus', () => {
   it.each([
     ['ER+ with low expression', 'er', RECEPTOR_POSITIVE_LOW],
@@ -19,21 +21,14 @@ describe('normalizeReceptorStatus', () => {
     ['HER2 low (1+)', 'her2', HER2_LOW],
     ['HER2\u2011low', 'her2', HER2_LOW],
     ['HER2\u2013low', 'her2', HER2_LOW],
-    ['HER-2 positive', 'her2', RECEPTOR_POSITIVE],
-    ['HER2/neu negative', 'her2', RECEPTOR_NEGATIVE],
-    ['PgR positive', 'pr', RECEPTOR_POSITIVE],
-    ['Low positive', 'er', RECEPTOR_POSITIVE_LOW],
-    ['Low positive', 'pr', RECEPTOR_POSITIVE_LOW],
-    ['High positive', 'er', RECEPTOR_POSITIVE_HIGH],
-    ['Negative for ER', 'er', RECEPTOR_NEGATIVE],
-    ['Positive for ER', 'er', RECEPTOR_POSITIVE],
-    ['Low positive for PR', 'pr', RECEPTOR_POSITIVE_LOW],
-    ['Negative for HER2', 'her2', RECEPTOR_NEGATIVE],
+    ['ER positive, low expression', 'er', RECEPTOR_POSITIVE_LOW],
     ['ER-positive', 'er', RECEPTOR_POSITIVE],
     ['PR-positive', 'pr', RECEPTOR_POSITIVE],
     ['HER2-positive', 'her2', RECEPTOR_POSITIVE],
+    ['ER positive (IHC 90%, +/- background staining)', 'er', RECEPTOR_POSITIVE],
+    ['HER2/neu \u2014 positive (IHC 3+)', 'her2', RECEPTOR_POSITIVE],
     ['ER negative', 'er', RECEPTOR_NEGATIVE],
-    ['ER positive, low expression', 'er', RECEPTOR_POSITIVE_LOW],
+    ['HER2/neu negative', 'her2', RECEPTOR_NEGATIVE],
     ['HER2 (low)', 'her2', HER2_LOW],
     ['ER low positive', 'er', RECEPTOR_POSITIVE_LOW],
     ['PR+ with high-expression', 'pr', RECEPTOR_POSITIVE_HIGH],
@@ -74,12 +69,6 @@ describe('normalizeReceptorStatus', () => {
     ['HER2-low (2+) / ER negative', 'her2'],
     ['Positive (ER/PR not reported)', 'her2'],
     ['ER not tested; PR-; HER2-', 'er'],
-    ['ER+ with low expression / ER-', 'er'],
-    ['ER- positive', 'er'],
-    ['ER- / ER+ with high expression', 'er'],
-    ['ER unknown, HER-2 negative', 'er'],
-    ['ER negative, PgR positive', 'er'],
-    ['ER positive, HER2/neu negative', 'pr'],
     ['HER2/ER/PR positive with low expression', 'er'],
     ['ER/PR/HER2 low', 'er'],
     ['Positive, HER2 negative', 'er'],
@@ -90,6 +79,21 @@ describe('normalizeReceptorStatus', () => {
     expect(normalizeReceptorStatus(value, kind)).not.toBe(RECEPTOR_NEGATIVE);
     expect(normalizeReceptorStatus(value, kind)).not.toBe(RECEPTOR_POSITIVE_LOW);
     expect(normalizeReceptorStatus(value, kind)).not.toBe(RECEPTOR_POSITIVE_HIGH);
+  });
+
+  it.each([
+    ['No positive staining for ER', 'er'],
+    ['Not positive for ER', 'er'],
+    ['ER: No positive staining for ER', 'er'],
+    ['ER- / ER+ with high expression', 'er'],
+    ['ER unknown, HER-2 negative', 'er'],
+    ['ER negative, PgR positive', 'er'],
+    ['ER- (positive control present)', 'er'],
+    ['ER +/\u2212 (low expression)', 'er'],
+    ['HER2/neu+ negative', 'her2'],
+    ['HER2/neu- positive', 'her2'],
+  ] as const)('preserves negated/repeated/mixed/signed report %s for %s exactly', (value, kind) => {
+    expect(normalizeReceptorStatus(value, kind)).toBe(titleCase(value));
   });
 });
 

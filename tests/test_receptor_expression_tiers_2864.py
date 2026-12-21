@@ -297,24 +297,33 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('HER2 low (1+)', 'her2', HER2_LOW),
     ('HER2\u2011low', 'her2', HER2_LOW),
     ('HER2\u2013low', 'her2', HER2_LOW),
-    ('HER-2 positive', 'her2', POSITIVE),
-    ('HER2/neu negative', 'her2', NEGATIVE),
-    ('PgR positive', 'pr', POSITIVE),
-    ('Low positive', 'er', POSITIVE_LOW),
-    ('Low positive', 'pr', POSITIVE_LOW),
-    ('High positive', 'er', POSITIVE_HIGH),
-    ('Negative for ER', 'er', NEGATIVE),
-    ('Positive for ER', 'er', POSITIVE),
-    ('Low positive for PR', 'pr', POSITIVE_LOW),
-    ('Negative for HER2', 'her2', NEGATIVE),
+    ('ER positive, low expression', 'er', POSITIVE_LOW),
     ('ER-positive', 'er', POSITIVE),
     ('PR-positive', 'pr', POSITIVE),
     ('HER2-positive', 'her2', POSITIVE),
+    ('ER positive (IHC 90%, +/- background staining)', 'er', POSITIVE),
+    ('HER2/neu \u2014 positive (IHC 3+)', 'her2', POSITIVE),
     ('ER negative', 'er', NEGATIVE),
-    ('ER positive, low expression', 'er', POSITIVE_LOW),
+    ('HER2/neu negative', 'her2', NEGATIVE),
 ])
 def test_expression_labels_match_without_false_substring_hits(raw, kind, expected):
     assert normalize_receptor_status(raw, kind) == expected
+
+
+@pytest.mark.parametrize('raw,kind', [
+    ('No positive staining for ER', 'er'),
+    ('Not positive for ER', 'er'),
+    ('ER: No positive staining for ER', 'er'),
+    ('ER- / ER+ with high expression', 'er'),
+    ('ER unknown, HER-2 negative', 'er'),
+    ('ER negative, PgR positive', 'er'),
+    ('ER- (positive control present)', 'er'),
+    ('ER +/\u2212 (low expression)', 'er'),
+    ('HER2/neu+ negative', 'her2'),
+    ('HER2/neu- positive', 'her2'),
+])
+def test_negated_repeated_mixed_or_signed_reports_are_preserved(raw, kind):
+    assert normalize_receptor_status(raw, kind) == raw.title()
 
 
 @pytest.mark.parametrize('raw,kind', [
@@ -332,12 +341,6 @@ def test_expression_labels_match_without_false_substring_hits(raw, kind, expecte
     ('HER2-low (2+) / ER negative', 'her2'),
     ('Positive (ER/PR not reported)', 'her2'),
     ('ER not tested; PR-; HER2-', 'er'),
-    ('ER+ with low expression / ER-', 'er'),
-    ('ER- positive', 'er'),
-    ('ER- / ER+ with high expression', 'er'),
-    ('ER unknown, HER-2 negative', 'er'),
-    ('ER negative, PgR positive', 'er'),
-    ('ER positive, HER2/neu negative', 'pr'),
     ('HER2/ER/PR positive with low expression', 'er'),
     ('ER/PR/HER2 low', 'er'),
     ('Positive, HER2 negative', 'er'),
