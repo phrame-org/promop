@@ -39414,6 +39414,136 @@ class WhoopOAuthEndpointTest(TestCase):
         self.assertIsNotNone(row.last_sync_at)
         self.assertEqual((response.data['unavailable'], response.data['incomplete']), ([], False))
 
+    # ── The background sync (#3367) ─────────────────────────────────────────
+
+    def _background(self, connection_id, documents=None, **fetched):
+        from unittest import mock
+        from omop_core.services import whoop_oauth
+        from patient_portal.tasks import WHOOP_BACKGROUND_BUDGET_SECONDS, sync_whoop_account_task
+        result = whoop_oauth.Fetched(documents=documents if documents is not None else self._days(), **fetched)
+        with mock.patch('omop_core.services.whoop_oauth.fetch_days', return_value=result) as fetch, \
+                mock.patch('patient_portal.api.whoop_oauth.time.monotonic', return_value=1000.0):
+            outcome = sync_whoop_account_task(connection_id)
+        if fetch.called:
+            # A worker's time, not a web request's.
+            self.assertEqual(fetch.call_args.kwargs['deadline'], 1000.0 + WHOOP_BACKGROUND_BUDGET_SECONDS)
+        return outcome, fetch
+
+    def test_the_background_sync_stores_an_accounts_days_with_nobody_signed_in(self):
+        from omop_core.models import WearableUpload, WhoopConnection
+        row = self._connect(connected_by=self.identity)
+        outcome, _ = self._background(row.pk)
+        self.assertEqual(outcome, 'synced')
+        self.assertEqual(self._resting(), [52.0])
+        self.assertIsNotNone(WhoopConnection.objects.get().last_sync_at)
+        # The same monthly history row a patient's own sync writes to, in their name.
+        upload = WearableUpload.objects.get(person=self.person, device_type='whoop')
+        self.assertEqual(upload.uploaded_by_id, self.identity.pk)
+        # A later round replaces the day, as the patient's own sync does.
+        WhoopConnection.objects.update(last_sync_at=timezone.now() - timedelta(hours=5))
+        self._background(row.pk, self._days(resting=49))
+        self.assertEqual(self._resting(), [49.0])
+        self.assertEqual(WearableUpload.objects.filter(person=self.person, device_type='whoop').count(), 1)
+        # Right after a sync there is nothing to read again.
+        outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'recent')
+        fetch.assert_not_called()
+
+    def test_the_background_sync_is_only_for_the_account_that_is_still_the_records_patient(self):
+        # Nobody recorded as having connected it.
+        row = self._connect()
+        outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'unlinked')
+        fetch.assert_not_called()
+        # Connected by an account that is not this record's patient (any more).
+        type(row).objects.filter(pk=row.pk).update(connected_by=self.other_identity)
+        self.assertEqual(self._background(row.pk)[0], 'unlinked')
+        # The patient's account, deactivated.
+        type(row).objects.filter(pk=row.pk).update(connected_by=self.identity)
+        type(self.identity).objects.filter(pk=self.identity.pk).update(is_active=False)
+        self.assertEqual(self._background(row.pk)[0], 'unlinked')
+        self.assertEqual(self._resting(), [])
+        type(self.identity).objects.filter(pk=self.identity.pk).update(is_active=True)
+        self.assertEqual(self._background(row.pk)[0], 'synced')
+
+    def test_the_background_sync_writes_nothing_for_a_record_that_is_off_or_a_dead_connection(self):
+        from unittest import mock
+        from omop_core.services import whoop_oauth
+        from patient_portal.tasks import sync_whoop_account_task
+        row = self._connect(connected_by=self.identity)
+        with mock.patch('patient_portal.api.whoop_oauth.record_permitted', return_value=False):
+            outcome, fetch = self._background(row.pk)
+        self.assertEqual(outcome, 'refused-403')
+        fetch.assert_not_called()
+        # WHOOP no longer accepts the tokens: left for the patient to reconnect,
+        # and WHOOP is not asked again every round.
+        refused = whoop_oauth.WhoopOAuthError(whoop_oauth.RECONNECT, status=409)
+        with mock.patch('omop_core.services.whoop_oauth.fresh_access_token', side_effect=refused) as asked:
+            self.assertEqual(sync_whoop_account_task(row.pk), 'reconnect')
+            self.assertEqual(sync_whoop_account_task(row.pk), 'reconnect-wait')
+            self.assertEqual(asked.call_count, 1)
+        self.assertEqual(self._resting(), [])
+        self.assertTrue(type(row).objects.filter(pk=row.pk).exists())
+        # Connecting again ends the wait.
+        type(row).objects.filter(pk=row.pk).update(connected_at=timezone.now())
+        self.assertEqual(self._background(row.pk)[0], 'synced')
+        # A read that ran out of time is not a sync: the next round reads again.
+        type(row).objects.filter(pk=row.pk).update(last_sync_at=None)
+        self.assertEqual(self._background(row.pk, incomplete=True)[0], 'incomplete')
+        self.assertIsNone(type(row).objects.get(pk=row.pk).last_sync_at)
+        # A connection removed since it was queued.
+        self.assertEqual(sync_whoop_account_task(row.pk + 1000), 'gone')
+
+    def test_the_round_queues_only_accounts_not_read_lately_never_read_first_and_only_once(self):
+        from unittest import mock
+        from django.core.cache import cache
+        from patient_portal import tasks
+        stale = self._connect(last_sync_at=timezone.now() - timedelta(hours=6))
+        never = self._connect(person=self.other_person)
+        fresh_person = Person.objects.create(person_id=99014, family_name='Fresh', given_name='Fay')
+        self._connect(person=fresh_person, last_sync_at=timezone.now() - timedelta(minutes=30))
+        with mock.patch.object(tasks.sync_whoop_account_task, 'apply_async') as queued, \
+                mock.patch('omop_core.services.whoop_oauth.configured', return_value=True):
+            self.assertEqual(tasks.sync_whoop_accounts_task(), 2)
+            self.assertEqual([call.kwargs['args'][0] for call in queued.call_args_list], [never.pk, stale.pk])
+            # Further apart than Oura's: WHOOP's allowance is 100 requests a minute for everybody.
+            self.assertEqual([call.kwargs['countdown'] for call in queued.call_args_list],
+                             [0, tasks.WHOOP_DISPATCH_SPACING_SECONDS])
+            # A second scheduler in the same minutes queues nothing.
+            self.assertEqual(tasks.sync_whoop_accounts_task(), 0)
+            self.assertEqual(queued.call_count, 2)
+            # No more than the round's cap.
+            cache.clear()
+            with self.settings(WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS=1):
+                self.assertEqual(tasks.sync_whoop_accounts_task(), 1)
+
+    def test_the_schedule_names_a_task_the_worker_knows_and_a_round_fits_between_two(self):
+        from django.conf import settings
+        from promop.celery import app
+        from patient_portal import tasks
+        entry = settings.CELERY_BEAT_SCHEDULE['whoop-background-sync']
+        self.assertEqual(entry['task'], tasks.sync_whoop_accounts_task.name)
+        self.assertEqual(app.conf.beat_schedule['whoop-background-sync']['task'], entry['task'])
+        # Asked more often than the dispatch lock lasts, or a round would be lost to it.
+        self.assertGreater(entry['schedule'], tasks.WHOOP_DISPATCH_LOCK_SECONDS)
+        # A full round is queued before the next one is asked for, and stays
+        # under WHOOP's 100 requests a minute at eight requests a first sync.
+        self.assertLessEqual(settings.WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS * tasks.WHOOP_DISPATCH_SPACING_SECONDS,
+                             entry['schedule'])
+        self.assertLessEqual(60 / tasks.WHOOP_DISPATCH_SPACING_SECONDS * 8, 100)
+
+    def test_the_round_is_off_when_switched_off_or_not_configured(self):
+        from unittest import mock
+        from patient_portal import tasks
+        self._connect()
+        with mock.patch.object(tasks.sync_whoop_account_task, 'apply_async') as queued:
+            with mock.patch('omop_core.services.whoop_oauth.configured', return_value=False):
+                self.assertEqual(tasks.sync_whoop_accounts_task(), 0)
+            with mock.patch('omop_core.services.whoop_oauth.configured', return_value=True), \
+                    self.settings(WHOOP_BACKGROUND_SYNC_HOURS=0):
+                self.assertEqual(tasks.sync_whoop_accounts_task(), 0)
+        queued.assert_not_called()
+
     def test_a_later_sync_replaces_the_day_and_reads_from_a_few_days_back(self):
         from omop_core.models import WearableUpload, WhoopConnection
         self._connect()

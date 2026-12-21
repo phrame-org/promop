@@ -1033,6 +1033,18 @@ if OURA_BACKGROUND_SYNC_HOURS > 0:
         # an entry as long as the interval would never fire where deploys are frequent.
         'schedule': 15 * 60,
     }
+# The same for connected WHOOP accounts (#3367). WHOOP allows this deployment's
+# app 10,000 requests a day in all, and a sync is four: at the default six
+# rounds a day an account costs about 24, so some 400 accounts fit. More
+# accounts than that want more hours here, not more accounts a round.
+WHOOP_BACKGROUND_SYNC_HOURS = float(os.environ.get('WHOOP_BACKGROUND_SYNC_HOURS', '4'))
+WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS = int(os.environ.get('WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS', '100'))
+if WHOOP_BACKGROUND_SYNC_HOURS > 0:
+    CELERY_BEAT_SCHEDULE['whoop-background-sync'] = {
+        'task': 'patient_portal.sync_whoop_accounts',
+        # Asked every quarter hour, as Oura's; due is decided by each account's last sync.
+        'schedule': 15 * 60,
+    }
 
 
 # ── Firebase Admin SDK ────────────────────────────────────────────────────

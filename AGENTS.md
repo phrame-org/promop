@@ -1856,8 +1856,8 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
   nothing. With no `CELERY_BROKER_URL` there is no beat, and the tab's sync on opening is what
   a deployment gets. Production's worker start command is in `render.yaml`, so it takes a
   Blueprint sync to gain `--beat`; staging's is `start-worker.sh`. This is a patient's standing
-  connection being read, the one exception to "a sync is the person's own act"; Garmin's saved
-  key and WHOOP are still read only when their patient asks.
+  connection being read, an exception to "a sync is the person's own act" that WHOOP shares
+  (below, #3367); Garmin's saved key is still read only when its patient asks.
 - **Not verified against a live account.** Whether the `sleep` endpoint filters by
   `day` or by bedtime is not known: if by bedtime, the first day of a window could
   return only part of a night and `replace_daily` would replace a correct total.
@@ -1873,7 +1873,7 @@ Tests: `tests/test_oura_oauth.py`, `patient_portal.tests.OuraOAuthEndpointTest`,
 
 A patient links their WHOOP account once and this server **pulls** their days
 from WHOOP's developer API (v2), as it does for an Oura account: OAuth2, read on
-demand with history, no webhook, nothing while the tab is closed. The **WHOOP**
+demand with history, no webhook, and in the background every four hours. The **WHOOP**
 section of the Wearables tab sits directly below Oura Ring. It is the Oura
 feature again, and every rule under
 [Oura Account by OAuth](#wearables--oura-account-by-oauth) holds unless stated
@@ -1889,7 +1889,8 @@ on `/api/v1/` only.
 | `GET whoop/oauth/callback/` | the same browser, back from WHOOP | stores the connection, redirects to `/?whoop=connected\|denied\|error` |
 | `POST whoop/sync/` | a signed-in patient | reads their days from WHOOP and stores them |
 
-- **Configuration, per deployment, on the web service**: `WHOOP_CLIENT_ID`,
+- **Configuration, per deployment, on the web service and the worker** (the worker reads WHOOP
+  in the background, below): `WHOOP_CLIENT_ID`,
   `WHOOP_CLIENT_SECRET`, and the wearable token key (`GARMIN_TOKEN_KEY`, with
   its fallbacks). All three or the tab offers nothing. Register the app in
   WHOOP's developer dashboard with the redirect URL
@@ -1965,6 +1966,22 @@ on `/api/v1/` only.
   day's total replaces (`replace_daily=True`), history is one
   "WHOOP sync <YYYY-MM>" upload per patient per month, and the record is
   re-derived through the derivation dispatcher.
+- **Read in the background every four hours** (#3367), as Oura is and by the same rules:
+  beat runs `patient_portal.sync_whoop_accounts` every 15 minutes, which queues one
+  `patient_portal.sync_whoop_account` per connection not read in `WHOOP_BACKGROUND_SYNC_HOURS`
+  (default 4; 0 switches it off), never-read first, one round per ten minutes. Each task is
+  `run_sync` in `patient_portal/api/whoop_oauth.py`, which the route also calls, with a worker's
+  45 seconds, written as the account that connected, only while `connected_by` is active and
+  still that record's patient (else `unlinked`), and a connection WHOOP refuses waits 24 hours
+  for its patient to reconnect. Before this a patient who used only the phone app got no WHOOP
+  days at all unless they tapped Sync. **What differs is WHOOP's allowance**, shared by every
+  patient of the deployment's app: 100 requests a minute and 10,000 a day. A sync is four
+  requests (eight for a first one), so tasks are queued five seconds apart
+  (`WHOOP_DISPATCH_SPACING_SECONDS`), 100 a round at most (`WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS`),
+  and at six rounds a day an account costs about 24 requests: some 400 accounts fit, and a
+  deployment with more raises the hours, not the round. **The worker needs `WHOOP_CLIENT_ID`,
+  `WHOOP_CLIENT_SECRET` and `GARMIN_TOKEN_KEY`**; without them the round logs
+  `skipped=not_configured` and queues nothing. With no `CELERY_BROKER_URL` there is no beat.
 - **The tab** (`WhoopAccountLink.tsx`) draws the section itself, only with
   `canSyncOwnDevice`, and nothing where no app is configured and nothing was
   ever synced. `/?whoop=<outcome>` opens the settings and is carried to the
@@ -1976,7 +1993,7 @@ on `/api/v1/` only.
   the heart-rate figures of a cycle that is still open, are not known.
 - **Not built**: a file upload (WHOOP's export), body measurements and the
   profile (`read:body_measurement`, `read:profile` are not asked for), a
-  heart-rate series, webhooks or any scheduled sync, and WHOOP's own
+  heart-rate series, webhooks, and WHOOP's own
   scores (recovery, strain, sleep performance), which are proprietary.
 
 Tests: `tests/test_whoop_oauth.py`, `tests/test_whoop_parser.py`,
