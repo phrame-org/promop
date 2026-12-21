@@ -40,7 +40,7 @@ import re
 import time
 from datetime import date, timedelta
 
-from omop_core.services.wearable_parsers import WearableSample
+from omop_core.services.wearable_parsers import WearableSample, sleep_efficiency_pct
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ def clean_range(days, end_date, today):
     return end - timedelta(days=days - 1), end
 
 
-def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monotonic):
+def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monotonic, sessions=None):
     """Daily samples for ``start`` to ``end`` inclusive, and what could not be read.
 
     Returns ``(samples, failed)``: one sample per metric and day, and the names
@@ -144,6 +144,9 @@ def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monoton
     not return. The daily summaries are the body of the sync, so a failure there
     raises; so does a rejected key or a rate limit from any call, because
     carrying on would only repeat it.
+
+    ``sessions``: a list the individual activities are added to, as
+    ``workouts.WorkoutDraft`` rows, for the caller to store.
     """
     try:
         import requests
@@ -209,13 +212,19 @@ def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monoton
             return client.search_activities(start_date=chunk_start, end_date=chunk_end,
                                             limit=ACTIVITIES_PER_CHUNK)
 
+        def read_workouts(payload, keep):
+            _read_workouts(payload, keep)
+            if sessions is not None:
+                from omop_core.services import workouts
+                sessions.extend(workouts.from_garmin(payload))
+
         failed = []
         optional = (
             ('hrv', client.get_daily_hrv_summaries, _read_hrv),
             ('sleep', client.get_daily_sleep_summaries, _read_sleep),
             ('vo2_max', client.get_daily_vo2_max, _read_vo2_max),
             ('body', client.get_weight_measurements, _read_body),
-            ('workouts', search_activities, _read_workouts),
+            ('workouts', search_activities, read_workouts),
         )
         for name, call, parse in optional:
             try:
@@ -367,6 +376,9 @@ def _read_sleep(payload, keep):
                             ('sleep_awake', 'awakeSleepSeconds')):
             stage = _positive(record.get(key))
             keep(metric, record.get('calendarDate'), None if stage is None else stage / 3600.0)
+        # Garmin gives no efficiency: time asleep over time in bed (asleep + awake) (#3307).
+        keep('sleep_efficiency', record.get('calendarDate'),
+             sleep_efficiency_pct(seconds, _positive(record.get('awakeSleepSeconds'))))
 
 
 def _read_vo2_max(payload, keep):

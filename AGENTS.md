@@ -613,7 +613,8 @@ cd frontend && npm test -- --run
 **There are two backend suites, and CI runs both.** Django's test runner
 discovers only `omop_core.tests` and `patient_portal.tests`; the `tests/`
 package is pytest-based and is invisible to it. CI runs them as isolated
-parallel jobs, and the required `Backend tests` check passes only when both do.
+parallel jobs, and the required `Application CI` check passes only when both do
+(plus the path-gated `Fresh install migrate` and `Athena browser runtime` jobs).
 The commands above are for running a suite, or part of one, locally — see the
 rule below for when that is called for.
 
@@ -1225,6 +1226,43 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
 `omop_core/mapping/code_resolution.py` decides the rest. Full description:
 [wearable-omop-mapping.md](docs/wearable-omop-mapping.md#row-shape-written-today).
 
+**Wearable mapping rows are loaded by the seeders, at deploy, and never by a
+migration** (#3317). The rows (`SourceCodeConceptMapping`, no organization, under
+a device or wearable vocabulary) come from `seed_wearable_device_mappings`
+(Apple, Garmin, Oura, WHOOP, Health Connect), `seed_openwearables_mappings`
+(OpenWearables) and `seed_hl7_phr_mappings` (HL7-PHR, and the HealthKit and
+Health Connect codes its table maps); their lists are the single source. To add
+a code, add its row to the right list and nothing else: no data migration (a
+migration reaches an instance once, runs before the concept may be loaded, and
+cannot be re-run when a row is added later). Existing migrations that seed rows
+(the Open Wearables ones) stay as they are; #3320 reverted the one that loaded
+Oura and WHOOP rows (0406).
+
+- **`manage.py ensure_wearable_mappings`** runs on every deploy, from
+  `scripts/prepare-deployment.sh`: Render staging's `preDeployCommand`,
+  production's `start.sh` boot, and the Cloud Run release job all run that
+  script, so one line serves them. It finds the seed rows the database lacks
+  (`omop_core/services/wearable_mapping_seeds.py`) and has the seeders create
+  just those (`seed_wearable_device_mappings --create-only`,
+  `seed_openwearables_mappings` and `seed_hl7_phr_mappings` with
+  `--skip-unresolved`, none with `--update-seeded`). It never changes a row that
+  exists, so a curator's edit, approval, rejection or destination stays. A row
+  whose proposed concept is not loaded is skipped and reported as waiting; the
+  next deploy, or the vocabulary load (which runs the device seed), adds it.
+  It never fails a deploy: the script runs it as `... || echo WARNING`, and a
+  waiting row is not an error.
+- **`ensure_wearable_mappings --check`** writes nothing. Exit 1 when a row a run
+  would load is missing, or when a code the ingest paths can emit has no seed
+  row; exit 0 otherwise (rows waiting on a concept are warnings, an error with
+  `--strict`). `tests/test_ensure_wearable_mappings.py` runs the second half on
+  every CI run: a code added to a reader (Apple, Health Connect, Garmin, Oura,
+  WHOOP) without a seed row fails it. A reader literal that is not a metric goes
+  in `NOT_EMITTED`; a code known to lack a row, in `KNOWN_UNSEEDED`, which the
+  test makes you remove once the row exists.
+- A code a sync or upload queued before its seed row existed is a row that
+  exists: the deploy step leaves it. The device seed run without `--create-only`
+  (the vocabulary load, or by hand) fills its destination as before.
+
 | Device (`WearableUpload.device_type`) | Source vocabulary | A row's source value |
 |---|---|---|
 | `garmin` | `Garmin` | the metric key (`steps`) |
@@ -1470,6 +1508,16 @@ sentence on what the section's numbers show and two or three specific, doable re
   asked with its bearer token like `wearable-summary/`: same answer, same cache, that token's own
   record, so the notes do not depend on a web session that can lapse. It costs one `series()` read per
   field with a value on a miss, about a hundred queries.
+- **Workouts tab** (`omop_core/services/workouts.py`, model `WearableWorkout`, one row per
+  `(person, source, external_id)`): the individual sessions behind the day totals, written beside them by the
+  phone sync (`workouts` items: the iPhone SDK's `type`/`values`, or the Android app's flat `activityType`,
+  `distanceMeters`, `activeEnergyKcal`, `averageHeartRate`, `maxHeartRate`), the Oura and WHOOP syncs, and the
+  Garmin Connect key sync. Read as `{"workouts": [...]}` (newest first, 90 days, 300 at most) from
+  `GET /api/v1/patient-records/<id>/workouts/` (web session, as `wearable-summaries/`) and
+  `GET /api/v1/sdk/users/<user_id>/workouts/` (phone token, as `wearable-summary/`). Only sessions synced after
+  this shipped are listed; a past sync is read again to fill them in.
+- The activity trend (steps, first half of the window against the second) is not shown or sent to Claude: the steps tile's chart says the same. The server still computes and stores it.
+- Exercise (Intensity) Minutes (`active_minutes_per_day_30d`) is no longer shown on the Wearables tab or the Clinical Summary, or sent to Claude (#3290). The server still stores the metric and the column, and `WEARABLE_METRIC_FIELDS['active_minutes']` still lists it for the code-mapping pages.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
@@ -1526,8 +1574,9 @@ Parser `omop_core/services/oura_parser.py`; route `upload-wearable` with
   use, `proposed`: nobody has reviewed them, so an Oura reading is provisional
   (unscored proposals qualify at the floor) or unresolved until a curator
   approves the mapping (not the one who proposed it, if
-  `MAPPING_SEPARATE_APPROVER`). Existing instances get the rows from the next
-  vocabulary load, or `manage.py seed_wearable_device_mappings`, which also
+  `MAPPING_SEPARATE_APPROVER`). Existing instances get the rows at their next deploy
+  (`ensure_wearable_mappings`), and the next vocabulary load or
+  `manage.py seed_wearable_device_mappings` also
   fills the destination of an Oura code an upload queued before the seed ran
   (still proposed, and only where no destination was chosen).
 - **What is read** (Oura API V2 names): `dailyactivity` (`steps`,
@@ -1611,10 +1660,9 @@ since the phone sync stores them under the same concepts.
 - **A Garmin activity for a day older than `READINGS_KEPT_DAYS` is not written**: the day's other
   activities are no longer held, and it alone would replace the day's total.
 - **Workout minutes is the mean over days that had a workout**, not over every day: a day without one
-  has no row. **An existing instance needs
-  `manage.py seed_wearable_device_mappings` run once** (it is not a migration), or the new codes
-  are stored unresolved until a curator maps them.
-- **Oura and WHOOP: what two devices report has a 30-day field, what one reports is stored only** (#3290,
+  has no row. The new codes' mapping rows reach an existing instance at its next deploy
+  (`ensure_wearable_mappings`); until then they are stored unresolved.
+- **Oura and WHOOP: what two devices report has a 30-day field, what one reports is stored only** (#3288,
   after #3227 removed the single-device fields). Sleep efficiency (`sleep_efficiency_pct_avg_30d`,
   Oura `efficiency`, WHOOP `sleep_efficiency_percentage`, local concept `phrame-wear-sleep-efficiency`) and
   total energy (`total_energy_per_day_30d`, Oura `total_calories`, WHOOP cycle `kilojoule` / 4.184, LOINC
@@ -1623,9 +1671,16 @@ since the phone sync stores them under the same concepts.
   (Oura, a difference from the person's baseline, which 39106-0 does not mean, so a local concept),
   `breathing_disturbance_index`, `sleep_debt`, `sleep_consistency`. A deviation and an absolute
   temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
-  seeded *proposed*, a curator approves them. Oura's temperature comes from `daily_readiness`, a fifth
+  Oura's temperature comes from `daily_readiness`, a fifth
   required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
-  **An existing instance needs `manage.py seed_wearable_device_mappings` run once** after the deploy.
+  The nine mapping rows are in `seed_wearable_device_mappings` (listed in its `APPROVED_ROWS`, so a deploy
+  creates them *approved*), which `ensure_wearable_mappings` runs at every deploy; a row whose concept is not
+  loaded waits and is added by a later deploy. A row that already exists is never changed, so a database that
+  held them as proposed (staging, from the retired migration 0406) needs a curator to approve them; until a
+  row is approved the two new 30-day fields stay blank and nothing fails visibly. Oura's `total_calories` for the open day is
+  skipped, and so is the basal energy taken from it (a partial day would pull both means down), as WHOOP's
+  open cycle is. The open day is the wearer's local today, read from the offset on the activity documents'
+  `timestamp`; with no offset only the newest fetched day within a day of the server's date is held back.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
   before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
   tab says so. A refused series never holds the sync window back (it is not in `unavailable`).
@@ -1821,8 +1876,8 @@ on `/api/v1/` only.
   cycle's day like its heart rate and can differ from a midnight-to-midnight count; today's
   open cycle holds the steps so far and the next sync replaces it. Null is no figure. It is
   read as `steps` (`whoop_steps`, mapped where Oura's steps are), so the 30-day steps field
-  takes it. **An existing instance needs `seed_wearable_device_mappings` run once** or the
-  code is stored unresolved. **Blood pressure is not in WHOOP's API** (the app's Blood
+  takes it. The mapping row reaches an existing instance at its next deploy
+  (`ensure_wearable_mappings`); until then the code is stored unresolved. **Blood pressure is not in WHOOP's API** (the app's Blood
   Pressure Insights has no endpoint or scope), so it cannot be read here.
 - **Exercise minutes.** A scored workout's `score.zone_durations` gives the time in each
   heart-rate zone; zones 3 to 5 (70% of maximum heart rate and up) are added over the day
@@ -1830,7 +1885,7 @@ on `/api/v1/` only.
   is heart-rate based like Garmin's and Apple's, so `whoop_active_minutes` is seeded at
   their concept (LOINC 55411-3), not at Oura's movement-based activity time. It counts only
   time inside logged workouts, so it reads lower than a device that counts the whole day.
-  **An existing instance needs `seed_wearable_device_mappings` run once.**
+  The mapping row reaches an existing instance at its next deploy (`ensure_wearable_mappings`).
 - **The day rules** (`whoop_parser.samples_from_records`). Only records WHOOP
   has scored (`score_state` `SCORED`); a 0 or a missing figure is no figure. A
   day is the record's local day by its `timezone_offset`.
@@ -1850,8 +1905,8 @@ on `/api/v1/` only.
   covers it. `seed_wearable_device_mappings` seeds fifteen rows
   (`origin_system` `phrame-wearables-whoop`) at the concepts Oura's rows for
   the same metrics use, all **proposed**: a WHOOP reading is provisional or
-  unresolved until a curator approves its mapping. An existing instance needs
-  the command run once, or the next vocabulary load.
+  unresolved until a curator approves its mapping. An existing instance gets
+  the rows at its next deploy (`ensure_wearable_mappings`).
 - **Three differences from Oura's sync.** The first sync, and "Re-read", read 30
   days (`INITIAL_DAYS`): WHOOP pages 25 records at a time and allows the app 100
   requests a minute and 10,000 a day in all. Days after the server's UTC today
@@ -3962,8 +4017,9 @@ algorithmic estimate from another, under different vendor codes.
   the other two. A value a curator *changed* is never replaced. To say a
   metric has no sensible value, pick the nearest one; there is no way to pin
   a blank.
-- **Rollout.** Nothing runs `seed_openwearables_mappings` or
-  `seed_hl7_phr_mappings` automatically. After the migration deploys, rows
+- **Rollout.** Each deploy creates the missing rows of those two seeds
+  (`ensure_wearable_mappings`) but never updates one that exists, so after the
+  migration deploys, rows
   those two seeded earlier show a blank Category and Metric until each is run
   with `--update-seeded`; the Apple and Garmin rows are filled by the next
   vocabulary load, or by running `seed_wearable_device_mappings`.
@@ -5207,7 +5263,7 @@ Run generator:
 - Frontend-only changes (including recognized frontend assets/configuration and
   accompanying documentation) skip the backend suites. Backend, dependency,
   runtime-data, shared configuration, mixed, and unknown changes run them.
-- Django and pytest run in isolated parallel jobs. The required `Backend tests`
+- Django and pytest run in isolated parallel jobs. The required `Application CI`
   check succeeds only when both pass; detector failures retain full coverage.
 - CI is the gate for the full suites. Before a push, run only the tests the
   change touches (plus `npm run lint` and `npm run build` for frontend work);

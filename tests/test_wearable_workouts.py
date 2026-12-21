@@ -1,0 +1,120 @@
+"""The readers that turn each provider's activities into ``WorkoutDraft`` rows, and the store."""
+from datetime import datetime, timezone as tz
+
+import pytest
+
+from omop_core.models import Person, WearableWorkout
+from omop_core.services import workouts
+
+
+def test_activity_names_become_snake_case_slugs():
+    assert workouts.slug('HKWorkoutActivityTypeRunning') == 'running'
+    assert workouts.slug('Trail Running') == 'trail_running'
+    assert workouts.slug('strengthTraining') == 'strength_training'
+    assert workouts.slug(None) == 'other'
+    assert workouts.label('strength_training') == 'Strength Training'
+    assert workouts.label('hiit') == 'HIIT'
+
+
+def test_the_iphone_sdks_workout_is_read_with_its_values():
+    draft = workouts.from_phone({
+        'id': 'U-1', 'type': 'cycling', 'startDate': '2026-12-01T10:00:00Z', 'endDate': '2026-12-01T11:30:00Z',
+        'values': [{'type': 'distance', 'value': 30000, 'unit': 'm'},
+                   {'type': 'activeEnergyBurned', 'value': 700, 'unit': 'kcal'}]}, 'apple')
+    assert (draft.source, draft.activity_type, draft.distance_km, draft.active_energy_kcal) == (
+        'Apple', 'cycling', 30.0, 700.0)
+
+
+def test_the_android_apps_flat_fields_are_read_too():
+    draft = workouts.from_phone({
+        'id': 'hc-1', 'activityType': 'EXERCISE_TYPE_WALKING', 'startDate': '2026-12-01T10:00:00Z',
+        'endDate': '2026-12-01T10:30:00Z', 'distanceMeters': 2500, 'activeEnergyKcal': 120,
+        'averageHeartRate': 100, 'maxHeartRate': 120}, 'android')
+    assert (draft.source, draft.activity_type, draft.distance_km, draft.avg_heart_rate) == (
+        'HealthConnect', 'walking', 2.5, 100.0)
+
+
+@pytest.mark.parametrize('item', [None, 'x', {}, {'id': 'a', 'startDate': '2026-12-01T10:00:00Z',
+                                                  'endDate': '2026-12-01T10:00:00Z'},
+                                  {'id': 'a', 'startDate': '2026-12-01T00:00:00Z',
+                                   'endDate': '2026-12-03T00:00:00Z'}])
+def test_something_that_is_not_a_session_is_skipped(item):
+    assert workouts.from_phone(item, 'apple') is None
+
+
+def test_oura_whoop_and_garmin_activities_are_read():
+    [oura] = workouts.from_oura([{'id': 'o1', 'activity': 'cycling', 'label': 'Commute', 'calories': 150.0,
+                                  'distance': 8000.0, 'start_datetime': '2026-12-01T07:00:00+00:00',
+                                  'end_datetime': '2026-12-01T07:30:00+00:00'}])
+    assert (oura.source, oura.title, oura.distance_km, oura.active_energy_kcal) == ('Oura', 'Commute', 8.0, 150.0)
+    [whoop] = workouts.from_whoop([{'id': 'w1', 'sport_name': 'running', 'start': '2026-12-01T07:00:00.000Z',
+                                    'end': '2026-12-01T08:00:00.000Z',
+                                    'score': {'average_heart_rate': 150, 'max_heart_rate': 180,
+                                              'kilojoule': 2092, 'distance_meter': 10000}}])
+    assert (whoop.source, whoop.max_heart_rate, whoop.distance_km, round(whoop.active_energy_kcal)) == (
+        'Whoop', 180.0, 10.0, 500)
+    [garmin] = workouts.from_garmin([{'activityId': 99, 'activityName': 'Morning Run',
+                                      'activityType': {'typeKey': 'running'},
+                                      'startTimeGMT': '2026-12-01 07:00:00', 'duration': 1800.0,
+                                      'distance': 5000.0, 'calories': 300, 'averageHR': 140, 'maxHR': 165}])
+    assert (garmin.source, garmin.external_id, garmin.title, garmin.end) == (
+        'Garmin', '99', 'Morning Run', datetime(2026, 12, 1, 7, 30, tzinfo=tz.utc))
+
+
+@pytest.mark.django_db
+def test_storing_twice_updates_the_row_and_adds_none():
+    person = Person.objects.create(person_id=4242)
+    [draft] = workouts.from_oura([{'id': 'o1', 'activity': 'walking', 'start_datetime': '2026-12-01T07:00:00Z',
+                                   'end_datetime': '2026-12-01T07:30:00Z'}])
+    assert workouts.store(person, [draft]) == 1
+    assert workouts.store(person, [draft]) == 0
+    assert workouts.store(person, [draft._replace(distance_km=2.0)]) == 1
+    assert WearableWorkout.objects.filter(person=person).count() == 1
+
+
+@pytest.mark.django_db
+def test_an_update_moves_updated_at():
+    person = Person.objects.create(person_id=4243)
+    [draft] = workouts.from_oura([{'id': 'o2', 'activity': 'walking', 'start_datetime': '2026-12-01T07:00:00Z',
+                                   'end_datetime': '2026-12-01T07:30:00Z'}])
+    workouts.store(person, [draft])
+    first = WearableWorkout.objects.get(person=person).updated_at
+    workouts.store(person, [draft._replace(distance_km=3.0)])
+    assert WearableWorkout.objects.get(person=person).updated_at > first
+
+
+def test_both_models_print_their_own_fields():
+    from omop_core.models import OpenWearablesDay
+    workout = WearableWorkout(person_id=1, source='Oura', external_id='x', activity_type='walking',
+                              start=datetime(2026, 12, 1, 7, 0, tzinfo=tz.utc))
+    assert 'Oura walking 2026-12-01 07:00' in str(workout)
+    assert 'object' not in str(OpenWearablesDay(device_type='apple', metric_key='steps', day='2026-12-01', connection_id=3))
+
+
+def test_garmin_without_a_gmt_start_uses_the_local_one():
+    [draft] = workouts.from_garmin([{'activityId': 5, 'activityType': {'typeKey': 'running'},
+                                     'startTimeLocal': '2026-12-01 07:00:00', 'duration': 1800}])
+    assert draft.start == datetime(2026, 12, 1, 7, 0, tzinfo=tz.utc)
+
+
+def test_idless_phone_workouts_with_equal_times_stay_apart():
+    base = {'startDate': '2026-12-01T07:00:00Z', 'endDate': '2026-12-01T07:30:00Z'}
+    a = workouts.from_phone({**base, 'type': 'running', 'source': {'appId': 'a'}}, 'android')
+    b = workouts.from_phone({**base, 'type': 'cycling', 'source': {'appId': 'b'}}, 'android')
+    assert a.external_id != b.external_id
+
+
+def test_an_idless_phone_workout_keeps_one_identity_across_syncs():
+    item = {'startDate': '2026-12-01T07:00:00Z', 'endDate': '2026-12-01T07:30:00Z', 'type': 'Running',
+            'source': {'name': 'Watch', 'appId': 'a', 'version': '1'}}
+    other = {**item, 'source': {'appId': 'a', 'version': '2', 'name': 'Watch'}}
+    assert workouts.from_phone(item, 'android').external_id == workouts.from_phone(other, 'android').external_id
+    bare = {'startDate': item['startDate'], 'endDate': item['endDate']}
+    assert workouts.from_phone(bare, 'android').external_id == workouts.from_phone(bare, 'android').external_id
+
+
+def test_garmin_gmt_start_wins_over_the_local_one():
+    [draft] = workouts.from_garmin([{'activityId': 6, 'activityType': {'typeKey': 'running'},
+                                     'startTimeGMT': '2026-12-01 12:00:00', 'startTimeLocal': '2026-12-01 07:00:00',
+                                     'duration': 1800}])
+    assert draft.start == datetime(2026, 12, 1, 12, 0, tzinfo=tz.utc)

@@ -51,8 +51,8 @@ MIN_DAYS_TO_COMPARE = 3
 # tests/test_wearable_section_summary.py holds this to WearableTab.tsx.
 SECTIONS = {
     'activity': ('Activity & Energy', (
-        'median_daily_steps_30d', 'active_minutes_per_day_30d',
-        'workout_minutes_per_day_30d', 'activity_trend_30d', 'distance_km_per_day_30d',
+        'median_daily_steps_30d',
+        'workout_minutes_per_day_30d', 'distance_km_per_day_30d',
         'flights_climbed_per_day_30d', 'active_energy_per_day_30d', 'basal_energy_per_day_30d',
         'total_energy_per_day_30d', 'sedentary_hours_per_day_30d',
     )),
@@ -206,10 +206,9 @@ def _evidence(person, key: str, fields: dict, anchor) -> dict:
     metrics = []
     for name, value in fields.items():
         metric = {'metric': metric_series.FIELD_METRICS[name][1], '30_day_value': value}
-        if name != 'activity_trend_30d':
-            change = _recent_change(person, name, anchor)
-            if change:
-                metric.update(change)
+        change = _recent_change(person, name, anchor)
+        if change:
+            metric.update(change)
         metrics.append(metric)
     return {'section': SECTIONS[key][0], 'metrics': metrics}
 

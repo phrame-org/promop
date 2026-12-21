@@ -335,9 +335,9 @@ A blank means "not yet described", not "none": a curator who clears a category, 
 or metric key gets it back from the next fill, which for the device seed is every vocabulary
 load (`load_athena_vocabularies` runs it). A value a curator changed is never replaced.
 
-**After deploying the columns.** Nothing runs `seed_openwearables_mappings` or
-`seed_hl7_phr_mappings` automatically, so on an instance seeded earlier those rows show a blank
-Category and Metric until both commands are run with `--update-seeded`:
+**After deploying the columns.** Each deploy runs `ensure_wearable_mappings`, which creates the
+rows these seeds lack but never updates one that exists, so on an instance seeded earlier those
+rows show a blank Category and Metric until both commands are run with `--update-seeded`:
 
 ```bash
 python manage.py seed_openwearables_mappings --update-seeded --dry-run
@@ -1057,7 +1057,9 @@ be a decision about what a sample means, and is not made here.
 ### Tracing a 30-day value to its rows (#2887)
 
 Each 30-day value on the Wearables tab has a chart icon, and for a reader who
-has the OMOP tab a link to the rows behind it. `GET
+has the OMOP tab a link to the rows behind it.
+The Wearables tab no longer shows the exercise-minutes field (#3290), and the Clinical Summary
+no longer sends it; the server still stores it. `GET
 /api/v1/patient-records/<id>/wearable-metric/?field=<30-day field>`
 (`omop_core/services/wearable_metric_series.py`) returns the metric's daily
 values (the newest 365 days, oldest first, each with its row count and whether
