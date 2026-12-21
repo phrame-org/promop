@@ -75,6 +75,19 @@ describe('LabsTab', () => {
     expect(screen.getByTestId('section-Liver Function')).toBeInTheDocument();
   });
 
+  it('renders the ionized and albumin-corrected calcium fields in Chemistry Panel', () => {
+    render(<LabsTab formData={{}} onChange={onChange} />);
+    expect(screen.getByTestId('section-Chemistry Panel')).toHaveTextContent(
+      'Ionized Calcium (mg/dL)',
+    );
+    expect(screen.getByTestId('section-Chemistry Panel')).toHaveTextContent(
+      'Albumin-Corrected Serum Calcium (mg/dL)',
+    );
+    expect(screen.getByTestId('field-ionized_calcium_mg_dl')).toBeInTheDocument();
+    expect(screen.getByTestId('field-albumin_corrected_serum_calcium_mg_dl'))
+      .toBeInTheDocument();
+  });
+
   it('tells the shared editor that the reviewed label carries the unit (#5704)', () => {
     render(<LabsTab formData={{}} onChange={onChange} />);
     // Every Labs caption is reviewed with its unit where the field has one, so

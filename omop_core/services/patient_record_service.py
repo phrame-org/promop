@@ -583,6 +583,8 @@ _FLC_FIELDS = frozenset({'kappa_flc', 'lambda_flc'})
 # test_no_canonical_is_listed_twice guards the shape.
 _LAB_FIELD_ALIASES = {
     'serum_calcium_mg_dl':    ['calcium_mg_dl', 'serum_calcium_level'],
+    'ionized_calcium_mg_dl':  ['ionized_calcium_level'],
+    'albumin_corrected_serum_calcium_mg_dl': ['albumin_corrected_serum_calcium_level'],
     'serum_creatinine_mg_dl': ['creatinine_mg_dl', 'serum_creatinine_level'],
     'egfr_ml_min_173m2':      ['egfr', 'estimated_glomerular_filtration_rate'],
     'bun_mg_dl':              ['blood_urea_nitrogen'],
@@ -2237,7 +2239,6 @@ def refresh_patient_record(person: Person) -> PatientRecord:
         patient_info.derived_at = timezone.now()
         record = recompute_patient_record_fields(
             patient_info,
-            derive_calcium_correction=False,
             changed_fields=(
                 user_edited & {'flipi_score_options', 'gelf_criteria_options'}
             ) | ({'disease'} if 'disease' in user_edited else set())
@@ -2467,12 +2468,53 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             chemistry_pair_authoritative_canonicals.add(canonical)
 
     # A direct edit of total calcium or albumin, or clearing the reported
-    # corrected value, recomputes corrected calcium on the record itself.
-    if (derive_calcium_correction
+    # corrected value, recomputes corrected calcium on the record itself. A
+    # formula falls back only to a pair of results collected on the same day:
+    # the pending pair dates are that evidence, and a single save that authored
+    # both canonical entries is the legacy undated case. A reported corrected
+    # value (the source pair or a canonical import) always wins.
+    corrected_canonical_import = (
+        _CORRECTED_CALCIUM_FIELD in changed_fields
+        and _CORRECTED_CALCIUM_FIELD not in pair_derived)
+    calcium_canonical_fields = {
+        _SERUM_CALCIUM_FIELD, _ALBUMIN_FIELD, _CORRECTED_CALCIUM_FIELD,
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value'],
+        _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['unit'],
+        _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value'],
+        _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['unit'],
+        _CORRECTED_CALCIUM_PAIR,
+        _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit'],
+    }
+    calcium_touched = bool(
+        set(changed_fields) & calcium_canonical_fields
+        or pending_fields & calcium_canonical_fields)
+    if (derive_calcium_correction and calcium_touched
+            and not corrected_canonical_import
             and getattr(patient_info, _CORRECTED_CALCIUM_PAIR, None) is None):
-        calculated = corrected_calcium_from_pair(
-            getattr(patient_info, _SERUM_CALCIUM_FIELD, None),
-            getattr(patient_info, _ALBUMIN_FIELD, None),
+        pair_dates = _stored_pair_dates(patient_info)
+        total_source = _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['value']
+        albumin_source = _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['value']
+        total_day = pair_dates.get(total_source)
+        albumin_day = pair_dates.get(albumin_source)
+        if total_day is not None or albumin_day is not None:
+            same_day = total_day is not None and total_day == albumin_day
+        else:
+            same_day = bool(
+                set(changed_fields) & {
+                    _SERUM_CALCIUM_FIELD, total_source,
+                    _CHEMISTRY_PAIRS[_SERUM_CALCIUM_FIELD]['unit'],
+                }
+                and set(changed_fields) & {
+                    _ALBUMIN_FIELD, albumin_source,
+                    _CHEMISTRY_PAIRS[_ALBUMIN_FIELD]['unit'],
+                }
+            )
+        calculated = (
+            corrected_calcium_from_pair(
+                getattr(patient_info, _SERUM_CALCIUM_FIELD, None),
+                getattr(patient_info, _ALBUMIN_FIELD, None),
+            )
+            if same_day else None
         )
         if not same_number(
                 getattr(patient_info, _CORRECTED_CALCIUM_FIELD, None),
@@ -2544,6 +2586,12 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             aliases = [alias for alias in aliases
                        if alias != _CHEMISTRY_PAIRS[canonical]['value']]
         retire_aliases = canonical in changed_fields and canonical not in pair_derived
+        if (canonical == _CORRECTED_CALCIUM_FIELD
+                and getattr(patient_info, _CORRECTED_CALCIUM_PAIR, None) is None
+                and not retire_aliases):
+            # A formula-derived corrected calcium is a read-model only; it is
+            # not a reported lab pair and must not start masquerading as one.
+            aliases = []
         if retire_aliases:
             # A new canonical edit supersedes an older pending edit to a field
             # that is now an alias — including the alias's chosen unit, which
@@ -7871,16 +7919,17 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 dates_out[_DIRECT_ALIAS_FIELD] = measurement.measurement_date
             continue
         if field in (_SERUM_CALCIUM_FIELD, _IONIZED_CALCIUM_FIELD,
-                     _CORRECTED_CALCIUM_FIELD) and _operator_is_bounded(measurement):
+                     _CORRECTED_CALCIUM_FIELD, _ALBUMIN_FIELD) and _operator_is_bounded(measurement):
             # `>11 mg/dL` read as 11 is not hypercalcaemia by the fixed
             # threshold, and the relative arm has no exact value to compare
-            # (#3101 review). Unknown, like creatinine.
+            # (#3101 review). A bounded albumin (`<2 g/dL`) is likewise not
+            # an exact correction input. Unknown, like creatinine.
             data[field] = None
             data[_CHEMISTRY_PAIRS[field]['value']] = None
             data[_CHEMISTRY_PAIRS[field]['unit']] = None
             logger.warning(
-                'Calcium projection skipped for person_id=%s field=%s: stated '
-                'comparison (unit %s)',
+                'Calcium/albumin projection skipped for person_id=%s field=%s: '
+                'stated comparison (unit %s)',
                 person.person_id, field,
                 unit_presence(measurement.unit_source_value),
             )

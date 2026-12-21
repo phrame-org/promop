@@ -14,6 +14,8 @@ from tests.migration_utils import run_data_migration
 pytestmark = pytest.mark.django_db
 
 seed = importlib.import_module('omop_core.migrations.0285_approve_lab_extractor_aliases')
+calcium_seed = importlib.import_module(
+    'omop_core.migrations.0423_approve_calcium_aliases')
 
 
 def test_alias_seed_covers_every_real_approved_extractor_alias():
@@ -23,7 +25,7 @@ def test_alias_seed_covers_every_real_approved_extractor_alias():
                 if row['status'] == 'approved' and row['vocabulary_id'] == 'LOINC'}
     expected = {code for code, (field, _) in _LOINC_LAB_FIELDS.items()
                 if field in approved and code != approved[field]}
-    assert set(seed.ALIASES) == expected
+    assert set(seed.ALIASES) | set(calcium_seed.ALIASES) == expected
 
 
 def _seed():
