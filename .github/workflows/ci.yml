@@ -355,13 +355,31 @@ jobs:
         run: pytest -m e2e -q
 
   frontend:
-    name: Frontend lint & build
+    # One job id, so the Application CI gate still reads needs.frontend.result:
+    # the matrix result is success only when every leg succeeds. Lint + build and
+    # three vitest shards run on separate runners instead of one after another.
+    name: Frontend ${{ matrix.name }}
     needs: changes
     # A skipped job satisfies its required check. Detection errors run full CI.
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lint & build
+            kind: static
+          - name: tests 1/3
+            kind: test
+            shard: 1/3
+          - name: tests 2/3
+            kind: test
+            shard: 2/3
+          - name: tests 3/3
+            kind: test
+            shard: 3/3
 
     steps:
       - uses: actions/checkout@v4
@@ -377,16 +395,19 @@ jobs:
         # `npm install` re-resolves `^` ranges to the latest match, so a new
         # transitive/patch release (e.g. an eslint plugin) could change lint
         # behaviour between runs and diverge from local — use the lockfile.
-        run: cd frontend && npm ci
+        run: cd frontend && npm ci --prefer-offline --no-audit --no-fund
 
       - name: Lint
+        if: matrix.kind == 'static'
         run: cd frontend && npm run lint
 
-      - name: Test
-        run: cd frontend && npm test
-
       - name: Type check & build
+        if: matrix.kind == 'static'
         run: cd frontend && npm run build
+
+      - name: Test
+        if: matrix.kind == 'test'
+        run: cd frontend && npm test -- --shard=${{ matrix.shard }}
 
   security:
     name: Security gates
