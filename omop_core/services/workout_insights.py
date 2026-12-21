@@ -13,15 +13,19 @@ figures (resting heart rate, HRV, sleep) come from the approved record only.
 The text is cached per person under a digest of the workouts sent, so a new
 session or a new day writes it again and an unchanged list does not.
 """
+import hashlib
+import json
 import logging
+import secrets
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import datetime, timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
 from django.core.cache import cache
 from django.utils import timezone
 
+from omop_core.services import open_wearables
 from omop_core.services import wearable_metric_series as metric_series
 from omop_core.services import wearable_section_summary as section_summary
 from omop_core.services import workouts as workout_service
@@ -35,6 +39,13 @@ WEEKS = 4
 MAX_RECENT_SESSIONS = 12
 MAX_ACTIVITIES = 8
 MAX_TIPS = 4
+#: An activity kind longer than these is not a kind any device names: a phone's sync sets the
+#: text, so anything longer is sent as "Other" rather than as words of somebody's choosing.
+MAX_KIND_CHARS = 40
+MAX_KIND_WORDS = 5
+#: How long the web request waits for the answer (about 5 seconds as measured); one that takes
+#: longer is ``pending`` and the page asks again, so the request does not hold a worker for it.
+DEADLINE_SECONDS = 12
 TIP_KINDS = ('do_more', 'ease_off', 'keep_up', 'insight')
 #: The approved 30-day figures that say how the body is taking the load.
 RECOVERY_FIELDS = ('resting_heart_rate_avg_30d', 'hrv_rmssd_avg_30d', 'sleep_duration_hours_avg_30d')
@@ -42,8 +53,13 @@ RECOVERY_FIELDS = ('resting_heart_rate_avg_30d', 'hrv_rmssd_avg_30d', 'sleep_dur
 CACHE_SECONDS = 2 * 24 * 3600
 #: While one request is writing, another does not start a second.
 WRITING_SECONDS = section_summary.TIMEOUT_SECONDS + 10
+#: The most notes written for one person in a day. What is sent depends on the reader's zone
+#: (their "today"), which the reader names, so without a limit a reader could ask for a new note
+#: under every zone there is. A day needs two or three: a new day, a workout or two.
+MAX_WRITES_PER_DAY = 12
 
-_WEEK_LABELS = ('last 7 days', '8 to 14 days ago', '15 to 21 days ago', '22 to 28 days ago')
+# Named by days_ago, the way the sessions are: 0 is today.
+_WEEK_LABELS = ('days_ago 0 to 6', 'days_ago 7 to 13', 'days_ago 14 to 20', 'days_ago 21 to 27')
 
 _SYSTEM = """You write the tips shown at the top of the Workouts tab of a person's wearable-device \
 page in a personal health record. Many of its users are living with cancer or are in treatment, so \
@@ -51,11 +67,13 @@ some will be fatigued, anaemic or on medicines that change heart rate; for them 
 real workout and rest is part of the plan.
 
 You are given the workouts their devices recorded: totals for the last 30 days, each of the last \
-four weeks, each kind of activity, and every session of the last three days (days_ago 0 is today, \
-1 is yesterday). days_of_workout_history says how many of the 30 days the devices have been \
-recording workouts: when it is under 30, the days before are unknown, not rest, so never call the \
-start of recording an increase. recovery, when present, is their 30-day resting heart rate, heart \
-rate variability and sleep, with the last 7 days against the days before.
+four weeks, each kind of activity, and the sessions of the last three days, the 12 newest at most \
+(days_ago 0 is today, 1 is yesterday). days_of_workout_history says how many of the 30 days the \
+devices have been recording workouts: when it is under 30, the days before are unknown, not rest, \
+so never call the start of recording an increase. A week with days_known is a part week, only that \
+many of its days recorded: never set its total against a full week's. recovery, when present, is \
+their 30-day resting heart rate, heart rate variability and sleep, with the last 7 days against \
+the days before.
 
 Write:
 
@@ -117,12 +135,16 @@ _SCHEMA = {
 
 def zone_for(name) -> ZoneInfo | None:
     """The IANA zone a reader named, or None when it is not one."""
-    if not isinstance(name, str) or not name or len(name) > 64:
-        return None
-    try:
-        return ZoneInfo(name)
-    except Exception:  # noqa: BLE001 - an unknown key, or a name that is no key at all
-        return None
+    name = open_wearables.clean_time_zone(name)
+    return ZoneInfo(name) if name else None
+
+
+def _kind(name) -> str:
+    """The activity kind as it is sent: a device's own short name, or "Other"."""
+    if not isinstance(name, str) or not name.strip():
+        return 'Other'
+    name = name.strip()
+    return name if len(name) <= MAX_KIND_CHARS and len(name.split()) <= MAX_KIND_WORDS else 'Other'
 
 
 def _part_of_day(hour: int) -> str:
@@ -180,7 +202,7 @@ def evidence(workouts, now: datetime, zone) -> dict | None:
             continue
         sessions.append({
             'days_ago': days_ago, 'hour': start.hour, 'minutes': minutes,
-            'activity': item.get('activity_label') or 'Other',
+            'activity': _kind(item.get('activity_label')),
             'distance_km': item.get('distance_km'), 'kcal': item.get('active_energy_kcal'),
             'avg_hr': item.get('avg_heart_rate'), 'max_hr': item.get('max_heart_rate'),
             'order': start,
@@ -196,11 +218,13 @@ def evidence(workouts, now: datetime, zone) -> dict | None:
         'sessions': len(sessions),
         'minutes': _rounded(minutes),
         'days_with_a_workout': len(days),
-        'minutes_per_week': _rounded(minutes * 7 / max(7, history)),
         'most_days_in_a_row': _longest_run(days),
         'days_in_a_row_up_to_now': _run_to_now(days),
         'days_since_last_workout': min(days),
     }
+    if history >= 7:
+        # Under a week of history is no weekly rate: the days known say what there is to say.
+        totals['minutes_per_week'] = _rounded(minutes * 7 / history)
     if peaks:
         totals['highest_heart_rate'] = _rounded(max(peaks))
 
@@ -209,9 +233,13 @@ def evidence(workouts, now: datetime, zone) -> dict | None:
         if index * 7 >= history:
             break
         inside = [s for s in sessions if index * 7 <= s['days_ago'] < (index + 1) * 7]
-        weeks.append({'week': name, 'sessions': len(inside),
-                      'minutes': _rounded(sum(s['minutes'] for s in inside)),
-                      'days_with_a_workout': len({s['days_ago'] for s in inside})})
+        week = {'week': name, 'sessions': len(inside),
+                'minutes': _rounded(sum(s['minutes'] for s in inside)),
+                'days_with_a_workout': len({s['days_ago'] for s in inside})}
+        if history < (index + 1) * 7:
+            # The week recording began in: only this many of its days are known.
+            week['days_known'] = history - index * 7
+        weeks.append(week)
 
     kinds = defaultdict(list)
     for s in sessions:
@@ -261,9 +289,11 @@ def _recovery(person, record, anchor) -> list:
         if value is None:
             continue
         metric = {'metric': metric_series.FIELD_METRICS[name][1], '30_day_value': value}
-        change = section_summary._recent_change(person, name, anchor)
-        if change:
-            metric.update(change)
+        change = section_summary._recent_change(person, name, anchor) or {}
+        # The section notes' day-by-day figures count days by the server's clock, not the
+        # reader's as the sessions here do: only the week against the weeks before is sent.
+        change.pop('newest_days', None)
+        metric.update(change)
         metrics.append(metric)
     return metrics
 
@@ -275,7 +305,18 @@ def cache_key(person_id, digest: str = '') -> str:
 
 
 def _digest(sent: dict) -> str:
-    return section_summary._digest({'workout_insights': _SYSTEM, 'sent': sent})
+    text = json.dumps(sent, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(f'{section_summary.MODEL}\n{_SYSTEM}\n{text}'.encode()).hexdigest()
+
+
+def _may_write(person_id, today) -> bool:
+    """Whether another note may be written for this person today (``MAX_WRITES_PER_DAY``)."""
+    counter = f'{cache_key(person_id)}:writes:{today.isoformat()}'
+    cache.add(counter, 0, 2 * 24 * 3600)
+    try:
+        return cache.incr(counter) <= MAX_WRITES_PER_DAY
+    except ValueError:      # the counter lapsed between the two calls
+        return True
 
 
 def _shape(answer) -> dict | None:
@@ -310,8 +351,8 @@ def insights(person, record=None, anchor=None, zone=None, now=None) -> dict:
 
     ``insights`` is ``{summary, recent, tips: [{kind, text}]}``, or None when
     there is nothing to show: no workout in the window, a failure (not asked
-    again for two minutes), or an answer still being written, which ``pending``
-    says so the page can ask once more. ``available`` is false only where this
+    again for two minutes), the day's limit of notes reached, or an answer still
+    being written, which ``pending`` says so the page can ask again. ``available`` is false only where this
     deployment cannot write them at all.
     """
     if not section_summary.configured():
@@ -326,34 +367,44 @@ def insights(person, record=None, anchor=None, zone=None, now=None) -> dict:
     if isinstance(entry, dict):
         # A note, or the mark a failure left: not asked for again until it lapses.
         return {'available': True, 'pending': False, 'insights': entry.get('note')}
-    marker = f'{cache_key(person.person_id)}:writing'
-    if not cache.add(marker, 1, WRITING_SECONDS):
+    marker, mine = f'{cache_key(person.person_id)}:writing', secrets.token_hex(8)
+    if not cache.add(marker, mine, WRITING_SECONDS):
         return {'available': True, 'pending': True, 'insights': None}
-    try:
-        # The rows are read here; only the request to Claude leaves this thread.
-        recovery = _recovery(person, record, anchor) if record is not None else []
-        client = section_summary._client()
-    except Exception:
-        cache.delete(marker)
-        raise
-    asked = {**sent, 'recovery': recovery} if recovery else sent
 
-    def write():
+    def release():
+        # Only the marker this request set: one that outlived it belongs to a later request.
+        if cache.get(marker) == mine:
+            cache.delete(marker)
+
+    def write(client, asked):
         try:
             note = _write(client, asked)
             cache.set(key, {'note': note}, CACHE_SECONDS if note else section_summary.RETRY_SECONDS)
             return note
         finally:
-            cache.delete(marker)
+            release()
 
-    pool = ThreadPoolExecutor(max_workers=1)
-    future = pool.submit(write)
+    try:
+        # The request that held the marker a moment ago may just have kept this very note.
+        entry = cache.get(key)
+        if isinstance(entry, dict) or not _may_write(person.person_id, now.astimezone(dt_timezone.utc).date()):
+            release()
+            return {'available': True, 'pending': False,
+                    'insights': entry.get('note') if isinstance(entry, dict) else None}
+        # The rows are read here; only the request to Claude leaves this thread.
+        recovery = _recovery(person, record, anchor) if record is not None else []
+        pool = ThreadPoolExecutor(max_workers=1)
+        future = pool.submit(write, section_summary._client(), {**sent, 'recovery': recovery} if recovery else sent)
+    except Exception:
+        release()
+        raise
     # A late answer finishes behind this one and is cached for the next read.
     pool.shutdown(wait=False)
-    try:
-        note = future.result(timeout=section_summary.DEADLINE_SECONDS)
-    except FutureTimeout:
+    wait([future], timeout=DEADLINE_SECONDS)
+    if not future.done():
         return {'available': True, 'pending': True, 'insights': None}
+    try:
+        note = future.result()
     except Exception as exc:  # noqa: BLE001 - the cache refused the note: no panel, and no 500
         logger.warning('workout_insights_not_kept kind=%s', type(exc).__name__)
         note = None

@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import WorkoutInsights, { PENDING_RETRY_MS } from './WorkoutInsights';
+import WorkoutInsights, { PENDING_RETRIES, PENDING_RETRY_MS } from './WorkoutInsights';
 import WearableWorkouts from './WearableWorkouts';
 
 const get = vi.fn();
@@ -48,29 +48,41 @@ describe('the tips above the workout list', () => {
   });
 
   it('shows nothing when there are none, the deployment writes none, or the read fails', async () => {
-    for (const answer of [
-      { data: { available: true, pending: false, insights: null } },
-      { data: { available: false, pending: false, insights: null } },
-      { data: { workouts: [] } },
-    ]) {
-      get.mockResolvedValue(answer);
-      const view = render(<WorkoutInsights personId={7} />);
-      await waitFor(() => expect(get).toHaveBeenCalled());
-      expect(screen.queryByTestId('workout-insights')).toBeNull();
-      view.unmount();
-      get.mockReset();
+    // A panel is on screen first, so "nothing" is what the answer did, not the state before it.
+    const shown = { data: { available: true, pending: false, insights } };
+    const cases: (() => Promise<unknown>)[] = [
+      () => Promise.resolve({ data: { available: true, pending: false, insights: null } }),
+      () => Promise.resolve({ data: { available: false, pending: false, insights: null } }),
+      () => Promise.resolve({ data: { workouts: [] } }),
+      () => Promise.resolve({ data: { available: true, insights: { summary: '', recent: 'x', tips: [] } } }),
+      () => Promise.reject({ response: { status: 500 } }),
+    ];
+    get.mockResolvedValue(shown);
+    const view = render(<WorkoutInsights personId={7} refreshKey="0" />);
+    for (const [index, answer] of cases.entries()) {
+      get.mockResolvedValue(shown);
+      view.rerender(<WorkoutInsights personId={7} refreshKey={`shown-${index}`} />);
+      await screen.findByTestId('workout-insights');
+      get.mockImplementation(answer);
+      view.rerender(<WorkoutInsights personId={7} refreshKey={`case-${index}`} />);
+      await waitFor(() => expect(screen.queryByTestId('workout-insights')).toBeNull());
     }
-    get.mockRejectedValue({ response: { status: 500 } });
-    render(<WorkoutInsights personId={7} />);
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    expect(screen.queryByTestId('workout-insights')).toBeNull();
   });
 
-  it('asks once more for tips that were still being written, and only once', async () => {
+  it('drops a tip of a kind it does not know, a prototype key included', async () => {
+    get.mockResolvedValue({ data: { available: true, pending: false, insights: {
+      ...insights, tips: [{ kind: 'constructor', text: 'No.' }, { kind: 'toString', text: 'No.' }, insights.tips[0]],
+    } } });
+    render(<WorkoutInsights personId={7} />);
+    await screen.findByText(insights.summary);
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Ease offTake tomorrow as an easy day.']);
+  });
+
+  it('asks again for tips that were still being written, a few times and no more', async () => {
     vi.useFakeTimers();
     get.mockResolvedValueOnce({ data: { available: true, pending: true, insights: null } })
       .mockResolvedValueOnce({ data: { available: true, pending: false, insights } });
-    render(<WorkoutInsights personId={7} />);
+    const view = render(<WorkoutInsights personId={7} refreshKey="a" />);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(get).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('workout-insights')).toBeNull();
@@ -78,12 +90,13 @@ describe('the tips above the workout list', () => {
     expect(get).toHaveBeenCalledTimes(2);
     expect(screen.getByText(insights.summary)).toBeInTheDocument();
 
-    // Still pending the second time: no third request.
+    // Still pending every time after a sync: it stops asking, and the tips on the page stay.
     get.mockReset();
     get.mockResolvedValue({ data: { available: true, pending: true, insights: null } });
-    render(<WorkoutInsights personId={8} />);
-    await act(async () => { await vi.advanceTimersByTimeAsync(PENDING_RETRY_MS * 3); });
-    expect(get).toHaveBeenCalledTimes(2);
+    view.rerender(<WorkoutInsights personId={7} refreshKey="b" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(PENDING_RETRY_MS * (PENDING_RETRIES + 3)); });
+    expect(get).toHaveBeenCalledTimes(1 + PENDING_RETRIES);
+    expect(screen.getByText(insights.summary)).toBeInTheDocument();
   });
 
   it('does not show one person\'s tips on another\'s page, and reads again after a sync', async () => {

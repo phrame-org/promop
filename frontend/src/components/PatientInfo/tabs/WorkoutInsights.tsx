@@ -13,8 +13,9 @@ const KINDS: Record<TipKind, { label: string; className: string }> = {
   insight: { label: 'Insight', className: 'bg-gray-200 text-gray-700' },
 };
 
-/** How long to wait before asking once more for tips that were still being written. */
-export const PENDING_RETRY_MS = 8000;
+/** How long to wait before asking again for tips that were still being written, and how often. */
+export const PENDING_RETRY_MS = 6000;
+export const PENDING_RETRIES = 3;
 
 function readerZone(): string | undefined {
   try {
@@ -28,14 +29,14 @@ function usable(data: unknown): Insights | null {
   const found = (data as { insights?: Partial<Insights> | null } | null)?.insights;
   if (!found || typeof found.summary !== 'string' || !found.summary) return null;
   const tips = (Array.isArray(found.tips) ? found.tips : [])
-    .filter((tip): tip is Tip => !!tip && typeof tip.text === 'string' && tip.kind in KINDS);
+    .filter((tip): tip is Tip => !!tip && typeof tip.text === 'string' && Object.prototype.hasOwnProperty.call(KINDS, tip.kind));
   return { summary: found.summary, recent: typeof found.recent === 'string' ? found.recent : '', tips };
 }
 
 /**
  * The tips above the workout list: the pattern of the last 30 days, the last few days, and what
  * to do more of or ease off. Writing them can take some seconds: an answer still being written is
- * asked for once more. A deployment that cannot write them, no workouts, or a failure shows nothing.
+ * asked for again, a few times. A deployment that cannot write them, no workouts, or a failure shows nothing.
  */
 export default function WorkoutInsights({ personId, refreshKey }: { personId?: number; refreshKey?: string }) {
   // The tips, and whose they are: another person's are never shown.
@@ -46,7 +47,7 @@ export default function WorkoutInsights({ personId, refreshKey }: { personId?: n
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const zone = readerZone();
-    const read = async (again: boolean) => {
+    const read = async (retries: number) => {
       let insights: Insights | null = null;
       let pending = false;
       try {
@@ -60,14 +61,15 @@ export default function WorkoutInsights({ personId, refreshKey }: { personId?: n
         // No panel.
       }
       if (!current) return;
-      if (pending && again) {
-        timer = setTimeout(() => { void read(false); }, PENDING_RETRY_MS);
+      if (pending && retries > 0) {
+        timer = setTimeout(() => { void read(retries - 1); }, PENDING_RETRY_MS);
         return;
       }
-      setState({ personId, insights });
+      // Tips still being written do not take this person's earlier ones off the page.
+      setState((held) => (pending && held.personId === personId ? held : { personId, insights }));
     };
     (async () => {
-      await read(true);
+      await read(PENDING_RETRIES);
     })();
     return () => { current = false; if (timer) clearTimeout(timer); };
   }, [personId, refreshKey]);
