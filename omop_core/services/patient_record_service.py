@@ -6039,6 +6039,15 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     if bm_means:
         data['body_mass_avg_30d'] = round(statistics.mean(bm_means.values()), 1)
 
+    # ---- Total energy: a device's own figure, else active + basal --------
+    # Only Oura and WHOOP report a day's total. Every other source reports active
+    # and basal energy, so a day with both and no reported total is their sum.
+    total_daily = extra_daily['total_energy']
+    for day in active_energy_daily.keys() & basal_energy_daily.keys():
+        if day not in total_daily:
+            total_daily[day] = [
+                sum(active_energy_daily[day]) + sum(basal_energy_daily[day])]
+
     # ---- The other LOINC-coded metrics ----------------------------------
     for metric, (field, summed, places) in _EXTRA_WEARABLE_FIELDS.items():
         per_day = [sum(vs) if summed else statistics.mean(vs) for vs in extra_daily[metric].values()]
