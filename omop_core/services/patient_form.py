@@ -652,6 +652,7 @@ def patient_form_descriptors(descriptor=None, *, readable_fields=None, writable=
 
 
 def _pair_write_plan(direct, pair_pending, fact_dates, record):
+    from omop_core.services.source_pair_dates import entry_default_sources
     """The day to remember per source pair this form wrote, and unchanged echoes.
 
     Called before the submitted values are written to ``record``, so an
@@ -668,11 +669,12 @@ def _pair_write_plan(direct, pair_pending, fact_dates, record):
     sent = set(direct) | set(pair_pending)
     sources = pair_sources_in(sent)
     if not sources:
-        return {}, set()
+        return {}, set(), set()
     stored = stored_dates(record)
+    stored_defaults = entry_default_sources(record)
     pending = set(record.user_edited_fields or [])
     today = timezone.localdate()
-    dates, echoes = {}, set()
+    dates, echoes, entered_default = {}, set(), set()
     for source in sources:
         canonical = SOURCE_PAIR_CANONICALS[source]
         day = fact_dates.get(source) or fact_dates.get(canonical)
@@ -687,10 +689,14 @@ def _pair_write_plan(direct, pair_pending, fact_dates, record):
         changed = not pair_fields_match(fields, direct, record)
         if not changed and source in pending and source in stored:
             day = stored[source]
+            if source in stored_defaults:
+                entered_default.add(source)
         elif changed:
             # The canonical projection carries the date; without this a new
             # answer would be written on the day it is retried instead.
             day = today
+            if source in ('serum_calcium_level', 'albumin_level'):
+                entered_default.add(source)
         elif not changed and source not in pending:
             echoes.add(source)
             continue
@@ -701,7 +707,7 @@ def _pair_write_plan(direct, pair_pending, fact_dates, record):
             continue
         fact_dates[canonical] = day
         dates[source] = day
-    return dates, echoes
+    return dates, echoes, entered_default
 
 
 #: The 400 sentence for a write that failed for a reason that is not a
@@ -1808,7 +1814,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         }
         # Before the write: an unchanged pair is only an echo, and comparing
         # after `setattr` would make every write look like one (#2426).
-        pair_date_values, echo_pairs = _pair_write_plan(
+        pair_date_values, echo_pairs, entry_default_dates = _pair_write_plan(
             direct, pair_pending, fact_dates, record)
         echo_fields = set()
         for source in echo_pairs:
@@ -1917,7 +1923,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             | (clinical_direct - pair_derived) | pair_pending)
         from omop_core.services.legacy_answer_preservation import release as release_legacy
         legacy_released = release_legacy(record, clinical_direct)
-        remember_dates(record, pair_date_values)
+        remember_dates(record, pair_date_values, entry_default_dates)
         record.save(update_fields=sorted(set(direct) | unit_fields)
                     + ['user_edited_fields', 'pending_source_pair_dates']
                     + (['legacy_preserved_fields'] if legacy_released else []))
@@ -2054,6 +2060,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             PatientRecord.objects.select_for_update().get(pk=record.pk),
             changed_fields=(
                 set(direct) | profile_applied | therapy_overrides_applied),
+            calcium_authored_fields=recompute_fields,
             previous_values=previous_receptors,
             pair_derived=pair_derived,
             slim_components=slim_components,

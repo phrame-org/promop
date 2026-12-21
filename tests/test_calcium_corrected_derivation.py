@@ -74,6 +74,7 @@ def test_corrected_calcium_is_calculated_from_same_collection_day():
     assert record.albumin_corrected_serum_calcium_mg_dl == Decimal('9.8')
     # The calculated value is not falsely recorded as a reported lab pair.
     assert record.albumin_corrected_serum_calcium_level is None
+    assert record.albumin_corrected_serum_calcium_level_units is None
 
 
 def test_corrected_calcium_uses_albumin_in_g_per_litre():
@@ -316,7 +317,7 @@ def test_unitless_molar_loinc_aliases_default_to_mmol_per_litre():
     )
     MeasurementFactory(
         person=person,
-        measurement_concept=ConceptFactory(concept_code='29265-6'),
+        measurement_concept=ConceptFactory(concept_code='46099-8'),
         measurement_source_value='29265-6',
         measurement_date=DAY1,
         value_as_number=2.5,
@@ -324,3 +325,75 @@ def test_unitless_molar_loinc_aliases_default_to_mmol_per_litre():
     record = refresh_patient_record(person)
     assert record.ionized_calcium_mg_dl == Decimal('5.0')
     assert record.albumin_corrected_serum_calcium_mg_dl == Decimal('10.0')
+
+
+def test_a_full_record_echo_does_not_pair_calcium_results_from_days_apart():
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+    _measure(person, '1751-7', 3.0, 'g/dL', DAY2)
+    record = refresh_patient_record(person)
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
+
+    saved, _result = apply_patient_form_patch(person, {
+        'weight': '71',
+        'serum_calcium_level': '9.00',
+        'serum_calcium_level_units': 'MG/DL',
+        'albumin_level': '3.00',
+        'albumin_level_units': 'G/DL',
+    })
+    saved.refresh_from_db()
+    assert saved.albumin_corrected_serum_calcium_mg_dl is None
+
+
+def test_reported_corrected_unusable_is_not_replaced_by_a_formula():
+    from omop_core.models import PatientRecord
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(concept_code='46099-8'),
+        measurement_source_value='46099-8',
+        measurement_date=DAY2,
+        value_as_number=10.0,
+        unit_source_value='mg/dL',
+        operator_concept=ConceptFactory(concept_code='<'),
+    )
+    record = refresh_patient_record(person)
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
+    PatientRecord.objects.filter(pk=record.pk).update(
+        user_edited_fields=['albumin_level', 'albumin_level_units'],
+        pending_source_pair_dates={'albumin_level': DAY1.isoformat()},
+        albumin_level=3,
+        albumin_level_units='G/DL',
+        albumin_g_dl=None,
+    )
+    record = refresh_patient_record(person)
+    assert record.albumin_g_dl == Decimal('3.0')
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
+
+
+def test_a_canonical_import_does_not_reuse_an_old_pending_pair_date():
+    from omop_core.services.patient_record_service import recompute_patient_record_fields
+    from tests.factories import PatientRecordFactory
+    record = PatientRecordFactory(
+        serum_calcium_level=9,
+        serum_calcium_level_units='MG/DL',
+        albumin_level=3,
+        albumin_level_units='G/DL',
+        serum_calcium_mg_dl=9,
+        user_edited_fields=[
+            'serum_calcium_level', 'serum_calcium_level_units',
+            'albumin_level', 'albumin_level_units', 'serum_calcium_mg_dl',
+        ],
+        pending_source_pair_dates={
+            'serum_calcium_level': DAY1.isoformat(),
+            'albumin_level': DAY1.isoformat(),
+        },
+    )
+    record.serum_calcium_mg_dl = Decimal('10.0')
+    recompute_patient_record_fields(
+        record, changed_fields={'serum_calcium_mg_dl'})
+    record.refresh_from_db()
+    assert record.serum_calcium_mg_dl == Decimal('10.0')
+    assert record.albumin_corrected_serum_calcium_mg_dl is None
