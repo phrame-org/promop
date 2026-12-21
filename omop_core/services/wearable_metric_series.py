@@ -22,6 +22,11 @@ provisional rows' value (marked ``provisional``). A provisional row beside an
 accepted one on the same day is counted in ``provisional_rows_excluded``, not
 added to the value, so the plotted days reproduce the aggregate.
 
+Total energy has days with no row of its own: the derivation counts a day with
+active and basal energy and no reported total as their sum (#3353), and so does
+this (``_with_derived``), as a source of its own beside the devices that report
+a total.
+
 Nothing here decides who may read a patient; the caller does. A value is never
 logged.
 """
@@ -61,6 +66,8 @@ AGGREGATES = {
     'median_daily_steps_30d': 'Median of the days\' step totals',
     'activity_trend_30d': 'Compares the mean daily steps of the window\'s first and second halves',
     'oxygen_saturation_min_30d': 'The lowest single reading in the window',
+    'total_energy_per_day_30d': (
+        'Mean of the days\' totals; a day with no reported total is its active plus basal energy'),
 }
 
 
@@ -150,8 +157,16 @@ SOURCE_LABELS = {
     'Garmin': 'Garmin',
     'Oura': 'Oura Ring',
     'Whoop': 'WHOOP',
+    'derived': 'Active + basal',
 }
 OTHER_SOURCE = 'other'
+# The days a metric has no reading for and the derivation works out from other
+# metrics' readings: a source of its own, since no one device reported them.
+DERIVED_SOURCE = 'derived'
+# metric -> the metrics a day's value is the sum of when the day has every one
+# of them and no reading of the metric itself (``_get_wearable_data``, #3353).
+_DERIVED_FROM = {'total_energy': ('active_energy', 'basal_energy')}
+_SIDES = ('accepted', 'provisional')
 
 
 def _source_of(person) -> dict:
@@ -168,7 +183,7 @@ def _source_of(person) -> dict:
     return owner
 
 
-def _daily_by_source(person, metric: str) -> dict:
+def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
     """``{device: {day: {'accepted': {...}, 'provisional': {...}}}}``: one metric's rows
     split by the device whose code each is filed under.
 
@@ -178,7 +193,7 @@ def _daily_by_source(person, metric: str) -> dict:
     that spells a code like a device's (``spo2``) is not. A row no device
     claims is ``other``.
     """
-    owner = _source_of(person)
+    owner = _source_of(person) if owner is None else owner
     by_source: dict[str, dict] = {}
     for table in _TABLES:
         spec, qs = _rows(person, table, metric)
@@ -199,6 +214,42 @@ def _daily_by_source(person, metric: str) -> dict:
                 low = float(row['low'])
                 side['low'] = low if side['low'] is None else min(side['low'], low)
     return by_source
+
+
+def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
+    """*by_source* with the days the derivation works out for *metric*, as ``DERIVED_SOURCE``.
+
+    The stored total energy counts a day that has active and basal energy and no
+    reported total as their sum, each of the two taken from the device with the
+    larger figure for the day, as a day's total is everywhere. The same here,
+    for the accepted rows and the provisional ones apart, since the stored
+    aggregate and the provisional one are each computed from their own rows. A
+    derived day's ``n`` is the number of rows it was added up from.
+    """
+    parts = _DERIVED_FROM.get(metric)
+    if not parts:
+        return by_source
+    reported = _merge_days(by_source, summed=True)
+    merged = [_merge_days(_daily_by_source(person, part, owner), summed=True) for part in parts]
+    derived = {}
+    for day in set.intersection(*(set(days) for days in merged)):
+        entry = {side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES}
+        for side in _SIDES:
+            if day in reported and reported[day][side]['n']:
+                continue
+            found = [days[day][side] for days in merged]
+            if all(part['n'] for part in found):
+                total = sum(part['total'] for part in found)
+                entry[side] = {'total': total, 'n': sum(part['n'] for part in found), 'low': total}
+        if any(entry[side]['n'] for side in _SIDES):
+            derived[day] = entry
+    return {**by_source, DERIVED_SOURCE: derived} if derived else by_source
+
+
+def _metric_days(person, metric: str) -> dict:
+    """``_daily_by_source`` for *metric*, with its derived days where it has any."""
+    owner = _source_of(person)
+    return _with_derived(person, metric, _daily_by_source(person, metric, owner), owner)
 
 
 def _day_list(daily: dict, statistic: str, start, end, cutoff) -> list[dict]:
@@ -260,7 +311,7 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[
     """
     metric, _label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
-    by_source = by_source if by_source is not None else _daily_by_source(person, metric)
+    by_source = by_source if by_source is not None else _metric_days(person, metric)
     # One device is still named, so a value fed by a single device says whose
     # it is; rows no device holds, alone, are not a source to name.
     if not set(by_source) - {OTHER_SOURCE}:
@@ -268,7 +319,7 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[
     start, end = _window(by_source, anchor)
     cutoff = cutoff if cutoff is not None else _recency_cutoff(person)
     result = []
-    for device in sorted(by_source, key=lambda d: (d == OTHER_SOURCE, d)):
+    for device in sorted(by_source, key=lambda d: (d == OTHER_SOURCE, d == DERIVED_SOURCE, d)):
         days = _day_list(by_source[device], statistic, start, end, cutoff)
         result.append({
             'source': device,
@@ -317,6 +368,16 @@ def _groups(person, metric: str) -> list[dict]:
     return result
 
 
+def _all_groups(person, metric: str, derived: bool) -> list[dict]:
+    """``_groups`` for *metric* and, when it has derived days, for the metrics they are added up from."""
+    groups = _groups(person, metric)
+    if derived:
+        for part in _DERIVED_FROM[metric]:
+            groups += _groups(person, part)
+        groups.sort(key=lambda g: -g['rows'])
+    return groups
+
+
 # The derivation reads only the last 90 days of readings when any wearable row
 # is that recent, and every row when none is.
 RECENCY_DAYS = 90
@@ -347,7 +408,7 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     """
     metric, label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
-    by_source = _daily_by_source(person, metric)
+    by_source = _metric_days(person, metric)
     daily = _merge_days(by_source, summed=metric in _SUMMED)
     ordered = sorted(day for day, entry in daily.items()
                      if entry['accepted']['n'] or entry['provisional']['n'])
@@ -373,5 +434,5 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'sources': sources(person, field, anchor, by_source=by_source, cutoff=cutoff),
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
-        'groups': _groups(person, metric) if include_groups else None,
+        'groups': _all_groups(person, metric, DERIVED_SOURCE in by_source) if include_groups else None,
     }

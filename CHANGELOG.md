@@ -6,6 +6,15 @@ All notable changes to PRomop are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Total Energy chart shows the days added up from active and basal energy** (#3363) —
+  the 30-day value has counted such a day since #3353, but the daily series behind the chart
+  (`wearable-metric/`, and the phone's `wearable-summary/`) read only reported totals, so a
+  patient with only Apple or Garmin data had a number and no chart. Those days are now in the
+  series, as a source named "Active + basal" beside any device that reports a total, and the
+  plotted days reproduce the stored value.
+
 ## [1.4.0] — 2026-12-20
 
 Everything since 1.3.0 (16 September). The defining changes are wearables, the
