@@ -2542,6 +2542,12 @@ class SourceCodeConceptMapping(models.Model):
                 fields=['organization', 'source_vocabulary_id', 'source_code'],
                 name='ix_sccm_org_source_code',
             ),
+            # Every resolver lookup matches source_code__iexact, which Django
+            # compiles to UPPER(source_code) = UPPER(%s); the plain columns
+            # above cannot serve it. Code first: some callers match the code
+            # with no source system (#3371).
+            models.Index(Upper('source_code'), F('source_vocabulary_id'),
+                         name='ix_sccm_upper_code_vocab'),
             models.Index(fields=['target_concept', 'status'], name='ix_sccm_target_status'),
             models.Index(fields=['destination_vocabulary_id', 'status'], name='ix_sccm_dest_status'),
             GinIndex(OpClass(Upper('source_code_description'), name='gin_trgm_ops'),
