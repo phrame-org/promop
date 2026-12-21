@@ -895,9 +895,15 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             }
             imwg_flc_component = imwg_flc_component_for_edit(
                 person, trigger_fields=changed_imwg_inputs)
+            retried_canonicals = {
+                SOURCE_PAIR_CANONICALS[source] for source in retried_pairs
+            }
             recompute_patient_record_fields(
                 patient_info,
                 changed_fields=clinical_fields,
+                calcium_authored_fields=(
+                    set(clinical_fields) - retried_canonicals
+                ),
                 previous_values=previous_receptors,
                 pair_derived=derived_from_pair,
                 crab_trigger_fields={

@@ -2492,7 +2492,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
     calcium_changed_fields = (
         set(changed_fields) if calcium_authored_fields is None
         else set(calcium_authored_fields)
-    )
+    ) - set(pair_derived)
     corrected_canonical_import = (
         _CORRECTED_CALCIUM_FIELD in calcium_changed_fields
         and _CORRECTED_CALCIUM_FIELD not in pair_derived)
@@ -2505,9 +2505,13 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         _CORRECTED_CALCIUM_PAIR,
         _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit'],
     }
+    calcium_formula_inputs = calcium_canonical_fields - {
+        _CHEMISTRY_PAIRS[_CORRECTED_CALCIUM_FIELD]['unit'],
+    }
     calcium_touched = bool(
-        calcium_changed_fields & calcium_canonical_fields
-        or pending_fields & calcium_canonical_fields)
+        calcium_changed_fields & calcium_formula_inputs
+        or (calcium_import_dates is not None
+            and pending_fields & calcium_formula_inputs))
     if (derive_calcium_correction and calcium_touched
             and not corrected_canonical_import
             and not calcium_reported_unusable
@@ -7994,10 +7998,16 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             measurement.measurement_source_value,
             getattr(measurement.measurement_concept, 'concept_code', None),
         }
+        molar_for_field = any(
+            code in _MOLAR_CALCIUM_LOINC_CODES
+            and code_fields.get(code, (None,))[0] == field
+            for code in codes
+        )
         if (field in (_IONIZED_CALCIUM_FIELD, _CORRECTED_CALCIUM_FIELD)
-                and codes & _MOLAR_CALCIUM_LOINC_CODES):
+                and molar_for_field):
             # A molar LOINC property defines moles/volume even when the row
-            # carries no unit text or unit concept.
+            # carries no unit text or unit concept. Only the alias that routes
+            # to this field may set its scale.
             default_unit = 'MMOL/L'
         reported_unit, unit_code = _resolve_reported_unit(
             measurement, lambda unit, field=field: normalize_chemistry_unit(field, unit),

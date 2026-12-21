@@ -397,3 +397,39 @@ def test_a_canonical_import_does_not_reuse_an_old_pending_pair_date():
     record.refresh_from_db()
     assert record.serum_calcium_mg_dl == Decimal('10.0')
     assert record.albumin_corrected_serum_calcium_mg_dl is None
+
+
+def test_same_save_undated_correction_survives_an_unrelated_form_save():
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    record = refresh_patient_record(person)
+    saved, _ = apply_patient_form_patch(person, {
+        'serum_calcium_level': '9',
+        'serum_calcium_level_units': 'MG/DL',
+        'albumin_level': '3',
+        'albumin_level_units': 'G/DL',
+    })
+    saved.refresh_from_db()
+    assert saved.albumin_corrected_serum_calcium_mg_dl == Decimal('9.8')
+    saved, _ = apply_patient_form_patch(person, {'weight': '70'})
+    saved.refresh_from_db()
+    assert saved.albumin_corrected_serum_calcium_mg_dl == Decimal('9.8')
+
+
+def test_echoed_empty_reported_corrected_pair_does_not_erase_imported_correction():
+    from omop_core.services.patient_form import apply_patient_form_patch
+    person = PersonFactory()
+    _measure(person, '17861-6', 9.0, 'mg/dL', DAY1)
+    _measure(person, '1751-7', 3.0, 'g/dL', DAY1)
+    record = refresh_patient_record(person)
+    assert record.albumin_corrected_serum_calcium_mg_dl == Decimal('9.8')
+    saved, _ = apply_patient_form_patch(person, {
+        'serum_calcium_level': '9.00',
+        'serum_calcium_level_units': 'MG/DL',
+        'albumin_level': '3.00',
+        'albumin_level_units': 'G/DL',
+        'albumin_corrected_serum_calcium_level': None,
+        'albumin_corrected_serum_calcium_level_units': 'MG/DL',
+    })
+    saved.refresh_from_db()
+    assert saved.albumin_corrected_serum_calcium_mg_dl == Decimal('9.8')
