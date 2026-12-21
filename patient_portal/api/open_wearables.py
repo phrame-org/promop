@@ -632,16 +632,20 @@ def _slim_days(days, end):
 
 
 def _last_received(person):
-    """When wearable data last reached *person*'s record, or None: the newest
-    of each source's own time. ``wearable_last_sync_at`` is not that: it is the
-    last day of the 30-day window at midnight (#3366).
+    """When a wearable source of *person*'s was last read or last sent, or
+    None: the newest of each source's own time. ``wearable_last_sync_at`` is
+    not that: it is the last day of the 30-day window at midnight (#3366).
 
     A connected account's last read or push (Oura, WHOOP, Garmin, a phone),
-    the last sync by a saved Garmin Connect key, and the newest history row,
-    which is what a file upload or a sync by a key that was not saved leaves.
-    (The other sources fold a month's history into its first row, so their
-    rows are older than their syncs.) A read that found nothing new still
-    counts: the record is up to date as of then."""
+    the last sync by a saved Garmin Connect key, and the newest history row
+    (every file upload and key sync leaves one; the other sources fold a
+    month's history into its first row, so theirs are older than their
+    syncs). A read or push that brought nothing new still counts: the record
+    is up to date as of then.
+
+    The times live on the connections, so this can step back when an account
+    is disconnected or connected again: its row goes, or its time is cleared,
+    and what is left is the other sources and the history."""
     from django.db.models import Max
 
     from omop_core.models import (

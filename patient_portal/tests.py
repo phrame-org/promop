@@ -36791,7 +36791,8 @@ class OpenWearablesEndpointTest(TestCase):
     def test_summary_says_when_data_last_arrived_which_is_not_the_windows_last_day(self):
         from datetime import datetime
         from omop_core.models import (
-            GarminConnection, GarminPersonalKey, OpenWearablesConnection, WearableUpload, WhoopConnection,
+            GarminConnection, GarminPersonalKey, OpenWearablesConnection, OuraConnection, WearableUpload,
+            WhoopConnection,
         )
         tokens = self._connect()
         url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
@@ -36817,6 +36818,8 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual(datetime.fromisoformat(body['last_received_at']), phone)
         # The newest of the sources wins: a WHOOP read after the phone's sync,
         # then a Garmin push after that.
+        oura = OuraConnection.objects.create(person=self.person, last_sync_at=phone + timedelta(minutes=5))
+        self.assertEqual(received(), phone + timedelta(minutes=5))
         whoop = phone + timedelta(minutes=10)
         WhoopConnection.objects.create(person=self.person, last_sync_at=whoop)
         self.assertEqual(received(), whoop)
@@ -36830,6 +36833,10 @@ class OpenWearablesEndpointTest(TestCase):
         # A file upload leaves a history row.
         upload = WearableUpload.objects.create(person=self.person, device_type='garmin', filename='walk.fit')
         WearableUpload.objects.filter(pk=upload.pk).update(uploaded_at=phone + timedelta(minutes=30))
+        self.assertEqual(received(), phone + timedelta(minutes=30))
+        # A connection that has never been read (just connected, or connected again) says nothing.
+        oura.last_sync_at = None
+        oura.save(update_fields=['last_sync_at'])
         self.assertEqual(received(), phone + timedelta(minutes=30))
         # Another patient's sources are not this record's.
         other = Person.objects.create(person_id=99031, family_name='Else', given_name='Eve')
