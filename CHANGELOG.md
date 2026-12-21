@@ -14,6 +14,10 @@ All notable changes to PRomop are documented here.
   patient with only Apple or Garmin data had a number and no chart. Those days are now in the
   series, as a source named "Active + basal" beside any device that reports a total, and the
   plotted days reproduce the stored value.
+- **A day whose total is 0 is a day on every summed metric's chart** (#3363) — a device's
+  reading of 0 (no active energy burned, no steps) was left out of the chart's days though the
+  stored 30-day value counts it. It is now plotted and counted, per device and combined, for
+  steps, active minutes, distance, flights, energy, sleep and the other daily totals.
 
 ## [1.4.0] — 2026-12-20
 

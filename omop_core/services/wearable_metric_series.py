@@ -61,6 +61,10 @@ _SUMMED = frozenset({
 # every summed metric but the sleep ones, which are a night's and complete once it is over.
 RUNNING_DAY_METRICS = frozenset(metric for metric in _SUMMED if not metric.startswith('sleep'))
 
+# A day's rows are kept in two parts: the stored aggregate reads the accepted
+# ones alone.
+_SIDES = ('accepted', 'provisional')
+
 # What each field's number is, in words, for the chart's caption.
 AGGREGATES = {
     'median_daily_steps_30d': 'Median of the days\' step totals',
@@ -136,11 +140,12 @@ def _merge_days(by_source: dict, summed: bool = False) -> dict:
     for daily in by_source.values():
         for day, entry in daily.items():
             into = merged.setdefault(day, {
-                side: {'total': 0.0, 'n': 0, 'low': None} for side in ('accepted', 'provisional')})
-            for side in ('accepted', 'provisional'):
+                side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES})
+            for side in _SIDES:
                 part, add = into[side], entry[side]
                 if summed:
-                    if add['total'] > part['total']:
+                    # On rows, not on the total alone: a device's day of 0 is a day.
+                    if add['n'] and (not part['n'] or add['total'] > part['total']):
                         part.update(add)
                     continue
                 part['total'] += add['total']
@@ -166,7 +171,6 @@ DERIVED_SOURCE = 'derived'
 # metric -> the metrics a day's value is the sum of when the day has every one
 # of them and no reading of the metric itself (``_get_wearable_data``, #3353).
 _DERIVED_FROM = {'total_energy': ('active_energy', 'basal_energy')}
-_SIDES = ('accepted', 'provisional')
 
 
 def _source_of(person) -> dict:
@@ -207,7 +211,7 @@ def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
                           if row[spec.type] == WEARABLE_TYPE_CONCEPT_ID else OTHER_SOURCE)
                 days = by_source.setdefault(device, {})
                 day = days.setdefault(row[spec.date], {
-                    side: {'total': 0.0, 'n': 0, 'low': None} for side in ('accepted', 'provisional')})
+                    side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES})
                 side = day[kind]
                 side['total'] += float(row['total'])
                 side['n'] += row['n']
@@ -223,8 +227,19 @@ def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
     reported total as their sum, each of the two taken from the device with the
     larger figure for the day, as a day's total is everywhere. The same here,
     for the accepted rows and the provisional ones apart, since the stored
-    aggregate and the provisional one are each computed from their own rows. A
-    derived day's ``n`` is the number of rows it was added up from.
+    aggregate and the provisional one are each computed from their own rows:
+    an accepted half and a provisional half are never added together. A
+    provisional sum is a day only where no total was reported at all; beside
+    an accepted total it would only be counted as rows left out of the day,
+    and they are not rows of this metric. A derived day's ``n`` is the number
+    of rows it was added up from. Only a metric a day adds up belongs in
+    ``_DERIVED_FROM``: the parts are merged as totals.
+
+    Which device a row is, is this module's rule (the patient's inventory and
+    the wearable type concept), where the derivation goes by the source value
+    alone. The two agree for rows an importer wrote; rows no device holds are
+    one source here and added together, so two unheld devices' halves of one
+    day can add up to more than the stored value counts.
     """
     parts = _DERIVED_FROM.get(metric)
     if not parts:
@@ -235,7 +250,7 @@ def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
     for day in set.intersection(*(set(days) for days in merged)):
         entry = {side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES}
         for side in _SIDES:
-            if day in reported and reported[day][side]['n']:
+            if day in reported and (reported[day][side]['n'] or reported[day]['accepted']['n']):
                 continue
             found = [days[day][side] for days in merged]
             if all(part['n'] for part in found):
@@ -307,7 +322,9 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[
     """One series per device that holds rows of the field's metric; ``[]`` when no device does.
 
     Two devices whose codes map to one concept (Garmin's ``steps`` and Oura's
-    ``oura_steps``) feed one stored 30-day value. This is each one's own.
+    ``oura_steps``) feed one stored 30-day value. This is each one's own. A
+    metric's derived days (``_with_derived``) are a series too, after the
+    devices', and are listed even when no device holds a row of the metric.
     """
     metric, _label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
@@ -330,15 +347,17 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[
     return result
 
 
-def _groups(person, metric: str) -> list[dict]:
-    """The concept groups holding the metric's rows, the largest first.
+def _groups(person, *metrics: str) -> list[dict]:
+    """The concept groups holding the metrics' rows, the largest first.
 
     A group is what the OMOP tab lists: a concept, or at concept 0 one source
-    value. The same keys that tab opens a group by.
+    value. The same keys that tab opens a group by. Several metrics are read
+    for a metric with derived days, whose rows are those of the metrics it is
+    added up from; the inventory and the concept names are read once for all.
     """
     held = omop_row_pages.device_codes_held(person)
     groups = []
-    for table in _TABLES:
+    for table, metric in ((table, metric) for table in _TABLES for metric in metrics):
         spec, qs = _rows(person, table, metric)
         device = omop_row_pages.is_device_row(spec, held[table])
         for row in (qs.annotate(is_device=Case(When(device, then=Value(True)), default=Value(False),
@@ -366,16 +385,6 @@ def _groups(person, metric: str) -> list[dict]:
     result = sorted(merged.values(), key=lambda g: -g['rows'])
     omop_row_pages.name_groups([{'groups': result}])
     return result
-
-
-def _all_groups(person, metric: str, derived: bool) -> list[dict]:
-    """``_groups`` for *metric* and, when it has derived days, for the metrics they are added up from."""
-    groups = _groups(person, metric)
-    if derived:
-        for part in _DERIVED_FROM[metric]:
-            groups += _groups(person, part)
-        groups.sort(key=lambda g: -g['rows'])
-    return groups
 
 
 # The derivation reads only the last 90 days of readings when any wearable row
@@ -430,9 +439,12 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'aggregate': _aggregate(field, metric, label),
         'window': {'start': start.isoformat(), 'end': end.isoformat()} if end else None,
         'days': days,
-        # One series per device that feeds this metric; empty when none does.
+        # One series per device that feeds this metric, and one for its derived
+        # days; empty when there is neither.
         'sources': sources(person, field, anchor, by_source=by_source, cutoff=cutoff),
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
-        'groups': _all_groups(person, metric, DERIVED_SOURCE in by_source) if include_groups else None,
+        # A derived day's rows are those of the metrics it was added up from.
+        'groups': (_groups(person, metric, *(_DERIVED_FROM[metric] if DERIVED_SOURCE in by_source else ()))
+                   if include_groups else None),
     }
