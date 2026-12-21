@@ -298,9 +298,27 @@ def test_legacy_migration_values_normalise_without_collapsing(raw, kind, expecte
     ('HER2\u2011low', 'her2', HER2_LOW),
     ('HER2\u2013low', 'her2', HER2_LOW),
     ('ER positive, low expression', 'er', POSITIVE_LOW),
+    ('ER-positive', 'er', POSITIVE),
+    ('PR-positive', 'pr', POSITIVE),
+    ('HER2-positive', 'her2', POSITIVE),
+    ('ER negative', 'er', NEGATIVE),
+    ('HER2/neu negative', 'her2', NEGATIVE),
 ])
 def test_expression_labels_match_without_false_substring_hits(raw, kind, expected):
     assert normalize_receptor_status(raw, kind) == expected
+
+
+@pytest.mark.parametrize('raw,kind', [
+    ('No positive staining for ER', 'er'),
+    ('Not positive for ER', 'er'),
+    ('ER: No positive staining for ER', 'er'),
+    ('ER- / ER+ with high expression', 'er'),
+    ('ER unknown, HER-2 negative', 'er'),
+    ('ER negative, PgR positive', 'er'),
+    ('ER- (positive control present)', 'er'),
+])
+def test_negated_repeated_mixed_or_signed_reports_are_preserved(raw, kind):
+    assert normalize_receptor_status(raw, kind) == raw.title()
 
 
 @pytest.mark.parametrize('raw,kind', [

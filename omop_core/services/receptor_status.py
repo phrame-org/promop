@@ -56,6 +56,10 @@ _HIGH_PHRASE_RE = re.compile(r'\b(?:high\s+(?:expression|exp|positive))\b')
 _PUNCTUATION_RE = re.compile(r'[():]')
 _AXIS_PREFIX_RE = re.compile(r'^(er|pr|her2)\b')
 _AXIS_WORD_RE = re.compile(r'\b(er|pr|her2)\b')
+_AXIS_MENTION_RE = re.compile(
+    r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2|pgr|esr1|er|pr)\b')
+_SIGNED_POSITIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*\+')
+_SIGNED_NEGATIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*-(?!\w)')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
 _TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
 
@@ -164,11 +168,17 @@ def _canonical_from_axis_text(folded: str, kind: str | None) -> str | None:
     if kind in (None, HER2) and _is_her2_low(folded):
         return HER2_LOW
     phrase_folded = ' '.join(folded.replace('-', ' ').split())
-    positive_present = (_has_word(folded, 'positive')
-                        or _has_word(folded, 'plus')
-                        or folded.startswith(('er+', 'pr+')))
-    negative_present = (_has_word(folded, 'negative')
-                        or _has_word(folded, 'minus'))
+    positive_present = (
+        _has_word(folded, 'positive')
+        or _has_word(folded, 'plus')
+        or folded.startswith(('er+', 'pr+'))
+        or _SIGNED_POSITIVE_RE.search(folded) is not None
+    )
+    negative_present = (
+        _has_word(folded, 'negative')
+        or _has_word(folded, 'minus')
+        or _SIGNED_NEGATIVE_RE.search(folded) is not None
+    )
     if positive_present and negative_present:
         return None
     if kind != HER2:
@@ -251,6 +261,9 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     folded = _TERMINAL_PUNCT_RE.sub('', _folded(text).strip()).strip()
     if ';' in folded:
         # Mixed report text is preserved, not guessed.
+        return text.title()
+    if len(_AXIS_MENTION_RE.findall(folded)) > 1:
+        # Repeated or mixed receptor mentions state no single-field answer.
         return text.title()
     axis_mentions = set(_AXIS_WORD_RE.findall(folded))
     if len(axis_mentions) > 1:
