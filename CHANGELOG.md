@@ -6,6 +6,44 @@ All notable changes to PRomop are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The phone summary says when data last arrived** (#3366) — `wearable-summary/` sent only
+  `last_sync_at`, which is the last day of the 30-day window at midnight, and the phone apps
+  showed it as "Last sync 00:00" in the afternoon. It now also sends `last_received_at`: the
+  newest of the connected accounts' own times (a Garmin push or key sync, an Oura, WHOOP or
+  phone sync, whether or not it brought new values) and the newest file upload. `last_sync_at`
+  is unchanged.
+- **A connected WHOOP account is read in the background** (#3367) — WHOOP pushes nothing, and
+  only Oura had a scheduled read, so a patient who used only the phone app saw no new WHOOP
+  days or workouts until they opened the website's Wearables tab or tapped Sync. The worker
+  now reads each connected account every four hours (`WHOOP_BACKGROUND_SYNC_HOURS`; 0 switches
+  it off), as the account that connected it and only while that account is still the record's
+  patient, paced to WHOOP's shared allowance of 100 requests a minute and 10,000 a day: ten
+  accounts a minute, nothing for ten minutes after WHOOP says too many requests, and an account
+  that cannot be read waits an hour or a day before it is tried again. The worker needs `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET` and the token key.
+- **The Total Energy chart shows the days added up from active and basal energy** (#3363) —
+  the 30-day value has counted such a day since #3353, but the daily series behind the chart
+  (`wearable-metric/`, and the phone's `wearable-summary/`) read only reported totals, so a
+  patient with only Apple or Garmin data had a number and no chart. Those days are now in the
+  series, as a source named "Active + basal" beside any device that reports a total, and the
+  plotted days reproduce the stored value.
+- **A day whose total is 0 is a day on every summed metric's chart** (#3363) — a device's
+  reading of 0 (no active energy burned, no steps) was left out of the chart's days though the
+  stored 30-day value counts it. It is now plotted and counted, per device and combined, for
+  steps, active minutes, distance, flights, energy, sleep and the other daily totals.
+- **A derived Total Energy day is one device's own active + basal** (#3365) — the two halves
+  were each taken from the device with the larger figure for the day, so a patient with two
+  devices could get one's active energy added to the other's basal energy: a total nobody
+  measured. A day is now one device's sum, the larger where several devices have both, and a
+  day no single device has both halves for is not derived. Stored values change at each
+  record's next derivation.
+- **Total Energy no longer counts a day in progress as a full day** (#3365) — a device's
+  active and basal energy so far today was averaged in with the finished days, pulling the
+  30-day value down, and so was the last day of a device that stopped syncing part way
+  through it. A device's newest day is now left out until that device sends a later one.
+  Reported totals (Oura, WHOOP) already left the open day out. The chart follows both rules.
+
 ## [1.4.0] — 2026-12-20
 
 Everything since 1.3.0 (16 September). The defining changes are wearables, the
@@ -26,6 +64,11 @@ sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
 #3311).
 
 ### Changed
+
+- **Devices that name an activity differently are still one workout** (#3356) — a session counts as
+  recorded twice when two devices' recordings overlap by at least half of the shorter one, whatever each
+  called it (Whoop's Weightlifting and Oura's Strength Training). The workout takes the name of the
+  recording with the most figures (distance, energy, average and max heart rate), the longest on a tie.
 
 - **A workout recorded by several devices is one workout** (#3313) — sessions of the same
   activity from different sources that overlap by at least half of the shorter one are listed once. It

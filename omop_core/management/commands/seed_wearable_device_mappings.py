@@ -63,7 +63,7 @@ APPLE_METRICS = [
 # What the phone sync reads from an Apple Watch beyond the list above (#2963),
 # from ``WEARABLE_PHONE_METRICS``. Seeded *proposed*: nobody has reviewed them,
 # so a reading is provisional (an unscored proposal qualifies at the floor) or
-# unresolved until a curator approves the mapping. A row the HL7 PHR seed already
+# unresolved until a curator approves the mapping. A legacy row the HL7 PHR seed
 # queued for the same code is kept, and only gets a destination it has none of.
 _APPLE_CODES = apple_metric_codes()
 APPLE_PHONE_METRICS = [
@@ -427,7 +427,7 @@ def device_seed_sets():
          APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
         ('Apple', APPLE_PHONE_PROPOSED_METRICS, 'phrame-wearables-apple-watch',
          APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
-        # Approved from the start. A row the HL7 PHR seed queued first for the same
+        # Approved from the start. A legacy row the HL7 PHR seed queued for the same
         # code is approved too, when nobody has touched it (the phone's approved set).
         ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
          APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),

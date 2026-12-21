@@ -3666,8 +3666,9 @@ class WhoopConnection(models.Model):
 
     The patient approved this deployment's WHOOP app on WHOOP's consent page.
     The server then reads their days from WHOOP's API when they open the
-    Wearables tab or press Sync (``omop_core/services/whoop_oauth.py``), as it
-    does an Oura account's: nothing is pushed, so there is no account id to
+    Wearables tab or press Sync, and every few hours in the background
+    (``omop_core/services/whoop_oauth.py``), as it does an Oura account's:
+    nothing is pushed, so there is no account id to
     route by and no uniqueness to hold beyond one connection per record.
 
     The tokens are stored encrypted under the wearable token key

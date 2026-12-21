@@ -292,6 +292,8 @@ urlpatterns = [
             open_wearables.wearable_section_summaries, name='v1-open-wearables-section-summaries'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/workouts/?$', open_wearables.workout_list,
             name='v1-open-wearables-workouts'),
+    re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/workout-insights/?$',
+            open_wearables.workout_insight_notes, name='v1-open-wearables-workout-insights'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/logs/?$', open_wearables.logs,
             name='v1-open-wearables-logs'),
     re_path(r'^users/(?P<user_id>[0-9a-fA-F-]{36})/connections/(?P<provider>[A-Za-z_]{1,32})/?$',

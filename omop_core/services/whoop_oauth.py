@@ -3,7 +3,8 @@
 Modelled on the Oura link (``oura_oauth.py``), whose rules it keeps: a patient
 approves this deployment's WHOOP app once on WHOOP's consent page, and this
 server then *pulls* their days when the patient opens the Wearables tab or
-presses Sync. Nothing is pushed here and nothing syncs while the tab is closed.
+presses Sync, and every few hours in the background
+(``patient_portal.tasks.sync_whoop_accounts``, #3367). Nothing is pushed here.
 
 * **Consent.** :func:`authorize_url` sends the browser to WHOOP with a signed
   ``state`` naming who started it. WHOOP documents no PKCE, so none is sent;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { sourceColor } from './wearableDevices';
+import WorkoutInsights from './WorkoutInsights';
 
 export interface Workout {
   id: string | number;
@@ -109,6 +110,8 @@ export default function WearableWorkouts({ personId, refreshKey }: { personId?: 
 
   return (
     <div data-testid="wearable-workouts">
+      {/* Above the heading: the tips are about every device, whatever the Device filter below shows. */}
+      {workouts.length > 0 && <WorkoutInsights personId={personId} refreshKey={refreshKey} />}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold text-portal-text-primary">Workouts (last 90 days)</h3>
         {devices.length > 1 && (

@@ -1393,6 +1393,15 @@ def _delete_omop_clinical_rows(person):
     delete_omop_clinical_rows(person)
 
 
+class WorkoutInsightsThrottle(UserRateThrottle):
+    """Workout tips, per signed-in user. A read can start a paid request to
+    Claude, and a tab that is open asks one to four times (it asks again while
+    a note is being written), so this is generous for a person reading records
+    and small for anything walking them."""
+    scope = 'workout_insights'
+    rate = '120/hour'
+
+
 class GarminSyncThrottle(UserRateThrottle):
     """Garmin Connect syncs, per signed-in user. Every attempt is a call to
     Garmin with a key the caller typed, so the bucket is small: enough for a
@@ -7323,6 +7332,37 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         if err:
             return err
         response = Response(workout_service.listing(person))
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    @action(detail=True, methods=['get'], url_path='workout-insights',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission],
+            throttle_classes=[UserRateThrottle, WorkoutInsightsThrottle])
+    def workout_insights(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../workout-insights/[?tz=<IANA zone>]
+
+        The tips at the top of the Workouts tab: the pattern of the last 30
+        days of sessions, the last three days, and what to do more of or ease
+        off, written by Claude (``omop_core.services.workout_insights``) as
+        ``{available, pending, insights}``. ``tz`` is the reader's zone, so
+        "today" is theirs; one that is no IANA zone is a 400. Same access as
+        the workout list.
+        """
+        from omop_core.services import workout_insights as insight_service
+
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        named = request.query_params.get('tz')
+        zone = insight_service.zone_for(named)
+        if named is not None and zone is None:
+            return Response({'tz': 'tz must be an IANA time zone.'}, status=status.HTTP_400_BAD_REQUEST)
+        synced = patient_info.wearable_last_sync_at
+        anchor = timezone.localtime(synced).date() if synced else None
+        response = Response(insight_service.insights(person, patient_info, anchor, zone=zone))
         response['Cache-Control'] = 'no-store'
         return response
 

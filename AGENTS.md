@@ -613,7 +613,8 @@ cd frontend && npm test -- --run
 **There are two backend suites, and CI runs both.** Django's test runner
 discovers only `omop_core.tests` and `patient_portal.tests`; the `tests/`
 package is pytest-based and is invisible to it. CI runs them as isolated
-parallel jobs, and the required `Backend tests` check passes only when both do.
+parallel jobs, and the required `Application CI` check passes only when both do
+(plus the path-gated `Fresh install migrate` and `Athena browser runtime` jobs).
 The commands above are for running a suite, or part of one, locally — see the
 rule below for when that is called for.
 
@@ -1250,6 +1251,13 @@ Oura and WHOOP rows (0406).
   next deploy, or the vocabulary load (which runs the device seed), adds it.
   It never fails a deploy: the script runs it as `... || echo WARNING`, and a
   waiting row is not an error.
+- **One owner per source code** (#3338). The three seeders hold distinct
+  `(vocabulary, code)` pairs: `seed_wearable_device_mappings` owns every code it lists
+  (Apple, Garmin, Oura, WHOOP, Health Connect, including the phone sync's and the night's
+  codes), `seed_openwearables_mappings` owns OpenWearables, and `seed_hl7_phr_mappings`
+  runs last and holds only the HL7 PHR table's rest, leaving out any HealthKit or Health
+  Connect code the device seed holds. A code added to two seeders fails
+  `test_the_seeders_own_distinct_source_codes`; move it to one, do not list it twice.
 - **`ensure_wearable_mappings --check`** writes nothing. Exit 1 when a row a run
   would load is missing, or when a code the ingest paths can emit has no seed
   row; exit 0 otherwise (rows waiting on a concept are warnings, an error with
@@ -1384,6 +1392,22 @@ Oura and WHOOP rows (0406).
   window the aggregate covers; `groups` (the OMOP tab's concept groups) only for an administrator.
   A new 30-day field needs an entry in `WEARABLE_METRIC_FIELDS`; the series reads
   it from there, and `tests/test_wearable_metric_series.py` holds the two.
+  **Total energy has derived days** (#3353, #3363, #3365): the stored value counts a day
+  on which one device has both active and basal energy, and no total was reported, as that
+  device's sum, and the series adds the same days as a source of its own, `derived`
+  ("Active + basal"), beside the devices that report a total (`_with_derived`,
+  `_DERIVED_FROM`). The two halves are never taken from two devices: where several
+  devices have both, the larger sum stands, and a day no single device has both for is
+  not derived. The device is the one that holds the row's code in the patient's inventory,
+  and only an importer's row is a device's: the chart's own rule (`source_devices`), read
+  by the derivation only for a patient with both halves, since the spelling of a source
+  value cannot put a device's two metrics together. Rows no device holds are one group. A device's newest day with either half is not a
+  day yet: it was synced part way through, and is whole only once that device has sent a
+  later day, so a patient's first day of energy gives no total and the value trails the
+  device by a day. Another device's later day does not close it. Only the derived total
+  does this; Active and Basal Energy, like steps, still count the day in progress. A
+  change to these rules in `_get_wearable_data` is a change in the series too; the tests
+  compare the two.
 - **From a 30-day value to its mappings (#2943).** Beside each value on the
   Wearables tab a list icon opens `/code-mappings?direction=forward&metric=<key>`
   in a new tab: the Code Mapping page on the Wearables tab, searching
@@ -1515,12 +1539,45 @@ sentence on what the section's numbers show and two or three specific, doable re
   `GET /api/v1/patient-records/<id>/workouts/` (web session, as `wearable-summaries/`) and
   `GET /api/v1/sdk/users/<user_id>/workouts/` (phone token, as `wearable-summary/`). Only sessions synced after
   this shipped are listed; a past sync is read again to fill them in.
+- **Workout tips** (#3359, `omop_core/services/workout_insights.py`, `WorkoutInsights.tsx`): above the
+  Workouts list, a panel written by Claude from the sessions themselves: the pattern of the last 30 days, the
+  last three days (today and the two before), and up to four typed tips (`do_more`, `ease_off`, `keep_up`,
+  `insight`). `GET /api/v1/patient-records/<id>/workout-insights/?tz=<IANA zone>` (web session, as `workouts/`)
+  and `GET /api/v1/sdk/users/<user_id>/workout-insights/` (phone token; the connection's zone unless `tz` is
+  sent) answer `{available, pending, insights: {summary, recent, tips: [{kind, text}]} | null}`. On the web route
+  a `tz` that is no IANA zone is a 400, and a user gets 120 reads an hour (`WorkoutInsightsThrottle`).
+  - **What is sent**: built from `workouts.listing`, so a session two devices recorded counts once. Totals, the
+    last four weeks, each activity kind (with distance and mean heart rate), and each session of the last
+    three days as `days_ago` and a part of the day, with its minutes, distance, active energy and heart rates. No date, device, id or workout title (a title is the person's own text), and an activity kind
+    longer than a device would name is sent as "Other". Days before the first recorded workout are not sent
+    as empty weeks (`days_of_workout_history`, from the earliest workout ever stored, so a return after a long
+    gap is a gap; the week recording began in carries `days_known`). A session dated more than a day ahead is
+    a wrong clock and is left out. Resting heart rate, HRV and sleep
+    are added from the approved record, with their recent change, when it has them.
+  - **Cached** per person and per digest of the workouts sent (not the recovery figures), for two days: a new
+    session or a new day writes it again at once, an unchanged list does not, and asking under another zone
+    and back finds each zone's own note. One request, same model, limits and off-switch as the section notes.
+    A failure is not asked for again for two minutes; an answer not back in 12 s is `pending`, the page asks
+    again every 6 s (three times), and a read while one is being written starts no second request. At most
+    12 notes are written for a person in a day (`MAX_WRITES_PER_DAY`, a failed request counts): what is sent
+    follows the zone the reader names, and a phone can add workouts. The marker and the notes assume a cache every worker shares
+    (`CACHE_URL` or a Redis broker); with the per-process one each worker writes its own.
+  - No workout in the 30 days, no key or a failure shows no panel. Neither the sessions nor the reply are
+    logged. Tests: `tests/test_workout_insights.py`, `WorkoutInsights.test.tsx`.
 - The activity trend (steps, first half of the window against the second) is not shown or sent to Claude: the steps tile's chart says the same. The server still computes and stores it.
 - Exercise (Intensity) Minutes (`active_minutes_per_day_30d`) is no longer shown on the Wearables tab or the Clinical Summary, or sent to Claude (#3290). The server still stores the metric and the column, and `WEARABLE_METRIC_FIELDS['active_minutes']` still lists it for the code-mapping pages.
 - `SECTIONS` there lists each section's fields; `tests/test_wearable_section_summary.py`
   holds it to `WearableTab.tsx`, so a field added to or moved between sections is added there.
 - The page reads it once per tab and again when the record's last sync changes
   (`SectionSummary.tsx`); the bubble says it was written by AI and is not medical advice.
+- Each metric is sent with its three newest days (`newest_days`: `days_ago` and value, newest first, no dates)
+  so a note can speak of today, yesterday or last night when that is the insight. `days_ago` is counted on
+  the server's clock (UTC), which is not the wearer's, so it can be a day out; it is never below 0. The
+  newest day of a total that grows through the day (`RUNNING_DAY_METRICS`: every summed metric but the sleep
+  ones), within a day of now, carries `so_far: true`: the prompt says never to call it low or compare it with
+  a full day. A night older than a day is never "last night"; a missing or near-zero day can mean the device
+  was not worn, so it is never read as no movement or no sleep. A note names days, so a cached one is not
+  served on a later server day, whatever the digest says (`_usable`, entry `day`).
 
 Tests: `tests/test_wearable_section_summary.py`, `SectionSummary.test.tsx`.
 
@@ -1810,8 +1867,8 @@ tab. Rules in `omop_core/services/oura_oauth.py`, routes in
   nothing. With no `CELERY_BROKER_URL` there is no beat, and the tab's sync on opening is what
   a deployment gets. Production's worker start command is in `render.yaml`, so it takes a
   Blueprint sync to gain `--beat`; staging's is `start-worker.sh`. This is a patient's standing
-  connection being read, the one exception to "a sync is the person's own act"; Garmin's saved
-  key and WHOOP are still read only when their patient asks.
+  connection being read, an exception to "a sync is the person's own act" that WHOOP shares
+  (below, #3367); Garmin's saved key is still read only when its patient asks.
 - **Not verified against a live account.** Whether the `sleep` endpoint filters by
   `day` or by bedtime is not known: if by bedtime, the first day of a window could
   return only part of a night and `replace_daily` would replace a correct total.
@@ -1827,7 +1884,7 @@ Tests: `tests/test_oura_oauth.py`, `patient_portal.tests.OuraOAuthEndpointTest`,
 
 A patient links their WHOOP account once and this server **pulls** their days
 from WHOOP's developer API (v2), as it does for an Oura account: OAuth2, read on
-demand with history, no webhook, nothing while the tab is closed. The **WHOOP**
+demand with history, no webhook, and in the background every four hours. The **WHOOP**
 section of the Wearables tab sits directly below Oura Ring. It is the Oura
 feature again, and every rule under
 [Oura Account by OAuth](#wearables--oura-account-by-oauth) holds unless stated
@@ -1843,7 +1900,8 @@ on `/api/v1/` only.
 | `GET whoop/oauth/callback/` | the same browser, back from WHOOP | stores the connection, redirects to `/?whoop=connected\|denied\|error` |
 | `POST whoop/sync/` | a signed-in patient | reads their days from WHOOP and stores them |
 
-- **Configuration, per deployment, on the web service**: `WHOOP_CLIENT_ID`,
+- **Configuration, per deployment, on the web service and the worker** (the worker reads WHOOP
+  in the background, below): `WHOOP_CLIENT_ID`,
   `WHOOP_CLIENT_SECRET`, and the wearable token key (`GARMIN_TOKEN_KEY`, with
   its fallbacks). All three or the tab offers nothing. Register the app in
   WHOOP's developer dashboard with the redirect URL
@@ -1919,6 +1977,34 @@ on `/api/v1/` only.
   day's total replaces (`replace_daily=True`), history is one
   "WHOOP sync <YYYY-MM>" upload per patient per month, and the record is
   re-derived through the derivation dispatcher.
+- **Read in the background every four hours** (#3367), as Oura is: beat runs
+  `patient_portal.sync_whoop_accounts` every 15 minutes, which queues one
+  `patient_portal.sync_whoop_account` per connection not read in `WHOOP_BACKGROUND_SYNC_HOURS`
+  (default 4; 0 switches it off), never-read first; a ten-minute lock keeps two schedulers from
+  queuing the same round. Each task is `run_sync` in `patient_portal/api/whoop_oauth.py`, which
+  the route also calls, with a worker's 45 seconds, written as the account that connected, only
+  while `connected_by` is active and still that record's patient. Before this a patient who used
+  only the phone app got no WHOOP days at all unless they tapped Sync. **What differs from Oura
+  is WHOOP's allowance**, shared by every patient of the deployment's app, syncs by hand
+  included: 100 requests a minute and 10,000 a day. A sync is four requests, and eight to ten
+  for a first one or one after two weeks unread. So:
+  - Tasks are queued six seconds apart (`WHOOP_DISPATCH_SPACING_SECONDS` in
+    `patient_portal/tasks.py`, a constant) and the task's Celery `rate_limit` holds a worker to
+    that pace when it gets to them late; the limit is per worker process. 100 accounts a round
+    at most (`WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS`).
+  - A 429 from WHOOP stops everything for ten minutes: the rest of the round answers
+    `rate-limited` without asking, and no round is queued.
+  - An account that could not be read is not queued again at once: 24 hours when it needs its
+    patient (WHOOP refused the tokens until they reconnect, which ends the wait; the record is
+    off), an hour for a failure that may pass (WHOOP down, a read that ran out of time). One
+    whose `connected_by` is missing, inactive or no longer the record's patient is never queued.
+    Such accounts would otherwise hold the first places of every round.
+  - At six reads a day an account costs about 24 requests, so a few hundred accounts fit in the
+    day's allowance; a deployment with more raises the hours, not the round. Nothing enforces
+    the daily figure but the 429.
+  **The worker needs `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET` and `GARMIN_TOKEN_KEY`**; they
+  are not in `render.yaml`, so they are set on each worker by hand, and without them the round
+  logs `skipped=not_configured` and queues nothing. With no `CELERY_BROKER_URL` there is no beat.
 - **The tab** (`WhoopAccountLink.tsx`) draws the section itself, only with
   `canSyncOwnDevice`, and nothing where no app is configured and nothing was
   ever synced. `/?whoop=<outcome>` opens the settings and is carried to the
@@ -1930,7 +2016,7 @@ on `/api/v1/` only.
   the heart-rate figures of a cycle that is still open, are not known.
 - **Not built**: a file upload (WHOOP's export), body measurements and the
   profile (`read:body_measurement`, `read:profile` are not asked for), a
-  heart-rate series, webhooks or any scheduled sync, and WHOOP's own
+  heart-rate series, webhooks, and WHOOP's own
   scores (recovery, strain, sleep performance), which are proprietary.
 
 Tests: `tests/test_whoop_oauth.py`, `tests/test_whoop_parser.py`,
@@ -2204,6 +2290,7 @@ in `omop_core/services/open_wearables.py`, routes in
 | `POST sdk/users/<user_id>/sync` | the SDK | a batch of records, sleep stages and workouts; 202 |
 | `GET sdk/users/<user_id>/sync/status` | the SDK | `{provider, historicalSyncCompleted: null, syncedUntil, dataTypes: []}` |
 | `POST sdk/users/<user_id>/logs` | the SDK | accepted and dropped unread |
+| `GET sdk/users/<user_id>/wearable-summary/` | the app | `{last_sync_at, last_received_at, coverage_ratio, metrics}`: every 30-day value on the Wearables tab with its daily series. `last_sync_at` is `wearable_last_sync_at`, the **last day of the 30-day window at midnight**, a day and not a time; `last_received_at` is when a source was last read or last sent, new values or not (#3366, `_last_received`): the newest of the Garmin connection's `last_push_at`, the saved Garmin Connect key's `last_used_at`, the Oura, WHOOP and phone connections' `last_sync_at`, and the newest `WearableUpload` (every file upload and key sync leaves one); null when nothing has arrived. It can step back when an account is disconnected or connected again, since the times live on the connections |
 | `DELETE users/<user_id>/connections/<provider>` | the SDK | the user signed out in the app: that phone's tokens stop |
 
 The SDK's paths are Open Wearables' own, to the letter, and answer with or
@@ -5259,7 +5346,7 @@ Run generator:
 - Frontend-only changes (including recognized frontend assets/configuration and
   accompanying documentation) skip the backend suites. Backend, dependency,
   runtime-data, shared configuration, mixed, and unknown changes run them.
-- Django and pytest run in isolated parallel jobs. The required `Backend tests`
+- Django and pytest run in isolated parallel jobs. The required `Application CI`
   check succeeds only when both pass; detector failures retain full coverage.
 - CI is the gate for the full suites. Before a push, run only the tests the
   change touches (plus `npm run lint` and `npm run build` for frontend work);
