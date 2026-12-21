@@ -347,7 +347,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 72
+DERIVATION_VERSION = 73
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -8777,6 +8777,151 @@ def attested_negative_fields(patient_info):
     return patient_info._attested_negative_fields
 
 
+def _has_date_value(value) -> bool:
+    return value is not None and value != ''
+
+
+def _derive_last_treatment(patient_info: PatientRecord):
+    """Confirmed end date of the latest therapy line, or ``None`` (Unknown).
+
+    Clinical rule (cb#5652):
+    - one therapy line is one Episode; combination components stay one line;
+    - only confirmed line end dates count -- starts are never substituted;
+    - the latest line (highest LOT number) must be completed: an ongoing
+      latest line or one missing its end date makes the value Unknown, with no
+      fallback to an earlier line;
+    - when the latest line has an end, the latest confirmed end date wins;
+      an earlier missing end is not invented and does not invalidate a
+      confirmed latest end;
+    - malformed, conflicting or non-monotonic dates (reversed line dates,
+      starts/ends going backwards in LOT order, or duplicate conflicting
+      lines) make the value Unknown instead of inventing a date.
+    """
+    raw_lines = []
+
+    def add_line(number, start_raw, end_raw):
+        raw_lines.append((number, start_raw, end_raw))
+
+    def line_fields_present(prefix, *, exclude=()):
+        for field in PatientRecord._meta.fields:
+            if not field.name.startswith(prefix) or field.name in exclude:
+                continue
+            # Assertions survive retraction for audit (the Episode is kept);
+            # non-counted metadata alone is not evidence that a line happened.
+            if field.name.endswith(('_intent', '_discontinuation_reason')):
+                continue
+            value = getattr(patient_info, field.name, None)
+            if value not in (None, '', [], {}):
+                return True
+        return False
+
+    if line_fields_present('first_line_'):
+        add_line(
+            1,
+            getattr(patient_info, 'first_line_start_date', None)
+            or getattr(patient_info, 'first_line_date', None),
+            getattr(patient_info, 'first_line_end_date', None),
+        )
+
+    if line_fields_present('second_line_'):
+        add_line(
+            2,
+            getattr(patient_info, 'second_line_start_date', None)
+            or getattr(patient_info, 'second_line_date', None),
+            getattr(patient_info, 'second_line_end_date', None),
+        )
+
+    later_entries = getattr(patient_info, 'later_therapies', None)
+    has_structured_later = False
+    if later_entries not in (None, '', []):
+        if not isinstance(later_entries, list):
+            return None
+        has_structured_later = True
+        for index, entry in enumerate(later_entries):
+            if not isinstance(entry, dict):
+                return None
+            number = entry.get('lineNumber', entry.get('line_number'))
+            try:
+                number = int(number)
+            except (TypeError, ValueError):
+                number = 3 + index
+            add_line(
+                number,
+                entry.get('startDate') or entry.get('start_date') or entry.get('date'),
+                entry.get('endDate') or entry.get('end_date') or entry.get('end'),
+            )
+
+    # Structured later lines are authoritative, including an explicit null end
+    # for an ongoing line. The flat later_* projection is a legacy fallback
+    # only when no structured list exists (and holds one line, not all 3L+).
+    if not has_structured_later and line_fields_present(
+            'later_', exclude=('later_therapies',)):
+        add_line(
+            3,
+            getattr(patient_info, 'later_start_date', None)
+            or getattr(patient_info, 'later_date', None),
+            getattr(patient_info, 'later_end_date', None),
+        )
+
+    def parse_line_date(raw):
+        if not _has_date_value(raw):
+            return True, None
+        parsed = _parse_date_value(raw)
+        return (parsed is not None), parsed
+
+    lines = {}
+    for number, start_raw, end_raw in raw_lines:
+        start_ok, start = parse_line_date(start_raw)
+        end_ok, end = parse_line_date(end_raw)
+        if not start_ok or not end_ok:
+            return None
+        if number in lines:
+            existing = lines[number]
+            for key, value in (('start', start), ('end', end)):
+                current = existing[key]
+                if current is not None and value is not None and current != value:
+                    return None
+                if current is None and value is not None:
+                    existing[key] = value
+        else:
+            lines[number] = {'start': start, 'end': end}
+
+    if not lines:
+        return None
+
+    latest_number = max(lines)
+    latest_end = lines[latest_number]['end']
+    if latest_end is None:
+        return None
+
+    # Validate the history in LOT order: a line cannot end before it starts,
+    # starts and ends cannot go backwards across lines, and a line cannot end
+    # before an earlier line's start. Overlaps are allowed (the writer accepts
+    # them and the washout-gap calculation treats them as no positive gap);
+    # missing historical dates are tolerated, never invented.
+    previous_start = None
+    previous_end = None
+    end_dates = []
+    for _number, line in sorted(lines.items()):
+        start, end = line['start'], line['end']
+        if start is not None and end is not None and end < start:
+            return None
+        if start is not None:
+            if previous_start is not None and start < previous_start:
+                return None
+        if end is not None:
+            if previous_end is not None and end < previous_end:
+                return None
+            if previous_start is not None and end < previous_start:
+                return None
+        if start is not None:
+            previous_start = start
+        if end is not None:
+            previous_end = end
+            end_dates.append(end)
+    return max(end_dates)
+
+
 def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
                             recompute_imwg=True, flc_component=_FLC_COMPONENT_UNSET,
                             allow_stored_flc_fallback=True) -> None:
@@ -8947,22 +9092,11 @@ def _compute_derived_fields(patient_info: PatientRecord, *, apply_formulas=True,
     elif creatinine is not None:
         patient_info.renal_adequacy_status = float(creatinine) <= 1.5
 
-    # last_treatment — latest therapy end date; falls back to latest start date
-    _end_dates = [
-        _parse_date_value(patient_info.first_line_end_date),
-        _parse_date_value(patient_info.second_line_end_date),
-        _parse_date_value(patient_info.later_end_date),
-    ]
-    _start_dates = [
-        _parse_date_value(patient_info.first_line_start_date or patient_info.first_line_date),
-        _parse_date_value(patient_info.second_line_start_date or patient_info.second_line_date),
-        _parse_date_value(patient_info.later_start_date or patient_info.later_date),
-    ]
-    _valid_ends = [d for d in _end_dates if d]
-    _valid_starts = [d for d in _start_dates if d]
-    _lt_candidates = _valid_ends or _valid_starts
-    if _lt_candidates:
-        patient_info.last_treatment = max(_lt_candidates)
+    # last_treatment — confirmed end date of the latest completed line.
+    # Starts never stand in for an end; an ongoing or end-less latest line
+    # leaves the value Unknown (cb#5652). _compute_derived_fields owns the
+    # clear too, so direct callers cannot keep a stale date.
+    patient_info.last_treatment = _derive_last_treatment(patient_info)
 
     if apply_formulas:
         _apply_active_field_formulas(patient_info)
