@@ -39528,6 +39528,65 @@ class WhoopOAuthEndpointTest(TestCase):
         record = PatientRecord.objects.get(person=self.person)
         self.assertEqual(float(record.skin_temp_deviation_avg_30d), 0.09)   # (0.4 - 0.23 + 0.09) / 3
 
+    def _store_deviations(self, device, nights):
+        """Store *device*'s own figure for each night, as ``{days back: value}``."""
+        from omop_core.services.wearable_parsers import WearableSample
+        from patient_portal.api.views import PatientRecordViewSet
+        samples = [WearableSample(metric_key='skin_temperature_deviation',
+                                  date=self.day - timedelta(days=back), value=value)
+                   for back, value in nights.items()]
+        written = PatientRecordViewSet()._write_wearable_samples(
+            self.identity, self.person, device, samples, f'{device} nights', True)
+        self.assertEqual(written['samples_created'], len(samples), written)
+
+    def test_nights_below_baseline_from_two_devices_give_a_negative_mean_in_the_record_and_its_read(self):
+        from omop_core.services import wearable_metric_series
+        from omop_core.services.patient_record_service import refresh_patient_record
+        self._store_deviations('garmin', {1: -0.5, 0: -0.2})
+        self._store_deviations('oura', {1: -0.3})
+        refresh_patient_record(self.person)
+        record = PatientRecord.objects.get(person=self.person)
+        # The night both measured is their mean, -0.4; with the other night, -0.3.
+        self.assertEqual(float(record.skin_temp_deviation_avg_30d), -0.3)
+        response = self._as(self.identity).get(f'/api/v1/patient-records/{self.person.person_id}/')
+        self.assertEqual(response.status_code, 200, getattr(response, 'data', None))
+        self.assertEqual(float(response.data['patient_info']['skin_temp_deviation_avg_30d']), -0.3)
+        series = wearable_metric_series.series(
+            self.person, 'skin_temp_deviation_avg_30d', record.wearable_last_sync_at.date(), False)
+        self.assertEqual([(day['date'], day['value']) for day in series['days']], [
+            ((self.day - timedelta(days=1)).isoformat(), -0.4), (self.day.isoformat(), -0.2)])
+        self.assertEqual({source['source']: source['value'] for source in series['sources']},
+                         {'Garmin': -0.35, 'Oura': -0.3})
+
+    def test_a_mean_that_rounds_to_nought_from_below_is_nought_and_never_minus_nought(self):
+        import math
+        from omop_core.services import wearable_metric_series
+        from omop_core.services.patient_record_service import refresh_patient_record
+        self._store_deviations('garmin', {2: -0.01, 1: 0.0, 0: 0.0})
+        refresh_patient_record(self.person)
+        record = PatientRecord.objects.get(person=self.person)
+        self.assertEqual(str(record.skin_temp_deviation_avg_30d), '0.00')
+        series = wearable_metric_series.series(
+            self.person, 'skin_temp_deviation_avg_30d', record.wearable_last_sync_at.date(), False)
+        for source in series['sources']:
+            self.assertEqual((source['value'], math.copysign(1, source['value'])), (0.0, 1.0))
+
+    def test_a_night_whose_temperature_was_flagged_in_error_loses_its_figure_at_the_next_sync(self):
+        from omop_core.models import Measurement
+        self._connect()
+        self._earlier_nights([33.0] * 20)
+        self._sync()
+        flagged = self.day - timedelta(days=1)
+        self.assertIn(flagged, self._skin_deviations())
+        Measurement.objects.filter(
+            person=self.person, measurement_source_value='whoop_skin_temperature',
+            measurement_date=flagged).update(is_erroneous=True)
+        response, _fetch = self._sync(body={'full': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        # That night has no temperature now, so no figure; the others keep theirs.
+        self.assertEqual(self._skin_deviations(), {
+            **{self.day - timedelta(days=back): 0.0 for back in range(2, 7)}, self.day: 0.1})
+
     def test_a_few_nights_are_no_baseline_so_only_the_temperature_is_stored(self):
         from omop_core.models import Measurement
         self._connect()

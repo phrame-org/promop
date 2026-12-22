@@ -1737,12 +1737,14 @@ since the phone sync stores them under the same concepts.
 - **Skin temperature against the wearer's own baseline** (#3375): `skin_temp_deviation_avg_30d`, "Skin Temp. vs
   Baseline (°C)" on the Body section, metric `skin_temperature_deviation` at the local concept
   `phrame-wear-skin-temp-deviation` (a difference, which LOINC 39106-0 does not mean), migration 0406. It is the
-  mean of the nights' figures, signed, to two places, and its chart draws a line at nought when a day is below it.
+  mean of the nights' figures, signed, to two places (never `-0.0`), and its chart always draws a line at nought.
   Three devices feed it, and they do not report the same thing:
   - **Oura** and **Garmin** report the change themselves, against a baseline each computes its own way: Oura's
     `temperature_deviation` (`daily_readiness`), Garmin's `avgDeviationCelsius` (the `skinTemp` push, on its
     `calendarDate`; added to `BACKFILL_TYPES`) and, on the key sync, `avgSkinTempDeviationC` of the night's
-    sleep data, skipped when `skinTempDataExists` is false. Garmin gives no absolute temperature.
+    sleep data: read where `skinTempDataExists` is true, and without that flag only when it is not 0 (0 is
+    Garmin's "nothing measured" everywhere else in that reader). A push entry with no `calendarDate` is not
+    read: its start is the evening before. Garmin gives no absolute temperature.
   - **WHOOP** reports only the night's absolute skin temperature (`skin_temp_celsius`), stored as before under
     `whoop_skin_temperature`. **Its change from baseline is this server's arithmetic, not WHOOP's**: at each
     sync, the night less the mean of that wearer's earlier WHOOP nights in the 90 days before it
@@ -1751,6 +1753,8 @@ since the phone sync stores them under the same concepts.
     two weeks. Every night of the last 30 days is worked out again at each sync
     (`whoop_oauth._skin_temperature_deviations`, inside the sync's lock), from the stored rows filed under
     WHOOP's own code and the nights just read, so nights stored before #3375 get a figure at the next sync.
+    A night of that window that has no figure now (its temperature flagged entered in error or deleted, its
+    baseline under 14 nights) has its stored one deleted (`_withdraw_unfounded_deviations`).
   - The Garmin and WHOOP rows are seeded approved (`APPROVED_ROWS` for WHOOP's; Oura's already was). A database
     that holds Oura's row as proposed needs a curator to approve it. **Garmin's push arrives only once the
     `skinTemp` summary type is registered** to the webhook URL in Garmin's developer portal, and only from a
@@ -1760,6 +1764,9 @@ since the phone sync stores them under the same concepts.
     sync reads; an absent field is no figure). The three baselines differ (WHOOP's own app uses 90 nights, Oura
     and Garmin do not publish theirs), so the per-device lines of the chart are each device's own scale.
     Apple's sleeping wrist temperature and the OpenWearables-vocabulary temperature rows are not part of it.
+    **Set no destination unit on these three mapping rows**: the unit conversion is for a temperature, and
+    applied to a difference (°C to °F adds 32) it would put every night outside the metric's bounds. The
+    OpenWearables and HL7 seeds guard their rows (`NO_DESTINATION_UNIT`); nothing guards a curator's save.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
   before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
   tab says so. A refused series never holds the sync window back (it is not in `unavailable`).

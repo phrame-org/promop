@@ -296,6 +296,8 @@ def test_the_nights_skin_temperature_change_is_read_where_the_sleep_data_has_it(
         # A watch that does not measure it: the 0 beside "no data" is not a night on the baseline.
         {'calendarDate': '2026-11-05', 'sleepTimeSeconds': 25200,
          'skinTempDataExists': False, 'avgSkinTempDeviationC': 0},
+        # A 0 with nothing saying the night was measured is Garmin's "no data", as everywhere else here.
+        {'calendarDate': '2026-11-08', 'sleepTimeSeconds': 25200, 'avgSkinTempDeviationC': 0.0},
         # Absent, or not a number: no figure.
         {'calendarDate': '2026-11-06', 'sleepTimeSeconds': 25200},
         {'calendarDate': '2026-11-07', 'sleepTimeSeconds': 25200, 'avgSkinTempDeviationC': 'n/a'},

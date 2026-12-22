@@ -690,8 +690,11 @@ def _skin_temp(entry, keep, _average):
     # degrees Celsius (#3375): Garmin sends no temperature, only this difference.
     # 0 is a figure (a night on the baseline) and it is negative as often as not.
     # Garmin names the night by its morning (``calendarDate``), though the
-    # measuring starts the evening before.
-    keep('skin_temperature_deviation', entry.get('avgDeviationCelsius'))
+    # measuring starts the evening before: an entry without it would be filed
+    # by its start, a day early and beside the night the key sync stores, so
+    # it is not read.
+    if isinstance(entry.get('calendarDate'), str):
+        keep('skin_temperature_deviation', entry.get('avgDeviationCelsius'))
 
 
 # Push type -> how one of its entries is read. A type not listed here (stress,

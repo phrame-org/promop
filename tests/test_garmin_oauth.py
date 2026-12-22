@@ -716,6 +716,13 @@ def test_a_skin_temp_night_is_named_by_its_morning_not_by_when_measuring_began()
     assert values(push) == {('skin_temperature_deviation', DAY): 0.2}
 
 
+def test_a_skin_temp_entry_with_no_calendar_date_is_not_filed_by_the_evening_it_began():
+    # Its start is the evening before: a day early, beside the night the key sync stores.
+    push = read({'skinTemp': [{'userId': USER, 'startTimeInSeconds': 1_795_125_600,
+                               'startTimeOffsetInSeconds': 0, 'avgDeviationCelsius': 0.2}]})
+    assert values(push) == {}
+
+
 def test_garmin_sends_no_temperature_so_none_is_read_from_a_skin_temp_push():
     # Only the difference is Garmin's; a field of another name is not guessed at.
     push = read({'skinTemp': [{'userId': USER, 'calendarDate': '2026-11-20', 'skinTemperature': 33.4}]})

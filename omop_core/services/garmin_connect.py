@@ -383,10 +383,12 @@ def _read_sleep(payload, keep):
         # watch measures it (#3375): a difference in degrees Celsius, 0 and negative
         # included. The name is the one Connect's sleep data carries beside
         # ``skinTempDataExists``; it has not been seen on this endpoint, and a night
-        # without it is no figure.
-        if record.get('skinTempDataExists') is not False:
-            keep('skin_temperature_deviation', record.get('calendarDate'),
-                 record.get('avgSkinTempDeviationC'))
+        # without it is no figure. Every other figure here treats Garmin's 0 as
+        # "nothing measured"; this one cannot, so a 0 counts only where Garmin
+        # says the night was measured.
+        measured, change = record.get('skinTempDataExists'), record.get('avgSkinTempDeviationC')
+        if measured is True or (measured is None and change != 0):
+            keep('skin_temperature_deviation', record.get('calendarDate'), change)
 
 
 def _read_vo2_max(payload, keep):

@@ -120,6 +120,12 @@ sleep can simply mean the device was not worn, was charging or was not synced, o
 nap: never read it as no movement or no sleep, never blame or alarm the person over one day, and \
 describe a quiet or short day neutrally with a gentle, rest-friendly step first.
 
+"Skin Temp. vs Baseline" is not a temperature: it is how far the night's skin temperature was from \
+the person's own usual, in degrees Celsius, so a figure around 0 is the ordinary reading and a \
+negative one is simply a cooler night. Each device works out its own baseline, so do not compare it \
+with a typical adult range. Only a rise of about a degree that lasts several nights is worth a \
+mention, and then as something to watch or raise with the care team, never as a fever.
+
 Write to the person as "you". Keep every step gentle and achievable for someone who may be \
 tired: small steps, not training plans, and rest counts. Do not diagnose, name a disease, or \
 suggest starting, stopping or changing a medicine or a supplement. Do not tell someone in \

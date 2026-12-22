@@ -207,6 +207,22 @@ describe('a chart for every metric, with the value over it', () => {
       '/v1/patient-records/7/wearable-metric/', { params: { field: 'median_daily_steps_30d' } });
   });
 
+  it('draws the line at nought for skin temperature against baseline even when every night is above it', async () => {
+    const day = (date: string, value: number) => (
+      { date, value, rows: 1, provisional_rows_excluded: 0, status: 'accepted', in_window: true, counted: true });
+    mockGet.mockResolvedValue({ data: series({
+      field: 'skin_temp_deviation_avg_30d', label: 'Skin Temp. vs Baseline (\u00b0C)', statistic: 'mean',
+      days: [day('2026-11-19', 0.4), day('2026-11-20', 0.3)],
+    }) });
+    render(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
+        <MetricField label="Skin Temp. vs Baseline" name="skin_temp_deviation_avg_30d" type="number" value={0.35} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    await screen.findByRole('group', { name: 'Skin Temp. vs Baseline over time' });
+    await waitFor(() => expect(screen.getByTestId('reference-line-0')).toBeInTheDocument());
+  });
+
   it('draws a line at nought for a metric with days below it, and none for one that never is', async () => {
     const day = (date: string, value: number) => (
       { date, value, rows: 1, provisional_rows_excluded: 0, status: 'accepted', in_window: true, counted: true });
