@@ -250,3 +250,14 @@ def test_render_requires_the_athena_source_for_the_web_service():
         block = blueprint.split(f'name: {worker}', 1)[1].split('  - type:', 1)[0]
         assert '- key: ATHENA_VOCABULARY_LFS_URL' in block, worker
         assert '- key: ATHENA_VOCABULARY_GDRIVE_URL' in block, worker
+
+
+def test_preparation_loads_missing_wearable_mappings_after_the_database_is_migrated_and_never_fails_the_deploy():
+    """#3317: the wearable seeders' rows reach every deploy from here, not from a migration."""
+    script = commands(PREPARE)
+    lines = script.splitlines()
+    ensure = next(line for line in lines if 'ensure_wearable_mappings' in line)
+    # Non-fatal: `set -e` would otherwise stop a deploy for a mapping that can wait.
+    assert ensure.startswith('python manage.py ensure_wearable_mappings || echo ')
+    assert (script.index('prepare_production_database')
+            < script.index('python manage.py ensure_wearable_mappings'))

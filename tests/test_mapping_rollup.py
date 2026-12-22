@@ -765,3 +765,136 @@ def test_label_groups_export_rejects_unknown_section_and_unauthorised():
     assert _export(user, section='Nope').status_code == 400
     nobody = Identity.objects.create_user(email='nobody@example.test')
     assert _export(nobody).status_code == 403
+
+
+def _export_lines(user, **params):
+    import csv
+    import io
+    response = _export(user, **params)
+    assert response.status_code == 200, getattr(response, 'data', None)
+    return response, list(csv.reader(io.StringIO(response.content.decode('utf-8-sig'))))
+
+
+def _staff(email):
+    from patient_portal.models import Identity
+    return Identity.objects.create_user(email=email, is_staff=True)
+
+
+def test_label_groups_export_quotes_text_a_spreadsheet_would_run():
+    for i, text in enumerate(['=SUM(A1)', '+1', '-2', '@cmd']):
+        row(f'EPIC#{i}', text, seen=1)
+    _, lines = _export_lines(_staff('inject@example.test'))
+    cells = {line[0] for line in lines[1:]}
+    assert cells == {"'=SUM(A1)", "'+1", "'-2", "'@cmd"}
+
+
+def test_label_groups_export_refuses_a_section_over_the_cap_before_the_heavy_query(monkeypatch):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from omop_core.services import label_group_export
+    monkeypatch.setattr(label_group_export, 'MAX_GROUPS', 2)
+    for i in range(3):
+        row(f'EPIC#{i}', f'Label {i}', seen=1)
+    user = _staff('cap@example.test')
+    with CaptureQueriesContext(connection) as captured:
+        response = _export(user)
+    assert response.status_code == 400
+    assert 'More than 2 label groups' in response.data['detail']
+    # The size check reads only group keys; none of the file's aggregates ran.
+    assert not any('SUM(' in q['sql'] for q in captured)
+
+
+def test_label_groups_export_takes_two_queries_however_many_groups(django_assert_num_queries):
+    from omop_core.services.label_group_export import _slim_groups, label_group_rows
+    for i in range(40):
+        row(f'EPIC#{i}', f'Label {i}', seen=i + 1)
+    qs = SourceCodeConceptMapping.objects.all()
+    with django_assert_num_queries(2):          # the size check, then one aggregate: no per-group query
+        assert len(label_group_rows(qs)) == 40
+    # Only the aggregates a line shows: none of the review table's extras.
+    selected = set(_slim_groups(qs).query.annotation_select)
+    assert not selected & {'suggested_actions', 'axis_variant_count', 'destination_units', 'min_category'}
+    assert {'members', 'seen', 'destinations', 'statuses', 'proposed'} <= selected
+
+
+def test_label_groups_export_allows_exactly_the_cap_and_refuses_one_more(monkeypatch):
+    from omop_core.services import label_group_export
+    monkeypatch.setattr(label_group_export, 'MAX_GROUPS', 3)
+    for i in range(3):
+        row(f'EPIC#{i}', f'Label {i}', seen=1)
+    qs = SourceCodeConceptMapping.objects.all()
+    assert len(label_group_export.label_group_rows(qs)) == 3
+    row('EPIC#3', 'Label 3', seen=1)
+    with pytest.raises(label_group_export.TooManyGroups):
+        label_group_export.label_group_rows(qs)
+
+
+def test_label_groups_export_quotes_a_hostile_destination_name(concept_pair):
+    one, _ = concept_pair
+    one.concept_name = '=HYPERLINK("http://evil.test","x")'
+    one.save()
+    row('EPIC#1', 'Albumin', seen=1, target_concept=one)
+    _, lines = _export_lines(_staff('hostile@example.test'), section='Proposed')
+    assert lines[1][5].startswith("'=")
+
+
+def test_label_groups_export_takes_the_browses_filters():
+    row('EPIC#1', 'Albumin', seen=5)
+    row('EPIC#2', 'Glucose', seen=0)
+    row('LOINC#1', 'Sodium', seen=3, source_vocabulary_id='LOINC')
+    user = _staff('filters@example.test')
+    _, everything = _export_lines(user, seen_only='0')
+    assert {line[0] for line in everything[1:]} == {'Albumin', 'Glucose', 'Sodium'}
+    _, searched = _export_lines(user, seen_only='0', search='gluc')
+    assert [line[0] for line in searched[1:]] == ['Glucose']
+    _, seen = _export_lines(user, seen_only='1')
+    assert {line[0] for line in seen[1:]} == {'Albumin', 'Sodium'}
+    _, tab = _export_lines(user, seen_only='0', source='LOINC')
+    assert [line[0] for line in tab[1:]] == ['Sodium']
+
+
+def test_label_groups_export_marks_mixed_groups_and_names_a_unanimous_destination(concept_pair):
+    one, other = concept_pair
+    row('A1', 'Albumin', seen=1, target_concept=one, status='approved')
+    row('A2', 'ALBUMIN', seen=1, target_concept=other, status='proposed')
+    row('B1', 'Glucose', seen=1, target_concept=one, status='approved', omop_table='measurement')
+    row('B2', 'GLUCOSE', seen=1, target_concept=one, status='approved', omop_table='measurement')
+    from omop_core.services.label_group_export import label_group_rows
+    lines = label_group_rows(SourceCodeConceptMapping.objects.all())
+    body = {line[0].lower(): line for line in lines}
+    albumin, glucose = body['albumin'], body['glucose']
+    assert albumin[1] == 'mixed'                  # approved and proposed members
+    assert albumin[5] == 'mixed'                  # two different destinations
+    assert albumin[6] == albumin[7] == ''
+    assert glucose[1] == 'approved'
+    assert glucose[5] == one.concept_name and glucose[7] == one.concept_code
+    assert glucose[8] == one.domain_id            # one vocabulary: the destination's OMOP domain
+
+
+def test_label_groups_export_names_a_single_code_without_a_label():
+    mapping = row('ODD#1', '', seen=2)
+    SourceCodeConceptMapping.objects.filter(pk=mapping.pk).update(source_label_norm=None)
+    _, lines = _export_lines(_staff('synthetic@example.test'))
+    assert lines[1][0] == f'Code #{mapping.pk}'
+    assert lines[1][2] == '1'
+
+
+def test_label_groups_export_domain_is_always_an_omop_domain_name():
+    from omop_core.services.label_group_export import _domain
+    entry = {'destinations': 0, 'destination_domain': None}
+    stored = {'condition': 'Condition', 'procedure': 'Procedure', 'drug_exposure': 'Drug',
+              'measurement': 'Measurement', 'observation': 'Observation'}   # the values the system stores
+    for table, domain in stored.items():
+        assert _domain({**entry, 'min_table': table, 'max_table': table}) == domain
+    assert _domain({**entry, 'min_table': 'measurement', 'max_table': 'procedure'}) == ''
+    assert _domain({**entry, 'min_table': 'device_exposure', 'max_table': 'device_exposure'}) == 'Device Exposure'
+
+
+def test_label_groups_export_headers_and_download_name():
+    row('EPIC#1', 'Albumin', seen=1)
+    response, lines = _export_lines(_staff('headers@example.test'))
+    assert lines[0] == ['Label group', 'Status', 'Source codes', 'Seen', 'Proposed', 'Destination concept',
+                        'Destination vocabulary', 'Destination code', 'OMOP domain']
+    assert response['Cache-Control'] == 'no-store'
+    assert response['Content-Disposition'].startswith('attachment; filename="label-groups-unmapped-')
+    assert response['Content-Disposition'].endswith('.csv"')

@@ -470,9 +470,10 @@ class TestWearableAggregates:
             'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'sedentary_time', 'body_bmi',
             'body_fat_pct', 'bp_systolic', 'bp_diastolic',
             'sleep_time_in_bed', 'body_water_pct', 'body_muscle_mass',
-            'body_bone_mass', 'workout_minutes',
+            'body_bone_mass', 'workout_minutes', 'sleep_efficiency', 'total_energy',
+            'skin_temperature_deviation',
         }
-        assert len(entry['inputs']) == 35
+        assert len(entry['inputs']) == 38
         assert 'counting each day once' in entry['reason']
 
     def test_no_thirty_day_aggregate_is_reported_unmapped(self):

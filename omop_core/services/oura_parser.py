@@ -15,9 +15,11 @@ What is read:
   day's longest session, average HRV (RMSSD, stored as such and never as
   SDNN), lowest heart rate (the resting heart rate Oura reports) and average
   breathing rate;
-* ``dailyspo2``: average SpO2; ``vo2max``: VO2 max.
+* ``dailyspo2``: average SpO2 and the breathing disturbance index; ``vo2max``: VO2 max;
+  ``dailyreadiness``: the skin temperature deviation. The day's longest sleep also gives its
+  efficiency, and ``dailyactivity`` the day's total energy (``total_calories``).
 
-Not read: Oura's scores (sleep, readiness), temperature, stress and the
+Not read: Oura's scores (sleep, readiness), stress, resilience and the
 heart-rate series. Its "equivalent walking distance" is an estimate from
 activity, not a distance walked: it is stored as ``distance`` (km) under
 Oura's own code, whose mapping is classed an algorithmic estimate.
@@ -28,7 +30,7 @@ import logging
 import re
 import zipfile
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from omop_core.services.wearable_parsers import CUMULATIVE_METRICS, WearableSample
 
@@ -63,7 +65,7 @@ class OuraExportRefused(ValueError):
 
 _KINDS = {
     'dailyactivity': 'activity', 'sleepmodel': 'sleep', 'sleep': 'sleep_alt',
-    'dailyspo2': 'spo2', 'vo2max': 'vo2',
+    'dailyspo2': 'spo2', 'vo2max': 'vo2', 'dailyreadiness': 'readiness',
 }
 
 
@@ -122,7 +124,7 @@ def _spo2(raw) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def _collect(kind: str, rows, daily, sleep_sessions) -> None:
+def _collect(kind: str, rows, daily, sleep_sessions, open_day=None) -> None:
     for row in rows:
         day = _day(row.get('day'))
         if day is None:
@@ -137,8 +139,13 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
             # Oura's total_calories is the day's whole expenditure, active
             # energy included, so what is left is the basal part.
             total = _number(row.get('total_calories'))
-            if total and calories is not None and total > calories:
-                daily['basal_energy'][day] = [total - calories]
+            # The open day's total is a partial day (800 kcal at 9 am): it would pull the 30-day
+            # means down, so total and basal energy wait for the next sync, as WHOOP's open
+            # cycle does. ``open_day`` is the wearer's local today (see ``_open_day``).
+            if total and (open_day is None or day < open_day):
+                daily['total_energy'][day] = [total]
+                if calories is not None and total > calories:
+                    daily['basal_energy'][day] = [total - calories]
             meters = _number(row.get('equivalent_walking_distance'))
             if meters:
                 daily['distance'][day] = [meters / 1000.0]
@@ -163,11 +170,21 @@ def _collect(kind: str, rows, daily, sleep_sessions) -> None:
                 'awake': _number(row.get('awake_time')),
                 'latency': _number(row.get('latency')),
                 'in_bed': _number(row.get('time_in_bed')),
+                'efficiency': _number(row.get('efficiency')),
             })
         elif kind == 'spo2':
             value = _spo2(row.get('spo2_percentage') or row.get('spo2_percentage.average'))
             if value is not None:
                 daily['spo2'][day] = [value]
+            # Disturbances per hour of the night; 0 is a figure (a quiet night).
+            disturbances = _number(row.get('breathing_disturbance_index'))
+            if disturbances is not None:
+                daily['breathing_disturbance_index'][day] = [disturbances]
+        elif kind == 'readiness':
+            # The night's skin temperature against the person's own baseline, in degrees.
+            deviation = _number(row.get('temperature_deviation'))
+            if deviation is not None:
+                daily['skin_temperature_deviation'][day] = [deviation]
         elif kind == 'vo2':
             value = _number(row.get('vo2_max'))
             if value is not None:
@@ -272,7 +289,7 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
         main = max(timed, key=lambda s: s['seconds'])
         # Oura writes 0 where it has no figure.
         for metric, key in (('hrv_rmssd', 'hrv'), ('resting_hr', 'heart_rate'),
-                            ('respiratory_rate', 'breath')):
+                            ('respiratory_rate', 'breath'), ('sleep_efficiency', 'efficiency')):
             if main[key]:
                 daily[metric][day].append(main[key])
     return [
@@ -283,17 +300,52 @@ def _samples(daily, sleep_sessions) -> list[WearableSample]:
     ]
 
 
-def samples_from_documents(documents: dict[str, list], today: date | None = None) -> list[WearableSample]:
+def _open_day(activity, today, now=None) -> date | None:
+    """The day still being lived, in the wearer's own zone, or None when nothing is open.
+
+    Oura's ``day`` is the wearer's local date, so the server's UTC date is the wrong
+    "today" for a user in the evening in the Americas or the morning east of UTC. The
+    zone comes from the offset on the activity documents' own ``timestamp``; without
+    one, only the newest fetched day is held back, and only when it is within a day of
+    the server's date (so it could be today). ``today`` None (a file import) holds
+    nothing back.
+    """
+    if today is None:
+        return None
+    offset = None
+    newest = None
+    for row in activity:
+        day = _day(row.get('day'))
+        if day is None:
+            continue
+        stamp = row.get('timestamp')
+        try:
+            moment = datetime.fromisoformat(stamp.replace('Z', '+00:00')) if isinstance(stamp, str) else None
+        except ValueError:
+            moment = None
+        if newest is None or day >= newest:
+            newest = day
+            offset = moment.utcoffset() if moment is not None and moment.tzinfo else offset
+    if offset is not None:
+        return ((now or datetime.now(dt_timezone.utc)) + offset).date()
+    if newest is not None and newest >= today - timedelta(days=1):
+        return newest
+    return None
+
+
+def samples_from_documents(documents: dict[str, list], today: date | None = None,
+                           now: datetime | None = None) -> list[WearableSample]:
     """Daily samples from what Oura's API returned, by document kind
-    (``activity``, ``sleep``, ``spo2``, ``vo2``): the JSON objects of
-    ``daily_activity``, ``sleep``, ``daily_spo2`` and ``vO2_max``. They are
+    (``activity``, ``sleep``, ``spo2``, ``vo2``, ``readiness``): the JSON objects of
+    ``daily_activity``, ``sleep``, ``daily_spo2``, ``vO2_max`` and ``daily_readiness``. They are
     read as the export's rows are, since the export follows the same data
     models. A document that is not an object is skipped."""
     daily: dict[str, dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
     sleep_sessions: dict[date, list[dict]] = defaultdict(list)
+    open_day = _open_day([i for i in documents.get('activity') or () if isinstance(i, dict)], today, now)
     for kind, items in documents.items():
-        if kind in ('activity', 'sleep', 'spo2', 'vo2'):
-            _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions)
+        if kind in ('activity', 'sleep', 'spo2', 'vo2', 'readiness'):
+            _collect(kind, (item for item in items if isinstance(item, dict)), daily, sleep_sessions, open_day)
     _collect_heartrate([i for i in documents.get('heartrate') or () if isinstance(i, dict)], today, daily)
     _collect_workouts([i for i in documents.get('workout') or () if isinstance(i, dict)], daily)
     return _samples(daily, sleep_sessions)

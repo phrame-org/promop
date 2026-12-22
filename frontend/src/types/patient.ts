@@ -366,6 +366,9 @@ export interface PatientInfo {
   workout_minutes_per_day_30d?: string | number;
   active_energy_per_day_30d?: string | number;
   basal_energy_per_day_30d?: string | number;
+  total_energy_per_day_30d?: string | number;
+  sleep_efficiency_pct_avg_30d?: string | number;
+  skin_temp_deviation_avg_30d?: string | number;
   body_mass_avg_30d?: string | number;
 
   // Genomic aggregates (computed, read-only)

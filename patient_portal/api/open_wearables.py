@@ -38,7 +38,7 @@ from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
 from omop_core.models import (
     OpenWearablesConnection, OpenWearablesDevice, Person,
 )
-from omop_core.services import open_wearables
+from omop_core.services import open_wearables, workouts
 from patient_portal.consent import RECORD_OFF, record_permitted
 
 from .garmin_oauth import _derive, _fold_history
@@ -454,6 +454,11 @@ def _ingest(device, provider, device_type, batch):
     mapped = {key for key, code in codes.items() if can_wait or code.concept is not None}
     readings = [reading for reading in batch.readings if reading.metric_key in mapped]
     outcome['unmapped'] = len(batch.readings) - len(readings)
+    # The night's time awake, time in bed and efficiency (#3309) are counted
+    # only when all three have a code on this device: efficiency needs the others.
+    night_codes = wearable_rows.device_codes(device_type, ['sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'])
+    spans = batch.spans if len(night_codes) == 3 and all(
+        can_wait or code.concept is not None for code in night_codes.values()) else ()
 
     with transaction.atomic():
         person = (Person.objects.select_for_update(no_key=True, of=('self',))
@@ -465,6 +470,11 @@ def _ingest(device, provider, device_type, batch):
         if not record_permitted(person):
             return None, outcome    # the record is off: nothing is kept
         applied = open_wearables.apply_readings(row, device_type, readings, now)
+        nights = open_wearables.apply_nights(row, device_type, spans, now)
+        applied = open_wearables.Applied(
+            applied.samples + nights.samples, applied.counted + nights.counted,
+            applied.repeated + nights.repeated, applied.late + nights.late)
+        workouts.store(person, batch.workouts)
         # After, never before: a day this batch added to is not idle.
         open_wearables.close_idle_days(row, now)
         outcome.update(stored=applied.counted, repeated=applied.repeated, late=applied.late)
@@ -621,6 +631,41 @@ def _slim_days(days, end):
              'counted': d['counted'], 'status': d['status']} for d in days]
 
 
+def _last_received(person):
+    """When a wearable source of *person*'s was last read or last sent, or
+    None: the newest of each source's own time. ``wearable_last_sync_at`` is
+    not that: it is the last day of the 30-day window at midnight (#3366).
+
+    A connected account's last read or push (Oura, WHOOP, Garmin, a phone),
+    the last sync by a saved Garmin Connect key, and the newest history row
+    (every file upload and key sync leaves one; the other sources fold a
+    month's history into its first row, so theirs are older than their
+    syncs). A read or push that brought nothing new still counts: the record
+    is up to date as of then.
+
+    The times live on the connections, so this can step back when an account
+    is disconnected or connected again: its row goes, or its time is cleared,
+    and what is left is the other sources and the history."""
+    from django.db.models import Max
+
+    from omop_core.models import (
+        GarminConnection, GarminPersonalKey, OuraConnection, WearableUpload, WhoopConnection,
+    )
+
+    def one(model, field):
+        return model.objects.filter(person=person).values_list(field, flat=True).first()
+
+    times = [
+        one(GarminConnection, 'last_push_at'),
+        one(GarminPersonalKey, 'last_used_at'),
+        one(OuraConnection, 'last_sync_at'),
+        one(WhoopConnection, 'last_sync_at'),
+        one(OpenWearablesConnection, 'last_sync_at'),
+        WearableUpload.objects.filter(person=person).aggregate(newest=Max('uploaded_at'))['newest'],
+    ]
+    return max((t for t in times if t is not None), default=None)
+
+
 @require_http_methods(['GET'])
 def wearable_summary(request, user_id):
     """Every 30-day aggregate on the Wearables tab, with the daily series behind it.
@@ -668,8 +713,13 @@ def wearable_summary(request, user_id):
                         for src in (one.get('sources') or []) if len(one['sources']) > 1],
         })
     coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
+    received = _last_received(person)
     return _json({
+        # The last day of the window, at midnight: a day, not a time (the
+        # phone shows it as "Data through"). When data last arrived is
+        # last_received_at.
         'last_sync_at': synced.isoformat() if synced else None,
+        'last_received_at': received.isoformat() if received else None,
         'coverage_ratio': _number(coverage),
         'metrics': metrics,
     })
@@ -706,6 +756,56 @@ def wearable_section_summaries(request, user_id):
     synced = record.wearable_last_sync_at
     anchor = timezone.localtime(synced).date() if synced else None
     return _json(wearable_section_summary.summaries(person, record, anchor))
+
+
+@require_http_methods(['GET'])
+def workout_list(request, user_id):
+    """The phone's Workouts tab: each recorded activity of the last 90 days, newest first.
+
+    ``{"workouts": [...]}``, from every device on the record. Read with the
+    phone's token, which names one record and no other, as ``wearable_summary``.
+    """
+    if not open_wearables.enabled():
+        return _off()
+    device, refused = _device(request, user_id)
+    if refused is not None:
+        return refused
+    person = Person.objects.filter(open_wearables_connection=device.connection_id).first()
+    if person is None:
+        return _json({'detail': NOT_SIGNED_IN}, 401)
+    if not record_permitted(person):
+        return _json({'detail': 'This record is switched off.'}, 403)
+    return _json(workouts.listing(person))
+
+
+@require_http_methods(['GET'])
+def workout_insight_notes(request, user_id):
+    """The tips above the phone's Workouts tab, as ``GET patient-records/<id>/workout-insights/`` gives them.
+
+    ``{available, pending, insights}``, asked with the phone's token, which
+    names one record and no other. "Today" is by ``?tz=`` when the app sends an
+    IANA zone, else the zone the connection was made in. Same cache as the
+    page's, so the phone and the page read one note.
+    """
+    from omop_core.models import PatientRecord
+    from omop_core.services import workout_insights
+
+    if not open_wearables.enabled():
+        return _off()
+    device, refused = _device(request, user_id)
+    if refused is not None:
+        return refused
+    person = Person.objects.filter(open_wearables_connection=device.connection_id).first()
+    if person is None:
+        return _json({'detail': NOT_SIGNED_IN}, 401)
+    if not record_permitted(person):
+        return _json({'detail': 'This record is switched off.'}, 403)
+    record = PatientRecord.objects.filter(person=person).first()
+    synced = record.wearable_last_sync_at if record is not None else None
+    anchor = timezone.localtime(synced).date() if synced else None
+    zone = (workout_insights.zone_for(request.GET.get('tz'))
+            or workout_insights.zone_for(device.connection.time_zone))
+    return _json(workout_insights.insights(person, record, anchor, zone=zone))
 
 
 @csrf_exempt

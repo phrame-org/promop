@@ -1034,16 +1034,8 @@ export const TAB_LAYOUT: TabLayout = {
           "median_daily_steps_30d"
         ],
         [
-          "Exercise (Intensity) Minutes / Day",
-          "active_minutes_per_day_30d"
-        ],
-        [
           "Workout Minutes (per workout day)",
           "workout_minutes_per_day_30d"
-        ],
-        [
-          "Activity Trend",
-          "activity_trend_30d"
         ],
         [
           "Distance (km/day)",
@@ -1060,6 +1052,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Basal Energy (kcal/day)",
           "basal_energy_per_day_30d"
+        ],
+        [
+          "Total Energy (kcal/day)",
+          "total_energy_per_day_30d"
         ],
         [
           "Sedentary Time (hours/day)",
@@ -1094,6 +1090,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Avg Time in Bed (hours)",
           "time_in_bed_hours_avg_30d"
+        ],
+        [
+          "Avg Sleep Efficiency (%)",
+          "sleep_efficiency_pct_avg_30d"
         ]
       ]
     },
@@ -1124,6 +1124,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Bone Mass (kg)",
           "bone_mass_kg_avg_30d"
+        ],
+        [
+          "Skin Temp. vs Baseline (°C)",
+          "skin_temp_deviation_avg_30d"
         ]
       ]
     },
