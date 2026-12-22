@@ -684,6 +684,49 @@ def test_a_health_snapshots_sdrr_is_sdnn_and_a_days_snapshots_are_averaged():
     assert samples == [WearableSample(metric_key='hrv_sdnn', date=DAY, value=45.0)]
 
 
+# ── Skin temperature against the wearer's baseline (#3375) ───────────────────
+
+def test_a_skin_temp_push_is_the_nights_change_from_baseline_zero_and_below_included():
+    def night(day, deviation, **more):
+        return {'userId': USER, 'summaryId': f'x-{day}', 'calendarDate': day,
+                'avgDeviationCelsius': deviation, 'durationInSeconds': 25000, **more}
+    push = read({'skinTemp': [
+        night('2026-11-18', 0.31),
+        night('2026-11-19', -0.42),
+        # A night on the baseline is a figure, not a missing one.
+        night('2026-11-20', 0),
+        # No figure, or not a number: no night.
+        night('2026-11-17', None), night('2026-11-16', 'warm'), night('2026-11-15', True),
+    ]})
+    assert values(push) == {
+        ('skin_temperature_deviation', date(2026, 11, 18)): 0.31,
+        ('skin_temperature_deviation', date(2026, 11, 19)): -0.42,
+        ('skin_temperature_deviation', DAY): 0.0,
+    }
+    # One night is one value: nothing to average across pushes.
+    assert push.readings == {}
+
+
+def test_a_skin_temp_night_is_named_by_its_morning_not_by_when_measuring_began():
+    # Measuring starts the evening before; Garmin's calendarDate is the morning's.
+    evening = 1_795_125_600   # 2026-11-19 21:20 UTC
+    push = read({'skinTemp': [{'userId': USER, 'calendarDate': '2026-11-20',
+                               'startTimeInSeconds': evening, 'startTimeOffsetInSeconds': 0,
+                               'avgDeviationCelsius': 0.2}]})
+    assert values(push) == {('skin_temperature_deviation', DAY): 0.2}
+
+
+def test_garmin_sends_no_temperature_so_none_is_read_from_a_skin_temp_push():
+    # Only the difference is Garmin's; a field of another name is not guessed at.
+    push = read({'skinTemp': [{'userId': USER, 'calendarDate': '2026-11-20', 'skinTemperature': 33.4}]})
+    assert values(push) == {}
+
+
+def test_skin_temp_history_is_asked_for_with_the_other_health_types():
+    assert 'skinTemp' in go.backfill_types(['HEALTH_EXPORT'])
+    assert 'skinTemp' not in go.backfill_types(['ACTIVITY_EXPORT'])
+
+
 # ── Backfill: asking Garmin to push history ─────────────────────────────────
 
 def test_backfill_asks_for_one_type_over_the_window_with_the_bearer_token():

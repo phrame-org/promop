@@ -561,8 +561,8 @@ from a recovery; `hr_24h_mean` and `hr_24h_max` from an ended cycle;
 `sleep_duration`, the three stages, `sleep_awake`, `sleep_time_in_bed` and
 `respiratory_rate` from sleeps; `workout_minutes` from workouts; `steps` from the
 cycle's `step_count` (waking to waking); `active_minutes` from a scored workout's minutes in
-heart-rate zones 3 to 5. The fifteen
-mappings are seeded proposed (except the five in `APPROVED_ROWS`: sleep efficiency, total energy, skin temperature, sleep debt and sleep consistency) at the concepts Oura's use. WHOOP's scores,
+heart-rate zones 3 to 5. The twenty-one
+mappings are seeded proposed (except those in `APPROVED_ROWS`: sleep efficiency, total energy, skin temperature and its change from baseline, sleep debt and sleep consistency) at the concepts Oura's use. The change from baseline (`whoop_skin_temperature_deviation`, #3375) is not WHOOP's figure: each sync works it out as the night less the mean of the wearer's earlier WHOOP nights in the 90 days before it, for a night with 14 or more of them. WHOOP's scores,
 body measurements and a heart-rate series are not read. Not verified against a
 live account.
 

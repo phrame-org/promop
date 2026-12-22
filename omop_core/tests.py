@@ -2766,6 +2766,8 @@ class WearableConceptMappingTest(TestCase):
             'sedentary_time': ['sedentary'],
             'bp_systolic': ['systolic'],
             'bp_diastolic': ['diastolic'],
+            # The change from the wearer's baseline, not a temperature.
+            'skin_temperature_deviation': ['skin temperature deviation'],
         }
         # A metric added to WEARABLE_CONCEPT_CODE needs its terms here: without
         # them this check says nothing about whether its code is the right one.
@@ -8170,7 +8172,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         call_command('seed_wearable_device_mappings', verbosity=0)
         device = dict(origin_system__in=('phrame-wearables-apple', 'phrame-wearables-garmin'))
         before = self._snapshot(**device)
-        self.assertEqual(len(before), 47)
+        self.assertEqual(len(before), 48)
         # Approved, but for the one Garmin row that is a judgement call.
         self.assertEqual({row['status'] for row in before if row['source_code'] != 'sleep_awake'}, {'approved'})
         # A blank this command could fill, were the row its own.
@@ -8256,7 +8258,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
         from omop_core.services.mappings import resolve_wearable_mappings
         call_command('seed_wearable_device_mappings', verbosity=0)
         whoop = SourceCodeConceptMapping.objects.filter(source_vocabulary_id='Whoop', organization=None)
-        self.assertEqual(whoop.count(), 20)
+        self.assertEqual(whoop.count(), 21)
         approved = {code for vocabulary, code in seed.APPROVED_ROWS if vocabulary == 'Whoop'}
         self.assertEqual(set(whoop.filter(status='approved').values_list('source_code', flat=True)), approved)
         self.assertEqual(set(whoop.exclude(status='approved').values_list('status', flat=True)), {'proposed'})
@@ -8278,12 +8280,13 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                 (twin.target_concept_id, twin.omop_table, twin.domain_id, twin.category, twin.measure_class),
                 row.source_code)
         self.assertEqual(set(resolve_wearable_mappings('whoop')), {
-            'sleep_efficiency', 'total_energy', 'skin_temperature', 'sleep_debt', 'sleep_consistency'})
+            'sleep_efficiency', 'total_energy', 'skin_temperature', 'skin_temperature_deviation',
+            'sleep_debt', 'sleep_consistency'})
         whoop.filter(source_code='whoop_resting_hr').update(status='approved')
         self.assertIn('resting_hr', resolve_wearable_mappings('whoop'))
         # Seeding again adds nothing.
         call_command('seed_wearable_device_mappings', verbosity=0)
-        self.assertEqual(whoop.count(), 20)
+        self.assertEqual(whoop.count(), 21)
 
     def test_garmin_awake_time_is_seeded_proposed_and_the_rest_of_garmin_approved(self):
         call_command('seed_wearable_device_mappings', verbosity=0)

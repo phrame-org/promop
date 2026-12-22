@@ -818,6 +818,19 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
             value={formData?.bone_mass_kg_avg_30d}
             onChange={() => {}}
           />
+          {/* The night's skin temperature against the wearer's own baseline, so
+              it is small and as often below zero as above. Oura and Garmin
+              report it; a WHOOP sync works it out from its nightly reading. */}
+          <MetricField
+            label="Skin Temp. vs Baseline (&#176;C)"
+            name="skin_temp_deviation_avg_30d"
+            descriptor={descriptors.skin_temp_deviation_avg_30d}
+            showReason={false}
+            showAccepted
+            type="number"
+            value={formData?.skin_temp_deviation_avg_30d}
+            onChange={() => {}}
+          />
         </SortableMetricGrid>
       </Section>
       )}

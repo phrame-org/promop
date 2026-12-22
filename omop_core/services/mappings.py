@@ -317,6 +317,11 @@ WEARABLE_CONCEPT_CODE = {
     # active, where 93819-1 (active_energy) is only what was spent in activity.
     'sleep_efficiency': 'phrame-wear-sleep-efficiency',
     'total_energy': '41979-6',   # Calories burned in 24 hour Calculated
+    # The night's skin temperature against the wearer's own baseline (#3375). Oura and
+    # Garmin report it; WHOOP reports the temperature itself, and its sync works the
+    # difference out (whoop_parser.skin_temperature_deviations). LOINC 39106-0 is a
+    # temperature of the skin, which a difference is not, so the concept is local.
+    'skin_temperature_deviation': 'phrame-wear-skin-temp-deviation',
 }
 
 # Vocabulary each code above belongs to. Concept resolution must be scoped by
@@ -371,6 +376,7 @@ WEARABLE_ARTIFACT_BOUNDS = {
     'body_bone_mass': (0.2, 15.0),
     'sleep_efficiency': (0.0, 100.0),
     'total_energy': (500.0, 20000.0),
+    'skin_temperature_deviation': (-10.0, 10.0),   # degrees Celsius from baseline
 }
 
 # The 30-day PatientRecord fields each metric feeds, with the label the Wearables
@@ -419,6 +425,8 @@ WEARABLE_METRIC_FIELDS = {
     'workout_minutes': (('workout_minutes_per_day_30d', 'Workout Minutes (per workout day)'),),
     'sleep_efficiency': (('sleep_efficiency_pct_avg_30d', 'Avg Sleep Efficiency (%)'),),
     'total_energy': (('total_energy_per_day_30d', 'Total Energy (kcal/day)'),),
+    'skin_temperature_deviation': (
+        ('skin_temp_deviation_avg_30d', 'Skin Temp. vs Baseline (\u00b0C)'),),
 }
 
 # Metrics only the phone sync stores (#2963): what an Apple Watch writes beyond
@@ -558,17 +566,14 @@ WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
 #   bounds [day value], category, measure_class, devices [which seed rows])
 # The phrame-wearable codes are minted by migration 0403 and concept_fixtures.py.
 WEARABLE_DEVICE_ONLY_METRICS = {
-    # Oura reports the night's difference from the person's own baseline; WHOOP its absolute
-    # skin temperature. Different statistics, as SDNN and RMSSD are, so two metrics. LOINC 39106-0
-    # is a temperature of the skin, which a deviation is not: it has a concept of its own.
+    # WHOOP's absolute skin temperature of the night. The night's difference from the
+    # wearer's baseline is another statistic, as SDNN and RMSSD are, and has a 30-day field
+    # (``skin_temperature_deviation`` in WEARABLE_CONCEPT_CODE): the WHOOP sync stores this
+    # reading as it arrives and works that difference out from it.
     'skin_temperature': dict(
         name='Skin temperature (nightly)', unit='Cel', seed_unit='\u00b0C', vocab='LOINC',
         code='39106-0', bounds=(25.0, 42.0), category='Body Composition',
         measure_class='Direct measurement', devices=('whoop',)),
-    'skin_temperature_deviation': dict(
-        name='Skin temperature deviation from baseline', unit='Cel', seed_unit='\u00b0C',
-        vocab='phrame-wearable', code='phrame-wear-skin-temp-deviation', bounds=(-10.0, 10.0),
-        category='Body Composition', measure_class='Algorithmic estimate', devices=('oura',)),
     # Oura counts breathing disturbances per hour from SpO2; no standard concept means that.
     'breathing_disturbance_index': dict(
         name='Breathing disturbance index (nightly)', unit='{events}/h', seed_unit='per hour',

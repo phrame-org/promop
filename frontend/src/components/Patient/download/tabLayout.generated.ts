@@ -1124,6 +1124,10 @@ export const TAB_LAYOUT: TabLayout = {
         [
           "Bone Mass (kg)",
           "bone_mass_kg_avg_30d"
+        ],
+        [
+          "Skin Temp. vs Baseline (°C)",
+          "skin_temp_deviation_avg_30d"
         ]
       ]
     },

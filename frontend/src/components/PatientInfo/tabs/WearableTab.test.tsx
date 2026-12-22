@@ -828,6 +828,15 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
     expect(screen.getByTestId('accepted-body_fat_pct_avg_30d')).toBeInTheDocument();
   });
 
+  it('shows skin temperature against the wearer\'s baseline on the Body tab, below nought included', async () => {
+    await renderMarked({ skin_temp_deviation_avg_30d: '-0.12', body_fat_pct_avg_30d: 18 }, {});
+
+    openTab('body');
+    expect(screen.getByText(/Skin Temp\. vs Baseline/)).toBeInTheDocument();
+    expect(screen.getByTestId('accepted-skin_temp_deviation_avg_30d')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('-0.12')).toBeInTheDocument();
+  });
+
   it('marks a metric with no value neither', async () => {
     await renderMarked({
       median_daily_steps_30d: null, vo2_max_avg_30d: '', resting_heart_rate_avg_30d: 61,

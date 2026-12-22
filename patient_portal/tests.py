@@ -39469,6 +39469,116 @@ class WhoopOAuthEndpointTest(TestCase):
         self.assertIsNotNone(row.last_sync_at)
         self.assertEqual((response.data['unavailable'], response.data['incomplete']), ([], False))
 
+    # ── Skin temperature against the wearer's own baseline (#3375) ──────────
+
+    def _earlier_nights(self, temperatures, last=None):
+        """Store WHOOP's skin temperature for the nights ending on *last* (the
+        night before the synced one), oldest first, as earlier syncs wrote them."""
+        from omop_core.services.wearable_parsers import WearableSample
+        from patient_portal.api.views import PatientRecordViewSet
+        last = last or self.day - timedelta(days=1)
+        samples = [WearableSample(metric_key='skin_temperature', date=last - timedelta(days=back), value=value)
+                   for back, value in enumerate(reversed(temperatures))]
+        written = PatientRecordViewSet()._write_wearable_samples(
+            self.identity, self.person, 'whoop', samples, 'WHOOP sync earlier', True)
+        self.assertEqual(written['samples_created'], len(samples), written)
+
+    def _skin_deviations(self):
+        from omop_core.models import Measurement
+        return {day: float(value) for day, value in Measurement.objects.filter(
+            person=self.person, measurement_source_value='whoop_skin_temperature_deviation',
+        ).values_list('measurement_date', 'value_as_number')}
+
+    def test_a_sync_stores_the_night_against_the_wearers_own_baseline(self):
+        from omop_core.models import Measurement
+        self._connect()
+        self._earlier_nights([33.0] * 20)
+        response, _fetch = self._sync()            # the synced night is 33.1
+        self.assertEqual(response.status_code, 200, response.data)
+        deviations = self._skin_deviations()
+        self.assertEqual(deviations[self.day], 0.1)
+        # Nights stored before this was worked out get theirs too, where they
+        # have fourteen earlier nights: the last six of the twenty.
+        self.assertEqual(deviations, {
+            **{self.day - timedelta(days=back): 0.0 for back in range(1, 7)}, self.day: 0.1})
+        # At the concept Oura's and Garmin's deviation is mapped to, and accepted.
+        rows = Measurement.objects.filter(
+            person=self.person, measurement_source_value='whoop_skin_temperature_deviation')
+        self.assertEqual(set(rows.values_list('measurement_concept__concept_code', flat=True)),
+                         {'phrame-wear-skin-temp-deviation'})
+        self.assertEqual(set(rows.values_list('unit_source_value', flat=True)), {'Cel'})
+        # The temperature WHOOP sent is stored as it came, beside it.
+        self.assertEqual(float(Measurement.objects.get(
+            person=self.person, measurement_source_value='whoop_skin_temperature',
+            measurement_date=self.day).value_as_number), 33.1)
+        # What was worked out here is not something WHOOP was read for.
+        self.assertEqual(response.data['samples_read'], 15)
+
+    def test_the_record_gets_the_thirty_day_mean_of_the_nights_against_baseline(self):
+        from omop_core.services.patient_record_service import refresh_patient_record
+        self._connect()
+        self._earlier_nights([33.0] * 14 + [33.4, 32.8])
+        self._sync()
+        self.assertEqual(self._skin_deviations(), {
+            # 33.4 against fourteen nights at 33.0; 32.8 against those and the 33.4.
+            self.day - timedelta(days=2): 0.4, self.day - timedelta(days=1): -0.23,
+            # 33.1 against sixteen nights whose mean is 33.0125.
+            self.day: 0.09})
+        refresh_patient_record(self.person)
+        record = PatientRecord.objects.get(person=self.person)
+        self.assertEqual(float(record.skin_temp_deviation_avg_30d), 0.09)   # (0.4 - 0.23 + 0.09) / 3
+
+    def test_a_few_nights_are_no_baseline_so_only_the_temperature_is_stored(self):
+        from omop_core.models import Measurement
+        self._connect()
+        self._earlier_nights([33.0] * 13)
+        response, _fetch = self._sync()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._skin_deviations(), {})
+        self.assertEqual(Measurement.objects.filter(
+            person=self.person, measurement_source_value='whoop_skin_temperature').count(), 14)
+
+    def test_a_night_read_again_replaces_its_figure_and_the_others_are_not_stored_twice(self):
+        from omop_core.models import Measurement
+        self._connect()
+        self._earlier_nights([33.0] * 20)
+        self._sync()
+        documents = self._days()
+        documents['recovery'][0]['score']['skin_temp_celsius'] = 33.6
+        response, _fetch = self._sync(documents=documents, body={'full': True})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._skin_deviations(), {
+            **{self.day - timedelta(days=back): 0.0 for back in range(1, 7)}, self.day: 0.6})
+        self.assertEqual(Measurement.objects.filter(
+            person=self.person, measurement_source_value='whoop_skin_temperature_deviation').count(), 7)
+
+    def test_another_sources_skin_temperature_is_no_part_of_the_baseline(self):
+        from omop_core.models import Measurement
+        from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+        from django.core.management import call_command
+        from omop_core.services.concept_cache import concept_cache_clear
+        self._connect()
+        # The temperature's own concept, which this class's fixture does not
+        # load, and WHOOP's mapping to it: a clinic's row at that concept is
+        # what the baseline's read could mistake for a night of the strap's.
+        like = self.wearable_concepts['resting_hr']
+        concept = Concept.objects.create(
+            concept_id=3039856, concept_name='Temperature of Skin', domain=like.domain,
+            vocabulary=like.vocabulary, concept_class=like.concept_class, concept_code='39106-0',
+            valid_start_date=like.valid_start_date, valid_end_date=like.valid_end_date)
+        call_command('seed_wearable_device_mappings', verbosity=0)
+        concept_cache_clear()
+        self.assertEqual(SourceCodeConceptMapping.objects.get(
+            source_vocabulary_id='Whoop', source_code='whoop_skin_temperature').target_concept_id, concept.concept_id)
+        for back in range(1, 21):
+            Measurement.objects.create(
+                measurement_id=7_700_000 + back, person=self.person, measurement_concept=concept,
+                measurement_date=self.day - timedelta(days=back),
+                measurement_type_concept_id=WEARABLE_TYPE_CONCEPT_ID,
+                value_as_number=36.5, measurement_source_value='clinic-skin-temp')
+        self._sync()
+        self.assertEqual(self._skin_deviations(), {})
+
     # ── The background sync (#3367) ─────────────────────────────────────────
 
     def _background(self, connection_id, documents=None, **fetched):

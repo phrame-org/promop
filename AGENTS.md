@@ -1686,6 +1686,7 @@ since the phone sync stores them under the same concepts.
 | `body_water_pct`, `body_muscle_mass`, `body_bone_mass` (#3048) | 101684-9, 73964-9, 101685-6 | no | `bodyComps` push (an Index scale) |
 | `workout_minutes` (#3048) | 101691-4 | `workout` documents, start to end, added per day | `activities` push, added across a day's pushes (`SUMMED_READINGS`) |
 | `hrv_sdnn` (#3048) | 80404-7 | no | `healthSnapshot` push, its `sdrr_hrv` summary, a day's snapshots averaged |
+| `skin_temperature_deviation` (#3375) | phrame-wear-skin-temp-deviation | `daily_readiness` `temperature_deviation` | `skinTemp` push `avgDeviationCelsius`; key sync `avgSkinTempDeviationC` of the night's sleep data |
 
 - **Seeds.** The Garmin rows are seeded approved and the Oura rows proposed, by
   `seed_wearable_device_mappings`; the #3048 Oura rows (`APPROVED_ROWS`: sleep latency, time in bed,
@@ -1720,10 +1721,9 @@ since the phone sync stores them under the same concepts.
   Oura `efficiency`, WHOOP `sleep_efficiency_percentage`, local concept `phrame-wear-sleep-efficiency`) and
   total energy (`total_energy_per_day_30d`, Oura `total_calories`, WHOOP cycle `kilojoule` / 4.184, LOINC
   41979-6) are read by both. `WEARABLE_DEVICE_ONLY_METRICS` (`mappings.py`) holds the metrics with no
-  field: `skin_temperature` (WHOOP, an absolute figure, LOINC 39106-0), `skin_temperature_deviation`
-  (Oura, a difference from the person's baseline, which 39106-0 does not mean, so a local concept),
+  field: `skin_temperature` (WHOOP, an absolute figure, LOINC 39106-0),
   `breathing_disturbance_index`, `sleep_debt`, `sleep_consistency`. A deviation and an absolute
-  temperature are two metrics, as SDNN and RMSSD are. Migration 0403 mints the five local concepts;
+  temperature are two metrics, as SDNN and RMSSD are; the deviation has a field since #3375 (next bullet). Migration 0403 mints the five local concepts;
   Oura's temperature comes from `daily_readiness`, a fifth
   required kind (the `daily` scope covers it; a 403 lists it in `unavailable` and costs only it).
   The nine mapping rows are in `seed_wearable_device_mappings` (listed in its `APPROVED_ROWS`, so a deploy
@@ -1734,6 +1734,32 @@ since the phone sync stores them under the same concepts.
   skipped, and so is the basal energy taken from it (a partial day would pull both means down), as WHOOP's
   open cycle is. The open day is the wearer's local today, read from the offset on the activity documents'
   `timestamp`; with no offset only the newest fetched day within a day of the server's date is held back.
+- **Skin temperature against the wearer's own baseline** (#3375): `skin_temp_deviation_avg_30d`, "Skin Temp. vs
+  Baseline (°C)" on the Body section, metric `skin_temperature_deviation` at the local concept
+  `phrame-wear-skin-temp-deviation` (a difference, which LOINC 39106-0 does not mean), migration 0406. It is the
+  mean of the nights' figures, signed, to two places, and its chart draws a line at nought when a day is below it.
+  Three devices feed it, and they do not report the same thing:
+  - **Oura** and **Garmin** report the change themselves, against a baseline each computes its own way: Oura's
+    `temperature_deviation` (`daily_readiness`), Garmin's `avgDeviationCelsius` (the `skinTemp` push, on its
+    `calendarDate`; added to `BACKFILL_TYPES`) and, on the key sync, `avgSkinTempDeviationC` of the night's
+    sleep data, skipped when `skinTempDataExists` is false. Garmin gives no absolute temperature.
+  - **WHOOP** reports only the night's absolute skin temperature (`skin_temp_celsius`), stored as before under
+    `whoop_skin_temperature`. **Its change from baseline is this server's arithmetic, not WHOOP's**: at each
+    sync, the night less the mean of that wearer's earlier WHOOP nights in the 90 days before it
+    (`whoop_parser.skin_temperature_deviations`, `BASELINE_DAYS`), written as `whoop_skin_temperature_deviation`.
+    A night with fewer than 14 earlier nights (`MIN_BASELINE_NIGHTS`) has none, so a new strap shows nothing for
+    two weeks. Every night of the last 30 days is worked out again at each sync
+    (`whoop_oauth._skin_temperature_deviations`, inside the sync's lock), from the stored rows filed under
+    WHOOP's own code and the nights just read, so nights stored before #3375 get a figure at the next sync.
+  - The Garmin and WHOOP rows are seeded approved (`APPROVED_ROWS` for WHOOP's; Oura's already was). A database
+    that holds Oura's row as proposed needs a curator to approve it. **Garmin's push arrives only once the
+    `skinTemp` summary type is registered** to the webhook URL in Garmin's developer portal, and only from a
+    watch that measures it.
+  - Not verified against live data: Garmin's two field names (the push's from reports of its Health API
+    specification, the key sync's from the Connect web API's sleep data, which may not be on the endpoint the
+    sync reads; an absent field is no figure). The three baselines differ (WHOOP's own app uses 90 nights, Oura
+    and Garmin do not publish theirs), so the per-device lines of the chart are each device's own scale.
+    Apple's sleeping wrist temperature and the OpenWearables-vocabulary temperature rows are not part of it.
 - **Oura's heart-rate series needs the `heartrate` scope** (now in `SCOPES`). An account connected
   before that has to disconnect and connect again; the sync reports `heartrate_refused` and the
   tab says so. A refused series never holds the sync window back (it is not in `unavailable`).
@@ -1943,8 +1969,10 @@ on `/api/v1/` only.
 - **The day rules** (`whoop_parser.samples_from_records`). Only records WHOOP
   has scored (`score_state` `SCORED`); a 0 or a missing figure is no figure. A
   day is the record's local day by its `timezone_offset`.
-  - `recovery`: resting heart rate, HRV (**RMSSD**, milliseconds) and SpO2, on
-    its cycle's day.
+  - `recovery`: resting heart rate, HRV (**RMSSD**, milliseconds), SpO2 and skin
+    temperature, on its cycle's day. The temperature's change from the wearer's
+    own baseline is worked out here at each sync (#3375; see
+    [LOINC Metrics from Oura and Garmin](#wearables--loinc-metrics-from-oura-and-garmin)).
   - `cycle`, once ended: the day's mean and highest heart rate. A cycle runs
     from one sleep onset to the next, so its day is the local date twelve hours
     after its start; of two cycles on a day the longer one stands.
@@ -1956,7 +1984,7 @@ on `/api/v1/` only.
 - **Ordinary source codes.** `whoop_<metric>` under the `Whoop` vocabulary
   (device `whoop`, in `WEARABLE_DEVICE_VOCABULARIES`), so every rule under
   [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)
-  covers it. `seed_wearable_device_mappings` seeds fifteen rows
+  covers it. `seed_wearable_device_mappings` seeds twenty-one rows
   (`origin_system` `phrame-wearables-whoop`) at the concepts Oura's rows for
   the same metrics use, all **proposed**: a WHOOP reading is provisional or
   unresolved until a curator approves its mapping. An existing instance gets
@@ -2235,7 +2263,8 @@ The Starter tier is push only: no on-demand read and no history. Rules in
   limit) a 413, and a body with nothing storable a 200.
 - **What a push writes.** `read_push` maps `dailies` (steps, distance, active
   minutes, active and basal energy, resting heart rate), `sleeps`, `hrv`
-  (RMSSD) and `userMetrics` (VO2 max) onto the key sync's metric keys; other
+  (RMSSD), `userMetrics` (VO2 max) and `skinTemp` (the night's change in skin
+  temperature from baseline, #3375) onto the key sync's metric keys; other
   types are ignored. A daily with no steps yet stores no movement (the first
   sync after midnight is not a day of zero), and a day more than a year old
   or after tomorrow is dropped. Rows go through the shared writer with

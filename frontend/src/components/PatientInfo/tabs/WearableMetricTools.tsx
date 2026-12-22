@@ -2,7 +2,7 @@ import { sourceColor } from './wearableDevices';
 import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { ChartLine, ListTree } from 'lucide-react';
 import {
-  CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import ClinicalField from '../ClinicalField';
@@ -130,6 +130,15 @@ const TOOLTIP_FRAME = {
 };
 
 const DAY_MS = 86_400_000;
+
+/**
+ * The line at zero on a chart whose days go below it. Only a difference does
+ * (skin temperature against the wearer's baseline), and there zero is what the
+ * days are read against: above it is warmer than usual, below it cooler.
+ */
+const ZERO_LINE = (
+  <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 2" ifOverflow="extendDomain" />
+);
 const toTime = (iso: string) => new Date(`${iso}T00:00:00Z`).getTime();
 
 function dayLabel(iso: string) {
@@ -181,6 +190,7 @@ function Chart({ series, compact = false, bare = false, lineColor = '#64748b' }:
               hide={compact}
             />
             <YAxis tick={{ fontSize: 11 }} width={48} domain={['auto', 'auto']} hide={compact} />
+            {days.some((d) => d.value < 0) && ZERO_LINE}
             {window && (
               <ReferenceArea
                 x1={toTime(window.start)}
@@ -328,6 +338,7 @@ function MultiChart({ series, sources, compact = false, bare = false }: {
               hide={compact}
             />
             <YAxis tick={{ fontSize: 11 }} width={48} domain={['auto', 'auto']} hide={compact} />
+            {sources.some((s) => s.days.some((d) => d.value < 0)) && ZERO_LINE}
             {window && (
               <ReferenceArea x1={toTime(window.start)} x2={toTime(window.end)}
                 fill="#0f766e" fillOpacity={0.08} ifOverflow="extendDomain" />

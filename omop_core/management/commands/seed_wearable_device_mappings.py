@@ -178,6 +178,8 @@ GARMIN_METRICS = [
     ('body_bone_mass', 'Bone mass', 'kg', 'Measurement', 'LOINC', '101685-6', 'body_bone_mass'),
     ('workout_minutes', 'Workout time (recorded activities)', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
     ('hrv_sdnn', 'Heart rate variability (SDNN, health snapshot)', 'ms', 'Measurement', 'LOINC', '80404-7', 'hrv_sdnn'),
+    # The ``skinTemp`` push: the night against the wearer's baseline, never a temperature (#3375).
+    ('skin_temperature_deviation', 'Skin temperature deviation from baseline (overnight average)', '\u00b0C', 'Measurement', 'phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
 ]
 
 # The metrics an Oura Ring export carries (``oura_parser``), mapped to the
@@ -208,6 +210,8 @@ OURA_METRICS = [
     # Read by Oura and WHOOP both, so each has a 30-day field (#3288).
     ('oura_sleep_efficiency', 'Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
     ('oura_total_energy', 'Total energy expenditure (24 hours)', 'kcal', 'Measurement', 'LOINC', '41979-6', 'total_energy'),
+    # Oura, Garmin and WHOOP feed it, so it has a 30-day field (#3375).
+    ('oura_skin_temperature_deviation', 'Skin temperature deviation from baseline', '\u00b0C', 'Measurement', 'phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
     *[(f'oura_{key}', row['name'], row['seed_unit'], 'Measurement', row['vocab'], row['code'], key)
       for key, row in WEARABLE_DEVICE_ONLY_METRICS.items() if 'oura' in row['devices']],
 ]
@@ -245,7 +249,7 @@ GARMIN_CATEGORIES = by_code({
                                'hr_24h_min', 'bp_systolic', 'bp_diastolic', 'hrv_sdnn'),
     'Blood & Respiratory': ('spo2', 'respiratory_rate'),
     'Body Composition': ('body_mass', 'body_bmi', 'body_fat_pct', 'body_water_pct',
-                         'body_muscle_mass', 'body_bone_mass'),
+                         'body_muscle_mass', 'body_bone_mass', 'skin_temperature_deviation'),
     'Fitness': ('vo2_max',),
     'Sleep': ('sleep_duration', 'sleep_deep_duration', 'sleep_light_duration',
               'sleep_rem_duration', 'sleep_awake', 'sleep_efficiency'),
@@ -298,7 +302,7 @@ GARMIN_MEASURE_CLASSES = by_code({
         'flights_climbed', 'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'hrv_sdnn'),
     'Algorithmic estimate': ('vo2_max', 'active_energy', 'basal_energy', 'sleep_deep_duration',
                              'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake',
-                             'sleep_efficiency'),
+                             'sleep_efficiency', 'skin_temperature_deviation'),
     'User-entered or device log': ('workout_minutes',),
 })
 
@@ -343,6 +347,10 @@ WHOOP_DISPLAY = {
     'active_minutes': ('Exercise minutes (workout heart-rate zones 3 to 5)', 'min'),
     'sleep_efficiency': ('Sleep efficiency (time asleep as a share of time in bed)', '%'),
     'total_energy': ('Total energy expenditure (the cycle, from kilojoules)', 'kcal'),
+    # Not a figure WHOOP sends: the sync works it out from the nightly skin
+    # temperature and the wearer's own earlier nights (whoop_parser, #3375).
+    'skin_temperature_deviation': (
+        'Skin temperature deviation from baseline (computed from nightly skin temperature)', '\u00b0C'),
 }
 _OURA_BY_KEY = {metric[6]: metric for metric in OURA_METRICS}
 _GARMIN_BY_KEY = {metric[6]: metric for metric in GARMIN_METRICS}
@@ -390,7 +398,9 @@ PROPOSED_ROWS = frozenset({
 # LOINC codes for exactly what the ring reports (#3048), and the sleep, energy and
 # temperature rows (#3288) that give the two shared 30-day fields (sleep efficiency,
 # total energy) and the device-only metrics, for both Oura and WHOOP (the rest of
-# WHOOP's are proposed). Only a row this seed creates takes this status: one that
+# WHOOP's are proposed), and WHOOP's skin temperature deviation (#3375), which the
+# sync works out for the 30-day field Oura and Garmin feed. Only a row this seed creates
+# takes this status: one that
 # exists is never changed, so a database that already holds them keeps its status.
 APPROVED_ROWS = frozenset({
     ('Oura', 'oura_sleep_time_in_bed'),
@@ -402,6 +412,7 @@ APPROVED_ROWS = frozenset({
     ('Whoop', 'whoop_sleep_efficiency'),
     ('Whoop', 'whoop_total_energy'),
     ('Whoop', 'whoop_skin_temperature'),
+    ('Whoop', 'whoop_skin_temperature_deviation'),
     ('Whoop', 'whoop_sleep_debt'),
     ('Whoop', 'whoop_sleep_consistency'),
 })

@@ -64,6 +64,7 @@ SECTIONS = {
     'body': ('Body', (
         'body_mass_avg_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d',
         'body_water_pct_avg_30d', 'muscle_mass_kg_avg_30d', 'bone_mass_kg_avg_30d',
+        'skin_temp_deviation_avg_30d',
     )),
     'cardiovascular': ('Heart & Breathing', (
         'resting_heart_rate_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d',

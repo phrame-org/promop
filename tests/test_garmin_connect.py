@@ -285,6 +285,31 @@ def test_sleep_efficiency_is_asleep_over_asleep_plus_awake():
     assert found == {('sleep_efficiency', '2026-11-02'): 87.5}
 
 
+def test_the_nights_skin_temperature_change_is_read_where_the_sleep_data_has_it():
+    session = FakeSession(sleep=FakeResponse(payload=[
+        {'calendarDate': '2026-11-02', 'sleepTimeSeconds': 25200,
+         'skinTempDataExists': True, 'avgSkinTempDeviationC': 0.2, 'avgSkinTempDeviationF': 0.3},
+        # Below the baseline, and exactly on it, are figures.
+        {'calendarDate': '2026-11-03', 'sleepTimeSeconds': 25200, 'avgSkinTempDeviationC': -0.4},
+        {'calendarDate': '2026-11-04', 'sleepTimeSeconds': 25200,
+         'skinTempDataExists': True, 'avgSkinTempDeviationC': 0},
+        # A watch that does not measure it: the 0 beside "no data" is not a night on the baseline.
+        {'calendarDate': '2026-11-05', 'sleepTimeSeconds': 25200,
+         'skinTempDataExists': False, 'avgSkinTempDeviationC': 0},
+        # Absent, or not a number: no figure.
+        {'calendarDate': '2026-11-06', 'sleepTimeSeconds': 25200},
+        {'calendarDate': '2026-11-07', 'sleepTimeSeconds': 25200, 'avgSkinTempDeviationC': 'n/a'},
+    ]))
+    samples, failed = fetch(session)
+    assert failed == []
+    found = {k: v for k, v in by_metric(samples).items() if k[0] == 'skin_temperature_deviation'}
+    assert found == {
+        ('skin_temperature_deviation', '2026-11-02'): 0.2,
+        ('skin_temperature_deviation', '2026-11-03'): -0.4,
+        ('skin_temperature_deviation', '2026-11-04'): 0.0,
+    }
+
+
 def test_sleep_efficiency_stays_within_zero_to_one_hundred():
     from omop_core.services.mappings import WEARABLE_ARTIFACT_BOUNDS
     from omop_core.services.wearable_parsers import sleep_efficiency_pct

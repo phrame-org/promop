@@ -30,6 +30,11 @@ A day is a local day: the record's instant moved by its ``timezone_offset``
 to the next, so it begins the evening before the day it describes: its day is
 the local date twelve hours after its start.
 
+WHOOP gives the night's skin temperature itself, where Oura and Garmin give its difference
+from the wearer's baseline. :func:`skin_temperature_deviations` works that difference out
+from the wearer's own earlier nights, so the three feed one metric
+(``skin_temperature_deviation``); the temperature is stored as it arrives as well.
+
 Not read: WHOOP's own scores (recovery, strain, sleep performance), workout energy and distance, and the body measurements and profile. Blood pressure is not
 in WHOOP's API at all.
 """
@@ -282,3 +287,35 @@ def samples_from_records(records: dict[str, list]) -> list[WearableSample]:
                                    else sum(values) / len(values), 2))
         for metric, by_day in daily.items() for day, values in by_day.items() if values
     ]
+
+
+#: The nights before a night that are its baseline: the wearer's own, as WHOOP's app takes them.
+BASELINE_DAYS = 90
+#: A night with fewer earlier nights than this has no baseline, and so no deviation.
+MIN_BASELINE_NIGHTS = 14
+
+
+def skin_temperature_deviations(nights: dict[date, float], since: date) -> list[WearableSample]:
+    """Each night's skin temperature less the wearer's baseline, in degrees Celsius.
+
+    *nights* is every night known for the wearer, stored or just read: day ->
+    temperature. A night's baseline is the mean of the nights in the
+    :data:`BASELINE_DAYS` before it, and never the night itself or a later one,
+    so a night's figure does not move as later nights arrive. A night on or
+    after *since* with at least :data:`MIN_BASELINE_NIGHTS` such nights gets a
+    sample; the others get none: a few nights are not a baseline.
+
+    This is this server's arithmetic, not a figure WHOOP reports: WHOOP's API
+    gives only the temperature.
+    """
+    days = sorted(nights)
+    samples = []
+    for day in days:
+        if day < since:
+            continue
+        earlier = [nights[d] for d in days if day - timedelta(days=BASELINE_DAYS) <= d < day]
+        if len(earlier) >= MIN_BASELINE_NIGHTS:
+            samples.append(WearableSample(
+                metric_key='skin_temperature_deviation', date=day,
+                value=round(nights[day] - sum(earlier) / len(earlier), 2)))
+    return samples

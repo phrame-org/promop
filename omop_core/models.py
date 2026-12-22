@@ -4454,6 +4454,7 @@ class PatientRecord(models.Model):
     workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
     sleep_efficiency_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly sleep efficiency (time asleep as a share of time in bed) over last 30 days (%)")
     total_energy_per_day_30d = models.DecimalField(max_digits=6, decimal_places=0, blank=True, null=True, help_text="Mean daily total energy expenditure, resting and active, over last 30 days (kcal)")
+    skin_temp_deviation_avg_30d = models.DecimalField(max_digits=4, decimal_places=2, blank=True, null=True, help_text="Mean nightly skin temperature against the wearer's own baseline over last 30 days (degrees Celsius, negative when below it)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)

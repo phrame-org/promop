@@ -1,7 +1,8 @@
 """The mappings that carry what Oura and WHOOP report beyond the shared metrics: sleep
 efficiency and total energy (read by both, each with a 30-day field), the nightly skin
-temperature (WHOOP's, LOINC 39106-0) and its deviation from baseline (Oura's, a concept of its
-own), and the metrics only one of the two reports. All seeded *approved*."""
+temperature (WHOOP's, LOINC 39106-0), its deviation from baseline (a concept of its own, fed
+by Oura, Garmin and a WHOOP sync's own arithmetic, with a 30-day field: #3375), and the
+metrics only one of the two reports. All seeded *approved*."""
 import pytest
 from django.core.management import call_command
 
@@ -25,6 +26,10 @@ EXPECTED = {
     ('Whoop', 'whoop_total_energy'): ('LOINC', '41979-6', 'total_energy'),
     ('Whoop', 'whoop_skin_temperature'): ('LOINC', '39106-0', 'skin_temperature'),
     ('Oura', 'oura_skin_temperature_deviation'):
+        ('phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
+    ('Garmin', 'skin_temperature_deviation'):
+        ('phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
+    ('Whoop', 'whoop_skin_temperature_deviation'):
         ('phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
     ('Oura', 'oura_breathing_disturbance_index'):
         ('phrame-wearable', 'phrame-wear-breathing-disturbance', 'breathing_disturbance_index'),
@@ -65,14 +70,19 @@ def test_seeding_twice_adds_nothing(concepts):
     assert SCCM.objects.count() == before
 
 
-def test_temperature_and_its_deviation_are_two_metrics_with_no_thirty_day_field():
+def test_temperature_and_its_deviation_are_two_metrics_and_the_deviation_has_the_field():
+    # The temperature itself is WHOOP's alone: stored, no field.
     assert 'skin_temperature' in WEARABLE_DEVICE_ONLY_METRICS
-    assert 'skin_temperature_deviation' in WEARABLE_DEVICE_ONLY_METRICS
-    # A field takes two devices reporting the metric; these have one each.
-    assert not {'skin_temperature', 'skin_temperature_deviation'} & set(WEARABLE_METRIC_FIELDS)
+    assert 'skin_temperature' not in WEARABLE_METRIC_FIELDS
     assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature']['code'] == '39106-0'
     assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature']['devices'] == ('whoop',)
-    assert WEARABLE_DEVICE_ONLY_METRICS['skin_temperature_deviation']['devices'] == ('oura',)
+    # Its difference from the wearer's baseline is what three devices feed (#3375). A
+    # difference is not a temperature of the skin, so it never shares LOINC 39106-0.
+    assert 'skin_temperature_deviation' not in WEARABLE_DEVICE_ONLY_METRICS
+    assert WEARABLE_CONCEPT_CODE['skin_temperature_deviation'] == 'phrame-wear-skin-temp-deviation'
+    assert WEARABLE_METRIC_FIELDS['skin_temperature_deviation'][0][0] == 'skin_temp_deviation_avg_30d'
+    # Below the baseline is as ordinary as above it.
+    assert tuple(WEARABLE_ARTIFACT_BOUNDS['skin_temperature_deviation']) == (-10.0, 10.0)
 
 
 def test_the_two_shared_metrics_have_fields_and_codes():
@@ -85,7 +95,6 @@ def test_the_two_shared_metrics_have_fields_and_codes():
 # Literal expectations, not read back from the dict under test: a wrong unit or bound fails here.
 STORED_ONLY = {
     'skin_temperature': ('Cel', (25.0, 42.0)),
-    'skin_temperature_deviation': ('Cel', (-10.0, 10.0)),
     'breathing_disturbance_index': ('{events}/h', (0.0, 200.0)),
     'sleep_debt': ('h', (0.0, 24.0)),
     'sleep_consistency': ('%', (0.0, 100.0)),
