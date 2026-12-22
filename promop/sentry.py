@@ -145,6 +145,15 @@ def init_sentry(debug: bool) -> bool:
             CeleryIntegration(),
             LoggingIntegration(level=None, event_level='ERROR'),
         ],
+        # Those three and the SDK's default ones, nothing else. Left on, the
+        # SDK enables an integration for every library it finds installed and
+        # imports the library to patch it: anthropic, httpx, huggingface_hub
+        # and redis were 1,745 of the 3,641 modules a web process loaded
+        # before it could answer, and the first three are libraries the
+        # application imports only where a feature uses them (#3150).
+        # docs/sentry.md says what they reported, which included every Redis
+        # key; tests/test_startup_imports.py holds the startup import.
+        auto_enabling_integrations=False,
         event_scrubber=EventScrubber(denylist=denylist, recursive=True),
         **build_options(dsn, debug),
     )

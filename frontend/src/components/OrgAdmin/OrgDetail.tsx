@@ -21,6 +21,7 @@ interface Org {
   is_active: boolean;
   allows_public_aggregated_data: boolean;
   allows_patient_signup: boolean;
+  allows_patient_only_signup?: boolean;
   can_manage_access: boolean;
   created_at: string;
 }
@@ -139,6 +140,7 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
   const [isActive, setIsActive] = useState(true);
   const [allowsPublicData, setAllowsPublicData] = useState(false);
   const [allowsPatientSignup, setAllowsPatientSignup] = useState(false);
+  const [allowsPatientOnlySignup, setAllowsPatientOnlySignup] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
 
@@ -192,6 +194,7 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
       setIsActive(orgRes.data.is_active);
       setAllowsPublicData(orgRes.data.allows_public_aggregated_data ?? false);
       setAllowsPatientSignup(orgRes.data.allows_patient_signup ?? false);
+      setAllowsPatientOnlySignup(orgRes.data.allows_patient_only_signup ?? false);
       setTrusts(trustRes.data);
       setInvitations(invRes.data);
       setAccessGrants(accessRes.data);
@@ -241,11 +244,37 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
   };
 
   const handlePatientSignupToggle = async (checked: boolean) => {
+    // The two sign-up settings are mutually exclusive on the server.
+    const turnsOffOther = checked && allowsPatientOnlySignup;
     setAllowsPatientSignup(checked);
+    if (turnsOffOther) setAllowsPatientOnlySignup(false);
     try {
-      await api.patch(`${base}/`, { allows_patient_signup: checked });
+      await api.patch(
+        `${base}/`,
+        turnsOffOther
+          ? { allows_patient_signup: true, allows_patient_only_signup: false }
+          : { allows_patient_signup: checked },
+      );
     } catch {
       setAllowsPatientSignup(!checked);
+      if (turnsOffOther) setAllowsPatientOnlySignup(true);
+    }
+  };
+
+  const handlePatientOnlySignupToggle = async (checked: boolean) => {
+    const turnsOffOther = checked && allowsPatientSignup;
+    setAllowsPatientOnlySignup(checked);
+    if (turnsOffOther) setAllowsPatientSignup(false);
+    try {
+      await api.patch(
+        `${base}/`,
+        turnsOffOther
+          ? { allows_patient_only_signup: true, allows_patient_signup: false }
+          : { allows_patient_only_signup: checked },
+      );
+    } catch {
+      setAllowsPatientOnlySignup(!checked);
+      if (turnsOffOther) setAllowsPatientSignup(true);
     }
   };
 
@@ -518,6 +547,15 @@ export default function OrgDetail({ slug, isStaff, onBack }: OrgDetailProps) {
               className="h-4 w-4 rounded border-gray-300 text-blue-600"
             />
             <span className="text-sm text-gray-700">Allow public demo access</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allowsPatientOnlySignup}
+              onChange={(e) => handlePatientOnlySignupToggle(e.target.checked)}
+              className="h-4 w-4 rounded border-gray-300 text-blue-600"
+            />
+            <span className="text-sm text-gray-700">Allow patient sign-up (own record only)</span>
           </label>
           <button
             onClick={handleSaveSettings}

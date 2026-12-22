@@ -444,6 +444,13 @@ class Command(BaseCommand):
                  'measure class or metric key on any row.',
         )
 
+        parser.add_argument(
+            '--skip-unresolved', action='store_true',
+            help='Do not create a missing row whose proposed concept is not loaded '
+                 '(it would stay without a destination until --update-seeded). '
+                 'What ensure_wearable_mappings runs at deploy (#3317).',
+        )
+
     def handle(self, **options):
         self.seed(self.vocabulary_id, self.metrics, self.categories,
                   self.measure_classes, self.metric_keys, **options)
@@ -457,6 +464,7 @@ class Command(BaseCommand):
         """
         dry_run = options['dry_run']
         update_seeded = options['update_seeded']
+        skip_unresolved = options.get('skip_unresolved', False)
         detail = self.stdout.write if options['verbosity'] >= 1 else (lambda _line: None)
         if label:
             detail(f'{label}:')
@@ -486,7 +494,7 @@ class Command(BaseCommand):
             ).only('concept_id', 'concept_code')
         }
         seed_unit_ids = {c.pk for c in units.values()}
-        created = existed = unresolved = repointed = kept = units_filled = 0
+        created = existed = unresolved = repointed = kept = units_filled = skipped = 0
         source_units_filled = fillable = 0
         described_filled = {'category': 0, 'measure_class': 0, 'metric_key': 0}
         describable = 0
@@ -545,6 +553,18 @@ class Command(BaseCommand):
                     detail(self.style.WARNING(f'  {unusable}: {wanted} for metric {ow_code}'))
                     target = None
                 row = existing.get(ow_code)
+                if row is None and skip_unresolved and unusable == 'Concept not found':
+                    # The vocabulary that holds it is not loaded yet: the row
+                    # waits for it rather than being created without a destination.
+                    skipped += 1
+                    continue
+                if (row is None and skip_unresolved and not no_unit
+                        and UCUM_BY_UNIT.get(unit) and unit_concept is None):
+                    # Same for the unit: the deploy-time load never refills a
+                    # row's unit, so wait for the UCUM concept rather than
+                    # create the row without it (#3338).
+                    skipped += 1
+                    continue
                 if row is None and target and target.pk in locked:
                     # A curator holds this concept (#2390), and the API would
                     # refuse a save that names it. The row is created without
@@ -705,6 +725,9 @@ class Command(BaseCommand):
                 f"{described_filled['measure_class']} measure classes filled, "
                 f"{described_filled['metric_key']} metric keys filled."
             )
+        if skipped:
+            summary += (f' {skipped} not created: their concept is not loaded '
+                        '(--skip-unresolved).')
         if fillable:
             summary += (f' {fillable} existing rows have no unit or source unit; '
                         '--update-seeded would fill them.')

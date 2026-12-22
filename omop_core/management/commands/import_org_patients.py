@@ -26,12 +26,24 @@ The importer:
         numbers exactly.
       * Export keys that no longer exist on PatientRecord are dropped with a
         warning rather than raising, since an export outlives schema changes.
-  - Concept FK values absent from the target Concept table are silently
-    remapped to concept_id=0 ("No matching concept" per OMOP CDM v5.4).
-    The source_value fields that benchmark queries use as fallback are
-    always preserved intact.
+  - A concept id is kept when the target has that concept. An export that
+    carries concept definitions ("concepts", written since episodes were
+    added) is checked by vocabulary and code: a concept the target holds under
+    another id is followed there, and with --create-missing-concepts one the
+    target does not hold at all is created from the export's definition (a
+    concept the source instance created itself is in nobody's vocabulary
+    download). Anything still unresolved is remapped to concept_id=0 ("No
+    matching concept" per OMOP CDM v5.4). The source_value fields that
+    benchmark queries use as fallback are always preserved intact.
   - Cross-table OMOP FKs (e.g. visit_occurrence_id inside ConditionOccurrence)
     are set to NULL to avoid FK violations caused by re-sequenced PKs.
+  - Episodes (lines of therapy) get new ids, and each episode event follows
+    its episode and its clinical row to theirs. An event whose row is not in
+    the export, or whose table is named by a concept the target lacks, is left
+    out and counted. Only the episode and its events travel: a line's
+    assertion and patient-reported detail (TherapyLineAssertion,
+    TherapyLineDetail) are not in an export, so a line asserted with no drug
+    exposures arrives as a header the derivation does not count.
   - PersonLanguageSkill rows whose language_concept is absent from the target
     Concept table are skipped (not critical for benchmarks).
   - Each patient is imported inside its own transaction; a failure for one
@@ -72,9 +84,11 @@ from omop_core.models import (
     VisitOccurrence,
     Vocabulary,
 )
-from omop_core.services.pk import next_pk_batch
+from omop_core.management.commands.export_org_patients import referenced_concept_ids
+from omop_core.services.pk import LOCAL_CONCEPT_MIN_ID, next_pk, next_pk_batch
 from omop_core.services.prolog_cleanup import delete_prolog_data_for_persons
 from omop_core.services.patient_record_service import refresh_patient_record
+from omop_oncology.models import Episode, EpisodeEvent
 from prolog_surveys.models import (
     SurveyAnswer as PrologSurveyAnswer,
     SurveyResponse as PrologSurveyResponse,
@@ -160,46 +174,117 @@ def _ensure_zero_concept():
     )
 
 
-def _collect_concept_ids(patients):
-    """Return the set of all non-zero concept_id integers referenced anywhere
-    in the exported patient list (OMOP rows + Person fields + language_skills).
-    Used to pre-check which concepts need to be remapped to 0.
+def _lookup_row(model, pk_name, pk, name_field, concept_field):
+    model.objects.get_or_create(**{pk_name: pk}, defaults={name_field: pk, concept_field: 0})
+
+
+def _create_concept(concept_id, definition):
+    """Create a concept the target lacks from an export's definition of it."""
+    _lookup_row(Vocabulary, 'vocabulary_id', definition['vocabulary_id'], 'vocabulary_name', 'vocabulary_concept_id')
+    _lookup_row(Domain, 'domain_id', definition['domain_id'], 'domain_name', 'domain_concept_id')
+    _lookup_row(ConceptClass, 'concept_class_id', definition['concept_class_id'],
+                'concept_class_name', 'concept_class_concept_id')
+    return Concept.objects.create(
+        concept_id=concept_id,
+        concept_name=definition['concept_name'],
+        domain_id=definition['domain_id'],
+        vocabulary_id=definition['vocabulary_id'],
+        concept_class_id=definition['concept_class_id'],
+        standard_concept=definition.get('standard_concept'),
+        concept_code=definition['concept_code'],
+        valid_start_date='1970-01-01',
+        valid_end_date='2099-12-31',
+        # A local mint is marked as one. A concept of a released vocabulary is
+        # left unmarked, as a vocabulary load leaves it, so a later load still
+        # treats it as its own.
+        source='HealthKey' if _is_local_mint(concept_id, definition['vocabulary_id']) else None,
+    )
+
+
+def _is_local_mint(concept_id, vocabulary_id):
+    return concept_id >= LOCAL_CONCEPT_MIN_ID or str(vocabulary_id).lower().startswith('phrame-')
+
+
+_DEFINITION_KEYS = ('vocabulary_id', 'concept_code', 'concept_name', 'domain_id', 'concept_class_id')
+
+
+def resolve_concepts(concept_ids, definitions, create_missing=False, write=True):
+    """Map each exported concept id to the id of the same concept here.
+
+    Returns ``(concept_map, report)``. ``concept_map`` holds only the ids that
+    change: to this instance's id for the concept, or to 0 when it has none.
+    ``definitions`` is the export's ``concepts`` object; an export without one
+    is resolved by id alone, as every export was before it existed.
     """
-    ids = set()
-    for patient in patients:
-        person_data = patient.get('person') or {}
-        for k, v in person_data.items():
-            if k.endswith('_concept_id') and isinstance(v, int) and v > 0:
-                ids.add(v)
+    here = {
+        row[0]: (row[1], row[2])
+        for row in Concept.objects.filter(concept_id__in=concept_ids)
+        .values_list('concept_id', 'vocabulary_id', 'concept_code')
+    }
+    unresolved = {}
+    for concept_id in concept_ids:
+        definition = definitions.get(str(concept_id))
+        complete = isinstance(definition, dict) and all(definition.get(key) for key in _DEFINITION_KEYS)
+        if concept_id in here and (
+                not complete or here[concept_id] == (definition['vocabulary_id'], definition['concept_code'])):
+            continue
+        unresolved[concept_id] = definition if complete else None
 
-        omop = patient.get('omop') or {}
-        for rows in omop.values():
-            if isinstance(rows, dict):
-                rows = [rows]
-            elif not isinstance(rows, list):
-                continue
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                for k, v in row.items():
-                    if k.endswith('_concept_id') and isinstance(v, int) and v > 0:
-                        ids.add(v)
+    by_identity = {}
+    wanted = {(d['vocabulary_id'], d['concept_code']) for d in unresolved.values() if d}
+    if wanted:
+        candidates = Concept.objects.filter(
+            vocabulary_id__in={vocabulary for vocabulary, _code in wanted},
+            concept_code__in={code for _vocabulary, code in wanted},
+        ).values_list('concept_id', 'vocabulary_id', 'concept_code', 'standard_concept', 'invalid_reason')
+        # A code can have a retired twin: prefer the standard, valid row, then the lowest id.
+        for concept_id, vocabulary, code, standard, invalid in sorted(
+                candidates, key=lambda row: (row[3] != 'S', bool(row[4]), row[0])):
+            if (vocabulary, code) in wanted:
+                by_identity.setdefault((vocabulary, code), concept_id)
 
-        for ls in patient.get('language_skills') or []:
-            if isinstance(ls, dict):
-                v = ls.get('language_concept_id')
-                if isinstance(v, int) and v > 0:
-                    ids.add(v)
+    concept_map = {}
+    report = {'followed': 0, 'created': 0, 'unmatched': 0}
+    to_create = []
+    for concept_id, definition in unresolved.items():
+        local = by_identity.get((definition['vocabulary_id'], definition['concept_code'])) if definition else None
+        if local is not None:
+            concept_map[concept_id] = local
+            report['followed'] += 1
+        elif definition and create_missing:
+            to_create.append((concept_id, definition))
+        else:
+            concept_map[concept_id] = 0
+            report['unmatched'] += 1
 
-    return ids
+    # A concept is created under its exported id when that id is free here, so
+    # a reference by id (a benchmark's constant) still finds it. Those go
+    # first: an id drawn for a concept whose exported id is taken is then above
+    # every id this export names.
+    for concept_id, definition in sorted(to_create, key=lambda item: (item[0] in here, item[0])):
+        identity = (definition['vocabulary_id'], definition['concept_code'])
+        if identity in by_identity:   # a second exported id for a concept just created
+            concept_map[concept_id] = by_identity[identity]
+            report['followed'] += 1
+            continue
+        report['created'] += 1
+        new_id = concept_id
+        if write:
+            if concept_id in here:
+                new_id = next_pk(Concept, 'concept_id')
+            _create_concept(new_id, definition)
+        by_identity[identity] = new_id
+        if new_id != concept_id:
+            concept_map[concept_id] = new_id
+    return concept_map, report
 
 
 def _remap_concepts(row_dict, concept_map):
-    """Return a copy of row_dict with missing concept_ids replaced by 0."""
+    """Return a copy of row_dict with each concept id as this instance holds it (0 when it does not)."""
     out = {}
     for k, v in row_dict.items():
         if k.endswith('_concept_id') and isinstance(v, int) and v in concept_map:
-            out[k] = 0
+            out[k] = concept_map[v]
         else:
             out[k] = v
     return out
@@ -216,7 +301,7 @@ def _build_omop_row(row, pk_field, new_pk, new_person_id, concept_map, null_fiel
         elif k in null_fields:
             cleaned[k] = None
         elif k.endswith('_concept_id') and isinstance(v, int) and v in concept_map:
-            cleaned[k] = 0
+            cleaned[k] = concept_map[v]
         else:
             cleaned[k] = v
     return cleaned
@@ -279,6 +364,16 @@ class Command(BaseCommand):
             '--dry-run',
             action='store_true',
             help='Parse and validate without writing anything to the database.',
+        )
+        parser.add_argument(
+            '--create-missing-concepts',
+            action='store_true',
+            help=(
+                'Create a concept this database lacks from the definition the export '
+                'carries, instead of remapping its rows to concept 0. For a cohort that '
+                'uses concepts its source instance created itself, which no vocabulary '
+                'download supplies. Needs an export that carries "concepts".'
+            ),
         )
         parser.add_argument(
             '--snapshot-patient-record',
@@ -385,28 +480,35 @@ class Command(BaseCommand):
         # 4. Pre-check concept references
         # ------------------------------------------------------------------
         self.stdout.write('Scanning concept references...')
-        all_concept_ids = _collect_concept_ids(patients)
+        all_concept_ids = referenced_concept_ids(patients)
+        definitions = export.get('concepts') or {}
         self.stdout.write(f'  {len(all_concept_ids):,} distinct concept_id(s) referenced')
-
-        if all_concept_ids and not dry_run:
-            existing_cids = set(
-                Concept.objects
-                .filter(concept_id__in=all_concept_ids)
-                .values_list('concept_id', flat=True)
+        if options['create_missing_concepts'] and not definitions:
+            raise CommandError(
+                '--create-missing-concepts needs an export that carries concept definitions '
+                '("concepts"); this file has none. Export it again with the current export_org_patients.'
             )
-            missing_cids = all_concept_ids - existing_cids
-            if missing_cids:
-                self.stdout.write(
-                    self.style.WARNING(
-                        f'  {len(missing_cids):,} concept(s) absent from target DB '
-                        f'— will be remapped to concept_id=0'
-                    )
-                )
-        else:
-            missing_cids = set()
 
-        # concept_map: {concept_id → 0} for every concept missing in target DB
-        concept_map = {cid: 0 for cid in missing_cids}
+        # concept_map: exported id -> this database's id for the concept, or 0
+        # when it has none. Ids that are the same here are not in it.
+        self._events_dropped = 0
+        self._events_unresolved = 0
+        concept_map, resolved = resolve_concepts(
+            all_concept_ids, definitions,
+            create_missing=options['create_missing_concepts'], write=not dry_run,
+        )
+        if resolved['followed']:
+            self.stdout.write(f'  {resolved["followed"]:,} concept(s) held here under another id; rows follow them')
+        if resolved['created']:
+            verb = 'would be created' if dry_run else 'created'
+            self.stdout.write(self.style.WARNING(
+                f'  {resolved["created"]:,} concept(s) absent from target DB {verb} from the export\'s definitions'))
+        if resolved['unmatched']:
+            hint = (' (pass --create-missing-concepts to create them from the export instead)'
+                    if definitions and not options['create_missing_concepts'] else '')
+            self.stdout.write(self.style.WARNING(
+                f'  {resolved["unmatched"]:,} concept(s) absent from target DB '
+                f'— will be remapped to concept_id=0{hint}'))
         self.stdout.write('')
 
         # ------------------------------------------------------------------
@@ -469,6 +571,16 @@ class Command(BaseCommand):
         self.stdout.write(f'  Replaced          : {counts["replaced"]:>8,}')
         self.stdout.write(f'  Skipped (exists)  : {counts["skipped"]:>8,}')
         self.stdout.write(f'  Errors            : {counts["errors"]:>8,}')
+        if self._events_dropped:
+            self.stdout.write(self.style.WARNING(
+                f'  Episode events left out: {self._events_dropped:,} name a row that is not in the export.'
+            ))
+        if self._events_unresolved:
+            self.stdout.write(self.style.WARNING(
+                f'  Episode events left out: {self._events_unresolved:,} name their table by a concept this '
+                'database does not hold, so their lines of therapy have no composition. Load the vocabulary, '
+                'or pass --create-missing-concepts, and import again with --replace.'
+            ))
         if self._survey_versions_missing:
             self.stdout.write(self.style.WARNING(
                 '  Survey responses skipped: this deployment has no '
@@ -505,6 +617,10 @@ class Command(BaseCommand):
             # PROlog responses PROTECT their participant, so they have to go
             # before the Person does — see omop_core.services.prolog_cleanup.
             delete_prolog_data_for_persons([old_pid])
+            # An episode event holds its episode's id as a bare number, so the
+            # cascade below would leave it behind.
+            EpisodeEvent.objects.filter(
+                episode_id__in=Episode.objects.filter(person_id=old_pid).values('episode_id')).delete()
             existing.delete()   # cascade: OMOP rows + PatientRecord
             was_replaced = True
 
@@ -519,6 +635,7 @@ class Command(BaseCommand):
         person.save()
 
         # ---- OMOP tables ----
+        new_ids = {}   # export list -> {exported pk: pk here}, for the episode events below
         for export_key, Model, pk_field, null_fields in _OMOP_TABLES:
             rows = omop_data.get(export_key)
             if not rows:
@@ -532,12 +649,48 @@ class Command(BaseCommand):
                 for row, new_pk in zip(rows, new_pks)
             ]
             Model.objects.bulk_create(instances, batch_size=500)
+            new_ids[export_key] = {row.get(pk_field): new_pk for row, new_pk in zip(rows, new_pks)}
+
+        # ---- Episodes and their events ----
+        # An episode's id changes here, and so does the id of every row an
+        # event names, so both ends of an event are followed to their new ids.
+        episodes = [row for row in (omop_data.get('episodes') or []) if isinstance(row, dict)]
+        if episodes:
+            episode_ids = dict(zip(
+                (row.get('episode_id') for row in episodes),
+                next_pk_batch(Episode, 'episode_id', len(episodes)),
+            ))
+            Episode.objects.bulk_create([
+                Episode(**{
+                    **_build_omop_row(row, 'episode_id', episode_ids[row.get('episode_id')],
+                                      new_pid, concept_map, ()),
+                    'episode_parent_id': episode_ids.get(row.get('episode_parent_id')),
+                })
+                for row in episodes
+            ], batch_size=500)
+            events = []
+            for event in omop_data.get('episode_events') or []:
+                if not isinstance(event, dict):
+                    continue
+                episode_id = episode_ids.get(event.get('episode_id'))
+                event_id = new_ids.get(event.get('event_table'), {}).get(event.get('event_id'))
+                field = event.get('episode_event_field_concept_id')
+                field = concept_map.get(field, field)
+                if episode_id is None or event_id is None:
+                    self._events_dropped += 1
+                    continue
+                if not field:
+                    self._events_unresolved += 1
+                    continue
+                events.append(EpisodeEvent(
+                    episode_id=episode_id, event_id=event_id, episode_event_field_concept_id=field))
+            EpisodeEvent.objects.bulk_create(events, batch_size=500)
 
         # ---- Death (person_id is the PK — no sequence needed) ----
         death_data = omop_data.get('death')
         if isinstance(death_data, dict):
             cleaned = {
-                k: (0 if k.endswith('_concept_id') and isinstance(v, int) and v in concept_map else v)
+                k: (concept_map[v] if k.endswith('_concept_id') and isinstance(v, int) and v in concept_map else v)
                 for k, v in death_data.items()
                 if k != 'person_id'
             }
@@ -547,8 +700,9 @@ class Command(BaseCommand):
         for ls in patient.get('language_skills') or []:
             if not isinstance(ls, dict):
                 continue
-            lang_cid = ls.get('language_concept_id')
-            if lang_cid and not Concept.objects.filter(concept_id=lang_cid).exists():
+            exported_cid = ls.get('language_concept_id')
+            lang_cid = concept_map.get(exported_cid, exported_cid)
+            if exported_cid and (not lang_cid or not Concept.objects.filter(concept_id=lang_cid).exists()):
                 continue  # skip unknown language concepts
             # skill_level is part of the identity now -- a person holds one row
             # per capability -- and the column is CHECK-constrained, so an

@@ -1,7 +1,7 @@
 """The Oura Ring export parser (#2889): file names, columns, aggregation, limits."""
 import io
 import zipfile
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -48,7 +48,6 @@ def test_activity_columns_become_daily_metrics():
     values = by_metric(parse_oura_export(ACTIVITY.encode(), 'dailyactivity.csv'))
     assert values == {
         ('steps', date(2024, 7, 1)): 8200.0,
-        ('active_minutes', date(2024, 7, 1)): 40.0,       # (600 + 1800) s
         ('active_energy', date(2024, 7, 1)): 410.0,
     }
 
@@ -195,3 +194,90 @@ def test_equivalent_walking_distance_is_stored_in_km():
     values = by_metric(parse_oura_export(rows.encode(), 'dailyactivity.csv'))
     assert values[('distance', date(2024, 7, 1))] == 6.5
     assert ('distance', date(2024, 7, 2)) not in values
+
+
+def test_efficiency_energy_temperature_and_breathing_are_read_once_a_day():
+    day = date(2026, 11, 20)
+    values = by_metric(oura_parser.samples_from_documents({
+        'activity': [{'day': '2026-11-20', 'steps': 5000, 'active_calories': 400, 'total_calories': 2500}],
+        'sleep': [
+            {'day': '2026-11-20', 'type': 'long_sleep', 'total_sleep_duration': 27000, 'efficiency': 88},
+            {'day': '2026-11-20', 'type': 'late_nap', 'total_sleep_duration': 1800, 'efficiency': 60},
+        ],
+        'readiness': [{'day': '2026-11-20', 'temperature_deviation': -0.35, 'score': 80}],
+        'spo2': [{'day': '2026-11-20', 'spo2_percentage': {'average': 97.1}, 'breathing_disturbance_index': 0}],
+    }))
+    assert values[('total_energy', day)] == 2500.0
+    # The longest session's own, not the nap's and not an average of the two.
+    assert values[('sleep_efficiency', day)] == 88.0
+    assert values[('skin_temperature_deviation', day)] == -0.35
+    # A quiet night is a 0, not a missing figure.
+    assert values[('breathing_disturbance_index', day)] == 0.0
+    assert ('skin_temperature', day) not in values
+
+
+def test_a_readiness_row_without_a_temperature_gives_none():
+    assert by_metric(oura_parser.samples_from_documents(
+        {'readiness': [{'day': '2026-11-20', 'score': 80, 'temperature_deviation': None}]})) == {}
+
+
+def _activity(day, total, stamp=None):
+    row = {'day': day, 'steps': 5000, 'active_calories': 300, 'total_calories': total}
+    if stamp:
+        row['timestamp'] = stamp
+    return row
+
+
+def _energy(docs, **kw):
+    out = {}
+    for sample in oura_parser.samples_from_documents(docs, **kw):
+        if sample.metric_key in ('total_energy', 'basal_energy'):
+            out.setdefault(sample.metric_key, set()).add(sample.date)
+    return out
+
+
+def test_the_open_day_holds_back_total_and_basal_energy_but_not_activity():
+    docs = {'activity': [_activity('2026-12-18', 2400, '2026-12-18T00:00:00+00:00'),
+                         _activity('2026-12-19', 800, '2026-12-19T00:00:00+00:00')]}
+    now = datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc)
+    got = _energy(docs, today=date(2026, 12, 19), now=now)
+    assert got == {'total_energy': {date(2026, 12, 18)}, 'basal_energy': {date(2026, 12, 18)}}
+    steps = {s.date for s in oura_parser.samples_from_documents(docs, today=date(2026, 12, 19), now=now)
+             if s.metric_key == 'steps'}
+    assert date(2026, 12, 19) in steps
+
+
+def test_the_wearers_zone_decides_which_day_is_open_not_the_servers_utc_date():
+    # 22:00 on 18 Dec in California is 06:00 UTC on the 19th: the open day is the 18th.
+    docs = {'activity': [_activity('2026-12-17', 2300, '2026-12-17T00:00:00-08:00'),
+                         _activity('2026-12-18', 900, '2026-12-18T00:00:00-08:00')]}
+    now = datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
+    got = _energy(docs, today=date(2026, 12, 19), now=now)
+    assert got['total_energy'] == {date(2026, 12, 17)}
+    # 08:00 on the 19th in Sydney is 21:00 UTC on the 18th: the open day is the 19th.
+    docs = {'activity': [_activity('2026-12-18', 2500, '2026-12-18T00:00:00+11:00'),
+                         _activity('2026-12-19', 700, '2026-12-19T00:00:00+11:00')]}
+    now = datetime(2026, 12, 18, 21, 0, tzinfo=timezone.utc)
+    got = _energy(docs, today=date(2026, 12, 18), now=now)
+    assert got['total_energy'] == {date(2026, 12, 18)}
+
+
+def test_without_a_zone_only_the_newest_day_near_today_is_held_back():
+    docs = {'activity': [_activity('2026-12-17', 2300), _activity('2026-12-18', 2400),
+                         _activity('2026-12-19', 800)]}
+    assert _energy(docs, today=date(2026, 12, 19))['total_energy'] == {date(2026, 12, 17), date(2026, 12, 18)}
+    # Newest day far from today (a backfill): nothing is open.
+    old = {'activity': [_activity('2026-11-01', 2300), _activity('2026-11-02', 2400)]}
+    assert _energy(old, today=date(2026, 12, 19))['total_energy'] == {date(2026, 11, 1), date(2026, 11, 2)}
+
+
+def test_a_file_import_without_today_keeps_every_day():
+    docs = {'activity': [_activity('2026-12-19', 800, '2026-12-19T00:00:00+00:00')]}
+    assert _energy(docs) == {'total_energy': {date(2026, 12, 19)}, 'basal_energy': {date(2026, 12, 19)}}
+
+
+def test_a_day_after_today_is_held_back_too():
+    docs = {'activity': [_activity('2026-12-18', 2400, '2026-12-18T00:00:00+00:00'),
+                         _activity('2026-12-20', 300, '2026-12-20T00:00:00+00:00')]}
+    now = datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc)
+    assert _energy(docs, today=date(2026, 12, 19), now=now)['total_energy'] == {date(2026, 12, 18)}

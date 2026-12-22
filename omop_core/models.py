@@ -83,6 +83,15 @@ class Organization(models.Model):
         default=False,
         help_text="When true, patients may self-register via the org's public page.",
     )
+    allows_patient_only_signup = models.BooleanField(
+        default=False,
+        help_text="When true, anyone may self-register as a patient of this org "
+                  "(listed in the sign-up directory the mobile apps read) and "
+                  "receives ONLY the 'patient' role: their own record, never the "
+                  "org's other patients. Safe for a real org, unlike "
+                  "allows_patient_signup (public demo), which makes every signup "
+                  "a doctor. The two are mutually exclusive.",
+    )
     requires_signup_declarations = models.BooleanField(
         default=False,
         help_text="When true, a member accepting an invitation to a record of this org must "
@@ -3657,8 +3666,9 @@ class WhoopConnection(models.Model):
 
     The patient approved this deployment's WHOOP app on WHOOP's consent page.
     The server then reads their days from WHOOP's API when they open the
-    Wearables tab or press Sync (``omop_core/services/whoop_oauth.py``), as it
-    does an Oura account's: nothing is pushed, so there is no account id to
+    Wearables tab or press Sync, and every few hours in the background
+    (``omop_core/services/whoop_oauth.py``), as it does an Oura account's:
+    nothing is pushed, so there is no account id to
     route by and no uniqueness to hold beyond one connection per record.
 
     The tokens are stored encrypted under the wearable token key
@@ -3809,7 +3819,9 @@ class OpenWearablesDay(models.Model):
     and, while the day is open, the short key and value of each record counted
     (``seen``): a repeat is then harmless, and a record a Health Connect
     writer updated in place moves the total by the difference. No record's
-    time is kept.
+    time is kept, except for the night's sleep spans (``sleep_awake``,
+    ``sleep_time_in_bed`` and the internal ``sleep_night_asleep``), whose
+    ``seen`` values are ``[start, end, source]`` so overlaps count once (#3309).
 
     A day nothing more is expected for is closed (``close_idle_days``): its
     keys are dropped and later records for it are ignored, so the keys do not
@@ -3824,6 +3836,11 @@ class OpenWearablesDay(models.Model):
     total = models.FloatField(default=0)
     count = models.PositiveIntegerField(default=0)
     seen = models.JSONField(default=dict, blank=True)
+    #: ``{source: [total, count]}``: what each writer (iPhone, watch, a ring that
+    #: writes into Health) sent for the day. A cumulative metric's day value is
+    #: the largest of these, not their sum. A day counted before sources were
+    #: kept is empty here, and its ``total`` stands.
+    by_source = models.JSONField(default=dict, blank=True)
     closed = models.BooleanField(default=False)
     updated_at = models.DateTimeField(default=timezone.now)
 
@@ -3839,6 +3856,44 @@ class OpenWearablesDay(models.Model):
 
     def __str__(self):
         return f'{self.device_type} {self.metric_key} {self.day} of connection {self.connection_id}'
+
+
+class WearableWorkout(models.Model):
+    """One recorded activity from one device: a run, a ride, a strength session.
+
+    The day totals (``workout_minutes``, ``workout_count``) are what the
+    Wearables tab averages; this keeps the sessions behind them so the
+    Workouts tab can list them. One row per ``(person, source, external_id)``,
+    so a sync sent again, or read again from the provider, updates the row
+    instead of adding one.
+
+    System data: never copied between instances, and it goes with the person.
+    """
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='wearable_workouts')
+    #: The device vocabulary the Wearables tab names a source by: Apple,
+    #: HealthConnect, Garmin, Oura, Whoop.
+    source = models.CharField(max_length=20)
+    external_id = models.CharField(max_length=128)
+    activity_type = models.CharField(max_length=64, default='other')
+    title = models.CharField(max_length=200, blank=True, default='')
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    duration_minutes = models.FloatField()
+    distance_km = models.FloatField(null=True, blank=True)
+    active_energy_kcal = models.FloatField(null=True, blank=True)
+    avg_heart_rate = models.FloatField(null=True, blank=True)
+    max_heart_rate = models.FloatField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'wearable_workout'
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'source', 'external_id'], name='uq_wearable_workout'),
+        ]
+        indexes = [models.Index(fields=['person', '-start'], name='ix_wearable_workout_person')]
+
+    def __str__(self):
+        return f'{self.source} {self.activity_type} {self.start:%Y-%m-%d %H:%M} of person {self.person_id}'
 
 
 class TherapyHistoryAttestation(models.Model):
@@ -3934,7 +3989,8 @@ class PatientRecord(models.Model):
     # Disease information
     disease = models.TextField(blank=True, null=True)
     stage = models.TextField(blank=True, null=True)
-    karnofsky_performance_score = models.IntegerField(blank=True, null=True, default=100)
+    # No default: an unassessed patient has no Karnofsky score, not a perfect one.
+    karnofsky_performance_score = models.IntegerField(blank=True, null=True)
     ecog_performance_status = models.IntegerField(blank=True, null=True)
     no_other_active_malignancies = models.BooleanField(blank=True, null=True, default=None)
     active_malignancies = models.JSONField(
@@ -3942,7 +3998,10 @@ class PatientRecord(models.Model):
         help_text="List of currently active malignancies",
     )
     no_pre_existing_conditions = models.BooleanField(blank=True, null=True)
-    preexisting_conditions = models.JSONField(blank=True, null=True, default=list, help_text="List of pre-existing condition categories from PreExistingConditionCategory vocabulary")
+    # Null is "not recorded"; an empty list is a recorded "none". The active
+    # formula for no_pre_existing_conditions (@count(...) == 0) is null for a null
+    # list, so the default must not be an empty list.
+    preexisting_conditions = models.JSONField(blank=True, null=True, default=None, help_text="List of pre-existing condition categories from PreExistingConditionCategory vocabulary")
     peripheral_neuropathy_grade = models.IntegerField(blank=True, null=True)
 
     # Cancer-specific fields
@@ -4266,8 +4325,9 @@ class PatientRecord(models.Model):
     monoclonal_protein_serum = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
     monoclonal_protein_urine = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
     lactate_dehydrogenase_level = models.IntegerField(blank=True, null=True)
-    pulmonary_function_test_result = models.BooleanField(blank=False, null=False, default=False)
-    bone_imaging_result = models.BooleanField(blank=False, null=False, default=False)
+    # Nullable: no recorded result is unknown, not a negative answer.
+    pulmonary_function_test_result = models.BooleanField(blank=True, null=True, default=None)
+    bone_imaging_result = models.BooleanField(blank=True, null=True, default=None)
     # Values like 4.2% are routine and 60% is a decision point.
     clonal_plasma_cells = models.DecimalField(decimal_places=2, max_digits=6, blank=True, null=True, help_text="Clonal plasma cells in bone marrow (%)")
     ejection_fraction = models.IntegerField(blank=True, null=True)
@@ -4276,10 +4336,12 @@ class PatientRecord(models.Model):
     consent_capability = models.BooleanField(help_text="Does the patient have cognitive ability to consent?", blank=True, null=True, default=None)
     caregiver_availability_status = models.BooleanField(help_text="Is there an available caregiver for the patient?", blank=True, null=True, default=None)
     contraceptive_use = models.BooleanField(help_text="Does the patient use contraceptives?", blank=True, null=True, default=None)
-    no_pregnancy_or_lactation_status = models.BooleanField(help_text="Does the patient self assess as not pregnant or lactating?", blank=False, null=False, default=True)
-    pregnancy_test_result = models.BooleanField(help_text="Does the female patient of childbearing age have a negative test result for pregnancy?", blank=False, null=False, default=False)
+    # These two are nullable together: an active formula writes the first from
+    # the second, and it yields null for a null input.
+    no_pregnancy_or_lactation_status = models.BooleanField(help_text="Does the patient self assess as not pregnant or lactating?", blank=True, null=True, default=None)
+    pregnancy_test_result = models.BooleanField(help_text="Does the female patient of childbearing age have a negative test result for pregnancy?", blank=True, null=True, default=None)
     no_mental_health_disorder_status = models.BooleanField(help_text="Does the patient have a mental health disorder?", blank=True, null=True, default=None)
-    no_concomitant_medication_status = models.BooleanField(help_text="Does the patient have concomitant medication?", blank=False, null=False, default=True)
+    no_concomitant_medication_status = models.BooleanField(help_text="Does the patient have concomitant medication?", blank=True, null=True, default=None)
     concomitant_medication_details = models.CharField(max_length=255, help_text="Details about the patient's concomitant medications", blank=True, null=True)
     
     # Behavior tab - Lifestyle Factors
@@ -4328,7 +4390,7 @@ class PatientRecord(models.Model):
     pregnancy_test_date = models.DateField(blank=True, null=True, help_text="Pregnancy Test Date")
     pregnancy_test_result_value = models.CharField(max_length=50, blank=True, null=True, help_text="Pregnancy Test Result (Positive/Negative)")
 
-    no_tobacco_use_status = models.BooleanField(help_text="Does the patient use tobacco?", blank=False, null=False, default=True)
+    no_tobacco_use_status = models.BooleanField(help_text="Does the patient use tobacco?", blank=True, null=True, default=None)
     tobacco_use_details = models.CharField(max_length=255, help_text="Details about the patient's tobacco use", blank=True, null=True)
     no_substance_use_status = models.BooleanField(help_text="Does the patient use substances?", blank=True, null=True, default=None)
     substance_use_details = models.CharField(max_length=255, help_text="Details about the patient's substance use", blank=True, null=True)
@@ -4385,14 +4447,14 @@ class PatientRecord(models.Model):
     body_fat_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body fat percentage over last 30 days (%)")
     systolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean systolic blood pressure from a cuff over last 30 days (mmHg)")
     diastolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean diastolic blood pressure from a cuff over last 30 days (mmHg)")
-    activity_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean daily medium and high activity time from movement (Oura) over last 30 days (minutes)")
-    sleep_latency_min_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean time to fall asleep over last 30 days (minutes)")
     time_in_bed_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly time in bed over last 30 days (hours)")
     body_water_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body water percentage from a scale over last 30 days (%)")
     muscle_mass_kg_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean muscle mass from a scale over last 30 days (kg)")
     bone_mass_kg_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean bone mass from a scale over last 30 days (kg)")
-    body_height_cm_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean body height a device reported over last 30 days (cm)")
     workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
+    sleep_efficiency_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly sleep efficiency (time asleep as a share of time in bed) over last 30 days (%)")
+    total_energy_per_day_30d = models.DecimalField(max_digits=6, decimal_places=0, blank=True, null=True, help_text="Mean daily total energy expenditure, resting and active, over last 30 days (kcal)")
+    skin_temp_deviation_avg_30d = models.DecimalField(max_digits=4, decimal_places=2, blank=True, null=True, help_text="Mean nightly skin temperature against the wearer's own baseline over last 30 days (degrees Celsius, negative when below it)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)

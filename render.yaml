@@ -246,8 +246,14 @@ services:
           name: promop-staging-redis
           type: keyvalue
           property: connectionString
+      # Kept in the dashboard, as on production: staging also answers on a
+      # custom domain (the one a patient's phone syncs to), and this public
+      # file names no hostnames. A value here is put back by every Blueprint
+      # sync, which dropped the custom domain and made every request to it a
+      # 400. The service's own onrender.com hostname needs no entry: settings
+      # add RENDER_EXTERNAL_HOSTNAME.
       - key: ALLOWED_HOSTS
-        value: promop-staging.onrender.com
+        sync: false
       # The phr installation that signs in against staging's accounts
       # (family auth, phr#43) calls the API and loads the remote from its origin.
       - key: CORS_ALLOWED_ORIGINS

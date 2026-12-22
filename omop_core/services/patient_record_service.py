@@ -76,7 +76,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 32
+DERIVATION_VERSION = 34
 
 # Therapy-line assertions the FHIR import stores as Measurement rows.
 _THERAPY_INTENT_CODE = '104803-2'          # Therapeutic intent [Interpretation]
@@ -100,20 +100,11 @@ DERIVED_LANGUAGE_FIELDS = frozenset({
 from omop_core.derived_fields import _OMOP_DERIVED_FIELDS
 from omop_core.services.genomics_catalog import patient_fields as _genomic_patient_fields
 
-PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
-    # DOB precision is projected from Person's partial birth-date components,
-    # alongside the date itself; neither is an unmapped clinical attribute.
-    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'ethnicity', 'languages_skills',
-    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
-    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
-    # by _flatten_language_capabilities, so they are read-only over the API:
-    # a PATCH would be silently overwritten by the next refresh.
-    'english_speak', 'english_read', 'english_write', 'english_understand',
-    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
-    # These are populated by section extractors but are not cleared before a
-    # refresh (mostly because they carry structured / negative findings). They
-    # nevertheless originate from OMOP facts and must not become writable
-    # projection exceptions merely because they are absent from the reset list.
+# Populated by section extractors but not cleared before a refresh (mostly
+# because they carry structured / negative findings). They nevertheless
+# originate from OMOP facts and must not become writable projection exceptions
+# merely because they are absent from the reset list.
+EXTRACTOR_FILLED_NOT_CLEARED_FIELDS = frozenset({
     'autoimmune_cytopenias_refractory_to_steroids',
     'clonal_b_lymphocyte_count', 'clonal_bone_marrow_b_lymphocytes',
     'concomitant_medication_details',
@@ -124,10 +115,14 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     'measurable_disease_imwg', 'measurable_disease_iwcll',
     'protein_expressions', 'richter_transformation', 'tobacco_use_details',
     'tp53_disruption',
-    # These clinical projection columns include pending OMOP derivations.
-    # API editability is determined by the write descriptor; this registry
-    # records derivation coverage. See field_concept_mapping_architecture.md and
-    # docs/patient-record-first-writes.md.
+})
+
+# Clinical projection columns whose OMOP derivation is pending: no extractor
+# fills them, so a stored value is whatever was entered or imported.
+# API editability is determined by the write descriptor; this registry
+# records derivation coverage. See field_concept_mapping_architecture.md and
+# docs/patient-record-first-writes.md.
+PENDING_DERIVATION_FIELDS = frozenset({
     'no_other_active_malignancies', 'preexisting_conditions', 'myeloma_type',
     'progression', 'condition_code_icd_10', 'condition_code_snomed_ct',
     'supportive_therapies', 'supportive_therapy_date',
@@ -143,6 +138,18 @@ PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset(
     # patient-described, written to PatientRecord until concepts are curated.
     'disease_management', 'disease_status', 'care_setting',
 })
+
+PATIENT_RECORD_OMOP_MAPPED_FIELDS = frozenset(_OMOP_DERIVED_FIELDS) | frozenset({
+    # DOB precision is projected from Person's partial birth-date components,
+    # alongside the date itself; neither is an unmapped clinical attribute.
+    'date_of_birth', 'date_of_birth_precision', 'gender', 'race', 'ethnicity', 'languages_skills',
+    'country', 'region', 'city', 'postal_code', 'latitude', 'longitude',
+    # Flattened language capabilities (#827). Derived from PersonLanguageSkill
+    # by _flatten_language_capabilities, so they are read-only over the API:
+    # a PATCH would be silently overwritten by the next refresh.
+    'english_speak', 'english_read', 'english_write', 'english_understand',
+    'spanish_speak', 'spanish_read', 'spanish_write', 'spanish_understand',
+}) | EXTRACTOR_FILLED_NOT_CLEARED_FIELDS | PENDING_DERIVATION_FIELDS
 
 
 # LOINC code → (PatientRecord field name, coercion function)
@@ -879,7 +886,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     conditions = list(
         ConditionOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, is_erroneous=False)
         .select_related('condition_concept', 'condition_status_concept')
         .order_by('-condition_start_date')
     )
@@ -891,7 +898,7 @@ def _build_snapshot(person: Person) -> OmopSnapshot:
     )
     procedures = list(
         ProcedureOccurrence.objects
-        .filter(person=person)
+        .filter(person=person, is_erroneous=False)
         .select_related('procedure_concept')
         .order_by('-procedure_date')
     )
@@ -1958,7 +1965,12 @@ _DESCENDANT_CACHE: dict[str, set[int] | None] = {}
 
 
 def clear_descendant_cache() -> None:
-    """Clear the SNOMED descendant cache (for tests)."""
+    """Clear the SNOMED descendant cache.
+
+    Called by vocabulary loaders after a successful load so that the next
+    derivation reads fresh hierarchy from the database.  Also called by
+    tests between cases to prevent cross-test pollution.
+    """
     _DESCENDANT_CACHE.clear()
 
 
@@ -1971,7 +1983,10 @@ def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
     than treating an incomplete vocabulary load as a negative finding.
 
     Results are cached at module level because the SNOMED hierarchy is static
-    within a vocabulary release.
+    within a vocabulary release.  A miss (vocabulary not yet loaded) is
+    intentionally *not* cached so that a later vocabulary load is picked up
+    without a process restart; ``clear_descendant_cache()`` is called by the
+    vocabulary loaders once the concepts are committed.
     """
     if root_code in _DESCENDANT_CACHE:
         return _DESCENDANT_CACHE[root_code]
@@ -1987,7 +2002,6 @@ def _active_condition_descendant_ids(root_code: str) -> set[int] | None:
         .first()
     )
     if root is None:
-        _DESCENDANT_CACHE[root_code] = None
         return None
     descendants = set(
         ConceptAncestor.objects.filter(ancestor_concept_id=root.concept_id)
@@ -3020,8 +3034,8 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
     data['line_of_therapy'] = str(max(bounds))
 
 
-# The source value the Oura sync files the profile's height under.
-PROFILE_HEIGHT_SOURCE = 'oura_height'
+# The source value the Oura sync used to file the profile's height under.
+PROFILE_HEIGHT_SOURCE = 'oura_height'  # no longer written; rows stored earlier stay
 
 
 def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -3192,7 +3206,16 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     snapshot = snapshot or _build_snapshot(person)
 
     # Use index lookups instead of building filtered sublists
-    pdl1_test = _first_by_code(snapshot, '83052-1')
+    # A row is found by its concept code, else by a LOINC source value: an
+    # import into an instance whose vocabulary lacks the concept stores it at
+    # concept 0 with the code in measurement_source_value (_measurement_code).
+    # Both are read and the newest wins, so an older row that resolved its
+    # concept does not hide a newer one that did not.
+    def _latest_coded(code):
+        rows = _union_by_code_and_source(snapshot, [code])
+        return max(rows, key=_fact_recency_key) if rows else None
+
+    pdl1_test = _latest_coded('83052-1')
     if pdl1_test:
         data['pd_l1_tumor_cells'] = int(pdl1_test.value_as_number) if pdl1_test.value_as_number else None
         data['pd_l1_assay'] = pdl1_test.value_source_value
@@ -3226,21 +3249,21 @@ def _get_biomarker_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             return 'Equivocal'
         return raw.strip().title()
 
-    er_measurement = _first_by_code(snapshot, '16112-5')
+    er_measurement = _latest_coded('16112-5')
     if er_measurement:
         status = _receptor_status(er_measurement)
         if status:
             data['estrogen_receptor_status'] = status
             _trace(snapshot, 'estrogen_receptor_status', er_measurement)
 
-    pr_measurement = _first_by_code(snapshot, '16113-3')
+    pr_measurement = _latest_coded('16113-3')
     if pr_measurement:
         status = _receptor_status(pr_measurement)
         if status:
             data['progesterone_receptor_status'] = status
             _trace(snapshot, 'progesterone_receptor_status', pr_measurement)
 
-    her2_measurement = _first_by_code(snapshot, '48676-1')
+    her2_measurement = _latest_coded('48676-1')
     if her2_measurement:
         status = _receptor_status(her2_measurement)
         if status:
@@ -5767,21 +5790,20 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # Measurement and Observation rows are merged into one index keyed by code,
     # so a metric is read the same way regardless of which table its concept's
     # domain routed it to.
-    for concept_code, source_value, mdate, val, type_concept_id in measurement_rows + observation_rows:
-        code = concept_code if concept_code in _wearable_codes else source_value
-        if code not in _wearable_codes:
-            continue
-        if code in _DEVICE_ONLY_CODES and type_concept_id != WEARABLE_TYPE_CONCEPT_ID:
-            # A hospital's row at the same concept, in whatever unit it came in.
-            continue
-        rows_by_code.setdefault(code, []).append((mdate, float(val), source_value))
+    for table, table_rows in (('measurements', measurement_rows), ('observations', observation_rows)):
+        for concept_code, source_value, mdate, val, type_concept_id in table_rows:
+            code = concept_code if concept_code in _wearable_codes else source_value
+            if code not in _wearable_codes:
+                continue
+            rows_by_code.setdefault(code, []).append(
+                (mdate, float(val), source_value, table, type_concept_id))
 
     def _metric_daily(metric_key):
         loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
         daily: dict[date, list[float]] = {}
         by_device: dict[date, dict[str, list[float]]] = {}
-        for mdate, val, source_value in rows_by_code.get(loinc_code, []):
+        for mdate, val, source_value, _table, _type in rows_by_code.get(loinc_code, []):
             if lo <= val <= hi:
                 daily.setdefault(mdate, []).append(val)
                 by_device.setdefault(mdate, {}).setdefault(
@@ -5793,6 +5815,31 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 if len(devices) > 1:
                     daily[mdate] = max(devices.values(), key=sum)
         return daily
+
+    def _device_totals(metric_key, owner):
+        """``{day: {device: the day's total}}`` for a metric a day adds up.
+
+        The device is the one that holds the row's code in the patient's
+        inventory (*owner*), and only an importer's row can be a device's: the
+        chart's own rule (``wearable_metric_series``), so the two name the same
+        device. ``_metric_daily`` goes by the spelling of the source value,
+        which cannot put a device's two metrics together: Garmin files each
+        under its own bare key, and a row from before #2835 carries its
+        concept's code. Rows no device holds are one group, where the larger
+        writer's total stands, as in ``_metric_daily``.
+        """
+        loinc_code = WEARABLE_FIELD_CODES[metric_key]
+        lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
+        writers: dict[date, dict[str, dict[str, float]]] = {}
+        for mdate, val, source_value, table, type_concept_id in rows_by_code.get(loinc_code, []):
+            if lo <= val <= hi:
+                device = (owner.get((table, source_value or ''), _UNHELD_DEVICE)
+                          if type_concept_id == WEARABLE_TYPE_CONCEPT_ID else _UNHELD_DEVICE)
+                totals = writers.setdefault(mdate, {}).setdefault(device, {})
+                writer = _wearable_device(source_value)
+                totals[writer] = totals.get(writer, 0.0) + val
+        return {day: {device: max(totals.values()) for device, totals in devices.items()}
+                for day, devices in writers.items()}
 
     steps_daily = _metric_daily('steps')
     active_daily = _metric_daily('active_minutes')
@@ -5817,6 +5864,34 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # stages, daily heart-rate range, sedentary time, scale and cuff readings),
     # each one 30-day field: a day's sum or mean, then the mean over the days.
     extra_daily = {metric: _metric_daily(metric) for metric in _EXTRA_WEARABLE_FIELDS}
+
+    # A day's total energy where no device reported one: one device's own
+    # active + basal, the device with the larger sum standing for the day. The
+    # two halves are never taken from two devices, which would be a total nobody
+    # measured. A device's newest day is not a day yet: it was synced part way
+    # through, so its energy so far is not the day's, and it is whole only once
+    # the device has sent a later day (#3365). Worked out over every day, before
+    # the window is cut, so a device's newest day is the same whatever the window.
+    energy_owner = {}
+    if all(rows_by_code.get(WEARABLE_FIELD_CODES[half]) for half in ('active_energy', 'basal_energy')):
+        # Read only for a patient with both halves: one query, and none for the rest.
+        from omop_core.services.wearable_metric_series import source_devices
+        energy_owner = source_devices(person)
+    active_by_device = _device_totals('active_energy', energy_owner)
+    basal_by_device = _device_totals('basal_energy', energy_owner)
+    newest_energy_day: dict[str, date] = {}
+    for by_device in (active_by_device, basal_by_device):
+        for day, devices in by_device.items():
+            for device in devices:
+                if device not in newest_energy_day or day > newest_energy_day[device]:
+                    newest_energy_day[device] = day
+    derived_energy = {}
+    for day in active_by_device.keys() & basal_by_device.keys():
+        paired = [active_by_device[day][device] + basal_by_device[day][device]
+                  for device in active_by_device[day].keys() & basal_by_device[day].keys()
+                  if day != newest_energy_day[device]]
+        if paired:
+            derived_energy[day] = max(paired)
 
     # Sleep needs no special-casing now that observation rows are merged above.
     sleep_daily = _metric_daily('sleep_duration')
@@ -5896,7 +5971,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         | walk_hr_daily.keys() | flights_daily.keys()
         | active_energy_daily.keys() | basal_energy_daily.keys()
         | body_mass_daily.keys()
-        | set().union(*(d.keys() for metric, d in extra_daily.items() if metric not in _NOT_WORN_METRICS))
+        | set().union(*(d.keys() for d in extra_daily.values()))
     )
     coverage = round(len(all_valid_days) / 30.0, 2)
     data['wearable_coverage_ratio_30d'] = coverage
@@ -6020,11 +6095,22 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     if bm_means:
         data['body_mass_avg_30d'] = round(statistics.mean(bm_means.values()), 1)
 
+    # ---- Total energy: a device's own figure, else active + basal --------
+    # Only Oura and WHOOP report a day's total. Every other source reports active
+    # and basal energy, so a day on which one device has both, and no total was
+    # reported, is that device's sum (``derived_energy`` above; not the device's
+    # newest day, which is still in progress).
+    total_daily = extra_daily['total_energy']
+    for day, total in derived_energy.items():
+        if window_start <= day <= window_end and day not in total_daily:
+            total_daily[day] = [total]
+
     # ---- The other LOINC-coded metrics ----------------------------------
     for metric, (field, summed, places) in _EXTRA_WEARABLE_FIELDS.items():
         per_day = [sum(vs) if summed else statistics.mean(vs) for vs in extra_daily[metric].values()]
         if per_day:
-            data[field] = round(statistics.mean(per_day), places)
+            # ``or 0.0``: a mean that rounds to nothing from below is 0, not -0.0.
+            data[field] = round(statistics.mean(per_day), places) or 0.0
 
     return data
 
@@ -6036,15 +6122,6 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 # metric key -> (30-day PatientRecord field, summed within a day (else the mean
 # of the day's readings), decimal places). The metrics here read the same way:
 # one concept each, a value per day, the mean over the window's days.
-# Codes whose wearable field reads only rows a device import wrote (#3048): a
-# hospital records height too, in its own units and years apart, and that is
-# the General tab's value, not a 30-day device reading.
-_DEVICE_ONLY_CODES = frozenset({WEARABLE_FIELD_CODES['height']})
-
-# Metrics that do not show a device was worn that day: a profile's height is
-# stored on every sync day, so it does not count toward the coverage ratio.
-_NOT_WORN_METRICS = frozenset({'height'})
-
 _PHONE_SLEEP_STAGES = ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration')
 
 
@@ -6064,14 +6141,15 @@ _EXTRA_WEARABLE_FIELDS = {
     'body_fat_pct': ('body_fat_pct_avg_30d', False, 1),
     'bp_systolic': ('systolic_bp_avg_30d', False, 1),
     'bp_diastolic': ('diastolic_bp_avg_30d', False, 1),
-    'activity_time': ('activity_minutes_per_day_30d', True, 1),
-    'sleep_latency': ('sleep_latency_min_avg_30d', False, 1),
     'sleep_time_in_bed': ('time_in_bed_hours_avg_30d', True, 1),
     'body_water_pct': ('body_water_pct_avg_30d', False, 1),
     'body_muscle_mass': ('muscle_mass_kg_avg_30d', False, 1),
     'body_bone_mass': ('bone_mass_kg_avg_30d', False, 1),
-    'height': ('body_height_cm_avg_30d', False, 1),
     'workout_minutes': ('workout_minutes_per_day_30d', True, 1),
+    'sleep_efficiency': ('sleep_efficiency_pct_avg_30d', False, 1),
+    'total_energy': ('total_energy_per_day_30d', True, 0),
+    # A difference from the wearer's baseline: small, and negative as often as not.
+    'skin_temperature_deviation': ('skin_temp_deviation_avg_30d', False, 2),
 }
 
 
@@ -6098,6 +6176,10 @@ def _wearable_device(source_value) -> str:
     if value.partition('#')[0].endswith('Record'):
         return 'android'
     return value
+
+
+# The rows of a metric no device holds in the patient's inventory, as one group.
+_UNHELD_DEVICE = 'other'
 
 
 def _compute_lymphocyte_doubling_time(alc_points):

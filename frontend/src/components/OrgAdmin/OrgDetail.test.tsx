@@ -24,6 +24,7 @@ const ORG_DATA = {
   is_active: true,
   allows_public_aggregated_data: false,
   allows_patient_signup: false,
+  allows_patient_only_signup: false,
   can_manage_access: true,
   created_at: "2024-01-01T00:00:00Z",
 };
@@ -145,6 +146,43 @@ describe("OrgDetail — Settings", () => {
     fireEvent.click(screen.getByLabelText("Allow public demo access"));
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith("/orgs/acme/", { allows_patient_signup: true });
+    });
+  });
+
+  it("renders the patient-only sign-up toggle", async () => {
+    setupMocks({ allows_patient_only_signup: true });
+    renderOrgDetail();
+    await waitFor(() => {
+      expect(screen.getByText("Acme Clinic")).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText("Allow patient sign-up (own record only)")).toBeChecked();
+    expect(screen.getByLabelText("Allow public demo access")).not.toBeChecked();
+  });
+
+  it("calls PATCH when the patient-only sign-up toggle is clicked", async () => {
+    setupMocks({ allows_patient_only_signup: false });
+    renderOrgDetail();
+    await waitFor(() => {
+      expect(screen.getByText("Acme Clinic")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText("Allow patient sign-up (own record only)"));
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledWith("/orgs/acme/", { allows_patient_only_signup: true });
+    });
+  });
+
+  it("turns the demo setting off when patient-only is ticked", async () => {
+    setupMocks({ allows_patient_signup: true });
+    renderOrgDetail();
+    await waitFor(() => {
+      expect(screen.getByText("Acme Clinic")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText("Allow patient sign-up (own record only)"));
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledWith("/orgs/acme/", {
+        allows_patient_only_signup: true,
+        allows_patient_signup: false,
+      });
     });
   });
 });

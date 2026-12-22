@@ -130,3 +130,46 @@ def test_active_condition_values_remain_unknown_without_the_snomed_hierarchy():
     assert refreshed.active_malignancies is None
     assert refreshed.no_active_infection_status is None
     assert refreshed.no_other_active_malignancies is None
+
+
+def test_descendant_cache_miss_does_not_prevent_later_vocabulary_load():
+    """A cache miss (vocabulary not loaded) must not persist after the
+    vocabulary arrives; a process that refreshed a record before SNOMED was
+    loaded must start returning real values on the next derivation without a
+    restart (#3180)."""
+    record = PatientRecordFactory()
+    root = _snomed_condition('40733004', 'Infectious disease', 8_900_031)
+    infection = _snomed_condition('123456791', 'Late infection', 8_900_032)
+    _descendant(root, infection)
+    ConditionOccurrenceFactory(
+        person=record.person,
+        condition_concept=infection,
+        condition_start_date=timezone.localdate() - timedelta(days=1),
+    )
+
+    # First refresh: concepts are already in the DB (created above), but the
+    # autouse fixture cleared the cache.  Confirm the vocabulary is reachable.
+    first = refresh_patient_record(record.person)
+    assert first.active_infection_status is True
+
+    # Simulate the "vocabulary not yet loaded" scenario by clearing the cache
+    # and removing the concept temporarily, so the next refresh gets a miss.
+    clear_descendant_cache()
+    root_concept = type(root).objects.get(pk=root.pk)
+    root_concept.invalid_reason = 'D'
+    root_concept.save(update_fields=['invalid_reason'])
+
+    missed = refresh_patient_record(record.person)
+    assert missed.active_infection_status is None, (
+        'expected unknown when SNOMED root is absent'
+    )
+
+    # Restore the vocabulary (simulating a completed load).  The miss must
+    # not be cached, so the next refresh should pick up the hierarchy again.
+    root_concept.invalid_reason = None
+    root_concept.save(update_fields=['invalid_reason'])
+
+    after_load = refresh_patient_record(record.person)
+    assert after_load.active_infection_status is True, (
+        'miss was incorrectly cached: vocabulary arrived but values stayed unknown'
+    )

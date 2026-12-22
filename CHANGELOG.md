@@ -6,6 +6,117 @@ All notable changes to PRomop are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The phone summary says when data last arrived** (#3366) — `wearable-summary/` sent only
+  `last_sync_at`, which is the last day of the 30-day window at midnight, and the phone apps
+  showed it as "Last sync 00:00" in the afternoon. It now also sends `last_received_at`: the
+  newest of the connected accounts' own times (a Garmin push or key sync, an Oura, WHOOP or
+  phone sync, whether or not it brought new values) and the newest file upload. `last_sync_at`
+  is unchanged.
+- **A connected WHOOP account is read in the background** (#3367) — WHOOP pushes nothing, and
+  only Oura had a scheduled read, so a patient who used only the phone app saw no new WHOOP
+  days or workouts until they opened the website's Wearables tab or tapped Sync. The worker
+  now reads each connected account every four hours (`WHOOP_BACKGROUND_SYNC_HOURS`; 0 switches
+  it off), as the account that connected it and only while that account is still the record's
+  patient, paced to WHOOP's shared allowance of 100 requests a minute and 10,000 a day: ten
+  accounts a minute, nothing for ten minutes after WHOOP says too many requests, and an account
+  that cannot be read waits an hour or a day before it is tried again. The worker needs `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET` and the token key.
+- **The Total Energy chart shows the days added up from active and basal energy** (#3363) —
+  the 30-day value has counted such a day since #3353, but the daily series behind the chart
+  (`wearable-metric/`, and the phone's `wearable-summary/`) read only reported totals, so a
+  patient with only Apple or Garmin data had a number and no chart. Those days are now in the
+  series, as a source named "Active + basal" beside any device that reports a total, and the
+  plotted days reproduce the stored value.
+- **A day whose total is 0 is a day on every summed metric's chart** (#3363) — a device's
+  reading of 0 (no active energy burned, no steps) was left out of the chart's days though the
+  stored 30-day value counts it. It is now plotted and counted, per device and combined, for
+  steps, active minutes, distance, flights, energy, sleep and the other daily totals.
+- **A derived Total Energy day is one device's own active + basal** (#3365) — the two halves
+  were each taken from the device with the larger figure for the day, so a patient with two
+  devices could get one's active energy added to the other's basal energy: a total nobody
+  measured. A day is now one device's sum, the larger where several devices have both, and a
+  day no single device has both halves for is not derived. Stored values change at each
+  record's next derivation.
+- **Total Energy no longer counts a day in progress as a full day** (#3365) — a device's
+  active and basal energy so far today was averaged in with the finished days, pulling the
+  30-day value down, and so was the last day of a device that stopped syncing part way
+  through it. A device's newest day is now left out until that device sends a later one.
+  Reported totals (Oura, WHOOP) already left the open day out. The chart follows both rules.
+
+## [1.4.0] — 2026-12-20
+
+Everything since 1.3.0 (16 September). The defining changes are wearables, the
+patient's own record, and consent: workouts, Garmin and Oura sync, and phone
+syncs of Apple Health and Health Connect arrive as source codes you can map and
+trace to OMOP rows; a member can download, edit and withdraw permission over
+their own record, with consent model v2, therapy-line self-report and a PDF/FHIR
+export; and code mapping gets faster saves, LOINC axis variants and a better
+Suggest. No migration is new since the last release to production (0405 shipped
+with it); the Oura/WHOOP mapping seed migration (#3292) was reverted (#3320) and
+those rows load at deploy instead (`ensure_wearable_mappings`, #3317), the nine for
+sleep efficiency, total energy and temperature approved (#3323). A database that already
+holds any of them as proposed keeps them proposed until a curator approves them.
+
+This release also carries: one workout from several devices (#3313, #3314), phone
+sleep efficiency, time awake and time in bed (#3309), Garmin sleep efficiency
+(#3307), and the fix for the Garmin sync 500 after a successful sync (#3310,
+#3311).
+
+### Changed
+
+- **Devices that name an activity differently are still one workout** (#3356) — a session counts as
+  recorded twice when two devices' recordings overlap by at least half of the shorter one, whatever each
+  called it (Whoop's Weightlifting and Oura's Strength Training). The workout takes the name of the
+  recording with the most figures (distance, energy, average and max heart rate), the longest on a tie.
+
+- **A workout recorded by several devices is one workout** (#3313) — sessions of the same
+  activity from different sources that overlap by at least half of the shorter one are listed once. It
+  names every device (`sources`; `source` and `source_label` stay the longest recording's), takes the longest
+  recording's times, and keeps the superset of the figures: the highest distance, energy and max heart rate,
+  and any average heart rate or title only one device had. Merged when listed; stored rows stay one per device.
+  Two sessions of one device are never merged.
+
+- **The Garmin backfill asks for at most 85 days, ending a minute ago** — a 90-day
+  range ending the same second has failed on prod with a Cloudflare 502 from
+  Garmin's own server (`origin_bad_gateway`) on every try. The endpoint still accepts
+  `days` 1 to 90 and answers with the days really asked.
+
+- **A refused Garmin backfill logs Garmin's reply** — `garmin_backfill_refused_reply`
+  (status, content type, length, and a JSON error's field names with the short plain words under them, 12 fields at most, fields that name a credential hidden; never the raw body) beside `garmin_oauth_refused`, for backfill
+  calls only; token and sign-in replies are still not logged. Garmin answers 502 to the
+  backfill on prod and the status alone does not say why.
+
+### Added
+
+- **`POST /api/v1/garmin/backfill/` — a Garmin "full sync"** — asks Garmin to push the
+  last 1 to 90 days (default 90) of each summary type this server reads (dailies,
+  sleeps, HRV, pulse ox, respiration, body composition, blood pressure, user
+  metrics, health snapshot; activities) to the Garmin webhook, according to what
+  the patient allowed. Garmin only pushes new data after a connection is made, so
+  this is how history arrives. The caller must be signed in as a patient and have a
+  connected Garmin account; it stores nothing itself, the history comes through the
+  same webhook and reader as new data, and a day sent twice is not counted twice.
+  Garmin limits the history one account may ask for per minute (it answers 429 to ten
+  90-day requests at once), so one background task per type is queued a minute apart
+  (about ten minutes for everything), each retrying on Garmin's 429. Limited to 3 asks
+  an hour. Tests: `tests/test_garmin_oauth.py` (what is sent to
+  Garmin) and `GarminOAuthEndpointTest` (who may ask, and the answers).
+- **`own_patient_person_id` on `GET /api/v1/user/` (security-relevant)** — the
+  `person_id` of the identity's own active `PatientUser` link, whatever else it is
+  (staff, org admin, doctor, analyst); null without a link, and nothing is ever
+  created for the asking. It lets the PHRAME phone apps offer the patient
+  experience (wearable code, summaries) to a provider's own record. `person_id`,
+  `is_patient` and `patient_person_for` are unchanged (still null for providers), so
+  routing and `PatientSelfScopePermission` treat providers as before; the field
+  grants no access, and the endpoints it leads to authorise as they always did.
+  Tests: `tests/test_own_patient_person_id.py`.
+- **Patient-only sign-up for an organization** — `Organization.allows_patient_only_signup`
+  (org settings: "Allow patient sign-up (own record only)") lists the org in
+  `signup-directory` and lets anyone register through `patient-signup/` with ONLY the
+  `patient` role, unlike the public-demo setting that makes every signup a doctor. Email
+  verification is unchanged; the two settings are mutually exclusive.
+
 ### Changed
 
 - **Code Mapping, Wearables tab: a Source System column and dropdown** — the
@@ -17,6 +128,13 @@ All notable changes to PRomop are documented here.
   `group_system`). The "Download all wearable mappings" buttons, the Download
   menu on the "All" line and the "auto-approved (Suggest)" checkbox are gone
   from that tab; the Concept to Code tab keeps the download.
+- **Source-code upload answers on commit** — `POST
+  /api/v1/patient-records/<id>/source-codes/` returns once its rows are
+  committed. The codes' Seen counts and axis-variant flags are brought up to
+  date afterwards, in batches of 500 codes: on a worker
+  (`omop_core.source_code_upload_passes`) when `CELERY_BROKER_URL` is set,
+  inline after commit otherwise. The response is unchanged; a count or flag
+  can trail it by the queue's delay (#3149).
 
 ### Added
 

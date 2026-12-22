@@ -30,6 +30,12 @@ with its value while the day is open) and the day's value is recomputed and
 written whenever it changes. No record's time is stored, and its key and
 value only until the day is closed.
 
+**Nights are the exception** (#3309): time awake, time in bed and sleep
+efficiency are not sums of records but the union of the night's sleep spans, so
+those rows keep each span's start, end and source while the night is open
+(``apply_nights``). A night is attributed to its wake date, not to the day each
+span started as ``sleep_duration`` and the stages still are.
+
 **Nothing here guesses.** A record type or unit this module does not know is
 counted and reported, never stored under a nearby meaning.
 
@@ -54,6 +60,7 @@ from django.core import signing
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
+from omop_core.services import workouts
 from omop_core.services.wearable_parsers import (
     CUMULATIVE_METRICS, WearableSample, _APPLE_PHONE_DURATION_TYPES, _APPLE_PHONE_TYPE_MAP,
     _APPLE_TYPE_MAP,
@@ -135,10 +142,23 @@ _TYPE_MAPS = {APPLE: {**_APPLE_TYPE_MAP, **_APPLE_PHONE_TYPE_MAP}, ANDROID: _AND
 ASLEEP_STAGES = frozenset({'sleeping', 'light', 'deep', 'rem'})
 #: The stages the SDK names, and the metric each is the time in (#2963). 'sleeping'
 #: is asleep with no stage (an older watch, a phone): it is in the total only.
-#: 'awake' and 'in_bed' are not stored: in bed is not sleep, and an awake span
-#: means different things to different sources.
+#: 'awake' and 'in_bed' are not part of that total (in bed is not sleep): they are
+#: read as intervals into ``SleepSpan`` for the night's time awake, time in bed and
+#: efficiency (#3309, ``apply_nights``).
 SLEEP_STAGE_METRICS = {'light': 'sleep_light_duration', 'deep': 'sleep_deep_duration',
                        'rem': 'sleep_rem_duration'}
+#: Metrics the night's intervals give (#3309), each stored with its spans on the
+#: day the night is attributed to (``NIGHT_START_SHIFT``). ``sleep_night_asleep`` is
+#: internal (never written): the night's time asleep, on the night's day, which the
+#: existing ``sleep_duration`` (by the day each stage started) is not.
+NIGHT_ASLEEP, NIGHT_AWAKE, NIGHT_IN_BED = 'sleep_night_asleep', 'sleep_awake', 'sleep_time_in_bed'
+NIGHT_SPAN_KINDS = {'asleep': NIGHT_ASLEEP, 'awake': NIGHT_AWAKE, 'in_bed': NIGHT_IN_BED}
+#: A span belongs to the night whose wake date is the local date of its start plus
+#: this: a span from noon to noon the next day is one night, so 23:00 and 01:00 are
+#: the same night and an afternoon nap goes with the night after it.
+NIGHT_START_SHIFT = timedelta(hours=12)
+#: Spans kept from one body, separately from ``MAX_ITEMS``.
+MAX_SPANS = 50000
 #: Metrics derived from a heart rate record's day: the lowest and highest
 #: reading. An extremum needs no record keys (taking one again changes
 #: nothing), so a day's keys can run out and the extremes stay right.
@@ -188,6 +208,7 @@ _PERCENT_METRICS = frozenset({'spo2', 'walking_double_support_pct', 'walking_asy
 
 _OFFSET_RE = re.compile(r'([+-])(\d{2}):?(\d{2})')
 _MAX_NAMES = 20
+_MAX_SOURCE_CHARS = 120
 _MAX_NAME_CHARS = 64
 
 
@@ -268,6 +289,8 @@ class Reading(NamedTuple):
     day: date
     key: str        # short digest of the record's identity
     value: float
+    #: Who wrote the record (HealthKit: app and device); '' when the phone does not say.
+    source: str = ''
 
 
 class Batch(NamedTuple):
@@ -280,6 +303,19 @@ class Batch(NamedTuple):
     rejected: int
     #: The newest instant any record in the body ends at, or None.
     newest: datetime | None
+    #: The sessions behind the day totals, for ``workouts.store``.
+    workouts: tuple = ()
+    #: Sleep intervals (asleep, awake, in bed) for ``apply_nights`` (#3309).
+    spans: tuple = ()
+
+
+class SleepSpan(NamedTuple):
+    kind: str           # 'asleep' | 'awake' | 'in_bed'
+    night: date         # the night's wake date (``NIGHT_START_SHIFT``)
+    key: str            # short digest of the record's identity
+    start: int          # epoch seconds
+    end: int
+    source: str = ''
 
 
 class SyncError(Exception):
@@ -338,6 +374,21 @@ def _name(value):
     return ''.join(ch for ch in value if ch.isprintable())[:_MAX_NAME_CHARS]
 
 
+def _source(record):
+    """Who wrote a record: its ``source`` app and device, or '' when it names none.
+
+    HealthKit keeps a person's steps from their iPhone, their watch and any app
+    that writes into Health (a ring) side by side, and the same steps are
+    often in more than one of them. Health's own totals merge those; a plain
+    sum counts them twice or more.
+    """
+    source = record.get('source')
+    if not isinstance(source, dict):
+        return ''
+    parts = [str(source.get(k) or '').strip() for k in ('appId', 'name')]
+    return '|'.join(p for p in parts if p)[:_MAX_SOURCE_CHARS]
+
+
 class _Reader:
     def __init__(self, device_type, zone, today):
         self.types = _TYPE_MAPS[device_type]
@@ -350,6 +401,8 @@ class _Reader:
         self.earliest = datetime.combine(EARLIEST_DAY - timedelta(days=1), datetime.min.time(), dt_timezone.utc)
         self.latest = datetime.combine(self.last_day + timedelta(days=1), datetime.min.time(), dt_timezone.utc)
         self.readings = []
+        self.spans = []
+        self.workouts = []
         self.unrecognized = {}
         self.rejected = 0
         self.newest = None
@@ -366,16 +419,28 @@ class _Reader:
         the zone the patient's browser reported when the phone was connected,
         else UTC.
         """
+        local = self._local(start, record)
+        if local is None:
+            return None
+        day = local.date()
+        return day if EARLIEST_DAY <= day <= self.last_day else None
+
+    def _local(self, start, record):
         if not self.earliest <= start <= self.latest:
             return None
         offset = _offset(record.get('zoneOffset'))
         if offset is not None:
-            local = start.astimezone(dt_timezone(offset))
-        elif self.zone is not None:
-            local = start.astimezone(self.zone)
-        else:
-            local = start.astimezone(dt_timezone.utc)
-        day = local.date()
+            return start.astimezone(dt_timezone(offset))
+        if self.zone is not None:
+            return start.astimezone(self.zone)
+        return start.astimezone(dt_timezone.utc)
+
+    def _night(self, start, record):
+        """The wake date of the night a span starting at ``start`` is part of."""
+        local = self._local(start, record)
+        if local is None:
+            return None
+        day = (local.replace(tzinfo=None) + NIGHT_START_SHIFT).date()
         return day if EARLIEST_DAY <= day <= self.last_day else None
 
     def _key(self, record, kind, start, end, value):
@@ -445,7 +510,8 @@ class _Reader:
             self.rejected += 1
             return
         self._seen_time(end or start)
-        self._keep(Reading(metric_key, day, self._key(record, kind, start, end, number), number))
+        self._keep(Reading(metric_key, day, self._key(record, kind, start, end, number), number,
+                           _source(record)))
 
     def _duration(self, record, kind):
         """A category record whose value is how long it lasted (a mindful session)."""
@@ -461,13 +527,14 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         self._keep(Reading(_APPLE_PHONE_DURATION_TYPES[kind], day,
-                           self._key(record, kind, start, end, minutes), minutes))
+                           self._key(record, kind, start, end, minutes), minutes, _source(record)))
 
     def workout(self, record):
         """A workout is a day's minutes and one more session, not a row of its own.
 
         What happened in it (its steps, energy, heart rate) is in the day's
-        records already; its type, route and laps are not stored.
+        records already. The session itself (type, times, distance, energy, heart
+        rate) is also kept, as a ``WearableWorkout``; its route and laps are not.
         """
         if not isinstance(record, dict):
             self.rejected += 1
@@ -484,21 +551,38 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         key = self._key(record, 'workout', start, end, minutes)
-        self._keep(Reading('workout_minutes', day, key, minutes))
-        self._keep(Reading('workout_count', day, key, 1.0))
+        self._keep(Reading('workout_minutes', day, key, minutes, _source(record)))
+        self._keep(Reading('workout_count', day, key, 1.0, _source(record)))
+        draft = workouts.from_phone(record, self.device_type)
+        if draft is not None:
+            self.workouts.append(draft)
+
+    def _span(self, kind, record, start, end):
+        night = self._night(start, record)
+        if night is None:
+            return
+        if len(self.spans) >= MAX_SPANS:
+            raise SyncError(f'Too many sleep spans in one request. The limit is {MAX_SPANS}.', status=413)
+        self.spans.append(SleepSpan(
+            kind, night, self._key(record, 'night:' + kind, start, end, ''),
+            int(start.timestamp()), int(end.timestamp()), _source(record)))
 
     def sleep(self, record):
         if not isinstance(record, dict):
             self.rejected += 1
             return
         stage = record.get('stage')
-        if not isinstance(stage, str) or stage.strip().lower() not in ASLEEP_STAGES:
-            # In bed and awake are not sleep; neither stored nor an error.
+        name = stage.strip().lower() if isinstance(stage, str) else ''
+        if name not in ASLEEP_STAGES and name not in ('awake', 'in_bed'):
             return
         start, end = _instant(record.get('startDate')), _instant(record.get('endDate'))
         if (start is None or end is None or not self.earliest <= start <= self.latest
                 or not start < end <= start + timedelta(days=1)):
             self.rejected += 1
+            return
+        if name not in ASLEEP_STAGES:
+            self._span(name, record, start, end)
+            self._seen_time(end)
             return
         day = self._day(start, record)
         if day is None:
@@ -506,11 +590,14 @@ class _Reader:
             return
         hours = (end - start).total_seconds() / 3600.0
         self._seen_time(end)
-        self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours))
+        self._span('asleep', record, start, end)
+        self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours,
+                           _source(record)))
         stage_metric = SLEEP_STAGE_METRICS.get(stage.strip().lower())
         if stage_metric is not None:
             self._keep(Reading(stage_metric, day,
-                               self._key(record, 'sleep:' + stage_metric, start, end, hours), hours))
+                               self._key(record, 'sleep:' + stage_metric, start, end, hours), hours,
+                               _source(record)))
 
 
 def read_sync(body, device_type, *, time_zone='', today=None):
@@ -544,6 +631,8 @@ def read_sync(body, device_type, *, time_zone='', today=None):
         unrecognized_counts=dict(sorted(reader.unrecognized.items())[:_MAX_NAMES]),
         rejected=reader.rejected,
         newest=reader.newest,
+        workouts=tuple(reader.workouts),
+        spans=tuple(reader.spans),
     )
 
 
@@ -580,6 +669,20 @@ class Applied(NamedTuple):
     counted: int        # records counted for the first time, or again at a new value
     repeated: int       # records already counted: a retry or a re-export
     late: int           # records for a day that is closed, or already full
+
+
+def day_value(metric_key, row):
+    """What a stored day stands for: one source's total, or the mean of its records.
+
+    A day's total (steps, sleep, energy...) is what ONE source recorded: the
+    largest, when the phone holds several (iPhone, watch, a ring writing into
+    Health) that overlap. Summing them counts the same steps twice. A mean
+    (heart rate, SpO2) takes every record, as before.
+    """
+    if metric_key not in CUMULATIVE_METRICS:
+        return row.total / row.count
+    totals = [t for t, _n in (row.by_source or {}).values()]
+    return max(totals) if totals else row.total
 
 
 def apply_readings(connection, device_type, readings, now=None):
@@ -622,9 +725,14 @@ def apply_readings(connection, device_type, readings, now=None):
             late += len(items)
             continue
         seen = dict(row.seen) if isinstance(row.seen, dict) else {}
+        by_source = dict(row.by_source) if isinstance(row.by_source, dict) else {}
+        if not by_source and row.count:
+            # A day counted before sources were kept: all of it is one unnamed source.
+            by_source[''] = [row.total, row.count]
         added = 0
         for reading in items:
             value = round(reading.value, 4)
+            held = by_source.setdefault(reading.source, [0.0, 0])
             if reading.key in seen:
                 if seen[reading.key] == value:
                     repeated += 1
@@ -634,21 +742,25 @@ def apply_readings(connection, device_type, readings, now=None):
                 # a night re-staged once the watch has synced). The day moves
                 # by the difference. HealthKit samples never change.
                 row.total += value - seen[reading.key]
+                held[0] += value - seen[reading.key]
             elif len(seen) >= MAX_SEEN_PER_DAY:
                 late += 1
                 continue
             else:
                 row.total += value
                 row.count += 1
+                held[0] += value
+                held[1] += 1
             seen[reading.key] = value
             added += 1
         if not added:
             continue
         counted += added
         row.seen = seen
+        row.by_source = by_source
         row.updated_at = now
         (created if is_new else updated).append(row)
-        value = row.total if metric_key in CUMULATIVE_METRICS else row.total / row.count
+        value = day_value(metric_key, row)
         samples.append(WearableSample(metric_key=metric_key, date=day, value=round(value, 2)))
     for (extreme, day), ((fn, source),) in sorted(derived.items(), key=lambda kv: kv[0]):
         values = [round(r.value, 4) for r in grouped[source, day]]
@@ -669,7 +781,131 @@ def apply_readings(connection, device_type, readings, now=None):
     if created:
         OpenWearablesDay.objects.bulk_create(created)
     if updated:
-        OpenWearablesDay.objects.bulk_update(updated, ['total', 'count', 'seen', 'updated_at'])
+        OpenWearablesDay.objects.bulk_update(updated, ['total', 'count', 'seen', 'by_source', 'updated_at'])
+    samples.sort(key=lambda sample: (sample.metric_key, sample.date))
+    return Applied(samples, counted, repeated, late)
+
+
+# ── Nights: time awake, time in bed, efficiency (#3309) ─────────────────────
+
+def _union_hours(intervals):
+    """Hours covered by ``[(start, end), ...]`` (epoch seconds): overlaps count once."""
+    covered = 0
+    top = None
+    for start, end in sorted(intervals):
+        if top is None or start > top:
+            covered += end - start
+            top = end
+        elif end > top:
+            covered += end - top
+            top = end
+    return covered / 3600.0
+
+
+def night_efficiency(asleep, in_bed, awake):
+    """Percent of the night spent asleep, or None when it cannot be said.
+
+    ``asleep``, ``in_bed`` and ``awake`` are hours (None or 0 for unknown). Time in
+    bed is the in-bed spans when they cover the time asleep; else, when the source
+    gave time awake, time asleep plus time awake. In-bed spans that do not even
+    cover the sleep (another source's, a partial night) are not a time in bed. Never
+    above 100, and never a figure by default: no sleep, or no time in bed, is None.
+    """
+    if not asleep or asleep <= 0:
+        return None
+    if in_bed and in_bed >= asleep:
+        bed = in_bed
+    elif awake and awake > 0:
+        bed = asleep + awake
+    else:
+        return None
+    return round(min(100.0, asleep / bed * 100.0), 1)
+
+
+def apply_nights(connection, device_type, spans, now=None):
+    """Count each sleep span once into its night and return the values that changed.
+
+    A night's time asleep, time awake and time in bed are the union of that
+    source's spans (spans of one source that overlap count once, the same span
+    sent twice counts once, a span re-sent with other times replaces it); the
+    night's value is the largest source's, as ``day_value`` takes it for a
+    cumulative metric, so two devices that watched one night are not added. The
+    night is the wake date (``NIGHT_START_SHIFT``), the same for all three, so
+    efficiency is not computed from a night's sleep and another day's bed.
+
+    Efficiency is written whenever one of the three moves and both asleep and
+    in-bed time are known (``night_efficiency``), from the source with the most
+    sleep. Call inside the transaction ``apply_readings`` is in.
+    """
+    from omop_core.models import OpenWearablesDay
+
+    now = now or timezone.now()
+    grouped = defaultdict(list)
+    for span in spans:
+        grouped[NIGHT_SPAN_KINDS[span.kind], span.night].append(span)
+    if not grouped:
+        return Applied([], 0, 0, 0)
+    nights = {night for _metric, night in grouped}
+    rows = {(row.metric_key, row.day): row for row in OpenWearablesDay.objects.filter(
+        connection=connection, device_type=device_type,
+        metric_key__in=set(NIGHT_SPAN_KINDS.values()), day__in=nights)}
+    created, updated, samples, touched = [], [], [], set()
+    counted = repeated = late = 0
+    for (metric_key, night), items in sorted(grouped.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        row = rows.get((metric_key, night))
+        is_new = row is None
+        if is_new:
+            row = OpenWearablesDay(connection=connection, device_type=device_type,
+                                   metric_key=metric_key, day=night, seen={}, by_source={})
+        if row.closed:
+            late += len(items)
+            continue
+        seen = dict(row.seen) if isinstance(row.seen, dict) else {}
+        added = 0
+        for span in items:
+            held = [span.start, span.end, span.source]
+            if seen.get(span.key) == held:
+                repeated += 1
+                continue
+            if span.key not in seen and len(seen) >= MAX_SEEN_PER_DAY:
+                late += 1
+                continue
+            seen[span.key] = held
+            added += 1
+        if not added:
+            continue
+        counted += added
+        by_source = {}
+        for start, end, source in seen.values():
+            by_source.setdefault(source, []).append((start, end))
+        row.seen = seen
+        row.by_source = {source: [_union_hours(parts), len(parts)] for source, parts in by_source.items()}
+        row.count = len(seen)
+        row.total = max((total for total, _n in row.by_source.values()), default=0.0)
+        row.updated_at = now
+        rows[metric_key, night] = row
+        (created if is_new else updated).append(row)
+        touched.add(night)
+        if metric_key != NIGHT_ASLEEP:
+            samples.append(WearableSample(metric_key=metric_key, date=night, value=round(row.total, 2)))
+    for night in sorted(touched):
+        asleep_row = rows.get((NIGHT_ASLEEP, night))
+        asleep_sources = asleep_row.by_source if asleep_row is not None and not asleep_row.closed else {}
+        if not asleep_sources:
+            continue
+        # The source with the most sleep (ties: by name, so it is stable).
+        best = min(asleep_sources, key=lambda source: (-asleep_sources[source][0], source))
+        bed_row, awake_row = rows.get((NIGHT_IN_BED, night)), rows.get((NIGHT_AWAKE, night))
+        efficiency = night_efficiency(
+            asleep_sources[best][0],
+            bed_row.total if bed_row is not None else None,
+            (awake_row.by_source.get(best) or [None])[0] if awake_row is not None else None)
+        if efficiency is not None:
+            samples.append(WearableSample(metric_key='sleep_efficiency', date=night, value=efficiency))
+    if created:
+        OpenWearablesDay.objects.bulk_create(created)
+    if updated:
+        OpenWearablesDay.objects.bulk_update(updated, ['total', 'count', 'seen', 'by_source', 'updated_at'])
     samples.sort(key=lambda sample: (sample.metric_key, sample.date))
     return Applied(samples, counted, repeated, late)
 

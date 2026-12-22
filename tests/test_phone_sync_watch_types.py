@@ -26,10 +26,10 @@ HK = 'HKQuantityTypeIdentifier'
 
 def test_every_new_metric_has_a_code_unit_and_bounds_and_few_have_a_30_day_field():
     assert not set(WEARABLE_PHONE_METRICS) & set(WEARABLE_CONCEPT_CODE)
-    # The sleep stages, height and workout time are also read from Oura or Garmin,
+    # The sleep stages and workout time are also read from Oura or Garmin,
     # and share one 30-day field each.
     assert set(WEARABLE_PHONE_METRICS) & set(WEARABLE_METRIC_FIELDS) == {
-        'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration', 'height', 'workout_minutes'}
+        'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration', 'workout_minutes'}
     for key, row in WEARABLE_PHONE_METRICS.items():
         assert WEARABLE_ARTIFACT_BOUNDS[key] == row['bounds'], key
         assert WEARABLE_PHONE_UNITS[key] == row['unit'], key
