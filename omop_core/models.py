@@ -2542,6 +2542,13 @@ class SourceCodeConceptMapping(models.Model):
                 fields=['organization', 'source_vocabulary_id', 'source_code'],
                 name='ix_sccm_org_source_code',
             ),
+            # The resolver matches codes with source_code__iexact, which Django
+            # compiles to UPPER(source_code::text) = UPPER(...). The index above
+            # cannot serve that expression, so without this one every lookup
+            # was a scan of the table (#3381). The expression leads so lookups
+            # that do not name a vocabulary use it too.
+            models.Index(Upper('source_code'), 'source_vocabulary_id',
+                         name='ix_sccm_upper_code'),
             models.Index(fields=['target_concept', 'status'], name='ix_sccm_target_status'),
             models.Index(fields=['destination_vocabulary_id', 'status'], name='ix_sccm_dest_status'),
             GinIndex(OpClass(Upper('source_code_description'), name='gin_trgm_ops'),
