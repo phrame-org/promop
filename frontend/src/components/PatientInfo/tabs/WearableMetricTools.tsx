@@ -2,7 +2,7 @@ import { sourceColor } from './wearableDevices';
 import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { ChartLine, ListTree } from 'lucide-react';
 import {
-  CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import ClinicalField from '../ClinicalField';
@@ -142,6 +142,19 @@ const TOOLTIP_FRAME = {
 };
 
 const DAY_MS = 86_400_000;
+
+/**
+ * The line at zero on the chart of a difference (skin temperature against the
+ * wearer's baseline). Zero is what its days are read against, above it warmer
+ * than usual and below it cooler, so it is drawn whether or not a day falls
+ * below it; any other chart with a day below zero gets it too.
+ */
+const ZERO_LINE = (
+  <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="4 2" ifOverflow="extendDomain" />
+);
+const AGAINST_BASELINE = new Set(['skin_temp_deviation_avg_30d']);
+const hasZeroLine = (field: string, days: { value: number }[]) => (
+  AGAINST_BASELINE.has(field) || days.some((d) => d.value < 0));
 const toTime = (iso: string) => new Date(`${iso}T00:00:00Z`).getTime();
 
 function dayLabel(iso: string) {
@@ -193,6 +206,7 @@ function Chart({ series, compact = false, bare = false, lineColor = '#64748b' }:
               hide={compact}
             />
             <YAxis tick={{ fontSize: 11 }} width={48} domain={['auto', 'auto']} hide={compact} />
+            {hasZeroLine(series.field, days) && ZERO_LINE}
             {window && (
               <ReferenceArea
                 x1={toTime(window.start)}
@@ -341,6 +355,7 @@ function MultiChart({ series, sources, compact = false, bare = false }: {
               hide={compact}
             />
             <YAxis tick={{ fontSize: 11 }} width={48} domain={['auto', 'auto']} hide={compact} />
+            {hasZeroLine(series.field, sources.flatMap((s) => s.days)) && ZERO_LINE}
             {window && (
               <ReferenceArea x1={toTime(window.start)} x2={toTime(window.end)}
                 fill="#0f766e" fillOpacity={0.08} ifOverflow="extendDomain" />

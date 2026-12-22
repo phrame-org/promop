@@ -363,7 +363,8 @@ def _day_list(daily: dict, statistic: str, start, end, cutoff) -> list[dict]:
         value = {'sum': side['total'], 'mean': side['total'] / side['n'], 'min': side['low']}[statistic]
         days.append({
             'date': day.isoformat(),
-            'value': round(value, 2),
+            # Never -0.0: skin temperature against baseline can round to nought from below.
+            'value': round(value, 2) or 0.0,
             'rows': side['n'],
             'status': 'accepted' if accepted else 'provisional',
             # Provisional rows beside accepted ones are not part of the value.
@@ -389,7 +390,7 @@ def _aggregate_value(field: str, statistic: str, days: list[dict]):
         number = values[0]
     else:
         number = sum(values) / len(values)
-    return round(number, 2)
+    return round(number, 2) or 0.0
 
 
 def _window(by_source: dict, anchor):

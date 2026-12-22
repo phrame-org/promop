@@ -5578,6 +5578,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             **WEARABLE_DEVICE_ONLY_UNITS,
             'sleep_efficiency': '%',
             'total_energy': 'kcal',
+            'skin_temperature_deviation': 'Cel',
             'sleep_awake': 'h',
             'hr_24h_mean': '/min',
             'hr_24h_max': '/min',

@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { cloneElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MetricField, MetricThumbnail } from './WearableMetricTools';
 import { WearableMetricProvider } from './wearableMetricContext';
@@ -14,7 +15,12 @@ vi.mock('recharts', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('recharts');
   return {
     ...actual,
-    ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    // A size of its own, so that the chart draws what it is given.
+    ResponsiveContainer: ({ children }: { children: React.ReactElement<{ width?: number; height?: number }> }) => (
+      <div>{cloneElement(children, { width: 400, height: 200 })}</div>
+    ),
+    // The zero line of a metric that can fall below nought, as a mark a test can find.
+    ReferenceLine: ({ y }: { y?: number }) => <g data-testid={`reference-line-${y}`} />,
   };
 });
 
@@ -199,6 +205,45 @@ describe('a chart for every metric, with the value over it', () => {
     expect(within(chart).getByText('8000')).toBeInTheDocument();
     expect(mockGet).toHaveBeenCalledWith(
       '/v1/patient-records/7/wearable-metric/', { params: { field: 'median_daily_steps_30d' } });
+  });
+
+  it('draws the line at nought for skin temperature against baseline even when every night is above it', async () => {
+    const day = (date: string, value: number) => (
+      { date, value, rows: 1, provisional_rows_excluded: 0, status: 'accepted', in_window: true, counted: true });
+    mockGet.mockResolvedValue({ data: series({
+      field: 'skin_temp_deviation_avg_30d', label: 'Skin Temp. vs Baseline (\u00b0C)', statistic: 'mean',
+      days: [day('2026-11-19', 0.4), day('2026-11-20', 0.3)],
+    }) });
+    render(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
+        <MetricField label="Skin Temp. vs Baseline" name="skin_temp_deviation_avg_30d" type="number" value={0.35} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    await screen.findByRole('group', { name: 'Skin Temp. vs Baseline over time' });
+    await waitFor(() => expect(screen.getByTestId('reference-line-0')).toBeInTheDocument());
+  });
+
+  it('draws a line at nought for a metric with days below it, and none for one that never is', async () => {
+    const day = (date: string, value: number) => (
+      { date, value, rows: 1, provisional_rows_excluded: 0, status: 'accepted', in_window: true, counted: true });
+    mockGet.mockResolvedValue({ data: series({
+      field: 'skin_temp_deviation_avg_30d', label: 'Skin Temp. vs Baseline (\u00b0C)', statistic: 'mean',
+      days: [day('2026-11-19', -0.4), day('2026-11-20', 0.3)],
+    }) });
+    const { unmount } = render(
+      <WearableMetricProvider value={{ personId: 7, inlineCharts: true }}>
+        <MetricField label="Skin Temp. vs Baseline" name="skin_temp_deviation_avg_30d" type="number" value={-0.05} onChange={() => {}} />
+      </WearableMetricProvider>,
+    );
+    const chart = await screen.findByRole('group', { name: 'Skin Temp. vs Baseline over time' });
+    expect(within(chart).getByText('-0.05')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('reference-line-0')).toBeInTheDocument());
+    unmount();
+
+    mockGet.mockResolvedValue({ data: series() });
+    renderInline();
+    await screen.findByRole('group', { name: 'Median Daily Steps over time' });
+    expect(screen.queryByTestId('reference-line-0')).not.toBeInTheDocument();
   });
 
   it('shows each device\'s own value over the chart when two or more feed the metric', async () => {

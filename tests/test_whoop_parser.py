@@ -1,10 +1,12 @@
 """The WHOOP record reader: every metric, which day a record belongs to, and
 what is skipped. Pure functions; no test needs a database."""
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
-from omop_core.services.whoop_parser import samples_from_records
+from omop_core.services.whoop_parser import (
+    BASELINE_DAYS, MIN_BASELINE_NIGHTS, samples_from_records, skin_temperature_deviations,
+)
 
 HOUR = 3_600_000
 # What a scored night also carries: efficiency, consistency and the debt it started with.
@@ -318,3 +320,69 @@ def test_a_recovery_without_its_cycle_is_filed_on_its_sleeps_day():
     }
     found = {(s.metric_key, s.date.isoformat()): s.value for s in samples_from_records(records)}
     assert found[('resting_hr', '2026-12-01')] == 52
+
+
+# ── Skin temperature against the wearer's own baseline (#3375) ───────────────
+
+def _nights(last, temperatures):
+    """day -> temperature for the nights ending on *last*, oldest first."""
+    return {last - timedelta(days=back): value for back, value in enumerate(reversed(temperatures))}
+
+
+def _deviations(nights, since):
+    return {s.date: s.value for s in skin_temperature_deviations(nights, since)}
+
+
+def test_a_night_is_measured_against_the_mean_of_the_wearers_earlier_nights():
+    last = date(2026, 11, 20)
+    nights = _nights(last, [33.0] * 7 + [33.4] * 7 + [33.9])
+    samples = skin_temperature_deviations(nights, last)
+    # 14 earlier nights at a mean of 33.2; the night itself is no part of its baseline.
+    assert [(s.metric_key, s.date, s.value) for s in samples] == [
+        ('skin_temperature_deviation', last, 0.7)]
+
+
+def test_a_night_cooler_than_usual_is_below_zero_and_one_on_the_baseline_is_zero():
+    last = date(2026, 11, 20)
+    assert _deviations(_nights(last, [33.5] * 14 + [33.1]), last) == {last: -0.4}
+    assert _deviations(_nights(last, [33.5] * 15), last) == {last: 0.0}
+
+
+def test_too_few_earlier_nights_are_no_baseline():
+    last = date(2026, 11, 20)
+    assert MIN_BASELINE_NIGHTS == 14
+    assert _deviations(_nights(last, [33.0] * 13 + [34.0]), last) == {}
+    assert _deviations({}, last) == {}
+
+
+def test_a_later_night_never_moves_an_earlier_nights_figure():
+    last = date(2026, 11, 20)
+    nights = _nights(last, [33.0] * 14 + [33.3])
+    before = _deviations(nights, last)
+    nights[last + timedelta(days=1)] = 36.0
+    assert _deviations(nights, last)[last] == before[last] == 0.3
+
+
+def test_nights_older_than_the_baseline_span_do_not_count():
+    last = date(2026, 11, 20)
+    # Fourteen nights, all more than 90 days back: no baseline for the night.
+    old = {last - timedelta(days=BASELINE_DAYS + 1 + back): 31.0 for back in range(14)}
+    assert _deviations({**old, last: 33.0}, last) == {}
+    # The night exactly 90 days back is still within it.
+    edge = {last - timedelta(days=BASELINE_DAYS - back): 33.0 for back in range(14)}
+    assert _deviations({**edge, last: 33.5}, last) == {last: 0.5}
+
+
+def test_only_nights_on_or_after_the_first_day_wanted_get_a_figure():
+    last = date(2026, 11, 20)
+    nights = _nights(last, [33.0] * 20)
+    since = last - timedelta(days=2)
+    assert sorted(_deviations(nights, since)) == [since, since + timedelta(days=1), last]
+
+
+def test_gaps_between_nights_are_not_filled():
+    # A band worn every other night: a baseline of the nights there are.
+    last = date(2026, 11, 20)
+    nights = {last - timedelta(days=2 * back): 33.0 for back in range(1, 15)}
+    nights[last] = 33.25
+    assert _deviations(nights, last) == {last: 0.25}
