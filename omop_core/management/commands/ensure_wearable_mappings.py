@@ -8,9 +8,21 @@ command run by hand.
 
 What it will not do:
 
-- Change a row that exists. A curator's edit, approval, rejection, destination
-  or status stays as it is; a seeder run with ``--create-only`` or without
-  ``--update-seeded`` writes nothing but new rows.
+- Change a row a person or a seed wrote. A curator's edit, approval, rejection,
+  destination or status stays as it is; a seeder run with ``--create-only`` or
+  without ``--update-seeded`` writes nothing but new rows, with one exception.
+
+The exception (#3373): a code a device import queued before its seed row
+existed. A sync can store a metric before the deploy that brings its seed row;
+the import queues the code itself, proposed and with no destination, and the row
+then "exists". Left alone it never got a destination and every reading of the
+metric stayed unresolved. While nobody has touched such a row (no proposer,
+reviewer or note, still the import's stamp) the device seeder makes it the seed
+row: the seed's destination and status, and an approved one's stored readings
+are re-pointed. Reported as "adopted".
+
+It also will not:
+
 - Create a row whose proposed concept is not loaded. It is reported as waiting,
   and the next run (or the vocabulary load, which runs the device seed) adds it
   once the concept is there. A missing optional vocabulary is never an error.
@@ -21,7 +33,7 @@ Exit codes:
   non-zero only when a seeder failed (a database error), and then nothing it
   was writing is kept (each seeder is one transaction).
 - ``--check`` (writes nothing): 0 when no row is missing that a run would load
-  and every code the ingest paths can emit has a seed row; 1 otherwise. Rows
+  or adopt and every code the ingest paths can emit has a seed row; 1 otherwise. Rows
   that wait for an unloaded concept are listed as warnings and do not fail the
   check, unless ``--strict`` is given.
 """
@@ -61,6 +73,7 @@ class Command(BaseCommand):
     def handle(self, **options):
         uncovered = seeds.uncovered_codes()
         loadable, waiting = seeds.missing_rows()
+        queued = seeds.import_queued()
 
         for vocabulary, code in uncovered:
             self.stderr.write(self.style.ERROR(
@@ -73,15 +86,21 @@ class Command(BaseCommand):
         if options['check']:
             for row in loadable:
                 self.stdout.write(self.style.ERROR(f'  missing: {_describe(row)}'))
+            for row in queued:
+                self.stdout.write(self.style.ERROR(
+                    f'  queued by an import, not yet the seed\'s row: {_describe(row)}'))
             self.stdout.write(
-                f'{len(loadable)} missing, {len(waiting)} waiting for a concept, '
+                f'{len(loadable)} missing, {len(queued)} queued by an import, '
+                f'{len(waiting)} waiting for a concept, '
                 f'{len(uncovered)} emitted codes without a seed row.')
-            if loadable or uncovered or (options['strict'] and waiting):
+            if loadable or queued or uncovered or (options['strict'] and waiting):
                 sys.exit(1)
             return
 
         for row in loadable:
             self.stdout.write(f'  to create: {_describe(row)}')
+        for row in queued:
+            self.stdout.write(f'  to adopt (queued by an import): {_describe(row)}')
         for seeder in seeds.SEEDERS:
             call_command(seeder, verbosity=0, **SEEDER_OPTIONS[seeder])
 
@@ -90,9 +109,13 @@ class Command(BaseCommand):
         created = [row for row in loadable if row.key not in left]
         for row in created:
             self.stdout.write(self.style.SUCCESS(f'  created: {_describe(row)}'))
+        still_queued = {row.key for row in seeds.import_queued()}
+        adopted = [row for row in queued if row.key not in still_queued]
+        for row in adopted:
+            self.stdout.write(self.style.SUCCESS(f'  adopted: {_describe(row)}'))
         self.stdout.write(
-            f'Wearable mappings: {len(created)} created, {len(still_waiting)} waiting for a concept, '
-            f'{len(still_loadable)} still missing.')
+            f'Wearable mappings: {len(created)} created, {len(adopted)} adopted, '
+            f'{len(still_waiting)} waiting for a concept, {len(still_loadable)} still missing.')
         if still_loadable:
             self.stderr.write(self.style.WARNING(
                 'Some rows a run should load are still missing: ' + ', '.join(

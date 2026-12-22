@@ -122,6 +122,47 @@ def missing_rows():
     return loadable, waiting
 
 
+def import_queued() -> list[SeedRow]:
+    """The device seeder's rows that a device import queued first and a run would adopt (#3373).
+
+    A sync can store a metric before the deploy step has created its seed row;
+    the import then queues the code itself (``wearable_rows.queue_unmapped``),
+    and the row is no longer missing. The device seeder gives such a row the
+    seed's destination while nobody has touched it
+    (``seed_wearable_device_mappings._adopt_import_queued``, whose rule this
+    repeats to report it): still proposed, the import's stamp, no proposer,
+    reviewer or curator's note, and a destination that is empty, or is already
+    the seed's where the seed approves the row. Rows whose concept is not
+    loaded are left out: the seeder skips them.
+    """
+    from omop_core.services.wearable_rows import ORIGIN_SYSTEM
+
+    device = importlib.import_module('omop_core.management.commands.seed_wearable_device_mappings')
+    wanted = {}
+    for vocabulary, metrics, _origin, _categories, _classes, _keys, seed_status in device.device_seed_sets():
+        for code, _name, _unit, _domain, t_vocab, t_code, _key in metrics:
+            wanted.setdefault((vocabulary, code),
+                              ((t_vocab, t_code), device.seeded_status(vocabulary, code, seed_status)))
+    held = (SourceCodeConceptMapping.objects
+            .filter(organization__isnull=True, status='proposed', origin_system=ORIGIN_SYSTEM,
+                    proposed_by__isnull=True, reviewer__isnull=True, curator_note_at__isnull=True,
+                    source_vocabulary_id__in={vocabulary for vocabulary, _code in wanted})
+            .values_list('source_vocabulary_id', 'source_code',
+                         'target_concept__vocabulary_id', 'target_concept__concept_code'))
+    found = []
+    for vocabulary, code, held_vocab, held_code in held:
+        target, status = wanted.get((vocabulary, code), (None, None))
+        if target and (held_code is None or (status == 'approved' and (held_vocab, held_code) == target)):
+            found.append(SeedRow(vocabulary, code, SEEDERS[0], target))
+    loaded = set()
+    for vocabulary in {row.target[0] for row in found}:
+        loaded.update(
+            (vocabulary, code) for code in Concept.objects
+            .filter(vocabulary_id=vocabulary, concept_code__in={r.target[1] for r in found if r.target[0] == vocabulary})
+            .values_list('concept_code', flat=True))
+    return sorted((row for row in found if row.target in loaded), key=lambda row: row.key)
+
+
 # ── What the ingest paths can emit ──────────────────────────────────────────
 
 # Modules (under omop_core/services) whose string literals name the metrics a

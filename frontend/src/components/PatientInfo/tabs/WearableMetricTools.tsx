@@ -39,7 +39,19 @@ interface SourceSeries {
   label: string;
   /** The device's own 30-day number, computed as the stored field is. */
   value: number | null;
+  /**
+   * How many of the days are the device's own sum of other metrics (total
+   * energy from its active and basal energy), for a day it reported no reading.
+   */
+  derived_days?: number;
   days: MetricDay[];
+}
+
+/** What to say of a line that is partly worked out; one made of nothing else says so in its label. */
+function derivedNote(s: SourceSeries): string | null {
+  const n = s.derived_days ?? 0;
+  if (!n || n >= s.days.length) return null;
+  return `${n} ${n === 1 ? 'day' : 'days'} from active + basal`;
 }
 
 interface MetricGroup extends OmopFocus {
@@ -287,6 +299,7 @@ function MultiChart({ series, sources, compact = false, bare = false }: {
               style={{ background: sourceColor(s.source, i) }} aria-hidden="true" />
             <span className="font-medium">{s.label}</span>
             <span className="text-muted-foreground">{formatValue(s.value)}</span>
+            {derivedNote(s) && <span className="text-xs text-muted-foreground">({derivedNote(s)})</span>}
           </li>
         ))}
       </ul>
