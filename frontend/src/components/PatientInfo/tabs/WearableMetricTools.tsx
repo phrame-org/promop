@@ -511,6 +511,9 @@ function ChartDialog({
             <span className="inline-block h-2.5 w-2.5 rounded-full"
               style={{ background: sourceColor(series.sources[0].source, 0) }} aria-hidden="true" />
             <span className="font-medium">{series.sources[0].label}</span>
+            {derivedNote(series.sources[0]) && (
+              <span className="text-xs text-muted-foreground">({derivedNote(series.sources[0])})</span>
+            )}
           </p>
         )}
         {series && series.days.length > 0 && (series.sources && series.sources.length > 1

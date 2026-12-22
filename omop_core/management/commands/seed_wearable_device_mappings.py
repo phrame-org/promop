@@ -15,6 +15,7 @@ measure class and its metric key, each only where the row has none.
 
 import logging
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Q
@@ -24,7 +25,7 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     by_code,
     unit_evidence,
 )
-from omop_core.models import Concept, SourceCodeConceptMapping
+from omop_core.models import Concept, PatientSourceCode, SourceCodeConceptMapping
 from omop_core.services import relocation_jobs, repoint_jobs
 from omop_core.services.mappings import WEARABLE_DEVICE_ONLY_METRICS, WEARABLE_PHONE_METRICS
 from omop_core.services.wearable_parsers import apple_metric_codes
@@ -414,6 +415,36 @@ SUPERSEDED_DESTINATIONS = {
 }
 
 
+# How long after an adopted approval's re-point is queued its holders' records
+# are derived, and how many holders one run derives for.
+DERIVE_AFTER_SECONDS = 180
+DERIVE_MAX_HOLDERS = 1000
+
+
+def _derive_holders_later(person_ids):
+    """Queue one derivation per patient who holds a code this run approved (#3373).
+
+    The re-point of an adopted code marks its holders' records stale and
+    derives nothing, and a sync derives only when it stored something new, so
+    the 30-day fields the code feeds would wait for a changed day, which never
+    comes for a device that has stopped syncing. Queued a little after the
+    re-points (whose own tasks were queued first), and only where there is a
+    worker: with no broker this runs in the deploy, and a record stays stale
+    for the next changed sync or ``backfill_patient_records``, as after any
+    other re-point. A derivation that runs before its re-point finished is
+    stale in the same way and costs nothing else. Best effort: a queue outage
+    never fails the seed.
+    """
+    if not person_ids or not getattr(settings, 'CELERY_BROKER_URL', ''):
+        return
+    try:
+        from omop_core.tasks import refresh_patient_record_task
+        for person_id in person_ids:
+            refresh_patient_record_task.apply_async(args=[person_id], countdown=DERIVE_AFTER_SECONDS)
+    except Exception:  # noqa: BLE001 - the mappings are saved; the records catch up at the next sync
+        logger.warning('Could not queue the derivations after adopting wearable mappings.')
+
+
 def seeded_status(source_vocab, src_code, seed_status):
     """The status this seed gives a row it creates: its set's, unless the row is listed."""
     if (source_vocab, src_code) in APPROVED_ROWS:
@@ -492,7 +523,9 @@ class Command(BaseCommand):
         import's placeholder.
 
         Only a row nobody has touched: still proposed, no proposer, no reviewer,
-        no curator's note, and its destination either empty or already this one
+        no curator's save of any kind (``updated_by``: a re-filed table or an
+        edited description is a save), no curator's note, and its destination
+        either empty or already this one
         (a full seed run filled it, still proposed, before the seed listed the
         code as approved). A row a curator proposed, reviewed, annotated,
         rejected or cleared (clearing drops the import's stamp) stays as it is.
@@ -500,15 +533,18 @@ class Command(BaseCommand):
         An approved row's stored readings follow it: the approval's own re-point
         (unresolved rows to the destination, provisional ones made real), after
         commit, and first a relocation where the import filed them in the other
-        table. A proposed row's readings become provisional at the patient's
-        next import, as for any proposal a seed fills.
+        table, and afterwards a derivation of each holder's record where there
+        is a worker (``_derive_holders_later``). A proposed row's readings
+        become provisional at the patient's next import, as for any proposal a
+        seed fills (sooner where the provisional sweep runs).
 
         Returns how many rows were adopted (0 or 1).
         """
         queued = SourceCodeConceptMapping.objects.filter(
             organization=None, source_vocabulary_id=source_vocab, source_code=src_code,
             status='proposed', origin_system=IMPORT_ORIGIN_SYSTEM,
-            proposed_by__isnull=True, reviewer__isnull=True, curator_note_at__isnull=True)
+            proposed_by__isnull=True, reviewer__isnull=True, updated_by__isnull=True,
+            curator_note_at__isnull=True)
         queued = queued.filter(
             Q(target_concept__isnull=True) | Q(target_concept=target) if approve
             else Q(target_concept__isnull=True))
@@ -542,6 +578,10 @@ class Command(BaseCommand):
                 if moved_table:
                     relocation_jobs.queue_relocation(mapping, filed_in, mapping.omop_table)
                 repoint_jobs.queue_repoint(mapping, [0])
+                self._holders.update(
+                    PatientSourceCode.objects
+                    .filter(source_vocabulary_id=source_vocab, source_value=src_code)
+                    .values_list('person_id', flat=True)[:DERIVE_MAX_HOLDERS])
             adopted += 1
         return adopted
 
@@ -575,6 +615,7 @@ class Command(BaseCommand):
         total_created = total_existed = total_unresolved = source_units_filled = adopted = 0
         described_filled = {'category': 0, 'measure_class': 0, 'metric_key': 0}
 
+        self._holders = set()
         with transaction.atomic():
             for (source_vocab, metrics, origin_system,
                  categories, measure_classes, metric_keys, seed_status) in device_sets:
@@ -690,7 +731,8 @@ class Command(BaseCommand):
                             SourceCodeConceptMapping.objects.filter(
                                 organization=None, source_vocabulary_id=source_vocab,
                                 source_code=src_code, status='proposed', target_concept__isnull=True,
-                                proposed_by__isnull=True, reviewer__isnull=True,
+                                # updated_by: a curator's save, "Remove destination" included.
+                                proposed_by__isnull=True, reviewer__isnull=True, updated_by__isnull=True,
                             ).update(
                                 status='approved', target_concept=target,
                                 destination_vocabulary_id=d_vocab, omop_table=omop_table,
@@ -701,7 +743,9 @@ class Command(BaseCommand):
                             # and only where nobody has chosen one.
                             queued = SourceCodeConceptMapping.objects.filter(
                                 organization=None, source_vocabulary_id=source_vocab,
-                                source_code=src_code, status='proposed', target_concept__isnull=True)
+                                source_code=src_code, status='proposed', target_concept__isnull=True,
+                                # Not a destination a curator removed (their save stamps this).
+                                updated_by__isnull=True)
                             queued.update(
                                 target_concept=target, destination_vocabulary_id=d_vocab,
                                 omop_table=omop_table, domain_id=domain, updated_at=timezone.now())
@@ -727,6 +771,11 @@ class Command(BaseCommand):
                 total_created += created
                 total_existed += existed
                 total_unresolved += unresolved
+
+            if self._holders and not dry_run:
+                holders = sorted(self._holders)
+                # Registered after the re-points' own dispatches, so queued after them.
+                transaction.on_commit(lambda: _derive_holders_later(holders), robust=True)
 
                 count = len(metrics)
                 if dry_run:

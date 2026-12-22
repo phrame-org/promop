@@ -526,6 +526,8 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     # accepted readings in the window, reads those alone.
     cutoff = _recency_cutoff(person)
     days = _day_list({d: daily[d] for d in ordered}, statistic, start, end, cutoff)
+    listed = sources(person, field, anchor, by_source=by_source, cutoff=cutoff, sums=sums)
+    summed = DERIVED_SOURCE in by_source or any(line['derived_days'] for line in listed)
     return {
         'field': field,
         'label': label,
@@ -536,10 +538,11 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'days': days,
         # One series per device that feeds this metric, its own derived days
         # included; empty when there is none.
-        'sources': sources(person, field, anchor, by_source=by_source, cutoff=cutoff, sums=sums),
+        'sources': listed,
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
-        # A derived day's rows are those of the metrics it was added up from.
-        'groups': (_groups(person, metric, *(_DERIVED_FROM[metric] if DERIVED_SOURCE in by_source else ()))
+        # A derived day's rows are those of the metrics it was added up from,
+        # whether the day is in the merged days or only on a device's line.
+        'groups': (_groups(person, metric, *(_DERIVED_FROM[metric] if summed else ()))
                    if include_groups else None),
     }

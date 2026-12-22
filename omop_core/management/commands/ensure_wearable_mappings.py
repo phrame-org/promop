@@ -17,9 +17,11 @@ existed. A sync can store a metric before the deploy that brings its seed row;
 the import queues the code itself, proposed and with no destination, and the row
 then "exists". Left alone it never got a destination and every reading of the
 metric stayed unresolved. While nobody has touched such a row (no proposer,
-reviewer or note, still the import's stamp) the device seeder makes it the seed
-row: the seed's destination and status, and an approved one's stored readings
-are re-pointed. Reported as "adopted".
+reviewer, curator's save or note, still the import's stamp) the device seeder
+makes it the seed row: the seed's destination and status, and an approved one's
+stored readings are re-pointed and their holders' records derived. Reported as
+"adopted". Only the device seeder does this; a code another seeder owns that an
+import queued first is still left for a curator.
 
 It also will not:
 

@@ -491,6 +491,9 @@ def test_each_device_has_its_own_total_energy_line(world):
     # the stored value is still one device's day, the largest: a derived line adds nothing to it
     assert [d['value'] for d in body['days']] == [2900, 2900]
     assert counted_mean(body['days']) == stored == 2900
+    # the rows behind Garmin's line are listed, though no merged day is derived
+    codes = {group['concept_code'] for group in body['groups']}
+    assert {WEARABLE_FIELD_CODES['active_energy'], WEARABLE_FIELD_CODES['basal_energy']} <= codes
 
 
 def test_a_devices_derived_days_are_provisional_where_its_halves_are(world):
