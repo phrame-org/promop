@@ -353,6 +353,32 @@ describe('a chart for every metric, with the value over it', () => {
     expect(await screen.findByRole('table', { name: /by day and device/ })).toBeInTheDocument();
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
   });
+
+  it('says how many of a device\'s days were worked out from active + basal energy', async () => {
+    const day = (date: string, value: number) => (
+      { date, value, rows: 1, provisional_rows_excluded: 0, status: 'accepted', in_window: true, counted: true });
+    mockGet.mockResolvedValue({
+      data: series({
+        sources: [
+          // Every day is a sum: the server says so in the label, and nothing is added.
+          { source: 'Garmin', label: 'Garmin (active + basal)', value: 2200, derived_days: 2,
+            days: [day('2026-11-19', 2200), day('2026-11-20', 2200)] },
+          // One reported total and one sum.
+          { source: 'Oura', label: 'Oura Ring', value: 2400, derived_days: 1,
+            days: [day('2026-11-19', 2300), day('2026-11-20', 2500)] },
+          { source: 'Whoop', label: 'WHOOP', value: 2900, derived_days: 0, days: [day('2026-11-20', 2900)] },
+        ],
+      }),
+    });
+    renderField(8000, vi.fn());
+    await userEvent.click(screen.getByRole('button', { name: 'Chart Median Daily Steps over time' }));
+    const list = await screen.findByRole('list', { name: 'Median Daily Steps by device' });
+    const [garmin, oura, whoop] = within(list).getAllByRole('listitem');
+    expect(garmin).toHaveTextContent('Garmin (active + basal)');
+    expect(garmin).not.toHaveTextContent(/days? from/);
+    expect(oura).toHaveTextContent('(1 day from active + basal)');
+    expect(whoop).not.toHaveTextContent(/from active/);
+  });
 });
 
 describe('a Key Health Metrics thumbnail', () => {
