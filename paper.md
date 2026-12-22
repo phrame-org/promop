@@ -49,8 +49,9 @@ reads the answer instead of deriving it. When new clinical data arrives, PRomop 
 row automatically. The OMOP tables remain the complete history; the `PatientRecord` row records
 what is true now. Analytics dashboards, clinical trial matching, and treatment-guideline checking
 all read the same answers instead of each maintaining its own version of the truth.
-On a synthetic 1,000-patient cohort, checking a patient against a trial's eligibility criteria
-runs about 37 times faster against `PatientRecord` than against the raw OMOP tables.
+On a synthetic 1,000-patient multiple myeloma cohort, reading a patient's 20 eligibility fields is
+about 29 times faster, and a 20-criterion eligibility search 69 to 133 times faster, against
+`PatientRecord` than against the raw OMOP tables.
 
 # Statement of Need
 
@@ -141,20 +142,28 @@ This accepts a higher write cost for a much lower read cost. A representative 20
 eligibility check over raw OMOP requires 27–39 joins; against `PatientRecord` it is a predicate
 over one row (\autoref{tab:benchmark}).
 
-| Approach | Joins | Median time per patient |
+| Approach | Joins | Mean time |
 |---|---|---|
-| Raw OMOP, 20 criteria | 27–39 | 11.0 ms |
-| PatientRecord, 20 criteria | 0 | 0.30 ms |
-| **Speedup** | | **~37×** |
+| Read 20 fields per patient, raw OMOP | 27–39 | 9.3 ms |
+| Read 20 fields per patient, PatientRecord | 0 | 0.33 ms |
+| **Speedup (read)** | | **~29×** (27.7–29.4× in twelve runs) |
+| 20-criterion eligibility search, raw OMOP | 27–39 | 44–86 ms |
+| 20-criterion eligibility search, PatientRecord | 0 | 0.65 ms |
+| **Speedup (search)** | | **69–133×** |
 
-: Eligibility screening cost per patient on a 1,000-patient synthetic breast-cancer cohort (about 217,000 measurement rows). []{label="tab:benchmark"}
+: Eligibility cost on a 1,000-patient synthetic multiple myeloma cohort. The per-patient read is timed over 5,000 samples (1,000 patients, 5 passes); the search is one query over the whole cohort, and its ratio depends on how the raw query is written (44 ms to 86 ms). Both paths return the same 16 of 20 fields for every patient; the three receptor statuses do not apply to myeloma. []{label="tab:benchmark"}
 
-The cohort was generated with Synthea [@Walonoski2018], contains no real patient data, and is
-archived [@BlumCohort2026]. `docs/reproducing-benchmark-results.md` in the repository gives the
-commands to load it and re-run the measurement. The ratio is of medians (about 36× on means), and
-it grows with cohort size, because the raw-OMOP path searches a growing `Measurement` table while
-the `PatientRecord` path remains a single indexed row read; a 100-patient cohort gives a smaller
-ratio. A companion preprint [@Blum2026] reports further benchmarks.
+The cohort was generated with Synthea [@Walonoski2018] and enriched with synthetic rows where the
+generator left decision-ready fields empty. It contains no real patient data and is archived
+[@BlumMMCohort2026]. `docs/reproducing-benchmark-results.md` in the repository gives the
+commands to load it (`import_org_patients`) and re-run both measurements
+(`benchmark_trial_eligibility` and `benchmark_eligibility_search`). Absolute times depend on
+hardware and cache state; the ratio is the intended reproducible result. Timing excludes
+ingestion, derivation and projection refresh, and the benchmarks measure read latency only.
+A 100-patient subset gave a similar read ratio (27.7–28.1× in three runs), so we draw no
+conclusion about scaling to production-size measurement tables. An earlier breast-cancer cohort
+[@BlumCohort2026] gave about 37× on the read path; it needs the Athena vocabulary loaded first
+and is no longer the reference cohort. A companion preprint [@Blum2026] reports further benchmarks.
 
 The write cost proved the harder half of the trade-off. Derivation initially ran from Django
 `post_save` signals on every OMOP row — simple and always consistent, but derivation time grows
@@ -175,14 +184,14 @@ OAuth2 / SMART on FHIR authorization [@Mandel2016].
 PRomop runs in production in two separately operated deployments: the HealthTree Foundation
 (approximately 14,000 blood-cancer patients) and CancerBot (approximately 3,500 patients), a
 service founded and led by the author. Together they support clinical trial matching against
-18,000+ trials with structured eligibility criteria across five cancer types (multiple myeloma,
+19,500 actively recruiting trials across five cancer types (multiple myeloma,
 follicular lymphoma, chronic lymphocytic leukemia, breast cancer, and mantle cell
 lymphoma). No data from either deployment appears in this paper or in the repository; every
 result reported here uses synthetic patients.
 
-Three open-source systems consume `PatientRecord` rather than deriving patient state
+Two open-source systems and one closed-source application consume `PatientRecord` rather than deriving patient state
 themselves: PRism [@PRism], a population analytics dashboard; EXACT [@EXACT], a clinical trial
-matching engine; and a patient-portal application [@PHR], which loads PRomop's patient-record
+matching engine; and a patient-portal application, not publicly released, which loads PRomop's patient-record
 interface at runtime as a Module Federation remote. Sharing one derivation eliminated a class of bugs in
 which applications disagreed about the same patient.
 
