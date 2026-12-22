@@ -36,19 +36,32 @@ def _mapping(code, vocabulary='LOINC', status='approved', organization=None):
 
 
 def _rows():
-    return (
+    """Three rows to find, among enough global rows in both vocabularies that
+    an index on organization or vocabulary alone is clearly the costlier way
+    to them. With only the three, every index costs the same and the planner
+    may pick the organization index (``organization IS NULL``) instead."""
+    SourceCodeConceptMapping.objects.bulk_create(
+        SourceCodeConceptMapping(
+            source_vocabulary_id=vocabulary, source_code=f'filler-{vocabulary}-{n}',
+            source_code_description='filler', domain_id='Measurement',
+            omop_table='measurement', status='approved', origin='import')
+        for vocabulary in ('LOINC', '') for n in range(300))
+    rows = (
         _mapping('2345-7'),
         _mapping('718-7', status='proposed'),
         _mapping('M-Protein, Serum', vocabulary=''),
     )
+    with connection.cursor() as cursor:
+        cursor.execute('ANALYZE source_code_concept_mapping')
+    return rows
 
 
 def _no_seqscan():
     """Make the planner use an index wherever one can answer the query.
 
-    A few rows never justify an index on cost, so without this the plan would
-    be a sequential scan whether or not the index could serve the expression.
-    SET LOCAL lasts for the test's transaction only.
+    A few hundred rows never justify an index on cost, so without this the
+    plan would be a sequential scan whether or not the index could serve the
+    expression. SET LOCAL lasts for the test's transaction only.
     """
     with connection.cursor() as cursor:
         cursor.execute('SET LOCAL enable_seqscan = off')
