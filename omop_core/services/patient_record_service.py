@@ -6109,7 +6109,8 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     for metric, (field, summed, places) in _EXTRA_WEARABLE_FIELDS.items():
         per_day = [sum(vs) if summed else statistics.mean(vs) for vs in extra_daily[metric].values()]
         if per_day:
-            data[field] = round(statistics.mean(per_day), places)
+            # ``or 0.0``: a mean that rounds to nothing from below is 0, not -0.0.
+            data[field] = round(statistics.mean(per_day), places) or 0.0
 
     return data
 
@@ -6147,6 +6148,8 @@ _EXTRA_WEARABLE_FIELDS = {
     'workout_minutes': ('workout_minutes_per_day_30d', True, 1),
     'sleep_efficiency': ('sleep_efficiency_pct_avg_30d', False, 1),
     'total_energy': ('total_energy_per_day_30d', True, 0),
+    # A difference from the wearer's baseline: small, and negative as often as not.
+    'skin_temperature_deviation': ('skin_temp_deviation_avg_30d', False, 2),
 }
 
 

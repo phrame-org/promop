@@ -702,6 +702,7 @@ def wearable_summary(request, user_id):
             'field': field,
             'label': one['label'],
             'metric': one['metric'],
+            'standard_code': metric_series.standard_code(one['metric']),
             'statistic': one['statistic'],
             'aggregate': one['aggregate'],
             'value': _number(getattr(shown, field, None)),

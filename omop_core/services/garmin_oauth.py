@@ -405,7 +405,7 @@ BACKFILL_MAX_DAYS = 90
 #: it (``_READERS``), named as Garmin's backfill route names them.
 BACKFILL_TYPES = {
     'HEALTH_EXPORT': ('dailies', 'sleeps', 'hrv', 'pulseOx', 'respiration', 'bodyComps',
-                      'bloodPressures', 'userMetrics', 'healthSnapshot'),
+                      'bloodPressures', 'userMetrics', 'healthSnapshot', 'skinTemp'),
     'ACTIVITY_EXPORT': ('activities',),
 }
 
@@ -685,6 +685,18 @@ def _health_snapshot(entry, _keep, average):
             average('hrv_sdnn', {'0': summary.get('avgValue')})
 
 
+def _skin_temp(entry, keep, _average):
+    # The night's mean skin temperature against the wearer's own baseline, in
+    # degrees Celsius (#3375): Garmin sends no temperature, only this difference.
+    # 0 is a figure (a night on the baseline) and it is negative as often as not.
+    # Garmin names the night by its morning (``calendarDate``), though the
+    # measuring starts the evening before: an entry without it would be filed
+    # by its start, a day early and beside the night the key sync stores, so
+    # it is not read.
+    if isinstance(entry.get('calendarDate'), str):
+        keep('skin_temperature_deviation', entry.get('avgDeviationCelsius'))
+
+
 # Push type -> how one of its entries is read. A type not listed here (stress,
 # epochs...) is accepted and ignored: no approved Garmin mapping
 # would store it.
@@ -700,6 +712,7 @@ _READERS = {
     'bloodPressures': _blood_pressure,
     'activities': _activity,
     'healthSnapshot': _health_snapshot,
+    'skinTemp': _skin_temp,
 }
 
 # Readings whose day value is the sum of the day's summaries, not their mean.

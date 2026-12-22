@@ -64,6 +64,7 @@ SECTIONS = {
     'body': ('Body', (
         'body_mass_avg_30d', 'body_bmi_avg_30d', 'body_fat_pct_avg_30d',
         'body_water_pct_avg_30d', 'muscle_mass_kg_avg_30d', 'bone_mass_kg_avg_30d',
+        'skin_temp_deviation_avg_30d',
     )),
     'cardiovascular': ('Heart & Breathing', (
         'resting_heart_rate_avg_30d', 'heart_rate_max_avg_30d', 'heart_rate_min_avg_30d',
@@ -118,6 +119,12 @@ are the newest that have data, not always consecutive. A missing day, a near-zer
 sleep can simply mean the device was not worn, was charging or was not synced, or that it was a \
 nap: never read it as no movement or no sleep, never blame or alarm the person over one day, and \
 describe a quiet or short day neutrally with a gentle, rest-friendly step first.
+
+"Skin Temp. vs Baseline" is not a temperature: it is how far the night's skin temperature was from \
+the person's own usual, in degrees Celsius, so a figure around 0 is the ordinary reading and a \
+negative one is simply a cooler night. Each device works out its own baseline, so do not compare it \
+with a typical adult range. Only a rise of about a degree that lasts several nights is worth a \
+mention, and then as something to watch or raise with the care team, never as a fever.
 
 Write to the person as "you". Keep every step gentle and achievable for someone who may be \
 tired: small steps, not training plans, and rest counts. Do not diagnose, name a disease, or \

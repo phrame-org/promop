@@ -379,6 +379,16 @@ def _read_sleep(payload, keep):
         # Garmin gives no efficiency: time asleep over time in bed (asleep + awake) (#3307).
         keep('sleep_efficiency', record.get('calendarDate'),
              sleep_efficiency_pct(seconds, _positive(record.get('awakeSleepSeconds'))))
+        # The night's skin temperature against the wearer's own baseline, where the
+        # watch measures it (#3375): a difference in degrees Celsius, 0 and negative
+        # included. The name is the one Connect's sleep data carries beside
+        # ``skinTempDataExists``; it has not been seen on this endpoint, and a night
+        # without it is no figure. Every other figure here treats Garmin's 0 as
+        # "nothing measured"; this one cannot, so a 0 counts only where Garmin
+        # says the night was measured.
+        measured, change = record.get('skinTempDataExists'), record.get('avgSkinTempDeviationC')
+        if measured is True or (measured is None and change != 0):
+            keep('skin_temperature_deviation', record.get('calendarDate'), change)
 
 
 def _read_vo2_max(payload, keep):

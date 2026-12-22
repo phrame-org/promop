@@ -2542,6 +2542,13 @@ class SourceCodeConceptMapping(models.Model):
                 fields=['organization', 'source_vocabulary_id', 'source_code'],
                 name='ix_sccm_org_source_code',
             ),
+            # The resolver matches codes with source_code__iexact, which Django
+            # compiles to UPPER(source_code::text) = UPPER(...). The index above
+            # cannot serve that expression, so without this one every lookup
+            # was a scan of the table (#3381). The expression leads so lookups
+            # that do not name a vocabulary use it too.
+            models.Index(Upper('source_code'), 'source_vocabulary_id',
+                         name='ix_sccm_upper_code'),
             models.Index(fields=['target_concept', 'status'], name='ix_sccm_target_status'),
             models.Index(fields=['destination_vocabulary_id', 'status'], name='ix_sccm_dest_status'),
             GinIndex(OpClass(Upper('source_code_description'), name='gin_trgm_ops'),
@@ -4454,6 +4461,7 @@ class PatientRecord(models.Model):
     workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
     sleep_efficiency_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly sleep efficiency (time asleep as a share of time in bed) over last 30 days (%)")
     total_energy_per_day_30d = models.DecimalField(max_digits=6, decimal_places=0, blank=True, null=True, help_text="Mean daily total energy expenditure, resting and active, over last 30 days (kcal)")
+    skin_temp_deviation_avg_30d = models.DecimalField(max_digits=4, decimal_places=2, blank=True, null=True, help_text="Mean nightly skin temperature against the wearer's own baseline over last 30 days (degrees Celsius, negative when below it)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)

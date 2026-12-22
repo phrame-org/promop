@@ -20,6 +20,7 @@ thing a page load carries. WHOOP pushes nothing here, so there is no webhook.
 import hmac
 import logging
 import time
+from datetime import timedelta
 
 from django.db import transaction
 from django.http import HttpResponseRedirect
@@ -35,8 +36,12 @@ from rest_framework.throttling import UserRateThrottle
 
 from omop_core.models import WhoopConnection, Person
 from omop_core.services import garmin_oauth, whoop_oauth
-from omop_core.services import workouts
-from omop_core.services.whoop_parser import samples_from_records
+from omop_core.services import wearable_rows, workouts
+from omop_core.services.mappings import WEARABLE_ARTIFACT_BOUNDS, WEARABLE_TYPE_CONCEPT_ID
+from omop_core.signals import suppress_patient_record_refresh
+from omop_core.services.whoop_parser import (
+    BASELINE_DAYS, samples_from_records, skin_temperature_deviations,
+)
 from patient_portal.consent import RECORD_OFF, record_permitted
 
 from .garmin_oauth import _derive, _fold_history
@@ -266,6 +271,66 @@ def sync(request):
     return Response(payload, status=code)
 
 
+def _skin_temperature_deviations(person, samples, today):
+    """The nights' skin temperature against the wearer's own baseline, as samples.
+
+    WHOOP reports the temperature; Oura and Garmin report its difference from
+    the wearer's baseline, which is what the record's 30-day field holds
+    (#3375). The baseline is taken from the nights already stored and the ones
+    in *samples*, a night just read standing in place of its stored value. Every
+    night of the last ``INITIAL_DAYS`` is worked out, not only the ones this
+    sync read, so nights stored before this was done get theirs at the next
+    sync; a night whose figure is already stored is skipped by the writer.
+    """
+    low, high = WEARABLE_ARTIFACT_BOUNDS['skin_temperature']
+    read = {sample.date: sample.value for sample in samples
+            if sample.metric_key == 'skin_temperature' and low <= sample.value <= high}
+    since = whoop_oauth.sync_window(None, today)[0]
+    code = wearable_rows.device_codes('whoop', ['skin_temperature']).get('skin_temperature')
+    nights = {}
+    if code is not None:
+        span = (since - timedelta(days=BASELINE_DAYS), today + timedelta(days=1))
+        for _table, _row_id, day, value, _type_id, under_code in wearable_rows.existing_rows(
+                person, code, span):
+            # Only WHOOP's own nights: a row at the same concept from another
+            # source is not this wearer's wrist.
+            if under_code and value is not None and low <= float(value) <= high:
+                nights[day] = float(value)
+    nights.update(read)
+    return skin_temperature_deviations(nights, since)
+
+
+def _withdraw_unfounded_deviations(person, worked_out, today):
+    """Delete the stored deviations of the window's nights that have none now.
+
+    The writer replaces a night's figure when it is given another; it is given
+    nothing for a night whose temperature was since flagged entered in error or
+    deleted, or whose baseline no longer has its nights, so that night's
+    figure would stay in the record's 30-day mean with nothing under it. Only
+    rows this sync's own arithmetic wrote: an importer's row under WHOOP's
+    deviation code. Returns how many went.
+    """
+    code = wearable_rows.device_codes('whoop', ['skin_temperature_deviation']).get(
+        'skin_temperature_deviation')
+    if code is None:
+        return 0
+    since = whoop_oauth.sync_window(None, today)[0]
+    founded = {sample.date for sample in worked_out}
+    unfounded = {}
+    for table, row_id, day, _value, type_id, under_code in wearable_rows.existing_rows(
+            person, code, (since, today + timedelta(days=1))):
+        if under_code and type_id == WEARABLE_TYPE_CONCEPT_ID and day not in founded:
+            unfounded.setdefault(table, []).append(row_id)
+    withdrawn = 0
+    with suppress_patient_record_refresh():
+        for table, row_ids in unfounded.items():
+            model, pk = wearable_rows.TABLES[table][:2]
+            withdrawn += model.objects.filter(person=person, **{f'{pk}__in': row_ids}).delete()[0]
+    if withdrawn:
+        wearable_rows.prune_inventory(person)
+    return withdrawn
+
+
 def run_sync(person, uploaded_by, *, full=False, budget=None):
     """One sync of *person*'s WHOOP account: ``(HTTP status, payload)``.
 
@@ -327,9 +392,12 @@ def run_sync(person, uploaded_by, *, full=False, budget=None):
         if live is None:
             return 409, {'error': whoop_oauth.CHANGED, 'reconnect': False}
         workouts.store(person, workouts.from_whoop(fetched.documents.get('workout') or ()))
-        if samples:
+        # Under the patient's lock, so the stored nights are the ones this write follows.
+        # Worked out here, not read from WHOOP, so they are not in ``samples_read``.
+        worked_out = _skin_temperature_deviations(person, samples, today)
+        if samples or worked_out:
             written = PatientRecordViewSet()._write_wearable_samples(
-                uploaded_by, person, 'whoop', samples, label, True)
+                uploaded_by, person, 'whoop', samples + worked_out, label, True)
             if isinstance(written, Response):
                 # The server cannot store wearable rows at all (its type
                 # concept is missing).
@@ -337,6 +405,7 @@ def run_sync(person, uploaded_by, *, full=False, budget=None):
                 return 503, {'error': 'Your WHOOP data could not be stored.'}
             result = written
             _fold_history(person, label, result, 'whoop')
+        withdrawn = _withdraw_unfounded_deviations(person, worked_out, today)
         update = {}
         if not fetched.incomplete:
             # Only a read that finished counts as a sync: "Sync again for the
@@ -354,7 +423,8 @@ def run_sync(person, uploaded_by, *, full=False, budget=None):
     # (#2835). Re-derived off the request where a worker exists: a bulk-loaded
     # record takes longer than what is left of the request, and the rows are
     # committed already.
-    if result.get('samples_created') or result.get('replaced') or result.get('settled_rows'):
+    if (result.get('samples_created') or result.get('replaced') or result.get('settled_rows')
+            or withdrawn):
         _derive(person, source='whoop_sync')
     result.update({
         'start_date': start.isoformat(),
