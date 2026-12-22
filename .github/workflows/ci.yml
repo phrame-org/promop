@@ -447,8 +447,28 @@ jobs:
       # does not stop a merge, and the SOC2 gap analysis notes those PRs going
       # unmerged. If this fails, upgrade the dependency — reach for
       # --ignore-vuln only when there is no fixed version, and say why.
+      #
+      # One exception, added 2026-12-22 (#3379): GHSA-rr9w-vmjp-9cg9, pillow.
+      # PIL.ImageMath's integer divide and modulo crash the process (SIGFPE) on
+      # INT32_MIN by -1. It covers every released pillow (<= 13.0.0, the latest),
+      # so no version can be pinned that it does not affect; the fix
+      # (python-pillow/Pillow#10641) is merged and due in 13.1.0 on 2027-01-02.
+      # It is not reachable here: pillow comes in only as a requirement of
+      # reportlab (the PHR export's PDF, which draws no image), promop imports
+      # PIL nowhere, and no package requirements.txt resolves to calls
+      # ImageMath. The first command below holds promop's own code to that
+      # while the exception stands.
+      # REMOVE the grep and the --ignore-vuln flag once a pillow release carries
+      # the fix: the audit resolves pillow afresh, so it will pass without them.
+      # Review by 2027-01-31 if no such release exists by then.
       - name: Dependency audit (pip-audit)
-        run: pip-audit -r requirements.txt --progress-spinner off
+        run: |
+          if git grep -n 'ImageMath' -- '*.py'; then
+            echo "::error::PIL.ImageMath is used, so GHSA-rr9w-vmjp-9cg9 can no longer be ignored (#3379)."
+            exit 1
+          fi
+          pip-audit -r requirements.txt --progress-spinner off \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       # Python SAST. Baselined: the codebase carries ~57 MEDIUM findings that are
       # false positives for its shape (SQL built by string concatenation in
