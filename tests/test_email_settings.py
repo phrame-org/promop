@@ -73,3 +73,12 @@ def test_the_relay_gets_the_message_as_built_with_tracking_off():
         'clicktrack': 0, 'opentrack': 0, 'subscriptiontrack': 0}
     [calendar] = [part for part in sent.walk() if part.get_content_type() == 'text/calendar']
     assert calendar.get_param('method') == 'REQUEST'
+
+
+def test_mail_goes_out_from_the_phrame_team_with_support_as_reply_to(mailoutbox, settings):
+    from promop.mail import send_mail
+    settings.DEFAULT_FROM_EMAIL = 'The PHRAME Team <support@phrame.org>'
+    settings.EMAIL_REPLY_TO = 'support@phrame.org'
+    assert send_mail('Hi', 'Body', settings.DEFAULT_FROM_EMAIL, ['a@example.org']) == 1
+    assert mailoutbox[-1].from_email == 'The PHRAME Team <support@phrame.org>'
+    assert mailoutbox[-1].reply_to == ['support@phrame.org']

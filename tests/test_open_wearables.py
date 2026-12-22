@@ -357,8 +357,8 @@ def connection(db):
     return OpenWearablesConnection.objects.create(person=PersonFactory(), user_id=uuid.uuid4())
 
 
-def reading(metric='steps', day=date(2026, 11, 20), key='a', value=100.0):
-    return ow.Reading(metric, day, key, value)
+def reading(metric='steps', day=date(2026, 11, 20), key='a', value=100.0, source=''):
+    return ow.Reading(metric, day, key, value, source)
 
 
 def test_a_days_readings_are_summed_or_averaged_as_the_export_parser_does(connection):
@@ -371,6 +371,51 @@ def test_a_days_readings_are_summed_or_averaged_as_the_export_parser_does(connec
         WearableSample('steps', date(2026, 11, 20), 5500.0),
     ]
     assert (applied.counted, applied.repeated, applied.late) == (4, 0, 0)
+
+
+def test_the_same_steps_from_two_sources_are_one_days_steps_not_two(connection):
+    """An iPhone, a watch and a ring writing into Health hold overlapping steps."""
+    applied = ow.apply_readings(connection, ow.APPLE, [
+        reading(key='w1', value=4000, source='watch'), reading(key='w2', value=6000, source='watch'),
+        reading(key='p1', value=7000, source='phone'),
+        reading(key='o1', value=9000, source='ring'), reading(key='o2', value=3000, source='ring')])
+    # The largest single source stands: the watch's 10,000, the ring's 12,000 is larger.
+    assert applied.samples == [WearableSample('steps', date(2026, 11, 20), 12000.0)]
+    row = OpenWearablesDay.objects.get()
+    assert row.by_source == {'watch': [10000.0, 2], 'phone': [7000.0, 1], 'ring': [12000.0, 2]}
+    assert (row.total, row.count) == (29000.0, 5)       # everything counted, as before
+    # Later records add to their own source only.
+    later = ow.apply_readings(connection, ow.APPLE, [reading(key='w3', value=5000, source='watch')])
+    assert later.samples == [WearableSample('steps', date(2026, 11, 20), 15000.0)]
+
+
+def test_records_with_no_source_still_add_up(connection):
+    ow.apply_readings(connection, ow.ANDROID, [reading(key='a', value=100), reading(key='b', value=50)])
+    again = ow.apply_readings(connection, ow.ANDROID, [reading(key='c', value=25, source='')])
+    assert again.samples[0].value == 175.0
+
+
+def test_a_mean_still_takes_every_source(connection):
+    applied = ow.apply_readings(connection, ow.APPLE, [
+        reading('resting_hr', key='a', value=50, source='watch'),
+        reading('resting_hr', key='b', value=60, source='ring')])
+    assert applied.samples == [WearableSample('resting_hr', date(2026, 11, 20), 55.0)]
+
+
+def test_a_day_counted_before_sources_were_kept_keeps_its_total(connection):
+    OpenWearablesDay.objects.create(connection=connection, device_type=ow.APPLE, metric_key='steps',
+                                    day=date(2026, 11, 20), total=9000.0, count=3, seen={'a': 9000.0})
+    # Its records are repeats; a new source smaller than that total does not lower the day.
+    applied = ow.apply_readings(connection, ow.APPLE, [reading(key='n', value=2000, source='watch')])
+    assert applied.samples == [WearableSample('steps', date(2026, 11, 20), 9000.0)]
+    assert OpenWearablesDay.objects.get().by_source == {'': [9000.0, 3], 'watch': [2000.0, 1]}
+
+
+def test_the_record_says_who_wrote_it():
+    batch = read([record(value=500, source={'appId': 'com.apple.health.ABC', 'name': "Lisa's Apple Watch"}),
+                  record(value=700, id='b', start='2026-11-20T19:00:00Z'),
+                  record(value=900, id='c', start='2026-11-20T20:00:00Z', source='not a dict')])
+    assert [r.source for r in batch.readings] == ["com.apple.health.ABC|Lisa's Apple Watch", '', '']
 
 
 def test_a_reading_is_counted_once_across_batches_and_within_one(connection):
@@ -458,3 +503,208 @@ def test_the_query_count_does_not_grow_with_the_readings(connection, django_asse
     more = [reading(key=f'm{i}', day=date(2026, 11, 1) + timedelta(days=i % 20), value=1) for i in range(400)]
     with django_assert_max_num_queries(3):
         ow.apply_readings(connection, ow.APPLE, more)
+
+
+# ── Nights: time awake, time in bed, efficiency (#3309) ─────────────────────
+
+
+def night(sleep, source=None, zone='', device=ow.APPLE):
+    """The batch of one body's sleep spans, as ``read`` gives it."""
+    if source:
+        sleep = [{**span, 'source': {'name': source}} for span in sleep]
+    return read(sleep=sleep, zone=zone, device=device)
+
+
+def apply_night(connection, sleep, device=ow.APPLE, **kwargs):
+    return ow.apply_nights(connection, device, night(sleep, device=device, **kwargs).spans)
+
+
+def values_of(applied):
+    return {(s.metric_key, s.date.isoformat()): s.value for s in applied.samples}
+
+
+NIGHT = [
+    stage('in_bed', '2026-11-19T22:00:00Z', '2026-11-20T06:00:00Z'),
+    stage('light', '2026-11-19T22:30:00Z', '2026-11-20T01:30:00Z'),
+    stage('awake', '2026-11-20T01:30:00Z', '2026-11-20T02:00:00Z'),
+    stage('deep', '2026-11-20T02:00:00Z', '2026-11-20T05:00:00Z'),
+    stage('rem', '2026-11-20T05:00:00Z', '2026-11-20T05:30:00Z'),
+]
+
+
+def test_the_existing_sleep_readings_do_not_change_when_awake_and_in_bed_are_read():
+    batch = read(sleep=NIGHT)
+    assert {r.metric_key for r in batch.readings} == {
+        'sleep_duration', 'sleep_light_duration', 'sleep_deep_duration', 'sleep_rem_duration'}
+    # Still by the day each stage started: the night is split over two days.
+    assert sorted({r.day.isoformat() for r in batch.readings if r.metric_key == 'sleep_duration'}) == [
+        '2026-11-19', '2026-11-20']
+    assert {span.kind for span in batch.spans} == {'asleep', 'awake', 'in_bed'}
+
+
+def test_a_night_crossing_midnight_is_one_night_on_its_wake_date(connection):
+    applied = apply_night(connection, NIGHT)
+    # In bed 8 h, asleep 3 + 3 + 0.5 = 6.5 h, awake 0.5 h; 23:00 and 01:00 stages are one night.
+    assert values_of(applied) == pytest.approx({
+        ('sleep_awake', '2026-11-20'): 0.5, ('sleep_time_in_bed', '2026-11-20'): 8.0,
+        ('sleep_efficiency', '2026-11-20'): 81.2})
+    assert not {s.date for s in applied.samples} - {date(2026, 11, 20)}
+    asleep = OpenWearablesDay.objects.get(metric_key='sleep_night_asleep')
+    assert asleep.day == date(2026, 11, 20) and asleep.total == pytest.approx(6.5)
+
+
+def test_the_night_follows_the_patients_time_zone():
+    batch = night(NIGHT, zone='America/Los_Angeles')       # 14:00 on the 19th to 22:00 local
+    assert {span.night for span in batch.spans} == {date(2026, 11, 20)}
+    late = night([stage('in_bed', '2026-11-20T08:00:00Z', '2026-11-20T09:00:00Z')], zone='America/Los_Angeles')
+    assert late.spans[0].night == date(2026, 11, 20)       # 00:00 local on the 20th, noon is the cut
+    after = night([stage('in_bed', '2026-11-20T20:00:00Z', '2026-11-20T21:00:00Z')], zone='America/Los_Angeles')
+    assert after.spans[0].night == date(2026, 11, 21)      # 12:00 local on the 20th: the next night
+
+
+def test_without_in_bed_time_awake_makes_the_time_in_bed(connection):
+    applied = apply_night(connection, [s for s in NIGHT if s['stage'] != 'in_bed'])
+    assert values_of(applied) == pytest.approx({
+        ('sleep_awake', '2026-11-20'): 0.5, ('sleep_efficiency', '2026-11-20'): 92.9})   # 6.5 / 7
+
+
+def test_in_bed_alone_without_sleep_gives_no_efficiency(connection):
+    applied = apply_night(connection, [stage('in_bed', '2026-11-19T22:00:00Z', '2026-11-20T06:00:00Z')])
+    assert values_of(applied) == {('sleep_time_in_bed', '2026-11-20'): 8.0}
+
+
+def test_sleep_without_awake_or_in_bed_gives_no_efficiency_not_a_hundred(connection):
+    applied = apply_night(connection, [s for s in NIGHT if s['stage'] in ('light', 'deep', 'rem')])
+    assert applied.samples == []
+    assert not OpenWearablesDay.objects.filter(metric_key='sleep_efficiency').exists()
+
+
+def test_awake_alone_gives_no_efficiency(connection):
+    applied = apply_night(connection, [stage('awake', '2026-11-20T01:30:00Z', '2026-11-20T02:00:00Z')])
+    assert values_of(applied) == {('sleep_awake', '2026-11-20'): 0.5}
+
+
+def test_overlapping_spans_of_one_source_count_once(connection):
+    applied = apply_night(connection, [
+        stage('in_bed', '2026-11-19T22:00:00Z', '2026-11-20T04:00:00Z', sid='a'),
+        stage('in_bed', '2026-11-20T02:00:00Z', '2026-11-20T06:00:00Z', sid='b'),     # overlaps a by 2 h
+        stage('in_bed', '2026-11-20T03:00:00Z', '2026-11-20T04:00:00Z', sid='c'),     # inside both
+        stage('awake', '2026-11-20T01:00:00Z', '2026-11-20T01:30:00Z', sid='d'),
+        stage('awake', '2026-11-20T01:15:00Z', '2026-11-20T01:45:00Z', sid='e'),
+        stage('deep', '2026-11-19T23:00:00Z', '2026-11-20T01:00:00Z', sid='f'),
+        stage('sleeping', '2026-11-19T23:00:00Z', '2026-11-20T01:00:00Z', sid='g'),   # the same two hours
+    ])
+    got = values_of(applied)
+    assert got[('sleep_time_in_bed', '2026-11-20')] == 8.0
+    assert got[('sleep_awake', '2026-11-20')] == 0.75
+    assert got[('sleep_efficiency', '2026-11-20')] == 25.0         # asleep 2 h of 8
+
+
+def test_two_devices_are_not_added_and_the_larger_one_stands(connection):
+    both = (night([s for s in NIGHT if s['stage'] != 'in_bed'], source='watch').spans
+            + night([stage('in_bed', '2026-11-19T22:00:00Z', '2026-11-20T06:00:00Z'),
+                     stage('light', '2026-11-19T23:00:00Z', '2026-11-20T04:00:00Z'),
+                     stage('awake', '2026-11-20T04:00:00Z', '2026-11-20T04:20:00Z')], source='ring').spans)
+    applied = ow.apply_nights(connection, ow.APPLE, both)
+    got = values_of(applied)
+    # Awake: the watch's 0.5 h, not 0.5 + 1/3; the ring's in-bed time is the only one.
+    assert got[('sleep_awake', '2026-11-20')] == 0.5
+    assert got[('sleep_time_in_bed', '2026-11-20')] == 8.0
+    # Efficiency from the source with the most sleep (the watch, 6.5 h) over the 8 h in bed.
+    assert got[('sleep_efficiency', '2026-11-20')] == 81.2
+
+
+def test_another_sources_in_bed_that_does_not_cover_the_sleep_is_not_the_time_in_bed(connection):
+    applied = ow.apply_nights(connection, ow.APPLE, night(
+        [stage('light', '2026-11-19T22:00:00Z', '2026-11-20T06:00:00Z'),
+         stage('awake', '2026-11-20T06:00:00Z', '2026-11-20T06:30:00Z')], source='watch').spans
+        + night([stage('in_bed', '2026-11-19T23:00:00Z', '2026-11-20T01:00:00Z')], source='phone').spans)
+    assert values_of(applied)[('sleep_efficiency', '2026-11-20')] == 94.1       # 8 / 8.5, never above 100
+
+
+def test_efficiency_is_never_above_a_hundred(connection):
+    applied = apply_night(connection, [
+        stage('in_bed', '2026-11-20T00:00:00Z', '2026-11-20T08:00:00Z'),
+        stage('light', '2026-11-20T00:00:00Z', '2026-11-20T08:00:00Z')])
+    assert values_of(applied)[('sleep_efficiency', '2026-11-20')] == 100.0
+    assert ow.night_efficiency(9.0, 8.0, None) is None
+    assert ow.night_efficiency(8.0, 8.0, None) == 100.0
+    assert ow.night_efficiency(0, 8.0, 1.0) is None and ow.night_efficiency(None, 8.0, 1.0) is None
+    assert ow.night_efficiency(6.0, None, 0) is None
+
+
+def test_the_same_body_twice_gives_the_same_values(connection):
+    first = apply_night(connection, NIGHT)
+    stored = {(r.metric_key, r.day): (r.total, r.count, r.by_source)
+              for r in OpenWearablesDay.objects.filter(connection=connection)}
+    again = apply_night(connection, NIGHT)
+    assert (again.counted, again.repeated, again.late) == (0, len(NIGHT), 0)
+    assert again.samples == []                  # nothing changed: nothing to write
+    assert stored == {(r.metric_key, r.day): (r.total, r.count, r.by_source)
+                      for r in OpenWearablesDay.objects.filter(connection=connection)}
+    assert first.counted == len(NIGHT)
+
+
+def test_a_night_arriving_in_pieces_is_the_same_as_in_one(connection):
+    one = OpenWearablesConnection.objects.create(person=PersonFactory(), user_id=uuid.uuid4())
+    apply_night(one, NIGHT)
+    apply_night(connection, NIGHT[2:])
+    last_part = apply_night(connection, NIGHT[:2])           # out of order
+    assert values_of(last_part)[('sleep_efficiency', '2026-11-20')] == 81.2
+    apply_night(connection, NIGHT[2:3])                      # one part again
+    last = apply_night(connection, NIGHT[:1])
+    assert last.samples == []
+    mine = {(r.metric_key, r.day): r.total for r in OpenWearablesDay.objects.filter(connection=connection)}
+    theirs = {(r.metric_key, r.day): r.total for r in OpenWearablesDay.objects.filter(connection=one)}
+    assert mine == pytest.approx(theirs)
+
+
+def test_a_span_resent_with_other_times_replaces_the_old_one(connection):
+    apply_night(connection, [stage('in_bed', '2026-11-19T22:00:00Z', '2026-11-20T02:00:00Z', sid='bed'),
+                             stage('light', '2026-11-19T22:00:00Z', '2026-11-20T01:00:00Z', sid='l')])
+    later = apply_night(connection, [stage('in_bed', '2026-11-19T22:00:00Z', '2026-11-20T06:00:00Z', sid='bed')])
+    assert values_of(later) == pytest.approx({
+        ('sleep_time_in_bed', '2026-11-20'): 8.0, ('sleep_efficiency', '2026-11-20'): 37.5})
+
+
+def test_a_closed_night_ignores_more_spans(connection):
+    apply_night(connection, NIGHT)
+    OpenWearablesDay.objects.update(closed=True, seen={})
+    applied = apply_night(connection, [stage('awake', '2026-11-20T03:00:00Z', '2026-11-20T04:00:00Z', sid='x')])
+    assert (applied.samples, applied.counted, applied.late) == ([], 0, 1)
+
+
+def test_no_spans_is_nothing(connection):
+    assert ow.apply_nights(connection, ow.APPLE, ()).samples == []
+    assert ow.apply_nights(connection, ow.APPLE, night([]).spans).samples == []
+
+
+def test_android_nights_are_kept_apart_from_the_iphones(connection):
+    apply_night(connection, NIGHT)
+    android = apply_night(connection, NIGHT, device=ow.ANDROID)
+    assert android.counted == len(NIGHT)
+    assert OpenWearablesDay.objects.filter(device_type=ow.ANDROID, metric_key='sleep_time_in_bed').count() == 1
+
+
+def test_a_span_with_no_believable_length_is_rejected_and_other_stages_are_not_spans():
+    batch = read(sleep=[stage('in_bed', '2026-11-20T08:00:00Z', '2026-11-22T08:00:00Z', sid='long'),
+                        stage('awake', None, None, sid='none'),
+                        stage('out_of_bed', '2026-11-20T08:00:00Z', '2026-11-20T09:00:00Z', sid='out')])
+    assert batch.spans == () and batch.rejected == 2
+
+
+def test_spans_have_their_own_limit(monkeypatch):
+    monkeypatch.setattr(ow, 'MAX_SPANS', 1)
+    with pytest.raises(ow.SyncError) as error:
+        read(sleep=[stage('awake', '2026-11-20T08:00:00Z', '2026-11-20T08:20:00Z', sid='a'),
+                    stage('awake', '2026-11-20T09:00:00Z', '2026-11-20T09:20:00Z', sid='b')])
+    assert error.value.status == 413
+
+
+def test_a_night_whose_sleep_is_closed_is_not_given_an_efficiency_again(connection):
+    """Deleting a night's synced figures closes its rows (``_close_synced_days``): a
+    later span for the night must not write the efficiency back."""
+    apply_night(connection, NIGHT)
+    OpenWearablesDay.objects.filter(metric_key='sleep_night_asleep').update(closed=True, seen={})
+    applied = apply_night(connection, [stage('awake', '2026-11-20T03:00:00Z', '2026-11-20T03:10:00Z', sid='x')])
+    assert 'sleep_efficiency' not in {s.metric_key for s in applied.samples}

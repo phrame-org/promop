@@ -262,6 +262,9 @@ _WEARABLE_METRIC = {
     'muscle_mass_kg_avg_30d': 'body_muscle_mass',
     'bone_mass_kg_avg_30d': 'body_bone_mass',
     'workout_minutes_per_day_30d': 'workout_minutes',
+    'sleep_efficiency_pct_avg_30d': 'sleep_efficiency',
+    'total_energy_per_day_30d': 'total_energy',
+    'skin_temp_deviation_avg_30d': 'skin_temperature_deviation',
 }
 
 

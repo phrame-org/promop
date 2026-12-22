@@ -7,9 +7,12 @@ table is where each code's association with a metric comes from:
 
 - ``HL7-PHR``: the HL7 PHR code value (``stepCount``),
 - ``Apple``: the HealthKit identifier (``HKQuantityTypeIdentifierStepCount``),
-  except the codes ``seed_wearable_device_mappings`` seeds as approved, which
-  this command never writes,
-- ``HealthConnect``: the Health Connect record type (``StepsRecord``).
+  except every code ``seed_wearable_device_mappings`` holds (approved or proposed),
+  which this command leaves to it,
+- ``HealthConnect``: the Health Connect record type (``StepsRecord``), likewise.
+
+Each source code has one owner (#3338): this command runs last and holds only what the
+other seeders do not, and every row it writes is proposed.
 
 ``HL7_PHR_METRICS`` is the first list of HL7 PHR codes, for metrics no device
 vocabulary carried. ``PHR_SOURCE_METRICS`` is the wearable metrics of the
@@ -35,7 +38,7 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     Command as WearableSeedCommand,
     by_code,
 )
-from omop_core.management.commands.seed_wearable_device_mappings import APPLE_METRIC_KEYS
+from omop_core.management.commands.seed_wearable_device_mappings import device_seed_sets
 
 VOCABULARY_ID = 'HL7-PHR'
 APPLE_VOCABULARY_ID = 'Apple'
@@ -569,11 +572,18 @@ def _vocabulary_lists(column, seeded_elsewhere=()):
     )
 
 
+def _device_codes(vocabulary):
+    """The source codes the device seed holds in *vocabulary*, whichever of its lists they sit in."""
+    return {metric[0] for vocab, metrics, *_rest in device_seed_sets() if vocab == vocabulary
+            for metric in metrics}
+
+
+# One owner per source code (#3338): the device seed owns the HealthKit and Health Connect codes it
+# holds (approved or proposed, with its own destinations and units), so none of them is
+# seeded again here. This command runs after it, and holds only the rest of the HL7 PHR table.
 _HL7_PHR_ADDED = _vocabulary_lists(6, seeded_elsewhere=HL7_PHR_METRIC_KEYS)
-# The HealthKit identifiers the device seed owns are approved mappings the
-# Apple adapter resolves through; they are not this command's to seed.
-_APPLE = _vocabulary_lists(7, seeded_elsewhere=APPLE_METRIC_KEYS)
-_HEALTH_CONNECT = _vocabulary_lists(8)
+_APPLE = _vocabulary_lists(7, seeded_elsewhere=_device_codes(APPLE_VOCABULARY_ID))
+_HEALTH_CONNECT = _vocabulary_lists(8, seeded_elsewhere=_device_codes(HEALTH_CONNECT_VOCABULARY_ID))
 
 # (vocabulary_id, metrics, categories, measure_classes, metric_keys) for each
 # vocabulary a run seeds, in the order it reports them.

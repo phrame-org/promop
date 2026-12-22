@@ -445,10 +445,34 @@ def test_sleep_is_the_sleep_stages_and_falls_back_to_the_duration():
     assert values(push) == {
         ('sleep_duration', DAY): 7.0, ('sleep_deep_duration', DAY): 1.5,
         ('sleep_light_duration', DAY): 4.0, ('sleep_rem_duration', DAY): 1.5,
-        ('sleep_awake', DAY): 0.5,
+        ('sleep_awake', DAY): 0.5, ('sleep_efficiency', DAY): 93.33,
     }
     assert values(push, 'other-user') == {('sleep_duration', DAY): 7.5}
     assert 'no-sleep' not in push.samples
+
+
+def test_sleep_efficiency_is_computed_where_awake_time_is_known():
+    push = read({'sleeps': [
+        {'userId': USER, 'calendarDate': '2026-11-20', 'durationInSeconds': 30000,
+         'deepSleepDurationInSeconds': 5400, 'lightSleepDurationInSeconds': 14400,
+         'remSleepInSeconds': 5400, 'awakeDurationInSeconds': 1800},
+        # No awake figure: nothing, rather than 100%.
+        {'userId': 'other-user', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000},
+        # Awake time but no stages: the duration is the whole night, awake included.
+        {'userId': 'unstaged', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000,
+         'awakeDurationInSeconds': 1800},
+        {'userId': 'zero-awake', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000,
+         'deepSleepDurationInSeconds': 9000, 'awakeDurationInSeconds': 0},
+        {'userId': 'no-sleep', 'calendarDate': '2026-11-20', 'durationInSeconds': 0,
+         'awakeDurationInSeconds': 3600},
+    ]})
+    # 7 h asleep, 0.5 h awake: 7 / 7.5.
+    assert values(push)[('sleep_efficiency', DAY)] == 93.33
+    assert ('sleep_efficiency', DAY) not in values(push, 'other-user')
+    assert ('sleep_efficiency', DAY) not in values(push, 'zero-awake')
+    assert ('sleep_efficiency', DAY) not in values(push, 'unstaged')
+    # Awake time with no time asleep: no night to rate.
+    assert ('sleep_efficiency', DAY) not in values(push, 'no-sleep')
 
 
 def test_body_composition_and_blood_pressure_are_read_from_their_measurement_time():
@@ -658,6 +682,56 @@ def test_a_health_snapshots_sdrr_is_sdnn_and_a_days_snapshots_are_averaged():
     assert values(push) == {}
     _stored, samples = go.merge_readings({}, push.readings[USER], today=TODAY)
     assert samples == [WearableSample(metric_key='hrv_sdnn', date=DAY, value=45.0)]
+
+
+# ── Skin temperature against the wearer's baseline (#3375) ───────────────────
+
+def test_a_skin_temp_push_is_the_nights_change_from_baseline_zero_and_below_included():
+    def night(day, deviation, **more):
+        return {'userId': USER, 'summaryId': f'x-{day}', 'calendarDate': day,
+                'avgDeviationCelsius': deviation, 'durationInSeconds': 25000, **more}
+    push = read({'skinTemp': [
+        night('2026-11-18', 0.31),
+        night('2026-11-19', -0.42),
+        # A night on the baseline is a figure, not a missing one.
+        night('2026-11-20', 0),
+        # No figure, or not a number: no night.
+        night('2026-11-17', None), night('2026-11-16', 'warm'), night('2026-11-15', True),
+    ]})
+    assert values(push) == {
+        ('skin_temperature_deviation', date(2026, 11, 18)): 0.31,
+        ('skin_temperature_deviation', date(2026, 11, 19)): -0.42,
+        ('skin_temperature_deviation', DAY): 0.0,
+    }
+    # One night is one value: nothing to average across pushes.
+    assert push.readings == {}
+
+
+def test_a_skin_temp_night_is_named_by_its_morning_not_by_when_measuring_began():
+    # Measuring starts the evening before; Garmin's calendarDate is the morning's.
+    evening = 1_795_125_600   # 2026-11-19 21:20 UTC
+    push = read({'skinTemp': [{'userId': USER, 'calendarDate': '2026-11-20',
+                               'startTimeInSeconds': evening, 'startTimeOffsetInSeconds': 0,
+                               'avgDeviationCelsius': 0.2}]})
+    assert values(push) == {('skin_temperature_deviation', DAY): 0.2}
+
+
+def test_a_skin_temp_entry_with_no_calendar_date_is_not_filed_by_the_evening_it_began():
+    # Its start is the evening before: a day early, beside the night the key sync stores.
+    push = read({'skinTemp': [{'userId': USER, 'startTimeInSeconds': 1_795_125_600,
+                               'startTimeOffsetInSeconds': 0, 'avgDeviationCelsius': 0.2}]})
+    assert values(push) == {}
+
+
+def test_garmin_sends_no_temperature_so_none_is_read_from_a_skin_temp_push():
+    # Only the difference is Garmin's; a field of another name is not guessed at.
+    push = read({'skinTemp': [{'userId': USER, 'calendarDate': '2026-11-20', 'skinTemperature': 33.4}]})
+    assert values(push) == {}
+
+
+def test_skin_temp_history_is_asked_for_with_the_other_health_types():
+    assert 'skinTemp' in go.backfill_types(['HEALTH_EXPORT'])
+    assert 'skinTemp' not in go.backfill_types(['ACTIVITY_EXPORT'])
 
 
 # ── Backfill: asking Garmin to push history ─────────────────────────────────

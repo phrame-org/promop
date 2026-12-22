@@ -352,8 +352,8 @@ So PROMOP materializes the answer. `_get_wearable_data` derives twenty-one flat 
 | Column | Derivation |
 |---|---|
 | `median_daily_steps_30d` | median of daily step totals |
-| `active_minutes_per_day_30d` | mean of daily active-minute totals |
-| `activity_trend_30d` | first vs. second half of window: `improving` / `stable` / `declining` / `insufficient_data` |
+| `active_minutes_per_day_30d` | mean of daily active-minute totals (stored; no longer shown or sent to Claude, #3290) |
+| `activity_trend_30d` | first vs. second half of window: `improving` / `stable` / `declining` / `insufficient_data` (stored; no longer shown or sent to Claude, #3287) |
 | `resting_heart_rate_avg_30d` | mean of daily means |
 | `hrv_sdnn_avg_30d` | mean of daily means — Apple only |
 | `hrv_rmssd_avg_30d` | mean of daily means — Garmin (and Fitbit/Whoop/Oura when they land) |
@@ -414,9 +414,11 @@ Functional decline is one of the strongest signals in oncology, and one of the w
 ECOG performance status is assessed at clinic visits, by different clinicians, on a five-point
 scale, weeks apart. Between visits there is nothing.
 
-`median_daily_steps_30d` and `activity_trend_30d` are a continuous, objective proxy measured every
-day the patient wears the device. `activity_trend_30d = 'declining'` on a patient two cycles into
-treatment is a supportive-care conversation that would otherwise have waited for the next visit.
+`median_daily_steps_30d` is a continuous, objective proxy measured every day the patient wears the
+device. A falling steps median in a patient two cycles into treatment is a supportive-care
+conversation that would otherwise have waited for the next visit. (`activity_trend_30d`, the first
+half of the window against the second, is still computed and stored but is no longer shown on the
+tab or sent to Claude, #3287: the steps tile's chart carries the same signal.)
 
 The other summaries map to specific surveillance questions: rising `resting_heart_rate_avg_30d`
 with falling HRV (`hrv_sdnn_avg_30d` or `hrv_rmssd_avg_30d`, depending on device) is a recognized

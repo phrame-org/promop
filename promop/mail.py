@@ -7,6 +7,8 @@ builds it.
 """
 import json
 
+from django.conf import settings
+from django.core.mail import EmailMessage
 from django.core.mail.backends.smtp import EmailBackend
 
 # SendGrid's per-message settings (its X-SMTPAPI header): no open, click or
@@ -26,3 +28,18 @@ class SendGridSMTPBackend(EmailBackend):
         for message in email_messages:
             message.extra_headers['X-SMTPAPI'] = TRACKING_OFF
         return super().send_messages(email_messages)
+
+
+def reply_to():
+    """The Reply-To list every outgoing email carries (``EMAIL_REPLY_TO``)."""
+    address = (getattr(settings, 'EMAIL_REPLY_TO', '') or '').strip()
+    return [address] if address else []
+
+
+def send_mail(subject, message, from_email, recipient_list, fail_silently=False, **kwargs):
+    """Django's ``send_mail`` with the deployment's Reply-To set.
+
+    Django's own helper takes no ``reply_to``, so the message is built here.
+    """
+    return EmailMessage(subject, message, from_email, list(recipient_list),
+                        reply_to=reply_to(), **kwargs).send(fail_silently=fail_silently)

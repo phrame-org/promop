@@ -536,7 +536,7 @@ class StaffInvitationAdmin(admin.ModelAdmin):
         import secrets
         from django.conf import settings
         from django.contrib import messages
-        from django.core.mail import send_mail
+        from promop.mail import send_mail
         from django.urls import reverse
         from django.utils import timezone
 
@@ -554,7 +554,7 @@ class StaffInvitationAdmin(admin.ModelAdmin):
                 'Your staff invitation',
                 f'You have been invited to sign in here as staff{f" ({obj.role})" if obj.role else ""}.\n\n'
                 f'Open this link and sign in with {label}, using {obj.email}:\n{link}\n\n'
-                f'The link works once, until {obj.expires_at:%d %B %Y}.',
+                f'The link works once, until {obj.expires_at:%d %B %Y}.\n\n— The PHRAME Team',
                 settings.DEFAULT_FROM_EMAIL, [obj.email],
             )
             self.message_user(request, f'Invitation emailed to {obj.email}.')
