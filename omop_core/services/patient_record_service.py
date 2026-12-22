@@ -3034,8 +3034,8 @@ def _apply_treatment_assertions(data, person, episodes, snapshot: OmopSnapshot =
     data['line_of_therapy'] = str(max(bounds))
 
 
-# The source value the Oura sync files the profile's height under.
-PROFILE_HEIGHT_SOURCE = 'oura_height'
+# The source value the Oura sync used to file the profile's height under.
+PROFILE_HEIGHT_SOURCE = 'oura_height'  # no longer written; rows stored earlier stay
 
 
 def _get_vitals_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
@@ -5790,21 +5790,20 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # Measurement and Observation rows are merged into one index keyed by code,
     # so a metric is read the same way regardless of which table its concept's
     # domain routed it to.
-    for concept_code, source_value, mdate, val, type_concept_id in measurement_rows + observation_rows:
-        code = concept_code if concept_code in _wearable_codes else source_value
-        if code not in _wearable_codes:
-            continue
-        if code in _DEVICE_ONLY_CODES and type_concept_id != WEARABLE_TYPE_CONCEPT_ID:
-            # A hospital's row at the same concept, in whatever unit it came in.
-            continue
-        rows_by_code.setdefault(code, []).append((mdate, float(val), source_value))
+    for table, table_rows in (('measurements', measurement_rows), ('observations', observation_rows)):
+        for concept_code, source_value, mdate, val, type_concept_id in table_rows:
+            code = concept_code if concept_code in _wearable_codes else source_value
+            if code not in _wearable_codes:
+                continue
+            rows_by_code.setdefault(code, []).append(
+                (mdate, float(val), source_value, table, type_concept_id))
 
     def _metric_daily(metric_key):
         loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
         daily: dict[date, list[float]] = {}
         by_device: dict[date, dict[str, list[float]]] = {}
-        for mdate, val, source_value in rows_by_code.get(loinc_code, []):
+        for mdate, val, source_value, _table, _type in rows_by_code.get(loinc_code, []):
             if lo <= val <= hi:
                 daily.setdefault(mdate, []).append(val)
                 by_device.setdefault(mdate, {}).setdefault(
@@ -5816,6 +5815,31 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
                 if len(devices) > 1:
                     daily[mdate] = max(devices.values(), key=sum)
         return daily
+
+    def _device_totals(metric_key, owner):
+        """``{day: {device: the day's total}}`` for a metric a day adds up.
+
+        The device is the one that holds the row's code in the patient's
+        inventory (*owner*), and only an importer's row can be a device's: the
+        chart's own rule (``wearable_metric_series``), so the two name the same
+        device. ``_metric_daily`` goes by the spelling of the source value,
+        which cannot put a device's two metrics together: Garmin files each
+        under its own bare key, and a row from before #2835 carries its
+        concept's code. Rows no device holds are one group, where the larger
+        writer's total stands, as in ``_metric_daily``.
+        """
+        loinc_code = WEARABLE_FIELD_CODES[metric_key]
+        lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
+        writers: dict[date, dict[str, dict[str, float]]] = {}
+        for mdate, val, source_value, table, type_concept_id in rows_by_code.get(loinc_code, []):
+            if lo <= val <= hi:
+                device = (owner.get((table, source_value or ''), _UNHELD_DEVICE)
+                          if type_concept_id == WEARABLE_TYPE_CONCEPT_ID else _UNHELD_DEVICE)
+                totals = writers.setdefault(mdate, {}).setdefault(device, {})
+                writer = _wearable_device(source_value)
+                totals[writer] = totals.get(writer, 0.0) + val
+        return {day: {device: max(totals.values()) for device, totals in devices.items()}
+                for day, devices in writers.items()}
 
     steps_daily = _metric_daily('steps')
     active_daily = _metric_daily('active_minutes')
@@ -5840,6 +5864,34 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # stages, daily heart-rate range, sedentary time, scale and cuff readings),
     # each one 30-day field: a day's sum or mean, then the mean over the days.
     extra_daily = {metric: _metric_daily(metric) for metric in _EXTRA_WEARABLE_FIELDS}
+
+    # A day's total energy where no device reported one: one device's own
+    # active + basal, the device with the larger sum standing for the day. The
+    # two halves are never taken from two devices, which would be a total nobody
+    # measured. A device's newest day is not a day yet: it was synced part way
+    # through, so its energy so far is not the day's, and it is whole only once
+    # the device has sent a later day (#3365). Worked out over every day, before
+    # the window is cut, so a device's newest day is the same whatever the window.
+    energy_owner = {}
+    if all(rows_by_code.get(WEARABLE_FIELD_CODES[half]) for half in ('active_energy', 'basal_energy')):
+        # Read only for a patient with both halves: one query, and none for the rest.
+        from omop_core.services.wearable_metric_series import source_devices
+        energy_owner = source_devices(person)
+    active_by_device = _device_totals('active_energy', energy_owner)
+    basal_by_device = _device_totals('basal_energy', energy_owner)
+    newest_energy_day: dict[str, date] = {}
+    for by_device in (active_by_device, basal_by_device):
+        for day, devices in by_device.items():
+            for device in devices:
+                if device not in newest_energy_day or day > newest_energy_day[device]:
+                    newest_energy_day[device] = day
+    derived_energy = {}
+    for day in active_by_device.keys() & basal_by_device.keys():
+        paired = [active_by_device[day][device] + basal_by_device[day][device]
+                  for device in active_by_device[day].keys() & basal_by_device[day].keys()
+                  if day != newest_energy_day[device]]
+        if paired:
+            derived_energy[day] = max(paired)
 
     # Sleep needs no special-casing now that observation rows are merged above.
     sleep_daily = _metric_daily('sleep_duration')
@@ -5919,7 +5971,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         | walk_hr_daily.keys() | flights_daily.keys()
         | active_energy_daily.keys() | basal_energy_daily.keys()
         | body_mass_daily.keys()
-        | set().union(*(d.keys() for metric, d in extra_daily.items() if metric not in _NOT_WORN_METRICS))
+        | set().union(*(d.keys() for d in extra_daily.values()))
     )
     coverage = round(len(all_valid_days) / 30.0, 2)
     data['wearable_coverage_ratio_30d'] = coverage
@@ -6043,11 +6095,22 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     if bm_means:
         data['body_mass_avg_30d'] = round(statistics.mean(bm_means.values()), 1)
 
+    # ---- Total energy: a device's own figure, else active + basal --------
+    # Only Oura and WHOOP report a day's total. Every other source reports active
+    # and basal energy, so a day on which one device has both, and no total was
+    # reported, is that device's sum (``derived_energy`` above; not the device's
+    # newest day, which is still in progress).
+    total_daily = extra_daily['total_energy']
+    for day, total in derived_energy.items():
+        if window_start <= day <= window_end and day not in total_daily:
+            total_daily[day] = [total]
+
     # ---- The other LOINC-coded metrics ----------------------------------
     for metric, (field, summed, places) in _EXTRA_WEARABLE_FIELDS.items():
         per_day = [sum(vs) if summed else statistics.mean(vs) for vs in extra_daily[metric].values()]
         if per_day:
-            data[field] = round(statistics.mean(per_day), places)
+            # ``or 0.0``: a mean that rounds to nothing from below is 0, not -0.0.
+            data[field] = round(statistics.mean(per_day), places) or 0.0
 
     return data
 
@@ -6059,15 +6122,6 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
 # metric key -> (30-day PatientRecord field, summed within a day (else the mean
 # of the day's readings), decimal places). The metrics here read the same way:
 # one concept each, a value per day, the mean over the window's days.
-# Codes whose wearable field reads only rows a device import wrote (#3048): a
-# hospital records height too, in its own units and years apart, and that is
-# the General tab's value, not a 30-day device reading.
-_DEVICE_ONLY_CODES = frozenset({WEARABLE_FIELD_CODES['height']})
-
-# Metrics that do not show a device was worn that day: a profile's height is
-# stored on every sync day, so it does not count toward the coverage ratio.
-_NOT_WORN_METRICS = frozenset({'height'})
-
 _PHONE_SLEEP_STAGES = ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration')
 
 
@@ -6087,14 +6141,15 @@ _EXTRA_WEARABLE_FIELDS = {
     'body_fat_pct': ('body_fat_pct_avg_30d', False, 1),
     'bp_systolic': ('systolic_bp_avg_30d', False, 1),
     'bp_diastolic': ('diastolic_bp_avg_30d', False, 1),
-    'activity_time': ('activity_minutes_per_day_30d', True, 1),
-    'sleep_latency': ('sleep_latency_min_avg_30d', False, 1),
     'sleep_time_in_bed': ('time_in_bed_hours_avg_30d', True, 1),
     'body_water_pct': ('body_water_pct_avg_30d', False, 1),
     'body_muscle_mass': ('muscle_mass_kg_avg_30d', False, 1),
     'body_bone_mass': ('bone_mass_kg_avg_30d', False, 1),
-    'height': ('body_height_cm_avg_30d', False, 1),
     'workout_minutes': ('workout_minutes_per_day_30d', True, 1),
+    'sleep_efficiency': ('sleep_efficiency_pct_avg_30d', False, 1),
+    'total_energy': ('total_energy_per_day_30d', True, 0),
+    # A difference from the wearer's baseline: small, and negative as often as not.
+    'skin_temperature_deviation': ('skin_temp_deviation_avg_30d', False, 2),
 }
 
 
@@ -6121,6 +6176,10 @@ def _wearable_device(source_value) -> str:
     if value.partition('#')[0].endswith('Record'):
         return 'android'
     return value
+
+
+# The rows of a metric no device holds in the patient's inventory, as one group.
+_UNHELD_DEVICE = 'other'
 
 
 def _compute_lymphocyte_doubling_time(alc_points):

@@ -308,14 +308,20 @@ WEARABLE_CONCEPT_CODE = {
     'body_fat_pct': '41982-0',
     'bp_systolic': '8480-6',
     'bp_diastolic': '8462-4',
-    # Oura's medium and high activity time: movement-based, so not the heart-rate
-    # intensity minutes 55411-3 holds for Garmin and Apple (#3048). No LOINC equivalent.
-    'activity_time': 'phrame-wear-activity-time',
-    'sleep_latency': '103212-7',   # Duration of falling asleep
     'sleep_time_in_bed': '103213-5',   # Duration in bed
     'body_water_pct': '101684-9',   # Percentage of body water
     'body_muscle_mass': '73964-9',   # Body muscle mass Calculated
     'body_bone_mass': '101685-6',   # Body bone mass
+    # Two devices report each of these (Oura and WHOOP), so each has a 30-day field.
+    # Efficiency has no LOINC equivalent. Total energy is the whole day's, resting and
+    # active, where 93819-1 (active_energy) is only what was spent in activity.
+    'sleep_efficiency': 'phrame-wear-sleep-efficiency',
+    'total_energy': '41979-6',   # Calories burned in 24 hour Calculated
+    # The night's skin temperature against the wearer's own baseline (#3375). Oura and
+    # Garmin report it; WHOOP reports the temperature itself, and its sync works the
+    # difference out (whoop_parser.skin_temperature_deviations). LOINC 39106-0 is a
+    # temperature of the skin, which a difference is not, so the concept is local.
+    'skin_temperature_deviation': 'phrame-wear-skin-temp-deviation',
 }
 
 # Vocabulary each code above belongs to. Concept resolution must be scoped by
@@ -332,7 +338,7 @@ WEARABLE_CONCEPT_VOCAB = {
 # reads concept.domain_id directly so it stays correct if a code changes.
 WEARABLE_OBSERVATION_METRICS = frozenset({
     'steps', 'active_minutes', 'sleep_duration', 'flights_climbed',
-    'sleep_awake', 'sedentary_time', 'sleep_latency', 'activity_time',
+    'sleep_awake', 'sedentary_time',
 })
 
 # Artifact-filter bounds: readings outside [lo, hi] are discarded before aggregation
@@ -364,12 +370,13 @@ WEARABLE_ARTIFACT_BOUNDS = {
     'body_fat_pct': (1.0, 80.0),
     'bp_systolic': (50.0, 300.0),
     'bp_diastolic': (20.0, 200.0),
-    'activity_time': (0.0, 1440.0),
-    'sleep_latency': (0.0, 600.0),
     'sleep_time_in_bed': (0.0, 24.0),
     'body_water_pct': (10.0, 90.0),
     'body_muscle_mass': (5.0, 150.0),
     'body_bone_mass': (0.2, 15.0),
+    'sleep_efficiency': (0.0, 100.0),
+    'total_energy': (500.0, 20000.0),
+    'skin_temperature_deviation': (-10.0, 10.0),   # degrees Celsius from baseline
 }
 
 # The 30-day PatientRecord fields each metric feeds, with the label the Wearables
@@ -411,14 +418,15 @@ WEARABLE_METRIC_FIELDS = {
     'body_fat_pct': (('body_fat_pct_avg_30d', 'Body Fat (%)'),),
     'bp_systolic': (('systolic_bp_avg_30d', 'Avg Systolic Blood Pressure (mmHg)'),),
     'bp_diastolic': (('diastolic_bp_avg_30d', 'Avg Diastolic Blood Pressure (mmHg)'),),
-    'activity_time': (('activity_minutes_per_day_30d', 'Activity Time, Medium + High (min/day)'),),
-    'sleep_latency': (('sleep_latency_min_avg_30d', 'Avg Time to Fall Asleep (min)'),),
     'sleep_time_in_bed': (('time_in_bed_hours_avg_30d', 'Avg Time in Bed (hours)'),),
     'body_water_pct': (('body_water_pct_avg_30d', 'Body Water (%)'),),
     'body_muscle_mass': (('muscle_mass_kg_avg_30d', 'Muscle Mass (kg)'),),
     'body_bone_mass': (('bone_mass_kg_avg_30d', 'Bone Mass (kg)'),),
-    'height': (('body_height_cm_avg_30d', 'Height (cm)'),),
     'workout_minutes': (('workout_minutes_per_day_30d', 'Workout Minutes (per workout day)'),),
+    'sleep_efficiency': (('sleep_efficiency_pct_avg_30d', 'Avg Sleep Efficiency (%)'),),
+    'total_energy': (('total_energy_per_day_30d', 'Total Energy (kcal/day)'),),
+    'skin_temperature_deviation': (
+        ('skin_temp_deviation_avg_30d', 'Skin Temp. vs Baseline (\u00b0C)'),),
 }
 
 # Metrics only the phone sync stores (#2963): what an Apple Watch writes beyond
@@ -458,7 +466,8 @@ WEARABLE_PHONE_METRICS = {
     'six_minute_walk_test_distance': dict(
         name='Six minute walk test distance', unit='m', seed_unit='m', vocab='LOINC',
         code='64098-7', bounds=(0.0, 2000.0), category='Fitness',
-        measure_class='Algorithmic estimate'),
+        # The proposal's class for the metric, as the HL7 PHR table gives it for every code (#3338).
+        measure_class='Aggregate over interval'),
     'body_temperature': dict(
         name='Body temperature', unit='Cel', seed_unit='\u00b0C', vocab='LOINC', code='8310-5',
         bounds=(30.0, 45.0), category='Body Composition', measure_class='Direct measurement'),
@@ -548,6 +557,40 @@ WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_PHO
 WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
     key for key, row in WEARABLE_PHONE_METRICS.items() if row.get('observation'))
 
+# Metrics only Oura or WHOOP report (the 2026-12 additions), stored and mapped but with no
+# 30-day field: a field takes two devices reporting the metric (#3227 removed the
+# single-device ones). Rows are filed under the device's own code (``oura_`` / ``whoop_``
+# behind the metric key), seeded *proposed*; a curator approves them. A metric
+# moves to WEARABLE_CONCEPT_CODE and gets a field when a second device reports it.
+# metric -> dict(name, unit [UCUM, written to *_source_value], seed_unit [label], vocab, code,
+#   bounds [day value], category, measure_class, devices [which seed rows])
+# The phrame-wearable codes are minted by migration 0403 and concept_fixtures.py.
+WEARABLE_DEVICE_ONLY_METRICS = {
+    # WHOOP's absolute skin temperature of the night. The night's difference from the
+    # wearer's baseline is another statistic, as SDNN and RMSSD are, and has a 30-day field
+    # (``skin_temperature_deviation`` in WEARABLE_CONCEPT_CODE): the WHOOP sync stores this
+    # reading as it arrives and works that difference out from it.
+    'skin_temperature': dict(
+        name='Skin temperature (nightly)', unit='Cel', seed_unit='\u00b0C', vocab='LOINC',
+        code='39106-0', bounds=(25.0, 42.0), category='Body Composition',
+        measure_class='Direct measurement', devices=('whoop',)),
+    # Oura counts breathing disturbances per hour from SpO2; no standard concept means that.
+    'breathing_disturbance_index': dict(
+        name='Breathing disturbance index (nightly)', unit='{events}/h', seed_unit='per hour',
+        vocab='phrame-wearable', code='phrame-wear-breathing-disturbance', bounds=(0.0, 200.0),
+        category='Blood & Respiratory', measure_class='Algorithmic estimate', devices=('oura',)),
+    'sleep_debt': dict(
+        name='Sleep debt (extra sleep needed)', unit='h', seed_unit='h', vocab='phrame-wearable',
+        code='phrame-wear-sleep-debt', bounds=(0.0, 24.0), category='Sleep',
+        measure_class='Algorithmic estimate', devices=('whoop',)),
+    'sleep_consistency': dict(
+        name='Sleep consistency', unit='%', seed_unit='%', vocab='phrame-wearable',
+        code='phrame-wear-sleep-consistency', bounds=(0.0, 100.0), category='Sleep',
+        measure_class='Algorithmic estimate', devices=('whoop',)),
+}
+WEARABLE_DEVICE_ONLY_UNITS = {key: row['unit'] for key, row in WEARABLE_DEVICE_ONLY_METRICS.items()}
+WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_DEVICE_ONLY_METRICS.items()})
+
 # Every metric with a 30-day field, and the LOINC code its rows carry. The sleep
 # stages are in WEARABLE_PHONE_METRICS (the phone sync stores them) and are read
 # from Oura and Garmin as well, so they have a field and sit beside the rest.
@@ -555,7 +598,7 @@ WEARABLE_FIELD_CODES = {
     **WEARABLE_CONCEPT_CODE,
     **{key: WEARABLE_PHONE_METRICS[key]['code']
        for key in ('sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration',
-                   'height', 'workout_minutes')},
+                   'workout_minutes')},
 }
 
 # Provenance type concept for wearable rows: 32865 'Patient self-report'.

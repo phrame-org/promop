@@ -5,7 +5,8 @@ the existing hard-coded mapping tables in wearable_parsers.py and mappings.py.
 These mappings represent the code paths that are already proven in production.
 The Oura Ring codes (#2889) are seeded *proposed*: a curator approves them, and
 until then an Oura reading is provisional or unresolved, like any unreviewed code.
-The WHOOP codes are seeded *proposed* as well, every one of them.
+The WHOOP codes are seeded *proposed* as well. The exceptions are the rows listed in
+``APPROVED_ROWS``, which are created *approved* (a row that already exists is never changed).
 
 Idempotent: uses get_or_create on (source_vocabulary_id, source_code). All it
 adds to a row that exists is the metric's source unit, its category, its
@@ -14,6 +15,7 @@ measure class and its metric key, each only where the row has none.
 
 import logging
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Q
@@ -23,11 +25,11 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     by_code,
     unit_evidence,
 )
-from omop_core.models import Concept, SourceCodeConceptMapping
-from omop_core.services import repoint_jobs
-from omop_core.services.mappings import WEARABLE_PHONE_METRICS
+from omop_core.models import Concept, PatientSourceCode, SourceCodeConceptMapping
+from omop_core.services import relocation_jobs, repoint_jobs
+from omop_core.services.mappings import WEARABLE_DEVICE_ONLY_METRICS, WEARABLE_PHONE_METRICS
 from omop_core.services.wearable_parsers import apple_metric_codes
-from omop_core.services.wearable_rows import HEALTH_CONNECT_CODES
+from omop_core.services.wearable_rows import HEALTH_CONNECT_CODES, ORIGIN_SYSTEM as IMPORT_ORIGIN_SYSTEM
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
 
 logger = logging.getLogger(__name__)
@@ -62,7 +64,7 @@ APPLE_METRICS = [
 # What the phone sync reads from an Apple Watch beyond the list above (#2963),
 # from ``WEARABLE_PHONE_METRICS``. Seeded *proposed*: nobody has reviewed them,
 # so a reading is provisional (an unscored proposal qualifies at the floor) or
-# unresolved until a curator approves the mapping. A row the HL7 PHR seed already
+# unresolved until a curator approves the mapping. A legacy row the HL7 PHR seed
 # queued for the same code is kept, and only gets a destination it has none of.
 _APPLE_CODES = apple_metric_codes()
 APPLE_PHONE_METRICS = [
@@ -118,6 +120,32 @@ HEALTH_CONNECT_DERIVED_MEASURE_CLASSES = {
     HEALTH_CONNECT_CODES[key]: WEARABLE_PHONE_METRICS[key]['measure_class'] for key in HEALTH_CONNECT_DERIVED_KEYS}
 HEALTH_CONNECT_DERIVED_METRIC_KEYS = {metric[0]: metric[6] for metric in HEALTH_CONNECT_DERIVED_METRICS}
 
+# What the phone sync derives from a night's awake and in-bed spans (#3309): the same
+# three metrics Garmin, Oura and WHOOP feed, at their concepts, filed under the
+# record's code plus a suffix on each phone (``_APPLE_DERIVED_CODES``, ``HEALTH_CONNECT_CODES``).
+# Seeded *proposed*, as the other phone-derived rows are.
+PHONE_NIGHT_METRICS = {
+    'sleep_awake': ('Time awake during the night', 'h', 'Observation', 'LOINC', '93828-2',
+                    'Algorithmic estimate'),
+    'sleep_time_in_bed': ('Time in bed', 'h', 'Measurement', 'LOINC', '103213-5',
+                          'Algorithmic estimate'),
+    'sleep_efficiency': ('Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement',
+                         'phrame-wearable', 'phrame-wear-sleep-efficiency', 'Algorithmic estimate'),
+}
+APPLE_NIGHT_METRICS = [
+    (_APPLE_CODES[key], name, unit, domain, vocab, code, key)
+    for key, (name, unit, domain, vocab, code, _cls) in PHONE_NIGHT_METRICS.items()]
+APPLE_NIGHT_CATEGORIES = {row[0]: 'Sleep' for row in APPLE_NIGHT_METRICS}
+APPLE_NIGHT_MEASURE_CLASSES = {_APPLE_CODES[key]: spec[5] for key, spec in PHONE_NIGHT_METRICS.items()}
+APPLE_NIGHT_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_NIGHT_METRICS}
+HEALTH_CONNECT_NIGHT_METRICS = [
+    (HEALTH_CONNECT_CODES[key], name, unit, domain, vocab, code, key)
+    for key, (name, unit, domain, vocab, code, _cls) in PHONE_NIGHT_METRICS.items()]
+HEALTH_CONNECT_NIGHT_CATEGORIES = {row[0]: 'Sleep' for row in HEALTH_CONNECT_NIGHT_METRICS}
+HEALTH_CONNECT_NIGHT_MEASURE_CLASSES = {
+    HEALTH_CONNECT_CODES[key]: spec[5] for key, spec in PHONE_NIGHT_METRICS.items()}
+HEALTH_CONNECT_NIGHT_METRIC_KEYS = {metric[0]: metric[6] for metric in HEALTH_CONNECT_NIGHT_METRICS}
+
 GARMIN_METRICS = [
     ('steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
     ('active_minutes', 'Active minutes', 'min', 'Observation', 'LOINC', '55411-3', 'active_minutes'),
@@ -134,6 +162,8 @@ GARMIN_METRICS = [
     ('sleep_light_duration', 'Light sleep duration', 'h', 'Observation', 'LOINC', '93830-8', 'sleep_light_duration'),
     ('sleep_rem_duration', 'REM sleep duration', 'h', 'Observation', 'LOINC', '93829-0', 'sleep_rem_duration'),
     ('sleep_awake', 'Time awake during the night', 'h', 'Observation', 'LOINC', '93828-2', 'sleep_awake'),
+    # Computed from asleep and awake time (#3307); Garmin supplies none.
+    ('sleep_efficiency', 'Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
     ('hr_24h_mean', 'Heart rate, mean of the day', 'bpm', 'Measurement', 'LOINC', '41924-2', 'hr_24h_mean'),
     ('hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
     ('hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
@@ -149,6 +179,8 @@ GARMIN_METRICS = [
     ('body_bone_mass', 'Bone mass', 'kg', 'Measurement', 'LOINC', '101685-6', 'body_bone_mass'),
     ('workout_minutes', 'Workout time (recorded activities)', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
     ('hrv_sdnn', 'Heart rate variability (SDNN, health snapshot)', 'ms', 'Measurement', 'LOINC', '80404-7', 'hrv_sdnn'),
+    # The ``skinTemp`` push: the night against the wearer's baseline, never a temperature (#3375).
+    ('skin_temperature_deviation', 'Skin temperature deviation from baseline (overnight average)', '\u00b0C', 'Measurement', 'phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
 ]
 
 # The metrics an Oura Ring export carries (``oura_parser``), mapped to the
@@ -156,9 +188,6 @@ GARMIN_METRICS = [
 # resting heart rate it reports, and its sleep duration is time asleep.
 OURA_METRICS = [
     ('oura_steps', 'Step count', 'count', 'Observation', 'LOINC', '55423-8', 'steps'),
-    # Movement-based (3 METs and up), so it has a concept of its own, apart from the
-    # heart-rate intensity minutes Garmin and Apple report at 55411-3 (#3048).
-    ('oura_active_minutes', 'Activity time (high and medium activity)', 'min', 'Observation', 'phrame-wearable', 'phrame-wear-activity-time', 'activity_time'),
     ('oura_resting_hr', 'Resting heart rate (lowest heart rate of the night)', 'bpm', 'Measurement', 'LOINC', '40443-4', 'resting_hr'),
     ('oura_hrv_rmssd', 'Heart rate variability (RMSSD)', 'ms', 'Measurement', 'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
     ('oura_spo2', 'Oxygen saturation (SpO2)', '%', 'Measurement', 'LOINC', '59408-5', 'spo2'),
@@ -174,13 +203,18 @@ OURA_METRICS = [
     ('oura_hr_24h_max', 'Heart rate, highest of the day', 'bpm', 'Measurement', 'LOINC', '8873-2', 'hr_24h_max'),
     ('oura_hr_24h_min', 'Heart rate, lowest of the day', 'bpm', 'Measurement', 'LOINC', '8883-1', 'hr_24h_min'),
     ('oura_sedentary_time', 'Sedentary time', 'h', 'Observation', 'LOINC', '87705-0', 'sedentary_time'),
-    # Sleep timings, workouts and the profile's height (#3048): seeded approved, see APPROVED_ROWS.
-    ('oura_sleep_latency', 'Time to fall asleep', 'min', 'Observation', 'LOINC', '103212-7', 'sleep_latency'),
+    # Sleep timings and workouts (#3048): seeded approved, see APPROVED_ROWS.
     ('oura_sleep_time_in_bed', 'Time in bed', 'h', 'Measurement', 'LOINC', '103213-5', 'sleep_time_in_bed'),
     ('oura_workout_minutes', 'Workout time', 'min', 'Measurement', 'LOINC', '101691-4', 'workout_minutes'),
-    ('oura_height', 'Body height', 'cm', 'Measurement', 'LOINC', '8302-2', 'height'),
     ('oura_basal_energy', 'Basal energy expenditure', 'kcal', 'Measurement', 'phrame-wearable', 'phrame-wear-basal-energy', 'basal_energy'),
     ('oura_distance', 'Walking + running distance (estimated from activity)', 'km', 'Measurement', 'LOINC', '112427-0', 'distance'),
+    # Read by Oura and WHOOP both, so each has a 30-day field (#3288).
+    ('oura_sleep_efficiency', 'Sleep efficiency (time asleep as a share of time in bed)', '%', 'Measurement', 'phrame-wearable', 'phrame-wear-sleep-efficiency', 'sleep_efficiency'),
+    ('oura_total_energy', 'Total energy expenditure (24 hours)', 'kcal', 'Measurement', 'LOINC', '41979-6', 'total_energy'),
+    # Oura, Garmin and WHOOP feed it, so it has a 30-day field (#3375).
+    ('oura_skin_temperature_deviation', 'Skin temperature deviation from baseline', '\u00b0C', 'Measurement', 'phrame-wearable', 'phrame-wear-skin-temp-deviation', 'skin_temperature_deviation'),
+    *[(f'oura_{key}', row['name'], row['seed_unit'], 'Measurement', row['vocab'], row['code'], key)
+      for key, row in WEARABLE_DEVICE_ONLY_METRICS.items() if 'oura' in row['devices']],
 ]
 
 # Each metric's category in the wearable mapping proposal, as
@@ -216,23 +250,26 @@ GARMIN_CATEGORIES = by_code({
                                'hr_24h_min', 'bp_systolic', 'bp_diastolic', 'hrv_sdnn'),
     'Blood & Respiratory': ('spo2', 'respiratory_rate'),
     'Body Composition': ('body_mass', 'body_bmi', 'body_fat_pct', 'body_water_pct',
-                         'body_muscle_mass', 'body_bone_mass'),
+                         'body_muscle_mass', 'body_bone_mass', 'skin_temperature_deviation'),
     'Fitness': ('vo2_max',),
     'Sleep': ('sleep_duration', 'sleep_deep_duration', 'sleep_light_duration',
-              'sleep_rem_duration', 'sleep_awake'),
+              'sleep_rem_duration', 'sleep_awake', 'sleep_efficiency'),
 })
 
 OURA_CATEGORIES = by_code({
-    'Activity': ('oura_steps', 'oura_active_minutes', 'oura_active_energy', 'oura_sedentary_time',
+    'Activity': ('oura_steps', 'oura_active_energy', 'oura_sedentary_time',
                  'oura_basal_energy', 'oura_distance', 'oura_workout_minutes'),
     'Heart & Cardiovascular': ('oura_resting_hr', 'oura_hrv_rmssd', 'oura_hr_24h_mean',
                                'oura_hr_24h_max', 'oura_hr_24h_min'),
     'Blood & Respiratory': ('oura_spo2', 'oura_respiratory_rate'),
-    'Body Composition': ('oura_height',),
     'Fitness': ('oura_vo2_max',),
     'Sleep': ('oura_sleep_duration', 'oura_sleep_deep_duration', 'oura_sleep_light_duration',
-              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
+              'oura_sleep_rem_duration', 'oura_sleep_awake', 'oura_sleep_time_in_bed',
+              'oura_sleep_efficiency'),
+    'Body Composition': ('oura_skin_temperature_deviation',),
 })
+OURA_CATEGORIES['oura_total_energy'] = 'Activity'
+OURA_CATEGORIES['oura_breathing_disturbance_index'] = 'Blood & Respiratory'
 
 # How each adapter produces the metric's value, as
 # OPENWEARABLES_MEASURE_CLASSES is for the OpenWearables metrics.
@@ -265,20 +302,23 @@ GARMIN_MEASURE_CLASSES = by_code({
         'steps', 'active_minutes', 'resting_hr', 'distance', 'sleep_duration', 'hrv_rmssd',
         'flights_climbed', 'hr_24h_mean', 'hr_24h_max', 'hr_24h_min', 'hrv_sdnn'),
     'Algorithmic estimate': ('vo2_max', 'active_energy', 'basal_energy', 'sleep_deep_duration',
-                             'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake'),
+                             'sleep_light_duration', 'sleep_rem_duration', 'sleep_awake',
+                             'sleep_efficiency', 'skin_temperature_deviation'),
     'User-entered or device log': ('workout_minutes',),
 })
 
 OURA_MEASURE_CLASSES = by_code({
     'Direct measurement': ('oura_spo2', 'oura_respiratory_rate'),
     'Aggregate over interval': (
-        'oura_steps', 'oura_active_minutes', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
+        'oura_steps', 'oura_resting_hr', 'oura_sleep_duration', 'oura_hrv_rmssd',
         'oura_hr_24h_mean', 'oura_hr_24h_max', 'oura_hr_24h_min', 'oura_sedentary_time'),
     'Algorithmic estimate': ('oura_vo2_max', 'oura_active_energy', 'oura_basal_energy', 'oura_distance',
                              'oura_sleep_deep_duration',
                              'oura_sleep_light_duration', 'oura_sleep_rem_duration',
-                             'oura_sleep_awake', 'oura_sleep_latency', 'oura_sleep_time_in_bed'),
-    'User-entered or device log': ('oura_workout_minutes', 'oura_height'),
+                             'oura_sleep_awake', 'oura_sleep_time_in_bed', 'oura_sleep_efficiency',
+                             'oura_total_energy', 'oura_skin_temperature_deviation',
+                             'oura_breathing_disturbance_index'),
+    'User-entered or device log': ('oura_workout_minutes',),
 })
 
 # {source_code: metric_key}, from the last element of each metric's tuple.
@@ -304,14 +344,45 @@ WHOOP_DISPLAY = {
     'sleep_awake': ('Time awake during sleep', 'h'),
     'sleep_time_in_bed': ('Time in bed', 'h'),
     'workout_minutes': ('Workout time', 'min'),
+    'steps': ('Step count (waking to waking)', 'count'),
+    'active_minutes': ('Exercise minutes (workout heart-rate zones 3 to 5)', 'min'),
+    'sleep_efficiency': ('Sleep efficiency (time asleep as a share of time in bed)', '%'),
+    'total_energy': ('Total energy expenditure (the cycle, from kilojoules)', 'kcal'),
+    # Not a figure WHOOP sends: the sync works it out from the nightly skin
+    # temperature and the wearer's own earlier nights (whoop_parser, #3375).
+    'skin_temperature_deviation': (
+        'Skin temperature deviation from baseline (computed from nightly skin temperature)', '\u00b0C'),
 }
 _OURA_BY_KEY = {metric[6]: metric for metric in OURA_METRICS}
+_GARMIN_BY_KEY = {metric[6]: metric for metric in GARMIN_METRICS}
+# A WHOOP metric is mapped where Oura's code for it is, except one Oura reads
+# differently: Oura's activity time is movement-based and has a concept of its
+# own, while WHOOP's exercise minutes are heart-rate based, like Garmin's and
+# Apple's, so they go where Garmin's go (LOINC 55411-3).
+_WHOOP_LIKE_GARMIN = frozenset({'active_minutes'})
+
+
+def _whoop_source(key):
+    """(the metric's tuple, its category table, its measure-class table) on the
+    device whose mapping WHOOP's follows."""
+    if key in _WHOOP_LIKE_GARMIN:
+        return _GARMIN_BY_KEY[key], GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES
+    return _OURA_BY_KEY[key], OURA_CATEGORIES, OURA_MEASURE_CLASSES
+
+
+_WHOOP_ONLY = {key: row for key, row in WEARABLE_DEVICE_ONLY_METRICS.items() if 'whoop' in row['devices']}
 WHOOP_METRICS = [
-    ('whoop_' + key, name, unit, *_OURA_BY_KEY[key][3:6], key)
+    ('whoop_' + key, name, unit, *_whoop_source(key)[0][3:6], key)
     for key, (name, unit) in WHOOP_DISPLAY.items()
+] + [
+    # What only WHOOP reports: mapped from the metric's own entry (stored, no 30-day field).
+    ('whoop_' + key, row['name'], row['seed_unit'], 'Measurement', row['vocab'], row['code'], key)
+    for key, row in _WHOOP_ONLY.items()
 ]
-WHOOP_CATEGORIES = {'whoop_' + key: OURA_CATEGORIES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
-WHOOP_MEASURE_CLASSES = {'whoop_' + key: OURA_MEASURE_CLASSES[_OURA_BY_KEY[key][0]] for key in WHOOP_DISPLAY}
+WHOOP_CATEGORIES = {'whoop_' + key: _whoop_source(key)[1][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
+WHOOP_MEASURE_CLASSES = {'whoop_' + key: _whoop_source(key)[2][_whoop_source(key)[0][0]] for key in WHOOP_DISPLAY}
+WHOOP_CATEGORIES.update({'whoop_' + key: row['category'] for key, row in _WHOOP_ONLY.items()})
+WHOOP_MEASURE_CLASSES.update({'whoop_' + key: row['measure_class'] for key, row in _WHOOP_ONLY.items()})
 WHOOP_METRIC_KEYS = {metric[0]: metric[6] for metric in WHOOP_METRICS}
 
 
@@ -325,10 +396,26 @@ PROPOSED_ROWS = frozenset({
 })
 
 # Oura rows seeded approved, where the rest of Oura's are proposed: standard
-# LOINC codes for exactly what the ring reports (#3048).
+# LOINC codes for exactly what the ring reports (#3048), and the sleep, energy and
+# temperature rows (#3288) that give the two shared 30-day fields (sleep efficiency,
+# total energy) and the device-only metrics, for both Oura and WHOOP (the rest of
+# WHOOP's are proposed), and WHOOP's skin temperature deviation (#3375), which the
+# sync works out for the 30-day field Oura and Garmin feed. Only a row this seed creates
+# takes this status: one that
+# exists is never changed, so a database that already holds them keeps its status.
 APPROVED_ROWS = frozenset({
-    ('Oura', 'oura_sleep_latency'), ('Oura', 'oura_sleep_time_in_bed'),
-    ('Oura', 'oura_workout_minutes'), ('Oura', 'oura_height'), ('Oura', 'oura_active_minutes'),
+    ('Oura', 'oura_sleep_time_in_bed'),
+    ('Oura', 'oura_workout_minutes'),
+    ('Oura', 'oura_sleep_efficiency'),
+    ('Oura', 'oura_total_energy'),
+    ('Oura', 'oura_skin_temperature_deviation'),
+    ('Oura', 'oura_breathing_disturbance_index'),
+    ('Whoop', 'whoop_sleep_efficiency'),
+    ('Whoop', 'whoop_total_energy'),
+    ('Whoop', 'whoop_skin_temperature'),
+    ('Whoop', 'whoop_skin_temperature_deviation'),
+    ('Whoop', 'whoop_sleep_debt'),
+    ('Whoop', 'whoop_sleep_consistency'),
 })
 
 # A seeded row whose destination this seed has since changed: (vocabulary, code)
@@ -336,8 +423,83 @@ APPROVED_ROWS = frozenset({
 # approved, only while nobody has proposed, reviewed or re-pointed it.
 SUPERSEDED_DESTINATIONS = {
     ('Apple', 'HKWorkoutType#minutes'): ('phrame-wearable', 'phrame-wear-workout-min'),
-    ('Oura', 'oura_active_minutes'): ('LOINC', '55411-3'),
 }
+
+
+# How long after an adopted approval's re-point is queued its holders' records
+# are derived, and how many holders one run derives for.
+DERIVE_AFTER_SECONDS = 180
+DERIVE_MAX_HOLDERS = 1000
+
+
+def _derive_holders_later(person_ids):
+    """Queue one derivation per patient who holds a code this run approved (#3373).
+
+    The re-point of an adopted code marks its holders' records stale and
+    derives nothing, and a sync derives only when it stored something new, so
+    the 30-day fields the code feeds would wait for a changed day, which never
+    comes for a device that has stopped syncing. Queued a little after the
+    re-points (whose own tasks were queued first), and only where there is a
+    worker: with no broker this runs in the deploy, and a record stays stale
+    for the next changed sync or ``backfill_patient_records``, as after any
+    other re-point. A derivation that runs before its re-point finished is
+    stale in the same way and costs nothing else. Best effort: a queue outage
+    never fails the seed.
+    """
+    if not person_ids or not getattr(settings, 'CELERY_BROKER_URL', ''):
+        return
+    try:
+        from omop_core.tasks import refresh_patient_record_task
+        for person_id in person_ids:
+            refresh_patient_record_task.apply_async(args=[person_id], countdown=DERIVE_AFTER_SECONDS)
+    except Exception:  # noqa: BLE001 - the mappings are saved; the records catch up at the next sync
+        logger.warning('Could not queue the derivations after adopting wearable mappings.')
+
+
+def seeded_status(source_vocab, src_code, seed_status):
+    """The status this seed gives a row it creates: its set's, unless the row is listed."""
+    if (source_vocab, src_code) in APPROVED_ROWS:
+        return 'approved'
+    return 'proposed' if (source_vocab, src_code) in PROPOSED_ROWS else seed_status
+
+
+def device_seed_sets():
+    """Each device vocabulary this command seeds.
+
+    ``(source_vocabulary, metrics, origin_system, categories, measure_classes,
+    metric_keys, seed_status)`` for each set, in the order a run reports them.
+    The one list ``handle`` seeds from and ``ensure_wearable_mappings`` reads to
+    find what a database is missing (#3317).
+    """
+    return [
+        ('Apple', APPLE_METRICS, 'phrame-wearables-apple',
+         APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
+        ('Apple', APPLE_PHONE_PROPOSED_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
+        # Approved from the start. A legacy row the HL7 PHR seed queued for the same
+        # code is approved too, when nobody has touched it (the phone's approved set).
+        ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
+        ('Apple', APPLE_RMSSD_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS, 'proposed'),
+        ('Apple', APPLE_NIGHT_METRICS, 'phrame-wearables-apple-watch',
+         APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES, APPLE_NIGHT_METRIC_KEYS, 'proposed'),
+        ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
+         GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
+        # Not yet reviewed by a curator: proposed, so an Oura reading is
+        # provisional until someone approves the mapping.
+        ('Oura', OURA_METRICS, 'phrame-wearables-oura',
+         OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
+        # WHOOP's likewise: every row proposed.
+        ('Whoop', WHOOP_METRICS, 'phrame-wearables-whoop',
+         WHOOP_CATEGORIES, WHOOP_MEASURE_CLASSES, WHOOP_METRIC_KEYS, 'proposed'),
+        ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
+         HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
+         HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
+        ('HealthConnect', HEALTH_CONNECT_NIGHT_METRICS, 'phrame-wearables-health-connect',
+         HEALTH_CONNECT_NIGHT_CATEGORIES, HEALTH_CONNECT_NIGHT_MEASURE_CLASSES,
+         HEALTH_CONNECT_NIGHT_METRIC_KEYS, 'proposed'),
+    ]
 
 
 class Command(BaseCommand):
@@ -348,14 +510,101 @@ class Command(BaseCommand):
             '--dry-run', action='store_true',
             help='Report what would be created without writing.',
         )
+        parser.add_argument(
+            '--create-only', action='store_true',
+            help='Create the rows that are missing and touch nothing a person or a seed '
+                 'wrote: no moved destination, no filled unit, category, measure class '
+                 'or metric key. A code a device import queued before its seed row '
+                 'existed, which nobody has touched, is still given the seed\'s '
+                 'destination (#3373). What ensure_wearable_mappings runs at deploy (#3317).',
+        )
+
+    def _adopt_import_queued(self, source_vocab, src_code, *, target, d_vocab, omop_table, domain,
+                             description, unit, described, origin_system, approve):
+        """Give a code a device import queued the destination its seed row would have had (#3373).
+
+        A sync can store a metric before the deploy step has created its seed
+        row. The import then queues the code itself (``wearable_rows.queue_unmapped``:
+        proposed, no destination, ``origin_system`` ``wearable-import``), and the
+        row "exists" from then on, so a run that only creates missing rows left
+        it without a destination for good and every reading of the metric
+        unresolved. Nothing in such a row is anybody's decision, so it becomes
+        the seed row here, in every mode: the seed's destination, unit,
+        category, measure class and status, and its description in place of the
+        import's placeholder.
+
+        Only a row nobody has touched: still proposed, no proposer, no reviewer,
+        no curator's save of any kind (``updated_by``: a re-filed table or an
+        edited description is a save), no curator's note, and its destination
+        either empty or already this one
+        (a full seed run filled it, still proposed, before the seed listed the
+        code as approved). A row a curator proposed, reviewed, annotated,
+        rejected or cleared (clearing drops the import's stamp) stays as it is.
+
+        An approved row's stored readings follow it: the approval's own re-point
+        (unresolved rows to the destination, provisional ones made real), after
+        commit, and first a relocation where the import filed them in the other
+        table, and afterwards a derivation of each holder's record where there
+        is a worker (``_derive_holders_later``). A proposed row's readings
+        become provisional at the patient's next import, as for any proposal a
+        seed fills (sooner where the provisional sweep runs).
+
+        Returns how many rows were adopted (0 or 1).
+        """
+        queued = SourceCodeConceptMapping.objects.filter(
+            organization=None, source_vocabulary_id=source_vocab, source_code=src_code,
+            status='proposed', origin_system=IMPORT_ORIGIN_SYSTEM,
+            proposed_by__isnull=True, reviewer__isnull=True, updated_by__isnull=True,
+            curator_note_at__isnull=True)
+        queued = queued.filter(
+            Q(target_concept__isnull=True) | Q(target_concept=target) if approve
+            else Q(target_concept__isnull=True))
+        adopted = 0
+        for mapping in queued.select_for_update():
+            filed_in = mapping.omop_table
+            mapping.status = 'approved' if approve else 'proposed'
+            mapping.target_concept = target
+            mapping.destination_vocabulary_id = d_vocab
+            mapping.domain_id = domain
+            mapping.omop_table = omop_table or filed_in
+            # The import's own description is the metric key spelled out; one
+            # somebody wrote instead is kept.
+            placeholder = (mapping.metric_key or '').replace('_', ' ')
+            if mapping.source_code_description in ('', placeholder):
+                mapping.source_code_description = description
+            mapping.origin_system = origin_system
+            if not mapping.source_unit_evidence:
+                mapping.source_unit_evidence = unit_evidence(unit)
+            for field, value in described.items():
+                if value and not getattr(mapping, field):
+                    setattr(mapping, field, value)
+            mapping.updated_at = timezone.now()
+            mapping.save(update_fields=[
+                'status', 'target_concept', 'destination_vocabulary_id', 'domain_id', 'omop_table',
+                'source_code_description', 'origin_system', 'source_unit_evidence',
+                'category', 'measure_class', 'metric_key', 'updated_at'])
+            if approve:
+                moved_table = (filed_in != mapping.omop_table
+                               and {filed_in, mapping.omop_table} == {'measurement', 'observation'})
+                if moved_table:
+                    relocation_jobs.queue_relocation(mapping, filed_in, mapping.omop_table)
+                repoint_jobs.queue_repoint(mapping, [0])
+                self._holders.update(
+                    PatientSourceCode.objects
+                    .filter(source_vocabulary_id=source_vocab, source_value=src_code)
+                    .values_list('person_id', flat=True)[:DERIVE_MAX_HOLDERS])
+            adopted += 1
+        return adopted
 
     def handle(self, **options):
         dry_run = options['dry_run']
+        create_only = options.get('create_only', False)
 
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
         for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS,
-                        GARMIN_METRICS, OURA_METRICS, WHOOP_METRICS, HEALTH_CONNECT_DERIVED_METRICS):
+                        GARMIN_METRICS, OURA_METRICS, WHOOP_METRICS, HEALTH_CONNECT_DERIVED_METRICS,
+                        APPLE_NIGHT_METRICS, HEALTH_CONNECT_NIGHT_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
                 lookup_keys.add((d_vocab, d_code))
 
@@ -372,34 +621,12 @@ class Command(BaseCommand):
             ).only('concept_id', 'concept_code', 'vocabulary_id'):
                 concepts[(vocab, c.concept_code)] = c
 
-        device_sets = [
-            ('Apple', APPLE_METRICS, 'phrame-wearables-apple',
-             APPLE_CATEGORIES, APPLE_MEASURE_CLASSES, APPLE_METRIC_KEYS, 'approved'),
-            ('Apple', APPLE_PHONE_PROPOSED_METRICS, 'phrame-wearables-apple-watch',
-             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'proposed'),
-            # Approved from the start. A row the HL7 PHR seed queued first for the same
-            # code is approved too, when nobody has touched it (the phone's approved set).
-            ('Apple', APPLE_PHONE_APPROVED_METRICS, 'phrame-wearables-apple-watch',
-             APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES, APPLE_PHONE_METRIC_KEYS, 'approved'),
-            ('Apple', APPLE_RMSSD_METRICS, 'phrame-wearables-apple-watch',
-             APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS, 'proposed'),
-            ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
-             GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
-            # Not yet reviewed by a curator: proposed, so an Oura reading is
-            # provisional until someone approves the mapping.
-            ('Oura', OURA_METRICS, 'phrame-wearables-oura',
-             OURA_CATEGORIES, OURA_MEASURE_CLASSES, OURA_METRIC_KEYS, 'proposed'),
-            # WHOOP's likewise: every row proposed.
-            ('Whoop', WHOOP_METRICS, 'phrame-wearables-whoop',
-             WHOOP_CATEGORIES, WHOOP_MEASURE_CLASSES, WHOOP_METRIC_KEYS, 'proposed'),
-            ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
-             HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
-             HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
-        ]
+        device_sets = device_seed_sets()
 
-        total_created = total_existed = total_unresolved = source_units_filled = 0
+        total_created = total_existed = total_unresolved = source_units_filled = adopted = 0
         described_filled = {'category': 0, 'measure_class': 0, 'metric_key': 0}
 
+        self._holders = set()
         with transaction.atomic():
             for (source_vocab, metrics, origin_system,
                  categories, measure_classes, metric_keys, seed_status) in device_sets:
@@ -434,9 +661,7 @@ class Command(BaseCommand):
                         )
                         continue
 
-                    row_status = 'proposed' if (source_vocab, src_code) in PROPOSED_ROWS else seed_status
-                    if (source_vocab, src_code) in APPROVED_ROWS:
-                        row_status = 'approved'
+                    row_status = seeded_status(source_vocab, src_code, seed_status)
                     _, was_created = SourceCodeConceptMapping.objects.get_or_create(
                         organization=None,
                         source_vocabulary_id=source_vocab,
@@ -460,6 +685,13 @@ class Command(BaseCommand):
                         created += 1
                     else:
                         existed += 1
+                        adopted += self._adopt_import_queued(
+                            source_vocab, src_code, target=target, d_vocab=d_vocab,
+                            omop_table=omop_table, domain=domain, description=desc[:255],
+                            unit=unit, described=described, origin_system=origin_system,
+                            approve=row_status == 'approved')
+                        if create_only:
+                            continue
                         if metrics is APPLE_PHONE_APPROVED_METRICS:
                             # Seeded as a proposal by the HL7 PHR seed and never reviewed:
                             # no proposer, no reviewer, and the destination is this one.
@@ -510,7 +742,8 @@ class Command(BaseCommand):
                             SourceCodeConceptMapping.objects.filter(
                                 organization=None, source_vocabulary_id=source_vocab,
                                 source_code=src_code, status='proposed', target_concept__isnull=True,
-                                proposed_by__isnull=True, reviewer__isnull=True,
+                                # updated_by: a curator's save, "Remove destination" included.
+                                proposed_by__isnull=True, reviewer__isnull=True, updated_by__isnull=True,
                             ).update(
                                 status='approved', target_concept=target,
                                 destination_vocabulary_id=d_vocab, omop_table=omop_table,
@@ -521,7 +754,9 @@ class Command(BaseCommand):
                             # and only where nobody has chosen one.
                             queued = SourceCodeConceptMapping.objects.filter(
                                 organization=None, source_vocabulary_id=source_vocab,
-                                source_code=src_code, status='proposed', target_concept__isnull=True)
+                                source_code=src_code, status='proposed', target_concept__isnull=True,
+                                # Not a destination a curator removed (their save stamps this).
+                                updated_by__isnull=True)
                             queued.update(
                                 target_concept=target, destination_vocabulary_id=d_vocab,
                                 omop_table=omop_table, domain_id=domain, updated_at=timezone.now())
@@ -548,6 +783,11 @@ class Command(BaseCommand):
                 total_existed += existed
                 total_unresolved += unresolved
 
+            if self._holders and not dry_run:
+                holders = sorted(self._holders)
+                # Registered after the re-points' own dispatches, so queued after them.
+                transaction.on_commit(lambda: _derive_holders_later(holders), robust=True)
+
                 count = len(metrics)
                 if dry_run:
                     self.stdout.write(self.style.WARNING(
@@ -562,7 +802,8 @@ class Command(BaseCommand):
 
         total = (len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(APPLE_RMSSD_METRICS)
                  + len(GARMIN_METRICS) + len(OURA_METRICS) + len(WHOOP_METRICS)
-                 + len(HEALTH_CONNECT_DERIVED_METRICS))
+                 + len(HEALTH_CONNECT_DERIVED_METRICS) + len(APPLE_NIGHT_METRICS)
+                 + len(HEALTH_CONNECT_NIGHT_METRICS))
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '
@@ -573,6 +814,9 @@ class Command(BaseCommand):
                 f'\nDone: {total_created} created, {total_existed} already existed, '
                 f'{total_unresolved} without target concept (of {total} total).'
             ))
+            if adopted:
+                self.stdout.write(
+                    f'Given the seed\'s destination: {adopted} codes an import had queued.')
             if source_units_filled:
                 self.stdout.write(
                     f'Source units filled on {source_units_filled} existing rows.')

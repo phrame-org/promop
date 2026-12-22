@@ -54,9 +54,9 @@ CALLBACK_PATH = '/api/v1/oura/oauth/callback/'
 # What the sync reads: daily summaries (activity, sleep), SpO2 and VO2 max.
 # Oura lets the patient switch scopes off on its page, so each document type is
 # read on its own and one that is refused is reported, not fatal. ``workout``
-# is for the day's workout minutes and ``personal`` for the profile's height
-# (#3048): the profile's age, weight, sex and e-mail are never read or stored.
-SCOPES = 'daily spo2 heart_health heartrate workout personal'
+# is for the day's workout minutes. The profile (``personal``) is not read: its
+# height is typed in, not measured, so no field carries it.
+SCOPES = 'daily spo2 heart_health heartrate workout'
 # The heart-rate series (5-minute samples) is read for the last few days only: a
 # day of it is hundreds of documents, and a request has a budget. Each complete
 # day gives a daily mean, lowest and highest heart rate.
@@ -67,7 +67,7 @@ HEARTRATE_DAYS = 10
 HEARTRATE_REREAD_DAYS = 30
 # Oura's endpoint for each kind of document the parser reads.
 ENDPOINTS = (('activity', 'daily_activity'), ('sleep', 'sleep'),
-             ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'))
+             ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'), ('readiness', 'daily_readiness'))
 # Sent on every request: Oura may answer 403 to a request without one.
 USER_AGENT = 'promop-wearables'
 
@@ -464,19 +464,19 @@ def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, 
 
 
 def _fetch_optional(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):
-    """Read the workouts of the window and the profile (for its height).
+    """Read the workouts of the window.
 
     Optional, after the required kinds: a refusal (401 or 403: a scope that is
     off, or a connection made before it was asked for) is reported in
     ``optional_refused`` and any other Oura error costs only these documents.
     Workouts cut short by the budget make the read ``incomplete``, so the
-    window is read again. Only the profile's height is kept.
+    window is read again.
     """
     headers = {'Authorization': f'Bearer {access_token}'}
     own = session is None
     session = session or _session()
     try:
-        for kind, path in (('workout', 'workout'), ('personal', 'personal_info')):
+        for kind, path in (('workout', 'workout'),):
             result.documents[kind] = []
             next_token = None
             for _page in range(MAX_PAGES_PER_ENDPOINT):
@@ -499,11 +499,6 @@ def _fetch_optional(access_token, start, end, result, *, session=None, clock=tim
                     if exc.upstream in (401, 403):
                         result.optional_refused.append(kind)
                     logger.info('oura_optional_skipped kind=%s upstream=%s', kind, exc.upstream)
-                    break
-                if kind == 'personal':
-                    # One object, not a page of documents. Only the height leaves here.
-                    if isinstance(payload, dict) and 'height' in payload:
-                        result.documents[kind] = [{'height': payload.get('height')}]
                     break
                 data = payload.get('data') if isinstance(payload, dict) else None
                 if not isinstance(data, list):

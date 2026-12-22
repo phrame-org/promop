@@ -1,12 +1,17 @@
 """The WHOOP record reader: every metric, which day a record belongs to, and
 what is skipped. Pure functions; no test needs a database."""
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
-from omop_core.services.whoop_parser import samples_from_records
+from omop_core.services.whoop_parser import (
+    BASELINE_DAYS, MIN_BASELINE_NIGHTS, samples_from_records, skin_temperature_deviations,
+)
 
 HOUR = 3_600_000
+# What a scored night also carries: efficiency, consistency and the debt it started with.
+NIGHT = {'sleep_efficiency_percentage': 91.5, 'sleep_consistency_percentage': 80,
+         'sleep_needed': {'need_from_sleep_debt_milli': HOUR // 2}}
 
 
 def by_metric(samples):
@@ -28,10 +33,11 @@ def recovery(cycle_id=1, state='SCORED', created='2026-11-02T12:00:00.000Z', **s
 
 
 def sleep(end='2026-11-02T11:30:00.000Z', start='2026-11-02T03:30:00.000Z', offset='-05:00', nap=False,
-          state='SCORED', breath=15.2, light=4, deep=1.5, rem=2, awake=0.5, in_bed=8):
+          state='SCORED', breath=15.2, light=4, deep=1.5, rem=2, awake=0.5, in_bed=8, extra=None):
     return {'id': 'x', 'start': start, 'end': end, 'timezone_offset': offset, 'nap': nap,
             'score_state': state,
             'score': {'respiratory_rate': breath, 'sleep_performance_percentage': 90,
+                      **(extra or {}),
                       'stage_summary': {
                           'total_in_bed_time_milli': in_bed * HOUR, 'total_awake_time_milli': awake * HOUR,
                           'total_light_sleep_time_milli': light * HOUR,
@@ -48,7 +54,7 @@ def workout(start='2026-11-02T22:00:00.000Z', end='2026-11-02T22:45:00.000Z', of
 
 def test_every_metric_of_a_day_is_read_and_no_proprietary_score():
     got = by_metric(samples_from_records({
-        'cycle': [cycle()], 'recovery': [recovery()], 'sleep': [sleep()], 'workout': [workout()]}))
+        'cycle': [cycle()], 'recovery': [recovery()], 'sleep': [sleep(extra=NIGHT)], 'workout': [workout()]}))
     assert got == {
         ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151,
         ('resting_hr', '2026-11-02'): 52, ('hrv_rmssd', '2026-11-02'): 48.25, ('spo2', '2026-11-02'): 96.5,
@@ -57,6 +63,9 @@ def test_every_metric_of_a_day_is_read_and_no_proprietary_score():
         ('sleep_awake', '2026-11-02'): 0.5, ('sleep_time_in_bed', '2026-11-02'): 8,
         ('respiratory_rate', '2026-11-02'): 15.2,
         ('workout_minutes', '2026-11-02'): 45,
+        ('total_energy', '2026-11-02'): 1912.05, ('skin_temperature', '2026-11-02'): 33.7,
+        ('sleep_efficiency', '2026-11-02'): 91.5, ('sleep_consistency', '2026-11-02'): 80,
+        ('sleep_debt', '2026-11-02'): 0.5,
     }
 
 
@@ -64,6 +73,58 @@ def test_values_are_rounded_to_two_places():
     got = by_metric(samples_from_records({'sleep': [sleep(light=1 / 3, deep=0, rem=0, awake=0, in_bed=0)]}))
     assert got == {('sleep_duration', '2026-11-02'): 0.33, ('sleep_light_duration', '2026-11-02'): 0.33,
                    ('respiratory_rate', '2026-11-02'): 15.2}
+
+
+# ── Exercise minutes ────────────────────────────────────────────────────────
+
+def zoned(z3=0, z4=0, z5=0, **over):
+    zones = {'zone_zero_milli': 5 * 60_000, 'zone_one_milli': 10 * 60_000, 'zone_two_milli': 15 * 60_000,
+             'zone_three_milli': z3 * 60_000, 'zone_four_milli': z4 * 60_000, 'zone_five_milli': z5 * 60_000}
+    return workout(score_state='SCORED', score={'strain': 8, 'zone_durations': zones}, **over)
+
+
+def test_a_scored_workouts_minutes_in_zones_three_to_five_are_exercise_minutes():
+    got = by_metric(samples_from_records({'workout': [zoned(z3=10, z4=6, z5=2)]}))
+    assert got[('active_minutes', '2026-11-02')] == 18
+    assert got[('workout_minutes', '2026-11-02')] == 45
+
+
+def test_exercise_minutes_of_a_days_workouts_are_added_and_never_exceed_the_workout():
+    got = by_metric(samples_from_records({'workout': [
+        zoned(z3=10), zoned(z3=5, start='2026-11-02T23:00:00.000Z', end='2026-11-02T23:30:00.000Z'),
+        zoned(z5=90, start='2026-11-02T10:00:00.000Z', end='2026-11-02T10:20:00.000Z')]}))
+    assert got[('active_minutes', '2026-11-02')] == 10 + 5 + 20
+
+
+def test_a_workout_without_a_score_or_zones_gives_no_exercise_minutes():
+    for item in (workout(), zoned(), workout(score_state='SCORED', score={'strain': 8}),
+                 workout(score_state='SCORED', score={'zone_durations': 'x'})):
+        got = by_metric(samples_from_records({'workout': [item]}))
+        assert not any(metric == 'active_minutes' for metric, _ in got)
+
+
+# ── Steps ───────────────────────────────────────────────────────────────────
+
+def test_a_cycles_step_count_is_the_days_steps_scored_or_not_and_open_or_not():
+    done = {**cycle(), 'step_count': 8123}
+    today = {**cycle(2, start='2026-11-03T12:00:00.000Z', end=None, state='PENDING_SCORE'), 'step_count': 2400}
+    got = by_metric(samples_from_records({'cycle': [done, today]}))
+    assert got[('steps', '2026-11-02')] == 8123
+    assert got[('steps', '2026-11-03')] == 2400
+    assert ('hr_24h_mean', '2026-11-03') not in got
+
+
+@pytest.mark.parametrize('count', [None, 0, -5, True, 'many'])
+def test_a_missing_zero_or_unreadable_step_count_is_no_figure(count):
+    got = by_metric(samples_from_records({'cycle': [{**cycle(), 'step_count': count}]}))
+    assert not any(metric == 'steps' for metric, _ in got)
+
+
+def test_of_two_cycles_on_one_day_the_larger_step_count_stands():
+    short = {**cycle(1, start='2026-11-02T12:00:00.000Z', end='2026-11-02T14:00:00.000Z'), 'step_count': 9000}
+    long_ = {**cycle(2, start='2026-11-02T13:00:00.000Z', end='2026-11-03T13:00:00.000Z'), 'step_count': 4000}
+    got = by_metric(samples_from_records({'cycle': [short, long_]}))
+    assert got[('steps', '2026-11-02')] == 9000
 
 
 # ── Which day ───────────────────────────────────────────────────────────────
@@ -83,7 +144,8 @@ def test_an_open_cycle_gives_no_heart_rate_but_still_dates_its_recovery():
     # Today's cycle has not ended; its recovery was scored this morning.
     got = by_metric(samples_from_records({'cycle': [cycle(end=None, state='PENDING_SCORE')],
                                           'recovery': [recovery()]}))
-    assert set(got) == {('resting_hr', '2026-11-02'), ('hrv_rmssd', '2026-11-02'), ('spo2', '2026-11-02')}
+    assert set(got) == {('resting_hr', '2026-11-02'), ('hrv_rmssd', '2026-11-02'), ('spo2', '2026-11-02'),
+                        ('skin_temperature', '2026-11-02')}
 
 
 def test_a_recovery_whose_cycle_was_not_read_is_dated_by_its_creation_in_utc():
@@ -170,7 +232,8 @@ def test_zero_and_missing_figures_are_no_figure():
         'sleep': [sleep(breath=0, awake=0, in_bed=0, deep=0)],
     }))
     assert got == {('hrv_rmssd', '2026-11-02'): 41, ('sleep_duration', '2026-11-02'): 6,
-                   ('sleep_light_duration', '2026-11-02'): 4, ('sleep_rem_duration', '2026-11-02'): 2}
+                   ('sleep_light_duration', '2026-11-02'): 4, ('sleep_rem_duration', '2026-11-02'): 2,
+                   ('skin_temperature', '2026-11-02'): 33.7, ('total_energy', '2026-11-02'): 1912.05}
     # A sleep with no time asleep is no sleep.
     assert samples_from_records({'sleep': [sleep(light=0, deep=0, rem=0)]}) == []
 
@@ -190,7 +253,26 @@ def test_two_cycles_on_one_day_are_the_longer_ones_figures():
                   average_heart_rate=99, max_heart_rate=120)
     for order in ([cycle(), short], [short, cycle()]):
         assert by_metric(samples_from_records({'cycle': order})) == {
-            ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151}
+            ('hr_24h_mean', '2026-11-02'): 68, ('hr_24h_max', '2026-11-02'): 151,
+            ('total_energy', '2026-11-02'): 1912.05}
+
+
+def test_a_nap_gives_no_efficiency_consistency_or_debt():
+    got = by_metric(samples_from_records({'sleep': [sleep(nap=True, extra=NIGHT)]}))
+    assert not {key for key in got if key[0] in ('sleep_efficiency', 'sleep_consistency', 'sleep_debt')}
+
+
+def test_a_night_with_no_debt_is_a_zero_debt_but_a_missing_figure_is_none():
+    owed = lambda **score: by_metric(samples_from_records({'sleep': [sleep(extra=score)]}))
+    assert owed(sleep_needed={'need_from_sleep_debt_milli': 0})[('sleep_debt', '2026-11-02')] == 0
+    assert ('sleep_debt', '2026-11-02') not in owed(sleep_needed={})
+    assert ('sleep_debt', '2026-11-02') not in owed(sleep_needed={'need_from_sleep_debt_milli': -5})
+
+
+def test_the_energy_of_a_cycle_is_its_kilojoules_in_kcal():
+    got = by_metric(samples_from_records({'cycle': [cycle(kilojoule=4184)]}))
+    assert got[('total_energy', '2026-11-02')] == 1000
+    assert ('total_energy', '2026-11-02') not in by_metric(samples_from_records({'cycle': [cycle(kilojoule=0)]}))
 
 
 MALFORMED = [
@@ -238,3 +320,69 @@ def test_a_recovery_without_its_cycle_is_filed_on_its_sleeps_day():
     }
     found = {(s.metric_key, s.date.isoformat()): s.value for s in samples_from_records(records)}
     assert found[('resting_hr', '2026-12-01')] == 52
+
+
+# ── Skin temperature against the wearer's own baseline (#3375) ───────────────
+
+def _nights(last, temperatures):
+    """day -> temperature for the nights ending on *last*, oldest first."""
+    return {last - timedelta(days=back): value for back, value in enumerate(reversed(temperatures))}
+
+
+def _deviations(nights, since):
+    return {s.date: s.value for s in skin_temperature_deviations(nights, since)}
+
+
+def test_a_night_is_measured_against_the_mean_of_the_wearers_earlier_nights():
+    last = date(2026, 11, 20)
+    nights = _nights(last, [33.0] * 7 + [33.4] * 7 + [33.9])
+    samples = skin_temperature_deviations(nights, last)
+    # 14 earlier nights at a mean of 33.2; the night itself is no part of its baseline.
+    assert [(s.metric_key, s.date, s.value) for s in samples] == [
+        ('skin_temperature_deviation', last, 0.7)]
+
+
+def test_a_night_cooler_than_usual_is_below_zero_and_one_on_the_baseline_is_zero():
+    last = date(2026, 11, 20)
+    assert _deviations(_nights(last, [33.5] * 14 + [33.1]), last) == {last: -0.4}
+    assert _deviations(_nights(last, [33.5] * 15), last) == {last: 0.0}
+
+
+def test_too_few_earlier_nights_are_no_baseline():
+    last = date(2026, 11, 20)
+    assert MIN_BASELINE_NIGHTS == 14
+    assert _deviations(_nights(last, [33.0] * 13 + [34.0]), last) == {}
+    assert _deviations({}, last) == {}
+
+
+def test_a_later_night_never_moves_an_earlier_nights_figure():
+    last = date(2026, 11, 20)
+    nights = _nights(last, [33.0] * 14 + [33.3])
+    before = _deviations(nights, last)
+    nights[last + timedelta(days=1)] = 36.0
+    assert _deviations(nights, last)[last] == before[last] == 0.3
+
+
+def test_nights_older_than_the_baseline_span_do_not_count():
+    last = date(2026, 11, 20)
+    # Fourteen nights, all more than 90 days back: no baseline for the night.
+    old = {last - timedelta(days=BASELINE_DAYS + 1 + back): 31.0 for back in range(14)}
+    assert _deviations({**old, last: 33.0}, last) == {}
+    # The night exactly 90 days back is still within it.
+    edge = {last - timedelta(days=BASELINE_DAYS - back): 33.0 for back in range(14)}
+    assert _deviations({**edge, last: 33.5}, last) == {last: 0.5}
+
+
+def test_only_nights_on_or_after_the_first_day_wanted_get_a_figure():
+    last = date(2026, 11, 20)
+    nights = _nights(last, [33.0] * 20)
+    since = last - timedelta(days=2)
+    assert sorted(_deviations(nights, since)) == [since, since + timedelta(days=1), last]
+
+
+def test_gaps_between_nights_are_not_filled():
+    # A band worn every other night: a baseline of the nights there are.
+    last = date(2026, 11, 20)
+    nights = {last - timedelta(days=2 * back): 33.0 for back in range(1, 15)}
+    nights[last] = 33.25
+    assert _deviations(nights, last) == {last: 0.25}

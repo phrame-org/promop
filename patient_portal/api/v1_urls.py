@@ -58,7 +58,7 @@ from .views import (
     InterchangeAgreementViewSet,
     field_mapping_list, field_mapping_detail, field_mapping_additional_concepts,
     field_mapping_additional_concept_detail, field_mapping_export, field_scope, propose_all_mappings,
-    wearable_mapping_export,
+    wearable_mapping_export, code_mapping_label_groups_export,
     code_mapping_list, code_mapping_detail, code_mapping_lock, code_mapping_upload,
     code_mapping_vocabularies,
     code_mapping_group, code_mapping_group_action, code_mapping_group_suggest,
@@ -236,6 +236,7 @@ urlpatterns = [
     path('code-mappings/accuracy/analytics/', code_mapping_accuracy_analytics, name='v1-code-mapping-accuracy-analytics'),
     path('code-mappings/unit-search/', code_mapping_unit_search, name='v1-code-mapping-unit-search'),
     path('code-mappings/vocabularies/', code_mapping_vocabularies, name='v1-code-mapping-vocabularies'),
+    path('code-mappings/label-groups-export/', code_mapping_label_groups_export, name='v1-code-mapping-label-groups-export'),
     path('code-mappings/wearables-export/', wearable_mapping_export, name='v1-wearable-mapping-export'),
     # Public voting on the wearable mapping proposals (#2678). The first five
     # need a session. The public/ ones take none, carry their token in the
@@ -253,6 +254,7 @@ urlpatterns = [
     # A Garmin account linked by OAuth, and Garmin's push (#2802).
     path('garmin/connection/', garmin_oauth.connection, name='v1-garmin-connection'),
     path('garmin/oauth/start/', garmin_oauth.oauth_start, name='v1-garmin-oauth-start'),
+    path('garmin/backfill/', garmin_oauth.backfill, name='v1-garmin-backfill'),
     # With or without the final slash: these two are called by Garmin with
     # exactly the URL registered there, and the site's catch-all would answer
     # the other spelling with the app's page.
@@ -286,6 +288,12 @@ urlpatterns = [
             name='v1-open-wearables-sync-status'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/wearable-summary/?$', open_wearables.wearable_summary,
             name='v1-open-wearables-summary'),
+    re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/wearable-summaries/?$',
+            open_wearables.wearable_section_summaries, name='v1-open-wearables-section-summaries'),
+    re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/workouts/?$', open_wearables.workout_list,
+            name='v1-open-wearables-workouts'),
+    re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/workout-insights/?$',
+            open_wearables.workout_insight_notes, name='v1-open-wearables-workout-insights'),
     re_path(r'^sdk/users/(?P<user_id>[0-9a-fA-F-]{36})/logs/?$', open_wearables.logs,
             name='v1-open-wearables-logs'),
     re_path(r'^users/(?P<user_id>[0-9a-fA-F-]{36})/connections/(?P<provider>[A-Za-z_]{1,32})/?$',

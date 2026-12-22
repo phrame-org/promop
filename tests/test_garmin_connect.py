@@ -62,6 +62,8 @@ class FakeSession:
             'hrv': FakeResponse(status=204),
             'sleep': FakeResponse(payload=[]),
             'maxmet': FakeResponse(payload=[]),
+            'weight-service': FakeResponse(payload={}),
+            'activitylist-service': FakeResponse(payload=[]),
         }
         self.routes.update(routes)
         self.posts, self.gets, self.closed = [], [], False
@@ -81,7 +83,7 @@ class FakeSession:
 
     def get(self, url, headers=None, params=None, timeout=None):
         self.gets.append({'url': url, 'headers': headers, 'params': params, 'timeout': timeout})
-        for name in ('dailysummaries', 'hrv', 'sleep', 'maxmet'):
+        for name in ('dailysummaries', 'hrv', 'sleep', 'maxmet', 'weight-service', 'activitylist-service'):
             if name in url:
                 return self._answer(name, {'url': url, 'params': params})
         raise AssertionError(f'unexpected GET {url}')
@@ -183,6 +185,9 @@ def test_each_data_set_is_asked_for_the_range():
         ('/sleep-service/sleep/dailySleepSummariesByDate',
          {'startDate': '2026-11-01', 'endDate': '2026-11-07'}),
         ('/metrics-service/metrics/maxmet/daily/2026-11-01/2026-11-07', None),
+        ('/weight-service/weight/range/2026-11-01/2026-11-07', {'includeAll': 'true'}),
+        ('/activitylist-service/activities/search/activities',
+         {'start': 0, 'limit': 100, 'startDate': '2026-11-01', 'endDate': '2026-11-07'}),
     ]
 
 
@@ -204,6 +209,8 @@ def test_ninety_days_is_one_summary_call_and_28_day_chunks_for_the_rest():
     ]
     assert len([g for g in session.gets if 'hrv-service' in g['url']]) == 4
     assert len([g for g in session.gets if 'maxmet' in g['url']]) == 4
+    assert len([g for g in session.gets if 'weight-service' in g['url']]) == 4
+    assert len([g for g in session.gets if 'activitylist-service' in g['url']]) == 4
 
 
 def test_chunks_cover_the_range_once():
@@ -260,6 +267,60 @@ def test_hrv_sleep_and_vo2_max_are_read():
         ('vo2_max', '2026-11-04'): 50.0,
         ('vo2_max', '2026-11-05'): 47.0,
     }
+
+
+def test_sleep_efficiency_is_asleep_over_asleep_plus_awake():
+    session = FakeSession(sleep=FakeResponse(payload=[
+        # 7 h asleep, 1 h awake: 7 / 8.
+        {'calendarDate': '2026-11-02', 'sleepTimeSeconds': 25200, 'awakeSleepSeconds': 3600},
+        # No awake figure, or none above zero: no efficiency, not 100%.
+        {'calendarDate': '2026-11-03', 'sleepTimeSeconds': 25200},
+        {'calendarDate': '2026-11-04', 'sleepTimeSeconds': 25200, 'awakeSleepSeconds': 0},
+        {'calendarDate': '2026-11-05', 'sleepTimeSeconds': 0, 'awakeSleepSeconds': 3600},
+        {'calendarDate': '2026-11-06', 'sleepTimeSeconds': 25200, 'awakeSleepSeconds': 'n/a'},
+    ]))
+    samples, failed = fetch(session)
+    assert failed == []
+    found = {k: v for k, v in by_metric(samples).items() if k[0] == 'sleep_efficiency'}
+    assert found == {('sleep_efficiency', '2026-11-02'): 87.5}
+
+
+def test_the_nights_skin_temperature_change_is_read_where_the_sleep_data_has_it():
+    session = FakeSession(sleep=FakeResponse(payload=[
+        {'calendarDate': '2026-11-02', 'sleepTimeSeconds': 25200,
+         'skinTempDataExists': True, 'avgSkinTempDeviationC': 0.2, 'avgSkinTempDeviationF': 0.3},
+        # Below the baseline, and exactly on it, are figures.
+        {'calendarDate': '2026-11-03', 'sleepTimeSeconds': 25200, 'avgSkinTempDeviationC': -0.4},
+        {'calendarDate': '2026-11-04', 'sleepTimeSeconds': 25200,
+         'skinTempDataExists': True, 'avgSkinTempDeviationC': 0},
+        # A watch that does not measure it: the 0 beside "no data" is not a night on the baseline.
+        {'calendarDate': '2026-11-05', 'sleepTimeSeconds': 25200,
+         'skinTempDataExists': False, 'avgSkinTempDeviationC': 0},
+        # A 0 with nothing saying the night was measured is Garmin's "no data", as everywhere else here.
+        {'calendarDate': '2026-11-08', 'sleepTimeSeconds': 25200, 'avgSkinTempDeviationC': 0.0},
+        # Absent, or not a number: no figure.
+        {'calendarDate': '2026-11-06', 'sleepTimeSeconds': 25200},
+        {'calendarDate': '2026-11-07', 'sleepTimeSeconds': 25200, 'avgSkinTempDeviationC': 'n/a'},
+    ]))
+    samples, failed = fetch(session)
+    assert failed == []
+    found = {k: v for k, v in by_metric(samples).items() if k[0] == 'skin_temperature_deviation'}
+    assert found == {
+        ('skin_temperature_deviation', '2026-11-02'): 0.2,
+        ('skin_temperature_deviation', '2026-11-03'): -0.4,
+        ('skin_temperature_deviation', '2026-11-04'): 0.0,
+    }
+
+
+def test_sleep_efficiency_stays_within_zero_to_one_hundred():
+    from omop_core.services.mappings import WEARABLE_ARTIFACT_BOUNDS
+    from omop_core.services.wearable_parsers import sleep_efficiency_pct
+    low, high = WEARABLE_ARTIFACT_BOUNDS['sleep_efficiency']
+    for asleep, awake in ((1, 1e9), (1e9, 1), (3600, 3600), (1e-9, 1e-9)):
+        assert low <= sleep_efficiency_pct(asleep, awake) <= high
+    for asleep, awake in ((None, 1), (1, None), (0, 1), (1, 0), (-1, 1), (True, 1), (float('nan'), 1),
+                          (float('inf'), 1), ('7', 1)):
+        assert sleep_efficiency_pct(asleep, awake) is None
 
 
 def test_a_day_without_all_day_data_is_not_a_day_of_zero_steps():
@@ -357,6 +418,58 @@ def test_the_daily_summaries_are_required(answer, expected, message):
     assert refused.value.message == message
 
 
+def test_a_scales_body_composition_is_read():
+    session = FakeSession(**{'weight-service': FakeResponse(payload={
+        'dateWeightList': [
+            {'calendarDate': '2026-11-02', 'timestampGMT': 1000, 'weight': 80000.0, 'bodyFat': 22.5,
+             'bodyWater': 55.1, 'muscleMass': 36500.0, 'boneMass': 3200.0},
+            # The later weigh-in of the day wins; a figure it lacks is left to the earlier.
+            {'calendarDate': '2026-11-02', 'timestampGMT': 2000, 'bodyFat': 22.0},
+            # A plain weigh-in carries none of them, and 0 is no figure.
+            {'calendarDate': '2026-11-03', 'timestampGMT': 3000, 'weight': 80000.0, 'bodyFat': 0},
+        ],
+        'dailyWeightSummaries': [{'summaryDate': '2026-11-04', 'allWeightMetrics': [
+            {'calendarDate': '2026-11-04', 'timestampGMT': 4000, 'bodyWater': 54.0},
+        ]}],
+    })})
+    samples, failed = fetch(session)
+    assert failed == []
+    assert by_metric(samples) == {
+        ('body_fat_pct', '2026-11-02'): 22.0,
+        ('body_water_pct', '2026-11-02'): 55.1,
+        ('body_muscle_mass', '2026-11-02'): 36.5,      # grams to kg
+        ('body_bone_mass', '2026-11-02'): 3.2,
+        ('body_water_pct', '2026-11-04'): 54.0,
+    }
+
+
+def test_a_days_workout_minutes_are_its_activities_added():
+    session = FakeSession(**{'activitylist-service': FakeResponse(payload=[
+        {'startTimeLocal': '2026-11-02 07:10:00', 'duration': 1800.5},
+        {'startTimeLocal': '2026-11-02 18:00:00', 'duration': 2400},
+        {'startTimeLocal': '2026-11-03 09:00:00', 'duration': 13 * 3600},   # a wrong clock
+        {'startTimeLocal': '2026-11-04 09:00:00', 'duration': 0},
+        {'startTimeLocal': None, 'duration': 600}, {'duration': 600}, None, 'x',
+    ])})
+    samples, failed = fetch(session)
+    assert failed == []
+    assert by_metric(samples) == {('workout_minutes', '2026-11-02'): 70.01}
+
+
+@pytest.mark.parametrize('payload', [None, {}, 'x', [None, 1]])
+def test_a_workouts_answer_of_another_shape_is_no_data(payload):
+    session = FakeSession(**{'activitylist-service': FakeResponse(payload=payload)})
+    samples, failed = fetch(session)
+    assert failed == [] and samples == []
+
+
+@pytest.mark.parametrize('payload', [None, [], 'x', {'dateWeightList': 'x'}, {'dateWeightList': [None, 1]}])
+def test_a_body_answer_of_another_shape_is_no_data(payload):
+    session = FakeSession(**{'weight-service': FakeResponse(payload=payload)})
+    samples, failed = fetch(session)
+    assert failed == [] and samples == []
+
+
 @pytest.mark.parametrize('answer', [
     FakeResponse(status=500), FakeResponse(status=404), FakeResponse(text='not json'),
     # 403 after the summaries were read: this account lacks the data set.
@@ -401,7 +514,7 @@ def test_the_whole_read_has_a_time_budget():
         dailysummaries=slow({'data': [summary('2026-11-03')]}),
         hrv=slow({'hrvSummaries': []}), sleep=slow([]), maxmet=slow([]))
     samples, failed = fetch(session, clock=lambda: now[0])
-    assert failed == ['vo2_max']
+    assert failed == ['vo2_max', 'body', 'workouts']
     assert by_metric(samples)[('steps', '2026-11-03')] == 8000.0
     # The last call that ran was given what was left, not the full allowance.
     assert session.gets[-1]['timeout'] == pytest.approx((3.0, 5.0))

@@ -3666,8 +3666,9 @@ class WhoopConnection(models.Model):
 
     The patient approved this deployment's WHOOP app on WHOOP's consent page.
     The server then reads their days from WHOOP's API when they open the
-    Wearables tab or press Sync (``omop_core/services/whoop_oauth.py``), as it
-    does an Oura account's: nothing is pushed, so there is no account id to
+    Wearables tab or press Sync, and every few hours in the background
+    (``omop_core/services/whoop_oauth.py``), as it does an Oura account's:
+    nothing is pushed, so there is no account id to
     route by and no uniqueness to hold beyond one connection per record.
 
     The tokens are stored encrypted under the wearable token key
@@ -3818,7 +3819,9 @@ class OpenWearablesDay(models.Model):
     and, while the day is open, the short key and value of each record counted
     (``seen``): a repeat is then harmless, and a record a Health Connect
     writer updated in place moves the total by the difference. No record's
-    time is kept.
+    time is kept, except for the night's sleep spans (``sleep_awake``,
+    ``sleep_time_in_bed`` and the internal ``sleep_night_asleep``), whose
+    ``seen`` values are ``[start, end, source]`` so overlaps count once (#3309).
 
     A day nothing more is expected for is closed (``close_idle_days``): its
     keys are dropped and later records for it are ignored, so the keys do not
@@ -3833,6 +3836,11 @@ class OpenWearablesDay(models.Model):
     total = models.FloatField(default=0)
     count = models.PositiveIntegerField(default=0)
     seen = models.JSONField(default=dict, blank=True)
+    #: ``{source: [total, count]}``: what each writer (iPhone, watch, a ring that
+    #: writes into Health) sent for the day. A cumulative metric's day value is
+    #: the largest of these, not their sum. A day counted before sources were
+    #: kept is empty here, and its ``total`` stands.
+    by_source = models.JSONField(default=dict, blank=True)
     closed = models.BooleanField(default=False)
     updated_at = models.DateTimeField(default=timezone.now)
 
@@ -3848,6 +3856,44 @@ class OpenWearablesDay(models.Model):
 
     def __str__(self):
         return f'{self.device_type} {self.metric_key} {self.day} of connection {self.connection_id}'
+
+
+class WearableWorkout(models.Model):
+    """One recorded activity from one device: a run, a ride, a strength session.
+
+    The day totals (``workout_minutes``, ``workout_count``) are what the
+    Wearables tab averages; this keeps the sessions behind them so the
+    Workouts tab can list them. One row per ``(person, source, external_id)``,
+    so a sync sent again, or read again from the provider, updates the row
+    instead of adding one.
+
+    System data: never copied between instances, and it goes with the person.
+    """
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='wearable_workouts')
+    #: The device vocabulary the Wearables tab names a source by: Apple,
+    #: HealthConnect, Garmin, Oura, Whoop.
+    source = models.CharField(max_length=20)
+    external_id = models.CharField(max_length=128)
+    activity_type = models.CharField(max_length=64, default='other')
+    title = models.CharField(max_length=200, blank=True, default='')
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    duration_minutes = models.FloatField()
+    distance_km = models.FloatField(null=True, blank=True)
+    active_energy_kcal = models.FloatField(null=True, blank=True)
+    avg_heart_rate = models.FloatField(null=True, blank=True)
+    max_heart_rate = models.FloatField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'wearable_workout'
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'source', 'external_id'], name='uq_wearable_workout'),
+        ]
+        indexes = [models.Index(fields=['person', '-start'], name='ix_wearable_workout_person')]
+
+    def __str__(self):
+        return f'{self.source} {self.activity_type} {self.start:%Y-%m-%d %H:%M} of person {self.person_id}'
 
 
 class TherapyHistoryAttestation(models.Model):
@@ -4401,14 +4447,14 @@ class PatientRecord(models.Model):
     body_fat_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body fat percentage over last 30 days (%)")
     systolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean systolic blood pressure from a cuff over last 30 days (mmHg)")
     diastolic_bp_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean diastolic blood pressure from a cuff over last 30 days (mmHg)")
-    activity_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean daily medium and high activity time from movement (Oura) over last 30 days (minutes)")
-    sleep_latency_min_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean time to fall asleep over last 30 days (minutes)")
     time_in_bed_hours_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly time in bed over last 30 days (hours)")
     body_water_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean body water percentage from a scale over last 30 days (%)")
     muscle_mass_kg_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean muscle mass from a scale over last 30 days (kg)")
     bone_mass_kg_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean bone mass from a scale over last 30 days (kg)")
-    body_height_cm_avg_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean body height a device reported over last 30 days (cm)")
     workout_minutes_per_day_30d = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True, help_text="Mean workout time over the days with a workout in last 30 days (minutes)")
+    sleep_efficiency_pct_avg_30d = models.DecimalField(max_digits=4, decimal_places=1, blank=True, null=True, help_text="Mean nightly sleep efficiency (time asleep as a share of time in bed) over last 30 days (%)")
+    total_energy_per_day_30d = models.DecimalField(max_digits=6, decimal_places=0, blank=True, null=True, help_text="Mean daily total energy expenditure, resting and active, over last 30 days (kcal)")
+    skin_temp_deviation_avg_30d = models.DecimalField(max_digits=4, decimal_places=2, blank=True, null=True, help_text="Mean nightly skin temperature against the wearer's own baseline over last 30 days (degrees Celsius, negative when below it)")
 
     # Remission and washout periods
     remission_duration_min = models.TextField(blank=True, null=True)
