@@ -46,7 +46,7 @@ Not on a Mac? See the [Linux setup guide](docs/linux-setup.md). Prefer Docker? S
 ### Prerequisites
 
 - Python 3.12 (3.11 is not supported)
-- Node.js 22 or 24 (CI uses 24; see `frontend/.nvmrc`)
+- Node.js 22.18+ or 24.11+ (CI uses 24; see `frontend/.nvmrc`)
 - PostgreSQL 18 with the `pgvector` extension (`brew install postgresql@18 pgvector`)
 
 ### 1. Clone and create virtual environment
