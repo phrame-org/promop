@@ -437,8 +437,9 @@ def test_total_energy_days_are_active_plus_basal_where_no_total_is_reported(worl
 
     assert [(d['date'], d['value'], d['status'], d['rows']) for d in body['days']] == [
         ('2026-11-19', 2400, 'accepted', 2), ('2026-11-20', 2200, 'accepted', 2)]
-    assert [(s['source'], s['label'], s['value']) for s in body['sources']] == [
-        ('derived', 'Active + basal', 2300)]
+    # the days are Apple's own sums, so the line is Apple's (#3373)
+    assert [(s['source'], s['label'], s['value'], s['derived_days']) for s in body['sources']] == [
+        ('Apple', 'Apple Health (active + basal)', 2300, 2)]
     assert 'active plus basal' in body['aggregate']
     # the plotted days reproduce the stored aggregate
     assert counted_mean(body['days']) == stored == 2300
@@ -458,11 +459,64 @@ def test_a_reported_total_stands_and_the_other_days_are_derived(world):
     body = get(w, 'staff', FIELD).json()
 
     assert [(d['date'], d['value']) for d in body['days']] == [('2026-11-19', 2200), ('2026-11-20', 2500)]
-    by = {s['source']: s for s in body['sources']}
-    assert [s['source'] for s in body['sources']] == ['Oura', 'derived']
-    assert [d['value'] for d in by['Oura']['days']] == [2500]
-    assert [d['value'] for d in by['derived']['days']] == [2200]
+    # one line: Oura's reported total, and its own active + basal for the day it sent none
+    oura, = body['sources']
+    assert (oura['source'], oura['label'], oura['derived_days']) == ('Oura', 'Oura Ring', 1)
+    assert [(d['value'], d['derived']) for d in oura['days']] == [(2200, True), (2500, False)]
     assert counted_mean(body['days']) == stored == 2350
+
+
+def test_each_device_has_its_own_total_energy_line(world):
+    """Garmin reports active and basal energy and no total; Oura and WHOOP report one.
+    Each is a line of the chart, Garmin's made of its own sums (#3373)."""
+    w = world
+    row = energy(w)
+    devices(w, Garmin=GARMIN, Oura=('oura_total_energy', 'oura_active_energy', 'oura_basal_energy'),
+            Whoop=('whoop_total_energy',))
+    for offset in (1, 2):
+        day = DAY - timedelta(days=offset)
+        pair(row, day, 400, 1800, GARMIN)
+        pair(row, day, 500, 1700, ('oura_active_energy', 'oura_basal_energy'))
+        row('total_energy', day, 2600, 'oura_total_energy')
+        row('total_energy', day, 2900, 'whoop_total_energy')
+    close(row, GARMIN[0], day=DAY - timedelta(days=1))
+    close(row, 'oura_active_energy', day=DAY - timedelta(days=1))
+    stored = stored_total(w)
+    body = get(w, 'staff', FIELD).json()
+
+    assert [(s['source'], s['label'], s['value'], s['derived_days']) for s in body['sources']] == [
+        ('Garmin', 'Garmin (active + basal)', 2200, 2),
+        ('Oura', 'Oura Ring', 2600, 0),          # its reported total, not its 2200 of halves
+        ('Whoop', 'WHOOP', 2900, 0)]
+    # the stored value is still one device's day, the largest: a derived line adds nothing to it
+    assert [d['value'] for d in body['days']] == [2900, 2900]
+    assert counted_mean(body['days']) == stored == 2900
+    # the rows behind Garmin's line are listed, though no merged day is derived
+    codes = {group['concept_code'] for group in body['groups']}
+    assert {WEARABLE_FIELD_CODES['active_energy'], WEARABLE_FIELD_CODES['basal_energy']} <= codes
+
+
+def test_a_devices_derived_days_are_provisional_where_its_halves_are(world):
+    w = world
+    row = energy(w)
+    devices(w, Oura=('oura_active_energy', 'oura_basal_energy'))
+    pair(row, DAY, 500, 1700, ('oura_active_energy', 'oura_basal_energy'), confidence=70)
+    close(row, 'oura_active_energy', confidence=70)
+    oura, = get(w, 'staff', FIELD).json()['sources']
+    assert (oura['label'], oura['derived_days']) == ('Oura Ring (active + basal)', 1)
+    assert [(d['value'], d['status'], d['derived']) for d in oura['days']] == [(2200, 'provisional', True)]
+
+
+def test_sums_of_rows_no_device_holds_are_the_active_plus_basal_line(world):
+    w = world
+    row = energy(w)
+    hold(w, 'Oura', 'oura_total_energy', table='measurement')
+    row('total_energy', DAY, 2500, 'oura_total_energy')
+    pair(row, DAY - timedelta(days=1), 500, 1700, ('hk_active', 'hk_basal'))   # no inventory names them
+    close(row, 'hk_active', day=DAY - timedelta(days=1))
+    listed = get(w, 'staff', FIELD).json()['sources']
+    assert [(s['source'], s['label'], s['derived_days']) for s in listed] == [
+        ('Oura', 'Oura Ring', 0), ('derived', 'Active + basal', 1)]
 
 
 # The codes a device files its two halves of a day's energy under.

@@ -15,6 +15,7 @@ measure class and its metric key, each only where the row has none.
 
 import logging
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Q
@@ -24,11 +25,11 @@ from omop_core.management.commands.seed_openwearables_mappings import (
     by_code,
     unit_evidence,
 )
-from omop_core.models import Concept, SourceCodeConceptMapping
-from omop_core.services import repoint_jobs
+from omop_core.models import Concept, PatientSourceCode, SourceCodeConceptMapping
+from omop_core.services import relocation_jobs, repoint_jobs
 from omop_core.services.mappings import WEARABLE_DEVICE_ONLY_METRICS, WEARABLE_PHONE_METRICS
 from omop_core.services.wearable_parsers import apple_metric_codes
-from omop_core.services.wearable_rows import HEALTH_CONNECT_CODES
+from omop_core.services.wearable_rows import HEALTH_CONNECT_CODES, ORIGIN_SYSTEM as IMPORT_ORIGIN_SYSTEM
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
 
 logger = logging.getLogger(__name__)
@@ -414,6 +415,43 @@ SUPERSEDED_DESTINATIONS = {
 }
 
 
+# How long after an adopted approval's re-point is queued its holders' records
+# are derived, and how many holders one run derives for.
+DERIVE_AFTER_SECONDS = 180
+DERIVE_MAX_HOLDERS = 1000
+
+
+def _derive_holders_later(person_ids):
+    """Queue one derivation per patient who holds a code this run approved (#3373).
+
+    The re-point of an adopted code marks its holders' records stale and
+    derives nothing, and a sync derives only when it stored something new, so
+    the 30-day fields the code feeds would wait for a changed day, which never
+    comes for a device that has stopped syncing. Queued a little after the
+    re-points (whose own tasks were queued first), and only where there is a
+    worker: with no broker this runs in the deploy, and a record stays stale
+    for the next changed sync or ``backfill_patient_records``, as after any
+    other re-point. A derivation that runs before its re-point finished is
+    stale in the same way and costs nothing else. Best effort: a queue outage
+    never fails the seed.
+    """
+    if not person_ids or not getattr(settings, 'CELERY_BROKER_URL', ''):
+        return
+    try:
+        from omop_core.tasks import refresh_patient_record_task
+        for person_id in person_ids:
+            refresh_patient_record_task.apply_async(args=[person_id], countdown=DERIVE_AFTER_SECONDS)
+    except Exception:  # noqa: BLE001 - the mappings are saved; the records catch up at the next sync
+        logger.warning('Could not queue the derivations after adopting wearable mappings.')
+
+
+def seeded_status(source_vocab, src_code, seed_status):
+    """The status this seed gives a row it creates: its set's, unless the row is listed."""
+    if (source_vocab, src_code) in APPROVED_ROWS:
+        return 'approved'
+    return 'proposed' if (source_vocab, src_code) in PROPOSED_ROWS else seed_status
+
+
 def device_seed_sets():
     """Each device vocabulary this command seeds.
 
@@ -463,11 +501,89 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--create-only', action='store_true',
-            help='Create the rows that are missing and touch nothing that exists: '
-                 'no approval of a queued row, no moved destination, no filled '
-                 'unit, category, measure class or metric key. What '
-                 'ensure_wearable_mappings runs at deploy (#3317).',
+            help='Create the rows that are missing and touch nothing a person or a seed '
+                 'wrote: no moved destination, no filled unit, category, measure class '
+                 'or metric key. A code a device import queued before its seed row '
+                 'existed, which nobody has touched, is still given the seed\'s '
+                 'destination (#3373). What ensure_wearable_mappings runs at deploy (#3317).',
         )
+
+    def _adopt_import_queued(self, source_vocab, src_code, *, target, d_vocab, omop_table, domain,
+                             description, unit, described, origin_system, approve):
+        """Give a code a device import queued the destination its seed row would have had (#3373).
+
+        A sync can store a metric before the deploy step has created its seed
+        row. The import then queues the code itself (``wearable_rows.queue_unmapped``:
+        proposed, no destination, ``origin_system`` ``wearable-import``), and the
+        row "exists" from then on, so a run that only creates missing rows left
+        it without a destination for good and every reading of the metric
+        unresolved. Nothing in such a row is anybody's decision, so it becomes
+        the seed row here, in every mode: the seed's destination, unit,
+        category, measure class and status, and its description in place of the
+        import's placeholder.
+
+        Only a row nobody has touched: still proposed, no proposer, no reviewer,
+        no curator's save of any kind (``updated_by``: a re-filed table or an
+        edited description is a save), no curator's note, and its destination
+        either empty or already this one
+        (a full seed run filled it, still proposed, before the seed listed the
+        code as approved). A row a curator proposed, reviewed, annotated,
+        rejected or cleared (clearing drops the import's stamp) stays as it is.
+
+        An approved row's stored readings follow it: the approval's own re-point
+        (unresolved rows to the destination, provisional ones made real), after
+        commit, and first a relocation where the import filed them in the other
+        table, and afterwards a derivation of each holder's record where there
+        is a worker (``_derive_holders_later``). A proposed row's readings
+        become provisional at the patient's next import, as for any proposal a
+        seed fills (sooner where the provisional sweep runs).
+
+        Returns how many rows were adopted (0 or 1).
+        """
+        queued = SourceCodeConceptMapping.objects.filter(
+            organization=None, source_vocabulary_id=source_vocab, source_code=src_code,
+            status='proposed', origin_system=IMPORT_ORIGIN_SYSTEM,
+            proposed_by__isnull=True, reviewer__isnull=True, updated_by__isnull=True,
+            curator_note_at__isnull=True)
+        queued = queued.filter(
+            Q(target_concept__isnull=True) | Q(target_concept=target) if approve
+            else Q(target_concept__isnull=True))
+        adopted = 0
+        for mapping in queued.select_for_update():
+            filed_in = mapping.omop_table
+            mapping.status = 'approved' if approve else 'proposed'
+            mapping.target_concept = target
+            mapping.destination_vocabulary_id = d_vocab
+            mapping.domain_id = domain
+            mapping.omop_table = omop_table or filed_in
+            # The import's own description is the metric key spelled out; one
+            # somebody wrote instead is kept.
+            placeholder = (mapping.metric_key or '').replace('_', ' ')
+            if mapping.source_code_description in ('', placeholder):
+                mapping.source_code_description = description
+            mapping.origin_system = origin_system
+            if not mapping.source_unit_evidence:
+                mapping.source_unit_evidence = unit_evidence(unit)
+            for field, value in described.items():
+                if value and not getattr(mapping, field):
+                    setattr(mapping, field, value)
+            mapping.updated_at = timezone.now()
+            mapping.save(update_fields=[
+                'status', 'target_concept', 'destination_vocabulary_id', 'domain_id', 'omop_table',
+                'source_code_description', 'origin_system', 'source_unit_evidence',
+                'category', 'measure_class', 'metric_key', 'updated_at'])
+            if approve:
+                moved_table = (filed_in != mapping.omop_table
+                               and {filed_in, mapping.omop_table} == {'measurement', 'observation'})
+                if moved_table:
+                    relocation_jobs.queue_relocation(mapping, filed_in, mapping.omop_table)
+                repoint_jobs.queue_repoint(mapping, [0])
+                self._holders.update(
+                    PatientSourceCode.objects
+                    .filter(source_vocabulary_id=source_vocab, source_value=src_code)
+                    .values_list('person_id', flat=True)[:DERIVE_MAX_HOLDERS])
+            adopted += 1
+        return adopted
 
     def handle(self, **options):
         dry_run = options['dry_run']
@@ -496,9 +612,10 @@ class Command(BaseCommand):
 
         device_sets = device_seed_sets()
 
-        total_created = total_existed = total_unresolved = source_units_filled = 0
+        total_created = total_existed = total_unresolved = source_units_filled = adopted = 0
         described_filled = {'category': 0, 'measure_class': 0, 'metric_key': 0}
 
+        self._holders = set()
         with transaction.atomic():
             for (source_vocab, metrics, origin_system,
                  categories, measure_classes, metric_keys, seed_status) in device_sets:
@@ -533,9 +650,7 @@ class Command(BaseCommand):
                         )
                         continue
 
-                    row_status = 'proposed' if (source_vocab, src_code) in PROPOSED_ROWS else seed_status
-                    if (source_vocab, src_code) in APPROVED_ROWS:
-                        row_status = 'approved'
+                    row_status = seeded_status(source_vocab, src_code, seed_status)
                     _, was_created = SourceCodeConceptMapping.objects.get_or_create(
                         organization=None,
                         source_vocabulary_id=source_vocab,
@@ -559,6 +674,11 @@ class Command(BaseCommand):
                         created += 1
                     else:
                         existed += 1
+                        adopted += self._adopt_import_queued(
+                            source_vocab, src_code, target=target, d_vocab=d_vocab,
+                            omop_table=omop_table, domain=domain, description=desc[:255],
+                            unit=unit, described=described, origin_system=origin_system,
+                            approve=row_status == 'approved')
                         if create_only:
                             continue
                         if metrics is APPLE_PHONE_APPROVED_METRICS:
@@ -611,7 +731,8 @@ class Command(BaseCommand):
                             SourceCodeConceptMapping.objects.filter(
                                 organization=None, source_vocabulary_id=source_vocab,
                                 source_code=src_code, status='proposed', target_concept__isnull=True,
-                                proposed_by__isnull=True, reviewer__isnull=True,
+                                # updated_by: a curator's save, "Remove destination" included.
+                                proposed_by__isnull=True, reviewer__isnull=True, updated_by__isnull=True,
                             ).update(
                                 status='approved', target_concept=target,
                                 destination_vocabulary_id=d_vocab, omop_table=omop_table,
@@ -622,7 +743,9 @@ class Command(BaseCommand):
                             # and only where nobody has chosen one.
                             queued = SourceCodeConceptMapping.objects.filter(
                                 organization=None, source_vocabulary_id=source_vocab,
-                                source_code=src_code, status='proposed', target_concept__isnull=True)
+                                source_code=src_code, status='proposed', target_concept__isnull=True,
+                                # Not a destination a curator removed (their save stamps this).
+                                updated_by__isnull=True)
                             queued.update(
                                 target_concept=target, destination_vocabulary_id=d_vocab,
                                 omop_table=omop_table, domain_id=domain, updated_at=timezone.now())
@@ -648,6 +771,11 @@ class Command(BaseCommand):
                 total_created += created
                 total_existed += existed
                 total_unresolved += unresolved
+
+            if self._holders and not dry_run:
+                holders = sorted(self._holders)
+                # Registered after the re-points' own dispatches, so queued after them.
+                transaction.on_commit(lambda: _derive_holders_later(holders), robust=True)
 
                 count = len(metrics)
                 if dry_run:
@@ -675,6 +803,9 @@ class Command(BaseCommand):
                 f'\nDone: {total_created} created, {total_existed} already existed, '
                 f'{total_unresolved} without target concept (of {total} total).'
             ))
+            if adopted:
+                self.stdout.write(
+                    f'Given the seed\'s destination: {adopted} codes an import had queued.')
             if source_units_filled:
                 self.stdout.write(
                     f'Source units filled on {source_units_filled} existing rows.')

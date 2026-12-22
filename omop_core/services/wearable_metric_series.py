@@ -24,8 +24,10 @@ added to the value, so the plotted days reproduce the aggregate.
 
 Total energy has days with no row of its own: the derivation counts a day on
 which one device has active and basal energy, and no total was reported, as
-that device's sum (#3353, #3365), and so does this (``_with_derived``), as a
-source of its own beside the devices that report a total.
+that device's sum (#3353, #3365), and so does this (``_with_derived``). In the
+per-device series each device's sums are on its own line (``_device_lines``,
+#3373), so a device that reports active and basal energy and no total (Garmin)
+has a total-energy line beside the devices that report one.
 
 Nothing here decides who may read a patient; the caller does. A value is never
 logged.
@@ -168,6 +170,8 @@ OTHER_SOURCE = 'other'
 # The days a metric has no reading for and the derivation works out from other
 # metrics' readings: a source of its own, since no one device reported them.
 DERIVED_SOURCE = 'derived'
+# What a device's series is labelled with when every day of it is such a sum.
+DERIVED_NOTE = 'active + basal'
 # metric -> the metrics a day's value is the sum of when the day has every one
 # of them and no reading of the metric itself (``_get_wearable_data``, #3353).
 _DERIVED_FROM = {'total_energy': ('active_energy', 'basal_energy')}
@@ -220,37 +224,31 @@ def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
     return by_source
 
 
-def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
-    """*by_source* with the days the derivation works out for *metric*, as ``DERIVED_SOURCE``.
+def _device_sums(person, metric: str, owner: dict) -> dict:
+    """``{device: {day: {side: entry}}}``: each device's own sum of the metrics *metric* is added up from.
 
-    The stored total energy counts a day on which one device has both active
-    and basal energy, and no total was reported, as that device's sum; where
-    several devices have both, the one with the larger sum stands, and the two
-    halves are never taken from two devices. A device's newest day with either
-    half is not a day yet: it was synced part way through and is whole only
-    once the device has sent a later one (#3365). The same here, for the
-    accepted rows and the provisional ones apart, since the stored aggregate
-    and the provisional one are each computed from their own rows: an accepted
-    half and a provisional half are never added together, and each side has
-    its own newest day. A provisional sum is a day only where no total was
-    reported at all; beside an accepted total it would only be counted as rows
-    left out of the day, and they are not rows of this metric. A derived day's
-    ``n`` is the number of rows it was added up from. Only a metric a day adds
-    up belongs in ``_DERIVED_FROM``.
+    A day on which one device has every part (active and basal energy, for
+    total energy) is that device's sum: the halves are never taken from two
+    devices. A device's newest day with either half is not a day yet: it was
+    synced part way through and is whole only once the device has sent a later
+    one (#3365). The accepted rows and the provisional ones are added apart,
+    since the stored aggregate and the provisional one are each computed from
+    their own rows: an accepted half and a provisional half are never added
+    together, and each side has its own newest day. An entry's ``n`` is the
+    number of rows it was added up from. ``{}`` for a metric with no parts;
+    only a metric a day adds up belongs in ``_DERIVED_FROM``.
 
-    Which device a row is, is one rule here and there: the patient's inventory
-    (``source_devices``) and the wearable type concept. Rows no device holds
-    are one source in both; here they are added together, where the derivation
-    takes the larger writer's, so the two can differ for a day two unheld
-    writers both reported.
+    Which device a row is, is one rule here and in the derivation: the
+    patient's inventory (``source_devices``) and the wearable type concept.
+    Rows no device holds are one source in both; here they are added together,
+    where the derivation takes the larger writer's, so the two can differ for a
+    day two unheld writers both reported.
     """
     parts = _DERIVED_FROM.get(metric)
     if not parts:
-        return by_source
-    reported = _merge_days(by_source, summed=True)
+        return {}
     halves = [_daily_by_source(person, part, owner) for part in parts]
-    # Per side, each day's largest one-device sum.
-    paired: dict[str, dict] = {side: {} for side in _SIDES}
+    sums: dict[str, dict] = {}
     for device in sorted(set.intersection(*(set(half) for half in halves))):
         days = [half[device] for half in halves]
         newest = {side: max((day for daily in days for day, entry in daily.items() if entry[side]['n']),
@@ -262,24 +260,93 @@ def _with_derived(person, metric: str, by_source: dict, owner: dict) -> dict:
                 if day == newest[side] or not all(part['n'] for part in found):
                     continue
                 total = sum(part['total'] for part in found)
+                sums.setdefault(device, {}).setdefault(day, {})[side] = {
+                    'total': total, 'n': sum(part['n'] for part in found), 'low': total}
+    return sums
+
+
+def _empty_day() -> dict:
+    return {side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES}
+
+
+def _with_derived(by_source: dict, sums: dict) -> dict:
+    """*by_source* with the days the derivation works out for the metric, as ``DERIVED_SOURCE``.
+
+    The stored total energy counts a day no total was reported for as one
+    device's own active + basal (``_device_sums``); where several devices have
+    both, the one with the larger sum stands. A provisional sum is a day only
+    where no total was reported at all; beside an accepted total it would only
+    be counted as rows left out of the day, and they are not rows of this
+    metric. This series is what the merged days, and so the plotted aggregate,
+    are read from; the chart's own lines name each device (``_device_lines``).
+    """
+    if not sums:
+        return by_source
+    reported = _merge_days(by_source, summed=True)
+    # Per side, each day's largest one-device sum.
+    paired: dict[str, dict] = {side: {} for side in _SIDES}
+    for device in sorted(sums):
+        for day, sides in sums[device].items():
+            for side, entry in sides.items():
                 best = paired[side].get(day)
-                if best is None or total > best['total']:
-                    paired[side][day] = {
-                        'total': total, 'n': sum(part['n'] for part in found), 'low': total}
+                if best is None or entry['total'] > best['total']:
+                    paired[side][day] = entry
     derived: dict[date, dict] = {}
     for side in _SIDES:
         for day, entry in paired[side].items():
             if day in reported and (reported[day][side]['n'] or reported[day]['accepted']['n']):
                 continue
-            derived.setdefault(day, {
-                each: {'total': 0.0, 'n': 0, 'low': None} for each in _SIDES})[side] = entry
+            derived.setdefault(day, _empty_day())[side] = entry
     return {**by_source, DERIVED_SOURCE: derived} if derived else by_source
 
 
-def _metric_days(person, metric: str) -> dict:
-    """``_daily_by_source`` for *metric*, with its derived days where it has any."""
+def _device_lines(by_source: dict, sums: dict) -> tuple[dict, dict]:
+    """``(lines, derived)``: the series the chart draws, one per device (#3373).
+
+    A device's line is its own readings of the metric and, for a day it
+    reported none, its own sum of the parts (``_device_sums``): Garmin, which
+    reports active and basal energy and no total, has a total-energy line like
+    Oura and WHOOP, which report one. The same rule as the merged days, taken
+    device by device: a sum stands in only where that device reported nothing
+    on its side of the day and no accepted reading. ``derived`` is
+    ``{device: {day}}`` for the days whose plotted value is such a sum.
+
+    A line is each device's own, as for every metric: where two devices cover
+    a day, both are drawn, and the stored aggregate counts one of them (the
+    merged days say which). Sums of rows no device holds have no device to
+    name; they are the ``DERIVED_SOURCE`` line.
+    """
+    lines = {device: days for device, days in by_source.items() if device != DERIVED_SOURCE}
+    derived: dict[str, set] = {}
+    for device, days in sums.items():
+        name = DERIVED_SOURCE if device == OTHER_SOURCE else device
+        own = by_source.get(device, {})
+        line = dict(lines.get(name, {}))
+        for day, sides in days.items():
+            have = own.get(day)
+            entry = {side: dict(have[side]) for side in _SIDES} if have and name == device else _empty_day()
+            added = set()
+            for side, summed in sides.items():
+                if have and (have[side]['n'] or have['accepted']['n']):
+                    continue
+                entry[side] = summed
+                added.add(side)
+            if not added:
+                continue
+            line[day] = entry
+            if ('accepted' if entry['accepted']['n'] else 'provisional') in added:
+                derived.setdefault(name, set()).add(day)
+        if line:
+            lines[name] = line
+    return lines, derived
+
+
+def _metric_days(person, metric: str) -> tuple[dict, dict]:
+    """``(by_source, sums)``: ``_daily_by_source`` for *metric* with its derived days
+    where it has any, and each device's own sums they were taken from."""
     owner = source_devices(person)
-    return _with_derived(person, metric, _daily_by_source(person, metric, owner), owner)
+    sums = _device_sums(person, metric, owner)
+    return _with_derived(_daily_by_source(person, metric, owner), sums), sums
 
 
 def _day_list(daily: dict, statistic: str, start, end, cutoff) -> list[dict]:
@@ -333,30 +400,43 @@ def _window(by_source: dict, anchor):
     return (end - timedelta(days=WINDOW_DAYS - 1) if end else None), end
 
 
-def sources(person, field: str, anchor, *, by_source=None, cutoff=None) -> list[dict]:
-    """One series per device that holds rows of the field's metric; ``[]`` when no device does.
+def sources(person, field: str, anchor, *, by_source=None, cutoff=None, sums=None) -> list[dict]:
+    """One series per device that feeds the field's metric; ``[]`` when no device does.
 
     Two devices whose codes map to one concept (Garmin's ``steps`` and Oura's
-    ``oura_steps``) feed one stored 30-day value. This is each one's own. A
-    metric's derived days (``_with_derived``) are a series too, after the
-    devices', and are listed even when no device holds a row of the metric.
+    ``oura_steps``) feed one stored 30-day value. This is each one's own. For a
+    metric with derived days, a device's series also holds its own sum for a
+    day it reported no reading (``_device_lines``): each such day is marked
+    ``derived``, the series says how many it has (``derived_days``), and one
+    made of nothing else says so in its label. Sums of rows no device holds
+    are a series of their own, after the devices', listed even when no device
+    holds a row of the metric.
     """
     metric, _label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
-    by_source = by_source if by_source is not None else _metric_days(person, metric)
+    if by_source is None:
+        by_source, sums = _metric_days(person, metric)
+    lines, derived = _device_lines(by_source, sums or {})
     # One device is still named, so a value fed by a single device says whose
     # it is; rows no device holds, alone, are not a source to name.
-    if not set(by_source) - {OTHER_SOURCE}:
+    if not set(lines) - {OTHER_SOURCE}:
         return []
     start, end = _window(by_source, anchor)
     cutoff = cutoff if cutoff is not None else _recency_cutoff(person)
     result = []
-    for device in sorted(by_source, key=lambda d: (d == OTHER_SOURCE, d == DERIVED_SOURCE, d)):
-        days = _day_list(by_source[device], statistic, start, end, cutoff)
+    for device in sorted(lines, key=lambda d: (d == OTHER_SOURCE, d == DERIVED_SOURCE, d)):
+        days = _day_list(lines[device], statistic, start, end, cutoff)
+        summed = {day.isoformat() for day in derived.get(device, ())}
+        for day in days:
+            day['derived'] = day['date'] in summed
+        label = SOURCE_LABELS.get(device, 'Other sources')
+        if device != DERIVED_SOURCE and days and all(day['derived'] for day in days):
+            label = f'{label} ({DERIVED_NOTE})'
         result.append({
             'source': device,
-            'label': SOURCE_LABELS.get(device, 'Other sources'),
+            'label': label,
             'value': _aggregate_value(field, statistic, days),
+            'derived_days': sum(day['derived'] for day in days),
             'days': days,
         })
     return result
@@ -432,7 +512,7 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     """
     metric, label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
-    by_source = _metric_days(person, metric)
+    by_source, sums = _metric_days(person, metric)
     daily = _merge_days(by_source, summed=metric in _SUMMED)
     ordered = sorted(day for day, entry in daily.items()
                      if entry['accepted']['n'] or entry['provisional']['n'])
@@ -446,6 +526,8 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     # accepted readings in the window, reads those alone.
     cutoff = _recency_cutoff(person)
     days = _day_list({d: daily[d] for d in ordered}, statistic, start, end, cutoff)
+    listed = sources(person, field, anchor, by_source=by_source, cutoff=cutoff, sums=sums)
+    summed = DERIVED_SOURCE in by_source or any(line['derived_days'] for line in listed)
     return {
         'field': field,
         'label': label,
@@ -454,12 +536,13 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         'aggregate': _aggregate(field, metric, label),
         'window': {'start': start.isoformat(), 'end': end.isoformat()} if end else None,
         'days': days,
-        # One series per device that feeds this metric, and one for its derived
-        # days; empty when there is neither.
-        'sources': sources(person, field, anchor, by_source=by_source, cutoff=cutoff),
+        # One series per device that feeds this metric, its own derived days
+        # included; empty when there is none.
+        'sources': listed,
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
-        # A derived day's rows are those of the metrics it was added up from.
-        'groups': (_groups(person, metric, *(_DERIVED_FROM[metric] if DERIVED_SOURCE in by_source else ()))
+        # A derived day's rows are those of the metrics it was added up from,
+        # whether the day is in the merged days or only on a device's line.
+        'groups': (_groups(person, metric, *(_DERIVED_FROM[metric] if summed else ()))
                    if include_groups else None),
     }

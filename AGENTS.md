@@ -1245,8 +1245,9 @@ Oura and WHOOP rows (0406).
   (`omop_core/services/wearable_mapping_seeds.py`) and has the seeders create
   just those (`seed_wearable_device_mappings --create-only`,
   `seed_openwearables_mappings` and `seed_hl7_phr_mappings` with
-  `--skip-unresolved`, none with `--update-seeded`). It never changes a row that
-  exists, so a curator's edit, approval, rejection or destination stays. A row
+  `--skip-unresolved`, none with `--update-seeded`). It never changes a row a
+  person or a seed wrote, so a curator's edit, approval, rejection or destination
+  stays; the one row it does change is a code an import queued first (below). A row
   whose proposed concept is not loaded is skipped and reported as waiting; the
   next deploy, or the vocabulary load (which runs the device seed), adds it.
   It never fails a deploy: the script runs it as `... || echo WARNING`, and a
@@ -1266,9 +1267,37 @@ Oura and WHOOP rows (0406).
   WHOOP) without a seed row fails it. A reader literal that is not a metric goes
   in `NOT_EMITTED`; a code known to lack a row, in `KNOWN_UNSEEDED`, which the
   test makes you remove once the row exists.
-- A code a sync or upload queued before its seed row existed is a row that
-  exists: the deploy step leaves it. The device seed run without `--create-only`
-  (the vocabulary load, or by hand) fills its destination as before.
+- **A code a sync or upload queued before its seed row existed becomes the seed
+  row** (#3373). A sync can store a metric before the deploy that brings its row;
+  the import then queues the code itself (`wearable_rows.queue_unmapped`: proposed,
+  no destination, `origin_system` `wearable-import`), and the row "exists". The
+  deploy step used to leave it, so the code never got a destination and every
+  reading of the metric stayed unresolved (ten Oura and WHOOP codes on production,
+  total energy among them). The device seed now adopts such a row in every mode,
+  `--create-only` included (`_adopt_import_queued`): the seed's destination, unit,
+  category, measure class and status, and its description in place of the import's
+  placeholder. An approved one's stored readings are re-pointed after commit
+  (`repoint_jobs.queue_repoint`, and a relocation first where the import filed
+  them in the other table), and each holder's record is derived three minutes
+  later where there is a worker (`_derive_holders_later`: a re-point marks a
+  record stale and derives nothing, and a sync derives only when it stored
+  something new; with no broker the record waits for the next changed sync or
+  `backfill_patient_records`); a proposed one's become provisional at the
+  patient's next import. Only a row nobody has touched: still proposed, the import's stamp,
+  no proposer, reviewer, curator's save (`updated_by`) or note, and a destination
+  that is empty, or already the seed's where the seed approves the row. A row a
+  curator proposed, reviewed, saved, annotated, rejected or cleared (clearing drops
+  the stamp) is left, as is a seeded row of any other origin. The command reports
+  these as "adopted", and `--check` exits 1 while one is waiting
+  (`wearable_mapping_seeds.import_queued`, which repeats the rule; change both
+  together). **Only the device seed adopts.** A code the HL7 PHR or OpenWearables
+  seeder owns (Health Connect's base record types, `StepsRecord` and the like) that
+  an import queued first is still left, by the deploy step and by `--update-seeded`
+  alike (`_not_seed_owned` refuses the import's stamp), and `--check` does not
+  report it: a curator gives it its destination. The seed's older fill of a queued
+  row with no destination (a full run only) skips one a curator saved
+  (`updated_by`), so a destination removed in Edit Mapping is not put back by the
+  next vocabulary load.
 
 | Device (`WearableUpload.device_type`) | Source vocabulary | A row's source value |
 |---|---|---|
@@ -1394,9 +1423,19 @@ Oura and WHOOP rows (0406).
   it from there, and `tests/test_wearable_metric_series.py` holds the two.
   **Total energy has derived days** (#3353, #3363, #3365): the stored value counts a day
   on which one device has both active and basal energy, and no total was reported, as that
-  device's sum, and the series adds the same days as a source of its own, `derived`
-  ("Active + basal"), beside the devices that report a total (`_with_derived`,
-  `_DERIVED_FROM`). The two halves are never taken from two devices: where several
+  device's sum, and the series' merged days hold the same days (`_with_derived`,
+  `_DERIVED_FROM`). **In the per-device series each sum is on its own device's line**
+  (#3373, `_device_lines`): a device's line is its reported totals and, for a day it
+  reported none, its own active + basal, so Garmin (which reports no total) has a Total
+  Energy line beside Oura and WHOOP. Such a day is marked `derived`, the series carries
+  `derived_days`, and a line made of nothing else is labelled "Garmin (active + basal)";
+  the chart dialog's legend says "n days from active + basal" of a mixed one. A line is
+  the device's own, so its sum is drawn, and counted in that line's own value, for a day
+  another device reported a total; the merged days and the stored value count a sum only
+  on a day no total was reported, so a derived line's value can differ from the stored
+  one. An administrator's `groups` list the active and basal rows whenever a line has a
+  derived day. Sums of rows no device
+  holds are the `derived` source ("Active + basal"). The two halves are never taken from two devices: where several
   devices have both, the larger sum stands, and a day no single device has both for is
   not derived. The device is the one that holds the row's code in the patient's inventory,
   and only an importer's row is a device's: the chart's own rule (`source_devices`), read
