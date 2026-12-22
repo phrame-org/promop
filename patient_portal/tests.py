@@ -36782,8 +36782,11 @@ class OpenWearablesEndpointTest(TestCase):
         by_field = {m['field']: m for m in body['metrics']}
         steps = by_field['median_daily_steps_30d']
         self.assertEqual(steps['value'], 7000)
-        self.assertEqual(set(steps), {'field', 'label', 'metric', 'statistic', 'aggregate', 'value',
-                                      'window', 'days', 'sources'})
+        self.assertEqual(set(steps), {'field', 'label', 'metric', 'standard_code', 'statistic', 'aggregate',
+                                      'value', 'window', 'days', 'sources'})
+        self.assertEqual(steps['standard_code'], {'system': 'LOINC', 'code': '55423-8'})
+        # No LOINC equivalent: reported as no standard code rather than an internal one.
+        self.assertEqual(by_field['hrv_rmssd_avg_30d']['standard_code'], {'system': None, 'code': None})
         self.assertTrue(any(d['value'] == 10000 for d in steps['days']))
         self.assertIsNone(by_field['vo2_max_avg_30d']['value'])
         self.assertEqual(answer['Cache-Control'], 'no-store')
