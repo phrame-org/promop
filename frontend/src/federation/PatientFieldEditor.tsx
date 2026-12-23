@@ -10,6 +10,7 @@ import { displayUnitLabel, labelNamesUnit } from './unitPresentation';
 import { formatDate } from '@/utils/date';
 import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 import { installEmbeddedStyles } from './embeddedStyles';
+import { computedNoInputsNote, isComputedNoInputs } from './computedNoInputs';
 
 interface Props {
   store: PatientFormStore;
@@ -407,6 +408,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   // native app marks it "(computed)" and prints the descriptor's explanation,
   // and the federated row must not look like an ordinary empty input.
   const derived = field.kind === 'computed';
+  // Computed with no editable source: one generic read-only rule, never an
+  // edit control or the integrator "Derived value; edit the source inputs."
+  const computedNoInputs = isComputedNoInputs(field);
   // A unit-normalised lab column is the participant's own entry in canonical
   // units, derived from a source pair — not a verdict over other facts. Calling
   // it "(computed)" reads as "you cannot enter this", which is false: the pencil
@@ -558,6 +562,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   // A NULL CRAB/SLiM verdict is insufficient information, not a patient's
   // Unknown answer (#2908).
   const emptyValue = value == null || value === '' || (items && !items.length);
+  const computedNoInputsText = computedNoInputs
+    ? computedNoInputsNote(field, !emptyValue)
+    : undefined;
   const formatted = emptyValue
     ? (value == null ? unresolvedVerdictLabel(canonical) ?? 'Unknown' : 'Unknown')
     : items ? items.map(optionLabel).join(', ')
@@ -665,8 +672,12 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
         </p>}
 </>;
   return <div className={`${ROW_CLASS}${embedded ? ` ${EMBEDDED_CONTROL}` : ''}`}
-    data-field={canonical} data-promop-embedded={embedded ? '' : undefined}>
-    {inputs.length && !inputsUnavailable && editPath ? <>
+    data-field={canonical} data-promop-embedded={embedded ? '' : undefined}
+    data-computed-no-inputs={computedNoInputs ? '' : undefined}>
+    {computedNoInputs ? <>
+      <div data-computed-no-inputs-value="">{!compact && <span className="text-sm font-medium">{shownLabel}{showComputed ? ' (computed)' : ''}: </span>}{formatted}</div>
+      {computedNoInputsText && <p role="note" className="text-xs text-muted-foreground">{computedNoInputsText}</p>}
+    </> : inputs.length && !inputsUnavailable && editPath ? <>
       {!compact && <div className="text-sm font-medium">{shownLabel}
         {showComputed && <span className="ml-1 text-xs font-normal text-muted-foreground">(computed)</span>}
       </div>}

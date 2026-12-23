@@ -3,6 +3,7 @@ import Field from './Field';
 import { today } from '@/api/clinicalFacts';
 import type { VocabSource } from '@/hooks/useVocabulary';
 import { editableWithoutFormStore, type FieldDescriptor } from '@/hooks/useWritableFields';
+import { computedNoInputsNote, isComputedNoInputs } from '@/federation/computedNoInputs';
 import { PatientFormReadOnlyContext, usePatientFormStore } from '@/federation/PatientFormContext';
 import PatientFieldEditor from '@/federation/PatientFieldEditor';
 import ExplicitAnswerActions from './ExplicitAnswerActions';
@@ -132,8 +133,12 @@ export default function ClinicalField({
   if (membership.hidden) return null;
 
   if (!writable) {
+    const computedNote = membership.member && isComputedNoInputs(descriptor)
+      ? computedNoInputsNote(descriptor, !empty)
+      : undefined;
     const reason =
       (membership.member ? undefined : `Not part of the ${membership.label} record.`)
+      ?? computedNote
       ?? descriptor?.reason
       ?? (descriptor?.answerable
         // An answerable field is not derived: this surface cannot offer its

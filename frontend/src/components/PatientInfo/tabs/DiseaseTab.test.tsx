@@ -65,6 +65,11 @@ const DESCRIPTORS: Record<string, unknown> = {
     writable: false,
     target: 'patient_record',
     inputs: [],
+    tri_state: true,
+    patient_copy: {
+      known: 'Based on your diagnosis record. This is not edited here.',
+      unknown: 'Not recorded in your diagnosis yet',
+    },
     reason: 'Computed from OMOP facts; there is no record field to edit.',
   },
   cytogenetic_markers: {
@@ -797,8 +802,16 @@ describe('MyelomaSection — current-diagnosis disorders (#5521)', () => {
     const control = controlFor('Plasma Cell Leukemia');
     expect(control).toBeDisabled();
     expect(screen.getByTestId('reason-plasma_cell_leukemia')).toHaveTextContent(
-      'Computed from OMOP facts',
+      'Based on your diagnosis record. This is not edited here.',
     );
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('explains an unknown plasma-cell-leukemia diagnosis as not recorded', () => {
+    renderMyeloma({ plasma_cell_leukemia: null });
+
+    expect(screen.getByTestId('reason-plasma_cell_leukemia')).toHaveTextContent(
+      'Not recorded in your diagnosis yet',
+    );
   });
 });

@@ -57,6 +57,10 @@ export interface FieldDescriptor {
   canonical?: string;
   /** computed */
   inputs?: string[];
+  /** Patient-facing copy for a computed value with no editable inputs:
+   *  `known` accompanies a recorded value, `unknown` accompanies Unknown.
+   *  `reason` stays integrator copy and is only a fallback when this is absent. */
+  patient_copy?: { known?: string; unknown?: string };
   /** selectable */
   qualifies?: string;
   /** The curated unit choices for a field that stores its unit beside the
