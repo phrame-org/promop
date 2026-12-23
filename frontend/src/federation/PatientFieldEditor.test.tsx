@@ -404,6 +404,23 @@ describe('computed patient field input dialogs', () => {
 
     expect(patch.mock.calls[0][1]).toEqual({ refractory_status: 'Primary Refractory' });
   });
+
+  it('shows a stored legacy Multi-Refractory value while the options omit it', async () => {
+    const options = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory']
+      .map((value) => ({ value }));
+    const { store } = await setup({
+      refractory_status: { label: 'Refractory Status', writable: true, target: 'patient_record',
+        value_kind: 'string', canonical: 'treatment_refractory_status', options },
+      treatment_refractory_status: { label: 'Treatment refractory status', writable: true,
+        target: 'patient_record', value_kind: 'string', options },
+    }, { refractory_status: 'Multi-Refractory' });
+    render(<PatientFieldEditor store={store} name="refractory_status" />);
+
+    expect(screen.getByRole('combobox')).toHaveTextContent('Multi-Refractory');
+    await userEvent.click(screen.getByRole('combobox'));
+    expect(screen.getByRole('option', { name: 'Multi-Refractory' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Secondary Refractory' })).toBeInTheDocument();
+  });
 });
 
 describe('computed fields with no editable inputs (#6162)', () => {

@@ -15,7 +15,48 @@ OUTCOMES = [
     ('SD', 'Stable Disease', 'Stable Disease (SD)'),
     ('PD', 'Progressive Disease', 'Progressive Disease (PD)'),
 ]
-REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory', 'Multi-Refractory']
+REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory']
+# Retired by cancerbot-org/cancerbot#6152: Multi-Refractory describes a
+# different aspect of the disease, not an exclusive overall status. Stored
+# legacy values stay readable and match as refractory downstream, but new
+# writes must not introduce them. An unchanged stored legacy value may
+# round-trip in a whole-record save (cancerbot-org/cancerbot#6278).
+RETIRED_REFRACTORY_STATUSES = frozenset({'Multi-Refractory', 'multiRefractory'})
+#: Record inputs the refractory-status formula reads; a change to one of these
+#: makes an echoed legacy display recalculate instead of staying preserved.
+REFRACTORY_STATUS_INPUT_FIELDS = frozenset({
+    'first_line_therapy', 'first_line_outcome',
+    'second_line_therapy', 'second_line_outcome',
+    'later_therapy', 'later_outcome', 'therapy_lines_count',
+})
+REFRACTORY_STATUS_RETIRED_ERROR = (
+    'Multi-Refractory is no longer a supported treatment refractory status. '
+    'Use Not Refractory, Primary Refractory, or Secondary Refractory.'
+)
+REFRACTORY_STATUS_INVALID_ERROR = 'Select a recognized refractory status.'
+
+
+def is_retired_refractory_status(value):
+    """Whether ``value`` is the retired legacy Multi-Refractory spelling."""
+    return isinstance(value, str) and value in RETIRED_REFRACTORY_STATUSES
+
+
+def refractory_status_error(value, stored_value=None):
+    """Return an error message for a refractory-status write, or ``None``.
+
+    ``stored_value`` is the value already on the record. The exact retired legacy
+    value may round-trip unchanged so existing overrides stay readable; any new
+    or changed value must be one of :data:`REFRACTORY_STATUSES`.
+    """
+    if value in (None, ''):
+        return None
+    if value in REFRACTORY_STATUSES:
+        return None
+    if is_retired_refractory_status(value):
+        if stored_value == value:
+            return None
+        return REFRACTORY_STATUS_RETIRED_ERROR
+    return REFRACTORY_STATUS_INVALID_ERROR
 
 
 _CATEGORY_TO_NCI = {

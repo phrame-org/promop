@@ -66,12 +66,182 @@ def test_override_survives_derivation_and_other_saves(editor, field, value):
 
 def test_clear_overrides_restores_inference(editor):
     record, _ = editor
-    patch_record(editor, {'relapse_count': 5, 'refractory_status': 'Multi-Refractory'})
+    patch_record(editor, {'relapse_count': 5, 'refractory_status': 'Secondary Refractory'})
     response = patch_record(editor, {'relapse_count': None, 'refractory_status': None})
     assert record.therapy_overrides == {}
     assert response.data['relapse_count'] == 0
     assert response.data['refractory_status'] == 'Unknown'
     assert refresh_patient_record(record.person).relapse_count == 0
+
+
+def test_retired_multi_refractory_is_rejected_for_new_writes(editor):
+    record, client = editor
+    for field in ('refractory_status', 'treatment_refractory_status'):
+        response = client.patch(
+            f'/api/patient-info/{record.person_id}/',
+            {field: 'Multi-Refractory'}, format='json')
+        assert response.status_code == 400, response.data
+    record.refresh_from_db()
+    assert record.treatment_refractory_status != 'Multi-Refractory'
+    assert 'Multi-Refractory' not in (record.therapy_overrides or {}).values()
+
+
+def test_legacy_multi_refractory_override_reads_roundtrips_and_can_be_replaced(editor):
+    record, client = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={'treatment_refractory_status': 'Multi-Refractory'},
+    )
+    record.refresh_from_db()
+
+    response = client.get(f'/api/patient-info/{record.person_id}/')
+    assert response.status_code == 200
+    assert response.data['patient_info']['treatment_refractory_status'] == 'Multi-Refractory'
+
+    response = patch_record(editor, {'refractory_status': 'Multi-Refractory'})
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides['treatment_refractory_status'] == 'Multi-Refractory'
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+
+    response = patch_record(editor, {'treatment_refractory_status': 'Multi-Refractory'})
+    assert response.data['treatment_refractory_status'] == 'Multi-Refractory'
+
+    patch_record(editor, {'refractory_status': 'Primary Refractory'})
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Primary Refractory'
+    assert record.therapy_overrides['treatment_refractory_status'] == 'Primary Refractory'
+
+    response = client.patch(
+        f'/api/patient-info/{record.person_id}/',
+        {'refractory_status': 'Multi-Refractory'}, format='json')
+    assert response.status_code == 400
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Primary Refractory'
+
+
+def test_echoing_a_derived_legacy_display_creates_no_override_or_observation(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {'refractory_status': 'Multi-Refractory'})
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.therapy_overrides == {}
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
+
+
+def test_unrelated_native_edit_keeps_legacy_derived_display_without_override(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {'weight': 70, 'refractory_status': 'Multi-Refractory'})
+
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides == {}
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+
+
+def test_profile_only_native_patch_still_advances_updated_at(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        updated_at=timezone.now() - timedelta(days=1),
+    )
+    record.refresh_from_db()
+    previous_updated_at = record.updated_at
+
+    response = patch_record(editor, {'patient_name': 'Renamed Patient'})
+
+    assert response.status_code == 200
+    record.refresh_from_db()
+    assert record.updated_at > previous_updated_at
+
+
+def test_profile_only_native_patch_does_not_overwrite_an_active_formula(editor):
+    from omop_core.models import FieldFormula
+
+    record, _ = editor
+    FieldFormula.objects.create(field_name='bmi', formula='42', is_active=True)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        weight=80, height=200, bmi=42,
+    )
+    record.refresh_from_db()
+
+    patch_record(editor, {'patient_name': 'Formula-Safe Rename'})
+
+    record.refresh_from_db()
+    assert float(record.bmi) == 42
+
+
+def test_demographic_only_native_patch_still_advances_updated_at(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        updated_at=timezone.now() - timedelta(days=1),
+    )
+    record.refresh_from_db()
+    previous_updated_at = record.updated_at
+
+    response = patch_record(editor, {'race': 'White'})
+
+    assert response.status_code == 200
+    record.refresh_from_db()
+    assert record.updated_at > previous_updated_at
+
+
+def test_changed_line_with_retired_echo_recalculates_status(editor):
+    from omop_core.services.episode_service import upsert_therapy_line_episode
+    from tests.test_episode_service import _seed_episode_writer_concepts
+
+    record, _ = editor
+    _seed_episode_writer_concepts()
+    for n, outcome in ((1, 'Stable Disease'), (2, 'Progressive Disease'), (3, 'Progressive Disease')):
+        upsert_therapy_line_episode(
+            record.person, line_number=n, start_date=date(2024, 1, n),
+            source_value=f'line {n}', outcome=outcome,
+        )
+    record = refresh_patient_record(record.person)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory', derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {
+        'first_line_outcome': 'Complete Response',
+        'refractory_status': 'Multi-Refractory',
+    })
+
+    assert response.data['refractory_status'] == 'Secondary Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Secondary Refractory'
+    assert record.therapy_overrides == {}
 
 
 def test_override_validation_and_internal_state_protection(editor):
@@ -100,9 +270,14 @@ def test_death_date_roundtrip_correction_and_clear(editor):
 
 
 def test_descriptor_exposes_overrides_and_death_date(editor):
+    from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
+
     descriptors = build_writable_field_descriptor()
     for field in ('relapse_count', 'refractory_status', 'treatment_refractory_status', 'death_date'):
         assert descriptors[field]['writable'] is True
+    for field in ('refractory_status', 'treatment_refractory_status'):
+        assert [o['value'] for o in descriptors[field]['options']] == REFRACTORY_STATUSES
+        assert 'Multi-Refractory' not in [o['value'] for o in descriptors[field]['options']]
 
 
 def test_descriptor_describes_the_legacy_cytogenic_spelling(editor):

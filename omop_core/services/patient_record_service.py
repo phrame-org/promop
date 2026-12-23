@@ -347,7 +347,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 73
+DERIVATION_VERSION = 74
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -2716,7 +2716,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             # old normalization derived this HR verdict; do not mistake it
             # for an explicit assessment when an edit makes it inconclusive.
             stale_pre_contract_hr = (
-                patient_info.derivation_version < DERIVATION_VERSION
+                patient_info.derivation_version < 71
                 and patient_info.hr_status == _legacy_pre_contract_derive_hr_status(
                     previous_er, previous_pr)
             )
@@ -9599,7 +9599,7 @@ def sync_language_columns(person, patient_info=None):
         patient_info = PatientRecord.objects.get(person=person)
     for field, value in values.items():
         setattr(patient_info, field, value)
-    patient_info.save(update_fields=list(values))
+    patient_info.save(update_fields=[*values, 'updated_at'])
     return patient_info
 
 

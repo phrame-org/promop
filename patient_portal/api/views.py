@@ -538,6 +538,11 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             context={'dated_fields': set(fact_dates) | set(as_of or {})},
         )
         serializer.is_valid(raise_exception=True)
+        if therapy_line_edits and hasattr(
+                patient_info, '_preserved_legacy_refractory_status'):
+            # A changed line recalculates the refractory status; only an
+            # unrelated edit preserves an echoed legacy display.
+            del patient_info._preserved_legacy_refractory_status
         # Read against the locked row: only a key whose value moved is an edit.
         custom_edits, custom_definitions = {}, {}
         if custom_payload is not None:
@@ -700,7 +705,12 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         if ('ecog_performance_status' in direct_fields
                 and 'ecog_performance_status' not in (as_of or {})):
             fact_dates.setdefault('ecog_performance_status', ecog_fact_date)
-        _apply_patient_name(person, patient_name)
+        if _apply_patient_name(person, patient_name):
+            # patient_name targets Person; advance the record's recency without
+            # saving the record and recalculating its clinical fields.
+            now = timezone.now()
+            PatientRecord.objects.filter(pk=patient_info.pk).update(updated_at=now)
+            patient_info.updated_at = now
         if priority_edits:
             from omop_core.services.genomics import replace_priority_fields
             type_id = _genomics_type_concept(actor, person)
@@ -738,7 +748,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                     direct_fields.add(demo_field)
                     demo_update_fields.append(demo_field)
             if demo_update_fields:
-                patient_info.save(update_fields=demo_update_fields)
+                patient_info.save(update_fields=[*demo_update_fields, 'updated_at'])
 
         # Profile fields are backed by Person/Location, not OMOP clinical
         # tables — exclude them from user_edited_fields.
@@ -815,12 +825,12 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             # then forward through each field's own mapping. A formula may
             # read these, so they are stored before the recompute below.
             previous_custom = custom_field_values.store(patient_info, custom_edits)
-            patient_info.save(update_fields=['custom_fields', 'user_edited_fields'])
+            patient_info.save(update_fields=['custom_fields', 'user_edited_fields', 'updated_at'])
             _write_custom_field_revisions(patient_info, previous_custom, custom_edits, actor)
             custom_field_values.acknowledge(patient_info, custom_field_values.project(
                 person, custom_edits, custom_definitions,
                 **_patient_authorship(actor, person)))
-            patient_info.save(update_fields=['user_edited_fields'])
+            patient_info.save(update_fields=['user_edited_fields', 'updated_at'])
             previous_values['custom_fields'] = previous_custom
 
         if clinical_fields:
@@ -969,6 +979,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
 
     if fact_ids_out is not None:
         fact_ids_out.update(projected_fact_ids)
+    patient_info.__dict__.pop('_preserved_legacy_refractory_status', None)
     return patient_info, previous_values
 
 
