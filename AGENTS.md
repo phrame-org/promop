@@ -2455,8 +2455,9 @@ redirect that would add one.
   a sum for `CUMULATIVE_METRICS`, a mean otherwise. A record sent again (a
   retry, a re-export after a reinstall) is recognised by its key and changes
   nothing; one sent again **at another value** (Health Connect lets a writer
-  update a record in place) moves the day by the difference. No record's
-  time is stored, and its key and value only until the day is closed.
+  update a record in place) moves the day by the difference. A record's key
+  and value are kept only until the day is closed, and so is the time a summed
+  metric's record covers (below, #3394); no other record's time is stored.
 - **Closed days.** A day's keys are dropped, and later records for it
   ignored (`late`), once nothing more is expected: 45 days after its last
   record, or one day after for a day already a week in the past, since a
@@ -2666,10 +2667,56 @@ redirect that would add one.
   clearing that connection's `open_wearables_day` rows and the phone's apple-sync values
   and sending everything again; and the Apple Health export parser still sums raw records.
   Where the iPhone and the watch each cover different hours the largest source is a little low.
-  **One source's total can itself be too large**: an app that rewrites its samples in Health
-  (Oura's, on production) is counted again for each rewrite, since a rewritten sample has a
-  new id. Not fixed here; #3388 keeps it out of the 30-day values of a patient whose device
-  is also connected directly.
+- **One source cannot count the same moment twice (#3394).** An app that writes into
+  HealthKit may delete its samples and write them again as its device syncs: new ids, the
+  same time ranges. The SDK's anchored query is told of the deleted samples and does not
+  send them, so by id alone every rewrite was a new record: on production a ring's app
+  read 44,000 steps on a day its own API gave 14,000, with each distinctive sample
+  counted 4 to 16 times (its active energy and sleep likewise). So for a **summed metric**
+  the records of a **named source** are kept with the seconds they cover as well as their
+  key, and of two that overlap in time **the one that arrived later stands**: the earlier
+  one stops counting (`apply_readings`, `_OpenDay.count`, `_same_time`).
+  - **The kept records** (`OpenWearablesDay.seen`): every record's `value` under its key,
+    as before, and beside them one reserved key, `times`: `{key: [start, end, tag]}` for a
+    record counted by time too (epoch seconds, and a short digest of its source) and
+    `{key: [tag]}` for one a later record replaced, kept so that a batch arriving out of
+    turn is known and changes nothing. `total`, `count` and `by_source` are of the records
+    that still count. **A value stays a plain number under its key** so that the release
+    before #3394 can still read a day this one wrote (a rollback, two releases serving
+    during a deploy); a list there made it answer 503 to a record sent again, which the
+    SDK then sends for ever. Keep it so.
+  - **A day that stands exactly as it stood is not written again**: when a batch's records
+    only replace others at the same values (an Oura day is rewritten at every sync), the
+    records are counted and kept and no sample goes to the wearable writer. Any other
+    counted batch passes the day on as before, a smaller source's growth included.
+  - **Overlap** is half open, so a record that ends when the next begins does not overlap
+    it. A record with no length (times arrive in whole seconds) is the same time as
+    another at that second, or as a record it falls strictly inside.
+  - **Not by time**: an averaged metric; a record that names no source (Health Connect
+    records with no writer are every app's together, and those overlap honestly); and a
+    record a day already holds by id alone. Another source's records for the same time
+    are never touched: `day_value` picks between sources.
+  - **The same record at another value** (Health Connect) is taken out and arrives again
+    as the newest of its source: the day moves by the difference, and it replaces what
+    it has grown over.
+  - **At `MAX_SEEN_PER_DAY`** the replaced records are forgotten to make room, and a day
+    that is still full takes a new record only in place of another (which is then not
+    kept at all); anything else is `late`. A forgotten record sent again takes its time
+    back from the record that replaced it: the same time once, at the older value, never
+    twice. A day also keeps at most `MAX_SOURCES_PER_DAY` (50) sources: a further one's
+    records are `late`.
+  - **A record covers a day at most** (`_Reader._covers`): an end in HealthKit's "distant
+    future" would cover, and so replace, everything its source wrote after it. A source's
+    name loses only NUL and lone surrogates (`_storable`), which a JSON column cannot hold.
+  - **A source whose own records honestly overlap is undercounted**: the later record
+    stands. Health's own total would add them. None is known (an iPhone's, a watch's and
+    a ring's samples each follow one another), and the sum was the fault being fixed.
+  - **A record that crosses midnight** is counted on the day it started, so it is not
+    compared with the next day's records.
+  - **Days already counted are not repaired**: their kept records hold no times, and
+    `keep_larger` keeps the stored figure. Delete that month's "Open Wearables sync" history
+    row (which removes its rows and closes its days), disconnect the phone and connect it
+    again, so that everything is sent afresh.
 - **Not verified against a live phone.** The shapes are read from the SDK's
   and the server's source, not from a captured request. Check a first real
   sync's `rejected` and `unrecognized` before relying on it.
