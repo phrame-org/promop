@@ -100,6 +100,7 @@ const METRIC_LABELS: Record<string, string> = {
 const DEVICE_LABELS: Record<string, string> = {
   garmin: 'Garmin',
   apple: 'Apple',
+  watch: 'Apple Watch',
   android: 'Android',
   oura: 'Oura',
   whoop: 'WHOOP',
@@ -319,10 +320,11 @@ export default function WearableTab({ formData, onRefresh, canSyncOwnDevice = fa
   }, [onRefresh, fetchUploads, personId]);
 
   // Each upload sits in the section of its device (#2861): Garmin's in the
-  // Garmin section, Apple Health's and Android's in the phone-app section.
+  // Garmin section, Apple Health's and Android's in the phone-app section, and
+  // with them an Apple Watch's (#3390): the watch arrives through the phone's sync.
   // One that has no such section on this page is not lost: it goes to a
   // collapsed block of its own.
-  const PHONE_DEVICES = ['apple', 'android'];
+  const PHONE_DEVICES = ['apple', 'watch', 'android'];
   const garminUploads = canSyncOwnDevice ? uploads.filter(u => u.device_type === 'garmin') : [];
   const phoneUploads = canSyncOwnDevice && phonePanelShown
     ? uploads.filter(u => PHONE_DEVICES.includes(u.device_type))

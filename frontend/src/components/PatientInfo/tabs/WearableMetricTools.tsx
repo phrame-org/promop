@@ -70,6 +70,11 @@ interface MetricSeries {
   days: MetricDay[];
   /** One series per device that feeds this metric; empty when no device does. */
   sources?: SourceSeries[];
+  /**
+   * The phone's health stores (Apple Health, Health Connect) whose days are not
+   * read because a connected device reported them, with how many (#3388).
+   */
+  superseded?: { source: string; label: string; days: number }[];
   /** The derivation reads no reading older than this day, when any wearable reading is newer. */
   recency_cutoff: string | null;
   truncated: boolean;
@@ -535,6 +540,12 @@ function ChartDialog({
           ? <MultiChart series={series} sources={series.sources} />
           : <Chart series={series}
               lineColor={series.sources?.length === 1 ? sourceColor(series.sources[0].source, 0) : undefined} />)}
+        {series?.superseded?.map((store) => (
+          <p key={store.source} role="note" className="text-xs text-muted-foreground">
+            {store.label}&rsquo;s figures are left out on {store.days} {store.days === 1 ? 'day' : 'days'} a
+            connected device reported: {store.label} holds a copy of what other devices record.
+          </p>
+        ))}
         {series?.truncated && (
           <p role="note" className="text-xs text-muted-foreground">Only the 365 most recent days with readings are shown.</p>
         )}

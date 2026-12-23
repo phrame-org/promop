@@ -37292,6 +37292,164 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertRegex(upload.filename, r'^Open Wearables sync \(iPhone\) \d{4}-\d{2}$')
         self.assertEqual([(e['metric'], e['value']) for e in upload.sample_summary], [('steps', 3800.0)])
 
+    # ── The Apple Watch is a device of its own (#3390) ──────────────────────
+
+    WATCH = {'appId': 'com.apple.health.5F1E', 'name': "Pat's Apple Watch",
+             'deviceModel': 'Watch7,3', 'deviceType': 'watch'}
+    IPHONE = {'appId': 'com.apple.health.9C2A', 'name': "Pat's iPhone",
+              'deviceModel': 'iPhone16,1', 'deviceType': 'phone'}
+    RING_APP = {'appId': 'com.ouraring.oura', 'name': 'Oura', 'deviceModel': 'iPhone16,1', 'deviceType': 'phone'}
+
+    def _sourced_steps(self, source, *values, tag):
+        return [{**record, 'id': f'{tag}-{index}', 'source': source}
+                for index, record in enumerate(self._steps_records(*values))]
+
+    def _step_rows(self):
+        from omop_core.models import Observation
+        return dict(Observation.objects.filter(person=self.person, observation_date=self.day,
+                                               observation_concept=self.wearable_concepts['steps'])
+                    .values_list('observation_source_value', 'value_as_number'))
+
+    def test_what_an_apple_watch_wrote_is_stored_as_the_watchs_own_day(self):
+        from omop_core.models import OpenWearablesDay, PatientSourceCode, WearableUpload
+        tokens = self._connect()
+        records = (self._sourced_steps(self.WATCH, 1500, 1216, tag='w')
+                   + self._sourced_steps(self.IPHONE, 6357, tag='p')
+                   + self._sourced_steps(self.RING_APP, 30000, 14278, tag='o'))
+        response, _used = self._sync(tokens, records)
+        self.assertEqual(response.status_code, 202, response.content)
+        # The phone's count is what it was: every record once, one source's total its day.
+        self.assertEqual((response.json()['stored'], response.json()['days_written']), (5, 1))
+        self.assertEqual(response.json()['watch_days_written'], 1)
+        self.assertEqual({code: float(value) for code, value in self._step_rows().items()},
+                         {'HKQuantityTypeIdentifierStepCount': 44278.0, 'watch_steps': 2716.0})
+        self.assertEqual(
+            set(PatientSourceCode.objects.filter(person=self.person, omop_table='observation')
+                .values_list('source_vocabulary_id', 'source_value')),
+            {('Apple', 'HKQuantityTypeIdentifierStepCount'), ('AppleWatch', 'watch_steps')})
+        uploads = {u.device_type: u for u in WearableUpload.objects.filter(person=self.person)}
+        self.assertEqual(set(uploads), {'apple', 'watch'})
+        self.assertRegex(uploads['watch'].filename, r'^Open Wearables sync \(Apple Watch\) \d{4}-\d{2}$')
+        self.assertEqual([(e['metric'], e['value']) for e in uploads['watch'].sample_summary], [('steps', 2716.0)])
+        self.assertEqual(
+            sorted(OpenWearablesDay.objects.filter(connection__person=self.person, metric_key='steps')
+                   .values_list('device_type', 'total')),
+            [('apple', 53351.0), ('watch', 2716.0)])
+
+    def test_the_watchs_day_is_the_days_figure_and_apple_health_gives_way_to_it(self):
+        tokens = self._connect()
+        self._sync(tokens, self._sourced_steps(self.WATCH, 9000, tag='w')
+                   + self._sourced_steps(self.RING_APP, 40000, tag='o'))
+        from omop_core.services.patient_record_service import refresh_patient_record
+        refresh_patient_record(self.person)
+        record = PatientRecord.objects.get(person=self.person)
+        self.assertEqual(record.median_daily_steps_30d, 9000)
+        body = self._as(self.identity).get(
+            f'/api/v1/patient-records/{self.person.person_id}/wearable-metric/?field=median_daily_steps_30d').json()
+        self.assertEqual([(s['source'], s['label'], s['value']) for s in body['sources']],
+                         [('AppleWatch', 'Apple Watch', 9000)])
+        self.assertEqual(body['superseded'], [{'source': 'Apple', 'label': 'Apple Health', 'days': 1}])
+
+    def test_a_watch_record_sent_again_changes_nothing_and_a_later_one_adds_to_its_day(self):
+        tokens = self._connect()
+        records = self._sourced_steps(self.WATCH, 1500, tag='w')
+        self._sync(tokens, records)
+        again, _used = self._sync(tokens, records)
+        self.assertEqual((again.json()['repeated'], again.json()['stored']), (1, 0))
+        self.assertNotIn('watch_days_written', again.json())
+        self.assertEqual(float(self._step_rows()['watch_steps']), 1500.0)
+        later = [{**self._record('HKQuantityTypeIdentifierStepCount', 700, f'{self.day.isoformat()}T22:00:00Z',
+                                 record_id='w-late'), 'source': self.WATCH}]
+        self._sync(tokens, later)
+        self.assertEqual(float(self._step_rows()['watch_steps']), 2200.0)
+
+    def test_a_day_the_phone_already_holds_the_watchs_records_for_is_not_begun_by_the_watch(self):
+        """The day this shipped: the morning was counted for Apple Health alone. The watch's
+        day would be the afternoon only, and Apple Health gives way to the watch."""
+        from omop_core.models import OpenWearablesDay
+        tokens = self._connect()
+        with mock.patch('omop_core.services.open_wearables.watch_part', return_value=([], ())):
+            self._sync(tokens, self._sourced_steps(self.WATCH, 6000, tag='morning'))
+        afternoon, _used = self._sync(tokens, self._sourced_steps(self.WATCH, 3000, tag='afternoon'))
+        self.assertNotIn('watch_days_written', afternoon.json())
+        self.assertEqual({code: float(value) for code, value in self._step_rows().items()},
+                         {'HKQuantityTypeIdentifierStepCount': 9000.0})
+        self.assertFalse(OpenWearablesDay.objects.filter(connection__person=self.person, device_type='watch').exists())
+        # The next day is the watch's from its first record.
+        tomorrow = self.day + timedelta(days=1)
+        records = [{**record, 'id': f'next-{index}', 'source': self.WATCH}
+                   for index, record in enumerate(self._steps_records(2500, day=tomorrow))]
+        after, _used = self._sync(tokens, records)
+        self.assertEqual(after.json()['watch_days_written'], 1)
+        self.assertEqual(
+            list(OpenWearablesDay.objects.filter(connection__person=self.person, device_type='watch')
+                 .values_list('day', 'total')), [(tomorrow, 2500.0)])
+
+    def test_the_watch_begins_a_day_the_phone_began_from_other_sources(self):
+        tokens = self._connect()
+        self._sync(tokens, self._sourced_steps(self.IPHONE, 4000, tag='p'))
+        later, _used = self._sync(tokens, self._sourced_steps(self.WATCH, 1200, tag='w'))
+        self.assertEqual(later.json()['watch_days_written'], 1)
+        self.assertEqual(float(self._step_rows()['watch_steps']), 1200.0)
+
+    def test_a_watch_record_for_a_day_the_phone_has_closed_begins_no_watch_day(self):
+        from omop_core.models import OpenWearablesDay
+        tokens = self._connect()
+        with mock.patch('omop_core.services.open_wearables.watch_part', return_value=([], ())):
+            self._sync(tokens, self._sourced_steps(self.IPHONE, 4000, tag='p'))
+        OpenWearablesDay.objects.filter(connection__person=self.person).update(closed=True)
+        late, _used = self._sync(tokens, self._sourced_steps(self.WATCH, 700, tag='late'))
+        self.assertEqual(late.json()['late'], 1)
+        self.assertNotIn('watch_days_written', late.json())
+        self.assertEqual(set(self._step_rows()), {'HKQuantityTypeIdentifierStepCount'})
+
+    def test_only_apples_own_recording_on_watch_hardware_is_the_watchs(self):
+        tokens = self._connect()
+        app_on_watch = {**self.WATCH, 'appId': 'com.example.runner'}
+        named_like_one = {'appId': 'com.apple.health.77AA', 'name': "Pat's Apple Watch"}   # no hardware named
+        response, _used = self._sync(tokens, self._sourced_steps(app_on_watch, 4000, tag='a')
+                                     + self._sourced_steps(named_like_one, 3000, tag='n')
+                                     + self._sourced_steps(self.IPHONE, 2000, tag='p')
+                                     + self._steps_records(1000))
+        self.assertNotIn('watch_days_written', response.json())
+        self.assertEqual(set(self._step_rows()), {'HKQuantityTypeIdentifierStepCount'})
+
+    def test_a_watch_is_not_given_what_a_watch_does_not_measure(self):
+        from omop_core.models import Measurement, OpenWearablesDay
+        tokens = self._connect()
+        at = f'{self.day.isoformat()}T18:00:00Z'
+        self._sync(tokens, [
+            {**self._record('HKQuantityTypeIdentifierBodyMass', 70, at, 'kg', record_id='m1'), 'source': self.WATCH},
+            {**self._record('HKQuantityTypeIdentifierRestingHeartRate', 54, at, 'bpm', record_id='r1'),
+             'source': self.WATCH}])
+        self.assertEqual(set(OpenWearablesDay.objects.filter(connection__person=self.person, device_type='watch')
+                             .values_list('metric_key', flat=True)), {'resting_hr'})
+        self.assertEqual(
+            sorted(Measurement.objects.filter(person=self.person, measurement_source_value__startswith='watch_')
+                   .values_list('measurement_source_value', flat=True)), ['watch_resting_hr'])
+
+    def test_an_android_phone_has_no_watch_of_its_own(self):
+        tokens = self._connect()
+        response, _used = self._sync(tokens, [{
+            'id': 's1', 'type': 'STEPS', 'startDate': f'{self.day.isoformat()}T18:00:00Z',
+            'endDate': f'{self.day.isoformat()}T18:00:00Z', 'value': 900, 'unit': 'count',
+            'source': {'appId': 'com.apple.health', 'deviceType': 'watch'}}], provider='health_connect')
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertNotIn('watch_days_written', response.json())
+
+    def test_deleting_the_watchs_history_removes_the_watchs_rows_and_not_the_phones(self):
+        from omop_core.models import OpenWearablesDay, WearableUpload
+        tokens = self._connect()
+        self._sync(tokens, self._sourced_steps(self.WATCH, 1500, tag='w')
+                   + self._sourced_steps(self.IPHONE, 6000, tag='p'))
+        upload = WearableUpload.objects.get(person=self.person, device_type='watch')
+        deleted = self._as(self.identity).delete(f'/api/v1/patient-records/wearable-uploads/{upload.pk}/')
+        self.assertIn(deleted.status_code, (200, 204), getattr(deleted, 'data', None))
+        self.assertEqual(set(self._step_rows()), {'HKQuantityTypeIdentifierStepCount'})
+        # Its days are closed, so the next record does not write the deleted day back.
+        self.assertFalse(OpenWearablesDay.objects.filter(
+            connection__person=self.person, device_type='watch', closed=False).exists())
+
     def test_a_mean_metric_is_the_mean_and_units_are_converted(self):
         tokens = self._connect()
         at = f'{self.day.isoformat()}T18:00:00Z'

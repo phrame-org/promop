@@ -70,6 +70,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from omop_core.services import workouts
+from omop_core.services.mappings import APPLE_WATCH_METRICS
 from omop_core.services.wearable_parsers import (
     CUMULATIVE_METRICS, WearableSample, _APPLE_PHONE_DURATION_TYPES, _APPLE_PHONE_TYPE_MAP,
     _APPLE_TYPE_MAP,
@@ -116,6 +117,10 @@ _ACCESS_RE = re.compile(r'[\x21-\x7e]{20,1024}')
 # ── Providers and record types ──────────────────────────────────────────────
 
 APPLE, ANDROID = 'apple', 'android'
+#: An Apple Watch, as the wearable writer's device type (#3390). Not a provider:
+#: its records arrive in an iPhone's sync, and the ones the watch itself wrote
+#: are counted a second time into days of their own (``watch_part``).
+WATCH = 'watch'
 
 #: The SDK's ``provider`` -> the wearable writer's device type. ``google`` is
 #: what Health Connect was called before Open Wearables split the provider, and
@@ -127,7 +132,8 @@ PROVIDER_SLUGS = {'apple': 'apple', 'health_connect': 'health_connect',
                   'google': 'health_connect', 'samsung': 'samsung'}
 
 #: History rows of an unattended sync are named ``<label> <YYYY-MM>``.
-HISTORY_LABELS = {APPLE: 'Open Wearables sync (iPhone)', ANDROID: 'Open Wearables sync (Android)'}
+HISTORY_LABELS = {APPLE: 'Open Wearables sync (iPhone)', ANDROID: 'Open Wearables sync (Android)',
+                  WATCH: 'Open Wearables sync (Apple Watch)'}
 
 # Health Connect record types as the Android SDK names them -> metric key.
 # HEART_RATE_VARIABILITY is RMSSD in Health Connect, never SDNN (#438).
@@ -300,6 +306,8 @@ class Reading(NamedTuple):
     value: float
     #: Who wrote the record (HealthKit: app and device); '' when the phone does not say.
     source: str = ''
+    #: Whether an Apple Watch itself wrote it (``_from_watch``).
+    watch: bool = False
     #: The time the record covers, in epoch seconds (#3394); 0 when not known. A
     #: record with no length (a point) has ``end == start``. Passed by keyword.
     start: int = 0
@@ -329,6 +337,7 @@ class SleepSpan(NamedTuple):
     start: int          # epoch seconds
     end: int
     source: str = ''
+    watch: bool = False
 
 
 class SyncError(Exception):
@@ -400,6 +409,47 @@ def _source(record):
         return ''
     parts = [str(source.get(k) or '').strip() for k in ('appId', 'name')]
     return '|'.join(p for p in parts if p)[:_MAX_SOURCE_CHARS]
+
+
+def _from_watch(record) -> bool:
+    """Whether an Apple Watch itself wrote a record (#3390).
+
+    The SDK names the hardware a HealthKit sample came from: ``deviceType``
+    (``watch`` or ``phone``, which it works out from the product type) and
+    ``deviceModel`` (``Watch7,3``). Only the watch's own recording counts,
+    Apple's source on watch hardware (``com.apple.health...``): an app that
+    runs on the watch and writes its own samples is that app's, and what the
+    Oura app or Garmin Connect writes comes from the phone. A watch's name is
+    its wearer's to choose, so it is not read.
+    """
+    source = record.get('source')
+    if not isinstance(source, dict):
+        return False
+    app = source.get('appId')
+    if not isinstance(app, str) or not app.strip().lower().startswith('com.apple.'):
+        return False
+    return _on_watch_hardware(record)
+
+
+def _on_watch_hardware(record) -> bool:
+    """Whether a record names watch hardware, whichever app wrote it.
+
+    Enough for a workout: one recorded on the watch is the watch's session
+    whichever app ran it, and an app that copies a workout into Health from
+    its own cloud does so from the phone. Not enough for a sample: an app on
+    the watch writes its own count of the same steps.
+    """
+    source = record.get('source')
+    if not isinstance(source, dict):
+        return False
+    kind, model = source.get('deviceType'), source.get('deviceModel')
+    return ((isinstance(kind, str) and kind.strip().lower() == 'watch')
+            or (isinstance(model, str) and model.strip().lower().startswith('watch')))
+
+
+def _who(record):
+    """``(source, watch)``: the last two fields of a reading or a sleep span."""
+    return _source(record), _from_watch(record)
 
 
 class _Reader:
@@ -536,7 +586,7 @@ class _Reader:
             return
         self._seen_time(end or start)
         self._keep(Reading(metric_key, day, self._key(record, kind, start, end, number), number,
-                           _source(record), **self._covers(start, end)))
+                           *_who(record), **self._covers(start, end)))
 
     def _duration(self, record, kind):
         """A category record whose value is how long it lasted (a mindful session)."""
@@ -552,7 +602,7 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         self._keep(Reading(_APPLE_PHONE_DURATION_TYPES[kind], day,
-                           self._key(record, kind, start, end, minutes), minutes, _source(record),
+                           self._key(record, kind, start, end, minutes), minutes, *_who(record),
                            **self._covers(start, end)))
 
     def workout(self, record):
@@ -577,9 +627,10 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         key = self._key(record, 'workout', start, end, minutes)
+        who = _source(record), _on_watch_hardware(record)
         covers = self._covers(start, end)
-        self._keep(Reading('workout_minutes', day, key, minutes, _source(record), **covers))
-        self._keep(Reading('workout_count', day, key, 1.0, _source(record), **covers))
+        self._keep(Reading('workout_minutes', day, key, minutes, *who, **covers))
+        self._keep(Reading('workout_count', day, key, 1.0, *who, **covers))
         draft = workouts.from_phone(record, self.device_type)
         if draft is not None:
             self.workouts.append(draft)
@@ -592,7 +643,7 @@ class _Reader:
             raise SyncError(f'Too many sleep spans in one request. The limit is {MAX_SPANS}.', status=413)
         self.spans.append(SleepSpan(
             kind, night, self._key(record, 'night:' + kind, start, end, ''),
-            int(start.timestamp()), int(end.timestamp()), _source(record)))
+            int(start.timestamp()), int(end.timestamp()), *_who(record)))
 
     def sleep(self, record):
         if not isinstance(record, dict):
@@ -620,12 +671,12 @@ class _Reader:
         self._span('asleep', record, start, end)
         covers = self._covers(start, end)
         self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours,
-                           _source(record), **covers))
+                           *_who(record), **covers))
         stage_metric = SLEEP_STAGE_METRICS.get(stage.strip().lower())
         if stage_metric is not None:
             self._keep(Reading(stage_metric, day,
                                self._key(record, 'sleep:' + stage_metric, start, end, hours), hours,
-                               _source(record), **covers))
+                               *_who(record), **covers))
 
 
 def read_sync(body, device_type, *, time_zone='', today=None):
@@ -662,6 +713,72 @@ def read_sync(body, device_type, *, time_zone='', today=None):
         workouts=tuple(reader.workouts),
         spans=tuple(reader.spans),
     )
+
+
+def watch_part(batch):
+    """``(readings, spans)``: what an Apple Watch itself wrote in *batch* (#3390).
+
+    A watch reaches the server only inside an iPhone's sync, where its records
+    sit beside the phone's own and beside what other apps wrote into Health.
+    The day the phone's sync stores is the whole store's, one source's total,
+    and is not read on a day a connected device reported (#3388). So the
+    watch's own records are counted a second time, into days of their own
+    (device ``WATCH``), by the rules every other day follows, and written as a
+    device's rows. Only the metrics a watch records (``APPLE_WATCH_METRICS``).
+    """
+    readings = [reading for reading in batch.readings
+                if reading.watch and reading.metric_key in APPLE_WATCH_METRICS]
+    return readings, tuple(span for span in batch.spans if span.watch)
+
+
+def watch_days_to_count(connection, readings, spans):
+    """*readings* and *spans* (``watch_part``) less the days the watch cannot begin (#3390).
+
+    The watch's day for a metric has to hold every record the watch wrote
+    that day, or it is a part of the day that reads as the whole of it: Apple
+    Health gives way to the watch (#3388). A day the phone's own count
+    already holds records of this watch's for, and the watch has no day for,
+    was begun before the watch's records were told apart (the deploy day, a
+    backfilled day, a record that arrives after its day was closed): the
+    watch's day would start from this batch alone. Such a day is left to
+    Apple Health. A day both begin in one batch, or one the phone began from
+    other sources, is the watch's from its first record.
+
+    Call before the phone's own ``apply_readings`` for the batch, which adds
+    these same records to the phone's days, inside its transaction.
+    """
+    from omop_core.models import OpenWearablesDay
+
+    wanted = defaultdict(set)       # (metric key, day) -> the sources that sent it
+    for reading in readings:
+        wanted[reading.metric_key, reading.day].add(reading.source)
+    for span in spans:
+        wanted[NIGHT_SPAN_KINDS[span.kind], span.night].add(span.source)
+    if not wanted:
+        return readings, spans
+    has_watch_day, phone_days = set(), {}
+    for device_type, metric_key, day, closed, count, by_source in OpenWearablesDay.objects.filter(
+            connection=connection, device_type__in=(APPLE, WATCH),
+            metric_key__in={metric for metric, _day in wanted}, day__in={day for _metric, day in wanted},
+    ).values_list('device_type', 'metric_key', 'day', 'closed', 'count', 'by_source'):
+        if device_type == WATCH:
+            has_watch_day.add((metric_key, day))
+        else:
+            phone_days[metric_key, day] = (closed, count, by_source if isinstance(by_source, dict) else {})
+
+    def begun_without_the_watch(key):
+        if key in has_watch_day or key not in phone_days:
+            return False
+        closed, count, by_source = phone_days[key]
+        if closed or (count and not by_source):     # closed, or counted before sources were kept
+            return True
+        return any((by_source.get(source) or [0, 0])[1] for source in wanted[key])
+
+    left = {key for key in wanted if begun_without_the_watch(key)}
+    if not left:
+        return readings, spans
+    return ([reading for reading in readings if (reading.metric_key, reading.day) not in left],
+            tuple(span for span in spans if (NIGHT_SPAN_KINDS[span.kind], span.night) not in left))
 
 
 #: Record types kept per connection in ``unrecognized_types``.

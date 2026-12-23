@@ -2,8 +2,8 @@
 
 The wearable mapping rows (``SourceCodeConceptMapping`` with no organization,
 under a device or wearable vocabulary) come from three seeders, and only from
-them: ``seed_wearable_device_mappings`` (Apple, Garmin, Oura, WHOOP, Health
-Connect), ``seed_openwearables_mappings`` (OpenWearables) and
+them: ``seed_wearable_device_mappings`` (Apple, Apple Watch, Garmin, Oura, WHOOP,
+Health Connect), ``seed_openwearables_mappings`` (OpenWearables) and
 ``seed_hl7_phr_mappings`` (HL7-PHR, and the HealthKit and Health Connect codes
 its table maps). A migration never loads them. Their lists are the single
 source: this module reads them, it does not copy them.
@@ -213,6 +213,8 @@ def emitted_codes() -> set:
 
     - Apple: every code of ``apple_metric_codes()`` (the export parser's types,
       the phone sync's, sleep and the derived metrics).
+    - Apple Watch: ``watch_<metric>`` for each of ``APPLE_WATCH_METRICS``, the
+      metrics the phone sync counts again for the watch (#3390).
     - Health Connect: ``HEALTH_CONNECT_CODES`` and the metrics the Open
       Wearables Android reader maps, each under its Health Connect code.
     - Garmin, Oura, WHOOP: the metric names that appear as literals in the
@@ -222,6 +224,7 @@ def emitted_codes() -> set:
     from omop_core.services.wearable_parsers import apple_metric_codes
 
     codes = {('Apple', code) for code in apple_metric_codes().values()}
+    codes |= {('AppleWatch', wearable_rows.WATCH_CODE_PREFIX + metric) for metric in mappings.APPLE_WATCH_METRICS}
     codes |= {('HealthConnect', code) for code in wearable_rows.HEALTH_CONNECT_CODES.values()}
     codes |= {('HealthConnect', wearable_rows.HEALTH_CONNECT_CODES.get(metric, metric))
               for metric in open_wearables._ANDROID_TYPE_MAP.values()}
