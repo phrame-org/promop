@@ -7,7 +7,7 @@
       "expression": "choices",
       "kind": "descriptor_or_prop",
       "sources": {
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4"
       },
       "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence."
     },
@@ -129,8 +129,8 @@
       "expression": "options",
       "kind": "forwarded_options",
       "sources": {
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
-        "frontend/src/federation/PatientFieldEditor.tsx": "f4924bbd2e780f2b480ba21d3aabe27241c405a6641607c5c0c16863dee40dae"
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4",
+        "frontend/src/federation/PatientFieldEditor.tsx": "8120e879f7e6fae4fcf217d6f8e16c1104ba7bc77af5189426b12275324a29f5"
       },
       "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog."
     },

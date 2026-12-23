@@ -73,10 +73,29 @@ KIND_DIRECT = 'direct'          # write to PatientRecord; no OMOP fact required 
 
 #: Bumped only when a client-visible MEANING changes: a new kind, a renamed
 #: capability key, different `writable`/`answerable` semantics, or a new write
-#: or readback path. Adding a field, an option or a binding does NOT bump it.
-#: A client that does not know this version must not guess: see
-#: docs/writable-field-descriptor.md.
+#: or readback path. Adding a field, an option, a binding or an optional
+#: descriptive key such as `patient_copy` does NOT bump it; removing or
+#: redefining one does. A client that does not know this version must not
+#: guess: see docs/writable-field-descriptor.md.
 DESCRIPTOR_SCHEMA_VERSION = 1
+
+#: Patient-facing wording for a computed value with no editable inputs
+#: (`_COMPUTED_INPUTS[field] == []`). Source-neutral by default because the
+#: no-source entries are not all diagnosis-derived (pregnancy_test_result_value
+#: is a lab result); a field with a more specific source overrides the pair
+#: through the same descriptor key. The descriptor's `reason` is integrator
+#: copy and only a fallback.
+COMPUTED_NO_INPUTS_PATIENT_COPY = {
+    'known': 'Based on your health record. This is not edited here.',
+    'unknown': 'Not recorded in your health record yet',
+}
+COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD = {
+    # Diagnosis-derived, matching the CB host's patient copy (#6162).
+    'plasma_cell_leukemia': {
+        'known': 'Based on your diagnosis record. This is not edited here.',
+        'unknown': 'Not recorded in your diagnosis yet',
+    },
+}
 
 #: Reserved key for the descriptor's own envelope. It is not a field: clients
 #: look fields up by name, so it never collides with one, and iterators must
@@ -1452,6 +1471,10 @@ def build_writable_field_descriptor():
                     'Computed from OMOP facts; there is no record field to edit.'
                 ),
             }
+            if not inputs:
+                descriptor[field]['patient_copy'] = dict(
+                    COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD.get(
+                        field, COMPUTED_NO_INPUTS_PATIENT_COPY))
             if field in _TRI_STATE_VERDICTS:
                 descriptor[field]['tri_state'] = True
                 # The column is the truth: a computed verdict's model type is

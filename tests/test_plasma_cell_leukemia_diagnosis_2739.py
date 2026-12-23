@@ -314,3 +314,7 @@ def test_the_field_is_computed_and_not_writable():
     # No recorded cancer is Unknown, not No, so the read-only surface keeps
     # the third state.
     assert entry['tri_state'] is True
+    assert entry['patient_copy'] == {
+        'known': 'Based on your diagnosis record. This is not edited here.',
+        'unknown': 'Not recorded in your diagnosis yet',
+    }
