@@ -3826,11 +3826,11 @@ class OpenWearablesDay(models.Model):
     and, while the day is open, the short key and value of each record counted
     (``seen``): a repeat is then harmless, and a record a Health Connect
     writer updated in place moves the total by the difference. A record's
-    time is kept in two cases. A summed metric's record from a named source is
-    ``[value, start, end, source tag]``, so that a sample its app deleted and
-    wrote again under a new id replaces the earlier one instead of adding to
-    it, which is then kept as ``[value, source tag]`` (#3394, ``apply_readings``). The
-    night's sleep spans (``sleep_awake``, ``sleep_time_in_bed`` and the
+    time is kept in two cases. A summed metric's record from a named source has
+    ``[start, end, source tag]`` beside its value, under ``seen['times'][key]``,
+    so that a sample its app deleted and wrote again under a new id replaces
+    the earlier one instead of adding to it; the replaced one's entry becomes
+    ``[source tag]`` (#3394, ``apply_readings``). The night's sleep spans (``sleep_awake``, ``sleep_time_in_bed`` and the
     internal ``sleep_night_asleep``) are ``[start, end, source]``, so overlaps
     count once (#3309).
 

@@ -2676,11 +2676,19 @@ redirect that would add one.
   the records of a **named source** are kept with the seconds they cover as well as their
   key, and of two that overlap in time **the one that arrived later stands**: the earlier
   one stops counting (`apply_readings`, `_OpenDay.count`, `_same_time`).
-  - **The kept records** (`OpenWearablesDay.seen`, by key): `value` for a record counted
-    by id alone; `[value, start, end, tag]` for one counted by time too (epoch seconds,
-    and a short digest of its source); `[value, tag]` for one a later record replaced, kept so
-    that a batch arriving out of turn is known and changes nothing. `total`, `count` and
-    `by_source` are of the records that still count.
+  - **The kept records** (`OpenWearablesDay.seen`): every record's `value` under its key,
+    as before, and beside them one reserved key, `times`: `{key: [start, end, tag]}` for a
+    record counted by time too (epoch seconds, and a short digest of its source) and
+    `{key: [tag]}` for one a later record replaced, kept so that a batch arriving out of
+    turn is known and changes nothing. `total`, `count` and `by_source` are of the records
+    that still count. **A value stays a plain number under its key** so that the release
+    before #3394 can still read a day this one wrote (a rollback, two releases serving
+    during a deploy); a list there made it answer 503 to a record sent again, which the
+    SDK then sends for ever. Keep it so.
+  - **A day that stands exactly as it stood is not written again**: when a batch's records
+    only replace others at the same values (an Oura day is rewritten at every sync), the
+    records are counted and kept and no sample goes to the wearable writer. Any other
+    counted batch passes the day on as before, a smaller source's growth included.
   - **Overlap** is half open, so a record that ends when the next begins does not overlap
     it. A record with no length (times arrive in whole seconds) is the same time as
     another at that second, or as a record it falls strictly inside.

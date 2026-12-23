@@ -37266,6 +37266,8 @@ class OpenWearablesEndpointTest(TestCase):
         # The same minutes under new ids, twice over in one batch: still the ring's thousand.
         again, _used = self._sync(tokens, minutes('second', [300, 500, 200]) + minutes('third', [300, 500]))
         self.assertEqual((again.json()['stored'], again.json()['repeated']), (5, 0))
+        # The day stands as it stood: counted, and nothing written again.
+        self.assertEqual(again.json()['days_written'], 0)
         self.assertEqual(self._values('steps'), [1000.0])
         # The day goes on: the minutes are written again, one revised and one new.
         self._sync(tokens, minutes('fourth', [300, 500, 260, 400]))
