@@ -1043,8 +1043,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                 else:
                     overrides[field] = value
         instance.therapy_overrides = overrides
-        if (not validated_data and not touched_in_serializer
-                and getattr(self, '_retired_refractory_echo', False)):
+        if not validated_data and not touched_in_serializer:
             return instance
         return super().update(instance, validated_data)
 

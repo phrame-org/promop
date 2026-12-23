@@ -705,7 +705,12 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         if ('ecog_performance_status' in direct_fields
                 and 'ecog_performance_status' not in (as_of or {})):
             fact_dates.setdefault('ecog_performance_status', ecog_fact_date)
-        _apply_patient_name(person, patient_name)
+        if _apply_patient_name(person, patient_name):
+            # patient_name targets Person; advance the record's recency without
+            # saving the record and recalculating its clinical fields.
+            now = timezone.now()
+            PatientRecord.objects.filter(pk=patient_info.pk).update(updated_at=now)
+            patient_info.updated_at = now
         if priority_edits:
             from omop_core.services.genomics import replace_priority_fields
             type_id = _genomics_type_concept(actor, person)

@@ -185,6 +185,22 @@ def test_profile_only_native_patch_still_advances_updated_at(editor):
     assert record.updated_at > previous_updated_at
 
 
+def test_profile_only_native_patch_does_not_overwrite_an_active_formula(editor):
+    from omop_core.models import FieldFormula
+
+    record, _ = editor
+    FieldFormula.objects.create(field_name='bmi', formula='42', is_active=True)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        weight=80, height=200, bmi=42,
+    )
+    record.refresh_from_db()
+
+    patch_record(editor, {'patient_name': 'Formula-Safe Rename'})
+
+    record.refresh_from_db()
+    assert float(record.bmi) == 42
+
+
 def test_override_validation_and_internal_state_protection(editor):
     record, client = editor
     for payload in ({'relapse_count': -1}, {'refractory_status': 'anything'}):

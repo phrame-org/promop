@@ -1631,6 +1631,13 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     # detail exists only while the category is "Other Race"; leaving it clears
     # the detail, and a new non-empty detail beside another category is refused.
     profile_echoes = set()
+    from omop_core.services.treatment_catalog import REFRACTORY_STATUS_INPUT_FIELDS
+    refractory_inputs_changed = any(
+        name in direct
+        and name in REFRACTORY_STATUS_INPUT_FIELDS
+        and direct[name] != getattr(record, name, None)
+        for name in direct
+    ) or bool(changed_line_values(line_changes, record))
     race_in_direct = 'race' in direct
     detail_in_direct = 'race_other_detail' in direct
     if race_in_direct or detail_in_direct:
@@ -2095,21 +2102,10 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         }
         locked_record = PatientRecord.objects.select_for_update().get(pk=record.pk)
         if (preserved_legacy_refractory is not None
-                and not therapy_overrides_applied
-                and not changed_line_values(line_changes, record)):
-            from omop_core.services.treatment_catalog import (
-                REFRACTORY_STATUS_INPUT_FIELDS,
-            )
-            refractory_inputs_changed = any(
-                name in changes
-                and name in REFRACTORY_STATUS_INPUT_FIELDS
-                and name not in THERAPY_LINE_FORM_FIELDS
-                and changes.get(name) != getattr(record, name, None)
-                for name in REFRACTORY_STATUS_INPUT_FIELDS
-            )
-            if not refractory_inputs_changed:
-                locked_record._preserved_legacy_refractory_status = (
-                    preserved_legacy_refractory)
+                and 'treatment_refractory_status' not in therapy_overrides_applied
+                and not refractory_inputs_changed):
+            locked_record._preserved_legacy_refractory_status = (
+                preserved_legacy_refractory)
         record = recompute_patient_record_fields(
             locked_record,
             changed_fields=(

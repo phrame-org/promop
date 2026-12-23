@@ -405,3 +405,89 @@ def test_unrelated_form_edit_keeps_legacy_derived_display_without_override():
     assert not Observation.objects.filter(
         person=person,
         observation_source_value='patient-record:treatment_refractory_status').exists()
+
+
+def test_unrelated_relapse_count_edit_keeps_legacy_derived_display():
+    from omop_core.models import PatientRecord
+
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person,
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+    )
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    record, result = apply_patient_form_patch(person, {
+        'relapse_count': 2,
+        'refractory_status': 'Multi-Refractory',
+    })
+
+    assert 'relapse_count' in result.applied
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides == {'relapse_count': 2}
+
+
+def test_changed_therapy_lines_count_recalculates_legacy_display():
+    from omop_core.models import PatientRecord
+    from omop_core.services.write_descriptor import build_writable_field_descriptor
+
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person,
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        therapy_lines_count=3,
+    )
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+    descriptor = build_writable_field_descriptor()
+    descriptor['therapy_lines_count'] = {
+        'kind': 'direct', 'writable': True, 'target': 'patient_record',
+        'value_kind': 'number',
+    }
+
+    record, result = apply_patient_form_patch(person, {
+        'therapy_lines_count': 4,
+        'refractory_status': 'Multi-Refractory',
+    }, descriptor=descriptor)
+
+    assert 'therapy_lines_count' in result.applied
+    record.refresh_from_db()
+    assert record.therapy_lines_count == 4
+    assert record.treatment_refractory_status == 'Secondary Refractory'
+    assert record.therapy_overrides == {}
+
+
+def test_preserved_legacy_display_ignored_once_record_has_current_derivation_version():
+    from omop_core.models import PatientRecord
+
+    record = PatientRecordFactory(
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        derivation_version=72,
+    )
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+    )
+    record.refresh_from_db()
+    record._preserved_legacy_refractory_status = 'Multi-Refractory'
+
+    record.save()
+    record.refresh_from_db()
+
+    assert record.derivation_version == 72
+    assert record.treatment_refractory_status == 'Secondary Refractory'
