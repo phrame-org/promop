@@ -102,7 +102,7 @@ def seed(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('omop_core', '0420_explicit_negative_answer_conflicts_2493'),
+        ('omop_core', '0423_approve_calcium_aliases'),
     ]
 
     # Catalog rows may be referenced by patient observations; retain on rollback.

@@ -47,7 +47,7 @@ SCOPED_DISEASES = [
 
 def _seed_catalogs():
     run_data_migration('0221_seed_treatment_editor_catalogs', 'seed')
-    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
 
 
 def _codes(rows):
@@ -104,7 +104,7 @@ def test_seeded_mm_catalog_orders_mr_between_pr_and_mrd():
 
 
 def test_migration_alone_seeds_the_full_catalog():
-    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
 
     assert TherapyOutcome.objects.count() == 8
     assert _codes(outcomes_for_disease('C3242')) == MM_CODES
@@ -119,8 +119,8 @@ def test_migration_seeds_mr_only_for_mm_and_is_idempotent():
     run_data_migration('0221_seed_treatment_editor_catalogs', 'seed')
     assert not TherapyOutcome.objects.filter(code='MR').exists()
 
-    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
-    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
 
     assert TherapyOutcome.objects.count() == 8
     outcome = TherapyOutcome.objects.get(code='MR')
@@ -136,7 +136,7 @@ def test_migration_repairs_existing_mr_row():
         code='MR', value='Minor Response', title='Minor Response (MR)', sort_order=99)
     outcome.diseases.set(Disease.objects.filter(code__in=['C3209', 'C9335']))
 
-    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
 
     outcome.refresh_from_db()
     assert TherapyOutcome.objects.filter(code='MR').count() == 1

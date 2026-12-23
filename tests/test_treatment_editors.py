@@ -39,7 +39,7 @@ def editor(settings):
 def catalog():
     migration = import_module('omop_core.migrations.0221_seed_treatment_editor_catalogs')
     migration.seed(apps, None)
-    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
     return migration
 
 
@@ -303,7 +303,7 @@ def test_catalog_is_idempotent_and_has_disease_specific_outcomes(editor, catalog
     _, client = editor
     before = TherapyOutcome.objects.count()
     catalog.seed(apps, None)
-    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
     assert TherapyOutcome.objects.count() == before == 8
     bc = client.get('/api/v1/therapy-outcomes/', {'disease': 'C9335'})
     mm = client.get('/api/v1/therapy-outcomes/', {'disease': 'C3242'})
