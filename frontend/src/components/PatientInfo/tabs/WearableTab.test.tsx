@@ -196,6 +196,8 @@ describe('WearableTab — upload history', () => {
   it.each([
     ['garmin', 'Garmin'],
     ['apple', 'Apple'],
+    // An Apple Watch's own records, counted apart from the phone's store (#3390).
+    ['watch', 'Apple Watch'],
     // What a phone app syncs from Health Connect is filed as android.
     ['android', 'Android'],
     // A device type the tab has no name for is shown as the server sent it.
@@ -1046,6 +1048,26 @@ describe('WearableTab — uploads sit in the section of their device (#2861)', (
     expect(within(phone).getByText('export.zip')).toBeInTheDocument();
     expect(within(phone).getByText('Phone health app 2026-11')).toBeInTheDocument();
     expect(within(phone).queryByText('garmin-a.fit')).not.toBeInTheDocument();
+  });
+
+  it("puts an Apple Watch's sync history in the phone-app section too (#3390)", async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes('writable-fields')) return Promise.resolve({ data: DESCRIPTORS });
+      if (url.includes('wearable-uploads')) {
+        return Promise.resolve({ data: [
+          upload(6, 'apple', 'Open Wearables sync (iPhone) 2026-11'),
+          upload(7, 'watch', 'Open Wearables sync (Apple Watch) 2026-11'),
+        ] });
+      }
+      if (url.includes('open-wearables')) return Promise.resolve({ data: connection(true) });
+      return Promise.resolve({ data: {} });
+    });
+    renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } });
+
+    const phone = await screen.findByTestId('uploads-phone');
+    fireEvent.click(within(phone).getByRole('button', { name: 'Uploads (2)' }));
+    expect(within(phone).getByText('Open Wearables sync (Apple Watch) 2026-11')).toBeInTheDocument();
+    expect(screen.queryByTestId('uploads-other')).not.toBeInTheDocument();
   });
 
   it('keeps an upload nothing above has a section for, in a closed block of its own', async () => {

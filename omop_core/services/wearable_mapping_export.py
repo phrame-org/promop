@@ -56,6 +56,7 @@ SOURCE_LABELS = {
     'Garmin': 'Garmin',
     'Oura': 'Oura Ring',
     'Whoop': 'WHOOP',
+    'AppleWatch': 'Apple Watch',
     'OpenWearables': 'OpenWearables',
     'HL7-PHR': 'HL7 PHR',
     CDISC_BC_VOCABULARY: 'CDISC BC',

@@ -522,6 +522,7 @@ def test_sums_of_rows_no_device_holds_are_the_active_plus_basal_line(world):
 # The codes a device files its two halves of a day's energy under.
 APPLE = ('HKQuantityTypeIdentifierActiveEnergyBurned', 'HKQuantityTypeIdentifierBasalEnergyBurned')
 GARMIN = ('active_energy', 'basal_energy')
+OURA = ('oura_active_energy', 'oura_basal_energy')
 
 
 def devices(w, **held):
@@ -539,27 +540,27 @@ def test_a_derived_day_is_one_devices_own_active_plus_basal(world):
     """Never one device's active energy on another's basal: a total nobody measured (#3365)."""
     w = world
     row = energy(w)
-    devices(w, Apple=APPLE, Garmin=GARMIN)
-    pair(row, DAY, 900, 1500, APPLE)
+    devices(w, Oura=OURA, Garmin=GARMIN)
+    pair(row, DAY, 900, 1500, OURA)
     pair(row, DAY, 400, 1800, GARMIN)
-    close(row, APPLE[0])
+    close(row, OURA[0])
     close(row, GARMIN[0])
     stored = stored_total(w)
     day, = get(w, 'staff', FIELD).json()['days']
-    assert day['value'] == stored == 2400          # Apple's 900 + 1500, not 900 + 1800
+    assert day['value'] == stored == 2400          # Oura's 900 + 1500, not 900 + 1800
     assert day['rows'] == 2
 
 
 def test_the_device_with_the_larger_sum_stands_day_by_day(world):
     w = world
     row = energy(w)
-    devices(w, Apple=APPLE, Garmin=GARMIN)
-    pair(row, DAY, 700, 1700, APPLE)
+    devices(w, Oura=OURA, Garmin=GARMIN)
+    pair(row, DAY, 700, 1700, OURA)
     pair(row, DAY, 400, 1800, GARMIN)
     before = DAY - timedelta(days=1)
-    pair(row, before, 300, 1700, APPLE)
+    pair(row, before, 300, 1700, OURA)
     pair(row, before, 800, 1800, GARMIN)
-    close(row, APPLE[0])
+    close(row, OURA[0])
     close(row, GARMIN[0])
     stored = stored_total(w)
     body = get(w, 'staff', FIELD).json()
@@ -801,3 +802,253 @@ def test_the_total_energy_query_count_does_not_grow_with_the_rows(world):
     with CaptureQueriesContext(connection) as queries:
         assert get(w, 'staff', 'active_energy_per_day_30d').status_code == 200
     assert few - len(queries) == 12
+
+
+# ── A phone's health store is not a device (#3388) ────────────────────────────────────
+# Apple Health and Health Connect hold what the other devices wrote into the phone, so a
+# day a connected device reported is not read from the store, however large its figure.
+
+HK_STEPS = 'HKQuantityTypeIdentifierStepCount'
+
+
+def stored_steps(w):
+    from omop_core.services.patient_record_service import refresh_patient_record
+    refresh_patient_record(w['person'])
+    return PatientRecord.objects.get(person=w['person']).median_daily_steps_30d
+
+
+def test_a_health_stores_day_gives_way_to_a_connected_devices(world):
+    """Garmin 13,554 and Oura 14,159, with 44,278 in Apple Health: the day is a device's."""
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=13554, source='steps')
+    device_obs(w, steps, DAY, value=14159, source='oura_steps')
+    device_obs(w, steps, DAY, value=44278, source=HK_STEPS)
+    assert stored_steps(w) == 14159
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [d['value'] for d in body['days']] == [14159]
+    assert [s['source'] for s in body['sources']] == ['Garmin', 'Oura']
+    assert body['superseded'] == [{'source': 'Apple', 'label': 'Apple Health', 'days': 1}]
+
+
+def test_a_health_store_stands_for_the_days_no_connected_device_reported(world):
+    """The weeks before the ring was connected are still the phone's own."""
+    w = world
+    hold(w, 'Oura', 'oura_steps')
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=11000, source='oura_steps')
+    device_obs(w, steps, DAY, value=31000, source=HK_STEPS)
+    before = DAY - timedelta(days=1)
+    device_obs(w, steps, before, value=7000, source=HK_STEPS)
+    assert stored_steps(w) == 9000                      # the median of 11,000 and 7,000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [(d['date'], d['value']) for d in body['days']] == [('2026-11-19', 7000), ('2026-11-20', 11000)]
+    by = {s['source']: s for s in body['sources']}
+    assert [(d['date'], d['value']) for d in by['Apple']['days']] == [('2026-11-19', 7000)]
+    assert body['superseded'] == [{'source': 'Apple', 'label': 'Apple Health', 'days': 1}]
+
+
+def test_a_health_store_alone_is_read_as_before(world):
+    """With no connected device the store is the source: an iPhone's own count, say."""
+    w = world
+    hold(w, 'Apple', HK_STEPS)
+    device_obs(w, w['steps'].concept_id, DAY, value=9000, source=HK_STEPS)
+    assert stored_steps(w) == 9000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [(s['source'], s['value']) for s in body['sources']] == [('Apple', 9000)]
+    assert body['superseded'] == []
+
+
+def test_health_connect_gives_way_like_apple_health(world):
+    w = world
+    hold(w, 'Whoop', 'whoop_steps')
+    hold(w, 'HealthConnect', 'StepsRecord')
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=8000, source='whoop_steps')
+    device_obs(w, steps, DAY, value=21000, source='StepsRecord')
+    assert stored_steps(w) == 8000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [s['source'] for s in body['sources']] == ['Whoop']
+    assert body['superseded'] == [{'source': 'HealthConnect', 'label': 'Health Connect', 'days': 1}]
+
+
+def test_a_health_stores_readings_are_not_averaged_into_a_connected_devices(world):
+    """A mean is a device's own too: the store's copy would count its readings twice."""
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    from omop_core.services.patient_record_service import refresh_patient_record
+    w = world
+    hold(w, 'Garmin', 'resting_hr', table='measurement')
+    hold(w, 'Apple', 'HKQuantityTypeIdentifierRestingHeartRate', table='measurement')
+    rest = w['rest_hr'].concept_id
+    measurement(w, rest, DAY, value=58, source='resting_hr', type_id=WEARABLE_TYPE_CONCEPT_ID)
+    measurement(w, rest, DAY, value=70, source='HKQuantityTypeIdentifierRestingHeartRate',
+                type_id=WEARABLE_TYPE_CONCEPT_ID)
+    refresh_patient_record(w['person'])
+    assert PatientRecord.objects.get(person=w['person']).resting_heart_rate_avg_30d == 58
+    anchor(w)
+    day, = get(w, 'staff', 'resting_heart_rate_avg_30d').json()['days']
+    assert (day['value'], day['rows']) == (58, 1)
+
+
+def test_a_row_no_device_holds_does_not_displace_a_health_store(world):
+    """Only a connected device's own report does: a hospital's row is not one."""
+    w = world
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=9000, source=HK_STEPS)
+    observation(w, steps, DAY, value=100, source='hospital-steps', type_id=HOSPITAL_TYPE_ID)
+    assert stored_steps(w) == 9000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [d['value'] for d in body['days']] == [9000] and body['superseded'] == []
+
+
+def test_a_hospital_row_spelled_like_a_connected_devices_code_does_not_displace_it(world):
+    """Garmin holds ``steps``, but this row is a hospital's: only an importer's row is a device's."""
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=9000, source=HK_STEPS)
+    observation(w, steps, DAY, value=100, source='steps', type_id=HOSPITAL_TYPE_ID)
+    assert stored_steps(w) == 9000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [d['value'] for d in body['days']] == [9000] and body['superseded'] == []
+
+
+def test_a_health_store_is_known_by_the_inventory_not_by_how_its_code_is_spelled(world):
+    """An approved Health Connect mapping's own code is the store's code, whatever it looks like."""
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'HealthConnect', 'phone_step_total')
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=6000, source='steps')
+    device_obs(w, steps, DAY, value=20000, source='phone_step_total')
+    assert stored_steps(w) == 6000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [d['value'] for d in body['days']] == [6000]
+    assert body['superseded'] == [{'source': 'HealthConnect', 'label': 'Health Connect', 'days': 1}]
+
+
+def test_a_health_stores_proposed_reading_gives_way_to_a_connected_devices(world):
+    """On the proposed side a connected device's day covers the store's, accepted or proposed."""
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    hold(w, 'HealthConnect', 'StepsRecord')
+    steps = w['steps'].concept_id
+    earlier = DAY - timedelta(days=1)
+    device_obs(w, steps, DAY, value=6000, source='steps')                       # accepted
+    observation(w, steps, earlier, value=5000, source='oura_steps',
+                type_id=WEARABLE_TYPE_CONCEPT_ID, confidence=70)                 # proposed
+    for day in (DAY, earlier):
+        observation(w, steps, day, value=20000, source='StepsRecord',
+                    type_id=WEARABLE_TYPE_CONCEPT_ID, confidence=70)
+    assert stored_steps(w) == 6000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [(d['date'], d['value'], d['status']) for d in body['days']] == [
+        ('2026-11-19', 5000, 'provisional'), ('2026-11-20', 6000, 'accepted')]
+    assert 'HealthConnect' not in [s['source'] for s in body['sources']]
+
+
+def test_the_inventory_is_read_once_for_a_refresh_and_the_views_made_of_it(world):
+    """The provisional pass derives the wearable fields per group of proposed codes, over
+    views of one snapshot: they share the one read of which device holds which code."""
+    import dataclasses
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from omop_core.services.patient_record_service import _build_snapshot, _get_wearable_data
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=6000, source='steps')
+    device_obs(w, steps, DAY, value=20000, source=HK_STEPS)
+    snapshot = _build_snapshot(w['person'])
+    view = dataclasses.replace(snapshot, genomics_cache={})
+    with CaptureQueriesContext(connection) as queries:
+        first = _get_wearable_data(w['person'], snapshot)
+        again = _get_wearable_data(w['person'], view)
+    inventory = [q for q in queries.captured_queries if 'patient_source_code' in q['sql']]
+    assert len(inventory) == 1
+    assert first['median_daily_steps_30d'] == again['median_daily_steps_30d'] == 6000
+
+
+def test_no_inventory_is_read_for_wearable_codes_no_importer_wrote(world):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from omop_core.services.patient_record_service import _build_snapshot, _get_wearable_data
+    w = world
+    observation(w, w['steps'].concept_id, DAY, value=4000, source='hospital-steps', type_id=HOSPITAL_TYPE_ID)
+    snapshot = _build_snapshot(w['person'])
+    with CaptureQueriesContext(connection) as queries:
+        data = _get_wearable_data(w['person'], snapshot)
+    assert not [q for q in queries.captured_queries if 'patient_source_code' in q['sql']]
+    assert data['median_daily_steps_30d'] == 4000
+
+
+def test_a_proposed_reading_does_not_displace_a_health_stores_accepted_one(world):
+    """The stored value reads accepted rows alone, so a device whose mapping is still a
+    proposal has not reported the day as far as it is concerned."""
+    w = world
+    hold(w, 'Oura', 'oura_steps')
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=9000, source=HK_STEPS)
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    observation(w, steps, DAY, value=7000, source='oura_steps', type_id=WEARABLE_TYPE_CONCEPT_ID,
+                confidence=70)
+    assert stored_steps(w) == 9000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    day, = body['days']
+    assert (day['value'], day['status']) == (9000, 'accepted') and body['superseded'] == []
+
+
+def test_a_health_stores_active_plus_basal_gives_way_to_a_connected_devices(world):
+    """Where the larger sum stood (#3365), the connected device's does, whichever is larger."""
+    w = world
+    row = energy(w)
+    devices(w, Apple=APPLE, Garmin=GARMIN)
+    pair(row, DAY, 900, 1500, APPLE)
+    pair(row, DAY, 400, 1800, GARMIN)
+    before = DAY - timedelta(days=1)
+    pair(row, before, 600, 1700, APPLE)                 # a day the watch was not worn
+    close(row, APPLE[0])
+    close(row, GARMIN[0])
+    stored = stored_total(w)
+    body = get(w, 'staff', FIELD).json()
+    assert [(d['date'], d['value']) for d in body['days']] == [('2026-11-19', 2300), ('2026-11-20', 2200)]
+    assert counted_mean(body['days']) == stored == 2250
+    by = {s['source']: s for s in body['sources']}
+    assert [d['date'] for d in by['Apple']['days']] == ['2026-11-19']
+    assert body['superseded'] == [{'source': 'Apple', 'label': 'Apple Health', 'days': 1}]
+
+
+def test_a_health_stores_sum_is_no_day_beside_a_connected_devices_total(world):
+    w = world
+    row = energy(w)
+    devices(w, Apple=APPLE, Whoop=('whoop_total_energy',))
+    pair(row, DAY, 900, 1900, APPLE)
+    row('total_energy', DAY, 2500, 'whoop_total_energy')
+    close(row, APPLE[0])
+    stored = stored_total(w)
+    body = get(w, 'staff', FIELD).json()
+    assert [d['value'] for d in body['days']] == [2500] and stored == 2500
+    assert [s['source'] for s in body['sources']] == ['Whoop']
+    assert body['superseded'] == [{'source': 'Apple', 'label': 'Apple Health', 'days': 1}]

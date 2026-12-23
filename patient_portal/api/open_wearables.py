@@ -440,25 +440,62 @@ def _ingest(device, provider, device_type, batch):
     from .views import PatientRecordViewSet
 
     now = timezone.now()
-    label = f'{open_wearables.HISTORY_LABELS[device_type]} {now:%Y-%m}'
     outcome = {'stored': 0, 'repeated': 0, 'late': 0, 'unmapped': 0, 'days_written': 0}
-    # Every metric the device has a code for is counted and written (#2835):
-    # under an approved mapping as accepted rows, otherwise unresolved, to be
-    # resolved when a mapping answers for the code. Only a metric with no code
-    # on this device, or an instance that cannot hold an unresolved row, is
-    # left out, and then not counted either: a day counted and never written
-    # would not be written later, since only a day that grows is written.
     from omop_core.models import Concept
-    codes = wearable_rows.device_codes(device_type, {r.metric_key for r in batch.readings})
     can_wait = Concept.objects.filter(concept_id=wearable_rows.NO_MATCHING_CONCEPT_ID).exists()
-    mapped = {key for key, code in codes.items() if can_wait or code.concept is not None}
-    readings = [reading for reading in batch.readings if reading.metric_key in mapped]
+
+    def countable(kind, readings, spans):
+        """*readings* and *spans* less the metrics device *kind* cannot store."""
+        # Every metric the device has a code for is counted and written (#2835):
+        # under an approved mapping as accepted rows, otherwise unresolved, to be
+        # resolved when a mapping answers for the code. Only a metric with no code
+        # on this device, or an instance that cannot hold an unresolved row, is
+        # left out, and then not counted either: a day counted and never written
+        # would not be written later, since only a day that grows is written.
+        codes = wearable_rows.device_codes(kind, {r.metric_key for r in readings})
+        mapped = {key for key, code in codes.items() if can_wait or code.concept is not None}
+        kept = [reading for reading in readings if reading.metric_key in mapped]
+        # The night's time awake, time in bed and efficiency (#3309) are counted
+        # only when all three have a code on this device: efficiency needs the others.
+        night_codes = (wearable_rows.device_codes(kind, ['sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'])
+                       if spans else {})
+        nights = spans if len(night_codes) == 3 and all(
+            can_wait or code.concept is not None for code in night_codes.values()) else ()
+        return kept, nights
+
+    readings, spans = countable(device_type, batch.readings, batch.spans)
     outcome['unmapped'] = len(batch.readings) - len(readings)
-    # The night's time awake, time in bed and efficiency (#3309) are counted
-    # only when all three have a code on this device: efficiency needs the others.
-    night_codes = wearable_rows.device_codes(device_type, ['sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'])
-    spans = batch.spans if len(night_codes) == 3 and all(
-        can_wait or code.concept is not None for code in night_codes.values()) else ()
+    # What an Apple Watch itself wrote is counted again, into the watch's own
+    # days, and written as a device's rows (#3390).
+    watch_readings, watch_spans = ((), ())
+    if device_type == open_wearables.APPLE:
+        watch_readings, watch_spans = countable(open_wearables.WATCH, *open_wearables.watch_part(batch))
+
+    def write(row, person, kind, readings, spans):
+        """Count *readings* into device *kind*'s days and write the days that changed.
+
+        ``(what was counted, the writer's result or None)``.
+        """
+        applied = open_wearables.apply_readings(row, kind, readings, now)
+        nights = open_wearables.apply_nights(row, kind, spans, now)
+        applied = open_wearables.Applied(
+            applied.samples + nights.samples, applied.counted + nights.counted,
+            applied.repeated + nights.repeated, applied.late + nights.late)
+        if not applied.samples:
+            return applied, None
+        label = f'{open_wearables.HISTORY_LABELS[kind]} {now:%Y-%m}'
+        # A day's value here is the day's total so far, so it replaces what
+        # this device's uploads and syncs wrote for that day (replace_daily).
+        # keep_larger: a running total never takes a day below what a file
+        # or an earlier sync already stored for it.
+        result = PatientRecordViewSet()._write_wearable_samples(
+            row.created_by, person, kind, applied.samples, label, True, keep_larger=True)
+        if isinstance(result, DrfResponse):
+            # The server cannot store wearable rows at all (its type concept
+            # is missing). Everything above is rolled back; the phone retries.
+            raise RuntimeError(f'wearable rows cannot be stored (status {result.status_code})')
+        _fold_history(person, label, result, kind)
+        return applied, result
 
     with transaction.atomic():
         person = (Person.objects.select_for_update(no_key=True, of=('self',))
@@ -469,11 +506,13 @@ def _ingest(device, provider, device_type, batch):
             return None, None       # disconnected while this request was read
         if not record_permitted(person):
             return None, outcome    # the record is off: nothing is kept
-        applied = open_wearables.apply_readings(row, device_type, readings, now)
-        nights = open_wearables.apply_nights(row, device_type, spans, now)
-        applied = open_wearables.Applied(
-            applied.samples + nights.samples, applied.counted + nights.counted,
-            applied.repeated + nights.repeated, applied.late + nights.late)
+        # Before the phone's own count, which adds these records to its days: a day
+        # the phone already holds the watch's records for is not the watch's to begin.
+        watch_readings, watch_spans = open_wearables.watch_days_to_count(row, watch_readings, watch_spans)
+        applied, result = write(row, person, device_type, readings, spans)
+        watch_result = None
+        if watch_readings or watch_spans:
+            _counted, watch_result = write(row, person, open_wearables.WATCH, watch_readings, watch_spans)
         workouts.store(person, batch.workouts)
         # After, never before: a day this batch added to is not idle.
         open_wearables.close_idle_days(row, now)
@@ -492,25 +531,19 @@ def _ingest(device, provider, device_type, batch):
                 synced[provider] = batch.newest.isoformat()
             row.synced_until = synced
         row.save(update_fields=['last_sync_at', 'synced_until', 'unrecognized_types'])
-        if not applied.samples:
-            return None, outcome
-        # A day's value here is the day's total so far, so it replaces what
-        # this device's uploads and syncs wrote for that day (replace_daily).
-        # keep_larger: a running total never takes a day below what a file
-        # or an earlier sync already stored for it.
-        result = PatientRecordViewSet()._write_wearable_samples(
-            row.created_by, person, device_type, applied.samples, label, True, keep_larger=True)
-        if isinstance(result, DrfResponse):
-            # The server cannot store wearable rows at all (its type concept
-            # is missing). Everything above is rolled back; the phone retries.
-            raise RuntimeError(f'wearable rows cannot be stored (status {result.status_code})')
-        _fold_history(person, label, result, device_type)
+    results = [found for found in (result, watch_result) if found is not None]
+    if not results:
+        return None, outcome
     # Day values written, as opposed to records counted: a day whose value
     # falls outside the plausible range for its metric is counted and not
-    # written, like any other wearable value.
-    outcome['days_written'] = result.get('samples_created') or 0
+    # written, like any other wearable value. The watch's days are its own
+    # count: its records are the phone's too, so they are in ``stored`` once.
+    outcome['days_written'] = (result or {}).get('samples_created') or 0
+    if watch_result is not None and watch_result.get('samples_created'):
+        outcome['watch_days_written'] = watch_result['samples_created']
     # A batch that stored nothing new can still have settled earlier rows.
-    changed = bool(result.get('samples_created') or result.get('replaced') or result.get('settled_rows'))
+    changed = any(found.get('samples_created') or found.get('replaced') or found.get('settled_rows')
+                  for found in results)
     return (person if changed else None), outcome
 
 
@@ -672,9 +705,10 @@ def wearable_summary(request, user_id):
 
     What the patient sees on the web tab, for the phone: the stored value of
     each aggregate (all devices that feed the record: Apple, Garmin, Oura) and
-    the day-by-day values it was taken over, per device where two or more feed
-    a metric. A phone is known by its token, and a token names one record, so
-    this reads that patient's own record and no other.
+    the day-by-day values it was taken over, and the same per device that
+    feeds the metric (one entry for a metric a single device feeds, so the
+    phone can name it). A phone is known by its token, and a token names one
+    record, so this reads that patient's own record and no other.
     """
     from omop_core.models import PatientRecord
     from omop_core.services import wearable_metric_series as metric_series
@@ -708,10 +742,12 @@ def wearable_summary(request, user_id):
             'value': _number(getattr(shown, field, None)),
             'window': one['window'],
             'days': _slim_days(one['days'], end),
+            # One entry per device that feeds the metric, a single device
+            # included: without it the phone cannot say whose a one-device
+            # value is (#3396). Empty when no device holds a row.
             'sources': [{'source': src['source'], 'label': src['label'], 'value': _number(src['value']),
                          'days': _slim_days(src['days'], end)}
-                        # One device's series is `days` above; the phone gets the split only for several.
-                        for src in (one.get('sources') or []) if len(one['sources']) > 1],
+                        for src in (one.get('sources') or [])],
         })
     coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
     received = _last_received(person)

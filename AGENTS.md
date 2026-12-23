@@ -1239,7 +1239,7 @@ means. `omop_core/services/wearable_rows.py` holds what is the device's own;
 **Wearable mapping rows are loaded by the seeders, at deploy, and never by a
 migration** (#3317). The rows (`SourceCodeConceptMapping`, no organization, under
 a device or wearable vocabulary) come from `seed_wearable_device_mappings`
-(Apple, Garmin, Oura, WHOOP, Health Connect), `seed_openwearables_mappings`
+(Apple, Apple Watch, Garmin, Oura, WHOOP, Health Connect), `seed_openwearables_mappings`
 (OpenWearables) and `seed_hl7_phr_mappings` (HL7-PHR, and the HealthKit and
 Health Connect codes its table maps); their lists are the single source. To add
 a code, add its row to the right list and nothing else: no data migration (a
@@ -1264,7 +1264,7 @@ Oura and WHOOP rows (0406).
   waiting row is not an error.
 - **One owner per source code** (#3338). The three seeders hold distinct
   `(vocabulary, code)` pairs: `seed_wearable_device_mappings` owns every code it lists
-  (Apple, Garmin, Oura, WHOOP, Health Connect, including the phone sync's and the night's
+  (Apple, Apple Watch, Garmin, Oura, WHOOP, Health Connect, including the phone sync's and the night's
   codes), `seed_openwearables_mappings` owns OpenWearables, and `seed_hl7_phr_mappings`
   runs last and holds only the HL7 PHR table's rest, leaving out any HealthKit or Health
   Connect code the device seed holds. A code added to two seeders fails
@@ -1313,6 +1313,7 @@ Oura and WHOOP rows (0406).
 |---|---|---|
 | `garmin` | `Garmin` | the metric key (`steps`) |
 | `apple` | `Apple` | the HealthKit identifier, cut to the 50-character column |
+| `watch` | `AppleWatch` | the metric key behind `watch_` (`watch_steps`): the records an Apple Watch itself wrote, counted apart from the phone's store; see [the Apple Watch is a device of its own](#the-apple-watch-is-a-device-of-its-own-3390) |
 | `oura` | `Oura` | the metric key behind `oura_` (`oura_hrv_rmssd`), never Garmin's bare spelling; see [Oura Ring Export Upload](#wearables--oura-ring-export-upload) |
 | `whoop` | `Whoop` | the metric key behind `whoop_` (`whoop_hrv_rmssd`), for Oura's reason; see [WHOOP Account by OAuth](#wearables--whoop-account-by-oauth) |
 | `android` | `HealthConnect` | the Health Connect record type (`HEALTH_CONNECT_CODES`; the code of an approved mapping that names the metric wins) |
@@ -1419,6 +1420,39 @@ Oura and WHOOP rows (0406).
   the chart dialog does the same). The charts read through `clinicalClient()` (a
   federation host replaces it) and read again when the record's last sync changes
   (`refreshKey`). The stored value is the larger device's day (#3023).
+- **A phone's health store is not a device (#3388).** Apple Health and Health Connect
+  (`WEARABLE_HEALTH_STORE_VOCABULARIES`) hold what the patient's other devices and apps
+  wrote into the phone: the Oura app and Garmin Connect put their steps there. So for
+  every wearable metric, on a day a **directly connected** device reported it (Garmin,
+  Oura, WHOOP, an Apple Watch: `WEARABLE_DIRECT_DEVICE_VOCABULARIES`), the store's rows of that day are
+  not read: not in the 30-day value (`_metric_daily`, and the active + basal sum in
+  `_get_wearable_data`), not in the chart's merged days, and not as a device line
+  (`wearable_metric_series._yield_stores`, applied to the metric's own rows and to the
+  halves of a derived sum; a store's sum is also no day beside a connected device's
+  reported total). The larger total used to stand, and the store's was the larger: on
+  production the Oura source inside Apple Health added up to three times Oura's own
+  figure for the day.
+  - **The store stands on every other day**: the days before a device was connected, and
+    an iPhone's own count on a day nothing else reported, are still the phone's. (An Apple
+    Watch reaches the server through the phone too, but is counted as a device of its own,
+    #3390, below.)
+  - **Which row is whose** is the inventory's vocabulary and the wearable type concept,
+    in the derivation as in the chart, never the spelling of a source value (a store's
+    code can be any an approved mapping names). The derivation reads the inventory once
+    per refresh, and only when an importer wrote one of the rows
+    (`_wearable_device_owner`; the provisional pass's views share the read). A row no
+    device holds, a hospital's included, displaces nothing.
+  - **A connected device's partial day stands too**: a watch synced at noon, or worn for
+    one workout, is that day's figure even where the store's is larger, until the device
+    sends more.
+  - **Accepted and proposed rows are judged apart.** A store's accepted rows give way to
+    a connected device's accepted ones, which are what the stored value reads; a device
+    whose mapping is still a proposal displaces only the store's proposed rows.
+  - **Nothing is deleted or re-imported.** The store's rows stay stored and are listed on
+    the OMOP and Source Codes tabs. `wearable-metric/` returns `superseded`
+    (`[{source, label, days}]`, the store's days in the charted range that were left out)
+    and the chart dialog says so. A stored 30-day value changes at the patient's next
+    derivation.
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
   icon; the chart's dialog lists its OMOP rows where the OMOP tab is offered (no icon
   of their own beside the value). The fields of a section can be rearranged by drag or
@@ -1448,8 +1482,7 @@ Oura and WHOOP rows (0406).
   holds are the `derived` source ("Active + basal"). The two halves are never taken from two devices: where several
   devices have both, the larger sum stands, and a day no single device has both for is
   not derived. The device is the one that holds the row's code in the patient's inventory,
-  and only an importer's row is a device's: the chart's own rule (`source_devices`), read
-  by the derivation only for a patient with both halves, since the spelling of a source
+  and only an importer's row is a device's: the chart's own rule (`source_devices`), since the spelling of a source
   value cannot put a device's two metrics together. Rows no device holds are one group. A device's newest day with either half is not a
   day yet: it was synced part way through, and is whole only once that device has sent a
   later day, so a patient's first day of energy gives no total and the value trails the
@@ -2375,7 +2408,7 @@ in `omop_core/services/open_wearables.py`, routes in
 | `POST sdk/users/<user_id>/sync` | the SDK | a batch of records, sleep stages and workouts; 202 |
 | `GET sdk/users/<user_id>/sync/status` | the SDK | `{provider, historicalSyncCompleted: null, syncedUntil, dataTypes: []}` |
 | `POST sdk/users/<user_id>/logs` | the SDK | accepted and dropped unread |
-| `GET sdk/users/<user_id>/wearable-summary/` | the app | `{last_sync_at, last_received_at, coverage_ratio, metrics}`: every 30-day value on the Wearables tab with its daily series. `last_sync_at` is `wearable_last_sync_at`, the **last day of the 30-day window at midnight**, a day and not a time; `last_received_at` is when a source was last read or last sent, new values or not (#3366, `_last_received`): the newest of the Garmin connection's `last_push_at`, the saved Garmin Connect key's `last_used_at`, the Oura, WHOOP and phone connections' `last_sync_at`, and the newest `WearableUpload` (every file upload and key sync leaves one); null when nothing has arrived. It can step back when an account is disconnected or connected again, since the times live on the connections |
+| `GET sdk/users/<user_id>/wearable-summary/` | the app | `{last_sync_at, last_received_at, coverage_ratio, metrics}`: every 30-day value on the Wearables tab with its daily series, and in `sources` the same per device that feeds it, a single device included so the phone can name it (#3396; `[]` when no device holds a row). `last_sync_at` is `wearable_last_sync_at`, the **last day of the 30-day window at midnight**, a day and not a time; `last_received_at` is when a source was last read or last sent, new values or not (#3366, `_last_received`): the newest of the Garmin connection's `last_push_at`, the saved Garmin Connect key's `last_used_at`, the Oura, WHOOP and phone connections' `last_sync_at`, and the newest `WearableUpload` (every file upload and key sync leaves one); null when nothing has arrived. It can step back when an account is disconnected or connected again, since the times live on the connections |
 | `DELETE users/<user_id>/connections/<provider>` | the SDK | the user signed out in the app: that phone's tokens stop |
 
 The SDK's paths are Open Wearables' own, to the letter, and answer with or
@@ -2566,7 +2599,60 @@ redirect that would add one.
   (`_metric_daily`, device from the source value: `oura_` Oura, `HK` Apple,
   `...Record` Health Connect, else the value itself) and in the chart's
   combined series (`_merge_days(summed=True)`). Rows of one device still add.
-  Means (heart rate, SpO2, HRV) still average across devices.
+  Means (heart rate, SpO2, HRV) still average across devices. A phone's health store
+  is left out of both before any of this, on a day a connected device reported (#3388;
+  see [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)).
+<a id="the-apple-watch-is-a-device-of-its-own-3390"></a>
+- **The Apple Watch is a device of its own (#3390).** A watch reaches the server only
+  inside an iPhone's sync, and Apple Health, where its records sit, is a store that gives
+  way to a connected device (#3388). So the records the watch itself wrote are counted a
+  second time, as device `watch` (vocabulary `AppleWatch`, codes `watch_<metric key>`),
+  and from there the watch is a device like Garmin or Oura: its own line and 30-day value
+  on a chart, its own rows on the Source Codes tab, and Apple Health gives way to it.
+  - **Which records.** `open_wearables._from_watch`: Apple's own source (`source.appId`
+    begins `com.apple.`) on watch hardware, as the SDK names it (`deviceType` `watch`, or
+    `deviceModel` beginning `Watch`, which is HealthKit's product type). Not an app that
+    runs on the watch and writes its own samples, not what the Oura app or Garmin Connect
+    wrote into Health, and never by the source's name, which the wearer chooses. A
+    **workout** needs only the watch hardware (`_on_watch_hardware`): a session recorded on
+    the watch is the watch's whichever app ran it, and an app that copies a workout in from
+    its own cloud does so from the phone.
+  - **Which metrics.** `APPLE_WATCH_METRICS` (`mappings.py`): what a watch records. Walking
+    speed, step length, double support and asymmetry are the phone's, and weight, BMI, body
+    fat, height, waist, blood pressure and body temperature come from other hardware,
+    whatever the record names. Walking heart rate is not in it: no sync sends it.
+    **Exercise minutes are in it but do not arrive yet**: the phone app sends Apple Exercise
+    Time itself, with no `source`, so those records are Apple Health's alone until the app
+    sends the SDK's `source` with them (phrame-org/WearableApp, `ExerciseSender.swift`).
+  - **How.** `_ingest` counts a batch for the phone as before, then `watch_part(batch)`
+    again into `OpenWearablesDay` rows of device `watch`, by every rule the phone's days
+    follow (record keys, one source's total, closed days), and writes them through the
+    same writer (`replace_daily`, `keep_larger`). History is one "Open Wearables sync
+    (Apple Watch) <YYYY-MM>" row a month, listed in the phone-app section; deleting it
+    removes the watch's rows and closes its days. The sync's answer adds
+    `watch_days_written` when above zero; `stored`, `repeated` and `late` count each
+    record once, as the phone's.
+  - **Seeds.** One row per watch metric in `seed_wearable_device_mappings`
+    (`WATCH_APPROVED_METRICS`, `WATCH_PROPOSED_METRICS`, origin `phrame-wearables-watch`),
+    the twin of the Apple row for the metric: its destination, unit, category, measure
+    class, metric key and seeded status. A metric added to `APPLE_WATCH_METRICS` needs an
+    Apple seed row to be the twin of; `tests/test_apple_watch_device.py` holds the two.
+  - **Only what is synced after this shipped.** Days already counted keep no record of
+    which hardware wrote them, so the watch's history starts at the first sync with this
+    code (HealthKit sends a record once, unless the phone is disconnected and connected
+    again). An `export.zip` upload is not split by hardware.
+  - **The watch never begins a day part way through** (`watch_days_to_count`, run before the
+    phone's own count of the batch). Its day has to hold every record it wrote that day,
+    since Apple Health gives way to it. A metric and day the phone's count already holds
+    this watch's records for (by `by_source`), or has closed, with no watch day beside it,
+    is left to Apple Health: the day this shipped, and a record that arrives late. A day
+    both begin in one batch, or one the phone began from other sources, is the watch's.
+  - **A day the watch was worn briefly is the watch's short day**: on that day Apple Health
+    gives way to it, an iPhone's larger count included, unless another connected device
+    reported more (the larger device's day stands, #3023).
+  - **Not verified against a live phone**: the `source` fields are read from the SDK's
+    source (`Types.swift`), not from a captured request. Workouts on the Workouts tab still
+    name Apple Health as their source.
 - **One source's total within a phone.** A phone's Health app holds the same
   steps and the same night from several sources side by side (iPhone, watch, a ring that
   writes into Health), and the SDK sends every raw sample with its `source`. The sync used
@@ -2580,6 +2666,10 @@ redirect that would add one.
   clearing that connection's `open_wearables_day` rows and the phone's apple-sync values
   and sending everything again; and the Apple Health export parser still sums raw records.
   Where the iPhone and the watch each cover different hours the largest source is a little low.
+  **One source's total can itself be too large**: an app that rewrites its samples in Health
+  (Oura's, on production) is counted again for each rewrite, since a rewritten sample has a
+  new id. Not fixed here; #3388 keeps it out of the 30-day values of a patient whose device
+  is also connected directly.
 - **Not verified against a live phone.** The shapes are read from the SDK's
   and the server's source, not from a captured request. Check a first real
   sync's `rejected` and `unrecognized` before relying on it.

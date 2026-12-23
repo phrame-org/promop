@@ -9007,6 +9007,7 @@ class SeedWearableDeviceSourceUnitsTest(TestCase):
                      .values_list('source_vocabulary_id', 'source_code'))
         self.assertEqual(shared, {
             ('Apple', 'HKQuantityTypeIdentifierRestingHeartRate'),
+            ('AppleWatch', 'watch_resting_hr'),
             ('Garmin', 'resting_hr'), ('Oura', 'oura_resting_hr'), ('Whoop', 'whoop_resting_hr'),
             ('OpenWearables', 'resting_heart_rate')})
 
