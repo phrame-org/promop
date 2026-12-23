@@ -951,6 +951,31 @@ only from an `export.zip`.)
 connection (`unrecognized_types`: records, first and last seen; no values) and
 read by staff and org admins at `GET /api/v1/open-wearables/unrecognized-types/`.
 
+### The Apple Watch is a device of its own (#3390)
+
+An Apple Watch has no connection of its own: its records arrive inside the
+iPhone's sync, beside the phone's own count and whatever other apps wrote into
+Apple Health. Apple Health is treated as a store, not a device, and gives way
+on any day a connected device reported (#3388). The watch is therefore counted
+separately:
+
+| | Apple Health (the store) | Apple Watch |
+|---|---|---|
+| Device type | `apple` | `watch` |
+| Source vocabulary | `Apple` | `AppleWatch` |
+| Source code | the HealthKit identifier | `watch_<metric key>` (`watch_steps`) |
+| Records | every record of the batch | Apple's own source on watch hardware |
+| History row | "Open Wearables sync (iPhone) YYYY-MM" | "Open Wearables sync (Apple Watch) YYYY-MM" |
+
+- A record is the watch's when `source.appId` begins `com.apple.` and the SDK
+  names watch hardware (`deviceType` `watch`, or `deviceModel` beginning
+  `Watch`). The source's name is never read.
+- Only the metrics a watch records are counted for it (`APPLE_WATCH_METRICS`).
+- Each watch code is seeded as the twin of the Apple row for the same metric:
+  same destination, unit, category, measure class, metric key and status.
+- The watch's days are counted, closed and written by the rules the phone's
+  days follow. Only records synced after this shipped are counted for it.
+
 ### Beside the file uploads
 
 - For an averaged metric the sync's value for a day stands, and an
