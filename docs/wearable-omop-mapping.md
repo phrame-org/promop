@@ -876,7 +876,12 @@ Readings are added up per device, metric and day, each record once, and the
 day's value follows the `export.zip` parser's rule: the sum for steps, active
 minutes, sleep, distance, flights and the two energies, the mean for
 everything else. A record sent again changes nothing; a Health Connect record
-sent again at a new value moves the day by the difference. That value is
+sent again at a new value moves the day by the difference. A summed metric's
+day is one source's total, the largest, and within a named source no moment is
+counted twice (#3394): an app may delete its HealthKit samples and write them
+again under new ids as its device syncs, and the phone does not pass the
+deletions on, so of two records of one source that overlap in time the one
+that arrived later stands. That value is
 written through the wearable writer, so the row, its unit and its place in the
 upload history are those of the [row shape](#row-shape-written-today) below.
 
