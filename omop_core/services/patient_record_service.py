@@ -2716,7 +2716,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
             # old normalization derived this HR verdict; do not mistake it
             # for an explicit assessment when an edit makes it inconclusive.
             stale_pre_contract_hr = (
-                patient_info.derivation_version < DERIVATION_VERSION
+                patient_info.derivation_version < 71
                 and patient_info.hr_status == _legacy_pre_contract_derive_hr_status(
                     previous_er, previous_pr)
             )

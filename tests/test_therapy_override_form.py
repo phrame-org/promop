@@ -322,11 +322,15 @@ def test_legacy_multi_refractory_override_stays_readable_and_survives_refresh():
     assert MatchingPatient(refreshed).treatment_refractory_status == 'Multi-Refractory'
 
     # A whole-form echo of the unchanged legacy value round-trips.
+    from omop_core.models import Observation
     record, result = apply_patient_form_patch(person, {'refractory_status': 'Multi-Refractory'})
     assert 'refractory_status' in result.applied
     record.refresh_from_db()
     assert record.treatment_refractory_status == 'Multi-Refractory'
     assert record.therapy_overrides['treatment_refractory_status'] == 'Multi-Refractory'
+    assert not Observation.objects.filter(
+        person=person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
 
     # Replacing it with a current value works, and the retired value is refused
     # again afterwards.
@@ -340,3 +344,32 @@ def test_legacy_multi_refractory_override_stays_readable_and_survives_refresh():
     assert 'refractory_status' in result.rejected
     record.refresh_from_db()
     assert record.treatment_refractory_status == 'Secondary Refractory'
+
+
+def test_echo_of_derived_legacy_display_creates_no_override_or_observation():
+    from omop_core.models import Observation, PatientRecord
+
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person,
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+    )
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    record, result = apply_patient_form_patch(person, {'refractory_status': 'Multi-Refractory'})
+
+    assert 'refractory_status' in result.applied
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides == {}
+    assert not Observation.objects.filter(
+        person=person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])

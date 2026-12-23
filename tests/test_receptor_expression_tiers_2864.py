@@ -867,6 +867,35 @@ def test_direct_edit_keeps_explicit_hr_beside_pre_contract_raw_label():
     assert record.hr_status == 'HR+'
 
 
+def test_direct_edit_keeps_explicit_hr_at_version_71_pre_contract_label():
+    from omop_core.services.patient_record_service import (
+        recompute_patient_record_fields,
+    )
+
+    # Version 71 already used the closed vocabulary, so it could not have
+    # derived HR+ from the raw label; the stored answer is an explicit
+    # assessment and must survive a later DERIVATION_VERSION bump.
+    record = PatientRecordFactory(
+        estrogen_receptor_status='ER positive?',
+        progesterone_receptor_status=NEGATIVE,
+        her2_status=NEGATIVE,
+        hr_status='HR+',
+        derivation_version=71,
+    )
+    previous = {
+        'estrogen_receptor_status': 'ER positive?',
+        'progesterone_receptor_status': NEGATIVE,
+    }
+    record.estrogen_receptor_status = None
+    record.save(update_fields=['estrogen_receptor_status'])
+    recompute_patient_record_fields(
+        record,
+        changed_fields={'estrogen_receptor_status'},
+        previous_values=previous,
+    )
+    assert record.hr_status == 'HR+'
+
+
 def test_clearing_last_inconclusive_receptor_clears_derived_unknown_hr():
     from omop_core.services.patient_record_service import (
         recompute_patient_record_fields,

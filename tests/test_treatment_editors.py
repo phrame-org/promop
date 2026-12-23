@@ -103,6 +103,9 @@ def test_legacy_multi_refractory_override_reads_roundtrips_and_can_be_replaced(e
     record.refresh_from_db()
     assert record.treatment_refractory_status == 'Multi-Refractory'
     assert record.therapy_overrides['treatment_refractory_status'] == 'Multi-Refractory'
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
 
     response = patch_record(editor, {'treatment_refractory_status': 'Multi-Refractory'})
     assert response.data['treatment_refractory_status'] == 'Multi-Refractory'
@@ -118,6 +121,29 @@ def test_legacy_multi_refractory_override_reads_roundtrips_and_can_be_replaced(e
     assert response.status_code == 400
     record.refresh_from_db()
     assert record.treatment_refractory_status == 'Primary Refractory'
+
+
+def test_echoing_a_derived_legacy_display_creates_no_override_or_observation(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {'refractory_status': 'Multi-Refractory'})
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.therapy_overrides == {}
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
 
 
 def test_override_validation_and_internal_state_protection(editor):

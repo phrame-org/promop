@@ -1434,7 +1434,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                         continue
             else:
                 from omop_core.services.treatment_catalog import (
-                    REFRACTORY_STATUS_INVALID_ERROR, refractory_status_error,
+                    REFRACTORY_STATUS_INVALID_ERROR,
+                    is_retired_refractory_status,
+                    refractory_status_error,
                 )
                 if value in (None, ''):
                     override_value = None
@@ -1446,6 +1448,11 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                             f'Unknown refractory status: {value!r}.'
                             if error == REFRACTORY_STATUS_INVALID_ERROR else error
                         )
+                        continue
+                    if is_retired_refractory_status(value):
+                        # Unchanged legacy echo: leave any existing override
+                        # alone and never create or project a new one.
+                        result.applied.append(name)
                         continue
                     override_value = value
             previous_override_values.setdefault(

@@ -29,6 +29,11 @@ REFRACTORY_STATUS_RETIRED_ERROR = (
 REFRACTORY_STATUS_INVALID_ERROR = 'Select a recognized refractory status.'
 
 
+def is_retired_refractory_status(value):
+    """Whether ``value`` is the retired legacy Multi-Refractory spelling."""
+    return isinstance(value, str) and value in RETIRED_REFRACTORY_STATUSES
+
+
 def refractory_status_error(value, stored_value=None):
     """Return an error message for a refractory-status write, or ``None``.
 
@@ -40,7 +45,7 @@ def refractory_status_error(value, stored_value=None):
         return None
     if value in REFRACTORY_STATUSES:
         return None
-    if isinstance(value, str) and value in RETIRED_REFRACTORY_STATUSES:
+    if is_retired_refractory_status(value):
         if stored_value == value:
             return None
         return REFRACTORY_STATUS_RETIRED_ERROR

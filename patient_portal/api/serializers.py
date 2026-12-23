@@ -798,6 +798,12 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         from omop_core.services.genomics_catalog import canonicalize_fields
         data = canonicalize_fields(data)
         validated = super().to_internal_value(data)
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        if is_retired_refractory_status(validated.get('treatment_refractory_status')):
+            # The validator admits this only as an unchanged echo of a stored
+            # legacy value. Leave it out of the validated edit set so neither
+            # projection nor override handling treats it as a new write.
+            validated.pop('treatment_refractory_status', None)
         self._source_pairs = set()
         self._derived_from_pair = set()
         if pair in validated:
@@ -1007,14 +1013,23 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                                         previous=self.instance.medication_contexts or {})
 
     def _update_nonclinical(self, instance, validated_data):
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        touched_in_serializer = False
         if 'medication_contexts' in validated_data:
             from omop_core.services.medication_context import merge_contexts
             instance.medication_contexts = merge_contexts(
                 instance.medication_contexts or {}, validated_data.pop('medication_contexts'))
+            touched_in_serializer = True
         overrides = dict(instance.therapy_overrides or {})
         for field in ('relapse_count', 'treatment_refractory_status'):
             if field in validated_data:
                 value = validated_data[field]
+                if field == 'treatment_refractory_status' and is_retired_refractory_status(value):
+                    # The validator admits this only as an unchanged echo of a
+                    # stored legacy value. Treat it as a no-op: do not create
+                    # or rewrite an override, project a fact, or pin the value.
+                    validated_data.pop(field)
+                    continue
                 if value in (None, ''):
                     overrides.pop(field, None)
                     if field == 'relapse_count':
@@ -1022,6 +1037,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                 else:
                     overrides[field] = value
         instance.therapy_overrides = overrides
+        if not validated_data and not touched_in_serializer:
+            return instance
         return super().update(instance, validated_data)
 
     def get_fields(self):

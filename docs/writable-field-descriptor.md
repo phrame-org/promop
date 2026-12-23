@@ -170,7 +170,8 @@ localized strings (CB) uses those first and falls back to `patient_copy`, then
   list `Unknown`, `Not Refractory`, `Primary Refractory` and `Secondary
   Refractory`; the retired legacy value `Multi-Refractory` is no longer offered
   or accepted for new writes. A stored legacy value remains readable (and an
-  unchanged round-trip is accepted), and matches as refractory downstream.
+  unchanged round-trip is accepted as a no-op), and matches as refractory
+  downstream.
 - `ethnicity` is **not** an alias of `race`, and race is not aliased to it.
   They are separate OMOP concepts. The matcher maps `race` to the legacy ULN
   vocabulary at its own surface; see cancerbot-org/cancerbot#5777.
