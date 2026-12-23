@@ -515,7 +515,10 @@ def test_revision_without_primary_diagnosis_uses_submission_catalog(
         'line': 1, 'disease': 'Breast Cancer',
         'regimen': {'answer': 'treatment', 'labels': {'chemo': 'Chemo'}},
         'start_date': 'started', 'end_date': 'ended',
-        'outcome': {'answer': 'response', 'values': {'complete': 'VGPR'}},
+        'outcome': {
+            'answer': 'response',
+            'values': {'complete': 'VGPR', 'not_assessed': 'PD'},
+        },
     }]
     monkeypatch.setattr(srm, 'mapping_for', lambda *args: mapping)
     answers = {
@@ -531,10 +534,12 @@ def test_revision_without_primary_diagnosis_uses_submission_catalog(
         person=record.person, observation_event_id=episode.pk,
         observation_source_value='LOT-1-outcome')
     assert observation.value_as_string == 'Very Good Partial Response'
+    observation.value_as_string = 'Progressive Disease'
+    observation.save(update_fields=['value_as_string'])
     previous = {key: value for key, value in answers.items() if key != 'response'}
     revision = revision_answers(record.person_id, DEFINITION, previous)
     assert {key: revision[key] for key in previous} == previous
-    assert revision['response'] == answers['response']
+    assert revision['response'] == {'option': 'not_assessed'}
 
 
 def test_a_refused_line_leaves_the_rest_of_the_response(mapped, patient, django_capture_on_commit_callbacks):
