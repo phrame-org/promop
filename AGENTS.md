@@ -1434,9 +1434,14 @@ Oura and WHOOP rows (0406).
   - **The store stands on every other day**: an Apple Watch has no other way in, and the
     days before a device was connected are still the phone's own.
   - **Which row is whose** is the inventory's vocabulary and the wearable type concept,
-    in the derivation as in the chart. The derivation reads the inventory only for a
-    patient with a row spelled like a store's (`HK...`, `...Record`) or with both halves
-    of a day's energy. A row no device holds, a hospital's included, displaces nothing.
+    in the derivation as in the chart, never the spelling of a source value (a store's
+    code can be any an approved mapping names). The derivation reads the inventory once
+    per refresh, and only when an importer wrote one of the rows
+    (`_wearable_device_owner`; the provisional pass's views share the read). A row no
+    device holds, a hospital's included, displaces nothing.
+  - **A connected device's partial day stands too**: a watch synced at noon, or worn for
+    one workout, is that day's figure even where the store's is larger, until the device
+    sends more.
   - **Accepted and proposed rows are judged apart.** A store's accepted rows give way to
     a connected device's accepted ones, which are what the stored value reads; a device
     whose mapping is still a proposal displaces only the store's proposed rows.
@@ -1474,8 +1479,7 @@ Oura and WHOOP rows (0406).
   holds are the `derived` source ("Active + basal"). The two halves are never taken from two devices: where several
   devices have both, the larger sum stands, and a day no single device has both for is
   not derived. The device is the one that holds the row's code in the patient's inventory,
-  and only an importer's row is a device's: the chart's own rule (`source_devices`), read
-  by the derivation only for a patient with both halves, since the spelling of a source
+  and only an importer's row is a device's: the chart's own rule (`source_devices`), since the spelling of a source
   value cannot put a device's two metrics together. Rows no device holds are one group. A device's newest day with either half is not a
   day yet: it was synced part way through, and is whole only once that device has sent a
   later day, so a patient's first day of energy gives no total and the value trails the

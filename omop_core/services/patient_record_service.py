@@ -696,6 +696,11 @@ class OmopSnapshot:
     trace: dict | None = dataclasses.field(default=None, compare=False)
     # Per-refresh memo of the LOINC → lab field routing (``_lab_routing``).
     lab_routing_cache: dict = dataclasses.field(default_factory=dict, compare=False)
+    # Per-refresh memo of which device holds each wearable code in the patient's
+    # inventory (``_wearable_device_owner``). It does not depend on which rows a
+    # snapshot holds, so the provisional pass's views share it (``dataclasses.replace``
+    # keeps the dict) and the inventory is read once however often they are derived.
+    wearable_owner_cache: dict = dataclasses.field(default_factory=dict, compare=False)
 
 
 def _trace(snapshot: OmopSnapshot, field: str, *rows) -> None:
@@ -5723,6 +5728,22 @@ def recompute_formula_field(field_formula) -> int:
     return updated
 
 
+def _wearable_device_owner(person: Person, snapshot: OmopSnapshot = None) -> dict:
+    """``wearable_metric_series.source_devices(person)``, read once per refresh.
+
+    The provisional pass derives the wearable fields again for each group of
+    proposed codes, over views of one snapshot; the memo on the snapshot keeps
+    that to one read of the inventory.
+    """
+    from omop_core.services.wearable_metric_series import source_devices
+    cache = getattr(snapshot, 'wearable_owner_cache', None)
+    if cache is None:
+        return source_devices(person)
+    if 'owner' not in cache:
+        cache['owner'] = source_devices(person)
+    return cache['owner']
+
+
 def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     """Derive 30-day wearable summaries from OMOP Measurement/Observation rows."""
     snapshot = snapshot or _build_snapshot(person)
@@ -5807,15 +5828,13 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # metric the store's rows of that day are a copy of it, or an inflated one,
     # and are not read. The device is the one that holds the row's code in the
     # patient's inventory, and only an importer's row is a device's: the chart's
-    # own rule (``wearable_metric_series``). Read only for a patient with a row
-    # spelled like a store's, or with both halves of a day's energy: one query,
-    # and none for the rest.
+    # own rule (``wearable_metric_series``), and never the spelling of a source
+    # value: a store's code can be any an approved mapping names. Read only when
+    # an importer wrote one of the rows, once per refresh: one query, and none
+    # for a patient whose wearable codes all came from somewhere else.
     device_owner = {}
-    if (any(_wearable_device(row[2]) in _HEALTH_STORE_DEVICES
-            for rows in rows_by_code.values() for row in rows)
-            or all(rows_by_code.get(WEARABLE_FIELD_CODES[half]) for half in ('active_energy', 'basal_energy'))):
-        from omop_core.services.wearable_metric_series import source_devices
-        device_owner = source_devices(person)
+    if any(row[4] == WEARABLE_TYPE_CONCEPT_ID for rows in rows_by_code.values() for row in rows):
+        device_owner = _wearable_device_owner(person, snapshot)
 
     def _held_by(table, source_value, type_concept_id):
         """The device vocabulary a row is filed under, or None for a row no device holds."""
@@ -6218,10 +6237,6 @@ def _wearable_device(source_value) -> str:
         return 'android'
     return value
 
-
-# What ``_wearable_device`` calls a row spelled like a phone's health store's
-# (Apple Health, Health Connect): the patients whose inventory is worth reading.
-_HEALTH_STORE_DEVICES = frozenset({'apple', 'android'})
 
 # The rows of a metric no device holds in the patient's inventory, as one group.
 _UNHELD_DEVICE = 'other'
