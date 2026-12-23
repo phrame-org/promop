@@ -222,7 +222,8 @@ class TherapyLineViewSet(viewsets.ViewSet):
         payload['person'] = episode.person_id
         payload['line_number'] = episode.episode_number
         from omop_core.services.client_timezone import use_request_timezone
-        serializer = TherapyLineWriteSerializer(data=payload, partial=True)
+        serializer = TherapyLineWriteSerializer(
+            data=payload, partial=True, context={'episode': episode})
         with use_request_timezone(request):
             serializer.is_valid(raise_exception=True)
         return self._write(

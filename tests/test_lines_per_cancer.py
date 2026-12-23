@@ -162,6 +162,72 @@ def test_the_record_s_flat_therapy_fields_stay_the_primary_cancer_s():
     assert list(primary_lines(person).values_list('episode_number', flat=True)) == [1]
 
 
+def test_outcome_catalog_follows_the_submitted_line_cancer():
+    drugs = _concepts()
+    person = _patient()
+    staff = get_user_model().objects.create_user(
+        email='lot-editor-post@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    refused = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2019-06-01',
+        'drugs': [_drug(drugs, 'bicalutamide')], 'disease': PROSTATE, 'outcome': 'MR',
+    }, format='json')
+    assert refused.status_code == 400, refused.data
+    assert 'outcome' in refused.data
+    assert not Episode.objects.filter(person=person).exists()
+
+    PatientRecord.objects.filter(person=person).update(
+        disease=PROSTATE, disease_slug=disease_slug(PROSTATE))
+    accepted = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2024-04-01',
+        'drugs': [_drug(drugs, 'lenalidomide')], 'disease': MYELOMA, 'outcome': 'MR',
+    }, format='json')
+    assert accepted.status_code == 201, accepted.data
+    episode_id = accepted.data['episode_id']
+    assert Observation.objects.get(
+        person=person, observation_event_id=episode_id,
+        observation_source_value='LOT-1-outcome',
+    ).value_as_string == 'Minimal Response'
+
+
+def test_editing_a_line_validates_outcome_against_its_own_cancer():
+    drugs = _concepts()
+    person = _patient()
+    staff = get_user_model().objects.create_user(
+        email='lot-editor-patch@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    prostate = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2019-06-01',
+        'drugs': [_drug(drugs, 'bicalutamide')], 'disease': PROSTATE, 'outcome': 'Complete Response',
+    }, format='json')
+    assert prostate.status_code == 201, prostate.data
+    refused = client.patch(
+        f"/api/v1/therapy-lines/{prostate.data['episode_id']}/",
+        {'outcome': 'MR'}, format='json')
+    assert refused.status_code == 400, refused.data
+    assert 'outcome' in refused.data
+
+    PatientRecord.objects.filter(person=person).update(
+        disease=PROSTATE, disease_slug=disease_slug(PROSTATE))
+    myeloma = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2024-04-01',
+        'drugs': [_drug(drugs, 'lenalidomide')], 'disease': MYELOMA, 'outcome': 'Stable Disease',
+    }, format='json')
+    assert myeloma.status_code == 201, myeloma.data
+    episode_id = myeloma.data['episode_id']
+    accepted = client.patch(
+        f'/api/v1/therapy-lines/{episode_id}/', {'outcome': 'MR'}, format='json')
+    assert accepted.status_code == 200, accepted.data
+    assert Observation.objects.get(
+        person=person, observation_event_id=episode_id,
+        observation_source_value='LOT-1-outcome',
+    ).value_as_string == 'Minimal Response'
+
+
 def test_editing_a_line_by_id_never_touches_another_cancers_line_with_the_same_number():
     drugs = _concepts()
     person = _patient()

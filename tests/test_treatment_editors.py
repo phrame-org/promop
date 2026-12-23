@@ -470,6 +470,8 @@ def test_death_correction_preserves_imported_death_and_prior_day_assertions(edit
     ('Chronic Lymphocytic Leukemia', 'MR', False, None),
     ('Mantle Cell Lymphoma', 'MR', False, None),
     ('Breast Cancer', 'MR', False, None),
+    ('Diffuse Large B-Cell Lymphoma', 'MR', False, None),
+    ('Unknown Disease', 'MR', False, None),
 ])
 def test_line_outcome_is_validated_for_patient_disease(editor, catalog, disease, outcome, valid, normalized):
     from patient_portal.api.serializers import TherapyLineWriteSerializer

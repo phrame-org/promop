@@ -18,7 +18,7 @@ from omop_core.services.mappings import (
     CONCEPT_EHR_TYPE,
     CONCEPT_TREATMENT_REGIMEN,
 )
-from omop_core.services.patient_form import apply_patient_form_patch
+from omop_core.services.patient_form import apply_patient_form_patch, patient_form_descriptors
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from omop_oncology.models import Episode
 from tests.factories import (
@@ -276,6 +276,22 @@ def test_minimal_response_is_an_mm_outcome_alias(patient):
     assert not result.rejected, result.rejected
     assert set(result.applied) == {'later_therapy', 'later_date', 'later_outcome'}
     assert _record(patient).later_outcome == 'Minimal Response'
+
+
+def test_shared_form_outcome_options_follow_the_patient_disease(patient):
+    record = _record(patient)
+    descriptor = build_writable_field_descriptor()
+    myeloma = patient_form_descriptors(descriptor, record=record)
+    for field in ('first_line_outcome', 'second_line_outcome', 'later_outcome'):
+        assert 'Minimal Response' in {
+            option['value'] for option in myeloma[field]['options']}
+
+    record.disease = 'Follicular lymphoma'
+    follicular = patient_form_descriptors(descriptor, record=record)
+    for field in ('first_line_outcome', 'second_line_outcome', 'later_outcome'):
+        values = {option['value'] for option in follicular[field]['options']}
+        assert 'Minimal Response' not in values
+        assert 'Partial Response' in values
 
 
 def test_a_refused_line_rolls_back_the_rest_of_the_native_patch(patient):

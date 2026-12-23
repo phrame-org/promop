@@ -19,6 +19,30 @@ def outcome_aliases(disease: str | None) -> dict[str, str]:
     }
 
 
+def _outcome_disease(attrs, record, context):
+    """The cancer whose outcome catalog validates this therapy line.
+
+    A new line names its cancer in ``disease`` or defaults to the patient's
+    primary cancer. An existing line keeps the cancer of its Disease Episode,
+    which is also what the writer uses when editing that line; the primary
+    record may have changed since the line was filed.
+    """
+    episode = context.get('episode') if context else None
+    if episode is not None:
+        if episode.episode_parent_id:
+            from omop_core.services.disease_episodes import slug_of
+            from omop_oncology.models import Episode
+
+            parent = Episode.objects.filter(
+                episode_id=episode.episode_parent_id,
+            ).only('episode_source_value').first()
+            slug = slug_of(parent) if parent is not None else ''
+            if slug:
+                return slug
+        return record.disease if record is not None else ''
+    return attrs.get('disease') or (record.disease if record is not None else '')
+
+
 class TherapyLineDrugSerializer(serializers.Serializer):
     """One drug given in a line, named by concept."""
 
@@ -104,7 +128,8 @@ class TherapyLineWriteSerializer(serializers.Serializer):
             )
         if attrs.get('outcome'):
             record = PatientRecord.objects.filter(person=attrs['person']).first()
-            aliases = outcome_aliases(record.disease if record else '')
+            disease = _outcome_disease(attrs, record, self.context)
+            aliases = outcome_aliases(disease)
             value = attrs['outcome']
             if value not in aliases:
                 # Preserve legacy values on a no-op edit; new selections must

@@ -646,6 +646,22 @@ def patient_form_descriptors(descriptor=None, *, readable_fields=None, writable=
             entry.update(writable=False, read_only_for_caller=True,
                          reason='Editing is not available for this patient in the current session.')
         result[name] = entry
+    if record is not None:
+        outcome_fields = [
+            name for name in (
+                'first_line_outcome', 'second_line_outcome', 'later_outcome',
+            )
+            if name in result and 'options' in result[name]
+        ]
+        if outcome_fields:
+            from omop_core.services.treatment_catalog import outcomes_for_disease
+
+            options = [
+                {'value': row['value'], 'label': row['label']}
+                for row in outcomes_for_disease(getattr(record, 'disease', None) or '')
+            ]
+            for name in outcome_fields:
+                result[name] = {**result[name], 'options': options}
     if record is not None and include_latest_dates:
         _attach_latest_fact_dates(record, result)
     return result
