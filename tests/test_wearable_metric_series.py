@@ -911,6 +911,97 @@ def test_a_row_no_device_holds_does_not_displace_a_health_store(world):
     assert [d['value'] for d in body['days']] == [9000] and body['superseded'] == []
 
 
+def test_a_hospital_row_spelled_like_a_connected_devices_code_does_not_displace_it(world):
+    """Garmin holds ``steps``, but this row is a hospital's: only an importer's row is a device's."""
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=9000, source=HK_STEPS)
+    observation(w, steps, DAY, value=100, source='steps', type_id=HOSPITAL_TYPE_ID)
+    assert stored_steps(w) == 9000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [d['value'] for d in body['days']] == [9000] and body['superseded'] == []
+
+
+def test_a_health_store_is_known_by_the_inventory_not_by_how_its_code_is_spelled(world):
+    """An approved Health Connect mapping's own code is the store's code, whatever it looks like."""
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'HealthConnect', 'phone_step_total')
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=6000, source='steps')
+    device_obs(w, steps, DAY, value=20000, source='phone_step_total')
+    assert stored_steps(w) == 6000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [d['value'] for d in body['days']] == [6000]
+    assert body['superseded'] == [{'source': 'HealthConnect', 'label': 'Health Connect', 'days': 1}]
+
+
+def test_a_health_stores_proposed_reading_gives_way_to_a_connected_devices(world):
+    """On the proposed side a connected device's day covers the store's, accepted or proposed."""
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Oura', 'oura_steps')
+    hold(w, 'HealthConnect', 'StepsRecord')
+    steps = w['steps'].concept_id
+    earlier = DAY - timedelta(days=1)
+    device_obs(w, steps, DAY, value=6000, source='steps')                       # accepted
+    observation(w, steps, earlier, value=5000, source='oura_steps',
+                type_id=WEARABLE_TYPE_CONCEPT_ID, confidence=70)                 # proposed
+    for day in (DAY, earlier):
+        observation(w, steps, day, value=20000, source='StepsRecord',
+                    type_id=WEARABLE_TYPE_CONCEPT_ID, confidence=70)
+    assert stored_steps(w) == 6000
+    anchor(w)
+    body = get(w, 'staff', 'median_daily_steps_30d').json()
+    assert [(d['date'], d['value'], d['status']) for d in body['days']] == [
+        ('2026-11-19', 5000, 'provisional'), ('2026-11-20', 6000, 'accepted')]
+    assert 'HealthConnect' not in [s['source'] for s in body['sources']]
+
+
+def test_the_inventory_is_read_once_for_a_refresh_and_the_views_made_of_it(world):
+    """The provisional pass derives the wearable fields per group of proposed codes, over
+    views of one snapshot: they share the one read of which device holds which code."""
+    import dataclasses
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from omop_core.services.patient_record_service import _build_snapshot, _get_wearable_data
+    w = world
+    hold(w, 'Garmin', 'steps')
+    hold(w, 'Apple', HK_STEPS)
+    steps = w['steps'].concept_id
+    device_obs(w, steps, DAY, value=6000, source='steps')
+    device_obs(w, steps, DAY, value=20000, source=HK_STEPS)
+    snapshot = _build_snapshot(w['person'])
+    view = dataclasses.replace(snapshot, genomics_cache={})
+    with CaptureQueriesContext(connection) as queries:
+        first = _get_wearable_data(w['person'], snapshot)
+        again = _get_wearable_data(w['person'], view)
+    inventory = [q for q in queries.captured_queries if 'patient_source_code' in q['sql']]
+    assert len(inventory) == 1
+    assert first['median_daily_steps_30d'] == again['median_daily_steps_30d'] == 6000
+
+
+def test_no_inventory_is_read_for_wearable_codes_no_importer_wrote(world):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from omop_core.services.patient_record_service import _build_snapshot, _get_wearable_data
+    w = world
+    observation(w, w['steps'].concept_id, DAY, value=4000, source='hospital-steps', type_id=HOSPITAL_TYPE_ID)
+    snapshot = _build_snapshot(w['person'])
+    with CaptureQueriesContext(connection) as queries:
+        data = _get_wearable_data(w['person'], snapshot)
+    assert not [q for q in queries.captured_queries if 'patient_source_code' in q['sql']]
+    assert data['median_daily_steps_30d'] == 4000
+
+
 def test_a_proposed_reading_does_not_displace_a_health_stores_accepted_one(world):
     """The stored value reads accepted rows alone, so a device whose mapping is still a
     proposal has not reported the day as far as it is concerned."""
