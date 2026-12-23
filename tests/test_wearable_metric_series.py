@@ -855,7 +855,7 @@ def test_a_health_store_stands_for_the_days_no_connected_device_reported(world):
 
 
 def test_a_health_store_alone_is_read_as_before(world):
-    """An Apple Watch has no other way in: with no connected device the store is the source."""
+    """With no connected device the store is the source: an iPhone's own count, say."""
     w = world
     hold(w, 'Apple', HK_STEPS)
     device_obs(w, w['steps'].concept_id, DAY, value=9000, source=HK_STEPS)

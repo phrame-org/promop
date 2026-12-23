@@ -63,6 +63,37 @@ def test_the_watchs_part_of_a_batch_is_its_own_records_of_what_a_watch_measures(
     assert spans == ()
 
 
+def test_a_workout_recorded_on_the_watch_is_the_watchs_whichever_app_ran_it():
+    def workout(sid, start, end, source):
+        return {'id': sid, 'type': 'running', 'startDate': start, 'endDate': end, 'source': source,
+                'values': [{'type': 'duration', 'value': 60, 'unit': 's'}]}
+    batch = read(workouts=[
+        workout('a', '2026-11-20T08:00:00Z', '2026-11-20T08:20:00Z', WATCH),
+        # An app on the watch: its samples are its own, its session is the watch's.
+        workout('b', '2026-11-20T17:00:00Z', '2026-11-20T18:00:00Z',
+                {'appId': 'com.example.runner', 'deviceModel': 'Watch7,3', 'deviceType': 'watch'}),
+        # Copied into Health from an app's own cloud, by the phone.
+        workout('c', '2026-11-20T12:00:00Z', '2026-11-20T12:30:00Z',
+                {'appId': 'com.example.runner', 'deviceModel': 'iPhone16,1', 'deviceType': 'phone'}),
+    ])
+    readings, _spans = ow.watch_part(batch)
+    assert sorted((r.metric_key, r.value) for r in readings) == [
+        ('workout_count', 1.0), ('workout_count', 1.0), ('workout_minutes', 20.0), ('workout_minutes', 60.0)]
+    # A step sample from that app on the watch is still the app's.
+    steps = read([record(value=900, source={'appId': 'com.example.runner', 'deviceType': 'watch'})])
+    assert ow.watch_part(steps)[0] == []
+
+
+def test_a_watch_code_names_its_metric_on_the_source_codes_tab():
+    assert wearable_rows._metric_of('AppleWatch', 'watch_steps', {}, {}, {}) == 'steps'
+    assert wearable_rows._metric_of('AppleWatch', 'watch_sleep_rem_duration', {}, {}, {}) == 'sleep_rem_duration'
+
+
+def test_walking_heart_rate_is_not_the_watchs_because_no_sync_sends_it():
+    assert 'walking_hr_avg' not in APPLE_WATCH_METRICS
+    assert 'watch_walking_hr_avg' not in {metric[0] for metric in seed.WATCH_METRICS}
+
+
 def test_a_nights_sleep_is_the_watchs_when_the_watch_recorded_it():
     def stage(name, start, end, source):
         return {'id': f'{name}-{start}', 'stage': name, 'startDate': start, 'endDate': end, 'source': source}

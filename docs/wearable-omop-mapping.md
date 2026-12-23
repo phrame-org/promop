@@ -974,7 +974,12 @@ separately:
 - Each watch code is seeded as the twin of the Apple row for the same metric:
   same destination, unit, category, measure class, metric key and status.
 - The watch's days are counted, closed and written by the rules the phone's
-  days follow. Only records synced after this shipped are counted for it.
+  days follow. Only records synced after this shipped are counted for it, and
+  the watch never begins a day the phone's count already holds its records
+  for: that day stays Apple Health's.
+- A workout needs only the watch hardware, whichever app recorded it.
+- Apple Exercise Time does not reach the watch yet: the phone app sends it
+  without the SDK's `source`.
 
 ### Beside the file uploads
 

@@ -37331,6 +37331,46 @@ class OpenWearablesEndpointTest(TestCase):
         self._sync(tokens, later)
         self.assertEqual(float(self._step_rows()['watch_steps']), 2200.0)
 
+    def test_a_day_the_phone_already_holds_the_watchs_records_for_is_not_begun_by_the_watch(self):
+        """The day this shipped: the morning was counted for Apple Health alone. The watch's
+        day would be the afternoon only, and Apple Health gives way to the watch."""
+        from omop_core.models import OpenWearablesDay
+        tokens = self._connect()
+        with mock.patch('omop_core.services.open_wearables.watch_part', return_value=([], ())):
+            self._sync(tokens, self._sourced_steps(self.WATCH, 6000, tag='morning'))
+        afternoon, _used = self._sync(tokens, self._sourced_steps(self.WATCH, 3000, tag='afternoon'))
+        self.assertNotIn('watch_days_written', afternoon.json())
+        self.assertEqual({code: float(value) for code, value in self._step_rows().items()},
+                         {'HKQuantityTypeIdentifierStepCount': 9000.0})
+        self.assertFalse(OpenWearablesDay.objects.filter(connection__person=self.person, device_type='watch').exists())
+        # The next day is the watch's from its first record.
+        tomorrow = self.day + timedelta(days=1)
+        records = [{**record, 'id': f'next-{index}', 'source': self.WATCH}
+                   for index, record in enumerate(self._steps_records(2500, day=tomorrow))]
+        after, _used = self._sync(tokens, records)
+        self.assertEqual(after.json()['watch_days_written'], 1)
+        self.assertEqual(
+            list(OpenWearablesDay.objects.filter(connection__person=self.person, device_type='watch')
+                 .values_list('day', 'total')), [(tomorrow, 2500.0)])
+
+    def test_the_watch_begins_a_day_the_phone_began_from_other_sources(self):
+        tokens = self._connect()
+        self._sync(tokens, self._sourced_steps(self.IPHONE, 4000, tag='p'))
+        later, _used = self._sync(tokens, self._sourced_steps(self.WATCH, 1200, tag='w'))
+        self.assertEqual(later.json()['watch_days_written'], 1)
+        self.assertEqual(float(self._step_rows()['watch_steps']), 1200.0)
+
+    def test_a_watch_record_for_a_day_the_phone_has_closed_begins_no_watch_day(self):
+        from omop_core.models import OpenWearablesDay
+        tokens = self._connect()
+        with mock.patch('omop_core.services.open_wearables.watch_part', return_value=([], ())):
+            self._sync(tokens, self._sourced_steps(self.IPHONE, 4000, tag='p'))
+        OpenWearablesDay.objects.filter(connection__person=self.person).update(closed=True)
+        late, _used = self._sync(tokens, self._sourced_steps(self.WATCH, 700, tag='late'))
+        self.assertEqual(late.json()['late'], 1)
+        self.assertNotIn('watch_days_written', late.json())
+        self.assertEqual(set(self._step_rows()), {'HKQuantityTypeIdentifierStepCount'})
+
     def test_only_apples_own_recording_on_watch_hardware_is_the_watchs(self):
         tokens = self._connect()
         app_on_watch = {**self.WATCH, 'appId': 'com.example.runner'}

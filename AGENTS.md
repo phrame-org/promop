@@ -2613,11 +2613,17 @@ redirect that would add one.
     begins `com.apple.`) on watch hardware, as the SDK names it (`deviceType` `watch`, or
     `deviceModel` beginning `Watch`, which is HealthKit's product type). Not an app that
     runs on the watch and writes its own samples, not what the Oura app or Garmin Connect
-    wrote into Health, and never by the source's name, which the wearer chooses.
+    wrote into Health, and never by the source's name, which the wearer chooses. A
+    **workout** needs only the watch hardware (`_on_watch_hardware`): a session recorded on
+    the watch is the watch's whichever app ran it, and an app that copies a workout in from
+    its own cloud does so from the phone.
   - **Which metrics.** `APPLE_WATCH_METRICS` (`mappings.py`): what a watch records. Walking
     speed, step length, double support and asymmetry are the phone's, and weight, BMI, body
     fat, height, waist, blood pressure and body temperature come from other hardware,
-    whatever the record names.
+    whatever the record names. Walking heart rate is not in it: no sync sends it.
+    **Exercise minutes are in it but do not arrive yet**: the phone app sends Apple Exercise
+    Time itself, with no `source`, so those records are Apple Health's alone until the app
+    sends the SDK's `source` with them (phrame-org/WearableApp, `ExerciseSender.swift`).
   - **How.** `_ingest` counts a batch for the phone as before, then `watch_part(batch)`
     again into `OpenWearablesDay` rows of device `watch`, by every rule the phone's days
     follow (record keys, one source's total, closed days), and writes them through the
@@ -2635,6 +2641,12 @@ redirect that would add one.
     which hardware wrote them, so the watch's history starts at the first sync with this
     code (HealthKit sends a record once, unless the phone is disconnected and connected
     again). An `export.zip` upload is not split by hardware.
+  - **The watch never begins a day part way through** (`watch_days_to_count`, run before the
+    phone's own count of the batch). Its day has to hold every record it wrote that day,
+    since Apple Health gives way to it. A metric and day the phone's count already holds
+    this watch's records for (by `by_source`), or has closed, with no watch day beside it,
+    is left to Apple Health: the day this shipped, and a record that arrives late. A day
+    both begin in one batch, or one the phone began from other sources, is the watch's.
   - **A day the watch was worn briefly is the watch's short day**: on that day Apple Health
     gives way to it, an iPhone's larger count included, unless another connected device
     reported more (the larger device's day stands, #3023).

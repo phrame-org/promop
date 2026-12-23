@@ -415,6 +415,20 @@ def _from_watch(record) -> bool:
     app = source.get('appId')
     if not isinstance(app, str) or not app.strip().lower().startswith('com.apple.'):
         return False
+    return _on_watch_hardware(record)
+
+
+def _on_watch_hardware(record) -> bool:
+    """Whether a record names watch hardware, whichever app wrote it.
+
+    Enough for a workout: one recorded on the watch is the watch's session
+    whichever app ran it, and an app that copies a workout into Health from
+    its own cloud does so from the phone. Not enough for a sample: an app on
+    the watch writes its own count of the same steps.
+    """
+    source = record.get('source')
+    if not isinstance(source, dict):
+        return False
     kind, model = source.get('deviceType'), source.get('deviceModel')
     return ((isinstance(kind, str) and kind.strip().lower() == 'watch')
             or (isinstance(model, str) and model.strip().lower().startswith('watch')))
@@ -587,8 +601,9 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         key = self._key(record, 'workout', start, end, minutes)
-        self._keep(Reading('workout_minutes', day, key, minutes, *_who(record)))
-        self._keep(Reading('workout_count', day, key, 1.0, *_who(record)))
+        who = _source(record), _on_watch_hardware(record)
+        self._keep(Reading('workout_minutes', day, key, minutes, *who))
+        self._keep(Reading('workout_count', day, key, 1.0, *who))
         draft = workouts.from_phone(record, self.device_type)
         if draft is not None:
             self.workouts.append(draft)
@@ -686,6 +701,56 @@ def watch_part(batch):
     readings = [reading for reading in batch.readings
                 if reading.watch and reading.metric_key in APPLE_WATCH_METRICS]
     return readings, tuple(span for span in batch.spans if span.watch)
+
+
+def watch_days_to_count(connection, readings, spans):
+    """*readings* and *spans* (``watch_part``) less the days the watch cannot begin (#3390).
+
+    The watch's day for a metric has to hold every record the watch wrote
+    that day, or it is a part of the day that reads as the whole of it: Apple
+    Health gives way to the watch (#3388). A day the phone's own count
+    already holds records of this watch's for, and the watch has no day for,
+    was begun before the watch's records were told apart (the deploy day, a
+    backfilled day, a record that arrives after its day was closed): the
+    watch's day would start from this batch alone. Such a day is left to
+    Apple Health. A day both begin in one batch, or one the phone began from
+    other sources, is the watch's from its first record.
+
+    Call before the phone's own ``apply_readings`` for the batch, which adds
+    these same records to the phone's days, inside its transaction.
+    """
+    from omop_core.models import OpenWearablesDay
+
+    wanted = defaultdict(set)       # (metric key, day) -> the sources that sent it
+    for reading in readings:
+        wanted[reading.metric_key, reading.day].add(reading.source)
+    for span in spans:
+        wanted[NIGHT_SPAN_KINDS[span.kind], span.night].add(span.source)
+    if not wanted:
+        return readings, spans
+    has_watch_day, phone_days = set(), {}
+    for device_type, metric_key, day, closed, count, by_source in OpenWearablesDay.objects.filter(
+            connection=connection, device_type__in=(APPLE, WATCH),
+            metric_key__in={metric for metric, _day in wanted}, day__in={day for _metric, day in wanted},
+    ).values_list('device_type', 'metric_key', 'day', 'closed', 'count', 'by_source'):
+        if device_type == WATCH:
+            has_watch_day.add((metric_key, day))
+        else:
+            phone_days[metric_key, day] = (closed, count, by_source if isinstance(by_source, dict) else {})
+
+    def begun_without_the_watch(key):
+        if key in has_watch_day or key not in phone_days:
+            return False
+        closed, count, by_source = phone_days[key]
+        if closed or (count and not by_source):     # closed, or counted before sources were kept
+            return True
+        return any((by_source.get(source) or [0, 0])[1] for source in wanted[key])
+
+    left = {key for key in wanted if begun_without_the_watch(key)}
+    if not left:
+        return readings, spans
+    return ([reading for reading in readings if (reading.metric_key, reading.day) not in left],
+            tuple(span for span in spans if (NIGHT_SPAN_KINDS[span.kind], span.night) not in left))
 
 
 #: Record types kept per connection in ``unrecognized_types``.

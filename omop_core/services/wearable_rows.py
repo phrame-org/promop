@@ -389,6 +389,8 @@ def _metric_of(vocabulary, source_code, apple, health_connect, mapping_metrics) 
         return source_code.removeprefix(WHOOP_CODE_PREFIX)
     if vocabulary == 'Apple':
         return apple.get(source_code, '')
+    if vocabulary == 'AppleWatch':
+        return source_code.removeprefix(WATCH_CODE_PREFIX)
     return mapping_metrics.get(source_code) or health_connect.get(source_code, '')
 
 

@@ -506,6 +506,9 @@ def _ingest(device, provider, device_type, batch):
             return None, None       # disconnected while this request was read
         if not record_permitted(person):
             return None, outcome    # the record is off: nothing is kept
+        # Before the phone's own count, which adds these records to its days: a day
+        # the phone already holds the watch's records for is not the watch's to begin.
+        watch_readings, watch_spans = open_wearables.watch_days_to_count(row, watch_readings, watch_spans)
         applied, result = write(row, person, device_type, readings, spans)
         watch_result = None
         if watch_readings or watch_spans:

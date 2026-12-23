@@ -558,11 +558,13 @@ WEARABLE_PHONE_UNITS = {key: row['unit'] for key, row in WEARABLE_PHONE_METRICS.
 # for it as a device of its own (``open_wearables.watch_part``, #3390). The
 # rest of what the Apple reader maps comes from the phone in a pocket (walking
 # speed, step length, double support, asymmetry) or from a scale, a cuff, a tape
-# or a thermometer, whatever hardware the record names.
+# or a thermometer, whatever hardware the record names. Walking heart rate is
+# not here: the SDK does not send it, so it reaches the server only in an
+# ``export.zip``, which is not split by hardware.
 APPLE_WATCH_METRICS = frozenset({
     'steps', 'active_minutes', 'distance', 'distance_cycling', 'flights_climbed',
     'active_energy', 'basal_energy',
-    'resting_hr', 'walking_hr_avg', 'heart_rate', 'heart_rate_min', 'heart_rate_max',
+    'resting_hr', 'heart_rate', 'heart_rate_min', 'heart_rate_max',
     'heart_rate_recovery_one_minute', 'hrv_sdnn', 'hrv_rmssd',
     'spo2', 'respiratory_rate', 'vo2_max', 'six_minute_walk_test_distance',
     'apple_sleeping_wrist_temperature',
