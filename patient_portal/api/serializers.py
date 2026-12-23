@@ -957,9 +957,11 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         return value
 
     def validate_treatment_refractory_status(self, value):
-        from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
-        if value not in (None, '') and value not in REFRACTORY_STATUSES:
-            raise serializers.ValidationError('Select a recognized refractory status.')
+        from omop_core.services.treatment_catalog import refractory_status_error
+        stored = getattr(self.instance, 'treatment_refractory_status', None)
+        error = refractory_status_error(value, stored)
+        if error:
+            raise serializers.ValidationError(error)
         return value
 
     validate_refractory_status = validate_treatment_refractory_status

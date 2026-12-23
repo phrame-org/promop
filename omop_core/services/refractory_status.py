@@ -17,8 +17,15 @@ clinical owner confirmed on 2026-12-08
 - MRD negativity is not a conventional response: any MRD line makes the
   status Unknown.
 - Otherwise lines with Stable or Progressive Disease are counted: 0 → Not
-  Refractory, 1 → Primary, 2 → Secondary, 3 → Multi-Refractory. The
-  disease-specific per-line rules (#5650, #5684) are not decided yet.
+  Refractory, 1 → Primary, 2 or more → Secondary. The disease-specific
+  per-line rules (#5650, #5684) are not decided yet.
+
+Multi-Refractory was removed as an exclusive overall status
+(cancerbot-org/cancerbot#6152): it describes multi-drug/class refractoriness,
+a separate aspect of the disease. Three or more refractory lines now derive
+Secondary Refractory. A legacy stored Multi-Refractory value (explicit
+override or display) remains readable and matches as refractory downstream;
+this function never emits it. New writes of the retired value are refused.
 
 Outcomes are matched in all three catalog spellings (code, value, label;
 ``treatment_catalog.OUTCOMES``), exactly. Known limitations, both predating
@@ -31,7 +38,7 @@ outcome on line 4 or later is not seen.
 """
 
 UNKNOWN = 'Unknown'
-LEVELS = ('Not Refractory', 'Primary Refractory', 'Secondary Refractory', 'Multi-Refractory')
+LEVELS = ('Not Refractory', 'Primary Refractory', 'Secondary Refractory')
 
 REFRACTORY_OUTCOMES = frozenset({
     'SD', 'Stable Disease', 'Stable Disease (SD)',
@@ -76,4 +83,7 @@ def refractory_status_from_lines(lines_count, slots):
         return UNKNOWN
     if any(outcome in NO_RESPONSE_OUTCOMES for outcome in outcomes):
         return UNKNOWN
-    return LEVELS[min(sum(1 for outcome in outcomes if outcome in REFRACTORY_OUTCOMES), SLOTS)]
+    return LEVELS[min(
+        sum(1 for outcome in outcomes if outcome in REFRACTORY_OUTCOMES),
+        len(LEVELS) - 1,
+    )]

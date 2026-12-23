@@ -22,6 +22,10 @@ def test_descriptor_advertises_the_overrides():
     assert descriptors['refractory_status']['writable'] is True
     assert descriptors['relapse_count']['writable'] is True
     assert [option['value'] for option in descriptors['refractory_status']['options']] == REFRACTORY_STATUSES
+    assert 'Multi-Refractory' not in REFRACTORY_STATUSES
+    assert 'Multi-Refractory' not in [
+        option['value'] for option in descriptors['refractory_status']['options']
+    ]
 
 
 def test_refractory_and_relapse_are_stored_as_overrides_and_survive_refresh():
@@ -51,7 +55,7 @@ def test_clearing_removes_the_override():
     person = PersonFactory()
     PatientRecordFactory(person=person)
     apply_patient_form_patch(
-        person, {'treatment_refractory_status': 'Multi-Refractory', 'relapse_count': 3},
+        person, {'treatment_refractory_status': 'Secondary Refractory', 'relapse_count': 3},
     )
 
     record, _ = apply_patient_form_patch(
@@ -281,3 +285,58 @@ def test_an_empty_descriptor_rejects_clinical_writes():
     assert 'relapse_count' in result.rejected
     record.refresh_from_db()
     assert 'relapse_count' not in (record.therapy_overrides or {})
+
+
+@pytest.mark.parametrize('field', ['refractory_status', 'treatment_refractory_status'])
+def test_retired_multi_refractory_cannot_be_written(field):
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person)
+    before = record.treatment_refractory_status
+
+    record, result = apply_patient_form_patch(person, {field: 'Multi-Refractory'})
+
+    assert field in result.rejected
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == before
+    assert 'treatment_refractory_status' not in (record.therapy_overrides or {})
+    assert 'Multi-Refractory' not in record.treatment_refractory_status
+
+
+def test_legacy_multi_refractory_override_stays_readable_and_survives_refresh():
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person,
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        therapy_overrides={'treatment_refractory_status': 'Multi-Refractory'},
+    )
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+
+    refreshed = refresh_patient_record(person)
+    assert refreshed.treatment_refractory_status == 'Multi-Refractory'
+    assert refreshed.therapy_overrides['treatment_refractory_status'] == 'Multi-Refractory'
+
+    from omop_core.services.patient_matching import MatchingPatient
+    assert MatchingPatient(refreshed).treatment_refractory_status == 'Multi-Refractory'
+
+    # A whole-form echo of the unchanged legacy value round-trips.
+    record, result = apply_patient_form_patch(person, {'refractory_status': 'Multi-Refractory'})
+    assert 'refractory_status' in result.applied
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides['treatment_refractory_status'] == 'Multi-Refractory'
+
+    # Replacing it with a current value works, and the retired value is refused
+    # again afterwards.
+    record, result = apply_patient_form_patch(person, {'refractory_status': 'Secondary Refractory'})
+    assert 'refractory_status' in result.applied
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Secondary Refractory'
+    assert record.therapy_overrides['treatment_refractory_status'] == 'Secondary Refractory'
+
+    record, result = apply_patient_form_patch(person, {'refractory_status': 'Multi-Refractory'})
+    assert 'refractory_status' in result.rejected
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Secondary Refractory'

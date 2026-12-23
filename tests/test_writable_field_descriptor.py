@@ -685,9 +685,16 @@ class TestSerializerFieldCoverage:
         assert read_only - set(descriptor) - _LIFECYCLE == {'patient_name'}
 
     def test_refractory_status_is_an_alias_of_its_canonical(self):
-        entry = build_writable_field_descriptor()['refractory_status']
+        from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
+
+        descriptor = build_writable_field_descriptor()
+        entry = descriptor['refractory_status']
         assert entry['writable'] is True
         assert entry['canonical'] == 'treatment_refractory_status'
+        for name in ('refractory_status', 'treatment_refractory_status'):
+            values = [option['value'] for option in descriptor[name]['options']]
+            assert values == REFRACTORY_STATUSES
+            assert 'Multi-Refractory' not in values
 
     @pytest.mark.parametrize('field', [
         'age', 'lines_of_therapy', 'name', 'person_id',

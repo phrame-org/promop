@@ -1433,13 +1433,20 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                         result.rejected[name] = '; '.join(exc.messages)
                         continue
             else:
-                from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
+                from omop_core.services.treatment_catalog import (
+                    REFRACTORY_STATUS_INVALID_ERROR, refractory_status_error,
+                )
                 if value in (None, ''):
                     override_value = None
-                elif value not in REFRACTORY_STATUSES:
-                    result.rejected[name] = f'Unknown refractory status: {value!r}.'
-                    continue
                 else:
+                    error = refractory_status_error(
+                        value, getattr(record, canonical, None))
+                    if error:
+                        result.rejected[name] = (
+                            f'Unknown refractory status: {value!r}.'
+                            if error == REFRACTORY_STATUS_INVALID_ERROR else error
+                        )
+                        continue
                     override_value = value
             previous_override_values.setdefault(
                 canonical, getattr(record, canonical, None))

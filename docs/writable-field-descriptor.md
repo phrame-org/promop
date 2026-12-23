@@ -166,7 +166,11 @@ localized strings (CB) uses those first and falls back to `patient_copy`, then
 - The trial catalog's legacy spelling `cytogenic_markers` (no second “t”) is
   an alias of `cytogenetic_markers`. The canonical is the read-only summary;
   individual findings are recorded in Genomics.
-- `refractory_status` is an alias of `treatment_refractory_status`.
+- `refractory_status` is an alias of `treatment_refractory_status`. Options
+  list `Unknown`, `Not Refractory`, `Primary Refractory` and `Secondary
+  Refractory`; the retired legacy value `Multi-Refractory` is no longer offered
+  or accepted for new writes. A stored legacy value remains readable (and an
+  unchanged round-trip is accepted), and matches as refractory downstream.
 - `ethnicity` is **not** an alias of `race`, and race is not aliased to it.
   They are separate OMOP concepts. The matcher maps `race` to the legacy ULN
   vocabulary at its own surface; see cancerbot-org/cancerbot#5777.
