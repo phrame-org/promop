@@ -8713,7 +8713,40 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
             })
             if config.get('visit_filter', True):
                 allowed.add('visit_occurrence_id')
+            allowed.add(self._keyset_param())
         return allowed
+
+    def _keyset_param(self):
+        """``<pk>__gt``, e.g. ``measurement_id__gt``: rows after an id (#3401).
+
+        Page-number paging skips a row when an earlier one is deleted between
+        two page requests, and a reader that diffs its read against the source
+        deletes what it missed. Paging by id returns every row that exists for
+        the whole read, whatever is inserted or deleted meanwhile.
+        """
+        return f'{self.queryset.model._meta.pk.name}__gt'
+
+    def _keyset_after(self):
+        """The ``<pk>__gt`` value as an int, None when absent; ValueError if bad."""
+        if not self.clinical_filter_fields:
+            return None
+        raw = self.request.query_params.get(self._keyset_param())
+        if raw is None:
+            return None
+        value = int(raw.strip())
+        if value < 0:
+            raise ValueError(raw)
+        return value
+
+    def list(self, request, *args, **kwargs):
+        try:
+            self._keyset_after()
+        except ValueError:
+            return Response(
+                {'detail': f'{self._keyset_param()} must be a non-negative integer.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -8806,6 +8839,14 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
         ordering = config.get('ordering')
         if filter_requested and ordering:
             qs = qs.order_by(*ordering)
+
+        # Last, so it overrides the date ordering above: a keyset read needs
+        # ascending ids, whatever else narrows it.
+        # Lists only: a bulk delete or update reads through get_queryset too.
+        after = self._keyset_after() if self.action == 'list' else None
+        if after is not None:
+            pk = qs.model._meta.pk.name
+            qs = qs.filter(**{f'{pk}__gt': after}).order_by(pk)
         return qs
 
 
