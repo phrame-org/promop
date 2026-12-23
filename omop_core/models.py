@@ -3825,10 +3825,14 @@ class OpenWearablesDay(models.Model):
     value is stored as patient data, so this keeps the running total and count
     and, while the day is open, the short key and value of each record counted
     (``seen``): a repeat is then harmless, and a record a Health Connect
-    writer updated in place moves the total by the difference. No record's
-    time is kept, except for the night's sleep spans (``sleep_awake``,
-    ``sleep_time_in_bed`` and the internal ``sleep_night_asleep``), whose
-    ``seen`` values are ``[start, end, source]`` so overlaps count once (#3309).
+    writer updated in place moves the total by the difference. A record's
+    time is kept in two cases. A summed metric's record from a named source is
+    ``[value, start, end, source tag]``, so that a sample its app deleted and
+    wrote again under a new id replaces the earlier one instead of adding to
+    it, which is then kept as ``[value, source tag]`` (#3394, ``apply_readings``). The
+    night's sleep spans (``sleep_awake``, ``sleep_time_in_bed`` and the
+    internal ``sleep_night_asleep``) are ``[start, end, source]``, so overlaps
+    count once (#3309).
 
     A day nothing more is expected for is closed (``close_idle_days``): its
     keys are dropped and later records for it are ignored, so the keys do not
@@ -3844,7 +3848,8 @@ class OpenWearablesDay(models.Model):
     count = models.PositiveIntegerField(default=0)
     seen = models.JSONField(default=dict, blank=True)
     #: ``{source: [total, count]}``: what each writer (iPhone, watch, a ring that
-    #: writes into Health) sent for the day. A cumulative metric's day value is
+    #: writes into Health) holds for the day: of the records that still count
+    #: (not the ones a later record replaced). A cumulative metric's day value is
     #: the largest of these, not their sum. A day counted before sources were
     #: kept is empty here, and its ``total`` stands.
     by_source = models.JSONField(default=dict, blank=True)

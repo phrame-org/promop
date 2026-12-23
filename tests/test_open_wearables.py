@@ -505,6 +505,222 @@ def test_the_query_count_does_not_grow_with_the_readings(connection, django_asse
         ow.apply_readings(connection, ow.APPLE, more)
 
 
+# ── One source cannot count the same moment twice (#3394) ───────────────────
+
+RING = 'com.example.ring|Ring'
+T0 = 1795197600      # 2026-11-20T18:00:00Z
+
+
+def timed(key, value, start=0, minutes=1, source=RING, metric='steps', day=date(2026, 11, 20)):
+    """A record of *source* covering *minutes* from *start* minutes after ``T0``."""
+    begin = T0 + int(start * 60)
+    return ow.Reading(metric, day, key, float(value), source, start=begin, end=begin + int(minutes * 60))
+
+
+def steps_of(applied):
+    return [sample.value for sample in applied.samples if sample.metric_key == 'steps']
+
+
+def test_a_reading_carries_the_seconds_its_record_covers():
+    batch = read(
+        [record(value=40, start='2026-11-20T18:00:00Z', end='2026-11-20T18:01:00Z'),
+         record(value=7, id='point', start='2026-11-20T18:05:00Z'),
+         {**record(value=9, id='no-end', start='2026-11-20T18:06:00Z'), 'endDate': None},
+         record(value=3, id='backwards', start='2026-11-20T18:07:00Z', end='2026-11-20T18:00:00Z')],
+        sleep=[stage('deep', '2026-11-20T01:00:00Z', '2026-11-20T02:00:00Z')],
+        workouts=[{'id': 'w', 'type': 'running', 'startDate': '2026-11-20T10:00:00Z',
+                   'endDate': '2026-11-20T10:30:00Z'}])
+    covered = {(r.metric_key, r.value): (r.start - T0, r.end - T0) for r in batch.readings}
+    assert covered[('steps', 40.0)] == (0, 60)
+    # No length, no end, or an end before the start: a point.
+    assert covered[('steps', 7.0)] == (300, 300)
+    assert covered[('steps', 9.0)] == (360, 360)
+    assert covered[('steps', 3.0)] == (420, 420)
+    night = T0 - 17 * 3600
+    assert {(r.metric_key, r.start, r.end) for r in batch.readings if r.metric_key.startswith('sleep')} == {
+        ('sleep_duration', night, night + 3600), ('sleep_deep_duration', night, night + 3600)}
+    assert {(r.metric_key, r.end - r.start) for r in batch.readings if r.metric_key.startswith('workout')} == {
+        ('workout_minutes', 1800), ('workout_count', 1800)}
+
+
+def test_samples_a_source_deleted_and_wrote_again_are_counted_once(connection):
+    """A ring's app rewrites its HealthKit samples as the ring syncs: new ids, the same minutes."""
+    first = ow.apply_readings(connection, ow.APPLE, [timed('a1', 30, 0), timed('a2', 50, 1), timed('a3', 20, 2)])
+    assert steps_of(first) == [100.0]
+    again = ow.apply_readings(connection, ow.APPLE, [timed('b1', 30, 0), timed('b2', 50, 1), timed('b3', 20, 2)])
+    assert steps_of(again) == [100.0]
+    assert (again.counted, again.repeated, again.late) == (3, 0, 0)
+    row = OpenWearablesDay.objects.get()
+    # What counts is what the source holds now: three records, a hundred steps.
+    assert (row.total, row.count, row.by_source) == (100.0, 3, {RING: [100.0, 3]})
+    assert sorted(key for key, entry in row.seen.items() if len(entry) == 4) == ['b1', 'b2', 'b3']
+    # The replaced ones are kept, with whose they were, so that one sent again is known.
+    tag = row.seen['b1'][3]
+    assert {key: entry for key, entry in row.seen.items() if len(entry) == 2} == {
+        'a1': [30.0, tag], 'a2': [50.0, tag], 'a3': [20.0, tag]}
+
+
+def test_a_day_rewritten_at_every_sync_is_the_days_own_total(connection):
+    """What was seen: a trailing window written again each time, the day five times over by id."""
+    minutes = {minute: 10 + minute % 7 for minute in range(120)}
+    for sync, upto in enumerate((30, 60, 90, 120)):
+        # Each sync writes the last forty minutes again and the new ones for the first time.
+        window = [timed(f's{sync}-{minute}', minutes[minute], minute) for minute in range(max(0, upto - 40), upto)]
+        applied = ow.apply_readings(connection, ow.APPLE, window)
+        assert steps_of(applied) == [float(sum(minutes[m] for m in range(upto)))]
+    row = OpenWearablesDay.objects.get()
+    assert (row.count, row.by_source[RING]) == (120, [float(sum(minutes.values())), 120])
+
+
+def test_a_rewrite_at_other_values_or_other_bounds_stands(connection):
+    ow.apply_readings(connection, ow.APPLE, [timed('a', 40, 0, minutes=3), timed('b', 25, 3)])
+    # The first three minutes again, now as five: the newer record stands and takes both.
+    grown = ow.apply_readings(connection, ow.APPLE, [timed('c', 90, 0, minutes=5)])
+    assert steps_of(grown) == [90.0]
+    # And cut into single minutes: the first piece takes the long record's place, the rest add.
+    pieces = ow.apply_readings(connection, ow.APPLE, [timed(f'p{m}', 20, m) for m in range(5)])
+    assert steps_of(pieces) == [100.0]
+    assert OpenWearablesDay.objects.get().count == 5
+
+
+def test_records_that_follow_one_another_all_count(connection):
+    applied = ow.apply_readings(connection, ow.APPLE, [
+        timed('a', 10, 0), timed('b', 20, 1), timed('c', 30, 2),            # each ends as the next begins
+        timed('point', 5, 3, minutes=0), timed('d', 40, 3),                 # a point at a record's first second
+        timed('later', 7, 9, minutes=0)])
+    assert steps_of(applied) == [112.0]
+    # The same point again under a new id replaces it; a point inside a record replaces the record.
+    again = ow.apply_readings(connection, ow.APPLE, [timed('point2', 6, 3, minutes=0)])
+    assert steps_of(again) == [113.0]
+    inside = ow.apply_readings(connection, ow.APPLE, [timed('mid', 1, 3.5, minutes=0)])
+    assert steps_of(inside) == [74.0]
+
+
+def test_only_the_same_source_is_replaced(connection):
+    """The iPhone and the watch hold the same minutes; ``day_value`` picks between them."""
+    applied = ow.apply_readings(connection, ow.APPLE, [
+        timed('r', 30, 0), timed('w', 28, 0, source='watch'), timed('p', 25, 0, source='phone')])
+    assert steps_of(applied) == [30.0]
+    assert OpenWearablesDay.objects.get().by_source == {RING: [30.0, 1], 'watch': [28.0, 1], 'phone': [25.0, 1]}
+    again = ow.apply_readings(connection, ow.APPLE, [timed('w2', 35, 0, source='watch')])
+    assert steps_of(again) == [35.0]
+    row = OpenWearablesDay.objects.get()
+    assert row.by_source == {RING: [30.0, 1], 'watch': [35.0, 1], 'phone': [25.0, 1]}
+    assert (row.total, row.count) == (90.0, 3)
+
+
+def test_records_that_name_no_source_overlap_and_still_add_up(connection):
+    """Health Connect records with no writer are every app's together: nothing says which replaced which."""
+    applied = ow.apply_readings(connection, ow.ANDROID, [
+        timed('a', 100, 0, minutes=15, source=''), timed('b', 20, 5, source=''), timed('c', 100, 0, minutes=15, source='')])
+    assert steps_of(applied) == [220.0]
+    assert OpenWearablesDay.objects.get().seen == {'a': 100.0, 'b': 20.0, 'c': 100.0}
+
+
+def test_an_averaged_metric_takes_every_record_whatever_time_it_covers(connection):
+    applied = ow.apply_readings(connection, ow.APPLE, [
+        timed('a', 50, 0, metric='resting_hr'), timed('b', 60, 0, metric='resting_hr')])
+    assert applied.samples == [WearableSample('resting_hr', date(2026, 11, 20), 55.0)]
+    assert OpenWearablesDay.objects.get().seen == {'a': 50.0, 'b': 60.0}
+
+
+def test_a_replaced_record_sent_again_changes_nothing(connection):
+    """A batch that arrives out of turn, after the one that replaced its records."""
+    ow.apply_readings(connection, ow.APPLE, [timed('old', 30, 0), timed('kept', 5, 4)])
+    ow.apply_readings(connection, ow.APPLE, [timed('new', 32, 0)])
+    before = OpenWearablesDay.objects.get().updated_at
+    applied = ow.apply_readings(connection, ow.APPLE, [timed('old', 30, 0), timed('kept', 5, 4), timed('new', 32, 0)])
+    assert applied.samples == [] and (applied.counted, applied.repeated) == (0, 3)
+    row = OpenWearablesDay.objects.get()
+    assert (row.total, row.count, row.updated_at) == (37.0, 2, before)
+
+
+def test_a_timed_record_updated_in_place_moves_the_day_by_the_difference(connection):
+    """Health Connect: the same id, a bucket that grew."""
+    ow.apply_readings(connection, ow.ANDROID, [timed('bucket', 1200, 0, minutes=5), timed('other', 300, 10)])
+    applied = ow.apply_readings(connection, ow.ANDROID, [timed('bucket', 4100, 0, minutes=8)])
+    assert steps_of(applied) == [4400.0]
+    assert (applied.counted, applied.repeated) == (1, 0)
+    row = OpenWearablesDay.objects.get()
+    assert (row.total, row.count, row.by_source) == (4400.0, 2, {RING: [4400.0, 2]})
+    # Grown over the record after it, it takes that one's place as any newer record would.
+    over = ow.apply_readings(connection, ow.ANDROID, [timed('bucket', 4500, 0, minutes=12)])
+    assert steps_of(over) == [4500.0]
+
+
+def test_a_day_begun_before_times_were_kept_keeps_what_it_counted(connection):
+    """Its records hold no time, so they cannot be replaced; newer ones are, among themselves."""
+    OpenWearablesDay.objects.create(
+        connection=connection, device_type=ow.APPLE, metric_key='steps', day=date(2026, 11, 20),
+        total=60.0, count=2, seen={'x': 30.0, 'y': 30.0}, by_source={RING: [60.0, 2]})
+    assert ow.apply_readings(connection, ow.APPLE, [timed('x', 30, 0)]).repeated == 1
+    first = ow.apply_readings(connection, ow.APPLE, [timed('z1', 30, 0)])
+    assert steps_of(first) == [90.0]
+    again = ow.apply_readings(connection, ow.APPLE, [timed('z2', 30, 0)])
+    assert steps_of(again) == [90.0]
+    assert OpenWearablesDay.objects.get().by_source == {RING: [90.0, 3]}
+
+
+def test_at_the_limit_replaced_records_are_forgotten_to_make_room(connection, monkeypatch):
+    monkeypatch.setattr(ow, 'MAX_SEEN_PER_DAY', 4)
+    ow.apply_readings(connection, ow.APPLE, [timed('a1', 10, 0), timed('a2', 10, 1)])
+    ow.apply_readings(connection, ow.APPLE, [timed('b1', 10, 0), timed('b2', 10, 1)])
+    assert len(OpenWearablesDay.objects.get().seen) == 4
+    applied = ow.apply_readings(connection, ow.APPLE, [timed('c', 5, 2), timed('d', 5, 3), timed('e', 5, 4)])
+    assert steps_of(applied) == [30.0] and (applied.counted, applied.late) == (2, 1)
+    assert sorted(OpenWearablesDay.objects.get().seen) == ['b1', 'b2', 'c', 'd']
+    # The day is full: a forgotten record sent again is late like any other.
+    back = ow.apply_readings(connection, ow.APPLE, [timed('a1', 10, 0)])
+    assert back.late == 1 and OpenWearablesDay.objects.get().total == 30.0
+
+
+def test_a_forgotten_record_sent_again_takes_its_time_back_and_is_not_added(connection, monkeypatch):
+    monkeypatch.setattr(ow, 'MAX_SEEN_PER_DAY', 3)
+    ow.apply_readings(connection, ow.APPLE, [timed('old', 30, 0)])
+    ow.apply_readings(connection, ow.APPLE, [timed('new', 32, 0), timed('b', 1, 1)])
+    ow.apply_readings(connection, ow.APPLE, [timed('c', 1, 2)])         # room made: 'old' is forgotten
+    monkeypatch.setattr(ow, 'MAX_SEEN_PER_DAY', 10)
+    back = ow.apply_readings(connection, ow.APPLE, [timed('old', 30, 0)])
+    assert steps_of(back) == [32.0]
+    row = OpenWearablesDay.objects.get()
+    assert (row.total, row.count) == (32.0, 3)
+
+
+def test_a_closed_day_ignores_a_rewrite(connection):
+    now = timezone.now()
+    ow.apply_readings(connection, ow.APPLE, [timed('a', 30, 0)], now - ow.CLOSE_AFTER - timedelta(days=1))
+    assert ow.close_idle_days(connection, now) == 1
+    applied = ow.apply_readings(connection, ow.APPLE, [timed('b', 99, 0)], now)
+    assert applied.samples == [] and applied.late == 1
+    assert OpenWearablesDay.objects.get().total == 30.0
+
+
+def test_sleep_and_workouts_a_source_wrote_again_are_one_night_and_one_session(connection):
+    night = [stage('deep', '2026-11-20T01:00:00Z', '2026-11-20T02:00:00Z'),
+             stage('light', '2026-11-20T02:00:00Z', '2026-11-20T04:30:00Z')]
+    run = {'type': 'running', 'startDate': '2026-11-20T10:00:00Z', 'endDate': '2026-11-20T10:30:00Z'}
+    source = {'appId': 'com.example.ring', 'name': 'Ring'}
+
+    def body(version):
+        return read(sleep=[{**part, 'id': f'{version}-{index}', 'source': source} for index, part in enumerate(night)],
+                    workouts=[{**run, 'id': f'{version}-run', 'source': source}])
+
+    ow.apply_readings(connection, ow.APPLE, body('first').readings)
+    again = ow.apply_readings(connection, ow.APPLE, body('second').readings)
+    assert {sample.metric_key: sample.value for sample in again.samples} == {
+        'sleep_duration': 3.5, 'sleep_deep_duration': 1.0, 'sleep_light_duration': 2.5,
+        'workout_minutes': 30.0, 'workout_count': 1.0}
+
+
+def test_replacing_does_not_add_queries(connection, django_assert_max_num_queries):
+    ow.apply_readings(connection, ow.APPLE, [timed(f'a{m}', 10, m, day=date(2026, 11, 1) + timedelta(days=m % 5))
+                                             for m in range(300)])
+    with django_assert_max_num_queries(2):
+        ow.apply_readings(connection, ow.APPLE, [timed(f'b{m}', 10, m, day=date(2026, 11, 1) + timedelta(days=m % 5))
+                                                 for m in range(300)])
+    assert sum(row.count for row in OpenWearablesDay.objects.all()) == 300
+
+
 # ── Nights: time awake, time in bed, efficiency (#3309) ─────────────────────
 
 

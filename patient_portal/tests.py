@@ -37247,6 +37247,38 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual(self._values('steps'), [5500.0])
         self.assertEqual(used.calls, [])
 
+    def test_samples_an_app_wrote_again_under_new_ids_are_counted_once(self):
+        """A ring's app deletes its HealthKit samples and writes them again as the
+        ring syncs, and the phone never says they were deleted (#3394)."""
+        from omop_core.models import OpenWearablesDay
+        tokens = self._connect()
+        ring = {'appId': 'com.example.ring', 'name': 'Ring'}
+        phone = {'appId': 'com.apple.health.ABC', 'name': 'iPhone'}
+        day = self.day.isoformat()
+
+        def minutes(version, values, source=ring):
+            return [self._record('HKQuantityTypeIdentifierStepCount', value, f'{day}T18:{index:02d}:00Z',
+                                 end=f'{day}T18:{index + 1:02d}:00Z', record_id=f'{version}-{index}', source=source)
+                    for index, value in enumerate(values)]
+
+        self._sync(tokens, minutes('first', [300, 500, 200]) + minutes('phone', [250, 450, 150], phone))
+        self.assertEqual(self._values('steps'), [1000.0])
+        # The same minutes under new ids, twice over in one batch: still the ring's thousand.
+        again, _used = self._sync(tokens, minutes('second', [300, 500, 200]) + minutes('third', [300, 500]))
+        self.assertEqual((again.json()['stored'], again.json()['repeated']), (5, 0))
+        self.assertEqual(self._values('steps'), [1000.0])
+        # The day goes on: the minutes are written again, one revised and one new.
+        self._sync(tokens, minutes('fourth', [300, 500, 260, 400]))
+        self.assertEqual(self._values('steps'), [1460.0])
+        row = OpenWearablesDay.objects.get(metric_key='steps')
+        self.assertEqual(row.by_source, {'com.example.ring|Ring': [1460.0, 4],
+                                         'com.apple.health.ABC|iPhone': [850.0, 3]})
+        # A batch from before the rewrites, arriving late, changes nothing.
+        late, used = self._sync(tokens, minutes('first', [300, 500, 200]))
+        self.assertEqual((late.json()['stored'], late.json()['repeated']), (0, 3))
+        self.assertEqual(self._values('steps'), [1460.0])
+        self.assertEqual(used.calls, [])
+
     def test_a_later_batch_for_the_day_replaces_the_row_and_folds_the_history(self):
         from omop_core.models import WearableUpload
         tokens = self._connect()

@@ -27,8 +27,16 @@ per day, the same one the ``export.zip`` parser computes (a sum for the
 cumulative metrics, a mean otherwise: ``CUMULATIVE_METRICS``). So each record
 is counted once into ``OpenWearablesDay`` (by a short key of its id, kept
 with its value while the day is open) and the day's value is recomputed and
-written whenever it changes. No record's time is stored, and its key and
-value only until the day is closed.
+written whenever it changes. A record's key and value are kept only until the
+day is closed.
+
+**One source cannot count the same moment twice** (#3394). An app that writes
+into HealthKit may delete its samples and write them again as its device syncs:
+new ids for the same time ranges. The SDK is told of the deleted samples and
+does not send them on, so by id alone each rewrite is a new record and a day
+grows to several times what was recorded. For a summed metric the records of a
+named source are therefore also kept with their start and end, and of two that
+overlap in time the one that arrived later stands (``apply_readings``).
 
 **Nights are the exception** (#3309): time awake, time in bed and sleep
 efficiency are not sums of records but the union of the night's sleep spans, so
@@ -45,6 +53,7 @@ mobile_sdk``), not from a captured request.
 """
 from __future__ import annotations
 
+import bisect
 import hashlib
 import math
 import re
@@ -291,6 +300,10 @@ class Reading(NamedTuple):
     value: float
     #: Who wrote the record (HealthKit: app and device); '' when the phone does not say.
     source: str = ''
+    #: The time the record covers, in epoch seconds (#3394); 0 when not known. A
+    #: record with no length (a point) has ``end == start``. Passed by keyword.
+    start: int = 0
+    end: int = 0
 
 
 class Batch(NamedTuple):
@@ -451,6 +464,18 @@ class _Reader:
         # surrogatepass: a lone surrogate from a JSON escape is still an id.
         return hashlib.sha256(identity.strip().encode('utf-8', 'surrogatepass')).hexdigest()[:16]
 
+    @staticmethod
+    def _covers(start, end):
+        """``{'start': ..., 'end': ...}`` of a reading: the whole seconds it covers.
+
+        The SDK sends whole seconds, and cutting to them keeps order: records
+        that follow one another still do. No end, or one before the start, is a
+        point.
+        """
+        first = int(start.timestamp())
+        last = int(end.timestamp()) if end is not None else first
+        return {'start': first, 'end': max(first, last)}
+
     def _seen_time(self, moment):
         # Bounded like the day: HealthKit's "distant future" as an end date
         # would otherwise tell every phone it is synced until the year 4001.
@@ -511,7 +536,7 @@ class _Reader:
             return
         self._seen_time(end or start)
         self._keep(Reading(metric_key, day, self._key(record, kind, start, end, number), number,
-                           _source(record)))
+                           _source(record), **self._covers(start, end)))
 
     def _duration(self, record, kind):
         """A category record whose value is how long it lasted (a mindful session)."""
@@ -527,7 +552,8 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         self._keep(Reading(_APPLE_PHONE_DURATION_TYPES[kind], day,
-                           self._key(record, kind, start, end, minutes), minutes, _source(record)))
+                           self._key(record, kind, start, end, minutes), minutes, _source(record),
+                           **self._covers(start, end)))
 
     def workout(self, record):
         """A workout is a day's minutes and one more session, not a row of its own.
@@ -551,8 +577,9 @@ class _Reader:
         minutes = (end - start).total_seconds() / 60.0
         self._seen_time(end)
         key = self._key(record, 'workout', start, end, minutes)
-        self._keep(Reading('workout_minutes', day, key, minutes, _source(record)))
-        self._keep(Reading('workout_count', day, key, 1.0, _source(record)))
+        covers = self._covers(start, end)
+        self._keep(Reading('workout_minutes', day, key, minutes, _source(record), **covers))
+        self._keep(Reading('workout_count', day, key, 1.0, _source(record), **covers))
         draft = workouts.from_phone(record, self.device_type)
         if draft is not None:
             self.workouts.append(draft)
@@ -591,13 +618,14 @@ class _Reader:
         hours = (end - start).total_seconds() / 3600.0
         self._seen_time(end)
         self._span('asleep', record, start, end)
+        covers = self._covers(start, end)
         self._keep(Reading('sleep_duration', day, self._key(record, 'sleep', start, end, hours), hours,
-                           _source(record)))
+                           _source(record), **covers))
         stage_metric = SLEEP_STAGE_METRICS.get(stage.strip().lower())
         if stage_metric is not None:
             self._keep(Reading(stage_metric, day,
                                self._key(record, 'sleep:' + stage_metric, start, end, hours), hours,
-                               _source(record)))
+                               _source(record), **covers))
 
 
 def read_sync(body, device_type, *, time_zone='', today=None):
@@ -685,8 +713,202 @@ def day_value(metric_key, row):
     return max(totals) if totals else row.total
 
 
+# What a day keeps of each record counted (``OpenWearablesDay.seen``), by key:
+#
+#   value                       a record counted by its id alone
+#   [value, start, end, tag]    a record of a named source, with the seconds it
+#                               covers and a short tag of that source (#3394)
+#   [value, tag]                one that a later record of its source replaced
+#
+# Night rows keep ``[start, end, source]`` (``apply_nights``); they are never
+# read here.
+
+def _source_tag(source):
+    """A short stand-in for a source's name in a day's kept records."""
+    return hashlib.sha256(source.encode('utf-8', 'surrogatepass')).hexdigest()[:8]
+
+
+def _counts(entry):
+    """Whether a kept record of a named source still counts towards its day."""
+    return isinstance(entry, list) and len(entry) == 4
+
+
+def _same_time(a_start, a_end, b_start, b_end):
+    """Whether two records of one source cover the same time.
+
+    Half open, so a record that ends when the next begins does not overlap it.
+    A record with no length (a point: times arrive in whole seconds, and a
+    sample shorter than one has none) is the same time as another point at that
+    second, or as a record it falls strictly inside: a point at a record's
+    first second may be the short sample just before it.
+    """
+    a_point, b_point = a_start == a_end, b_start == b_end
+    if a_point and b_point:
+        return a_start == b_start
+    if a_point:
+        return b_start < a_start < b_end
+    if b_point:
+        return a_start < b_start < a_end
+    return a_start < b_end and b_start < a_end
+
+
+class _Timeline:
+    """One source's records that count towards a day, in time order.
+
+    No two of them cover the same time (``put`` sees to it), so the records a
+    new one overlaps sit together around where it belongs.
+    """
+
+    def __init__(self, items):
+        self.items = sorted(items)      # (start, end, key)
+
+    def remove(self, start, end, key):
+        at = bisect.bisect_left(self.items, (start, end, key))
+        if at < len(self.items) and self.items[at] == (start, end, key):
+            del self.items[at]
+
+    def put(self, start, end, key):
+        """Add a record; the keys of the ones it takes the place of."""
+        items = self.items
+        at = bisect.bisect_left(items, (start,))
+        hit = []
+        before = at - 1
+        while before >= 0 and _same_time(start, end, items[before][0], items[before][1]):
+            hit.append(before)
+            before -= 1
+        after = at
+        while after < len(items) and items[after][0] <= end:
+            if _same_time(start, end, items[after][0], items[after][1]):
+                hit.append(after)
+            after += 1
+        replaced = [items[index][2] for index in hit]
+        for index in sorted(hit, reverse=True):
+            del items[index]
+        bisect.insort(items, (start, end, key))
+        return replaced
+
+
+_COUNTED, _REPEATED, _LATE = 'counted', 'repeated', 'late'
+
+
+class _OpenDay:
+    """One open day's kept records while a batch is counted into it."""
+
+    def __init__(self, row, summed):
+        self.row = row
+        self.summed = summed
+        self.seen = dict(row.seen) if isinstance(row.seen, dict) else {}
+        self.by_source = dict(row.by_source) if isinstance(row.by_source, dict) else {}
+        if not self.by_source and row.count:
+            # A day counted before sources were kept: all of it is one unnamed source.
+            self.by_source[''] = [row.total, row.count]
+        self.tags = {_source_tag(source): source for source in self.by_source if source}
+        self.timelines = {}
+        self.nothing_to_forget = False
+
+    def _timeline(self, tag):
+        if tag not in self.timelines:
+            self.timelines[tag] = _Timeline(
+                (entry[1], entry[2], key) for key, entry in self.seen.items()
+                if _counts(entry) and entry[3] == tag)
+        return self.timelines[tag]
+
+    def _take_out(self, entry):
+        """A record stops counting: off the day and off its source."""
+        row = self.row
+        row.total = round(row.total - entry[0], 4)
+        row.count = max(0, row.count - 1)
+        held = self.by_source.get(self.tags.get(entry[3]))
+        if held is not None:
+            held[0] = round(held[0] - entry[0], 4)
+            held[1] = max(0, held[1] - 1)
+
+    def _make_room(self):
+        """At the limit, forget the records that were replaced.
+
+        They are kept so that one sent again (a batch that arrives out of
+        turn) is known and changes nothing. Forgotten, such a record would
+        take back the place of the one that replaced it: the same time counted
+        once, at its older value. So this costs exactness, never a second count.
+        """
+        if self.nothing_to_forget:
+            return False
+        self.nothing_to_forget = True
+        for key in [key for key, entry in self.seen.items() if isinstance(entry, list) and not _counts(entry)]:
+            del self.seen[key]
+        return len(self.seen) < MAX_SEEN_PER_DAY
+
+    def count(self, reading):
+        row, seen = self.row, self.seen
+        value = round(reading.value, 4)
+        held = self.by_source.setdefault(reading.source, [0.0, 0])
+        entry = seen.get(reading.key)
+        if entry is not None and (entry[0] if isinstance(entry, list) else entry) == value:
+            return _REPEATED
+        if entry is None and len(seen) >= MAX_SEEN_PER_DAY and not self._make_room():
+            return _LATE
+        # By time as well as by id: a summed metric, a source that is named
+        # (records that name none are every app's together, and those overlap
+        # honestly), and a record whose time is known.
+        timed = self.summed and bool(reading.source) and reading.start > 0
+        if timed and (entry is None or isinstance(entry, list)):
+            tag = _source_tag(reading.source)
+            self.tags[tag] = reading.source
+            if _counts(entry):
+                # The same record at another value or time: it arrives again,
+                # as the newest of its source.
+                self._take_out(entry)
+                self._timeline(entry[3]).remove(entry[1], entry[2], reading.key)
+            for key in self._timeline(tag).put(reading.start, reading.end, reading.key):
+                # An earlier record of this source for the same time: the
+                # source deleted it and wrote this one, and nobody said so.
+                self._take_out(seen[key])
+                seen[key] = [seen[key][0], seen[key][3]]
+                self.nothing_to_forget = False
+            row.total += value
+            row.count += 1
+            held[0] += value
+            held[1] += 1
+            seen[reading.key] = [value, reading.start, reading.end, tag]
+            return _COUNTED
+        if isinstance(entry, list):
+            # Kept with its time, sent again without one (its source is no
+            # longer named): the value moves and the time it had stands.
+            if _counts(entry):
+                theirs = self.by_source.get(self.tags.get(entry[3]))
+                row.total += value - entry[0]
+                if theirs is not None:
+                    theirs[0] += value - entry[0]
+            seen[reading.key] = [value, *entry[1:]]
+            return _COUNTED
+        if entry is None:
+            row.total += value
+            row.count += 1
+            held[0] += value
+            held[1] += 1
+        else:
+            # The same record at another value: Health Connect lets a writer
+            # update a record in place (a steps bucket that grows, a night
+            # re-staged once the watch has synced). The day moves by the
+            # difference. HealthKit samples never change.
+            row.total += value - entry
+            held[0] += value - entry
+        seen[reading.key] = value
+        return _COUNTED
+
+
 def apply_readings(connection, device_type, readings, now=None):
     """Count each reading once into its day and return the days that changed.
+
+    A record is known again by its key (its id), so one sent twice counts once.
+    For a summed metric that is not enough (#3394): an app may delete its
+    HealthKit samples and write them again under new ids, and the phone does
+    not pass the deletions on. So the records of one named source are also kept
+    with the time each covers, and **one source cannot count the same moment
+    twice**: of two of its records that overlap in time, the one that arrived
+    later stands and the earlier stops counting (``_same_time``). Another
+    source's records for that time are untouched (``day_value`` picks between
+    sources), as are averaged metrics and records that name no source.
 
     Call inside a transaction holding the patient's lock: two batches for one
     day would otherwise each read the old total.
@@ -724,40 +946,21 @@ def apply_readings(connection, device_type, readings, now=None):
         if row.closed:
             late += len(items)
             continue
-        seen = dict(row.seen) if isinstance(row.seen, dict) else {}
-        by_source = dict(row.by_source) if isinstance(row.by_source, dict) else {}
-        if not by_source and row.count:
-            # A day counted before sources were kept: all of it is one unnamed source.
-            by_source[''] = [row.total, row.count]
+        open_day = _OpenDay(row, metric_key in CUMULATIVE_METRICS)
         added = 0
         for reading in items:
-            value = round(reading.value, 4)
-            held = by_source.setdefault(reading.source, [0.0, 0])
-            if reading.key in seen:
-                if seen[reading.key] == value:
-                    repeated += 1
-                    continue
-                # The same record at another value: Health Connect lets a
-                # writer update a record in place (a steps bucket that grows,
-                # a night re-staged once the watch has synced). The day moves
-                # by the difference. HealthKit samples never change.
-                row.total += value - seen[reading.key]
-                held[0] += value - seen[reading.key]
-            elif len(seen) >= MAX_SEEN_PER_DAY:
+            outcome = open_day.count(reading)
+            if outcome == _REPEATED:
+                repeated += 1
+            elif outcome == _LATE:
                 late += 1
-                continue
             else:
-                row.total += value
-                row.count += 1
-                held[0] += value
-                held[1] += 1
-            seen[reading.key] = value
-            added += 1
+                added += 1
         if not added:
             continue
         counted += added
-        row.seen = seen
-        row.by_source = by_source
+        row.seen = open_day.seen
+        row.by_source = open_day.by_source
         row.updated_at = now
         (created if is_new else updated).append(row)
         value = day_value(metric_key, row)
