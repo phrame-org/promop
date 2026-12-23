@@ -4,7 +4,6 @@ Moved out of ``patient_portal``: the validation is clinical, not a property of t
 in-place product, and an embedder that mounts the editor needs exactly it. The
 in-place serializer imports these names, so both surfaces validate identically.
 """
-from django.db.models import Q
 from rest_framework import serializers
 from django.utils import timezone
 
@@ -76,29 +75,15 @@ def _target_episode(person, attrs, context):
 
 def _has_legacy_outcome(person, attrs, context, value):
     """Whether ``value`` is this line's own stored outcome from before catalogs."""
-    from omop_core.services.disease_episodes import primary_disease_ids
-
     episode = _target_episode(person, attrs, context)
     if episode is None:
         return False
-    rows = Observation.objects.filter(
-        person=person,
-        observation_source_value=f"LOT-{attrs['line_number']}-outcome",
-        value_as_string=value,
-        is_erroneous=False,
-    )
-    is_primary = (
-        episode.episode_parent_id is None
-        or episode.episode_parent_id in primary_disease_ids(person)
-    )
-    if is_primary:
-        rows = rows.filter(
-            Q(observation_event_id=episode.episode_id)
-            | Q(observation_event_id__isnull=True)
-        )
-    else:
-        rows = rows.filter(observation_event_id=episode.episode_id)
-    return rows.exists()
+    from omop_core.services.episode_service import _line_observations, _line_parent
+
+    _, is_primary = _line_parent(person, None, episode)
+    rows = _line_observations(
+        person, f"LOT-{attrs['line_number']}-outcome", episode, is_primary)
+    return rows.filter(value_as_string=value, is_erroneous=False).exists()
 
 
 class TherapyLineDrugSerializer(serializers.Serializer):

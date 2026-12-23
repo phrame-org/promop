@@ -291,6 +291,7 @@ def _changed_lines(mapping: dict, person, record, previous: dict, written_lines:
     from prolog_surveys.models import SurveyResponse
 
     from omop_core.api.serializers import outcome_aliases
+    from omop_core.services.disease_episodes import primary_disease_slug
 
     # This questionnaire's own responses, to tell its writes on a line from another's.
     own = {str(pk) for pk in SurveyResponse.objects.filter(
@@ -299,6 +300,7 @@ def _changed_lines(mapping: dict, person, record, previous: dict, written_lines:
     aliases_by_disease: dict[str | None, dict[str, str]] = {}
     by_disease: dict[str | None, dict[int, dict]] = {}
     found: dict[str, dict] = {}
+    has_primary = bool(primary_disease_slug(person))
 
     def current(key):
         return found.get(key) or previous.get(key)
@@ -311,7 +313,8 @@ def _changed_lines(mapping: dict, person, record, previous: dict, written_lines:
         if disease not in by_disease:
             by_disease[disease] = _lines_now(person, disease)
         if disease not in aliases_by_disease:
-            aliases_by_disease[disease] = outcome_aliases(disease or record.disease)
+            effective = (disease or record.disease) if has_primary else None
+            aliases_by_disease[disease] = outcome_aliases(effective)
         aliases = aliases_by_disease[disease]
         now = by_disease[disease].get(number)
         if now is None:

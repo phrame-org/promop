@@ -246,6 +246,15 @@ def test_line_edit_authorizes_before_outcome_validation():
     assert refused.status_code == 403, refused.data
     assert 'outcome' not in refused.data
 
+    refused_create = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2019-06-01',
+        'drugs': [_drug(drugs, 'bicalutamide')], 'disease': PROSTATE,
+        'outcome': 'Minimal Response',
+    }, format='json')
+
+    assert refused_create.status_code == 403, refused_create.data
+    assert 'outcome' not in refused_create.data
+
 
 def test_removed_line_diagnosis_uses_current_primary_outcome_catalog():
     from omop_core.models import ConditionOccurrence
@@ -271,6 +280,34 @@ def test_removed_line_diagnosis_uses_current_primary_outcome_catalog():
 
     assert refused.status_code == 400, refused.data
     assert 'outcome' in refused.data
+
+
+def test_legacy_outcome_on_its_own_line_is_preserved():
+    drugs = _concepts()
+    person = _patient()
+    line = author_therapy_line(
+        person, line_number=1, drugs=[_drug(drugs, 'lenalidomide')],
+        start_date=date(2024, 4, 1), outcome='Legacy Clinical Response')
+    staff = get_user_model().objects.create_user(
+        email='lot-editor-preserve@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    accepted = client.patch(
+        f'/api/v1/therapy-lines/{line.episode.episode_id}/',
+        {'outcome': 'Legacy Clinical Response'}, format='json')
+
+    assert accepted.status_code == 200, accepted.data
+
+    Observation.objects.filter(
+        person=person, observation_event_id=line.episode.episode_id,
+        observation_source_value='LOT-1-outcome',
+    ).update(observation_event_id=None)
+    accepted = client.patch(
+        f'/api/v1/therapy-lines/{line.episode.episode_id}/',
+        {'outcome': 'Legacy Clinical Response'}, format='json')
+
+    assert accepted.status_code == 200, accepted.data
 
 
 def test_legacy_outcome_preservation_does_not_cross_cancers():

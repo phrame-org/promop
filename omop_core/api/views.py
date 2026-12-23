@@ -146,7 +146,19 @@ class TherapyLineViewSet(viewsets.ViewSet):
         )
 
     def create(self, request):
+        from omop_core.models import Person
         from omop_core.services.client_timezone import use_request_timezone
+        data = request.data if isinstance(request.data, dict) else {}
+        raw_person = data.get('person')
+        if raw_person is not None and not isinstance(raw_person, bool):
+            try:
+                person = Person.objects.filter(pk=int(raw_person)).first()
+            except (TypeError, ValueError):
+                person = None
+            if person is not None:
+                denied = self.patient_write_denied(request, person)
+                if denied is not None:
+                    return denied
         serializer = TherapyLineWriteSerializer(data=request.data)
         with use_request_timezone(request):
             serializer.is_valid(raise_exception=True)

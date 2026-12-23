@@ -7281,6 +7281,26 @@ def _caller_may_write_patient(request, person_id: int) -> bool:
     return can_write_patient(request.user, person_id)
 
 
+def _caller_may_read_patient(request, record) -> bool:
+    """Whether this caller may read this patient, by retrieve()'s rules."""
+    if record is None:
+        return False
+    if is_service_token(request):
+        return True
+    org = get_request_org(request)
+    if org is not None:
+        return record.organization_id == org
+    if getattr(request.user, 'is_staff', False):
+        return True
+    from omop_core.authorization import can_access_patient
+    from omop_core.services.access import get_admin_orgs
+
+    admin_org_ids = set(get_admin_orgs(request.user).values_list('id', flat=True))
+    if record.organization_id is not None and record.organization_id in admin_org_ids:
+        return True
+    return can_access_patient(request.user, record.person_id)
+
+
 def _csv_row_write_error(request, person_id: int, upload_org=None) -> str | None:
     """Return a row-level CSV authorization error, or None when allowed."""
     if getattr(request, 'auth', None) is not None and is_service_token(request):
@@ -7714,7 +7734,7 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         # patient's data (fact dates, edit markers, stored units).
         unreadable = (shared_form and record is not None and org is not None
                       and record.organization != org)
-        if shared_form and record is not None and not unreadable:
+        if shared_form and _caller_may_read_patient(request, record):
             descriptor = scope_outcome_options(descriptor, record.disease)
         if not unreadable and _caller_may_write_patient(request, person_id):
             if shared_form:

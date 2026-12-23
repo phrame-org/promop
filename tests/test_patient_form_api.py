@@ -728,13 +728,14 @@ def test_the_plain_descriptor_is_field_only_and_the_envelope_is_opt_in():
     assert not any(entry['writable'] for entry in read_only.values())
 
 
-def test_read_only_shared_form_descriptor_scopes_outcome_options_to_disease():
-    record = PatientRecordFactory(disease='Follicular Lymphoma')
-    reader = APIClient()
-    reader.force_authenticate(Identity.objects.create_user(
-        email='form-reader-outcomes@example.test'))
+def test_read_only_shared_form_descriptor_scopes_outcome_options_to_disease(monkeypatch):
+    import patient_portal.api.views as views
 
-    data = reader.get(
+    record = PatientRecordFactory(disease='Follicular Lymphoma')
+    client = _client()
+    monkeypatch.setattr(views, '_caller_may_write_patient', lambda request, person_id: False)
+
+    data = client.get(
         DESCRIPTOR_URL, {'person_id': record.person_id},
         HTTP_X_PATIENT_FORM='1',
     ).data
@@ -744,6 +745,21 @@ def test_read_only_shared_form_descriptor_scopes_outcome_options_to_disease():
     values = {option['value'] for option in data['later_outcome']['options']}
     assert 'Minimal Response' not in values
     assert 'Partial Response' in values
+
+    # An unrelated caller gets the deployment-wide choices, never this
+    # patient's disease-specific set.
+    unrelated = APIClient()
+    unrelated.force_authenticate(Identity.objects.create_user(
+        email='unrelated-outcomes-reader@example.test'))
+    unrelated_data = unrelated.get(
+        DESCRIPTOR_URL, {'person_id': record.person_id},
+        HTTP_X_PATIENT_FORM='1',
+    ).data
+    global_data = client.get(DESCRIPTOR_URL, HTTP_X_PATIENT_FORM='1').data
+    assert unrelated_data['later_outcome']['options'] == \
+        global_data['later_outcome']['options']
+    assert 'Minimal Response' in {
+        option['value'] for option in unrelated_data['later_outcome']['options']}
 
 
 class TestMeReportsWriteAccess:
