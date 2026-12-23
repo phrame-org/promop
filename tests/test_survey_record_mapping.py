@@ -531,8 +531,10 @@ def test_revision_without_primary_diagnosis_uses_submission_catalog(
         person=record.person, observation_event_id=episode.pk,
         observation_source_value='LOT-1-outcome')
     assert observation.value_as_string == 'Very Good Partial Response'
-    revision = revision_answers(record.person_id, DEFINITION, dict(answers))
-    assert {key: revision[key] for key in answers} == answers
+    previous = {key: value for key, value in answers.items() if key != 'response'}
+    revision = revision_answers(record.person_id, DEFINITION, previous)
+    assert {key: revision[key] for key in previous} == previous
+    assert revision['response'] == answers['response']
 
 
 def test_a_refused_line_leaves_the_rest_of_the_response(mapped, patient, django_capture_on_commit_callbacks):
