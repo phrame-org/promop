@@ -17,6 +17,7 @@ from omop_core.services.write_descriptor import (
     DESCRIPTOR_RESOURCE_INPUTS,
     DESCRIPTOR_SCHEMA_VERSION,
     COMPUTED_NO_INPUTS_PATIENT_COPY,
+    COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD,
     KIND_ALIAS,
     KIND_COMPUTED,
     KIND_EXPLICIT_ANSWER,
@@ -93,7 +94,14 @@ def test_computed_no_inputs_entries_carry_patient_copy(descriptor):
         assert set(copy) == {'known', 'unknown'}, name
         assert copy['known'].strip() and copy['unknown'].strip(), name
     assert (no_inputs['plasma_cell_leukemia']['patient_copy']
+            == COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD['plasma_cell_leukemia'])
+    assert (no_inputs['active_infection_status']['patient_copy']
             == COMPUTED_NO_INPUTS_PATIENT_COPY)
+    # A lab result is not diagnosis-derived: the generic pair is source-neutral.
+    pregnancy = no_inputs['pregnancy_test_result_value']['patient_copy']
+    assert pregnancy == COMPUTED_NO_INPUTS_PATIENT_COPY
+    assert 'diagnosis' not in pregnancy['known'].lower()
+    assert 'diagnosis' not in pregnancy['unknown'].lower()
     for name, entry in by_name.items():
         if entry.get('kind') == KIND_COMPUTED and entry.get('inputs'):
             assert 'patient_copy' not in entry, name
@@ -102,6 +110,8 @@ def test_computed_no_inputs_entries_carry_patient_copy(descriptor):
 def test_form_enrichment_keeps_patient_copy(descriptor):
     enriched = patient_form_descriptors(descriptor)
     assert (enriched['plasma_cell_leukemia']['patient_copy']
+            == COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD['plasma_cell_leukemia'])
+    assert (enriched['pregnancy_test_result_value']['patient_copy']
             == COMPUTED_NO_INPUTS_PATIENT_COPY)
 
 

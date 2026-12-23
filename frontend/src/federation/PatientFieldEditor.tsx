@@ -10,7 +10,9 @@ import { displayUnitLabel, labelNamesUnit } from './unitPresentation';
 import { formatDate } from '@/utils/date';
 import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 import { installEmbeddedStyles } from './embeddedStyles';
-import { computedNoInputsNote, isComputedNoInputs } from './computedNoInputs';
+import {
+  computedNoInputsNote, hasRecordedComputedValue, isComputedNoInputs,
+} from './computedNoInputs';
 
 interface Props {
   store: PatientFormStore;
@@ -562,9 +564,6 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   // A NULL CRAB/SLiM verdict is insufficient information, not a patient's
   // Unknown answer (#2908).
   const emptyValue = value == null || value === '' || (items && !items.length);
-  const computedNoInputsText = computedNoInputs
-    ? computedNoInputsNote(field, !emptyValue)
-    : undefined;
   const formatted = emptyValue
     ? (value == null ? unresolvedVerdictLabel(canonical) ?? 'Unknown' : 'Unknown')
     : items ? items.map(optionLabel).join(', ')
@@ -573,6 +572,19 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
     : typeof value === 'boolean'
       ? (value ? field.answer_labels?.true ?? 'Yes' : field.answer_labels?.false ?? 'No')
     : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const computedNoInputsRecorded = computedNoInputs
+    ? hasRecordedComputedValue(value)
+    : !emptyValue;
+  const computedNoInputsText = computedNoInputs
+    ? computedNoInputsNote(field, computedNoInputsRecorded)
+    : undefined;
+  const computedNoInputsValue = computedNoInputs
+    ? (!computedNoInputsRecorded
+      ? unresolvedVerdictLabel(canonical) ?? 'Unknown'
+      : items && !items.length ? 'None' : formatted)
+    : formatted;
+  const computedNoInputsReason = field.compatibility_reason
+    ?? computedNoInputsText;
   const onChangeValue = (name: string, next: unknown) => {
     if (numericAnswers) {
       // Clearing a numeric picker writes the same null the number box writes;
@@ -675,8 +687,11 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
     data-field={canonical} data-promop-embedded={embedded ? '' : undefined}
     data-computed-no-inputs={computedNoInputs ? '' : undefined}>
     {computedNoInputs ? <>
-      <div data-computed-no-inputs-value="">{!compact && <span className="text-sm font-medium">{shownLabel}{showComputed ? ' (computed)' : ''}: </span>}{formatted}</div>
-      {computedNoInputsText && <p role="note" className="text-xs text-muted-foreground">{computedNoInputsText}</p>}
+      <div data-computed-no-inputs-value="">{!compact && <span className="text-sm font-medium">{shownLabel}{showComputed ? ' (computed)' : ''}: </span>}{computedNoInputsValue}</div>
+      {(computedNoInputsReason || infoHref || field.retryable) && <p role="note" className="text-xs text-muted-foreground">
+        {computedNoInputsReason} {infoHref && <a href={infoHref}>Open Your Info</a>}
+        {field.retryable && <>{' '}<button type="button" className="underline" onClick={() => void store.load()}>Retry</button></>}
+      </p>}
     </> : inputs.length && !inputsUnavailable && editPath ? <>
       {!compact && <div className="text-sm font-medium">{shownLabel}
         {showComputed && <span className="ml-1 text-xs font-normal text-muted-foreground">(computed)</span>}

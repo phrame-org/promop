@@ -21,11 +21,19 @@ export interface ComputedNoInputsDescriptor {
 }
 
 const DEFAULT_KNOWN_NOTE =
-  'Based on your diagnosis record. This is not edited here.';
-const DEFAULT_UNKNOWN_NOTE = 'Not recorded in your diagnosis yet';
+  'Based on your health record. This is not edited here.';
+const DEFAULT_UNKNOWN_NOTE = 'Not recorded in your health record yet';
 
 function nonEmpty(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+/** A computed value is recorded unless it is absent, blank text or null.
+ *  An empty list is a recorded list result, not Unknown. */
+export function hasRecordedComputedValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') return value.trim() !== '';
+  return true;
 }
 
 /** A missing `inputs` counts as empty, matching the CB/EXACT host rule. */

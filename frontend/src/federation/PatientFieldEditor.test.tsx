@@ -507,8 +507,45 @@ describe('computed fields with no editable inputs (#6162)', () => {
     render(<PatientFieldEditor store={store} name="bare_computed" compact />);
 
     expect(await screen.findByText('Unknown')).toBeVisible();
-    expect(screen.getByRole('note')).toHaveTextContent(patientCopy.unknown);
+    expect(screen.getByRole('note')).toHaveTextContent('Not recorded in your health record yet');
     expect(screen.queryByText(/Derived value; edit the source inputs/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a recorded empty list from missing data', async () => {
+    const copy = {
+      known: 'Based on your health record. This is not edited here.',
+      unknown: 'Not recorded in your health record yet',
+    };
+    const descriptor = {
+      label: 'Active malignancies', writable: false, kind: 'computed',
+      inputs: [], multiple: true, patient_copy: copy,
+    };
+    const known = await setup(
+      { active_malignancies: descriptor }, { active_malignancies: [] });
+    const view = render(
+      <PatientFieldEditor store={known.store} name="active_malignancies" compact />);
+    expect(await screen.findByText('None')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(copy.known);
+    expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
+    view.unmount();
+
+    const missing = await setup(
+      { active_malignancies: descriptor }, { active_malignancies: null });
+    render(<PatientFieldEditor store={missing.store} name="active_malignancies" compact />);
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(copy.unknown);
+  });
+
+  it('keeps the host-provided Your Info link without adding an edit control', async () => {
+    const { store } = await setup(
+      { plasma_cell_leukemia: pclDescriptor }, { plasma_cell_leukemia: null });
+    render(<PatientFieldEditor store={store} name="plasma_cell_leukemia"
+      infoHref="/info/i/42" compact />);
+
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open Your Info' }))
+      .toHaveAttribute('href', '/info/i/42');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });

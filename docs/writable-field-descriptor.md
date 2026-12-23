@@ -145,14 +145,18 @@ render and keep `reason` only as a fallback when the key is absent.
 A `computed` entry with no editable inputs (an empty `inputs` list, or a
 missing one) has no editor to offer, so its `patient_copy` explains where the
 value comes from, and an unknown value says it is not recorded yet instead of
-prompting for an edit. The descriptor emits one generic pair for the no-source
-entries (`inputs: []`), not a per-field label; an entry that already has a more
+prompting for an edit. The descriptor emits one generic source-neutral pair for
+the no-source entries (`inputs: []`), not a per-field label in a client; a
+field whose source is more specific overrides the pair through the same key
+(plasma cell leukemia carries the diagnosis wording matching CB, while a lab
+result is not attributed to the diagnosis). An entry that already has a more
 specific `reason` (a genomics summary, an assembled display name) may omit
 `patient_copy` and keep `reason` as its fallback. A client with no
-`patient_copy` uses `reason`; if both are absent it shows a built-in patient
-note rather than an edit prompt. A host with its own localized strings (CB)
-uses those first and falls back to `patient_copy`, then `reason`. Adding this
-optional key is additive and does not bump `schema_version`.
+`patient_copy` uses `reason`; if both are absent it shows a built-in
+source-neutral patient note rather than an edit prompt. A host with its own
+localized strings (CB) uses those first and falls back to `patient_copy`, then
+`reason`. Adding this optional key is additive and does not bump
+`schema_version`.
 
 ## Canonical mapping
 
