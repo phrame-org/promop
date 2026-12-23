@@ -491,3 +491,68 @@ def test_preserved_legacy_display_ignored_once_record_has_current_derivation_ver
 
     assert record.derivation_version == 72
     assert record.treatment_refractory_status == 'Secondary Refractory'
+
+
+def test_rejected_line_edit_keeps_legacy_display_and_saves_unrelated_edit():
+    from omop_core.models import Observation, PatientRecord
+
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person,
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+    )
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    record, result = apply_patient_form_patch(person, {
+        'weight': 70,
+        'first_line_outcome': 'Not an outcome',
+        'refractory_status': 'Multi-Refractory',
+    })
+
+    assert 'weight' in result.applied
+    assert 'first_line_outcome' in result.rejected
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides == {}
+    assert not Observation.objects.filter(
+        person=person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+
+
+def test_changed_line_with_retired_echo_recalculates_status():
+    from datetime import date
+
+    from omop_core.models import PatientRecord
+    from omop_core.services.episode_service import upsert_therapy_line_episode
+    from tests.test_episode_service import _seed_episode_writer_concepts
+
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person)
+    _seed_episode_writer_concepts()
+    for n, outcome in ((1, 'Stable Disease'), (2, 'Progressive Disease'), (3, 'Progressive Disease')):
+        upsert_therapy_line_episode(
+            person, line_number=n, start_date=date(2024, 1, n),
+            source_value=f'line {n}', outcome=outcome,
+        )
+    record = refresh_patient_record(person)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory', derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    record, result = apply_patient_form_patch(person, {
+        'first_line_outcome': 'Complete Response',
+        'refractory_status': 'Multi-Refractory',
+    })
+
+    assert 'first_line_outcome' in result.applied
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Secondary Refractory'
+    assert record.therapy_overrides == {}

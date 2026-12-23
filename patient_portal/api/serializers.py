@@ -798,18 +798,13 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         from omop_core.services.genomics_catalog import canonicalize_fields
         data = canonicalize_fields(data)
         validated = super().to_internal_value(data)
-        from omop_core.services.treatment_catalog import (
-            REFRACTORY_STATUS_INPUT_FIELDS, is_retired_refractory_status,
-        )
-        self._retired_refractory_echo = False
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
         if is_retired_refractory_status(validated.get('treatment_refractory_status')):
             # The validator admits this only as an unchanged echo of a stored
             # legacy value. Leave it out of the validated edit set so neither
             # projection nor override handling treats it as a new write.
             echo = validated.pop('treatment_refractory_status')
-            self._retired_refractory_echo = True
-            if not (set(validated) & REFRACTORY_STATUS_INPUT_FIELDS):
-                self.instance._preserved_legacy_refractory_status = echo
+            self.instance._preserved_legacy_refractory_status = echo
         self._source_pairs = set()
         self._derived_from_pair = set()
         if pair in validated:

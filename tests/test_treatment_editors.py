@@ -201,6 +201,49 @@ def test_profile_only_native_patch_does_not_overwrite_an_active_formula(editor):
     assert float(record.bmi) == 42
 
 
+def test_demographic_only_native_patch_still_advances_updated_at(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        updated_at=timezone.now() - timedelta(days=1),
+    )
+    record.refresh_from_db()
+    previous_updated_at = record.updated_at
+
+    response = patch_record(editor, {'race': 'White'})
+
+    assert response.status_code == 200
+    record.refresh_from_db()
+    assert record.updated_at > previous_updated_at
+
+
+def test_changed_line_with_retired_echo_recalculates_status(editor):
+    from omop_core.services.episode_service import upsert_therapy_line_episode
+    from tests.test_episode_service import _seed_episode_writer_concepts
+
+    record, _ = editor
+    _seed_episode_writer_concepts()
+    for n, outcome in ((1, 'Stable Disease'), (2, 'Progressive Disease'), (3, 'Progressive Disease')):
+        upsert_therapy_line_episode(
+            record.person, line_number=n, start_date=date(2024, 1, n),
+            source_value=f'line {n}', outcome=outcome,
+        )
+    record = refresh_patient_record(record.person)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory', derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {
+        'first_line_outcome': 'Complete Response',
+        'refractory_status': 'Multi-Refractory',
+    })
+
+    assert response.data['refractory_status'] == 'Secondary Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Secondary Refractory'
+    assert record.therapy_overrides == {}
+
+
 def test_override_validation_and_internal_state_protection(editor):
     record, client = editor
     for payload in ({'relapse_count': -1}, {'refractory_status': 'anything'}):

@@ -1637,7 +1637,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         and name in REFRACTORY_STATUS_INPUT_FIELDS
         and direct[name] != getattr(record, name, None)
         for name in direct
-    ) or bool(changed_line_values(line_changes, record))
+    )
     race_in_direct = 'race' in direct
     detail_in_direct = 'race_other_detail' in direct
     if race_in_direct or detail_in_direct:

@@ -9599,7 +9599,7 @@ def sync_language_columns(person, patient_info=None):
         patient_info = PatientRecord.objects.get(person=person)
     for field, value in values.items():
         setattr(patient_info, field, value)
-    patient_info.save(update_fields=list(values))
+    patient_info.save(update_fields=[*values, 'updated_at'])
     return patient_info
 
 
