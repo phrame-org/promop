@@ -37370,7 +37370,12 @@ class OpenWearablesEndpointTest(TestCase):
         tokens = self._connect()
         with mock.patch('omop_core.services.open_wearables.watch_part', return_value=([], ())):
             self._sync(tokens, self._sourced_steps(self.WATCH, 6000, tag='morning'))
-        afternoon, _used = self._sync(tokens, self._sourced_steps(self.WATCH, 3000, tag='afternoon'))
+        # Later in the day: one source's record at the very second of an earlier one
+        # would be that record written again (#3394), not more steps.
+        later = f'{self.day.isoformat()}T21:00:00Z'
+        afternoon, _used = self._sync(tokens, [
+            {**record, 'startDate': later, 'endDate': later}
+            for record in self._sourced_steps(self.WATCH, 3000, tag='afternoon')])
         self.assertNotIn('watch_days_written', afternoon.json())
         self.assertEqual({code: float(value) for code, value in self._step_rows().items()},
                          {'HKQuantityTypeIdentifierStepCount': 9000.0})
