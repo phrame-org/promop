@@ -19,6 +19,7 @@ from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity, PatientUser
 from tests.factories import ConceptFactory, PatientRecordFactory
+from tests.migration_utils import run_data_migration
 
 pytestmark = pytest.mark.django_db
 
@@ -38,6 +39,7 @@ def editor(settings):
 def catalog():
     migration = import_module('omop_core.migrations.0221_seed_treatment_editor_catalogs')
     migration.seed(apps, None)
+    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
     return migration
 
 
@@ -301,11 +303,21 @@ def test_catalog_is_idempotent_and_has_disease_specific_outcomes(editor, catalog
     _, client = editor
     before = TherapyOutcome.objects.count()
     catalog.seed(apps, None)
-    assert TherapyOutcome.objects.count() == before == 7
+    run_data_migration('0421_seed_mm_minimal_response_outcome', 'seed')
+    assert TherapyOutcome.objects.count() == before == 8
     bc = client.get('/api/v1/therapy-outcomes/', {'disease': 'C9335'})
     mm = client.get('/api/v1/therapy-outcomes/', {'disease': 'C3242'})
+    fl = client.get('/api/v1/therapy-outcomes/', {'disease': 'C3209'})
+    cll = client.get('/api/v1/therapy-outcomes/', {'disease': 'C2987'})
+    mcl = client.get('/api/v1/therapy-outcomes/', {'disease': 'MCL'})
+    unknown = client.get('/api/v1/therapy-outcomes/', {'disease': 'Unknown Disease'})
     assert {o['code'] for o in bc.data} == {'CR', 'PR', 'SD', 'PD'}
-    assert {o['code'] for o in mm.data} == {'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD'}
+    assert {o['code'] for o in mm.data} == {'CR', 'sCR', 'VGPR', 'PR', 'MR', 'MRD', 'SD', 'PD'}
+    assert next(o for o in mm.data if o['code'] == 'MR') == {
+        'code': 'MR', 'value': 'Minimal Response', 'label': 'Minimal Response (MR)'}
+    for response in (fl, cll, mcl, unknown):
+        assert {o['code'] for o in response.data} == {
+            'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD'}
     supportive = client.get('/api/v1/therapy-regimens/', {'disease': 'C3242', 'round': 'supportive_therapy'})
     assert supportive.status_code == 200
     assert any(r['code'] == 'ivig' for r in supportive.data)
@@ -452,6 +464,12 @@ def test_death_correction_preserves_imported_death_and_prior_day_assertions(edit
     ('Breast Cancer', 'VGPR', False, None),
     ('Breast Cancer', 'PR', True, 'Partial Response'),
     ('Multiple Myeloma', 'VGPR', True, 'Very Good Partial Response'),
+    ('Multiple Myeloma', 'MR', True, 'Minimal Response'),
+    ('Multiple Myeloma', 'Minimal Response (MR)', True, 'Minimal Response'),
+    ('Follicular Lymphoma', 'MR', False, None),
+    ('Chronic Lymphocytic Leukemia', 'MR', False, None),
+    ('Mantle Cell Lymphoma', 'MR', False, None),
+    ('Breast Cancer', 'MR', False, None),
 ])
 def test_line_outcome_is_validated_for_patient_disease(editor, catalog, disease, outcome, valid, normalized):
     from patient_portal.api.serializers import TherapyLineWriteSerializer

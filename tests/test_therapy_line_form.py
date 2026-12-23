@@ -267,6 +267,17 @@ def test_an_outcome_alias_is_stored_as_the_catalog_value(patient):
     assert _record(patient).later_outcome == 'Complete Response'
 
 
+def test_minimal_response_is_an_mm_outcome_alias(patient):
+    _, result = apply_patient_form_patch(patient, {
+        'later_therapy': 'vrd', 'later_date': date(2024, 5, 1),
+        'later_outcome': 'MR',
+    })
+
+    assert not result.rejected, result.rejected
+    assert set(result.applied) == {'later_therapy', 'later_date', 'later_outcome'}
+    assert _record(patient).later_outcome == 'Minimal Response'
+
+
 def test_a_refused_line_rolls_back_the_rest_of_the_native_patch(patient):
     user = get_user_model().objects.create_superuser(
         email='provider2@example.com', password='x')
