@@ -548,6 +548,41 @@ describe('computed fields with no editable inputs (#6162)', () => {
       .toHaveAttribute('href', '/info/i/42');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
+
+  it('treats whitespace and blank list items as unknown', async () => {
+    const descriptor = {
+      label: 'Blank computed', writable: false, kind: 'computed', inputs: [],
+      patient_copy: { known: 'Known note.', unknown: 'Unknown note.' },
+    };
+    const text = await setup({ blank_text: descriptor }, { blank_text: '   ' });
+    const view = render(<PatientFieldEditor store={text.store} name="blank_text" compact />);
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Unknown note.');
+    view.unmount();
+
+    const list = await setup({ blank_list: descriptor }, { blank_list: ['  '] });
+    render(<PatientFieldEditor store={list.store} name="blank_list" compact />);
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Unknown note.');
+  });
+
+  it('keeps an answerable computed descriptor on its endpoint actions', async () => {
+    const { store } = await setup({
+      no_other_active_malignancies: {
+        kind: 'computed', writable: false, answerable: true,
+        target: 'patient_record', endpoint: 'negative-answer', inputs: [],
+        actions: ['confirm_negative'],
+        action_labels: { confirm_negative: 'Confirm no other active malignancies' },
+        reason: 'Answered explicitly through the negative-answer endpoint.',
+      },
+    }, { no_other_active_malignancies: false });
+    render(<PatientFieldEditor store={store} name="no_other_active_malignancies"
+      label="No Other Active Malignancies" />);
+
+    expect(screen.getByRole('button', { name: 'Confirm no other active malignancies' }))
+      .toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
 });
 
 describe('read-only views do not call a stored field derived', () => {

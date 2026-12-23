@@ -14,6 +14,7 @@ export interface ComputedNoInputsDescriptor {
   kind?: string | null;
   inputs?: unknown;
   reason?: string;
+  answerable?: boolean;
   patient_copy?: {
     known?: unknown;
     unknown?: unknown;
@@ -29,10 +30,15 @@ function nonEmpty(value: unknown): string | undefined {
 }
 
 /** A computed value is recorded unless it is absent, blank text or null.
- *  An empty list is a recorded list result, not Unknown. */
+ *  An empty list is a recorded list result, not Unknown; a list of only blank
+ *  items is not a recorded answer. */
 export function hasRecordedComputedValue(value: unknown): boolean {
   if (value === null || value === undefined) return false;
   if (typeof value === 'string') return value.trim() !== '';
+  if (Array.isArray(value)) {
+    if (value.length === 0) return true;
+    return value.some((item) => item != null && String(item).trim() !== '');
+  }
   return true;
 }
 
@@ -41,6 +47,8 @@ export function isComputedNoInputs(
   descriptor: ComputedNoInputsDescriptor | null | undefined,
 ): boolean {
   if (!descriptor || descriptor.kind !== 'computed') return false;
+  // An answerable entry has its own endpoint actions, independent of `kind`.
+  if (descriptor.answerable === true) return false;
   if (!Array.isArray(descriptor.inputs)) return true;
   return !descriptor.inputs.some(
     (name) => typeof name === 'string' && name.trim().length > 0,
