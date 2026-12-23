@@ -1,4 +1,4 @@
-"""Seed SourceCodeConceptMapping rows for Apple HealthKit, Garmin FIT, Oura and WHOOP metrics.
+"""Seed SourceCodeConceptMapping rows for Apple HealthKit, Apple Watch, Garmin FIT, Oura and WHOOP metrics.
 
 Creates one *approved* mapping per Apple or Garmin source code, derived from
 the existing hard-coded mapping tables in wearable_parsers.py and mappings.py.
@@ -27,9 +27,17 @@ from omop_core.management.commands.seed_openwearables_mappings import (
 )
 from omop_core.models import Concept, PatientSourceCode, SourceCodeConceptMapping
 from omop_core.services import relocation_jobs, repoint_jobs
-from omop_core.services.mappings import WEARABLE_DEVICE_ONLY_METRICS, WEARABLE_PHONE_METRICS
+from omop_core.services.mappings import (
+    APPLE_WATCH_METRICS,
+    WEARABLE_DEVICE_ONLY_METRICS,
+    WEARABLE_PHONE_METRICS,
+)
 from omop_core.services.wearable_parsers import apple_metric_codes
-from omop_core.services.wearable_rows import HEALTH_CONNECT_CODES, ORIGIN_SYSTEM as IMPORT_ORIGIN_SYSTEM
+from omop_core.services.wearable_rows import (
+    HEALTH_CONNECT_CODES,
+    ORIGIN_SYSTEM as IMPORT_ORIGIN_SYSTEM,
+    WATCH_CODE_PREFIX,
+)
 from omop_core.services.source_vocabularies import DOMAIN_TO_TABLE
 
 logger = logging.getLogger(__name__)
@@ -386,6 +394,44 @@ WHOOP_MEASURE_CLASSES.update({'whoop_' + key: row['measure_class'] for key, row 
 WHOOP_METRIC_KEYS = {metric[0]: metric[6] for metric in WHOOP_METRICS}
 
 
+# The Apple Watch as a device of its own (#3390). Apple Health is a store: it holds
+# what the watch recorded beside the iPhone's own count and a copy of what every
+# other app wrote, and gives way to a connected device (#3388). The phone sync
+# therefore counts the records the watch itself wrote a second time, under the
+# ``AppleWatch`` vocabulary and the code ``watch_<metric key>``. Each row is the
+# twin of the Apple row for the same metric (the records are the same HealthKit
+# records, less the ones other hardware wrote): the same destination, unit,
+# category, measure class and metric key, and the status that row is seeded with.
+# Only the metrics a watch records (``APPLE_WATCH_METRICS``).
+def _watch_twins(metrics):
+    return [(WATCH_CODE_PREFIX + metric[6], metric[1] + ' (Apple Watch)') + tuple(metric[2:])
+            for metric in metrics if metric[6] in APPLE_WATCH_METRICS]
+
+
+def _watch_described(described, metrics):
+    """An Apple set's category or measure class, per watch code."""
+    return {WATCH_CODE_PREFIX + metric[6]: described[metric[0]]
+            for metric in metrics if metric[6] in APPLE_WATCH_METRICS and metric[0] in described}
+
+
+WATCH_APPROVED_METRICS = _watch_twins(APPLE_METRICS) + _watch_twins(APPLE_PHONE_APPROVED_METRICS)
+WATCH_PROPOSED_METRICS = (_watch_twins(APPLE_PHONE_PROPOSED_METRICS) + _watch_twins(APPLE_RMSSD_METRICS)
+                          + _watch_twins(APPLE_NIGHT_METRICS))
+WATCH_METRICS = WATCH_APPROVED_METRICS + WATCH_PROPOSED_METRICS
+_APPLE_DESCRIBED = (
+    (APPLE_METRICS, APPLE_CATEGORIES, APPLE_MEASURE_CLASSES),
+    (APPLE_PHONE_METRICS, APPLE_PHONE_CATEGORIES, APPLE_PHONE_MEASURE_CLASSES),
+    (APPLE_RMSSD_METRICS, APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES),
+    (APPLE_NIGHT_METRICS, APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES),
+)
+WATCH_CATEGORIES = {}
+WATCH_MEASURE_CLASSES = {}
+for _metrics, _categories, _classes in _APPLE_DESCRIBED:
+    WATCH_CATEGORIES.update(_watch_described(_categories, _metrics))
+    WATCH_MEASURE_CLASSES.update(_watch_described(_classes, _metrics))
+WATCH_METRIC_KEYS = {metric[0]: metric[6] for metric in WATCH_METRICS}
+
+
 # Rows seeded *proposed* although their vocabulary is seeded approved, because
 # what the device reports is not quite what the standard concept means, so a
 # curator should look before readings count as accepted. Readings under them
@@ -484,6 +530,11 @@ def device_seed_sets():
          APPLE_RMSSD_CATEGORIES, APPLE_RMSSD_MEASURE_CLASSES, APPLE_RMSSD_METRIC_KEYS, 'proposed'),
         ('Apple', APPLE_NIGHT_METRICS, 'phrame-wearables-apple-watch',
          APPLE_NIGHT_CATEGORIES, APPLE_NIGHT_MEASURE_CLASSES, APPLE_NIGHT_METRIC_KEYS, 'proposed'),
+        # The watch's own records, each row with its Apple twin's status (#3390).
+        ('AppleWatch', WATCH_APPROVED_METRICS, 'phrame-wearables-watch',
+         WATCH_CATEGORIES, WATCH_MEASURE_CLASSES, WATCH_METRIC_KEYS, 'approved'),
+        ('AppleWatch', WATCH_PROPOSED_METRICS, 'phrame-wearables-watch',
+         WATCH_CATEGORIES, WATCH_MEASURE_CLASSES, WATCH_METRIC_KEYS, 'proposed'),
         ('Garmin', GARMIN_METRICS, 'phrame-wearables-garmin',
          GARMIN_CATEGORIES, GARMIN_MEASURE_CLASSES, GARMIN_METRIC_KEYS, 'approved'),
         # Not yet reviewed by a curator: proposed, so an Oura reading is
@@ -602,7 +653,7 @@ class Command(BaseCommand):
 
         # Collect all target codes that need concept lookup.
         lookup_keys = set()
-        for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS,
+        for metrics in (APPLE_METRICS, APPLE_PHONE_METRICS, APPLE_RMSSD_METRICS, WATCH_METRICS,
                         GARMIN_METRICS, OURA_METRICS, WHOOP_METRICS, HEALTH_CONNECT_DERIVED_METRICS,
                         APPLE_NIGHT_METRICS, HEALTH_CONNECT_NIGHT_METRICS):
             for _code, _name, _unit, _domain, d_vocab, d_code, _mkey in metrics:
@@ -803,7 +854,7 @@ class Command(BaseCommand):
         total = (len(APPLE_METRICS) + len(APPLE_PHONE_METRICS) + len(APPLE_RMSSD_METRICS)
                  + len(GARMIN_METRICS) + len(OURA_METRICS) + len(WHOOP_METRICS)
                  + len(HEALTH_CONNECT_DERIVED_METRICS) + len(APPLE_NIGHT_METRICS)
-                 + len(HEALTH_CONNECT_NIGHT_METRICS))
+                 + len(HEALTH_CONNECT_NIGHT_METRICS) + len(WATCH_METRICS))
         if dry_run:
             self.stdout.write(self.style.WARNING(
                 f'\nDRY RUN total: {total} metrics, '

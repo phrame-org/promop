@@ -187,6 +187,7 @@ def _merge_days(by_source: dict, summed: bool = False) -> dict:
 # What the tab calls each device a reading can come from.
 SOURCE_LABELS = {
     'Apple': 'Apple Health',
+    'AppleWatch': 'Apple Watch',
     'HealthConnect': 'Health Connect',
     'Garmin': 'Garmin',
     'Oura': 'Oura Ring',

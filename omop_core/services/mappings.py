@@ -553,6 +553,25 @@ WEARABLE_PHONE_METRICS = {
         measure_class='Direct measurement', approved=True),
 }
 WEARABLE_PHONE_UNITS = {key: row['unit'] for key, row in WEARABLE_PHONE_METRICS.items()}
+
+# The metrics an Apple Watch records itself, and so the ones the phone sync counts
+# for it as a device of its own (``open_wearables.watch_part``, #3390). The
+# rest of what the Apple reader maps comes from the phone in a pocket (walking
+# speed, step length, double support, asymmetry) or from a scale, a cuff, a tape
+# or a thermometer, whatever hardware the record names.
+APPLE_WATCH_METRICS = frozenset({
+    'steps', 'active_minutes', 'distance', 'distance_cycling', 'flights_climbed',
+    'active_energy', 'basal_energy',
+    'resting_hr', 'walking_hr_avg', 'heart_rate', 'heart_rate_min', 'heart_rate_max',
+    'heart_rate_recovery_one_minute', 'hrv_sdnn', 'hrv_rmssd',
+    'spo2', 'respiratory_rate', 'vo2_max', 'six_minute_walk_test_distance',
+    'apple_sleeping_wrist_temperature',
+    'running_power', 'running_vertical_oscillation', 'running_ground_contact_time',
+    'cycling_power', 'cycling_cadence', 'cycling_speed',
+    'mindful_minutes', 'workout_minutes', 'workout_count',
+    'sleep_duration', 'sleep_rem_duration', 'sleep_deep_duration', 'sleep_light_duration',
+    'sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency',
+})
 WEARABLE_ARTIFACT_BOUNDS.update({key: row['bounds'] for key, row in WEARABLE_PHONE_METRICS.items()})
 WEARABLE_OBSERVATION_METRICS = WEARABLE_OBSERVATION_METRICS | frozenset(
     key for key, row in WEARABLE_PHONE_METRICS.items() if row.get('observation'))
@@ -649,7 +668,8 @@ def resolve_wearable_mappings(device_type):
             ).select_related('target_concept').order_by('id')
         }
 
-    source_vocab = {'apple': 'Apple', 'oura': 'Oura', 'whoop': 'Whoop'}.get(device_type, 'Garmin')
+    source_vocab = {'apple': 'Apple', 'oura': 'Oura', 'whoop': 'Whoop',
+                    'watch': 'AppleWatch'}.get(device_type, 'Garmin')
 
     # Query all approved mappings for this device vocabulary.
     approved = SourceCodeConceptMapping.objects.filter(
@@ -670,8 +690,9 @@ def resolve_wearable_mappings(device_type):
             if metric_key and row.target_concept:
                 db_mappings[metric_key] = row.target_concept
     else:
-        # Garmin: source_code == metric_key; Oura's and WHOOP's are the key behind a prefix.
-        prefix = {'oura': 'oura_', 'whoop': 'whoop_'}.get(device_type, '')
+        # Garmin: source_code == metric_key; Oura's, WHOOP's and an Apple Watch's are the
+        # key behind a prefix.
+        prefix = {'oura': 'oura_', 'whoop': 'whoop_', 'watch': 'watch_'}.get(device_type, '')
         for row in approved:
             if row.target_concept:
                 db_mappings[row.source_code.removeprefix(prefix)] = row.target_concept
