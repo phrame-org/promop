@@ -1793,7 +1793,7 @@ class OmopClinicalPaginationTest(TestCase):
                          [889030, 889031, 889032])
 
     def test_keyset_rejects_a_value_that_is_not_a_non_negative_integer(self):
-        for bad in ('abc', '-1', '1.5', ''):
+        for bad in ('abc', '-1', '1.5', '', str(2 ** 63)):
             with self.subTest(value=bad):
                 resp = self.client.get('/api/v1/measurements/', {
                     'person_id': self.person.person_id,

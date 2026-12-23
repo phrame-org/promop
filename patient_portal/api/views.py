@@ -8734,7 +8734,7 @@ class _OmopFilterMixin(_ListQueryParamsMixin):
         if raw is None:
             return None
         value = int(raw.strip())
-        if value < 0:
+        if not 0 <= value < 2 ** 63:
             raise ValueError(raw)
         return value
 
