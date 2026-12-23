@@ -830,7 +830,7 @@ def test_a_record_kept_with_its_time_and_sent_again_without_one_moves_by_the_dif
     applied = ow.apply_readings(connection, ow.ANDROID, [untimed])
     assert steps_of(applied) == [55.0] and applied.counted == 1
     row = OpenWearablesDay.objects.get()
-    assert (row.total, row.count, row.by_source[RING]) == (55.0, 2, [55.0, 2])
+    assert (row.total, row.count, row.by_source) == (55.0, 2, {RING: [55.0, 2]})
     assert row.seen['kept'] == 45.0 and counting(row)['kept'][:2] == [T0, T0 + 60]
     # A replaced one sent that way keeps not counting.
     before = row.updated_at

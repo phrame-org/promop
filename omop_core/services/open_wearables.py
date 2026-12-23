@@ -1022,6 +1022,15 @@ class _OpenDay:
             # kept value moves and it still does not count.
             seen[key] = value
             return _REPEATED
+        if when is not None and not timed:
+            # Kept with its time, sent again without one (its source is no
+            # longer named): the value moves and the time it had stands.
+            theirs = self.by_source.get(self.tags.get(when[2]))
+            row.total += value - before
+            if theirs is not None:
+                theirs[0] += value - before
+            seen[key] = value
+            return _COUNTED
         held = self._source(reading.source)
         if held is None:
             return _LATE
@@ -1053,15 +1062,6 @@ class _OpenDay:
             held[1] += 1
             seen[key] = value
             times[key] = [reading.start, reading.end, tag]
-            return _COUNTED
-        if when is not None:
-            # Kept with its time, sent again without one (its source is no
-            # longer named): the value moves and the time it had stands.
-            theirs = self.by_source.get(self.tags.get(when[2]))
-            row.total += value - before
-            if theirs is not None:
-                theirs[0] += value - before
-            seen[key] = value
             return _COUNTED
         if before is None:
             row.total += value
