@@ -581,7 +581,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   const computedNoInputsValue = computedNoInputs
     ? (!computedNoInputsRecorded
       ? unresolvedVerdictLabel(canonical) ?? 'Unknown'
-      : items && !items.length ? 'None' : formatted)
+      : formatted)
     : formatted;
   const computedNoInputsReason = field.compatibility_reason
     ?? computedNoInputsText;

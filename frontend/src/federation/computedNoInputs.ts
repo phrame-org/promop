@@ -30,13 +30,12 @@ function nonEmpty(value: unknown): string | undefined {
 }
 
 /** A computed value is recorded unless it is absent, blank text or null.
- *  An empty list is a recorded list result, not Unknown; a list of only blank
- *  items is not a recorded answer. */
+ *  An empty or all-blank list stays Unknown: a derived empty list is
+ *  indistinguishable from a legacy default, so it must not read as a negative. */
 export function hasRecordedComputedValue(value: unknown): boolean {
   if (value === null || value === undefined) return false;
   if (typeof value === 'string') return value.trim() !== '';
   if (Array.isArray(value)) {
-    if (value.length === 0) return true;
     return value.some((item) => item != null && String(item).trim() !== '');
   }
   return true;

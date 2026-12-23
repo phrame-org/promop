@@ -512,7 +512,7 @@ describe('computed fields with no editable inputs (#6162)', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('distinguishes a recorded empty list from missing data', async () => {
+  it('keeps an empty or blank computed list as Unknown, not a negative', async () => {
     const copy = {
       known: 'Based on your health record. This is not edited here.',
       unknown: 'Not recorded in your health record yet',
@@ -521,20 +521,21 @@ describe('computed fields with no editable inputs (#6162)', () => {
       label: 'Active malignancies', writable: false, kind: 'computed',
       inputs: [], multiple: true, patient_copy: copy,
     };
-    const known = await setup(
+    const empty = await setup(
       { active_malignancies: descriptor }, { active_malignancies: [] });
     const view = render(
-      <PatientFieldEditor store={known.store} name="active_malignancies" compact />);
-    expect(await screen.findByText('None')).toBeVisible();
-    expect(screen.getByRole('note')).toHaveTextContent(copy.known);
-    expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
-    view.unmount();
-
-    const missing = await setup(
-      { active_malignancies: descriptor }, { active_malignancies: null });
-    render(<PatientFieldEditor store={missing.store} name="active_malignancies" compact />);
+      <PatientFieldEditor store={empty.store} name="active_malignancies" compact />);
     expect(await screen.findByText('Unknown')).toBeVisible();
     expect(screen.getByRole('note')).toHaveTextContent(copy.unknown);
+    expect(screen.queryByText('None')).not.toBeInTheDocument();
+    view.unmount();
+
+    const known = await setup(
+      { active_malignancies: descriptor },
+      { active_malignancies: ['Malignant neoplasm of breast'] });
+    render(<PatientFieldEditor store={known.store} name="active_malignancies" compact />);
+    expect(await screen.findByText('Malignant neoplasm of breast')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(copy.known);
   });
 
   it('keeps the host-provided Your Info link without adding an edit control', async () => {
