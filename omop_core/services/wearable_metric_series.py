@@ -187,6 +187,7 @@ def _merge_days(by_source: dict, summed: bool = False) -> dict:
 # What the tab calls each device a reading can come from.
 SOURCE_LABELS = {
     'Apple': 'Apple Health',
+    'AppleWatch': 'Apple Watch',
     'HealthConnect': 'Health Connect',
     'Garmin': 'Garmin',
     'Oura': 'Oura Ring',
@@ -278,8 +279,10 @@ def _yield_stores(by_source: dict, covered: dict, *, whole: bool = True) -> tupl
     apps wrote into the phone, so on a day a connected device reported
     (*covered*, per side) the store's rows are that device's reading at second
     hand, sometimes counted several times over. They are not a day of the
-    store's. On every other day the store stands: an Apple Watch has no other
-    way in, and neither have the days before a device was connected.
+    store's. On every other day the store stands: the days before a device
+    was connected, and an iPhone's own count on a day nothing else reported.
+    (An Apple Watch is a connected device here, counted apart from the store
+    it arrives through: #3390.)
 
     ``left_out`` is ``{store: {day}}`` for the days dropped whole. *whole* says
     a kept day carries both sides, as the days read from the rows do; a day of

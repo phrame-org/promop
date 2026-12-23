@@ -3560,7 +3560,7 @@ class SupportiveTherapyCourse(models.Model):
 class WearableUpload(models.Model):
     """Tracks each wearable file upload so patients can review upload history."""
     person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name='wearable_uploads')
-    device_type = models.CharField(max_length=10)  # 'garmin' | 'apple' | 'android' | 'oura' | 'whoop'
+    device_type = models.CharField(max_length=10)  # 'garmin' | 'apple' | 'watch' (an Apple Watch's own records, #3390) | 'android' | 'oura' | 'whoop'
     filename = models.CharField(max_length=255)
     samples_created = models.IntegerField(default=0)
     duplicates_skipped = models.IntegerField(default=0)
@@ -3837,7 +3837,7 @@ class OpenWearablesDay(models.Model):
     connection = models.ForeignKey(
         OpenWearablesConnection, on_delete=models.CASCADE, related_name='days',
     )
-    device_type = models.CharField(max_length=10)       # 'apple' | 'android'
+    device_type = models.CharField(max_length=10)       # 'apple' | 'android' | 'watch' (#3390)
     metric_key = models.CharField(max_length=40)
     day = models.DateField()
     total = models.FloatField(default=0)
