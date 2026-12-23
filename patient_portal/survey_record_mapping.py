@@ -710,10 +710,10 @@ def apply_response(response) -> Applied | None:
                     'answered again)', response.pk, failed)
         if lines:
             record.refresh_from_db()
-            # The outcome a mapping names (a code, value or label) as the record's
-            # disease catalogue stores it, as the therapy-lines API accepts it; one
+            # The outcome a mapping names (a code, value or label) as the line's
+            # cancer catalogue stores it, as the therapy-lines API accepts it; one
             # the catalogue lacks is left out rather than written.
-            aliases = outcome_aliases(record.disease)
+            aliases_by_disease: dict[str, dict[str, str]] = {}
             if not primary_disease_slug(person):
                 # A record that names no cancer yet: a line filed under none is the
                 # primary cancer's, whichever the record names later.
@@ -723,7 +723,10 @@ def apply_response(response) -> Applied | None:
                 for write in _line_numbers(person, lines, str(response.pk)):
                     kwargs = dict(write['kwargs'])
                     if 'outcome' in kwargs:
-                        outcome = aliases.get(kwargs.pop('outcome'))
+                        disease = kwargs.get('disease') or record.disease
+                        if disease not in aliases_by_disease:
+                            aliases_by_disease[disease] = outcome_aliases(disease)
+                        outcome = aliases_by_disease[disease].get(kwargs.pop('outcome'))
                         if outcome is not None:
                             kwargs['outcome'] = outcome
                     target = {'line_number': write['line_number'], 'disease': kwargs.get('disease')}

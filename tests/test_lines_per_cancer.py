@@ -228,6 +228,88 @@ def test_editing_a_line_validates_outcome_against_its_own_cancer():
     ).value_as_string == 'Minimal Response'
 
 
+def test_line_edit_authorizes_before_outcome_validation():
+    drugs = _concepts()
+    person = _patient()
+    line = author_therapy_line(
+        person, line_number=1, drugs=[_drug(drugs, 'bicalutamide')],
+        start_date=date(2019, 6, 1), outcome='Complete Response', disease=PROSTATE)
+    outsider = get_user_model().objects.create_user(
+        email='lot-outsider@example.test', password='pw')
+    client = APIClient()
+    client.force_authenticate(outsider)
+
+    refused = client.patch(
+        f'/api/v1/therapy-lines/{line.episode.episode_id}/',
+        {'outcome': 'MR'}, format='json')
+
+    assert refused.status_code == 403, refused.data
+    assert 'outcome' not in refused.data
+
+
+def test_removed_line_diagnosis_uses_current_primary_outcome_catalog():
+    from omop_core.models import ConditionOccurrence
+
+    drugs = _concepts()
+    person = _patient()
+    line = author_therapy_line(
+        person, line_number=1, drugs=[_drug(drugs, 'lenalidomide')],
+        start_date=date(2024, 4, 1), outcome='Partial Response', disease=MYELOMA)
+    assert Episode.objects.get(pk=line.episode.pk).episode_parent_id is not None
+    with suppress_patient_record_refresh():
+        ConditionOccurrence.objects.filter(
+            person=person, condition_concept__concept_name=MYELOMA).delete()
+    refresh_patient_record(person)
+    staff = get_user_model().objects.create_user(
+        email='lot-editor-stale@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    refused = client.patch(
+        f'/api/v1/therapy-lines/{line.episode.episode_id}/',
+        {'outcome': 'MR'}, format='json')
+
+    assert refused.status_code == 400, refused.data
+    assert 'outcome' in refused.data
+
+
+def test_legacy_outcome_preservation_does_not_cross_cancers():
+    drugs = _concepts()
+    person = _patient()
+    staff = get_user_model().objects.create_user(
+        email='lot-editor-legacy@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    myeloma = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2024-04-01',
+        'drugs': [_drug(drugs, 'lenalidomide')], 'disease': MYELOMA, 'outcome': 'MR',
+    }, format='json')
+    assert myeloma.status_code == 201, myeloma.data
+    prostate = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2019-06-01',
+        'drugs': [_drug(drugs, 'bicalutamide')], 'disease': PROSTATE, 'outcome': 'Stable Disease',
+    }, format='json')
+    assert prostate.status_code == 201, prostate.data
+    assert myeloma.data['episode_id'] != prostate.data['episode_id']
+
+    refused = client.patch(
+        f"/api/v1/therapy-lines/{prostate.data['episode_id']}/",
+        {'outcome': 'Minimal Response'}, format='json')
+
+    assert refused.status_code == 400, refused.data
+    assert 'outcome' in refused.data
+
+    refused_post = client.post('/api/v1/therapy-lines/', {
+        'person': person.person_id, 'line_number': 1, 'start_date': '2019-06-01',
+        'drugs': [_drug(drugs, 'bicalutamide')], 'disease': PROSTATE,
+        'outcome': 'Minimal Response',
+    }, format='json')
+
+    assert refused_post.status_code == 400, refused_post.data
+    assert 'outcome' in refused_post.data
+
+
 def test_editing_a_line_by_id_never_touches_another_cancers_line_with_the_same_number():
     drugs = _concepts()
     person = _patient()

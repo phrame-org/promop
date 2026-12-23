@@ -203,6 +203,9 @@ class TherapyLineViewSet(viewsets.ViewSet):
         if episode is None:
             return Response({'detail': 'Therapy line not found.'},
                             status=status.HTTP_404_NOT_FOUND)
+        denied = self.patient_write_denied(request, episode.person)
+        if denied is not None:
+            return denied
         if episode.episode_number is None:
             return Response({'detail': 'Therapy line has no episode_number to edit.'},
                             status=status.HTTP_400_BAD_REQUEST)

@@ -74,6 +74,7 @@ _CATEGORY_TO_NCI = {
 
 def disease_code(value):
     text = (value or '').strip().lower()
+    normalized = text.replace('-', ' ').replace('_', ' ')
     for keys, code in [
         (('c9335', 'bc', 'breast'), 'C9335'),
         (('c3242', 'mm', 'myeloma'), 'C3242'),
@@ -82,7 +83,8 @@ def disease_code(value):
         (('mcl', 'mantle'), 'MCL'),
         (('dlbcl', 'diffuse large'), 'DLBCL'),
     ]:
-        if any(text == key or (len(key) > 3 and key in text) for key in keys):
+        if any(normalized == key or (len(key) > 3 and key in normalized)
+               for key in keys):
             return code
     # Fallback: consult the DiseaseCategoryMapping table
     try:

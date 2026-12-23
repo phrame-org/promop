@@ -296,7 +296,7 @@ def _changed_lines(mapping: dict, person, record, previous: dict, written_lines:
     own = {str(pk) for pk in SurveyResponse.objects.filter(
         participant_id=person.person_id, survey_version__survey__slug=slug).values_list('pk', flat=True)}
 
-    aliases = outcome_aliases(record.disease)
+    aliases_by_disease: dict[str | None, dict[str, str]] = {}
     by_disease: dict[str | None, dict[int, dict]] = {}
     found: dict[str, dict] = {}
 
@@ -310,6 +310,9 @@ def _changed_lines(mapping: dict, person, record, previous: dict, written_lines:
         disease = line_rule.get('disease')
         if disease not in by_disease:
             by_disease[disease] = _lines_now(person, disease)
+        if disease not in aliases_by_disease:
+            aliases_by_disease[disease] = outcome_aliases(disease or record.disease)
+        aliases = aliases_by_disease[disease]
         now = by_disease[disease].get(number)
         if now is None:
             continue

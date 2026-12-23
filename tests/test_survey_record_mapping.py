@@ -9,7 +9,9 @@ from django.utils import timezone
 
 from omop_core.models import (
     FieldConceptMapping, Measurement, Observation, PatientRecord, RecordRevision,
+    Vocabulary,
 )
+from omop_core.services.mappings import CONCEPT_DISEASE_FIRST_OCCURRENCE
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_oncology.models import Episode, TherapyLineAssertion
 from patient_portal import survey_record_mapping as srm
@@ -18,7 +20,8 @@ from patient_portal.models import Identity, PatientUser
 from prolog_surveys.definitions.loader import load_definition
 from prolog_surveys.models import ResponseStatus, SurveyResponse
 from tests.factories import (
-    ConceptFactory, DomainFactory, PatientRecordFactory, VocabularyFactory,
+    ConceptFactory, ConditionOccurrenceFactory, DomainFactory, PatientRecordFactory,
+    VocabularyFactory,
 )
 from omop_core.services.episode_service import CONCEPT_TREATMENT_REGIMEN
 from tests.test_episode_service import _seed_episode_writer_concepts
@@ -453,6 +456,40 @@ def test_a_line_for_a_record_that_names_no_cancer_yet_is_the_primary_cancers(
            django_capture_on_commit_callbacks)
 
     assert Episode.objects.get(person=record.person, episode_number=1).episode_parent_id is None
+
+
+def test_a_secondary_cancer_line_maps_its_own_outcome_catalog(
+        mapped, patient, monkeypatch, django_capture_on_commit_callbacks):
+    record, _ = patient
+    ConceptFactory(
+        concept_id=CONCEPT_DISEASE_FIRST_OCCURRENCE,
+        concept_name='Disease First Occurrence', concept_code='32528',
+        vocabulary=Vocabulary.objects.get(vocabulary_id='OMOP'))
+    ConditionOccurrenceFactory(
+        person=record.person, condition_start_date=dt.date(2024, 1, 1),
+        condition_concept=ConceptFactory(
+            concept_name='Multiple Myeloma', concept_code='C90.00',
+            vocabulary=VocabularyFactory(
+                vocabulary_id='ICD10CM', vocabulary_name='ICD10CM')))
+    mapping = json.loads(json.dumps(MAPPING))
+    mapping['therapy_lines'] = [{
+        'line': 1, 'disease': 'Multiple Myeloma',
+        'regimen': {'answer': 'treatment', 'labels': {'chemo': 'Dara-CyPd'}},
+        'start_date': 'started', 'end_date': 'ended',
+        'outcome': {'answer': 'response', 'values': {'complete': 'MR'}},
+    }]
+    monkeypatch.setattr(srm, 'mapping_for', lambda *args: mapping)
+
+    submit(mapped, record, {
+        'treatment': {'option': 'chemo'}, 'started': {'date': '2024-04'},
+        'ended': {'date': '2024-09'}, 'response': {'option': 'complete'},
+    }, django_capture_on_commit_callbacks)
+
+    episode = Episode.objects.get(person=record.person, episode_number=1)
+    observation = Observation.objects.get(
+        person=record.person, observation_event_id=episode.pk,
+        observation_source_value='LOT-1-outcome')
+    assert observation.value_as_string == 'Minimal Response'
 
 
 def test_a_refused_line_leaves_the_rest_of_the_response(mapped, patient, django_capture_on_commit_callbacks):

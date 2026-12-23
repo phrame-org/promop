@@ -728,6 +728,24 @@ def test_the_plain_descriptor_is_field_only_and_the_envelope_is_opt_in():
     assert not any(entry['writable'] for entry in read_only.values())
 
 
+def test_read_only_shared_form_descriptor_scopes_outcome_options_to_disease():
+    record = PatientRecordFactory(disease='Follicular Lymphoma')
+    reader = APIClient()
+    reader.force_authenticate(Identity.objects.create_user(
+        email='form-reader-outcomes@example.test'))
+
+    data = reader.get(
+        DESCRIPTOR_URL, {'person_id': record.person_id},
+        HTTP_X_PATIENT_FORM='1',
+    ).data
+
+    assert data['later_outcome']['writable'] is False
+    assert data['later_outcome']['read_only_for_caller'] is True
+    values = {option['value'] for option in data['later_outcome']['options']}
+    assert 'Minimal Response' not in values
+    assert 'Partial Response' in values
+
+
 class TestMeReportsWriteAccess:
     """The shared form reads `write_enabled` from /patient-info/me/ (#2441)."""
 

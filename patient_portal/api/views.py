@@ -7625,7 +7625,9 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         from omop_core.services.write_descriptor import (
             DESCRIPTOR_META_KEY, build_writable_field_descriptor,
         )
-        from omop_core.services.patient_form import patient_form_descriptors
+        from omop_core.services.patient_form import (
+            patient_form_descriptors, scope_outcome_options,
+        )
 
         shared_form = request.headers.get('X-Patient-Form') == '1'
         descriptor = build_writable_field_descriptor()
@@ -7712,6 +7714,8 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         # patient's data (fact dates, edit markers, stored units).
         unreadable = (shared_form and record is not None and org is not None
                       and record.organization != org)
+        if shared_form and record is not None and not unreadable:
+            descriptor = scope_outcome_options(descriptor, record.disease)
         if not unreadable and _caller_may_write_patient(request, person_id):
             if shared_form:
                 descriptor = shared(descriptor, record=record)
