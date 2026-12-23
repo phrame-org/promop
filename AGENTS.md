@@ -1419,6 +1419,37 @@ Oura and WHOOP rows (0406).
   the chart dialog does the same). The charts read through `clinicalClient()` (a
   federation host replaces it) and read again when the record's last sync changes
   (`refreshKey`). The stored value is the larger device's day (#3023).
+- **A phone's health store is not a device (#3388).** Apple Health and Health Connect
+  (`WEARABLE_HEALTH_STORE_VOCABULARIES`) hold what the patient's other devices and apps
+  wrote into the phone: the Oura app and Garmin Connect put their steps there. So for
+  every wearable metric, on a day a **directly connected** device reported it (Garmin,
+  Oura, WHOOP: `WEARABLE_DIRECT_DEVICE_VOCABULARIES`), the store's rows of that day are
+  not read: not in the 30-day value (`_metric_daily`, and the active + basal sum in
+  `_get_wearable_data`), not in the chart's merged days, and not as a device line
+  (`wearable_metric_series._yield_stores`, applied to the metric's own rows and to the
+  halves of a derived sum; a store's sum is also no day beside a connected device's
+  reported total). The larger total used to stand, and the store's was the larger: on
+  production the Oura source inside Apple Health added up to three times Oura's own
+  figure for the day.
+  - **The store stands on every other day**: an Apple Watch has no other way in, and the
+    days before a device was connected are still the phone's own.
+  - **Which row is whose** is the inventory's vocabulary and the wearable type concept,
+    in the derivation as in the chart, never the spelling of a source value (a store's
+    code can be any an approved mapping names). The derivation reads the inventory once
+    per refresh, and only when an importer wrote one of the rows
+    (`_wearable_device_owner`; the provisional pass's views share the read). A row no
+    device holds, a hospital's included, displaces nothing.
+  - **A connected device's partial day stands too**: a watch synced at noon, or worn for
+    one workout, is that day's figure even where the store's is larger, until the device
+    sends more.
+  - **Accepted and proposed rows are judged apart.** A store's accepted rows give way to
+    a connected device's accepted ones, which are what the stored value reads; a device
+    whose mapping is still a proposal displaces only the store's proposed rows.
+  - **Nothing is deleted or re-imported.** The store's rows stay stored and are listed on
+    the OMOP and Source Codes tabs. `wearable-metric/` returns `superseded`
+    (`[{source, label, days}]`, the store's days in the charted range that were left out)
+    and the chart dialog says so. A stored 30-day value changes at the patient's next
+    derivation.
 - **Tracing a 30-day value (#2887).** Each value on the Wearables tab has a chart
   icon; the chart's dialog lists its OMOP rows where the OMOP tab is offered (no icon
   of their own beside the value). The fields of a section can be rearranged by drag or
@@ -1448,8 +1479,7 @@ Oura and WHOOP rows (0406).
   holds are the `derived` source ("Active + basal"). The two halves are never taken from two devices: where several
   devices have both, the larger sum stands, and a day no single device has both for is
   not derived. The device is the one that holds the row's code in the patient's inventory,
-  and only an importer's row is a device's: the chart's own rule (`source_devices`), read
-  by the derivation only for a patient with both halves, since the spelling of a source
+  and only an importer's row is a device's: the chart's own rule (`source_devices`), since the spelling of a source
   value cannot put a device's two metrics together. Rows no device holds are one group. A device's newest day with either half is not a
   day yet: it was synced part way through, and is whole only once that device has sent a
   later day, so a patient's first day of energy gives no total and the value trails the
@@ -2566,7 +2596,9 @@ redirect that would add one.
   (`_metric_daily`, device from the source value: `oura_` Oura, `HK` Apple,
   `...Record` Health Connect, else the value itself) and in the chart's
   combined series (`_merge_days(summed=True)`). Rows of one device still add.
-  Means (heart rate, SpO2, HRV) still average across devices.
+  Means (heart rate, SpO2, HRV) still average across devices. A phone's health store
+  is left out of both before any of this, on a day a connected device reported (#3388;
+  see [Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)).
 - **One source's total within a phone.** A phone's Health app holds the same
   steps and the same night from several sources side by side (iPhone, watch, a ring that
   writes into Health), and the SDK sends every raw sample with its `source`. The sync used
@@ -2580,6 +2612,10 @@ redirect that would add one.
   clearing that connection's `open_wearables_day` rows and the phone's apple-sync values
   and sending everything again; and the Apple Health export parser still sums raw records.
   Where the iPhone and the watch each cover different hours the largest source is a little low.
+  **One source's total can itself be too large**: an app that rewrites its samples in Health
+  (Oura's, on production) is counted again for each rewrite, since a rewritten sample has a
+  new id. Not fixed here; #3388 keeps it out of the 30-day values of a patient whose device
+  is also connected directly.
 - **Not verified against a live phone.** The shapes are read from the SDK's
   and the server's source, not from a captured request. Check a first real
   sync's `rejected` and `unrecognized` before relying on it.

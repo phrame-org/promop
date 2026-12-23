@@ -379,6 +379,25 @@ describe('a chart for every metric, with the value over it', () => {
     expect(oura).toHaveTextContent('(1 day from active + basal)');
     expect(whoop).not.toHaveTextContent(/from active/);
   });
+
+  it('says how many of a health store\'s days were left out for a connected device\'s', async () => {
+    mockGet.mockResolvedValue({
+      data: { ...twoDevices(), superseded: [{ source: 'Apple', label: 'Apple Health', days: 20 }] },
+    });
+    renderField(8000, vi.fn());
+    await userEvent.click(screen.getByRole('button', { name: 'Chart Median Daily Steps over time' }));
+    const notes = await screen.findAllByRole('note');
+    expect(notes.map((note) => note.textContent).join(' ')).toMatch(
+      /Apple Health’s figures are left out on 20 days a connected device reported/);
+  });
+
+  it('says nothing of a health store when none of its days were left out', async () => {
+    mockGet.mockResolvedValue({ data: { ...twoDevices(), superseded: [] } });
+    renderField(8000, vi.fn());
+    await userEvent.click(screen.getByRole('button', { name: 'Chart Median Daily Steps over time' }));
+    await screen.findByRole('list', { name: 'Median Daily Steps by device' });
+    expect(screen.queryByText(/left out/)).not.toBeInTheDocument();
+  });
 });
 
 describe('a Key Health Metrics thumbnail', () => {
