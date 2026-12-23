@@ -232,6 +232,13 @@ WEARABLE_SOURCE_VOCABULARIES = {
 # patient's source-code inventory says which device it came from. The others
 # name codes no import writes.
 WEARABLE_DEVICE_VOCABULARIES = frozenset({'Apple', 'Garmin', 'HealthConnect', 'Oura', 'Whoop'})
+# Two of them are not a device (#3388). Apple Health and Health Connect are the
+# phone's store of what other devices and apps wrote into it: the Oura app and
+# Garmin Connect put their steps there beside the phone's own. A reading from
+# the store is at best a copy of a connected device's, so it is read only for a
+# day no directly connected device reported.
+WEARABLE_HEALTH_STORE_VOCABULARIES = frozenset({'Apple', 'HealthConnect'})
+WEARABLE_DIRECT_DEVICE_VOCABULARIES = WEARABLE_DEVICE_VOCABULARIES - WEARABLE_HEALTH_STORE_VOCABULARIES
 # The local vocabulary the wearable metrics with no LOINC equivalent live in.
 WEARABLE_LOCAL_VOCABULARY = 'phrame-wearable'
 

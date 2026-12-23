@@ -29,6 +29,12 @@ per-device series each device's sums are on its own line (``_device_lines``,
 #3373), so a device that reports active and basal energy and no total (Garmin)
 has a total-energy line beside the devices that report one.
 
+A phone's health store (Apple Health, Health Connect) is not a device (#3388):
+it holds what other devices and apps wrote into it. On a day a directly
+connected device (Garmin, Oura, WHOOP) reported a metric, the store's rows of
+that day are not read, here as in the derivation (``_yield_stores``); the store
+stands for the days no connected device reported.
+
 Nothing here decides who may read a patient; the caller does. A value is never
 logged.
 """
@@ -41,7 +47,9 @@ from django.utils import timezone
 
 from omop_core.services import omop_row_pages
 from omop_core.models import PatientSourceCode
-from omop_core.services.source_vocabularies import WEARABLE_DEVICE_VOCABULARIES
+from omop_core.services.source_vocabularies import (
+    WEARABLE_DEVICE_VOCABULARIES, WEARABLE_DIRECT_DEVICE_VOCABULARIES, WEARABLE_HEALTH_STORE_VOCABULARIES,
+)
 from omop_core.services.mappings import (
     WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_VOCAB, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS,
     WEARABLE_PHONE_METRICS, WEARABLE_TYPE_CONCEPT_ID,
@@ -150,7 +158,9 @@ def _merge_days(by_source: dict, summed: bool = False) -> dict:
 
     For a metric a day adds up (``summed``), devices are not added together:
     the device with the larger total for a side stands for the day, as the
-    stored aggregate counts it.
+    stored aggregate counts it. The health stores have given way before this
+    (``_yield_stores``), so the larger total is never a store's copy of a
+    connected device's day.
 
     Each side is ``{'total', 'n', 'low'}``; the two are kept apart because the
     stored aggregate is computed from the accepted rows alone.
@@ -216,7 +226,8 @@ def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
     inventory, so two devices' rows at one concept are two series, and only an
     importer's row (wearable type concept) can be a device's: a hospital row
     that spells a code like a device's (``spo2``) is not. A row no device
-    claims is ``other``.
+    claims is ``other``. Every row is here, a health store's beside a connected
+    device's; ``_yield_stores`` is what leaves those out.
     """
     owner = source_devices(person) if owner is None else owner
     by_source: dict[str, dict] = {}
@@ -241,34 +252,71 @@ def _daily_by_source(person, metric: str, owner: dict | None = None) -> dict:
     return by_source
 
 
-def _device_sums(person, metric: str, owner: dict) -> dict:
-    """``{device: {day: {side: entry}}}``: each device's own sum of the metrics *metric* is added up from.
+def _covered(by_source: dict) -> dict:
+    """Per side, the days a directly connected device reported: ``{side: {day}}``.
 
-    A day on which one device has every part (active and basal energy, for
-    total energy) is that device's sum: the halves are never taken from two
-    devices. A device's newest day with either half is not a day yet: it was
-    synced part way through and is whole only once the device has sent a later
-    one (#3365). The accepted rows and the provisional ones are added apart,
-    since the stored aggregate and the provisional one are each computed from
-    their own rows: an accepted half and a provisional half are never added
-    together, and each side has its own newest day. An entry's ``n`` is the
-    number of rows it was added up from. ``{}`` for a metric with no parts;
-    only a metric a day adds up belongs in ``_DERIVED_FROM``.
-
-    Which device a row is, is one rule here and in the derivation: the
-    patient's inventory (``source_devices``) and the wearable type concept.
-    Rows no device holds are one source in both; here they are added together,
-    where the derivation takes the larger writer's, so the two can differ for a
-    day two unheld writers both reported.
+    A health store's accepted rows give way to a connected device's accepted
+    ones, which are what the stored aggregate reads; its proposed rows give way
+    to a connected device's rows of either kind.
     """
-    parts = _DERIVED_FROM.get(metric)
-    if not parts:
-        return {}
-    halves = [_daily_by_source(person, part, owner) for part in parts]
+    accepted, proposed = set(), set()
+    for device, days in by_source.items():
+        if device not in WEARABLE_DIRECT_DEVICE_VOCABULARIES:
+            continue
+        for day, entry in days.items():
+            if entry['accepted']['n']:
+                accepted.add(day)
+            if entry['provisional']['n']:
+                proposed.add(day)
+    return {'accepted': accepted, 'provisional': accepted | proposed}
+
+
+def _yield_stores(by_source: dict, covered: dict, *, whole: bool = True) -> tuple[dict, dict]:
+    """``(kept, left_out)``: *by_source* without the health stores' days a connected device has (#3388).
+
+    Apple Health and Health Connect hold what the patient's other devices and
+    apps wrote into the phone, so on a day a connected device reported
+    (*covered*, per side) the store's rows are that device's reading at second
+    hand, sometimes counted several times over. They are not a day of the
+    store's. On every other day the store stands: an Apple Watch has no other
+    way in, and neither have the days before a device was connected.
+
+    ``left_out`` is ``{store: {day}}`` for the days dropped whole. *whole* says
+    a kept day carries both sides, as the days read from the rows do; a day of
+    sums (``_device_sums``) carries only the sides it has.
+    """
+    if not any(covered.values()) or not WEARABLE_HEALTH_STORE_VOCABULARIES & by_source.keys():
+        return by_source, {}
+    kept, left_out = {}, {}
+    for device, days in by_source.items():
+        if device not in WEARABLE_HEALTH_STORE_VOCABULARIES:
+            kept[device] = days
+            continue
+        standing = {}
+        for day, entry in days.items():
+            sides = {side: part for side, part in entry.items()
+                     if part['n'] and day not in covered[side]}
+            if not sides:
+                left_out.setdefault(device, set()).add(day)
+            elif whole:
+                standing[day] = {side: sides.get(side) or _empty_side() for side in _SIDES}
+            else:
+                standing[day] = sides
+        if standing:
+            kept[device] = standing
+    return kept, left_out
+
+
+def _paired(halves: list, raw: list) -> dict:
+    """``{device: {day: {side: entry}}}``: each device's own sum of *halves*, a day at a time.
+
+    *raw* is the same halves before the health stores gave way: a device's
+    newest day is read from every row it has.
+    """
     sums: dict[str, dict] = {}
     for device in sorted(set.intersection(*(set(half) for half in halves))):
         days = [half[device] for half in halves]
-        newest = {side: max((day for daily in days for day, entry in daily.items() if entry[side]['n']),
+        newest = {side: max((day for half in raw for day, entry in half[device].items() if entry[side]['n']),
                             default=None)
                   for side in _SIDES}
         for day in set.intersection(*(set(daily) for daily in days)):
@@ -282,8 +330,48 @@ def _device_sums(person, metric: str, owner: dict) -> dict:
     return sums
 
 
+def _device_sums(person, metric: str, owner: dict) -> tuple[dict, dict]:
+    """``(sums, left_out)``: each device's own sum of the metrics *metric* is added up from,
+    as ``{device: {day: {side: entry}}}``, and the health stores' days that gave way.
+
+    A day on which one device has every part (active and basal energy, for
+    total energy) is that device's sum: the halves are never taken from two
+    devices. A device's newest day with either half is not a day yet: it was
+    synced part way through and is whole only once the device has sent a later
+    one (#3365). The accepted rows and the provisional ones are added apart,
+    since the stored aggregate and the provisional one are each computed from
+    their own rows: an accepted half and a provisional half are never added
+    together, and each side has its own newest day. An entry's ``n`` is the
+    number of rows it was added up from. ``({}, {})`` for a metric with no
+    parts; only a metric a day adds up belongs in ``_DERIVED_FROM``.
+
+    A health store's half gives way on a day a connected device has that half
+    (``_yield_stores``), so its sum is no day there; ``left_out`` is
+    ``{store: {day}}`` for the sums that went.
+
+    Which device a row is, is one rule here and in the derivation: the
+    patient's inventory (``source_devices``) and the wearable type concept.
+    Rows no device holds are one source in both; here they are added together,
+    where the derivation takes the larger writer's, so the two can differ for a
+    day two unheld writers both reported.
+    """
+    parts = _DERIVED_FROM.get(metric)
+    if not parts:
+        return {}, {}
+    raw = [_daily_by_source(person, part, owner) for part in parts]
+    sums = _paired([_yield_stores(half, _covered(half))[0] for half in raw], raw)
+    before = _paired(raw, raw)
+    left_out = {device: set(before[device]) - set(sums.get(device, ()))
+                for device in before if device in WEARABLE_HEALTH_STORE_VOCABULARIES}
+    return sums, {device: days for device, days in left_out.items() if days}
+
+
+def _empty_side() -> dict:
+    return {'total': 0.0, 'n': 0, 'low': None}
+
+
 def _empty_day() -> dict:
-    return {side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES}
+    return {side: _empty_side() for side in _SIDES}
 
 
 def _with_derived(by_source: dict, sums: dict) -> dict:
@@ -358,12 +446,25 @@ def _device_lines(by_source: dict, sums: dict) -> tuple[dict, dict]:
     return lines, derived
 
 
-def _metric_days(person, metric: str) -> tuple[dict, dict]:
-    """``(by_source, sums)``: ``_daily_by_source`` for *metric* with its derived days
-    where it has any, and each device's own sums they were taken from."""
+def _metric_days(person, metric: str) -> tuple[dict, dict, dict]:
+    """``(by_source, sums, left_out)``: ``_daily_by_source`` for *metric* with its derived days
+    where it has any, each device's own sums they were taken from, and the
+    health stores' days that are not read, as ``{store: {day}}``.
+
+    The stores have given way in all of it (``_yield_stores``): in the metric's
+    own rows, in the halves a sum is added up from, and a store's sum is no day
+    either where a connected device reported the metric itself.
+    """
     owner = source_devices(person)
-    sums = _device_sums(person, metric, owner)
-    return _with_derived(_daily_by_source(person, metric, owner), sums), sums
+    raw = _daily_by_source(person, metric, owner)
+    covered = _covered(raw)
+    by_source, left_out = _yield_stores(raw, covered)
+    sums, unpaired = _device_sums(person, metric, owner)
+    sums, beside = _yield_stores(sums, covered, whole=False)
+    for more in (unpaired, beside):
+        for store, days in more.items():
+            left_out.setdefault(store, set()).update(days)
+    return _with_derived(by_source, sums), sums, left_out
 
 
 def _day_list(daily: dict, statistic: str, start, end, cutoff) -> list[dict]:
@@ -433,7 +534,7 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None, sums=Non
     metric, _label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
     if by_source is None:
-        by_source, sums = _metric_days(person, metric)
+        by_source, sums, _left_out = _metric_days(person, metric)
     lines, derived = _device_lines(by_source, sums or {})
     # One device is still named, so a value fed by a single device says whose
     # it is; rows no device holds, alone, are not a source to name.
@@ -530,7 +631,7 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     """
     metric, label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
-    by_source, sums = _metric_days(person, metric)
+    by_source, sums, left_out = _metric_days(person, metric)
     daily = _merge_days(by_source, summed=metric in _SUMMED)
     ordered = sorted(day for day, entry in daily.items()
                      if entry['accepted']['n'] or entry['provisional']['n'])
@@ -557,6 +658,12 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
         # One series per device that feeds this metric, its own derived days
         # included; empty when there is none.
         'sources': listed,
+        # The health stores' days in the charted range that are not read: a
+        # connected device reported them (#3388). Empty when there is none.
+        'superseded': [
+            {'source': store, 'label': SOURCE_LABELS[store], 'days': count}
+            for store in sorted(left_out)
+            if (count := sum(1 for day in left_out[store] if not ordered or day >= ordered[0]))],
         'recency_cutoff': cutoff.isoformat() if cutoff else None,
         'truncated': truncated,
         # A derived day's rows are those of the metrics it was added up from,

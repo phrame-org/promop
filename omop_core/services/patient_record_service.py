@@ -36,6 +36,9 @@ from omop_core.services.mappings import (
     WEARABLE_TYPE_CONCEPT_ID,
     WEARABLE_TREND_IMPROVING_PCT, WEARABLE_TREND_DECLINING_PCT,
 )
+from omop_core.services.source_vocabularies import (
+    WEARABLE_DIRECT_DEVICE_VOCABULARIES, WEARABLE_HEALTH_STORE_VOCABULARIES,
+)
 from omop_core.services.clinical_units import (
     BLOOD_COUNT_FIELDS,
     canonical_wbc_unit, flc_to_canonical, wbc_to_canonical, blood_count_projection,
@@ -5798,22 +5801,54 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             rows_by_code.setdefault(code, []).append(
                 (mdate, float(val), source_value, table, type_concept_id))
 
+    # Which rows are a phone's health store's (Apple Health, Health Connect), and
+    # which a directly connected device's (#3388). The store holds what other
+    # devices and apps wrote into it, so on a day a connected device reported a
+    # metric the store's rows of that day are a copy of it, or an inflated one,
+    # and are not read. The device is the one that holds the row's code in the
+    # patient's inventory, and only an importer's row is a device's: the chart's
+    # own rule (``wearable_metric_series``). Read only for a patient with a row
+    # spelled like a store's, or with both halves of a day's energy: one query,
+    # and none for the rest.
+    device_owner = {}
+    if (any(_wearable_device(row[2]) in _HEALTH_STORE_DEVICES
+            for rows in rows_by_code.values() for row in rows)
+            or all(rows_by_code.get(WEARABLE_FIELD_CODES[half]) for half in ('active_energy', 'basal_energy'))):
+        from omop_core.services.wearable_metric_series import source_devices
+        device_owner = source_devices(person)
+
+    def _held_by(table, source_value, type_concept_id):
+        """The device vocabulary a row is filed under, or None for a row no device holds."""
+        if type_concept_id != WEARABLE_TYPE_CONCEPT_ID:
+            return None
+        return device_owner.get((table, source_value or ''))
+
     def _metric_daily(metric_key):
         loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
-        daily: dict[date, list[float]] = {}
-        by_device: dict[date, dict[str, list[float]]] = {}
-        for mdate, val, source_value, _table, _type in rows_by_code.get(loinc_code, []):
+        # day -> (writer, whether it is a health store) -> the day's readings
+        by_device: dict[date, dict[tuple, list[float]]] = {}
+        connected: set[date] = set()
+        for mdate, val, source_value, table, type_concept_id in rows_by_code.get(loinc_code, []):
             if lo <= val <= hi:
-                daily.setdefault(mdate, []).append(val)
+                vocabulary = _held_by(table, source_value, type_concept_id)
                 by_device.setdefault(mdate, {}).setdefault(
-                    _wearable_device(source_value), []).append(val)
-        if metric_key in _SUMMED_WEARABLE_METRICS:
-            # Two devices measuring one day are one day, not two: a sum across
-            # them would count the same steps twice. One device's day stands.
-            for mdate, devices in by_device.items():
-                if len(devices) > 1:
-                    daily[mdate] = max(devices.values(), key=sum)
+                    (_wearable_device(source_value), vocabulary in WEARABLE_HEALTH_STORE_VOCABULARIES),
+                    []).append(val)
+                if vocabulary in WEARABLE_DIRECT_DEVICE_VOCABULARIES:
+                    connected.add(mdate)
+        summed = metric_key in _SUMMED_WEARABLE_METRICS
+        daily: dict[date, list[float]] = {}
+        for mdate, devices in by_device.items():
+            if mdate in connected:
+                # A connected device reported the day: the health store's copy is not read.
+                devices = {key: values for key, values in devices.items() if not key[1]}
+            if summed and len(devices) > 1:
+                # Two devices measuring one day are one day, not two: a sum across
+                # them would count the same steps twice. One device's day stands.
+                daily[mdate] = max(devices.values(), key=sum)
+            else:
+                daily[mdate] = [value for values in devices.values() for value in values]
         return daily
 
     def _device_totals(metric_key, owner):
@@ -5822,11 +5857,11 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         The device is the one that holds the row's code in the patient's
         inventory (*owner*), and only an importer's row can be a device's: the
         chart's own rule (``wearable_metric_series``), so the two name the same
-        device. ``_metric_daily`` goes by the spelling of the source value,
-        which cannot put a device's two metrics together: Garmin files each
-        under its own bare key, and a row from before #2835 carries its
-        concept's code. Rows no device holds are one group, where the larger
-        writer's total stands, as in ``_metric_daily``.
+        device. ``_metric_daily`` tells writers apart by the spelling of the
+        source value, which cannot put a device's two metrics together: Garmin
+        files each under its own bare key, and a row from before #2835 carries
+        its concept's code. Rows no device holds are one group, where the
+        larger writer's total stands, as in ``_metric_daily``.
         """
         loinc_code = WEARABLE_FIELD_CODES[metric_key]
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
@@ -5872,23 +5907,29 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # through, so its energy so far is not the day's, and it is whole only once
     # the device has sent a later day (#3365). Worked out over every day, before
     # the window is cut, so a device's newest day is the same whatever the window.
-    energy_owner = {}
-    if all(rows_by_code.get(WEARABLE_FIELD_CODES[half]) for half in ('active_energy', 'basal_energy')):
-        # Read only for a patient with both halves: one query, and none for the rest.
-        from omop_core.services.wearable_metric_series import source_devices
-        energy_owner = source_devices(person)
-    active_by_device = _device_totals('active_energy', energy_owner)
-    basal_by_device = _device_totals('basal_energy', energy_owner)
+    active_by_device = _device_totals('active_energy', device_owner)
+    basal_by_device = _device_totals('basal_energy', device_owner)
     newest_energy_day: dict[str, date] = {}
     for by_device in (active_by_device, basal_by_device):
         for day, devices in by_device.items():
             for device in devices:
                 if device not in newest_energy_day or day > newest_energy_day[device]:
                     newest_energy_day[device] = day
+
+    def _connected_only(devices):
+        """A day's devices without the health stores, where a connected device has the day (#3388)."""
+        if devices.keys() & WEARABLE_DIRECT_DEVICE_VOCABULARIES:
+            return {device: total for device, total in devices.items()
+                    if device not in WEARABLE_HEALTH_STORE_VOCABULARIES}
+        return devices
+
+    # A device's newest day is taken from every row it has (above); the health
+    # store's halves then give way, each on the days a connected device has it.
     derived_energy = {}
     for day in active_by_device.keys() & basal_by_device.keys():
-        paired = [active_by_device[day][device] + basal_by_device[day][device]
-                  for device in active_by_device[day].keys() & basal_by_device[day].keys()
+        active, basal = _connected_only(active_by_device[day]), _connected_only(basal_by_device[day])
+        paired = [active[device] + basal[device]
+                  for device in active.keys() & basal.keys()
                   if day != newest_energy_day[device]]
         if paired:
             derived_energy[day] = max(paired)
@@ -6177,6 +6218,10 @@ def _wearable_device(source_value) -> str:
         return 'android'
     return value
 
+
+# What ``_wearable_device`` calls a row spelled like a phone's health store's
+# (Apple Health, Health Connect): the patients whose inventory is worth reading.
+_HEALTH_STORE_DEVICES = frozenset({'apple', 'android'})
 
 # The rows of a metric no device holds in the patient's inventory, as one group.
 _UNHELD_DEVICE = 'other'
