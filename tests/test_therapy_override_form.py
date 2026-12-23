@@ -473,12 +473,13 @@ def test_changed_therapy_lines_count_recalculates_legacy_display():
 
 def test_preserved_legacy_display_ignored_once_record_has_current_derivation_version():
     from omop_core.models import PatientRecord
+    from omop_core.services.patient_record_service import DERIVATION_VERSION
 
     record = PatientRecordFactory(
         first_line_therapy='VRd', first_line_outcome='SD',
         second_line_therapy='KRd', second_line_outcome='PD',
         later_therapy='DRd', later_outcome='PD',
-        derivation_version=72,
+        derivation_version=DERIVATION_VERSION,
     )
     PatientRecord.objects.filter(pk=record.pk).update(
         treatment_refractory_status='Multi-Refractory',
@@ -489,7 +490,7 @@ def test_preserved_legacy_display_ignored_once_record_has_current_derivation_ver
     record.save()
     record.refresh_from_db()
 
-    assert record.derivation_version == 72
+    assert record.derivation_version == DERIVATION_VERSION
     assert record.treatment_refractory_status == 'Secondary Refractory'
 
 
