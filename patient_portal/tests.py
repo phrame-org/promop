@@ -36791,6 +36791,26 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertIsNone(by_field['vo2_max_avg_30d']['value'])
         self.assertEqual(answer['Cache-Control'], 'no-store')
 
+    def test_summary_names_the_device_of_a_metric_only_one_device_feeds(self):
+        # The phone draws one line for such a metric and had nothing to name it
+        # by: the split was sent only for two or more devices (#3396).
+        tokens = self._connect()
+        self._sync(tokens, self._steps_records(4000, 6000))
+        url = f'/api/v1/sdk/users/{tokens["user_id"]}/wearable-summary/'
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {tokens["access_token"]}'}
+        by_field = {m['field']: m for m in APIClient().get(url, **auth).json()['metrics']}
+        steps = by_field['median_daily_steps_30d']
+        self.assertEqual(len(steps['sources']), 1, steps['sources'])
+        only = steps['sources'][0]
+        self.assertEqual(set(only), {'source', 'label', 'value', 'days'})
+        self.assertTrue(only['source'] and only['label'])
+        # The one device's days are the metric's own.
+        self.assertEqual([(d['date'], d['value']) for d in only['days']],
+                         [(d['date'], d['value']) for d in steps['days']])
+        self.assertEqual(only['value'], 10000)
+        # A metric no device holds a row for names none.
+        self.assertEqual(by_field['vo2_max_avg_30d']['sources'], [])
+
     def test_summary_says_when_data_last_arrived_which_is_not_the_windows_last_day(self):
         from datetime import datetime
         from omop_core.models import (
