@@ -22,6 +22,13 @@ REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secon
 # writes must not introduce them. An unchanged stored legacy value may
 # round-trip in a whole-record save (cancerbot-org/cancerbot#6278).
 RETIRED_REFRACTORY_STATUSES = frozenset({'Multi-Refractory', 'multiRefractory'})
+#: Record inputs the refractory-status formula reads; a change to one of these
+#: makes an echoed legacy display recalculate instead of staying preserved.
+REFRACTORY_STATUS_INPUT_FIELDS = frozenset({
+    'first_line_therapy', 'first_line_outcome',
+    'second_line_therapy', 'second_line_outcome',
+    'later_therapy', 'later_outcome', 'therapy_lines_count',
+})
 REFRACTORY_STATUS_RETIRED_ERROR = (
     'Multi-Refractory is no longer a supported treatment refractory status. '
     'Use Not Refractory, Primary Refractory, or Secondary Refractory.'

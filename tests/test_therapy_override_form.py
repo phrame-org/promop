@@ -373,3 +373,35 @@ def test_echo_of_derived_legacy_display_creates_no_override_or_observation():
         person=person,
         observation_source_value='patient-record:treatment_refractory_status').exists()
     assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
+
+
+def test_unrelated_form_edit_keeps_legacy_derived_display_without_override():
+    from omop_core.models import Observation, PatientRecord
+
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person,
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+    )
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    record, result = apply_patient_form_patch(person, {
+        'weight': 70,
+        'refractory_status': 'Multi-Refractory',
+    })
+
+    assert 'refractory_status' in result.applied
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides == {}
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
+    assert not Observation.objects.filter(
+        person=person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()

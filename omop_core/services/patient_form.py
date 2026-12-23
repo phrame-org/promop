@@ -819,6 +819,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     recompute_fields = set()
     combined_fields = set()
     therapy_overrides_applied = set()
+    preserved_legacy_refractory = None
     previous_override_values = {}
     override_values = {}
     # A dated fact carries its clinical date with the value: an edit of an
@@ -1358,7 +1359,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     side_effect_projections = {}
     record_profile_fields = set()
     birth_changes = {}
-    from omop_core.services.therapy_line_form import THERAPY_LINE_FORM_FIELDS
+    from omop_core.services.therapy_line_form import (
+        THERAPY_LINE_FORM_FIELDS, changed_line_values,
+    )
     for name, value in changes.items():
         if name == HEMOGLOBIN_UNIT and HEMOGLOBIN_PAIR in changes:
             # Normalised with the pair above: the unit is its companion, not
@@ -1452,6 +1455,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     if is_retired_refractory_status(value):
                         # Unchanged legacy echo: leave any existing override
                         # alone and never create or project a new one.
+                        preserved_legacy_refractory = value
                         result.applied.append(name)
                         continue
                     override_value = value
@@ -2089,8 +2093,25 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             if name not in retried_canonicals
             and (name in fact_dates or direct[name] != previous_direct.get(name))
         }
+        locked_record = PatientRecord.objects.select_for_update().get(pk=record.pk)
+        if (preserved_legacy_refractory is not None
+                and not therapy_overrides_applied
+                and not changed_line_values(line_changes, record)):
+            from omop_core.services.treatment_catalog import (
+                REFRACTORY_STATUS_INPUT_FIELDS,
+            )
+            refractory_inputs_changed = any(
+                name in changes
+                and name in REFRACTORY_STATUS_INPUT_FIELDS
+                and name not in THERAPY_LINE_FORM_FIELDS
+                and changes.get(name) != getattr(record, name, None)
+                for name in REFRACTORY_STATUS_INPUT_FIELDS
+            )
+            if not refractory_inputs_changed:
+                locked_record._preserved_legacy_refractory_status = (
+                    preserved_legacy_refractory)
         record = recompute_patient_record_fields(
-            PatientRecord.objects.select_for_update().get(pk=record.pk),
+            locked_record,
             changed_fields=(
                 set(direct) | profile_applied | therapy_overrides_applied),
             calcium_authored_fields=calcium_authored_fields,
@@ -2130,6 +2151,7 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         result.applied.extend(applied)
         result.rejected.update(rejected)
     record.refresh_from_db()
+    record.__dict__.pop('_preserved_legacy_refractory_status', None)
     if therapy_overrides_applied:
         from omop_core.services.patient_record_revisions import write_record_revisions
         # After recomputation, so a clear is recorded as old -> inferred value,

@@ -5073,6 +5073,14 @@ class PatientRecord(models.Model):
             (self.second_line_therapy, self.second_line_outcome),
             (self.later_therapy, self.later_outcome),
         ))
+        # An unrelated direct edit that echoed a legacy derived Multi-Refractory
+        # display keeps that display until derivation/backfill runs, without
+        # inventing an explicit override.
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        preserved_legacy_refractory = getattr(
+            self, '_preserved_legacy_refractory_status', None)
+        if is_retired_refractory_status(preserved_legacy_refractory):
+            self.treatment_refractory_status = preserved_legacy_refractory
 
         # Calculate expected relapse count based on outcomes
         # Count number of times a successful treatment was followed by a new line

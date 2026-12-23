@@ -538,6 +538,11 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
             context={'dated_fields': set(fact_dates) | set(as_of or {})},
         )
         serializer.is_valid(raise_exception=True)
+        if therapy_line_edits and hasattr(
+                patient_info, '_preserved_legacy_refractory_status'):
+            # A changed line recalculates the refractory status; only an
+            # unrelated edit preserves an echoed legacy display.
+            del patient_info._preserved_legacy_refractory_status
         # Read against the locked row: only a key whose value moved is an edit.
         custom_edits, custom_definitions = {}, {}
         if custom_payload is not None:
@@ -969,6 +974,7 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
 
     if fact_ids_out is not None:
         fact_ids_out.update(projected_fact_ids)
+    patient_info.__dict__.pop('_preserved_legacy_refractory_status', None)
     return patient_info, previous_values
 
 

@@ -146,6 +146,45 @@ def test_echoing_a_derived_legacy_display_creates_no_override_or_observation(edi
     assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
 
 
+def test_unrelated_native_edit_keeps_legacy_derived_display_without_override(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {'weight': 70, 'refractory_status': 'Multi-Refractory'})
+
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides == {}
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+
+
+def test_profile_only_native_patch_still_advances_updated_at(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        updated_at=timezone.now() - timedelta(days=1),
+    )
+    record.refresh_from_db()
+    previous_updated_at = record.updated_at
+
+    response = patch_record(editor, {'patient_name': 'Renamed Patient'})
+
+    assert response.status_code == 200
+    record.refresh_from_db()
+    assert record.updated_at > previous_updated_at
+
+
 def test_override_validation_and_internal_state_protection(editor):
     record, client = editor
     for payload in ({'relapse_count': -1}, {'refractory_status': 'anything'}):
