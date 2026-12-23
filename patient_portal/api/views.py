@@ -7289,7 +7289,7 @@ def _caller_may_read_patient(request, record) -> bool:
         return True
     org = get_request_org(request)
     if org is not None:
-        return record.organization_id == org
+        return record.organization_id == org.pk
     if getattr(request.user, 'is_staff', False):
         return True
     from omop_core.authorization import can_access_patient

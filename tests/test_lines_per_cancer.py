@@ -25,6 +25,7 @@ from omop_oncology.models import Episode
 from tests.factories import (
     ConceptFactory,
     ConditionOccurrenceFactory,
+    ObservationFactory,
     PatientRecordFactory,
     VocabularyFactory,
 )
@@ -308,6 +309,29 @@ def test_legacy_outcome_on_its_own_line_is_preserved():
         {'outcome': 'Legacy Clinical Response'}, format='json')
 
     assert accepted.status_code == 200, accepted.data
+
+
+def test_legacy_outcome_ignores_unlinked_rows_when_line_has_its_own_outcome():
+    drugs = _concepts()
+    person = _patient()
+    line = author_therapy_line(
+        person, line_number=1, drugs=[_drug(drugs, 'lenalidomide')],
+        start_date=date(2024, 4, 1), outcome='Stable Disease')
+    ObservationFactory(
+        person=person, observation_event_id=None,
+        observation_source_value='LOT-1-outcome',
+        value_as_string='Legacy Orphan')
+    staff = get_user_model().objects.create_user(
+        email='lot-editor-orphan@example.test', password='pw', is_staff=True)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    refused = client.patch(
+        f'/api/v1/therapy-lines/{line.episode.episode_id}/',
+        {'outcome': 'Legacy Orphan'}, format='json')
+
+    assert refused.status_code == 400, refused.data
+    assert 'outcome' in refused.data
 
 
 def test_legacy_outcome_preservation_does_not_cross_cancers():

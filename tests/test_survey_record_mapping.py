@@ -504,6 +504,37 @@ def test_a_secondary_cancer_line_maps_its_own_outcome_catalog(
     assert {key: revision[key] for key in answers} == answers
 
 
+def test_revision_without_primary_diagnosis_uses_submission_catalog(
+        mapped, patient, monkeypatch, django_capture_on_commit_callbacks):
+    from patient_portal.survey_record_revision import revision_answers
+
+    record, _ = patient
+    PatientRecord.objects.filter(pk=record.pk).update(disease='', disease_slug='')
+    mapping = json.loads(json.dumps(MAPPING))
+    mapping['therapy_lines'] = [{
+        'line': 1, 'disease': 'Breast Cancer',
+        'regimen': {'answer': 'treatment', 'labels': {'chemo': 'Chemo'}},
+        'start_date': 'started', 'end_date': 'ended',
+        'outcome': {'answer': 'response', 'values': {'complete': 'VGPR'}},
+    }]
+    monkeypatch.setattr(srm, 'mapping_for', lambda *args: mapping)
+    answers = {
+        'treatment': {'option': 'chemo'}, 'started': {'date': '2024-04'},
+        'ended': {'date': '2024-09'}, 'response': {'option': 'complete'},
+    }
+
+    submit(mapped, record, answers, django_capture_on_commit_callbacks)
+
+    episode = Episode.objects.get(person=record.person, episode_number=1)
+    assert episode.episode_parent_id is None
+    observation = Observation.objects.get(
+        person=record.person, observation_event_id=episode.pk,
+        observation_source_value='LOT-1-outcome')
+    assert observation.value_as_string == 'Very Good Partial Response'
+    revision = revision_answers(record.person_id, DEFINITION, dict(answers))
+    assert {key: revision[key] for key in answers} == answers
+
+
 def test_a_refused_line_leaves_the_rest_of_the_response(mapped, patient, django_capture_on_commit_callbacks):
     record, _ = patient
 

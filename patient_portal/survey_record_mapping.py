@@ -713,7 +713,7 @@ def apply_response(response) -> Applied | None:
             # The outcome a mapping names (a code, value or label) as the line's
             # cancer catalogue stores it, as the therapy-lines API accepts it; one
             # the catalogue lacks is left out rather than written.
-            aliases_by_disease: dict[str, dict[str, str]] = {}
+            aliases_by_disease: dict[str | None, dict[str, str]] = {}
             has_primary = bool(primary_disease_slug(person))
             if not has_primary:
                 # A record that names no cancer yet: a line filed under none is the
