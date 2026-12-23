@@ -183,6 +183,11 @@ EXTREMA = {'heart_rate_min': ('heart_rate', min), 'heart_rate_max': ('heart_rate
 RECORD_BOUNDS = {'heart_rate': (20.0, 250.0)}
 #: The longest a workout or mindful session can be taken to last.
 MAX_SESSION = timedelta(days=1)
+#: ... and the longest time any one record is taken to cover (``_Reader._covers``).
+_MAX_COVERED_SECONDS = int(MAX_SESSION.total_seconds())
+#: Sources kept for one metric on one day (``by_source``). A phone holds a
+#: handful: itself, a watch, the apps that write into its health store.
+MAX_SOURCES_PER_DAY = 50
 
 # Units, as factors to the unit the stored row is in (the writer's unit_map).
 # Only metrics that arrive in more than one unit are listed: for those an
@@ -407,8 +412,19 @@ def _source(record):
     source = record.get('source')
     if not isinstance(source, dict):
         return ''
-    parts = [str(source.get(k) or '').strip() for k in ('appId', 'name')]
+    parts = [_storable(str(source.get(k) or '')).strip() for k in ('appId', 'name')]
     return '|'.join(p for p in parts if p)[:_MAX_SOURCE_CHARS]
+
+
+def _storable(text):
+    """*text* without what a JSON column cannot hold: NUL and lone surrogates.
+
+    A source is a key of ``by_source``; one such character from a JSON escape
+    would fail the whole batch, which the SDK then sends again for ever.
+    Nothing else is dropped: the name is how a source is known from one batch
+    to the next.
+    """
+    return ''.join(ch for ch in text if ch != '\x00' and not '\ud800' <= ch <= '\udfff')
 
 
 def _from_watch(record) -> bool:
@@ -524,7 +540,9 @@ class _Reader:
         """
         first = int(start.timestamp())
         last = int(end.timestamp()) if end is not None else first
-        return {'start': first, 'end': max(first, last)}
+        # Never longer than a day: an end in HealthKit's "distant future" would
+        # cover, and so replace, everything its source wrote after it.
+        return {'start': first, 'end': min(max(first, last), first + _MAX_COVERED_SECONDS)}
 
     def _seen_time(self, moment):
         # Bounded like the day: HealthKit's "distant future" as an end date
@@ -842,7 +860,7 @@ def day_value(metric_key, row):
 
 def _source_tag(source):
     """A short stand-in for a source's name in a day's kept records."""
-    return hashlib.sha256(source.encode('utf-8', 'surrogatepass')).hexdigest()[:8]
+    return hashlib.sha256(source.encode('utf-8', 'replace')).hexdigest()[:8]
 
 
 def _counts(entry):
@@ -921,7 +939,7 @@ class _OpenDay:
             self.by_source[''] = [row.total, row.count]
         self.tags = {_source_tag(source): source for source in self.by_source if source}
         self.timelines = {}
-        self.nothing_to_forget = False
+        self.replaced = None        # keys of the replaced records, listed when first needed
 
     def _timeline(self, tag):
         if tag not in self.timelines:
@@ -948,26 +966,48 @@ class _OpenDay:
         take back the place of the one that replaced it: the same time counted
         once, at its older value. So this costs exactness, never a second count.
         """
-        if self.nothing_to_forget:
-            return False
-        self.nothing_to_forget = True
-        for key in [key for key, entry in self.seen.items() if isinstance(entry, list) and not _counts(entry)]:
-            del self.seen[key]
-        return len(self.seen) < MAX_SEEN_PER_DAY
+        seen = self.seen
+        if self.replaced is None:
+            self.replaced = [key for key, entry in seen.items() if isinstance(entry, list) and not _counts(entry)]
+        # Each key is looked at once, however often the day fills up again.
+        for key in self.replaced:
+            entry = seen.get(key)
+            if isinstance(entry, list) and not _counts(entry):
+                del seen[key]
+        self.replaced = []
+        return len(seen) < MAX_SEEN_PER_DAY
+
+    def _source(self, name):
+        """``[total, count]`` of a source, or None when the day holds too many to add one."""
+        held = self.by_source.get(name)
+        if held is None:
+            if len(self.by_source) >= MAX_SOURCES_PER_DAY:
+                return None
+            held = self.by_source[name] = [0.0, 0]
+        return held
 
     def count(self, reading):
         row, seen = self.row, self.seen
         value = round(reading.value, 4)
-        held = self.by_source.setdefault(reading.source, [0.0, 0])
         entry = seen.get(reading.key)
         if entry is not None and (entry[0] if isinstance(entry, list) else entry) == value:
             return _REPEATED
-        if entry is None and len(seen) >= MAX_SEEN_PER_DAY and not self._make_room():
-            return _LATE
         # By time as well as by id: a summed metric, a source that is named
         # (records that name none are every app's together, and those overlap
         # honestly), and a record whose time is known.
         timed = self.summed and bool(reading.source) and reading.start > 0
+        # A full day takes one more record only in place of another.
+        full = entry is None and len(seen) >= MAX_SEEN_PER_DAY and not self._make_room()
+        if full and not timed:
+            return _LATE
+        if isinstance(entry, list) and not _counts(entry) and not timed:
+            # A replaced record sent again with no time to place it by: its
+            # kept value moves and it still does not count.
+            seen[reading.key] = [value, *entry[1:]]
+            return _REPEATED
+        held = self._source(reading.source)
+        if held is None:
+            return _LATE
         if timed and (entry is None or isinstance(entry, list)):
             tag = _source_tag(reading.source)
             self.tags[tag] = reading.source
@@ -976,12 +1016,20 @@ class _OpenDay:
                 # as the newest of its source.
                 self._take_out(entry)
                 self._timeline(entry[3]).remove(entry[1], entry[2], reading.key)
-            for key in self._timeline(tag).put(reading.start, reading.end, reading.key):
+            replaced = self._timeline(tag).put(reading.start, reading.end, reading.key)
+            if full and not replaced:
+                self._timeline(tag).remove(reading.start, reading.end, reading.key)
+                return _LATE
+            for key in replaced:
                 # An earlier record of this source for the same time: the
                 # source deleted it and wrote this one, and nobody said so.
                 self._take_out(seen[key])
+                if full:
+                    del seen[key]       # no room to remember it by
+                    continue
                 seen[key] = [seen[key][0], seen[key][3]]
-                self.nothing_to_forget = False
+                if self.replaced is not None:
+                    self.replaced.append(key)
             row.total += value
             row.count += 1
             held[0] += value
@@ -991,11 +1039,10 @@ class _OpenDay:
         if isinstance(entry, list):
             # Kept with its time, sent again without one (its source is no
             # longer named): the value moves and the time it had stands.
-            if _counts(entry):
-                theirs = self.by_source.get(self.tags.get(entry[3]))
-                row.total += value - entry[0]
-                if theirs is not None:
-                    theirs[0] += value - entry[0]
+            theirs = self.by_source.get(self.tags.get(entry[3]))
+            row.total += value - entry[0]
+            if theirs is not None:
+                theirs[0] += value - entry[0]
             seen[reading.key] = [value, *entry[1:]]
             return _COUNTED
         if entry is None:

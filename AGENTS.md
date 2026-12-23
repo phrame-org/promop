@@ -2691,9 +2691,15 @@ redirect that would add one.
   - **The same record at another value** (Health Connect) is taken out and arrives again
     as the newest of its source: the day moves by the difference, and it replaces what
     it has grown over.
-  - **At `MAX_SEEN_PER_DAY`** the replaced records are forgotten to make room before a new
-    one is refused as `late`. One of them sent again then takes its time back from the
-    record that replaced it: the same time once, at the older value, never twice.
+  - **At `MAX_SEEN_PER_DAY`** the replaced records are forgotten to make room, and a day
+    that is still full takes a new record only in place of another (which is then not
+    kept at all); anything else is `late`. A forgotten record sent again takes its time
+    back from the record that replaced it: the same time once, at the older value, never
+    twice. A day also keeps at most `MAX_SOURCES_PER_DAY` (50) sources: a further one's
+    records are `late`.
+  - **A record covers a day at most** (`_Reader._covers`): an end in HealthKit's "distant
+    future" would cover, and so replace, everything its source wrote after it. A source's
+    name loses only NUL and lone surrogates (`_storable`), which a JSON column cannot hold.
   - **A source whose own records honestly overlap is undercounted**: the later record
     stands. Health's own total would add them. None is known (an iPhone's, a watch's and
     a ring's samples each follow one another), and the sum was the fault being fixed.
