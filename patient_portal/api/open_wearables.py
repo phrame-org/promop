@@ -705,9 +705,10 @@ def wearable_summary(request, user_id):
 
     What the patient sees on the web tab, for the phone: the stored value of
     each aggregate (all devices that feed the record: Apple, Garmin, Oura) and
-    the day-by-day values it was taken over, per device where two or more feed
-    a metric. A phone is known by its token, and a token names one record, so
-    this reads that patient's own record and no other.
+    the day-by-day values it was taken over, and the same per device that
+    feeds the metric (one entry for a metric a single device feeds, so the
+    phone can name it). A phone is known by its token, and a token names one
+    record, so this reads that patient's own record and no other.
     """
     from omop_core.models import PatientRecord
     from omop_core.services import wearable_metric_series as metric_series
@@ -741,10 +742,12 @@ def wearable_summary(request, user_id):
             'value': _number(getattr(shown, field, None)),
             'window': one['window'],
             'days': _slim_days(one['days'], end),
+            # One entry per device that feeds the metric, a single device
+            # included: without it the phone cannot say whose a one-device
+            # value is (#3396). Empty when no device holds a row.
             'sources': [{'source': src['source'], 'label': src['label'], 'value': _number(src['value']),
                          'days': _slim_days(src['days'], end)}
-                        # One device's series is `days` above; the phone gets the split only for several.
-                        for src in (one.get('sources') or []) if len(one['sources']) > 1],
+                        for src in (one.get('sources') or [])],
         })
     coverage = getattr(shown, 'wearable_coverage_ratio_30d', None)
     received = _last_received(person)
