@@ -9,7 +9,7 @@
       "dirty": false,
       "files": {
         "frontend/src/components/PatientInfo/AddFieldLink.tsx": "726eadf1a72224ab87fb3d3665ffc52e632173e081c796ecad450048637bb8f6",
-        "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
+        "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4",
         "frontend/src/components/PatientInfo/ConfirmProvisionalBanner.tsx": "9e91c043ed7d8081886a808fed5ddbc39e1c26ee1d4be55b904d06380ed7cc1f",
         "frontend/src/components/PatientInfo/CustomPatientFields.tsx": "ab66748f1cd062e1f868e592b390a1c088eb02aa1cb3d2e55e28c94644239a8d",
         "frontend/src/components/PatientInfo/DiseaseProfile.ts": "31ef3eedfa84d14a0cbc3f8af6768c5aade7132e9bbcfe5039c12a2222cdf165",
@@ -58,7 +58,7 @@
         "frontend/src/components/PatientInfo/tabs/wearableMetricContext.ts": "9276b29e2aa60c413e12cfd3f3edef5daaebe53017a7a309d71d64156df7938f",
         "frontend/src/components/PatientInfo/tabs/wearableResult.ts": "43aaff3a461177afd8ee4dbfd5546e42a44082c0a803d536201d3559a00b46f8",
         "frontend/src/components/PatientInfo/utils.ts": "385612c2a3243542f8b5ed4af47c5daf797b316d961808307b9a74259ef58ec9",
-        "omop_core/data/field_inventory_frontend_providers.json": "5a9a17c9fbaf95fffb96e86ff57eed68fabfab8a0441b89020d44a00a1806502",
+        "omop_core/data/field_inventory_frontend_providers.json": "47f4968bd63d49e5250b68791b2f571fbb4340bd084deaca9feac5764b1ef119",
         "omop_core/data/genomics_catalog_v1.json": "8fba62ada44d05eaf54d2eb3d3f7f33926b8af2d6f9b52310317f7e5ce0c28d1",
         "omop_core/management/commands/export_cancerbot_reference_options.py": "7f02d74d67345501b30a31a381122abeac3e7e49185cedf70c52d191f05f7973",
         "omop_core/management/commands/export_field_mapping_inventory.py": "9c3f987ea98f492506ac4914736fa5fd07f14188983011d5c55957dce4e9299d",
@@ -82,7 +82,7 @@
         "omop_core/services/mappings.py": "02555de3820d23da804b57066159ad61916c7b8c29859cc155a249b1dca8320e",
         "omop_core/services/provenance_registry.py": "a5a65af73144f8a84654d6e01b393e9a966aae5119efca8eaf0e2dacaa57ac5f",
         "omop_core/services/treatment_catalog.py": "933dc70c70688b251c2c276deafeafa32dd6b3ee9eb30e0af6fe17e599694b67",
-        "omop_core/services/write_descriptor.py": "1141e7f00671976d92b12a6ca0ab16465283b2c2e38c883c8444e9ef399677ec",
+        "omop_core/services/write_descriptor.py": "e6a8784dcda089c5541e92e9cbcfa2c5fea9498a02527861e7fc351c78be4d4a",
         "scripts/inventory-frontend-options.cjs": "7ea15a7f6acb242bf3cfe350b24cb452d4a469f71ab98911aa96617115f571d1"
       }
     },
@@ -684431,7 +684431,7 @@
   "frontend": {
     "files": {
       "frontend/src/components/PatientInfo/AddFieldLink.tsx": "726eadf1a72224ab87fb3d3665ffc52e632173e081c796ecad450048637bb8f6",
-      "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
+      "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4",
       "frontend/src/components/PatientInfo/ConfirmProvisionalBanner.tsx": "9e91c043ed7d8081886a808fed5ddbc39e1c26ee1d4be55b904d06380ed7cc1f",
       "frontend/src/components/PatientInfo/controls/BooleanControl.tsx": "4b8dbdb25dd9bc4de797ca8245a1a73c190c971dee148e91e10fe667f97ea316",
       "frontend/src/components/PatientInfo/controls/DateControl.tsx": "1ae9e910821dc20b4788199a1c482fd1caa975d06a9edbdb17a861b29aca32a8",
@@ -685767,8 +685767,8 @@
           "expression": "options",
           "kind": "forwarded_options",
           "sources": {
-            "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
-            "frontend/src/federation/PatientFieldEditor.tsx": "f4924bbd2e780f2b480ba21d3aabe27241c405a6641607c5c0c16863dee40dae"
+            "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4",
+            "frontend/src/federation/PatientFieldEditor.tsx": "8120e879f7e6fae4fcf217d6f8e16c1104ba7bc77af5189426b12275324a29f5"
           },
           "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog.",
           "status": "source_provider_accounted_for",
@@ -685790,7 +685790,7 @@
           "expression": "choices",
           "kind": "descriptor_or_prop",
           "sources": {
-            "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
+            "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4"
           },
           "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence.",
           "status": "source_provider_accounted_for",
@@ -685812,7 +685812,7 @@
           "expression": "choices",
           "kind": "descriptor_or_prop",
           "sources": {
-            "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
+            "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4"
           },
           "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence.",
           "status": "source_provider_accounted_for",
@@ -688278,7 +688278,7 @@
         "expression": "choices",
         "kind": "descriptor_or_prop",
         "sources": {
-          "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86"
+          "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4"
         },
         "reason": "descriptor.options (including an empty array) overrides caller options; all caller constants and referenced catalogs remain separate source evidence.",
         "status": "source_provider_accounted_for",
@@ -688460,8 +688460,8 @@
         "expression": "options",
         "kind": "forwarded_options",
         "sources": {
-          "frontend/src/components/PatientInfo/ClinicalField.tsx": "b82c651c2fa3201b2315ebbfb2c565191ad054c735d37495534a75d510240e86",
-          "frontend/src/federation/PatientFieldEditor.tsx": "f4924bbd2e780f2b480ba21d3aabe27241c405a6641607c5c0c16863dee40dae"
+          "frontend/src/components/PatientInfo/ClinicalField.tsx": "70c7b4af819d077036e857c3b4a95fd77f4f986041767fb0261eca86bbcbf6d4",
+          "frontend/src/federation/PatientFieldEditor.tsx": "8120e879f7e6fae4fcf217d6f8e16c1104ba7bc77af5189426b12275324a29f5"
         },
         "reason": "The store branch forwards the caller options to PatientFieldEditor, where descriptor options win and tab choices apply only as the fallback for an eligible select, multiselect or text control; this branch owns no catalog.",
         "status": "source_provider_accounted_for",
