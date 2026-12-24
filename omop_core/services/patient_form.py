@@ -1610,12 +1610,18 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     name, value, entry, getattr(record, name, None))
             if (scalar_projection and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
-                    and value is not None and len(str(value)) > 60):
-                # Keep the legacy scalar contract: a rejected edit is better
-                # than a successful, silently truncated clinical assertion.
-                raise WriteRefused(
-                    f'{name}: this scalar write supports at most 60 characters; '
-                    'no value was saved.')
+                    and value is not None):
+                from omop_core.services.omop_projection import string_fact_value
+                projected_text = string_fact_value(
+                    value, side_effect_projections.get(name) or projection)
+                if len(projected_text) > 60:
+                    # Keep the legacy scalar contract: a rejected edit is
+                    # better than a successful, silently truncated clinical
+                    # assertion. A multiple mapping measures its comma-joined
+                    # labels, not the Python list repr.
+                    raise WriteRefused(
+                        f'{name}: this scalar write supports at most 60 characters; '
+                        'no value was saved.')
             from omop_core.services.clinical_field_validation import normalize_clinical_field
             value = normalize_clinical_field(name, value)
             try:
@@ -1648,8 +1654,12 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             if ((entry.get('projection') or entry.get('kind') == 'editable')
                     and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
-                    and value is not None and len(str(value)) > 60):
-                raise WriteRefused(f'{name}: this scalar write supports at most 60 characters; no value was saved.')
+                    and value is not None):
+                from omop_core.services.omop_projection import string_fact_value
+                projected_text = string_fact_value(
+                    value, side_effect_projections.get(name) or projection)
+                if len(projected_text) > 60:
+                    raise WriteRefused(f'{name}: this scalar write supports at most 60 characters; no value was saved.')
             facts[name] = value
     # Validate the EFFECTIVE Race category/detail pair before any write. The
     # detail exists only while the category is "Other Race"; leaving it clears

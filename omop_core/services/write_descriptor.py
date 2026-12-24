@@ -1030,6 +1030,8 @@ def _curated_writes(choice_options=None, genomics_recipes=None, clinical_mapping
         # back to a single select and wrote a scalar over the list.
         if row.multiple:
             entry['multiple'] = True
+            if entry.get('projection') is not None:
+                entry['projection']['multiple'] = True
         if (row.field_name == 'cytogenetic_markers' and row.multiple
                 and row.vocabulary_id == 'SNOMED' and row.concept_code == '107675007'):
             from omop_core.services.cytogenetics import descriptor as cytogenetic_descriptor

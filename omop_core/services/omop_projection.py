@@ -132,11 +132,14 @@ def projection_for_descriptor(entry):
         return None
     if not entry.get('projection'):
         return None
-    return {
+    projection = {
         **entry['projection'],
         'value_kind': entry.get('value_kind'),
         'unit': entry.get('unit') or entry['projection'].get('unit'),
     }
+    if entry.get('multiple'):
+        projection['multiple'] = True
+    return projection
 
 
 def _pdl1_mapping_clear_key(snapshot, mapping):
@@ -585,6 +588,29 @@ def _projection_unit_for_person(person, projection):
     return choice['label'], choice.get('concept_id')
 
 
+def string_fact_value(value, projection):
+    """The text a string-valued fact stores for *value*.
+
+    A ``multiple`` mapping stores several answers in one string column, and
+    every reader splits that column on commas. Passing a list through ``str()``
+    wrote its Python repr (``"['a', 'b']"``), which no reader can split back
+    into the selected labels. Strip, drop blanks, preserve order and dedupe so
+    the stored text is the canonical comma-splittable answer.
+    """
+    if (projection.get('multiple')
+            and isinstance(value, (list, tuple, set, frozenset))):
+        items = sorted(value, key=str) if isinstance(value, (set, frozenset)) else value
+        labels = []
+        for item in items:
+            if item is None:
+                continue
+            text = str(item).strip()
+            if text and text not in labels:
+                labels.append(text)
+        return ', '.join(labels)
+    return str(value)
+
+
 def project_single_value(person, field_name, value, projection, *, acknowledge_existing=False,
                          after_pk=None, type_concept_id=None, patient_user_id=None,
                          fact_date=None, as_of=None, as_of_datetime=None, fresh=False):
@@ -672,6 +698,9 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
     from omop_core.services.field_write_service import _invert_inverse_assertion
     value = _invert_inverse_assertion(
         field_name, value, source_value, projection.get('concept_code'))
+    if (projection.get('multiple')
+            and isinstance(value, (list, tuple, set, frozenset))):
+        value = string_fact_value(value, projection)
     model, pk_field, concept_field, date_field, type_field, src_field, val_num, val_str = _TARGET_CONFIG[target]
     # Occurrence tables cannot encode a null/negative answer. Leave that edit
     # pending on PatientRecord instead of inventing an affirmative occurrence.
@@ -773,7 +802,7 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
                             from omop_core.services.cytogenetics import store_cytogenetic_summary
                             instance.value_as_string, note_changed = store_cytogenetic_summary(instance, str(value))
                         else:
-                            instance.value_as_string = str(value)
+                            instance.value_as_string = string_fact_value(value, projection)
                     elif kind == 'concept':
                         instance.value_as_string = str(value)
                         concept_pk = projection.get('value_concept_map', {}).get(str(value))
