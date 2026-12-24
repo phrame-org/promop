@@ -1750,6 +1750,103 @@ class OmopClinicalPaginationTest(TestCase):
         self.assertIsInstance(resp.data, list)
         self.assertEqual(len(resp.data), 3)
 
+    # --- keyset: <pk>__gt (#3401) ------------------------------------------
+
+    KEYSET_ROUTES = [
+        ('conditions', 'condition_occurrence_id', 889010),
+        ('drug-exposures', 'drug_exposure_id', 889020),
+        ('measurements', 'measurement_id', 889030),
+        ('observations', 'observation_id', 889040),
+        ('procedures', 'procedure_occurrence_id', 889050),
+    ]
+
+    def test_keyset_returns_rows_after_the_id_in_ascending_order(self):
+        for route, pk, first in self.KEYSET_ROUTES:
+            with self.subTest(route=route):
+                resp = self.client.get(f'/api/v1/{route}/', {
+                    'person_id': self.person.person_id,
+                    f'{pk}__gt': first,
+                    'page_size': 1000,
+                })
+                self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+                self.assertEqual(resp.data['count'], 2)
+                self.assertEqual(
+                    [r[pk] for r in resp.data['results']], [first + 1, first + 2])
+
+    def test_keyset_without_paging_is_a_bare_array(self):
+        resp = self.client.get('/api/measurements/', {
+            'person_id': self.person.person_id, 'measurement_id__gt': 0})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual([r['measurement_id'] for r in resp.data],
+                         [889030, 889031, 889032])
+
+    def test_keyset_orders_by_id_even_with_a_date_filter(self):
+        # A date filter alone orders newest first; a keyset read must not.
+        resp = self.client.get('/api/v1/measurements/', {
+            'person_id': self.person.person_id,
+            'measurement_date__gte': '2024-01-01',
+            'measurement_id__gt': 0,
+            'page_size': 10,
+        })
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual([r['measurement_id'] for r in resp.data['results']],
+                         [889030, 889031, 889032])
+
+    def test_keyset_rejects_a_value_that_is_not_a_non_negative_integer(self):
+        for bad in ('abc', '-1', '1.5', '', str(2 ** 63)):
+            with self.subTest(value=bad):
+                resp = self.client.get('/api/v1/measurements/', {
+                    'person_id': self.person.person_id,
+                    'measurement_id__gt': bad,
+                })
+                self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn('measurement_id__gt', resp.data['detail'])
+
+    def test_keyset_param_belongs_to_its_own_table(self):
+        resp = self.client.get('/api/v1/conditions/', {
+            'person_id': self.person.person_id, 'measurement_id__gt': 0})
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.data['unsupported_params'], ['measurement_id__gt'])
+
+    def test_keyset_read_misses_nothing_when_a_read_row_is_deleted(self):
+        """The case page numbers get wrong: a delete between two pages."""
+        def keyset_page(after):
+            return self.client.get('/api/v1/measurements/', {
+                'person_id': self.person.person_id,
+                'measurement_id__gt': after, 'page_size': 1,
+            }).data['results']
+
+        def number_page(n):
+            return self.client.get('/api/v1/measurements/', {
+                'person_id': self.person.person_id,
+                'page': n, 'page_size': 1,
+            }).data['results']
+
+        # Page numbers: page 1 read, its row deleted, page 2 is now the third row.
+        first = number_page(1)[0]['measurement_id']
+        Measurement.objects.filter(measurement_id=first).delete()
+        self.assertEqual(number_page(2)[0]['measurement_id'], 889032)  # 889031 skipped
+
+        # Keyset from the same point sees every row that still exists.
+        seen, after = [], first
+        while page := keyset_page(after):
+            seen.append(page[0]['measurement_id'])
+            after = seen[-1]
+        self.assertEqual(seen, [889031, 889032])
+
+    def test_keyset_does_not_widen_the_reader_scope(self):
+        other = Person.objects.create(person_id=88902, year_of_birth=1980)
+        Measurement.objects.create(
+            measurement_id=889099, person=other, measurement_concept=self.concept,
+            measurement_date=date(2024, 1, 1),
+            measurement_type_concept=self.type_concept,
+            measurement_source_value='other-person')
+        resp = self.client.get('/api/v1/measurements/', {
+            'person_id': self.person.person_id,
+            'measurement_id__gt': 889032, 'page_size': 10,
+        })
+        self.assertEqual(resp.data['count'], 0)
+
 
 class OmopClinicalFilterTest(TestCase):
     """Clinical list endpoints expose concept, code, date, and visit filters."""
