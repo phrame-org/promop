@@ -1958,12 +1958,17 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         # answer. A pending edit is a failed projection and is retried.
         empty_echoes = set()
         for name, projection in list(side_effect_projections.items()):
-            if (projection and projection.get('omop_table') in ('measurement', 'observation')
+            if not (projection and projection.get('omop_table') in ('measurement', 'observation')
                     and name in direct and name not in fact_dates
-                    and name not in pending_fields
-                    and (_is_empty_projection_value(direct[name])
-                         or isinstance(direct[name], (list, tuple)))
-                    and direct[name] == previous_direct.get(name)):
+                    and name not in pending_fields):
+                continue
+            value = direct[name]
+            previous = previous_direct.get(name)
+            unchanged_empty = (
+                _is_empty_projection_value(value)
+                and _is_empty_projection_value(previous))
+            unchanged_list = isinstance(value, (list, tuple)) and value == previous
+            if unchanged_empty or unchanged_list:
                 side_effect_projections.pop(name)
                 empty_echoes.add(name)
         for name, value in direct.items():

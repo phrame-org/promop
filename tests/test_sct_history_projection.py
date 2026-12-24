@@ -310,3 +310,16 @@ def test_native_serializer_accepts_an_unchanged_no_transplant_echo():
         }, partial=True)
 
     assert serializer.is_valid(), serializer.errors
+
+
+def test_unchanged_empty_sct_echo_across_none_and_list_writes_no_fact():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    PatientRecordFactory(person=person, stem_cell_transplant_history=None)
+
+    _record, result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': []})
+
+    assert 'stem_cell_transplant_history' in result.applied
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='mm-sct-history').exists()
