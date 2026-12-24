@@ -1624,7 +1624,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     name, value, entry, getattr(record, name, None))
             from omop_core.services.clinical_field_validation import normalize_clinical_field
             value = normalize_clinical_field(
-                name, value, stored=getattr(record, name, None))
+                name, value, stored=getattr(record, name, None),
+                options=entry.get('options'))
             if (scalar_projection and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
                     and value is not None):
@@ -1948,18 +1949,20 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     and direct[name] == previous_direct.get(name)):
                 side_effect_projections.pop(name)
                 answer_echoes.add(name)
-        # An unchanged empty scalar is not a clear anybody made: the shared
-        # form echoes the whole record, so a field already empty would write a
-        # clear dated today. A clear now reaches the field's answers under
-        # other source keys for the fields that read more than one key
-        # (toxicity_grade, #3142), so an echo must not hide a real answer. A
-        # pending edit is a failed projection and is retried.
+        # An unchanged empty scalar or JSON list is not an edit anybody made:
+        # the shared form echoes the whole record, so a field already empty
+        # would write a clear dated today, and an unchanged recorded list
+        # would write a new fact dated today. A clear now reaches the field's
+        # answers under other source keys for the fields that read more than
+        # one key (toxicity_grade, #3142), so an echo must not hide a real
+        # answer. A pending edit is a failed projection and is retried.
         empty_echoes = set()
         for name, projection in list(side_effect_projections.items()):
             if (projection and projection.get('omop_table') in ('measurement', 'observation')
                     and name in direct and name not in fact_dates
                     and name not in pending_fields
-                    and _is_empty_projection_value(direct[name])
+                    and (_is_empty_projection_value(direct[name])
+                         or isinstance(direct[name], (list, tuple)))
                     and direct[name] == previous_direct.get(name)):
                 side_effect_projections.pop(name)
                 empty_echoes.add(name)

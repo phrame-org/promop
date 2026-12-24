@@ -250,3 +250,63 @@ def test_shared_form_follows_the_mapping_value_vocabulary_for_sct_labels():
     fact = Observation.objects.get(
         person=person, observation_source_value='mm-sct-history')
     assert fact.value_as_string == 'custom SCT label'
+
+
+def test_shared_form_rejects_a_comma_inside_a_new_sct_label():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+
+    with pytest.raises(ValidationError, match='cannot contain commas'):
+        apply_patient_form_patch(
+            person, {'stem_cell_transplant_history': ['autologous SCT, outside center']})
+
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='mm-sct-history').exists()
+
+
+def test_unchanged_nonempty_legacy_sct_echo_writes_no_fact():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, stem_cell_transplant_history=['legacy SCT'])
+
+    _record, result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': ['legacy SCT']})
+
+    assert 'stem_cell_transplant_history' in result.applied
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='mm-sct-history').exists()
+    record.refresh_from_db()
+    assert record.stem_cell_transplant_history == ['legacy SCT']
+
+
+def test_shared_form_ignores_an_incomplete_mapping_vocabulary_override():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    FieldConceptMapping.objects.filter(
+        field_name='stem_cell_transplant_history').update(
+            concept=None, value_vocabulary='HistologicType')
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+
+    record, _result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': ['autologous SCT']})
+
+    assert record.stem_cell_transplant_history == ['autologous SCT']
+
+
+def test_native_serializer_accepts_an_unchanged_no_transplant_echo():
+    from patient_portal.api.serializers import PatientRecordSerializer
+
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    record = PatientRecordFactory(
+        person=person, stem_cell_transplant_history=['None'])
+
+    serializer = PatientRecordSerializer(
+        record, data={
+            'stem_cell_transplant_history': ['None'],
+            'planned_therapies': 'VRd',
+        }, partial=True)
+
+    assert serializer.is_valid(), serializer.errors

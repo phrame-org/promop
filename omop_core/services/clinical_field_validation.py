@@ -39,28 +39,38 @@ def _sct_labels_of(value):
     return [part.strip() for part in parts if isinstance(part, str) and part.strip()]
 
 
-def _sct_allowed_labels(field_name, model_name, stored=None):
+def _sct_allowed_labels(field_name, model_name, stored=None, options=None):
     """Titles the field's picker offers, plus labels already on the record.
 
-    The write descriptor offers the approved mapping's ``value_vocabulary``
-    titles when they resolve, else the built-in SCT lookup. Keep the shared
-    validator on that same set, and keep an already-stored historical label
-    acceptable so an unrelated edit cannot force the patient to delete it.
+    The effective descriptor options are authoritative when supplied. Otherwise
+    only a complete approved mapping's ``value_vocabulary`` (concept and
+    writable table present) supplies titles, else the built-in SCT lookup.
+    Keep an already-stored historical label acceptable so an unrelated edit
+    cannot force the patient to delete it.
     """
     from omop_core.models import FieldConceptMapping
-    from omop_core.services.write_descriptor import _lookup_titles
+    from omop_core.services.write_descriptor import _lookup_titles, mapping_target_for
 
-    mapping = FieldConceptMapping.objects.filter(
-        field_name=field_name, status='approved').first()
-    titles = []
-    if mapping is not None and mapping.value_vocabulary:
-        titles = _lookup_titles(mapping.value_vocabulary)
-    if not titles:
-        titles = _lookup_titles(model_name)
+    if options:
+        titles = [
+            str(option.get('value') if isinstance(option, dict) else option)
+            for option in options
+        ]
+    else:
+        mapping = FieldConceptMapping.objects.filter(
+            field_name=field_name, status='approved',
+            concept__isnull=False).first()
+        titles = []
+        if (mapping is not None and mapping.value_vocabulary
+                and mapping_target_for(mapping.omop_table) is not None):
+            titles = _lookup_titles(mapping.value_vocabulary)
+        if not titles:
+            titles = _lookup_titles(model_name)
     return set(titles) | set(_sct_labels_of(stored))
 
 
-def _normalize_sct_labels(value, *, model_name, field_name, stored=None):
+def _normalize_sct_labels(
+        value, *, model_name, field_name, stored=None, options=None):
     """Canonical list of reviewed SCT labels, or a clear.
 
     The native serializer validates these JSON lists against their vocabulary
@@ -95,7 +105,13 @@ def _normalize_sct_labels(value, *, model_name, field_name, stored=None):
     for text in raw_labels:
         if text not in labels:
             labels.append(text)
-    allowed = _sct_allowed_labels(field_name, model_name, stored=stored)
+    stored_labels = _sct_labels_of(stored)
+    if (any(',' in label for label in labels)
+            and labels != stored_labels):
+        raise WriteRefused(
+            f'{field_name}: answers cannot contain commas.')
+    allowed = _sct_allowed_labels(
+        field_name, model_name, stored=stored, options=options)
     bad = [label for label in labels if label not in allowed]
     if bad:
         raise WriteRefused(
@@ -103,16 +119,17 @@ def _normalize_sct_labels(value, *, model_name, field_name, stored=None):
     return labels
 
 
-def normalize_stem_cell_transplant_history(value, stored=None):
+def normalize_stem_cell_transplant_history(value, stored=None, options=None):
     return _normalize_sct_labels(
         value, model_name='StemCellTransplant',
-        field_name='stem_cell_transplant_history', stored=stored)
+        field_name='stem_cell_transplant_history', stored=stored,
+        options=options)
 
 
-def normalize_sct_eligibility(value, stored=None):
+def normalize_sct_eligibility(value, stored=None, options=None):
     labels = _normalize_sct_labels(
         value, model_name='SctEligibility', field_name='sct_eligibility',
-        stored=stored)
+        stored=stored, options=options)
     if isinstance(labels, list):
         for transplant_type in ('autologous', 'allogeneic'):
             eligible = f'eligible for {transplant_type} SCT'
@@ -133,11 +150,11 @@ _VALIDATORS = {
 }
 
 
-def normalize_clinical_field(name, value, stored=None):
+def normalize_clinical_field(name, value, stored=None, options=None):
     """Apply the field's shared validator, or return the value unchanged."""
     validator = _VALIDATORS.get(name)
     if validator is None:
         return value
     if name in ('stem_cell_transplant_history', 'sct_eligibility'):
-        return validator(value, stored=stored)
+        return validator(value, stored=stored, options=options)
     return validator(value)
