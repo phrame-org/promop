@@ -2513,8 +2513,8 @@ redirect that would add one.
   one, an Android phone's days are **counted and stored**, unresolved or
   provisional, and become accepted when the mapping is approved (#2835; see
   [Wearables — Readings Come In as Source Codes](#wearables--readings-come-in-as-source-codes)).
-  HRV (RMSSD) has no seeded Health Connect mapping: its first reading queues
-  `HeartRateVariabilityRmssdRecord` for a curator.
+  HRV (RMSSD) is seeded *proposed* as `HeartRateVariabilityRmssdRecord` at
+  `phrame-wear-hrv-rmssd` (#3319), like Garmin's, Oura's and Apple's.
 - **What is read.** From an iPhone, the HealthKit types of `_APPLE_TYPE_MAP`
   that the SDK sends; it does not send Apple Exercise Time or Walking Heart
   Rate Average, so active minutes and walking heart rate come only from an

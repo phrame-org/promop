@@ -109,6 +109,17 @@ APPLE_RMSSD_CATEGORIES = by_code({'Heart & Cardiovascular': ('HKQuantityTypeIden
 APPLE_RMSSD_MEASURE_CLASSES = by_code({'Aggregate over interval': ('HKQuantityTypeIdentifierHeartRateVariabilityRMSSD',)})
 APPLE_RMSSD_METRIC_KEYS = {metric[0]: metric[6] for metric in APPLE_RMSSD_METRICS}
 
+# Health Connect's HRV is RMSSD (#438, #3319): the metric Garmin, Oura and Apple's iOS 27
+# reading feed, at the same local concept. Seeded *proposed*, as every Health Connect mapping is.
+HEALTH_CONNECT_RMSSD_CODE = HEALTH_CONNECT_CODES['hrv_rmssd']
+HEALTH_CONNECT_RMSSD_METRICS = [
+    (HEALTH_CONNECT_RMSSD_CODE, 'Heart rate variability (RMSSD)', 'ms', 'Measurement',
+     'phrame-wearable', 'phrame-wear-hrv-rmssd', 'hrv_rmssd'),
+]
+HEALTH_CONNECT_RMSSD_CATEGORIES = {HEALTH_CONNECT_RMSSD_CODE: 'Heart & Cardiovascular'}
+HEALTH_CONNECT_RMSSD_MEASURE_CLASSES = {HEALTH_CONNECT_RMSSD_CODE: 'Aggregate over interval'}
+HEALTH_CONNECT_RMSSD_METRIC_KEYS = {HEALTH_CONNECT_RMSSD_CODE: 'hrv_rmssd'}
+
 # What an Android phone's sync derives from a Health Connect record type: the
 # sleep stages of a sleep session, a day's workout minutes and sessions (#3057).
 # The code is the record type with a suffix (``wearable_rows.HEALTH_CONNECT_CODES``),
@@ -547,6 +558,9 @@ def device_seed_sets():
         ('HealthConnect', HEALTH_CONNECT_DERIVED_METRICS, 'phrame-wearables-health-connect',
          HEALTH_CONNECT_DERIVED_CATEGORIES, HEALTH_CONNECT_DERIVED_MEASURE_CLASSES,
          HEALTH_CONNECT_DERIVED_METRIC_KEYS, 'proposed'),
+        ('HealthConnect', HEALTH_CONNECT_RMSSD_METRICS, 'phrame-wearables-health-connect',
+         HEALTH_CONNECT_RMSSD_CATEGORIES, HEALTH_CONNECT_RMSSD_MEASURE_CLASSES,
+         HEALTH_CONNECT_RMSSD_METRIC_KEYS, 'proposed'),
         ('HealthConnect', HEALTH_CONNECT_NIGHT_METRICS, 'phrame-wearables-health-connect',
          HEALTH_CONNECT_NIGHT_CATEGORIES, HEALTH_CONNECT_NIGHT_MEASURE_CLASSES,
          HEALTH_CONNECT_NIGHT_METRIC_KEYS, 'proposed'),
