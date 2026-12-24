@@ -69,6 +69,17 @@ def test_levels_drop_multi_refractory():
     assert 'Multi-Refractory' not in LEVELS
 
 
+def test_minimal_response_is_a_conventional_non_refractory_response():
+    # CancerBot #6150: MR is a response, not a refractory outcome and not an
+    # ambiguous no-response marker like MRD.
+    assert 'MR' not in REFRACTORY_OUTCOMES
+    assert 'MR' not in NO_RESPONSE_OUTCOMES
+    assert refractory_status_from_lines(
+        1, (('VRd', 'MR'), (None, None), (None, None))) == 'Not Refractory'
+    assert refractory_status_from_lines(
+        2, (('VRd', 'SD'), ('KRd', 'MR'), (None, None))) == 'Primary Refractory'
+
+
 def test_explicit_no_prior_therapy_is_not_refractory():
     failures = [
         (count, slots) for count, slots in _all_inputs()

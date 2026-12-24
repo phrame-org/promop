@@ -2,6 +2,10 @@
 
 The migration seeds TherapyOutcome; defaults also make newly provisioned/test
 installations usable before the vocabulary data has been loaded.
+
+Minimal Response (MR) is an IMWG category for multiple myeloma only (CancerBot
+#6150, PROMOP #6284): MM gets it, while FL/CLL/MCL/BC/DLBCL and unknown
+diseases fall back to the pre-#6150 seven-outcome catalog without MR.
 """
 from django.db import DatabaseError
 from django.db.models import Q
@@ -11,10 +15,13 @@ OUTCOMES = [
     ('sCR', 'Stringent Complete Response', 'Stringent Complete Response (sCR)'),
     ('VGPR', 'Very Good Partial Response', 'Very Good Partial Response (VGPR)'),
     ('PR', 'Partial Response', 'Partial Response (PR)'),
+    ('MR', 'Minimal Response', 'Minimal Response (MR)'),
     ('MRD', 'Minimal Residual Disease Negativity', 'Minimal Residual Disease (MRD) Negativity'),
     ('SD', 'Stable Disease', 'Stable Disease (SD)'),
     ('PD', 'Progressive Disease', 'Progressive Disease (PD)'),
 ]
+MM_ONLY_OUTCOMES = frozenset({'MR'})
+BC_OUTCOMES = frozenset({'CR', 'PR', 'SD', 'PD'})
 REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory']
 # Retired by cancerbot-org/cancerbot#6152: Multi-Refractory describes a
 # different aspect of the disease, not an exclusive overall status. Stored
@@ -67,6 +74,7 @@ _CATEGORY_TO_NCI = {
 
 def disease_code(value):
     text = (value or '').strip().lower()
+    normalized = text.replace('-', ' ').replace('_', ' ')
     for keys, code in [
         (('c9335', 'bc', 'breast'), 'C9335'),
         (('c3242', 'mm', 'myeloma'), 'C3242'),
@@ -75,7 +83,8 @@ def disease_code(value):
         (('mcl', 'mantle'), 'MCL'),
         (('dlbcl', 'diffuse large'), 'DLBCL'),
     ]:
-        if any(text == key or (len(key) > 3 and key in text) for key in keys):
+        if any(normalized == key or (len(key) > 3 and key in normalized)
+               for key in keys):
             return code
     # Fallback: consult the DiseaseCategoryMapping table
     try:
@@ -117,5 +126,6 @@ def outcomes_for_disease(value):
     return [
         {'code': key, 'value': value, 'label': label}
         for key, value, label in OUTCOMES
-        if code != 'C9335' or key in {'CR', 'PR', 'SD', 'PD'}
+        if (code != 'C9335' or key in BC_OUTCOMES)
+        and (code == 'C3242' or key not in MM_ONLY_OUTCOMES)
     ]

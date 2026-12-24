@@ -19,6 +19,73 @@ def outcome_aliases(disease: str | None) -> dict[str, str]:
     }
 
 
+def _outcome_disease(attrs, record, context):
+    """The cancer whose outcome catalog validates this therapy line.
+
+    A new line names its cancer in ``disease`` or defaults to the patient's
+    primary cancer. An existing line keeps the cancer of its Disease Episode,
+    which is also what the writer uses when editing that line; the primary
+    record may have changed since the line was filed, and a stale parent follows
+    the reader's primary-cancer fallback.
+    """
+    episode = context.get('episode') if context else None
+    if episode is not None:
+        if episode.episode_parent_id:
+            from omop_core.services.disease_episodes import primary_disease_ids, slug_of
+            from omop_oncology.models import Episode
+
+            parent = Episode.objects.filter(
+                episode_id=episode.episode_parent_id,
+            ).only('episode_source_value').first()
+            slug = slug_of(parent) if parent is not None else ''
+            if slug:
+                if parent.episode_id in primary_disease_ids(episode.person):
+                    return record.disease if record is not None else ''
+                return slug
+        return record.disease if record is not None else ''
+    return attrs.get('disease') or (record.disease if record is not None else '')
+
+
+def _target_episode(person, attrs, context):
+    """The existing line this payload names, without creating any Episode."""
+    episode = context.get('episode') if context else None
+    if episode is not None:
+        return episode
+    from omop_core.services import disease_episodes
+    from omop_core.services.episode_service import _find_line
+
+    line_number = attrs.get('line_number')
+    disease = attrs.get('disease')
+    if not disease:
+        return _find_line(person, line_number, None, True)
+    slug = disease_episodes.disease_slug(disease)
+    if not slug:
+        return None
+    primary_slug = disease_episodes.primary_disease_slug(person)
+    if disease_episodes.disease_key(slug) == disease_episodes.disease_key(primary_slug):
+        parent = disease_episodes.find_disease_episode(person, slug)
+        return _find_line(person, line_number, parent, True)
+    if disease_episodes.disease_key(slug) not in disease_episodes.disease_keys_on_record(person):
+        return None
+    parent = disease_episodes.find_disease_episode(person, slug)
+    if parent is None:
+        return None
+    return _find_line(person, line_number, parent, False)
+
+
+def _has_legacy_outcome(person, attrs, context, value):
+    """Whether ``value`` is this line's own stored outcome from before catalogs."""
+    episode = _target_episode(person, attrs, context)
+    if episode is None:
+        return False
+    from omop_core.services.episode_service import _line_observations, _line_parent
+
+    _, is_primary = _line_parent(person, None, episode)
+    rows = _line_observations(
+        person, f"LOT-{attrs['line_number']}-outcome", episode, is_primary)
+    return rows.filter(value_as_string=value, is_erroneous=False).exists()
+
+
 class TherapyLineDrugSerializer(serializers.Serializer):
     """One drug given in a line, named by concept."""
 
@@ -104,16 +171,14 @@ class TherapyLineWriteSerializer(serializers.Serializer):
             )
         if attrs.get('outcome'):
             record = PatientRecord.objects.filter(person=attrs['person']).first()
-            aliases = outcome_aliases(record.disease if record else '')
+            disease = _outcome_disease(attrs, record, self.context)
+            aliases = outcome_aliases(disease)
             value = attrs['outcome']
             if value not in aliases:
-                # Preserve legacy values on a no-op edit; new selections must
-                # belong to the patient's disease-specific catalog.
-                if not Observation.objects.filter(
-                    person=attrs['person'],
-                    observation_source_value=f"LOT-{attrs['line_number']}-outcome",
-                    value_as_string=value, is_erroneous=False,
-                ).exists():
+                # Preserve legacy values on a no-op edit of this line; new
+                # selections must belong to this cancer's catalog.
+                if not _has_legacy_outcome(
+                        attrs['person'], attrs, self.context, value):
                     raise serializers.ValidationError(
                         {'outcome': 'Select an outcome for this disease.'})
             else:
