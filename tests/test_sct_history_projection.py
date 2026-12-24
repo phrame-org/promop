@@ -11,7 +11,7 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from omop_core.models import FieldConceptMapping, Observation
-from omop_core.services.omop_projection import projection_for_descriptor
+from omop_core.services.omop_projection import CLEAR_VALUE, projection_for_descriptor
 from omop_core.services.patient_form import apply_patient_form_patch
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.write_descriptor import build_writable_field_descriptor
@@ -149,7 +149,104 @@ def test_shared_form_rejects_an_unknown_sct_label():
 
     with pytest.raises(ValidationError, match='unrecognized answers'):
         apply_patient_form_patch(
-            person, {'stem_cell_transplant_history': ['None', 'None']})
+            person, {'stem_cell_transplant_history': ['not a transplant']})
 
     assert not Observation.objects.filter(
         person=person, observation_source_value='mm-sct-history').exists()
+
+
+def test_shared_form_preserves_the_explicit_no_transplant_answer():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+
+    record, _result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': ['None']})
+
+    assert record.stem_cell_transplant_history == ['None']
+    fact = Observation.objects.get(
+        person=person, observation_source_value='mm-sct-history')
+    assert fact.value_as_string == 'None'
+    assert refresh_patient_record(person).stem_cell_transplant_history == ['None']
+
+
+def test_shared_form_rejects_duplicate_or_mixed_none_sct_labels():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+
+    for labels in (['None', 'None'], ['None', 'tandem SCT']):
+        with pytest.raises(ValidationError, match='None cannot be combined'):
+            apply_patient_form_patch(
+                person, {'stem_cell_transplant_history': labels})
+
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='mm-sct-history').exists()
+
+
+def test_unchanged_empty_sct_echo_writes_no_fact():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    record = PatientRecordFactory(person=person, stem_cell_transplant_history=[])
+
+    _record, result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': []})
+
+    assert 'stem_cell_transplant_history' in result.applied
+    record.refresh_from_db()
+    assert record.stem_cell_transplant_history == []
+    assert not record.user_edited_fields
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='mm-sct-history').exists()
+
+
+def test_clearing_a_nonempty_sct_list_writes_the_clear_tombstone():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+    apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': ['autologous SCT', 'tandem SCT']})
+
+    record, _result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': []})
+
+    fact = Observation.objects.get(
+        person=person, observation_source_value='mm-sct-history')
+    assert fact.value_source_value == CLEAR_VALUE
+    assert fact.value_as_string is None
+    assert refresh_patient_record(person).stem_cell_transplant_history == []
+
+
+def test_shared_form_keeps_a_stored_legacy_sct_label_when_adding_one():
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    person = PersonFactory()
+    PatientRecordFactory(
+        person=person, stem_cell_transplant_history=['legacy SCT'])
+
+    record, _result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': ['legacy SCT', 'tandem SCT']})
+
+    assert record.stem_cell_transplant_history == ['legacy SCT', 'tandem SCT']
+    fact = Observation.objects.get(
+        person=person, observation_source_value='mm-sct-history')
+    assert fact.value_as_string == 'legacy SCT, tandem SCT'
+
+
+def test_shared_form_follows_the_mapping_value_vocabulary_for_sct_labels():
+    from omop_core.models import HistologicType
+
+    _approve_sct_mapping('stem_cell_transplant_history', 'mm-sct-history', 'StemCellTransplant')
+    FieldConceptMapping.objects.filter(
+        field_name='stem_cell_transplant_history').update(
+            value_vocabulary='HistologicType')
+    HistologicType.objects.create(code='custom-sct', title='custom SCT label')
+    person = PersonFactory()
+    PatientRecordFactory(person=person)
+
+    record, _result = apply_patient_form_patch(
+        person, {'stem_cell_transplant_history': ['custom SCT label']})
+
+    assert record.stem_cell_transplant_history == ['custom SCT label']
+    fact = Observation.objects.get(
+        person=person, observation_source_value='mm-sct-history')
+    assert fact.value_as_string == 'custom SCT label'

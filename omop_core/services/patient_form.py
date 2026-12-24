@@ -107,6 +107,11 @@ def _check_projected_text_length(name, value, projection):
             'no value was saved.')
 
 
+def _is_empty_projection_value(value):
+    """True for the empty shapes an autosave echoes for a JSON/list field."""
+    return value is None or value == '' or value == [] or value == () or value == {}
+
+
 def _profile_record_value(name, value, entry):
     """Translate a profile display choice to the code PatientRecord stores.
 
@@ -1618,7 +1623,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                 value = _single_answer_value(
                     name, value, entry, getattr(record, name, None))
             from omop_core.services.clinical_field_validation import normalize_clinical_field
-            value = normalize_clinical_field(name, value)
+            value = normalize_clinical_field(
+                name, value, stored=getattr(record, name, None))
             if (scalar_projection and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
                     and value is not None):
@@ -1952,7 +1958,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
         for name, projection in list(side_effect_projections.items()):
             if (projection and projection.get('omop_table') in ('measurement', 'observation')
                     and name in direct and name not in fact_dates
-                    and name not in pending_fields and direct[name] in (None, '')
+                    and name not in pending_fields
+                    and _is_empty_projection_value(direct[name])
                     and direct[name] == previous_direct.get(name)):
                 side_effect_projections.pop(name)
                 empty_echoes.add(name)
