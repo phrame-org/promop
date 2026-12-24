@@ -194,11 +194,7 @@ NOT_EMITTED = {
 
 # Codes a reader emits that no seeder holds yet. ``test_wearable_mapping_seeds``
 # asserts each is still missing, so an entry goes when its row is added.
-KNOWN_UNSEEDED = {
-    # Health Connect's HRV is RMSSD (wearable_rows.HEALTH_CONNECT_CODES); only
-    # the HL7 PHR table's own Health Connect names are seeded.
-    ('HealthConnect', 'HeartRateVariabilityRmssdRecord'),
-}
+KNOWN_UNSEEDED: set = set()
 
 
 def _string_literals(module):
