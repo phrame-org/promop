@@ -98,6 +98,20 @@ def _single_answer_value(name, value, entry, stored):
             'choose an option or clear the field.') from exc
 
 
+def _check_projected_text_length(name, value, projection):
+    """Refuse a string fact whose projected text exceeds value_as_string."""
+    from omop_core.services.omop_projection import string_fact_value
+    if len(string_fact_value(value, projection)) > 60:
+        raise WriteRefused(
+            f'{name}: this scalar write supports at most 60 characters; '
+            'no value was saved.')
+
+
+def _is_empty_projection_value(value):
+    """True for the empty shapes an autosave echoes for a JSON/list field."""
+    return value is None or value == '' or value == [] or value == () or value == {}
+
+
 def _profile_record_value(name, value, entry):
     """Translate a profile display choice to the code PatientRecord stores.
 
@@ -1608,16 +1622,19 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             elif name in _SINGLE_ANSWER_FIELDS:
                 value = _single_answer_value(
                     name, value, entry, getattr(record, name, None))
+            from omop_core.services.clinical_field_validation import normalize_clinical_field
+            value = normalize_clinical_field(
+                name, value, stored=getattr(record, name, None),
+                options=entry.get('options'))
             if (scalar_projection and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
-                    and value is not None and len(str(value)) > 60):
+                    and value is not None):
                 # Keep the legacy scalar contract: a rejected edit is better
-                # than a successful, silently truncated clinical assertion.
-                raise WriteRefused(
-                    f'{name}: this scalar write supports at most 60 characters; '
-                    'no value was saved.')
-            from omop_core.services.clinical_field_validation import normalize_clinical_field
-            value = normalize_clinical_field(name, value)
+                # than a successful, silently truncated clinical assertion. A
+                # multiple mapping measures its comma-joined labels, not the
+                # Python list repr.
+                _check_projected_text_length(
+                    name, value, side_effect_projections.get(name) or projection)
             try:
                 # JSON numbers arrive as floats. Django's DecimalField converts
                 # a float with Decimal(float), which produces a long binary
@@ -1648,8 +1665,9 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             if ((entry.get('projection') or entry.get('kind') == 'editable')
                     and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
-                    and value is not None and len(str(value)) > 60):
-                raise WriteRefused(f'{name}: this scalar write supports at most 60 characters; no value was saved.')
+                    and value is not None):
+                _check_projected_text_length(
+                    name, value, side_effect_projections.get(name) or projection)
             facts[name] = value
     # Validate the EFFECTIVE Race category/detail pair before any write. The
     # detail exists only while the category is "Other Race"; leaving it clears
@@ -1931,18 +1949,26 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     and direct[name] == previous_direct.get(name)):
                 side_effect_projections.pop(name)
                 answer_echoes.add(name)
-        # An unchanged empty scalar is not a clear anybody made: the shared
-        # form echoes the whole record, so a field already empty would write a
-        # clear dated today. A clear now reaches the field's answers under
-        # other source keys for the fields that read more than one key
-        # (toxicity_grade, #3142), so an echo must not hide a real answer. A
-        # pending edit is a failed projection and is retried.
+        # An unchanged empty scalar or JSON list is not an edit anybody made:
+        # the shared form echoes the whole record, so a field already empty
+        # would write a clear dated today, and an unchanged recorded list
+        # would write a new fact dated today. A clear now reaches the field's
+        # answers under other source keys for the fields that read more than
+        # one key (toxicity_grade, #3142), so an echo must not hide a real
+        # answer. A pending edit is a failed projection and is retried.
         empty_echoes = set()
         for name, projection in list(side_effect_projections.items()):
-            if (projection and projection.get('omop_table') in ('measurement', 'observation')
+            if not (projection and projection.get('omop_table') in ('measurement', 'observation')
                     and name in direct and name not in fact_dates
-                    and name not in pending_fields and direct[name] in (None, '')
-                    and direct[name] == previous_direct.get(name)):
+                    and name not in pending_fields):
+                continue
+            value = direct[name]
+            previous = previous_direct.get(name)
+            unchanged_empty = (
+                _is_empty_projection_value(value)
+                and _is_empty_projection_value(previous))
+            unchanged_list = isinstance(value, (list, tuple)) and value == previous
+            if unchanged_empty or unchanged_list:
                 side_effect_projections.pop(name)
                 empty_echoes.add(name)
         for name, value in direct.items():

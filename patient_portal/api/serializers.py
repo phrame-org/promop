@@ -1327,35 +1327,28 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         return data
 
     def validate_stem_cell_transplant_history(self, value):
-        if not value:
-            return value
-        allowed = set(StemCellTransplant.objects.values_list('title', flat=True))
-        bad = [v for v in value if not isinstance(v, str) or v not in allowed]
-        if bad:
-            raise serializers.ValidationError(
-                f"Unrecognized stem_cell_transplant_history values: {bad}. "
-                f"Allowed: {sorted(allowed)}"
-            )
-        return value
+        from omop_core.services.clinical_field_validation import (
+            normalize_stem_cell_transplant_history,
+        )
+        stored = (
+            getattr(self.instance, 'stem_cell_transplant_history', None)
+            if self.instance is not None else None)
+        try:
+            return normalize_stem_cell_transplant_history(value, stored=stored)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_sct_eligibility(self, value):
-        if not value:
-            return value
-        allowed = set(SctEligibility.objects.values_list('title', flat=True))
-        bad = [v for v in value if not isinstance(v, str) or v not in allowed]
-        if bad:
-            raise serializers.ValidationError(
-                f"Unrecognized sct_eligibility values: {bad}. "
-                f"Allowed: {sorted(allowed)}"
-            )
-        for transplant_type in ('autologous', 'allogeneic'):
-            eligible = f'eligible for {transplant_type} SCT'
-            ineligible = f'ineligible for {transplant_type} SCT'
-            if eligible in value and ineligible in value:
-                raise serializers.ValidationError(
-                    f"Cannot be both eligible and ineligible for {transplant_type} SCT."
-                )
-        return value
+        from omop_core.services.clinical_field_validation import (
+            normalize_sct_eligibility,
+        )
+        stored = (
+            getattr(self.instance, 'sct_eligibility', None)
+            if self.instance is not None else None)
+        try:
+            return normalize_sct_eligibility(value, stored=stored)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
 # ---------------------------------------------------------------------------
 # OMOP clinical event serializers
