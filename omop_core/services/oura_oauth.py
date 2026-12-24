@@ -54,17 +54,20 @@ CALLBACK_PATH = '/api/v1/oura/oauth/callback/'
 # What the sync reads: daily summaries (activity, sleep), SpO2 and VO2 max.
 # Oura lets the patient switch scopes off on its page, so each document type is
 # read on its own and one that is refused is reported, not fatal. ``workout``
-# is for the day's workout minutes and ``personal`` for the profile's height
-# (#3048): the profile's age, weight, sex and e-mail are never read or stored.
-SCOPES = 'daily spo2 heart_health heartrate workout personal'
+# is for the day's workout minutes. The profile (``personal``) is not read: its
+# height is typed in, not measured, so no field carries it.
+SCOPES = 'daily spo2 heart_health heartrate workout'
 # The heart-rate series (5-minute samples) is read for the last few days only: a
 # day of it is hundreds of documents, and a request has a budget. Each complete
 # day gives a daily mean, lowest and highest heart rate.
 HEARTRATE_PATH = 'heartrate'
 HEARTRATE_DAYS = 10
+# The day the last sync ended on may hold a part of a day's heart rate, so it is
+# read again however long ago that was, up to this many days back.
+HEARTRATE_REREAD_DAYS = 30
 # Oura's endpoint for each kind of document the parser reads.
 ENDPOINTS = (('activity', 'daily_activity'), ('sleep', 'sleep'),
-             ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'))
+             ('spo2', 'daily_spo2'), ('vo2', 'vO2_max'), ('readiness', 'daily_readiness'))
 # Sent on every request: Oura may answer 403 to a request without one.
 USER_AGENT = 'promop-wearables'
 
@@ -393,7 +396,8 @@ def recently_synced(connection, now=None):
     return last is not None and (now or timezone.now()) - last < MIN_SYNC_INTERVAL
 
 
-def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, deadline=None):
+def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, deadline=None,
+               synced_through=None):
     """Read the days ``start`` to ``end`` (inclusive) from Oura.
 
     Each kind of document is read on its own, page by page. A kind Oura
@@ -454,24 +458,25 @@ def fetch_days(access_token, start, end, *, session=None, clock=time.monotonic, 
         # days, so workouts go first: what the budget cuts short is the series.
         _fetch_optional(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
     if not result.incomplete:
-        _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline)
+        _fetch_heartrate(access_token, start, end, result, session=session, clock=clock, deadline=deadline,
+                         synced_through=synced_through)
     return result
 
 
 def _fetch_optional(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):
-    """Read the workouts of the window and the profile (for its height).
+    """Read the workouts of the window.
 
     Optional, after the required kinds: a refusal (401 or 403: a scope that is
     off, or a connection made before it was asked for) is reported in
     ``optional_refused`` and any other Oura error costs only these documents.
     Workouts cut short by the budget make the read ``incomplete``, so the
-    window is read again. Only the profile's height is kept.
+    window is read again.
     """
     headers = {'Authorization': f'Bearer {access_token}'}
     own = session is None
     session = session or _session()
     try:
-        for kind, path in (('workout', 'workout'), ('personal', 'personal_info')):
+        for kind, path in (('workout', 'workout'),):
             result.documents[kind] = []
             next_token = None
             for _page in range(MAX_PAGES_PER_ENDPOINT):
@@ -495,11 +500,6 @@ def _fetch_optional(access_token, start, end, result, *, session=None, clock=tim
                         result.optional_refused.append(kind)
                     logger.info('oura_optional_skipped kind=%s upstream=%s', kind, exc.upstream)
                     break
-                if kind == 'personal':
-                    # One object, not a page of documents. Only the height leaves here.
-                    if isinstance(payload, dict) and 'height' in payload:
-                        result.documents[kind] = [{'height': payload.get('height')}]
-                    break
                 data = payload.get('data') if isinstance(payload, dict) else None
                 if not isinstance(data, list):
                     result.documents[kind] = []
@@ -516,15 +516,23 @@ def _fetch_optional(access_token, start, end, result, *, session=None, clock=tim
             session.close()
 
 
-def _fetch_heartrate(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None):
+def _fetch_heartrate(access_token, start, end, result, *, session=None, clock=time.monotonic, deadline=None,
+                     synced_through=None):
     """Read the heart-rate series for the last :data:`HEARTRATE_DAYS` of the window.
+
+    The day the last sync ended on (``synced_through``) was today then, and may
+    be stored from a part of the day: the read reaches back to it, at most
+    :data:`HEARTRATE_REREAD_DAYS`, so that day is replaced with its full figures.
 
     Optional, after the rest: a refusal (the scope is off, or the account was
     connected before it was asked for), an Oura error or the budget running
     out leaves the other kinds as they are, and costs only these days.
     """
     result.documents['heartrate'] = []
-    first = max(start, end - timedelta(days=HEARTRATE_DAYS))
+    first = end - timedelta(days=HEARTRATE_DAYS)
+    if synced_through is not None:
+        first = max(min(first, synced_through), end - timedelta(days=HEARTRATE_REREAD_DAYS))
+    first = max(start, first)
     own = session is None
     session = session or _session()
     next_token = None

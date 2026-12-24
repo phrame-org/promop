@@ -432,7 +432,9 @@ EMAIL_USE_TLS = _EMAIL.get('EMAIL_USE_TLS', False)
 EMAIL_HOST_USER = _EMAIL.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = _EMAIL.get('EMAIL_HOST_PASSWORD', '')
 EMAIL_TIMEOUT = _EMAIL.get('EMAIL_TIMEOUT')
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'PROMOP <support@phrame.org>')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'The PHRAME Team <support@phrame.org>')
+# Replies to any email this deployment sends go here (promop.mail).
+EMAIL_REPLY_TO = os.environ.get('EMAIL_REPLY_TO', 'support@phrame.org')
 
 # Base URL used to build invitation accept links in emails.
 # Set APP_BASE_URL to your deployment URL (e.g. https://your-app.example.com)
@@ -716,6 +718,17 @@ GARMIN_TOKEN_KEY_FALLBACKS = _env_list('GARMIN_TOKEN_KEY_FALLBACKS')
 OURA_CLIENT_ID = os.environ.get('OURA_CLIENT_ID', '')
 OURA_CLIENT_SECRET = os.environ.get('OURA_CLIENT_SECRET', '')
 OURA_REDIRECT_URI = os.environ.get('OURA_REDIRECT_URI', '')
+
+# WHOOP API app: a patient links their WHOOP account by OAuth and this server
+# reads their days. Register the app at https://developer-dashboard.whoop.com.
+#   WHOOP_CLIENT_ID / WHOOP_CLIENT_SECRET: the app's client id and secret.
+# Tokens are stored under GARMIN_TOKEN_KEY (the wearable token key), so it must
+# be set as well. The redirect URL registered with WHOOP is
+# <APP_BASE_URL>/api/v1/whoop/oauth/callback/ unless WHOOP_REDIRECT_URI says
+# otherwise; it must match the registration exactly.
+WHOOP_CLIENT_ID = os.environ.get('WHOOP_CLIENT_ID', '')
+WHOOP_CLIENT_SECRET = os.environ.get('WHOOP_CLIENT_SECRET', '')
+WHOOP_REDIRECT_URI = os.environ.get('WHOOP_REDIRECT_URI', '')
 
 # Open Wearables SDK routes (#2810): a phone app built on the Open Wearables
 # SDK syncs HealthKit and Health Connect straight to this deployment. Needs no
@@ -1004,6 +1017,35 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 }
 # How long a caller can still poll a finished task id.
 CELERY_RESULT_EXPIRES = int(os.environ.get('CELERY_RESULT_EXPIRES', '86400'))
+
+# Reading connected Oura accounts in the background, so a patient's days arrive
+# without the Wearables tab being opened. Run by Celery beat, which the worker
+# starts with --beat; 0 hours switches it off. A deployment with no worker has
+# no beat, and the tab's own sync on opening is what it gets.
+OURA_BACKGROUND_SYNC_HOURS = float(os.environ.get('OURA_BACKGROUND_SYNC_HOURS', '3'))
+OURA_BACKGROUND_SYNC_MAX_ACCOUNTS = int(os.environ.get('OURA_BACKGROUND_SYNC_MAX_ACCOUNTS', '500'))
+CELERY_BEAT_SCHEDULE = {}
+if OURA_BACKGROUND_SYNC_HOURS > 0:
+    CELERY_BEAT_SCHEDULE['oura-background-sync'] = {
+        'task': 'patient_portal.sync_oura_accounts',
+        # Asked every quarter hour; the task queues only accounts not read in
+        # OURA_BACKGROUND_SYNC_HOURS. Beat's clock restarts with the worker, so
+        # an entry as long as the interval would never fire where deploys are frequent.
+        'schedule': 15 * 60,
+    }
+# The same for connected WHOOP accounts (#3367). WHOOP allows this deployment's
+# app 10,000 requests a day in all, syncs by hand included, and a sync is four
+# or more: at the default six reads a day an account costs about 24, so a few
+# hundred accounts fit. More accounts than that want more hours here, not more
+# accounts a round (a round of 100, six seconds apart, takes ten minutes).
+WHOOP_BACKGROUND_SYNC_HOURS = float(os.environ.get('WHOOP_BACKGROUND_SYNC_HOURS', '4'))
+WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS = int(os.environ.get('WHOOP_BACKGROUND_SYNC_MAX_ACCOUNTS', '100'))
+if WHOOP_BACKGROUND_SYNC_HOURS > 0:
+    CELERY_BEAT_SCHEDULE['whoop-background-sync'] = {
+        'task': 'patient_portal.sync_whoop_accounts',
+        # Asked every quarter hour, as Oura's; due is decided by each account's last sync.
+        'schedule': 15 * 60,
+    }
 
 
 # ── Firebase Admin SDK ────────────────────────────────────────────────────

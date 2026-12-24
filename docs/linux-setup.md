@@ -8,16 +8,16 @@ PostgreSQL apt repository instead of Homebrew. Tested on Ubuntu 22.04 / Debian 1
 ## 1. Install prerequisites
 
 ```bash
-# Python 3.11+
+# Python 3.12
 sudo apt update
-sudo apt install -y python3.11 python3.11-venv python3.11-dev
+sudo apt install -y python3.12 python3.12-venv python3.12-dev
 
-# Node.js 18+ (via NodeSource)
-curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+# Node.js 24 (via NodeSource)
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt install -y nodejs
 
-# PostgreSQL 14
-sudo apt install -y postgresql-14 libpq-dev
+# PostgreSQL 18 with pgvector (add the PGDG apt repository first)
+sudo apt install -y postgresql-18 postgresql-18-pgvector libpq-dev
 ```
 
 ---
@@ -42,7 +42,7 @@ sudo -u postgres psql \
 ```bash
 git clone https://github.com/phrame-org/promop.git
 cd promop
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```

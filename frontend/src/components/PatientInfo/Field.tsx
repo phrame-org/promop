@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { VocabSource } from '@/hooks/useVocabulary';
 import { VocabularyTooltip } from '../UI/VocabularyTooltip';
 import FieldMappingLink from './FieldMappingLink';
+import SourceRowsButton from './SourceRowsButton';
 import ProvisionalBadge, { AcceptedBadge, PatientContributedBadge } from './ProvisionalBadge';
 import { usePatientContributed } from './ProvisionalContext';
 import SelectControl from './controls/SelectControl';
@@ -161,6 +162,8 @@ export default function Field({
         <ProvisionalBadge name={markName ?? name} fromDevice={showAccepted} label={label} />
         {showAccepted && hasValue(value) && <AcceptedBadge name={markName ?? name} />}
         <FieldMappingLink name={name} label={label} />
+        {/* An added field (markName) is a custom_fields key, not a traceable column. */}
+        {!markName && hasValue(value) && <SourceRowsButton name={name} label={label} />}
         {vocabSource && <VocabularyTooltip name={vocabSource.name} url={vocabSource.url} />}
       </div>
       {patientEntered ? (

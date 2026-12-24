@@ -117,8 +117,10 @@ _MEASUREMENT_SYSTEMS = (
     ('CIEL', 'CIEL — interface terminology'),
     ('OpenWearables', 'OpenWearables — unified wearable device metrics'),
     ('Apple', 'Apple — Apple HealthKit wearable metrics'),
+    ('AppleWatch', 'Apple Watch — metrics the watch itself recorded'),
     ('Garmin', 'Garmin — Garmin FIT wearable metrics'),
     ('Oura', 'Oura — Oura Ring export metrics'),
+    ('Whoop', 'WHOOP — WHOOP band metrics'),
     ('HL7-PHR', 'HL7 PHR — HL7 Personal Health Record metric codes'),
     ('CDISC-BC', 'CDISC BC — CDISC Biomedical Concepts (NCIt codes)'),
     ('HealthConnect', 'Health Connect — Android Health Connect record types'),
@@ -134,8 +136,10 @@ _OBSERVATION_SYSTEMS = (
     ('LOINC', 'LOINC — survey and assessment items'),
     ('OpenWearables', 'OpenWearables — unified wearable device metrics'),
     ('Apple', 'Apple — Apple HealthKit wearable metrics'),
+    ('AppleWatch', 'Apple Watch — metrics the watch itself recorded'),
     ('Garmin', 'Garmin — Garmin FIT wearable metrics'),
     ('Oura', 'Oura — Oura Ring export metrics'),
+    ('Whoop', 'WHOOP — WHOOP band metrics'),
     ('HL7-PHR', 'HL7 PHR — HL7 Personal Health Record metric codes'),
     ('CDISC-BC', 'CDISC BC — CDISC Biomedical Concepts (NCIt codes)'),
     ('HealthConnect', 'Health Connect — Android Health Connect record types'),
@@ -222,14 +226,25 @@ SOURCE_TAB_LABELS = {
 # so a wearable code reaches a BC by sharing its destination.
 CDISC_BC_VOCABULARY = 'CDISC-BC'
 WEARABLE_SOURCE_VOCABULARIES = {
-    'OpenWearables', 'Apple', 'Garmin', 'Oura', 'HL7-PHR', 'HealthConnect', CDISC_BC_VOCABULARY,
+    'OpenWearables', 'Apple', 'AppleWatch', 'Garmin', 'Oura', 'Whoop', 'HL7-PHR', 'HealthConnect',
+    CDISC_BC_VOCABULARY,
 }
 
-# The four of those a device import files a patient's rows under (#2835): a
-# reading arrives as its device's own code, ``steps`` under ``Garmin``, and a
-# patient's source-code inventory says which device it came from. The others
-# name codes no import writes.
-WEARABLE_DEVICE_VOCABULARIES = frozenset({'Apple', 'Garmin', 'HealthConnect', 'Oura'})
+# Those a device import files a patient's rows under (#2835): a reading arrives
+# as its device's own code, ``steps`` under ``Garmin``, and a patient's
+# source-code inventory says which device it came from. The others name codes
+# no import writes. ``AppleWatch`` is what an Apple Watch itself recorded, which
+# the phone sync counts apart from the rest of Apple Health (#3390).
+WEARABLE_DEVICE_VOCABULARIES = frozenset({'Apple', 'AppleWatch', 'Garmin', 'HealthConnect', 'Oura', 'Whoop'})
+# Two of them are not a device (#3388). Apple Health and Health Connect are the
+# phone's store of what other devices and apps wrote into it: the Oura app and
+# Garmin Connect put their steps there beside the phone's own. A reading from
+# the store is at best a copy of a connected device's, so it is read only for a
+# day no directly connected device reported. An Apple Watch reaches the server
+# through the store too, but its own records are told apart there, so it is a
+# device like the others.
+WEARABLE_HEALTH_STORE_VOCABULARIES = frozenset({'Apple', 'HealthConnect'})
+WEARABLE_DIRECT_DEVICE_VOCABULARIES = WEARABLE_DEVICE_VOCABULARIES - WEARABLE_HEALTH_STORE_VOCABULARIES
 # The local vocabulary the wearable metrics with no LOINC equivalent live in.
 WEARABLE_LOCAL_VOCABULARY = 'phrame-wearable'
 

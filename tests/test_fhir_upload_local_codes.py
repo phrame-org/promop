@@ -18,6 +18,19 @@ from tests.factories import ConceptFactory
 
 pytestmark = pytest.mark.django_db
 
+@pytest.fixture(autouse=True)
+def _fresh_concept_cache():
+    """The uploader reads its type concepts through a process-level cache.
+
+    A concept another test's transaction created and rolled back is still in
+    it, and a row written with that concept fails its foreign key at teardown.
+    """
+    from omop_core.services.concept_cache import concept_cache_clear
+    concept_cache_clear()
+    yield
+    concept_cache_clear()
+
+
 SYSTEM_A = 'https://hospital-a.example.test/lab'
 SYSTEM_B = 'https://hospital-b.example.test/lab'
 

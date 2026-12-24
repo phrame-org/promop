@@ -47,6 +47,7 @@ def garmin_settings(settings):
 class FakeResponse:
     def __init__(self, status=200, payload=None, text=None):
         self.status_code = status
+        self.headers = {'Content-Type': 'text/plain'}
         self.text = text if text is not None else ('' if payload is None else json.dumps(payload))
 
     def json(self):
@@ -444,10 +445,34 @@ def test_sleep_is_the_sleep_stages_and_falls_back_to_the_duration():
     assert values(push) == {
         ('sleep_duration', DAY): 7.0, ('sleep_deep_duration', DAY): 1.5,
         ('sleep_light_duration', DAY): 4.0, ('sleep_rem_duration', DAY): 1.5,
-        ('sleep_awake', DAY): 0.5,
+        ('sleep_awake', DAY): 0.5, ('sleep_efficiency', DAY): 93.33,
     }
     assert values(push, 'other-user') == {('sleep_duration', DAY): 7.5}
     assert 'no-sleep' not in push.samples
+
+
+def test_sleep_efficiency_is_computed_where_awake_time_is_known():
+    push = read({'sleeps': [
+        {'userId': USER, 'calendarDate': '2026-11-20', 'durationInSeconds': 30000,
+         'deepSleepDurationInSeconds': 5400, 'lightSleepDurationInSeconds': 14400,
+         'remSleepInSeconds': 5400, 'awakeDurationInSeconds': 1800},
+        # No awake figure: nothing, rather than 100%.
+        {'userId': 'other-user', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000},
+        # Awake time but no stages: the duration is the whole night, awake included.
+        {'userId': 'unstaged', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000,
+         'awakeDurationInSeconds': 1800},
+        {'userId': 'zero-awake', 'calendarDate': '2026-11-20', 'durationInSeconds': 27000,
+         'deepSleepDurationInSeconds': 9000, 'awakeDurationInSeconds': 0},
+        {'userId': 'no-sleep', 'calendarDate': '2026-11-20', 'durationInSeconds': 0,
+         'awakeDurationInSeconds': 3600},
+    ]})
+    # 7 h asleep, 0.5 h awake: 7 / 7.5.
+    assert values(push)[('sleep_efficiency', DAY)] == 93.33
+    assert ('sleep_efficiency', DAY) not in values(push, 'other-user')
+    assert ('sleep_efficiency', DAY) not in values(push, 'zero-awake')
+    assert ('sleep_efficiency', DAY) not in values(push, 'unstaged')
+    # Awake time with no time asleep: no night to rate.
+    assert ('sleep_efficiency', DAY) not in values(push, 'no-sleep')
 
 
 def test_body_composition_and_blood_pressure_are_read_from_their_measurement_time():
@@ -599,6 +624,34 @@ def test_a_scale_gives_body_water_muscle_and_bone_mass_in_percent_and_kilograms(
     }
 
 
+def _weigh_in(at, grams, **more):
+    return {'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+            'weightInGrams': grams, **more}
+
+
+def test_two_weigh_ins_of_one_day_keep_the_later_one_whatever_order_they_arrive_in():
+    early, late = _weigh_in(1_795_176_000, 90170), _weigh_in(1_795_179_780, 93710)
+    for body in ([early, late], [late, early]):
+        assert values(read({'bodyComps': body})) == {('body_mass', DAY): 93.71}
+
+
+def test_an_earlier_weigh_in_still_gives_what_the_later_one_did_not_measure():
+    # Each metric is the latest measurement that has it.
+    push = read({'bodyComps': [
+        _weigh_in(1_795_179_780, 93710),
+        _weigh_in(1_795_176_000, 90170, bodyFatInPercent=21.5),
+    ]})
+    assert values(push) == {('body_mass', DAY): 93.71, ('body_fat_pct', DAY): 21.5}
+
+
+def test_two_blood_pressures_of_one_day_keep_the_later_one():
+    def reading(at, systolic, diastolic):
+        return {'userId': USER, 'measurementTimeInSeconds': at, 'measurementTimeOffsetInSeconds': 0,
+                'systolic': systolic, 'diastolic': diastolic}
+    push = read({'bloodPressures': [reading(1_795_179_780, 121, 79), reading(1_795_176_000, 135, 88)]})
+    assert values(push) == {('bp_systolic', DAY): 121.0, ('bp_diastolic', DAY): 79.0}
+
+
 def test_a_days_activities_are_added_across_pushes_and_one_sent_again_counts_once():
     first = read({'activities': [
         {'userId': USER, 'summaryId': 'a1', 'startTimeInSeconds': 1_795_176_000, 'startTimeOffsetInSeconds': 0,
@@ -629,3 +682,155 @@ def test_a_health_snapshots_sdrr_is_sdnn_and_a_days_snapshots_are_averaged():
     assert values(push) == {}
     _stored, samples = go.merge_readings({}, push.readings[USER], today=TODAY)
     assert samples == [WearableSample(metric_key='hrv_sdnn', date=DAY, value=45.0)]
+
+
+# ── Skin temperature against the wearer's baseline (#3375) ───────────────────
+
+def test_a_skin_temp_push_is_the_nights_change_from_baseline_zero_and_below_included():
+    def night(day, deviation, **more):
+        return {'userId': USER, 'summaryId': f'x-{day}', 'calendarDate': day,
+                'avgDeviationCelsius': deviation, 'durationInSeconds': 25000, **more}
+    push = read({'skinTemp': [
+        night('2026-11-18', 0.31),
+        night('2026-11-19', -0.42),
+        # A night on the baseline is a figure, not a missing one.
+        night('2026-11-20', 0),
+        # No figure, or not a number: no night.
+        night('2026-11-17', None), night('2026-11-16', 'warm'), night('2026-11-15', True),
+    ]})
+    assert values(push) == {
+        ('skin_temperature_deviation', date(2026, 11, 18)): 0.31,
+        ('skin_temperature_deviation', date(2026, 11, 19)): -0.42,
+        ('skin_temperature_deviation', DAY): 0.0,
+    }
+    # One night is one value: nothing to average across pushes.
+    assert push.readings == {}
+
+
+def test_a_skin_temp_night_is_named_by_its_morning_not_by_when_measuring_began():
+    # Measuring starts the evening before; Garmin's calendarDate is the morning's.
+    evening = 1_795_125_600   # 2026-11-19 21:20 UTC
+    push = read({'skinTemp': [{'userId': USER, 'calendarDate': '2026-11-20',
+                               'startTimeInSeconds': evening, 'startTimeOffsetInSeconds': 0,
+                               'avgDeviationCelsius': 0.2}]})
+    assert values(push) == {('skin_temperature_deviation', DAY): 0.2}
+
+
+def test_a_skin_temp_entry_with_no_calendar_date_is_not_filed_by_the_evening_it_began():
+    # Its start is the evening before: a day early, beside the night the key sync stores.
+    push = read({'skinTemp': [{'userId': USER, 'startTimeInSeconds': 1_795_125_600,
+                               'startTimeOffsetInSeconds': 0, 'avgDeviationCelsius': 0.2}]})
+    assert values(push) == {}
+
+
+def test_garmin_sends_no_temperature_so_none_is_read_from_a_skin_temp_push():
+    # Only the difference is Garmin's; a field of another name is not guessed at.
+    push = read({'skinTemp': [{'userId': USER, 'calendarDate': '2026-11-20', 'skinTemperature': 33.4}]})
+    assert values(push) == {}
+
+
+def test_skin_temp_history_is_asked_for_with_the_other_health_types():
+    assert 'skinTemp' in go.backfill_types(['HEALTH_EXPORT'])
+    assert 'skinTemp' not in go.backfill_types(['ACTIVITY_EXPORT'])
+
+
+# ── Backfill: asking Garmin to push history ─────────────────────────────────
+
+def test_backfill_asks_for_one_type_over_the_window_with_the_bearer_token():
+    now = timezone.now()
+    start, end = go.backfill_window(now=now)
+    session = FakeSession(FakeResponse(202))
+    go.request_backfill_type(ACCESS, 'dailies', start, end, session=session)
+    call = session.calls[0]
+    assert call.method == 'POST'
+    assert call.url == f'{go.API_BASE}/backfill/dailies'
+    assert call.headers['Authorization'] == f'Bearer {ACCESS}'
+    assert call.params == {'summaryStartTimeInSeconds': int(now.timestamp()) - 60 - 85 * 86400,
+                           'summaryEndTimeInSeconds': int(now.timestamp()) - 60}
+    assert not session.closed   # a session passed in is the caller's to close
+
+
+def test_the_window_stays_clear_of_garmins_edges_and_of_now():
+    now = timezone.now()
+    for asked, expected in ((500, 85), (90, 85), (86, 85), (0, 1), (30, 30)):
+        start, end = go.backfill_window(asked, now=now)
+        assert end - start == expected * 86400, asked
+        assert end == int(now.timestamp()) - 60        # never the current second
+        assert go.backfill_days(asked) == expected
+    assert go.BACKFILL_SAFE_DAYS < go.BACKFILL_MAX_DAYS
+
+
+def test_backfill_asks_only_for_what_the_permissions_cover():
+    assert go.backfill_types([]) == []
+    assert go.backfill_types(['MCT_EXPORT']) == []
+    assert go.backfill_types(['ACTIVITY_EXPORT']) == ['activities']
+    both = go.backfill_types(['HEALTH_EXPORT', 'ACTIVITY_EXPORT'])
+    assert {'dailies', 'sleeps', 'bloodPressures', 'bodyComps', 'activities'} <= set(both)
+
+
+def test_a_refusal_carries_garmins_own_status_so_a_busy_account_can_be_told_from_a_duplicate():
+    for status in (409, 429, 502):
+        with pytest.raises(go.GarminOAuthError) as caught:
+            go.request_backfill_type(ACCESS, 'dailies', 1, 2, session=FakeSession(FakeResponse(status)))
+        assert caught.value.upstream == status
+
+
+def test_requests_a_minute_apart_stay_inside_garmins_allowance():
+    assert go.BACKFILL_SPACING_SECONDS >= 60
+
+
+def test_a_refused_backfill_logs_why_in_plain_words_and_never_a_raw_body(caplog):
+    import logging
+    start, end = go.backfill_window()
+    refusal = FakeResponse(502, payload={'errorMessage': 'Backfill is not enabled for this app', 'token': 'tok-123'})
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go.request_backfill_type(ACCESS, 'dailies', start, end, session=FakeSession(refusal))
+    assert 'Backfill is not enabled for this app' in caplog.text
+    assert 'tok-123' not in caplog.text          # only the message field, never the rest of the body
+
+
+def test_a_reply_that_is_not_json_logs_only_its_size_and_kind(caplog):
+    import logging
+    start, end = go.backfill_window()
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go.request_backfill_type(ACCESS, 'dailies', start, end,
+                                     session=FakeSession(FakeResponse(502, text='<html>bearer abc</html>')))
+    assert 'text/plain/23B/no fields' in caplog.text
+    assert 'abc' not in caplog.text
+
+
+def test_a_nested_error_shows_its_fields_and_hides_anything_that_names_a_credential(caplog):
+    import logging
+    start, end = go.backfill_window()
+    refusal = FakeResponse(502, payload={'errors': [{'code': 1042, 'detail': 'Backfill not enabled', 'accessToken': 'tok-9'}],
+                                         'client_secret': 's-9', 'status': 502})
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go.request_backfill_type(ACCESS, 'dailies', start, end, session=FakeSession(refusal))
+    assert 'errors[].code=1042' in caplog.text and 'errors[].detail=Backfill not enabled' in caplog.text
+    assert 'status=502' in caplog.text
+    assert 'tok-9' not in caplog.text and 's-9' not in caplog.text
+    assert 'errors[].accessToken=<hidden>' in caplog.text and 'client_secret=<hidden>' in caplog.text
+
+
+def test_long_or_odd_values_and_many_fields_are_cut():
+    flat = go._flatten({'a': 'x' * 500 + '\n{"b":1}', **{f'k{i}': i for i in range(30)}})
+    assert len(flat) == 12
+    assert flat[0] == 'a=' + 'x' * 80
+
+
+def test_a_reply_that_is_a_bare_list_or_string_is_still_summarised():
+    assert go._flatten(['oops']) == ['[]=oops']
+    assert go._flatten('oops') == ['=oops']
+
+
+def test_a_refused_token_call_logs_no_reply_at_all(caplog):
+    import logging
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(go.GarminOAuthError):
+            go._call('POST', f'{go.API_BASE}/user/id', session=FakeSession(
+                FakeResponse(400, text='secret-looking-refusal')))
+    assert 'garmin_oauth_refused' in caplog.text
+    assert 'secret-looking-refusal' not in caplog.text and 'refused_reply' not in caplog.text

@@ -328,6 +328,31 @@ describe("CodeMappingPage", () => {
       expect(warning).toHaveTextContent("Choose an auto-approval confidence between 90 and 100, or turn it off.");
     });
 
+    it("says a threshold approves on Jev's confidence, and on nothing with the reranker alone (#3118)", async () => {
+      mockPost.mockResolvedValue({ data: suggestRun({
+        total: 2, destinations: 2,
+        auto_approve: { state: "disabled", threshold: null, mode: "threshold", reason: "reranker_only" },
+      }) });
+      await prefilled();
+      const warning = screen.getByTestId("auto-approve-warning");
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "both" } });
+      expect(warning).toHaveTextContent(
+        "Auto-approves at 95% or above on Jev's confidence and re-points patient data. "
+        + "A pick only the reranker made stays proposed.");
+
+      fireEvent.change(screen.getByLabelText("Ranker"), { target: { value: "reranker" } });
+      expect(warning).toHaveTextContent(
+        "No auto-approval with this ranker: the reranker's score is a relevance score, not a confidence");
+      // The number is not used, so the box is closed and a run never waits on it.
+      expect(screen.getByLabelText("Auto-approve confidence")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Suggest" })).toBeEnabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+      expect((await screen.findAllByText(/Auto-approval did not run: the reranker's score is a relevance score/)).length)
+        .toBeGreaterThan(0);
+    });
+
     it("offers Auto-approve on agreement only with the Both ranker, and sends it instead of a threshold (#2950)", async () => {
       mockPost.mockResolvedValue({ data: suggestRun({
         total: 2, destinations: 2, auto_approved: 1,
@@ -3051,6 +3076,46 @@ describe("server mapping pages", () => {
     expect(screen.getByTestId("all-mappings-count")).toHaveTextContent("(2557)");
     expect(screen.getByRole("button", { name: "Unmapped(1 groups)" })).toBeInTheDocument();
     expect(screen.getByText("Downloads include loaded rows only.")).toBeInTheDocument();
+  });
+
+  it("downloads a section's label groups with the page's filters and shows a failure only beside that section", async () => {
+    const save = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/v1/code-mappings/label-groups-export/") return Promise.reject(new Error("boom"));
+      if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({ rollup: true, groups: { Unmapped: [entry()] } }) });
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("Albumin");
+    const buttons = await screen.findAllByRole("button", { name: "Label groups CSV" });
+    expect(buttons.length).toBeGreaterThan(1);
+    fireEvent.click(buttons[0]);
+    const alert = await screen.findByRole("alert");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);          // one section's header, not every one
+    expect(alert.closest("section")).toContainElement(buttons[0]);  // the section whose download failed
+    expect(mockGet).toHaveBeenCalledWith("/v1/code-mappings/label-groups-export/", expect.objectContaining({
+      params: expect.objectContaining({ section: "Unmapped", queue_sections: "1" }),
+    }));
+    // A retry clears it while the new download runs.
+    mockGet.mockImplementation((url: string) => url === "/v1/code-mappings/label-groups-export/"
+      ? new Promise(() => {}) : Promise.resolve({ data: url.includes("reference") ? reference : browseData({ rollup: true, groups: { Unmapped: [entry()] } }) }));
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    save.mockRestore();
+  });
+
+  it("stops showing a label-groups download failure once a filter changes", async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/v1/code-mappings/label-groups-export/") return Promise.reject(new Error("boom"));
+      if (url === "/v1/code-mappings/") return Promise.resolve({ data: browseData({ rollup: true, groups: { Unmapped: [entry()] } }) });
+      return Promise.resolve({ data: url.includes("reference") ? reference : {} });
+    });
+    render(<MemoryRouter initialEntries={["/code-mappings?direction=forward"]}><CodeMappingPage /></MemoryRouter>);
+    await screen.findByText("Albumin");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Label groups CSV" }))[0]);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Unmapped: only codes with Seen greater than zero" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
   it("passes Seen filtering to group expansion and clears cached members on a toggle", async () => {

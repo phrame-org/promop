@@ -8,6 +8,12 @@ Usage::
 
     SOURCE_DATABASE_URL="postgresql://..." manage.py copy_reference_data --dry-run
     SOURCE_DATABASE_URL="postgresql://..." manage.py copy_reference_data
+    SOURCE_DATABASE_URL="postgresql://..." manage.py copy_reference_data --wearables --dry-run
+
+--wearables copies only the Wearables tab's code mappings (the source
+vocabularies in WEARABLE_SOURCE_VOCABULARIES), their destination units, and the
+concepts they name: the locally minted ones and, for an instance with no
+vocabulary release loaded, the release concepts too, under the release's ids.
 
 The destination is DATABASE_URL. The source is opened read-only. Rows are
 matched on natural keys and overwritten from the source, in one transaction.
@@ -23,7 +29,12 @@ from django.db import connections
 from omop_core.models import VocabularyRelease
 from omop_core.services.instance_copy import SOURCE_ALIAS, register_source_connection
 from omop_core.services.instance_data import REFERENCE_FROM_RELEASE
-from omop_core.services.reference_transfer import apply_reference, read_reference
+from omop_core.services.reference_transfer import (
+    apply_reference,
+    apply_wearable_mappings,
+    read_reference,
+    read_wearable_mappings,
+)
 
 
 class Command(BaseCommand):
@@ -36,6 +47,11 @@ class Command(BaseCommand):
             help=('Also delete field and code mappings the source does not have. A field\'s disease '
                   'scope is replaced from the source either way.'),
         )
+        parser.add_argument(
+            '--wearables', action='store_true',
+            help=('Copy only the Wearables tab\'s code mappings and the concepts they name, release '
+                  'concepts included. Nothing else is written.'),
+        )
         parser.add_argument('--dry-run', action='store_true', help='Report what would change and roll back.')
 
     def handle(self, **options: Any) -> None:
@@ -43,11 +59,19 @@ class Command(BaseCommand):
         if not url:
             raise CommandError('Set SOURCE_DATABASE_URL (or pass --source-url) to the source database.')
 
+        if options['wearables'] and options['prune']:
+            raise CommandError('--prune cannot be combined with --wearables: a narrowed copy deletes nothing.')
+
         register_source_connection(url)
         try:
             self._warn_on_release_mismatch()
-            payload = read_reference(SOURCE_ALIAS, stream=True)
-            stats = apply_reference(payload, prune=options['prune'], dry_run=options['dry_run'])
+            if options['wearables']:
+                stats = apply_wearable_mappings(
+                    read_wearable_mappings(SOURCE_ALIAS), dry_run=options['dry_run'],
+                )
+            else:
+                payload = read_reference(SOURCE_ALIAS, stream=True)
+                stats = apply_reference(payload, prune=options['prune'], dry_run=options['dry_run'])
         except CommandError:
             raise
         except Exception as exc:
@@ -68,8 +92,9 @@ class Command(BaseCommand):
                 f'updated {stats.updated.get(table, 0):6d}  '
                 f'deleted {stats.deleted.get(table, 0):6d}  skipped {stats.skipped.get(table, 0):6d}'
             )
-        loaders = sorted(set(REFERENCE_FROM_RELEASE.values()))
-        self.stdout.write(f'  Not copied, load from releases: {", ".join(loaders)}.')
+        if not options['wearables']:
+            loaders = sorted(set(REFERENCE_FROM_RELEASE.values()))
+            self.stdout.write(f'  Not copied, load from releases: {", ".join(loaders)}.')
 
         summary = (
             f'{stats.total(stats.created)} created, {stats.total(stats.updated)} updated, '

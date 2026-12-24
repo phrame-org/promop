@@ -30,7 +30,6 @@ import LabsTab from "@/components/PatientInfo/tabs/LabsTab";
 import GenomicsTab from "@/components/PatientInfo/tabs/GenomicsTab";
 import BehaviorTab from "@/components/PatientInfo/tabs/BehaviorTab";
 import WearableTab from "@/components/PatientInfo/tabs/WearableTab";
-import { useReadingsRefresh } from "@/components/PatientInfo/tabs/useReadingsRefresh";
 import ClinicalSummaryTab from "@/components/PatientInfo/tabs/ClinicalSummaryTab";
 import PatientOmopTab from "./PatientOmopTab";
 import type { OmopFocus } from "./omopRows";
@@ -39,6 +38,7 @@ import { confirmRecord } from "@/api/clinicalFacts";
 import { mayBeUnitedStates } from "@/lib/usZip";
 import { FieldMappingLinksProvider, returnedTab } from "@/components/PatientInfo/fieldMappingLinks";
 import AddFieldLink from "@/components/PatientInfo/AddFieldLink";
+import { SourceRowsContext, useSourceRowFields } from "@/components/PatientInfo/sourceRows";
 import { CustomPatientFields } from "@/components/PatientInfo/CustomPatientFields";
 import { addedFieldTabs, fieldDiseases, recordDiseaseCategories, recordDiseaseCategory } from "@/utils/fieldScope";
 import { useAllDiseaseMappings, useCategoryObjects } from "@/hooks/useDiseaseCategories";
@@ -404,12 +404,16 @@ export default function PatientDetail({
   // Coming back from Field Concept Mapping after Add field (#721): the tab
   // the admin left, by its field-tab key, until another tab is chosen.
   const location = useLocation();
-  // Coming back from Garmin's or Oura's consent page (#2802, #2900) lands on
+  // Coming back from Garmin's, Oura's or WHOOP's consent page (#2802, #2900) lands on
   // the Wearables tab, where the outcome is shown.
   const [returnTab, setReturnTab] = useState<string | null>(() => returnedTab(location.state)
-    ?? (["garmin", "oura"].some((name) => new URLSearchParams(location.search).has(name)) ? "wearable" : null));
+    ?? (["garmin", "oura", "whoop"].some((name) => new URLSearchParams(location.search).has(name)) ? "wearable" : null));
   // Fields added through Field Concept Mapping, read once for every tab.
   const addedFields = useCustomPatientFields();
+  // Which fields can be traced to OMOP rows (#3081): asked only for someone
+  // who may view OMOP data, once for the page.
+  const maySeeOmop = !patientMode && !!(user?.is_staff || user?.is_org_admin);
+  const sourceRowFields = useSourceRowFields(personId, maySeeOmop);
   const { categoryForDisease, loading: mappingsLoading } = useAllDiseaseMappings();
   const { categories: categoryObjects } = useCategoryObjects();
   const [patientView, setPatientView] = useState<PatientView>("tabs");
@@ -765,9 +769,6 @@ export default function PatientDetail({
 
   reloadRef.current = reloadPatientInfo;
 
-  // Held here so the Wearables tab's later reads survive a change of tab (#3071).
-  const wearableReadings = useReadingsRefresh(reloadPatientInfo);
-
   // A professional confirming the proposals the record shows (#2870). The server lists what it
   // will confirm on the record read (`provisional_confirm`) and saves each field's own current
   // proposal; the page sends what it showed so a stale page confirms nothing it did not see, then
@@ -1042,7 +1043,7 @@ export default function PatientDetail({
   // Build tab list dynamically — patient mode adds Allergies (after Labs) and Surveys (last).
   // Immunizations are shown inside the Treatment tab, not as a separate tab.
   // The disease-specific tab only appears when a recognised disease is selected.
-  const canViewOmop = !patientMode && !!(user?.is_staff || user?.is_org_admin);
+  const canViewOmop = maySeeOmop;
   // The signed-in person's own record: patient mode, or the provider console
   // on the record the account's patient link names (#2816). What acts on the
   // caller's own record (device uploads and syncs) is offered only here.
@@ -1162,6 +1163,9 @@ export default function PatientDetail({
 
   return (
     <FieldMappingLinksProvider value={canViewOmop}>
+    <SourceRowsContext.Provider value={canViewOmop && personId
+      ? { personId: String(personId), fields: sourceRowFields, onOpenOmopRows: openOmopRows }
+      : null}>
     <div className="min-h-screen bg-[#f5f7fa]">
       <div className="sticky top-0 z-20 border-b border-border bg-background/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] backdrop-blur-md">
         <div className={`mx-auto flex min-h-14 max-w-5xl items-center justify-between gap-4 px-6 py-2 ${patientMode ? "flex-wrap sm:flex-nowrap" : ""}`}>
@@ -1379,7 +1383,7 @@ export default function PatientDetail({
                 {activeTab === genomicsIdx && <GenomicsTab formData={editedInfo} />}
                 {allergiesIdx >= 0 && activeTab === allergiesIdx && <AllergyList user={user ?? null} />}
                 {activeTab === behaviorIdx && <BehaviorTab formData={editedInfo} onChange={handleFieldChange} onRefresh={reloadPatientInfo} />}
-                {activeTab === wearablesIdx && <WearableTab formData={editedInfo} onChange={handleFieldChange} onRefresh={reloadPatientInfo} readings={wearableReadings} canSyncOwnDevice={ownRecord} ownRecord={ownRecord} onOpenOmopRows={omopIdx >= 0 ? openOmopRows : undefined} canOpenMappings={!patientMode && canViewMappings(user)} />}
+                {activeTab === wearablesIdx && <WearableTab formData={editedInfo} onChange={handleFieldChange} onRefresh={reloadPatientInfo} canSyncOwnDevice={ownRecord} ownRecord={ownRecord} onOpenOmopRows={omopIdx >= 0 ? openOmopRows : undefined} canOpenMappings={!patientMode && canViewMappings(user)} />}
                 {activeTab === summaryIdx && <ClinicalSummaryTab formData={editedInfo} onNavigateToLabs={() => setActiveTab(labsIdx)} />}
                 {surveysIdx >= 0 && activeTab === surveysIdx && <PatientSurveys user={user ?? null} />}
                 {omopIdx >= 0 && activeTab === omopIdx && personId && <PatientOmopTab personId={personId} focus={omopFocus?.personId === personId ? omopFocus : null} />}
@@ -1446,6 +1450,7 @@ export default function PatientDetail({
         <ErrorToast message={saveErrorMsg} onDismiss={() => setSaveErrorMsg(null)} />
       )}
     </div>
+    </SourceRowsContext.Provider>
     </FieldMappingLinksProvider>
   );
 }

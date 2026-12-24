@@ -136,19 +136,40 @@ def test_each_device_names_a_metric_its_own_way():
     assert wearable_rows.device_codes('fitbit', ['steps']) == {}
 
 
+def test_the_nights_awake_in_bed_and_efficiency_have_a_code_on_each_phone_and_no_other_devices():
+    """#3309: filed under the sleep record's code plus a suffix, never a bare key."""
+    keys = ['sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency']
+    apple = wearable_rows.device_codes('apple', keys)
+    android = wearable_rows.device_codes('android', keys)
+    assert {k: c.source_code for k, c in apple.items()} == {
+        'sleep_awake': 'HKCategoryTypeIdentifierSleepAnalysis#awake',
+        'sleep_time_in_bed': 'HKCategoryTypeIdentifierSleepAnalysis#in_bed',
+        'sleep_efficiency': 'HKCategoryTypeIdentifierSleepAnalysis#efficiency'}
+    assert {k: c.source_code for k, c in android.items()} == {
+        'sleep_awake': 'SleepSessionRecord#awake', 'sleep_time_in_bed': 'SleepSessionRecord#in_bed',
+        'sleep_efficiency': 'SleepSessionRecord#efficiency'}
+    from omop_core.services.patient_record_service import _wearable_device
+    assert {_wearable_device(c.source_code) for c in apple.values()} == {'apple'}
+    assert {_wearable_device(c.source_code) for c in android.values()} == {'android'}
+    assert {k: c.source_code for k, c in wearable_rows.device_codes('garmin', keys).items()} == {k: k for k in keys}
+    assert not {c.source_code for c in apple.values()} & {c.source_code for c in android.values()}
+
+
 def test_an_android_phone_files_nothing_under_another_devices_spelling():
     """Every metric the Android reader can emit has a Health Connect code of its
     own (#3057). Under the bare metric key, which is Garmin's code, a patient
     with both devices has one device's rows read, and replaced, as the other's."""
     emitted = (set(open_wearables._ANDROID_TYPE_MAP.values()) | {'sleep_duration'}
-               | set(open_wearables.SLEEP_STAGE_METRICS.values()) | {'workout_minutes', 'workout_count'})
+               | set(open_wearables.SLEEP_STAGE_METRICS.values()) | {'workout_minutes', 'workout_count'}
+               | {'sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'})
     assert emitted <= set(wearable_rows.HEALTH_CONNECT_CODES), sorted(
         emitted - set(wearable_rows.HEALTH_CONNECT_CODES))
     android = wearable_rows.device_codes('android', sorted(emitted))
     garmin = wearable_rows.device_codes('garmin', sorted(emitted))
     oura = wearable_rows.device_codes('oura', sorted(emitted))
     apple = wearable_rows.device_codes('apple', sorted(emitted))
-    theirs = {code.source_code for codes in (garmin, oura, apple) for code in codes.values()}
+    whoop = wearable_rows.device_codes('whoop', sorted(emitted))
+    theirs = {code.source_code for codes in (garmin, oura, whoop, apple) for code in codes.values()}
     assert not {code.source_code for code in android.values()} & theirs
     assert len({code.source_code for code in android.values()}) == len(emitted)
 
@@ -482,6 +503,30 @@ def test_oura_files_its_codes_under_its_own_spelling_not_garmins():
     assert {c.vocabulary for c in oura.values()} == {'Oura'}
 
 
+@pytest.mark.django_db
+def test_whoop_files_its_codes_under_its_own_spelling_and_is_its_own_device():
+    """WHOOP's code is the metric key behind ``whoop_``, under the ``Whoop``
+    vocabulary, and the derivation reads such a row as a device of its own, so
+    a day two devices report is never the sum of both."""
+    from omop_core.services import wearable_rows
+    from omop_core.services.patient_record_service import _wearable_device
+    from omop_core.services.source_vocabularies import (
+        WEARABLE_DEVICE_VOCABULARIES, WEARABLE_SOURCE_VOCABULARIES)
+
+    whoop = wearable_rows.device_codes('whoop', ['resting_hr', 'sleep_duration'])
+    assert {c.source_code for c in whoop.values()} == {'whoop_resting_hr', 'whoop_sleep_duration'}
+    assert {c.vocabulary for c in whoop.values()} == {'Whoop'}
+    assert all(c.concept is None for c in whoop.values())
+    assert 'Whoop' in WEARABLE_DEVICE_VOCABULARIES and 'Whoop' in WEARABLE_SOURCE_VOCABULARIES
+    assert wearable_rows.VOCABULARY_DEVICE['Whoop'] == 'whoop'
+    assert wearable_rows.SOURCE_LABELS['whoop'] == 'WHOOP'
+    assert wearable_rows._metric_of('Whoop', 'whoop_resting_hr', {}, {}, {}) == 'resting_hr'
+    assert _wearable_device('whoop_sleep_duration') == 'whoop'
+    assert len({_wearable_device(value) for value in (
+        'whoop_sleep_duration', 'oura_sleep_duration', 'sleep_duration',
+        'HKCategoryTypeIdentifierSleepAnalysis', 'SleepSessionRecord')}) == 5
+
+
 @pytest.mark.parametrize('metric', ['sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration'])
 def test_a_sleep_stage_from_any_device_feeds_its_30_day_field(metric):
     """The phone sync, Oura and Garmin store a stage under one LOINC concept."""
@@ -533,7 +578,7 @@ def test_the_phone_heart_rate_range_is_seeded_at_standard_loinc():
     assert (WEARABLE_PHONE_METRICS['heart_rate_max']['vocab'], WEARABLE_PHONE_METRICS['heart_rate_max']['code']) == ('LOINC', '8873-2')
 
 
-# ── #3048: height, and Oura's activity time ──────────────────────────────────
+# ── A height an Oura profile once wrote ──────────────────────────────────
 
 def _height_rows(person, value, source_value, type_concept, days=8, unit='cm'):
     concept = (Concept.objects.filter(vocabulary_id='LOINC', concept_code='8302-2').first()
@@ -554,42 +599,10 @@ def _wearable_type():
             or ConceptFactory(concept_id=WEARABLE_TYPE_CONCEPT_ID))
 
 
-def test_the_wearable_height_reads_a_devices_rows_and_never_a_hospitals():
-    """A hospital records height at the same concept, in its own unit and years apart."""
-    from omop_core.services.patient_record_service import _get_vitals_data
-    person = PatientRecordFactory().person
-    _height_rows(person, 65, 'HEIGHT', ConceptFactory(), days=1, unit='in')
-    assert 'body_height_cm_avg_30d' not in _get_wearable_data(person)
-    # A patient with no device has no wearable window either.
-    assert not _get_wearable_data(person).get('wearable_last_sync_at')
-
-    _height_rows(person, 180, 'oura_height', _wearable_type())
-    data = _get_wearable_data(person)
-    assert float(data['body_height_cm_avg_30d']) == 180.0
-    # A profile's height, written on every sync day, is no sign the ring was worn.
-    assert not data.get('wearable_coverage_ratio_30d')
-    # And the General tab keeps the measured height over the profile's newer rows.
-    assert _get_vitals_data(person)['height'] == 65
-
-
-def test_a_profile_height_is_the_general_tabs_only_when_nothing_was_measured():
+def test_a_profile_height_stored_earlier_is_never_the_general_tabs():
     from omop_core.services.patient_record_service import _get_vitals_data
     person = PatientRecordFactory().person
     _height_rows(person, 180, 'oura_height', _wearable_type(), days=2)
     assert 'height' not in _get_vitals_data(person)
 
 
-def test_ouras_activity_time_and_intensity_minutes_are_two_fields():
-    person = PatientRecordFactory().person
-    intensity, activity = concept_for('active_minutes'), concept_for('activity_time')
-    today = timezone.now().date()
-    with suppress_patient_record_refresh():
-        for back in range(8):
-            day = today - timedelta(days=back)
-            ObservationFactory(person=person, observation_concept=intensity, observation_date=day,
-                               value_as_number=4, observation_source_value='active_minutes')
-            ObservationFactory(person=person, observation_concept=activity, observation_date=day,
-                               value_as_number=60, observation_source_value='oura_active_minutes')
-    data = _get_wearable_data(person)
-    assert float(data['active_minutes_per_day_30d']) == 4.0
-    assert float(data['activity_minutes_per_day_30d']) == 60.0

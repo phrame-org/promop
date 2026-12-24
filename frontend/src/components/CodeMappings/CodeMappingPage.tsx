@@ -15,7 +15,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Download, Pencil, Plus, Search, S
 import api from "@/api/axios";
 import { useAuth } from "@/hooks/useAuth";
 import { CuratorNoteMark } from "./CuratorNoteMark";
-import { saveBlob } from "@/utils/download";
+import { blobErrorMessage, filenameFromDisposition, saveBlob } from "@/utils/download";
 import { AxisVariantFlag, AxisVariantList } from "./LoincAxisChips";
 import WearableSourceSystemSelect from "./WearableSourceSystemSelect";
 import WearableVoteShare from "./WearableVoteShare";
@@ -141,6 +141,10 @@ const suggestProgressCount = (run: SuggestRunProgress) => {
   return run.done > 0 ? run.done : run.retrieved;
 };
 
+/** Why a run ranked by the reranker alone approves nothing (#3118). */
+const RERANKER_NOT_A_CONFIDENCE =
+  "the reranker's score is a relevance score, not a confidence, so nothing is approved on it.";
+
 /** What the run approved on its own, when it did (#1532); empty otherwise. */
 const autoApprovedNote = (run: SuggestRunProgress) =>
   (run.auto_approved
@@ -153,6 +157,9 @@ const autoApprovedNote = (run: SuggestRunProgress) =>
     : "")
   + (run.auto_approve?.state === "disabled" && run.auto_approve.reason === "no_worker"
     ? " Auto-approval did not run: this deployment has no worker queue."
+    : "")
+  + (run.auto_approve?.state === "disabled" && run.auto_approve.reason === "reranker_only"
+    ? ` Auto-approval did not run: ${RERANKER_NOT_A_CONFIDENCE}`
     : "");
 
 const describeSuggestRun = (run: SuggestRunProgress) => {
@@ -180,15 +187,17 @@ const describeSuggestRun = (run: SuggestRunProgress) => {
 /**
  * Which tab a row belongs to — keyed by source vocabulary.
  * Blank source_vocabulary_id ("") means uncoded/free text.
- * Apple, Garmin, HL7-PHR, HealthConnect and CDISC-BC rows are consolidated under the
+ * Apple, AppleWatch, Garmin, Oura, Whoop, HL7-PHR, HealthConnect and CDISC-BC rows are consolidated under the
  * Wearables tab.
  * ICD10CM rows are merged into the ICD-10 tab (#1028).
  * FHIR OID URIs are merged into their canonical OMOP vocabulary.
  */
 const VOCABULARY_ALIASES: Record<string, string> = {
   Apple: "OpenWearables",
+  AppleWatch: "OpenWearables",
   Garmin: "OpenWearables",
   Oura: "OpenWearables",
+  Whoop: "OpenWearables",
   "HL7-PHR": "OpenWearables",
   HealthConnect: "OpenWearables",
   "CDISC-BC": "OpenWearables",
@@ -557,9 +566,12 @@ export default function CodeMappingPage() {
   const showAutoApprove = referenceReady ? !!autoApprove?.allowed : canApprove;
   const autoApproveMin = autoApprove?.min ?? 90;
   const autoApproveMax = autoApprove?.max ?? 100;
-  const validAutoApprove = !showAutoApprove || autoApproveOff || onAgreement || (
-    autoApproveThreshold !== "" && Number.isInteger(autoApproveThreshold)
-    && autoApproveThreshold >= autoApproveMin && autoApproveThreshold <= autoApproveMax);
+  const thresholdInRange = autoApproveThreshold !== "" && Number.isInteger(autoApproveThreshold)
+    && autoApproveThreshold >= autoApproveMin && autoApproveThreshold <= autoApproveMax;
+  // The reranker alone approves nothing (#3118), so its run never waits on the number.
+  const rerankerOnly = rankingModel === "reranker";
+  const validAutoApprove = !showAutoApprove || autoApproveOff || onAgreement || rerankerOnly
+    || thresholdInRange;
   // The line under the Suggest controls, always shown to an approver: what this run will do.
   const autoApproveLine = !referenceReady
     ? "Loading your auto-approval setting…"
@@ -572,7 +584,12 @@ export default function CodeMappingPage() {
             + "and re-points patient data. Disagreements stay proposed and are flagged for review."
         : autoApproveOff
           ? "Auto-approval off: every suggestion stays proposed for review."
-          : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
+          : rerankerOnly
+            ? `No auto-approval with this ranker: ${RERANKER_NOT_A_CONFIDENCE}`
+            : rankingModel === "both"
+              ? `Auto-approves at ${autoApproveThreshold}% or above on Jev's confidence and re-points patient data. `
+                + "A pick only the reranker made stays proposed."
+              : `Auto-approves at ${autoApproveThreshold}% or above and re-points patient data.`;
   const [inlineMappingId, setInlineMappingId] = useState<number | null>(null);
   const [dialogMode, setDialogMode] = useState<"new" | "edit" | null>(null);
   const [selectedRow, setSelectedRow] = useState<CodeMappingRow | null>(null);
@@ -887,6 +904,43 @@ export default function CodeMappingPage() {
   const organizationOptions = browse?.organizations ?? [];
   const provenanceValue = (origin: string) => origin || BLANK_PROVENANCE;
 
+  // One section's label groups as a CSV, under the filters the list shows (#3268).
+  const [labelExportBusy, setLabelExportBusy] = useState<string | null>(null);
+  // The failure belongs to the section whose download failed, under the filters it was asked with:
+  // changing a filter, the tab or the search makes it stale, so it is no longer shown.
+  const labelExportFilters = JSON.stringify([
+    seenOnly, withNotes, autoApprovedFilter, disagreementsFilter, onWearablesTab ? sourceSystems : [],
+    selectedVocabulary, debouncedSearch, provenanceFilter, organizationFilter]);
+  const [labelExportError, setLabelExportError] = useState<{ section: string; message: string; filters: string } | null>(null);
+  const downloadLabelGroups = async (section: MappingSection) => {
+    setLabelExportBusy(section);
+    setLabelExportError(null);
+    try {
+      const response = await api.get<Blob>("/v1/code-mappings/label-groups-export/", {
+        responseType: "blob",
+        params: {
+          section, queue_sections: "1",
+          seen_only: seenOnly ? "1" : "0",
+          ...(withNotes ? { with_notes: "1" } : {}),
+          ...(autoApprovedFilter ? { auto_approved: "1" } : {}),
+          ...(disagreementsFilter ? { disagreements: "1" } : {}),
+          ...(onWearablesTab && sourceSystems.length ? { source_systems: sourceSystems.join(",") } : {}),
+          ...(selectedVocabulary !== null ? { source: selectedVocabulary } : {}),
+          ...(debouncedSearch ? { search: debouncedSearch } : {}),
+          ...(provenanceFilter ? { provenance: provenanceFilter } : {}),
+          ...(organizationFilter ? { organization: organizationFilter } : {}),
+        },
+      });
+      saveBlob(response.data, filenameFromDisposition(
+        response.headers?.["content-disposition"], `label-groups-${section.toLowerCase()}.csv`));
+    } catch (err) {
+      setLabelExportError({ section, filters: labelExportFilters,
+        message: (await blobErrorMessage(err)) ?? "Could not download the label groups. Try again." });
+    } finally {
+      setLabelExportBusy(null);
+    }
+  };
+
   // `scope` is one label's codes, or one source code system's (a section
   // sorted by source system).
   const loadMembers = useCallback(async (cacheKey: string, section: MappingSection, scope: { label: string } | { group_system: string }) => {
@@ -1151,7 +1205,10 @@ export default function CodeMappingPage() {
           ...(showAutoApprove
             ? (onAgreement
               ? { auto_approve_on_agreement: true }
-              : { auto_approve_threshold: autoApproveOff ? "off" : autoApproveThreshold })
+              // With the reranker the number is not used; one that is out of range is
+              // left out, since the server refuses it and would otherwise keep the old one.
+              : autoApproveOff ? { auto_approve_threshold: "off" }
+                : thresholdInRange ? { auto_approve_threshold: autoApproveThreshold } : {})
             : {}),
         },
       );
@@ -1928,7 +1985,7 @@ export default function CodeMappingPage() {
                 min={autoApproveMin}
                 max={autoApproveMax}
                 value={autoApproveThreshold}
-                disabled={autoApproveOff || onAgreement}
+                disabled={autoApproveOff || onAgreement || rerankerOnly}
                 onChange={(event) => {
                   autoApproveTouched.current = true;
                   setAutoApproveThreshold(event.target.value === "" ? "" : Number(event.target.value));
@@ -1980,7 +2037,8 @@ export default function CodeMappingPage() {
             className={
               "mb-2 text-xs "
               + (referenceReady && !validAutoApprove ? "text-rose-700"
-                : referenceReady && autoApprove?.available && !autoApproveOff ? "font-medium text-amber-800"
+                : referenceReady && autoApprove?.available && !autoApproveOff
+                  && !rerankerOnly ? "font-medium text-amber-800"
                   : "text-slate-600")
             }
           >
@@ -2126,6 +2184,15 @@ export default function CodeMappingPage() {
               <span className="font-normal text-slate-500">({browse?.pages[section]?.total ?? sectionRows.length}{browse?.rollup ? " groups" : ""})</span>
             </button>
             <DownloadMenu rows={sectionRows} section={section} />
+            {browse?.rollup && (
+              <button type="button" onClick={() => void downloadLabelGroups(section as MappingSection)}
+                disabled={labelExportBusy !== null}
+                title="Download this section as one line per label group (CSV)"
+                className="ml-2 inline-flex items-center gap-1 text-xs font-normal normal-case tracking-normal text-slate-500 hover:text-slate-700 disabled:opacity-50">
+                <Download size={12} /> {labelExportBusy === section ? "Preparing…" : "Label groups CSV"}
+              </button>
+            )}
+            {labelExportError?.section === section && labelExportError.filters === labelExportFilters && <span role="alert" className="ml-2 text-xs text-red-600">{labelExportError.message}</span>}
             {!collapsed && renderTable(sectionRows, withNotes
               ? `No ${section.toLowerCase()} mappings with a curator note here. Uncheck "with notes" to see every code.`
               : autoApprovedFilter
