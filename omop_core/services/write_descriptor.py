@@ -255,21 +255,30 @@ def _unmapped_group(field):
     return GROUP_NEEDS_CONCEPT
 
 
-def _field_choice_options() -> dict[str, list[tuple[str, str | None, str]]]:
+def _field_choice_options(field_names=None) -> dict[str, list[tuple[str, str | None, str]]]:
     """Return curator-managed answers as ``(stored value, preferred code, label)`` per field.
 
     A save stores the answer's value, which is its label until one is set and
     stays what it was when the label is renamed (#1225), so a rename changes
     what a person reads and not what is stored.
+
+    Passing *field_names* narrows the query before prefetching ``codes``, so a
+    field-scoped caller never loads unrelated answers or their codes.
     """
+    names = None if field_names is None else set(field_names)
+    if names is not None and not names:
+        return {}
+    choices = (
+        FieldChoice.objects
+        .filter(retired_at__isnull=True)
+        .exclude(context_key__startswith='lookup:')
+    )
+    if names is not None:
+        choices = choices.filter(field_name__in=names)
     result: dict[str, list[tuple[str, str | None, str]]] = {}
     seen: set[tuple[str, str]] = set()
     # A row holding decisions about a lookup's entries is not offered (option_sources).
-    for choice in (
-        FieldChoice.objects.prefetch_related('codes')
-        .filter(retired_at__isnull=True)
-        .exclude(context_key__startswith='lookup:')
-    ):
+    for choice in choices.prefetch_related('codes'):
         # One answer offered in several contexts (stage I in two staging
         # systems) is one text to accept here; which meaning a record means
         # is the scope's business, not this list's.
@@ -294,10 +303,7 @@ def answer_options(field_names) -> dict[str, list[dict]]:
     ``label``), so the two cannot disagree.
     """
     names = set(field_names)
-    choices = {
-        name: options for name, options in _field_choice_options().items()
-        if name in names and name not in _TAB_OWNED_ANSWER_SETS
-    }
+    choices = _field_choice_options(names - _TAB_OWNED_ANSWER_SETS)
     from omop_core.models import FieldConceptMapping
     from omop_core.services.breast_mapping_safety import wrong_breast_field_mappings
 
