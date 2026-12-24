@@ -98,6 +98,15 @@ def _single_answer_value(name, value, entry, stored):
             'choose an option or clear the field.') from exc
 
 
+def _check_projected_text_length(name, value, projection):
+    """Refuse a string fact whose projected text exceeds value_as_string."""
+    from omop_core.services.omop_projection import string_fact_value
+    if len(string_fact_value(value, projection)) > 60:
+        raise WriteRefused(
+            f'{name}: this scalar write supports at most 60 characters; '
+            'no value was saved.')
+
+
 def _profile_record_value(name, value, entry):
     """Translate a profile display choice to the code PatientRecord stores.
 
@@ -1608,22 +1617,17 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             elif name in _SINGLE_ANSWER_FIELDS:
                 value = _single_answer_value(
                     name, value, entry, getattr(record, name, None))
+            from omop_core.services.clinical_field_validation import normalize_clinical_field
+            value = normalize_clinical_field(name, value)
             if (scalar_projection and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
                     and value is not None):
-                from omop_core.services.omop_projection import string_fact_value
-                projected_text = string_fact_value(
-                    value, side_effect_projections.get(name) or projection)
-                if len(projected_text) > 60:
-                    # Keep the legacy scalar contract: a rejected edit is
-                    # better than a successful, silently truncated clinical
-                    # assertion. A multiple mapping measures its comma-joined
-                    # labels, not the Python list repr.
-                    raise WriteRefused(
-                        f'{name}: this scalar write supports at most 60 characters; '
-                        'no value was saved.')
-            from omop_core.services.clinical_field_validation import normalize_clinical_field
-            value = normalize_clinical_field(name, value)
+                # Keep the legacy scalar contract: a rejected edit is better
+                # than a successful, silently truncated clinical assertion. A
+                # multiple mapping measures its comma-joined labels, not the
+                # Python list repr.
+                _check_projected_text_length(
+                    name, value, side_effect_projections.get(name) or projection)
             try:
                 # JSON numbers arrive as floats. Django's DecimalField converts
                 # a float with Decimal(float), which produces a long binary
@@ -1655,11 +1659,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
                     and name not in _MULTI_ANSWER_FIELDS
                     and entry.get('value_kind') != 'number'
                     and value is not None):
-                from omop_core.services.omop_projection import string_fact_value
-                projected_text = string_fact_value(
-                    value, side_effect_projections.get(name) or projection)
-                if len(projected_text) > 60:
-                    raise WriteRefused(f'{name}: this scalar write supports at most 60 characters; no value was saved.')
+                _check_projected_text_length(
+                    name, value, side_effect_projections.get(name) or projection)
             facts[name] = value
     # Validate the EFFECTIVE Race category/detail pair before any write. The
     # detail exists only while the category is "Other Race"; leaving it clears

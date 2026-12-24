@@ -1206,14 +1206,14 @@ def _projection_owned(instance):
     ).exists()
 
 
-def _same_projection_value(row, value, val_num, val_str):
+def _same_projection_value(row, value, val_num, val_str, projection):
     if val_num is not None:
         try:
             return float(getattr(row, val_num)) == float(value)
         except (TypeError, ValueError):
             return False
     if val_str is not None:
-        return str(getattr(row, val_str) or '') == str(value)
+        return str(getattr(row, val_str) or '') == string_fact_value(value, projection)
     return False
 
 
@@ -1270,9 +1270,9 @@ def move_owned_fact_date(person, field_name, value, projection, fact_date, *,
                 projection.get('type_concept_id') or 32817) != PATIENT_SELF_REPORT_TYPE:
             return False
         return (_projection_owned(candidate)
-                and _same_projection_value(candidate, value, val_num, val_str))
+                and _same_projection_value(candidate, value, val_num, val_str, projection))
 
-    if _same_projection_value(newest, value, val_num, val_str):
+    if _same_projection_value(newest, value, val_num, val_str, projection):
         # The value on screen is the newest fact: correct that one or, when it
         # is not ours, let the projection record a new result. An older owned
         # result with the same value is not what the user is dating (#2454).
