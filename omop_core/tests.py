@@ -8558,6 +8558,7 @@ class SeedHl7PhrSourceCodesTest(TestCase):
             APPLE_METRIC_KEYS, APPLE_PHONE_METRIC_KEYS, APPLE_RMSSD_METRIC_KEYS,
             GARMIN_METRIC_KEYS, HEALTH_CONNECT_DERIVED_METRIC_KEYS,
             APPLE_NIGHT_METRIC_KEYS, HEALTH_CONNECT_NIGHT_METRIC_KEYS,
+            HEALTH_CONNECT_RMSSD_METRIC_KEYS,
         )
         call_command('seed_openwearables_mappings', verbosity=0)
         call_command('seed_wearable_device_mappings', verbosity=0)
@@ -8577,6 +8578,9 @@ class SeedHl7PhrSourceCodesTest(TestCase):
                          if ('HealthConnect', code) in stored]
         # ... and the night's awake, in-bed and efficiency codes of both phones (#3309).
         seeded_phone += [code for code in HEALTH_CONNECT_NIGHT_METRIC_KEYS
+                         if ('HealthConnect', code) in stored]
+        # ... and Health Connect's HRV RMSSD (#3319), which no proposal lists either.
+        seeded_phone += [code for code in HEALTH_CONNECT_RMSSD_METRIC_KEYS
                          if ('HealthConnect', code) in stored]
         self.assertEqual(
             len(stored) - len(seeded_phone),
