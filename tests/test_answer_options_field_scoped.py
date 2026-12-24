@@ -215,6 +215,7 @@ def test_unknown_mapping_vocabulary_falls_back_and_matches_descriptor():
 def test_non_qualifying_mapping_falls_back_to_field_choices(create_kwargs, update_kwargs):
     field = 'planned_therapies'
     _choice(field, 'Curated choice', codes=(('CURATED', True),))
+    Her2Status.objects.create(code='pos', title='Positive')
     mapping = _approved_mapping(field, **create_kwargs)
     updates = dict(update_kwargs)
     if updates.pop('empty_concept', False):
@@ -232,7 +233,7 @@ def test_wrong_breast_mapping_never_binds_answer_vocabulary():
     Her2Status.objects.create(code='pos', title='Positive')
     _approved_mapping(field, value_vocabulary='Her2Status')
     FieldConceptMapping.objects.filter(field_name=field).update(
-        vocabulary_id='LOINC', concept_code='85319-2', source_value='', concept=None)
+        vocabulary_id='LOINC', concept_code='85319-2')
 
     assert answer_options({field})[field] == [
         {'value': 'Curated choice', 'code': 'CURATED'},
