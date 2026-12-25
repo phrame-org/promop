@@ -68,13 +68,16 @@ def _is_legacy(value):
 
 
 def _status_kind(value):
-    """Return 'blank', 'negative', 'positive', or 'invalid'."""
+    """Return 'blank', 'negative', 'positive', or 'invalid'.
+
+    Exact lowercase matches derivation's ``normalize_mrd_status``; a legacy
+    case/whitespace variant is an invalid conflict rather than silently
+    skipped and later dropped by derivation.
+    """
     if _blank(value):
         return 'blank'
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in ('negative', 'positive'):
-            return text
+    if value in ('negative', 'positive'):
+        return value
     return 'invalid'
 
 
@@ -138,6 +141,22 @@ def _later_target_line(later_therapies, legacy_observation_lines):
     if numbers:
         return min(numbers)
     return 3
+
+
+def _record_status_conflict(record_status, existing_status, person_id, line_number):
+    if _status_kind(record_status) in ('blank', 'negative'):
+        return False
+    if line_number < 3:
+        return True
+    # A flat later status may belong to another later line; do not treat that
+    # line's positive status as a conflict for a different later line.
+    for (other_person_id, other_line), rows in existing_status.items():
+        if (other_person_id == person_id and other_line >= 3
+                and other_line != line_number
+                and any(_status_kind(value) not in ('blank', 'negative')
+                        for _pk, value, _event in rows)):
+            return False
+    return True
 
 
 def _existing_status_index(apps, alias, person_ids):
@@ -204,9 +223,20 @@ def _target_record(person_id, row, existing_status, legacy_observation_lines):
             migrated_slots += 1
             targets.append((person_id, line, 'negative'))
         elif _status_kind(destination) == 'negative':
+            if index < 2:
+                line = index + 1
+            else:
+                line = _later_target_line(
+                    later_therapies, legacy_observation_lines.get(person_id))
+            status_rows = existing_status.get((person_id, line), ())
+            if any(_status_kind(value) not in ('blank', 'negative')
+                   for _pk, value, _event in status_rows):
+                conflicts += 1
+                continue
             new_outcomes[index] = None
             updates[OUTCOME_FIELDS[index]] = None
             migrated_slots += 1
+            targets.append((person_id, line, 'negative'))
         else:
             conflicts += 1
 
@@ -267,7 +297,7 @@ def _legacy_record_rows(apps, alias, person_ids):
     return qs
 
 
-def _apply_legacy_mrd(apps, alias, person_ids):
+def _apply_legacy_mrd(apps, alias, person_ids, *, allocate_observations=True):
     Observation = apps.get_model('omop_core', 'Observation')
     Concept = apps.get_model('omop_core', 'Concept')
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
@@ -360,7 +390,8 @@ def _apply_legacy_mrd(apps, alias, person_ids):
             'first_line_mrd_status' if line_number == 1 else
             'second_line_mrd_status' if line_number == 2 else
             'later_mrd_status')
-        if _status_kind(record_status) not in ('blank', 'negative'):
+        if _record_status_conflict(
+                record_status, existing_status, obs.person_id, line_number):
             observation_stats['observation_conflicts'] += 1
             continue
         rows = existing_status.get((obs.person_id, line_number), [])
@@ -428,12 +459,13 @@ def _apply_legacy_mrd(apps, alias, person_ids):
             observation_stats['observation_conflicts'] += 1
 
     created = _create_missing_status_observations(
-        apps, alias, record_stats.pop('targets'))
+        apps, alias, record_stats.pop('targets'),
+        allocate=allocate_observations)
     return {**record_stats, **observation_stats,
             'created_observations': created}
 
 
-def _create_missing_status_observations(apps, alias, targets):
+def _create_missing_status_observations(apps, alias, targets, *, allocate=True):
     if not targets:
         return 0
     Observation = apps.get_model('omop_core', 'Observation')
@@ -488,7 +520,12 @@ def _create_missing_status_observations(apps, alias, targets):
         Concept.objects.using(alias).filter(concept_id=0).first()
     )
     if no_match is None:
-        return repaired
+        raise RuntimeError(
+            'Concept 0 (No matching concept) is required to preserve '
+            'migrated legacy MRD status observations; migration 0426 aborted.'
+        )
+    if not allocate:
+        return repaired + len(new_defs)
     type_concept = (
         Concept.objects.using(alias).filter(concept_id=32817).first()
         or no_match
@@ -525,15 +562,15 @@ def _create_missing_status_observations(apps, alias, targets):
 
 
 def migrate_legacy_mrd(apps, alias, *, dry_run=False, person_ids=None):
-    """Run both migration halves and return aggregate counters."""
-    if dry_run:
-        # Execute the exact migration inside a rollback-only savepoint so the
-        # preview counts match the real run without writing lasting data.
-        with transaction.atomic(using=alias):
-            stats = _apply_legacy_mrd(apps, alias, person_ids)
+    """Run both migration halves atomically and return aggregate counters."""
+    with transaction.atomic(using=alias):
+        stats = _apply_legacy_mrd(
+            apps, alias, person_ids, allocate_observations=not dry_run)
+        if dry_run:
+            # Preview counts match the real run without allocating Observation
+            # ids or writing lasting data.
             transaction.set_rollback(True, using=alias)
-            return stats
-    return _apply_legacy_mrd(apps, alias, person_ids)
+        return stats
 
 
 def forwards(apps, schema_editor):

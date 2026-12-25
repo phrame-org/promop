@@ -206,6 +206,12 @@ def _materialize_artemis_once(payload):
         if existing is not None and _is_manual_episode(existing):
             skipped_manual += 1
             continue
+        from omop_core.services.mrd_status import is_legacy_mrd_outcome
+        outcome = item.outcome
+        mrd_status = None
+        if is_legacy_mrd_outcome(outcome):
+            outcome = None
+            mrd_status = 'negative'
         result = upsert_therapy_line_episode(
             item.person,
             line_number=item.line_number,
@@ -214,7 +220,8 @@ def _materialize_artemis_once(payload):
             start_date=item.start_date,
             end_date=item.end_date,
             drug_exposure_ids=item.drug_exposure_ids,
-            outcome=item.outcome,
+            outcome=outcome,
+            mrd_status=mrd_status,
             source_value=f"ARTEMIS-LOT-{item.line_number}",
             today=item.start_date,
             replace_events=True,

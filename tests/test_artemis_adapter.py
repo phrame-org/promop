@@ -10,6 +10,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 
+from omop_core.models import Observation
 from omop_core.services.artemis_adapter import materialize_artemis_output, validate_artemis_output
 from omop_core.services.mappings import (
     CONCEPT_DRUG_EXPOSURE_FIELD, CONCEPT_EHR_TYPE, CONCEPT_TREATMENT_REGIMEN,
@@ -69,6 +70,21 @@ def test_materializes_fixture_output_via_episode_service_and_reruns_idempotently
     assert episode.episode_source_value == "ARTEMIS-LOT-1"
     assert episode.episode_start_date == date(2024, 1, 1)
     assert EpisodeEvent.objects.filter(episode_id=episode.episode_id).count() == 2
+
+
+def test_legacy_mrd_outcome_becomes_line_mrd_status_fact():
+    _seed_writer_concepts()
+    person = PersonFactory()
+    exposure = DrugExposureFactory(
+        person=person, drug_exposure_start_date=date(2024, 1, 1),
+        drug_exposure_end_date=date(2024, 3, 1),
+    )
+    materialize_artemis_output(_payload(person, exposure, outcome='MRD'))
+    status = Observation.objects.get(
+        person=person, observation_source_value='LOT-1-mrd-status')
+    assert status.value_as_string == 'negative'
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='LOT-1-outcome').exists()
 
 
 def test_manual_episode_is_preserved():

@@ -601,6 +601,111 @@ class TestLegacyMigration:
             )
         assert exc.value.code == 'mrd_status_invalid'
 
+    def test_legacy_negative_destination_repairs_missing_observation(self):
+        _vocabulary()
+        record = PatientRecordFactory(
+            disease=MYELOMA, first_line_therapy='VRd',
+            first_line_outcome='MRD',
+        )
+        PatientRecord.objects.filter(pk=record.pk).update(
+            first_line_mrd_status='negative')
+        run_data_migration('0426_migrate_legacy_mrd_6151', 'forwards')
+        record.refresh_from_db()
+        assert record.first_line_outcome is None
+        assert Observation.objects.filter(
+            person=record.person, observation_source_value='LOT-1-mrd-status',
+            value_as_string='negative', is_erroneous=False).exists()
+        assert refresh_patient_record(record.person).first_line_mrd_status == 'negative'
+
+    def test_reverse_sync_and_lines_by_disease_carry_mrd_status(self, patient):
+        from types import SimpleNamespace
+        from omop_core.services.omop_write_service import sync_to_omop
+        from omop_core.services.disease_episodes import lines_by_disease
+        sync_to_omop(
+            SimpleNamespace(
+                person=patient, first_line_therapy='VRd',
+                first_line_start_date=date(2024, 1, 1),
+                first_line_outcome='MRD', first_line_mrd_status='negative',
+            ),
+            {'first_line_therapy', 'first_line_start_date',
+             'first_line_outcome', 'first_line_mrd_status'},
+            today=date(2024, 1, 1),
+        )
+        record = refresh_patient_record(patient)
+        assert record.first_line_outcome is None
+        assert record.first_line_mrd_status == 'negative'
+
+        line = _lines(patient, 1).get()
+        Observation.objects.filter(
+            person=patient, observation_source_value='LOT-1-mrd-status',
+        ).update(value_as_string='not-a-status')
+        assert lines_by_disease(patient)[0]['lines'][0]['mrd_status'] is None
+        Observation.objects.filter(
+            person=patient, observation_source_value='LOT-1-mrd-status',
+        ).update(value_as_string='positive')
+        assert lines_by_disease(patient)[0]['lines'][0]['mrd_status'] == 'positive'
+        assert line is not None
+
+    def test_enrich_extractor_converts_legacy_mrd_outcome(self):
+        from omop_core.management.commands.enrich_synthea_mm_omop_data import (
+            _extract_therapy_lines,
+        )
+        lines = _extract_therapy_lines([{
+            'medicationCodeableConcept': {'text': 'VRd'},
+            'effectivePeriod': {'start': '2024-01-01'},
+            'extension': [
+                {'url': 'http://example.org/therapy-line', 'valueInteger': 1},
+                {'url': 'http://example.org/therapy-outcome', 'valueString': 'MRD'},
+            ],
+        }])
+        assert lines[1]['outcome'] is None
+        assert lines[1]['mrd_status'] == 'negative'
+
+    def test_reverse_sync_preserves_a_preserved_legacy_conflict(self):
+        from omop_core.services.omop_write_service import sync_to_omop
+        _vocabulary()
+        person = PatientRecordFactory(disease=MYELOMA).person
+        line = _line(person, 1)
+        ObservationFactory(
+            person=person, observation_source_value='LOT-1-outcome',
+            observation_event_id=line.episode.episode_id,
+            value_as_string='MRD',
+        )
+        ObservationFactory(
+            person=person, observation_source_value='LOT-1-mrd-status',
+            observation_event_id=line.episode.episode_id,
+            value_as_string='indeterminate',
+        )
+        record = refresh_patient_record(person)
+        assert record.first_line_outcome == 'MRD'
+        sync_to_omop(record, {'first_line_intent'})
+        assert Observation.objects.get(
+            person=person, observation_source_value='LOT-1-mrd-status',
+        ).value_as_string == 'indeterminate'
+
+    def test_survey_revision_reads_current_outcome_not_retired_row(self):
+        from patient_portal.survey_record_revision import _lines_now
+        from omop_core.services.episode_service import author_therapy_line
+        _vocabulary()
+        person = PatientRecordFactory(disease=MYELOMA).person
+        line = _line(person, 1)
+        ObservationFactory(
+            person=person, observation_source_value='LOT-1-outcome',
+            observation_event_id=line.episode.episode_id, value_as_string='MRD',
+        )
+        ObservationFactory(
+            person=person, observation_source_value='LOT-1-mrd-status',
+            observation_event_id=line.episode.episode_id,
+            value_as_string='negative',
+        )
+        run_data_migration('0426_migrate_legacy_mrd_6151', 'forwards')
+        author_therapy_line(
+            person, line_number=1, start_date=date(2024, 1, 1),
+            outcome='Complete Response',
+        )
+        now = _lines_now(person, None)
+        assert now[1]['outcome'] == 'Complete Response'
+
     def test_conflicting_destination_is_kept_and_reported(self):
         _vocabulary()
         record = PatientRecordFactory(

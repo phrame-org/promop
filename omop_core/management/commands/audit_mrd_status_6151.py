@@ -78,7 +78,7 @@ class Command(BaseCommand):
                 if not migration._blank(destination):
                     if migration._status_kind(destination) != 'negative':
                         conflicts += 1
-                    continue
+                        continue
                 if index < 2:
                     line = index + 1
                 else:
@@ -103,7 +103,8 @@ class Command(BaseCommand):
                 'second_line_mrd_status' if line_number == 2 else
                 'later_mrd_status')
             rows_existing = existing_status.get((obs.person_id, line_number), ())
-            if (migration._status_kind(record_status) not in ('blank', 'negative')
+            if (migration._record_status_conflict(
+                    record_status, existing_status, obs.person_id, line_number)
                     or any(migration._status_kind(value) not in ('blank', 'negative')
                            for _pk, value, _event in rows_existing)):
                 observation_conflicts += 1

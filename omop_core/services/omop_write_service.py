@@ -941,10 +941,25 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
     end_date = getattr(patient_info, f'{prefix}_end_date', None)
     outcome = getattr(patient_info, f'{prefix}_outcome', None)
     mrd_status = getattr(patient_info, f'{prefix}_mrd_status', None)
-    from omop_core.services.mrd_status import is_legacy_mrd_outcome
+    from omop_core.models import Observation
+    from omop_core.services.mrd_status import (
+        is_legacy_mrd_outcome, normalize_mrd_status,
+    )
+    try:
+        mrd_status = normalize_mrd_status(mrd_status)
+    except ValueError:
+        mrd_status = None
     if outcome and is_legacy_mrd_outcome(outcome):
         outcome = None
-        if not mrd_status:
+        # Do not overwrite an existing line status fact (including a
+        # migration-preserved conflict or an invalid legacy value).
+        has_status = Observation.objects.filter(
+            person=person, is_erroneous=False,
+            observation_source_value=f'LOT-{line_number}-mrd-status',
+        ).exists()
+        if has_status:
+            mrd_status = None
+        elif not mrd_status:
             mrd_status = 'negative'
     # The caller (CB reverse-sync) may resolve the therapy slug to an OMOP concept via its own
     # taxonomy crosswalk and pass it as `{prefix}_therapy_concept_id`. Without it the episode's
