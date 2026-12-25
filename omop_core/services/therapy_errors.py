@@ -31,6 +31,10 @@ MESSAGES = {
     'start_date_required': 'A therapy line requires a known start_date; no date is fabricated.',
     'start_date_invalid': 'start_date is not a valid date; use YYYY-MM-DD.',
     'future_line': 'A future therapy line is planned, not received treatment.',
+    'mrd_status_invalid': 'Select a valid MRD status: Negative, Positive, or Unknown.',
+    'mrd_outcome_retired': (
+        'MRD is no longer a treatment outcome. Record the MRD status separately.'
+    ),
     'unknown_regimen': 'Unknown regimen concept_id.',
     'regimen_clear_requires_assertion': (
         'Clearing a regimen requires the unknown-regimen assertion workflow.'
@@ -63,6 +67,8 @@ FIELDS = {
     'start_date_required': 'start_date',
     'start_date_invalid': 'start_date',
     'future_line': 'start_date',
+    'mrd_status_invalid': 'mrd_status',
+    'mrd_outcome_retired': 'outcome',
     'unknown_regimen': 'regimen_concept_id',
     'regimen_clear_requires_assertion': 'regimen_concept_id',
     'line_has_composition': 'regimen_concept_id',

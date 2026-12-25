@@ -4,8 +4,9 @@ CancerBot #6150 added Minimal Response (MR) as an MM-only therapy outcome.
 The 0221 seed predates it, so installations that already have the TherapyOutcome
 catalog need a data migration; a fresh install runs 0221 and then this one.
 MR is linked to the MM disease row only, keeping FL, CLL, MCL, BC and DLBCL
-without it. An instance whose 0221 seed left no rows gets the seven-outcome
-baseline too, so adding MR cannot shrink the disease catalog.
+without it. An instance whose 0221 seed left no rows gets the six-outcome
+baseline too, so adding MR cannot shrink the disease catalog. MRD is no longer
+part of the outcome catalog (CancerBot #6151).
 """
 from django.db import migrations
 from django.db.models import F
@@ -20,7 +21,6 @@ BASE_OUTCOMES = [
     ('sCR', 'Stringent Complete Response', 'Stringent Complete Response (sCR)'),
     ('VGPR', 'Very Good Partial Response', 'Very Good Partial Response (VGPR)'),
     ('PR', 'Partial Response', 'Partial Response (PR)'),
-    ('MRD', 'Minimal Residual Disease Negativity', 'Minimal Residual Disease (MRD) Negativity'),
     ('SD', 'Stable Disease', 'Stable Disease (SD)'),
     ('PD', 'Progressive Disease', 'Progressive Disease (PD)'),
 ]
@@ -30,7 +30,7 @@ DISEASE_TITLE = 'Multiple Myeloma'
 OUTCOME_CODE = 'MR'
 OUTCOME_VALUE = 'Minimal Response'
 OUTCOME_TITLE = 'Minimal Response (MR)'
-# CancerBot places MR after PR and before MRD.
+# CancerBot places MR after PR (MRD is no longer an outcome, #6151).
 OUTCOME_SORT_ORDER = 4
 
 

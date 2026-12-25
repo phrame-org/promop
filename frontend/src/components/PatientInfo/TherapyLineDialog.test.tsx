@@ -171,6 +171,7 @@ describe('TherapyLineDialog', () => {
       start_date: '2025-03-01',
       end_date: null,
       outcome: null,
+      mrd_status: null,
       intent: null,
       discontinuation_reason: null,
       progression_date: null,
@@ -181,6 +182,18 @@ describe('TherapyLineDialog', () => {
     const keys = Object.keys(body as Record<string, unknown>);
     expect(keys).not.toContain('episode_id');
     expect(keys).not.toContain('episode_concept');
+  });
+
+  it('sends the per-line MRD status separately from the outcome (#6151)', async () => {
+    open();
+    await addDrug('lenalidomide');
+    fireEvent.change(screen.getByLabelText(/^mrd status$/i), { target: { value: 'negative' } });
+    fireEvent.click(screen.getByRole('button', { name: /record line/i }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls.at(-1)!;
+    expect((body as { mrd_status: string; outcome: string | null }).mrd_status).toBe('negative');
+    expect((body as { outcome: string | null }).outcome).toBeNull();
   });
 
   it('sends the outcome value the server can code, not the display label', async () => {
@@ -501,6 +514,7 @@ describe('TherapyLineDialog', () => {
       start_date: '2025-01-15',
       end_date: '2025-06-15',
       outcome: 'Partial Response',
+      mrd_status: null,
       intent: null,
       discontinuation_reason: null,
       progression_date: null,

@@ -92,6 +92,7 @@ def upsert_therapy_line_episode(
     outcome=_UNSET,
     intent=_UNSET,
     discontinuation_reason=_UNSET,
+    mrd_status=_UNSET,
     progression_date=_UNSET,
     source_value=None,
     today=None,
@@ -139,6 +140,9 @@ def upsert_therapy_line_episode(
             unchanged, and the default preserves explicit None-as-clear behavior.
         drug_exposure_ids: iterable of drug_exposure_id to link via EpisodeEvent.
         outcome: optional outcome string → LOT-{n}-outcome Observation.
+        mrd_status: optional per-line MRD status (`negative`/`positive`, or
+            empty/None to clear) → LOT-{n}-mrd-status Observation under the
+            no-match concept, never the overall mrd_status LOINC 98847-0.
         progression_date: optional date → LOT-{n}-progression Observation.
         source_value: episode_source_value to store. Defaults to 'LOT-{n}'.
             Callers that record a human name or phase-labelled regimen
@@ -155,6 +159,10 @@ def upsert_therapy_line_episode(
     Returns a TherapyLineEpisodeResult; result.episode is None if the required
     Treatment Regimen concept is absent.
     """
+    if outcome is not _UNSET and outcome:
+        from omop_core.services.mrd_status import is_legacy_mrd_outcome
+        if is_legacy_mrd_outcome(outcome):
+            raise TherapyLineValidationError('mrd_outcome_retired')
     tx_regimen_concept = _concept(CONCEPT_TREATMENT_REGIMEN)
     if tx_regimen_concept is None:
         logger.warning(
@@ -290,6 +298,15 @@ def upsert_therapy_line_episode(
     elif intent is not _UNSET and replace_metadata:
         _delete_line_observation(person, line_number, 'intent', line=episode, adopt=adopts_unparented,
                                  write_guard=write_guard)
+
+    if mrd_status is not _UNSET and mrd_status:
+        _upsert_line_observation(person, line_number, 'mrd-status', mrd_status,
+                                 ehr_type_concept, no_match_concept, obs_date=obs_date,
+                                 line=episode, adopt=adopts_unparented, write_guard=write_guard,
+                                 created_observations=created_observations)
+    elif mrd_status is not _UNSET and replace_metadata:
+        _delete_line_observation(person, line_number, 'mrd-status', line=episode,
+                                 adopt=adopts_unparented, write_guard=write_guard)
 
     if discontinuation_reason is not _UNSET and discontinuation_reason:
         _upsert_line_observation(person, line_number, 'discontinuation', discontinuation_reason,
@@ -618,6 +635,7 @@ def _author_therapy_line_once(
     outcome=_UNSET,
     intent=_UNSET,
     discontinuation_reason=_UNSET,
+    mrd_status=_UNSET,
     progression_date=_UNSET,
     source_value=_UNSET,
     replace=False,
@@ -666,6 +684,7 @@ def _author_therapy_line_once(
         regimen_concept_id: resolved regimen concept, used as
             ``episode_object_concept`` and asserted via ``episode_source_concept``.
         outcome: optional outcome string → ``LOT-{n}-outcome`` Observation.
+        mrd_status: optional per-line MRD status → ``LOT-{n}-mrd-status``.
         source_value: ``episode_source_value``; defaults to ``LOT-{n}``.
         replace: submitted fields replace their previous state; omitted fields
             are preserved. Removed exclusive owned facts are retained as
@@ -695,6 +714,7 @@ def _author_therapy_line_once(
             outcome=outcome,
             intent=intent,
             discontinuation_reason=discontinuation_reason,
+            mrd_status=mrd_status,
             progression_date=progression_date,
             source_value=source_value,
             replace=replace,
@@ -720,6 +740,7 @@ def _author_therapy_line_inner(
     outcome=_UNSET,
     intent=_UNSET,
     discontinuation_reason=_UNSET,
+    mrd_status=_UNSET,
     progression_date=_UNSET,
     source_value=_UNSET,
     replace=False,
@@ -739,6 +760,16 @@ def _author_therapy_line_inner(
         raise TherapyLineValidationError('vocabulary_missing')
     if not isinstance(line_number, int) or line_number < 1:
         raise TherapyLineValidationError('line_number_invalid')
+    if mrd_status is not _UNSET:
+        from omop_core.services.mrd_status import normalize_mrd_status
+        try:
+            mrd_status = normalize_mrd_status(mrd_status)
+        except ValueError as exc:
+            raise TherapyLineValidationError('mrd_status_invalid') from exc
+    if outcome is not _UNSET and outcome:
+        from omop_core.services.mrd_status import is_legacy_mrd_outcome
+        if is_legacy_mrd_outcome(outcome):
+            raise TherapyLineValidationError('mrd_outcome_retired')
 
     if episode is not None:
         try:
@@ -817,7 +848,7 @@ def _author_therapy_line_inner(
         person, line_number=line_number, regimen_concept=object_regimen,
         regimen_source_concept=regimen, overwrite_source_concept=True,
         start_date=start, end_date=end, outcome=outcome, intent=intent,
-        discontinuation_reason=discontinuation_reason,
+        discontinuation_reason=discontinuation_reason, mrd_status=mrd_status,
         progression_date=progression_date, source_value=source_value,
         disease=disease, episode=episode,
         replace_events=replace and composition_supplied,

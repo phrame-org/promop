@@ -347,7 +347,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 74
+DERIVATION_VERSION = 75
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -4726,6 +4726,60 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
     later_lots = sorted(k for k in lot_outcomes if k >= 3)
     if later_lots:
         data['later_outcome'] = lot_outcomes[later_lots[0]]
+
+    # ── Per-line MRD status from LOT-N-mrd-status Observations (#6151) ────
+    # Stored as a line-local Observation like intent/discontinuation, under
+    # the no-match concept (never LOINC 98847-0, the overall mrd_status code).
+    # A non-empty negative/positive status marks its line received for the
+    # refractory formula; its polarity is never a refractory outcome.
+    from omop_core.services.mrd_status import normalize_mrd_status
+    lot_mrd_statuses: dict = {}
+    mrd_obs = sorted(
+        (o for o in (snapshot.observations if snapshot else [])
+         if (o.observation_source_value or '').startswith('LOT-')
+         and (o.observation_source_value or '').endswith('-mrd-status')
+         and _belongs_to_lines(o, line_ids)),
+        key=lambda o: o.observation_date or date.min,
+    )
+    if not mrd_obs and not snapshot:
+        mrd_obs = (
+            Observation.objects
+            .filter(
+                Q(observation_event_id__isnull=True) | Q(observation_event_id__in=line_ids),
+                person=person,
+                is_erroneous=False,
+                confidence__isnull=True,
+                observation_source_value__startswith='LOT-',
+                observation_source_value__endswith='-mrd-status',
+            )
+            .order_by('observation_date')
+        )
+    for obs in mrd_obs:
+        src = obs.observation_source_value or ''
+        try:
+            lot_n = int(src.split('-')[1])
+        except (IndexError, ValueError):
+            continue
+        if not _of_counted_line(obs, lot_n):
+            continue
+        try:
+            status = normalize_mrd_status(obs.value_as_string)
+        except ValueError:
+            continue
+        if status:
+            lot_mrd_statuses[lot_n] = status  # ordered by date → latest wins
+
+    if 1 in lot_mrd_statuses:
+        data['first_line_mrd_status'] = lot_mrd_statuses[1]
+    if 2 in lot_mrd_statuses:
+        data['second_line_mrd_status'] = lot_mrd_statuses[2]
+    later_mrd_lots = sorted(k for k in lot_mrd_statuses if k >= 3)
+    if later_mrd_lots:
+        data['later_mrd_status'] = lot_mrd_statuses[later_mrd_lots[0]]
+    for line in data.get('later_therapies', []):
+        status = lot_mrd_statuses.get(line.get('lineNumber'))
+        if status:
+            line['mrd_status'] = status
 
     # ── Per-line progression dates from LOT-N-progression Observations ────
     lot_progression_dates: dict = {}

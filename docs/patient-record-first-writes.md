@@ -246,6 +246,33 @@ Three further rules, each of which has a test:
 `later_therapies` (the per-line read model) stays computed and unwritable; a
 second 3L+ line is authored in the editor, where the per-line contract lives.
 
+### Per-line MRD status (#6151, CancerBot #6151)
+
+`first_line_mrd_status`, `second_line_mrd_status` and `later_mrd_status` are
+closed-domain answers (`negative`, `positive`, blank = Unknown). They are not
+treatment outcomes: the outcome catalog no longer offers `MRD`, and a new
+outcome write of any legacy MRD spelling (`MRD`, `Minimal Residual Disease
+Negativity`, `Minimal Residual Disease (MRD) Negativity`) is refused while an
+unchanged stored legacy value still reads and echoes safely.
+
+These fields are episode-derived like the other line fields (`authored_episode`
+with `part: 'mrd_status'`), so a save is written through the therapy-line
+writer, never directly to an OMOP endpoint. The writer stores the line-local
+`LOT-<n>-mrd-status` Observation under the no-match concept (the same shape as
+`LOT-<n>-intent` / `LOT-<n>-discontinuation`) and derivation reads it back into
+the flat fields. That source key is deliberately **not** mapped to LOINC
+`98847-0`: the existing overall `mrd_status` column owns that curated mapping
+and continues to read only its own LOINC/OMOP Genomic/NCIt/SNOMED facts, so a
+per-line MRD status never overwrites or creates an overall MRD result. No
+`FieldConceptMapping` row is seeded for the three per-line fields.
+
+The refractory formula treats a non-empty MRD status only as evidence that its
+line was received; its polarity never decides refractory status. Legacy MRD
+outcome values remain "no conventional response" (Unknown). Migration 0426
+moves unambiguous legacy outcomes in both `PatientRecord` and `LOT-N-outcome`
+observations to `negative`, clears the outcome, audits/keeps conflicting
+destinations untouched, and is idempotent; its reverse is a no-op.
+
 ### KIND_EDITABLE is retired for clinical fields
 
 The `KIND_EDITABLE` constant still exists for backward compatibility. It is no

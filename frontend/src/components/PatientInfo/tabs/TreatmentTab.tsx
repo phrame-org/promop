@@ -183,6 +183,13 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
                           {valueLabel(line.outcome)}
                         </span>
                       )}
+                      {line.mrd_status && (
+                        <span className="ml-2 inline-block rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
+                          MRD: {line.mrd_status === 'negative' ? 'Negative'
+                            : line.mrd_status === 'positive' ? 'Positive'
+                              : line.mrd_status}
+                        </span>
+                      )}
                     </p>
                     <p className="truncate text-xs text-portal-text-secondary">
                       {intentLabel(line.intent) && (

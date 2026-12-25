@@ -1,9 +1,11 @@
 """Seed supportive therapies and disease outcome choices from cancerbot.
 
 Source: trials/services/therapies_mapper.py and value_options.py (2026-09-10).
-BC has CR/PR/SD/PD; the other groups retain cancerbot's seven outcomes.
-CLL/MCL/DLBCL use the common supportive list because the reference has no
-additional disease-specific supportive list for those groups.
+BC has CR/PR/SD/PD; the other groups retain cancerbot's six outcomes. MRD was
+removed as a treatment outcome by cancerbot-org/cancerbot#6151 and lives in the
+per-line MRD status fields. CLL/MCL/DLBCL use the common supportive list
+because the reference has no additional disease-specific supportive list for
+those groups.
 """
 from django.db import migrations
 
@@ -15,7 +17,6 @@ OUTCOMES = [
     ('sCR', 'Stringent Complete Response', 'Stringent Complete Response (sCR)'),
     ('VGPR', 'Very Good Partial Response', 'Very Good Partial Response (VGPR)'),
     ('PR', 'Partial Response', 'Partial Response (PR)'),
-    ('MRD', 'Minimal Residual Disease Negativity', 'Minimal Residual Disease (MRD) Negativity'),
     ('SD', 'Stable Disease', 'Stable Disease (SD)'),
     ('PD', 'Progressive Disease', 'Progressive Disease (PD)'),
 ]

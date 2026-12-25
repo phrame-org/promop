@@ -73,6 +73,7 @@ export default function TherapyLineDialog({
   const [startDate, setStartDate] = useState(line?.start_date ?? '');
   const [endDate, setEndDate] = useState(line?.end_date ?? '');
   const [outcome, setOutcome] = useState(line?.outcome ?? '');
+  const [mrdStatus, setMrdStatus] = useState(line?.mrd_status ?? '');
   const [outcomes, setOutcomes] = useState<TherapyOutcomeChoice[]>([]);
   const [loadingOutcomes, setLoadingOutcomes] = useState(true);
   const [outcomeError, setOutcomeError] = useState('');
@@ -301,6 +302,7 @@ export default function TherapyLineDialog({
         start_date: startDate || null,
         end_date: endDate || null,
         outcome: outcome || null,
+        mrd_status: mrdStatus || null,
         intent: intent || null,
         discontinuation_reason: discReason || null,
         progression_date: progressionDate || null,
@@ -403,6 +405,18 @@ export default function TherapyLineDialog({
               {outcomes.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            <span className="mb-1 block font-medium">MRD status</span>
+            <select
+              value={mrdStatus} onChange={(e) => setMrdStatus(e.target.value)}
+              aria-label="MRD status"
+              className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
+            >
+              <option value="">Unknown</option>
+              <option value="negative">Negative</option>
+              <option value="positive">Positive</option>
             </select>
           </label>
           <label className="text-sm">

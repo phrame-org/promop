@@ -280,6 +280,7 @@ def lines_by_disease(person) -> list[dict]:
             'start_date': line.episode_start_date,
             'end_date': line.episode_end_date,
             'outcome': values.get(f'LOT-{n}-outcome'),
+            'mrd_status': values.get(f'LOT-{n}-mrd-status'),
             'intent': values.get(f'LOT-{n}-intent'),
             'discontinuation_reason': values.get(f'LOT-{n}-discontinuation'),
         }

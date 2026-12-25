@@ -19,7 +19,7 @@ describe('therapy line wording (#2613)', () => {
 
   it('never rewrites the catalog’s clinical shorthand (#2634 review)', () => {
     // "Cr" reads like creatinine, and a hyphen is part of the code.
-    for (const code of ['CR', 'sCR', 'VGPR', 'PR', 'MR', 'SD', 'PD', 'MRD']) {
+    for (const code of ['CR', 'sCR', 'VGPR', 'PR', 'MR', 'SD', 'PD']) {
       expect(valueLabel(code)).toBe(code);
     }
     expect(valueLabel('COVID-19')).toBe('COVID-19');

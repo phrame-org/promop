@@ -52,6 +52,7 @@ export interface TherapyLinePayload {
   composition_unknown?: boolean;
   regimen_concept_id?: number | null;
   outcome?: string | null;
+  mrd_status?: string | null;
   intent?: string | null;
   discontinuation_reason?: string | null;
   progression_date?: string | null;
@@ -72,6 +73,7 @@ export interface EditableTherapyLine {
   start_date?: string | null;
   end_date?: string | null;
   outcome?: string | null;
+  mrd_status?: string | null;
   intent?: string | null;
   discontinuation_reason?: string | null;
   regimen?: string | null;

@@ -129,6 +129,7 @@ class TherapyLineWriteSerializer(serializers.Serializer):
     composition_unknown = serializers.BooleanField(required=False, default=False)
     regimen_concept_id = serializers.IntegerField(required=False, allow_null=True)
     outcome = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    mrd_status = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=10)
     intent = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=50)
     discontinuation_reason = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, max_length=60)
@@ -170,17 +171,30 @@ class TherapyLineWriteSerializer(serializers.Serializer):
                 'regimen, or composition_unknown=true to record the line alone.',
             )
         if attrs.get('outcome'):
+            from omop_core.services.mrd_status import (
+                MRD_OUTCOME_RETIRED, retired_mrd_outcome_error,
+            )
             record = PatientRecord.objects.filter(person=attrs['person']).first()
             disease = _outcome_disease(attrs, record, self.context)
             aliases = outcome_aliases(disease)
             value = attrs['outcome']
+            legacy_echo = _has_legacy_outcome(
+                attrs['person'], attrs, self.context, value)
+            retired_error = (None if legacy_echo
+                             else retired_mrd_outcome_error(value))
+            if retired_error is not None:
+                raise serializers.ValidationError({'outcome': retired_error})
             if value not in aliases:
                 # Preserve legacy values on a no-op edit of this line; new
                 # selections must belong to this cancer's catalog.
-                if not _has_legacy_outcome(
-                        attrs['person'], attrs, self.context, value):
+                if not legacy_echo:
                     raise serializers.ValidationError(
                         {'outcome': 'Select an outcome for this disease.'})
             else:
                 attrs['outcome'] = aliases[value]
+        if 'mrd_status' in attrs and attrs['mrd_status'] not in (None, ''):
+            from omop_core.services.mrd_status import MRD_STATUS_INVALID, mrd_status_error
+            error = mrd_status_error(attrs['mrd_status'])
+            if error:
+                raise serializers.ValidationError({'mrd_status': MRD_STATUS_INVALID})
         return attrs
