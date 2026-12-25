@@ -125,9 +125,23 @@ describe('buildPatientReport', () => {
         { line: 1, regimen: 'VRd', start_date: '2023-01-01', end_date: '2023-12-01', outcome: 'VGPR' },
       ],
     });
-    const rows = section(report, 'Treatment', 'Lines of Therapy')!.table!.rows;
+    const table = section(report, 'Treatment', 'Lines of Therapy')!.table!;
+    const rows = table.rows;
+    expect(table.columns).toContain('MRD');
     expect(rows.map((r) => r.slice(0, 2))).toEqual([['1', 'VRd'], ['2', 'KRd']]);
     expect(rows[1][4]).toBe('Present');
+  });
+
+  it('prints per-line MRD status beside the outcome', () => {
+    const report = build({
+      lines_of_therapy: [
+        { line: 1, regimen: 'VRd', start_date: '2023-01-01', outcome: 'CR', mrd_status: 'negative' },
+      ],
+    });
+    const table = section(report, 'Treatment', 'Lines of Therapy')!.table!;
+    const mrd = table.columns.indexOf('MRD');
+    expect(mrd).toBeGreaterThan(-1);
+    expect(table.rows[0][mrd]).toBe('Negative');
   });
 
   it('says when a list could not be loaded rather than leaving it out', () => {

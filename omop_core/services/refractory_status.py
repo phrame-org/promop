@@ -40,7 +40,9 @@ single outcome for lines 3 and beyond (as in CancerBot), so an MRD or missing
 outcome on line 4 or later is not seen.
 """
 
-from omop_core.services.mrd_status import LEGACY_MRD_OUTCOMES
+from omop_core.services.mrd_status import (
+    LEGACY_MRD_OUTCOMES, is_legacy_mrd_outcome,
+)
 
 UNKNOWN = 'Unknown'
 LEVELS = ('Not Refractory', 'Primary Refractory', 'Secondary Refractory')
@@ -96,7 +98,8 @@ def refractory_status_from_lines(lines_count, slots, *, mrd_statuses=()):
     outcomes = [outcome for line_received, (_, outcome) in zip(received, slots) if line_received]
     if any(_is_blank(outcome) for outcome in outcomes):
         return UNKNOWN
-    if any(outcome in NO_RESPONSE_OUTCOMES for outcome in outcomes):
+    if any(is_legacy_mrd_outcome(outcome) or outcome in NO_RESPONSE_OUTCOMES
+           for outcome in outcomes if not _is_blank(outcome)):
         return UNKNOWN
     return LEVELS[min(
         sum(1 for outcome in outcomes if outcome in REFRACTORY_OUTCOMES),

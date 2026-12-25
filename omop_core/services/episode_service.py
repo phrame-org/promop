@@ -163,6 +163,12 @@ def upsert_therapy_line_episode(
         from omop_core.services.mrd_status import is_legacy_mrd_outcome
         if is_legacy_mrd_outcome(outcome):
             raise TherapyLineValidationError('mrd_outcome_retired')
+    if mrd_status is not _UNSET:
+        from omop_core.services.mrd_status import normalize_mrd_status
+        try:
+            mrd_status = normalize_mrd_status(mrd_status)
+        except ValueError as exc:
+            raise TherapyLineValidationError('mrd_status_invalid') from exc
     tx_regimen_concept = _concept(CONCEPT_TREATMENT_REGIMEN)
     if tx_regimen_concept is None:
         logger.warning(
@@ -556,7 +562,7 @@ def _delete_line_observation(person, line_number, suffix, line=None, adopt=True,
 
 
 def _writable_line_observations(person, source, line, adopt, write_guard, *, single=False):
-    rows = _line_observations(person, source, line, adopt)
+    rows = _line_observations(person, source, line, adopt).filter(is_erroneous=False)
     if write_guard is None:
         return rows
     locked = rows.select_for_update(nowait=True).order_by('pk')
@@ -760,16 +766,6 @@ def _author_therapy_line_inner(
         raise TherapyLineValidationError('vocabulary_missing')
     if not isinstance(line_number, int) or line_number < 1:
         raise TherapyLineValidationError('line_number_invalid')
-    if mrd_status is not _UNSET:
-        from omop_core.services.mrd_status import normalize_mrd_status
-        try:
-            mrd_status = normalize_mrd_status(mrd_status)
-        except ValueError as exc:
-            raise TherapyLineValidationError('mrd_status_invalid') from exc
-    if outcome is not _UNSET and outcome:
-        from omop_core.services.mrd_status import is_legacy_mrd_outcome
-        if is_legacy_mrd_outcome(outcome):
-            raise TherapyLineValidationError('mrd_outcome_retired')
 
     if episode is not None:
         try:

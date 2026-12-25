@@ -1,3 +1,5 @@
+import type { MrdStatus } from '@/types/patient';
+
 /** Reader-facing wording for a therapy line's stored values (#2613).
  *
  * Therapy intents arrive from the ETL as uppercase tokens
@@ -49,4 +51,15 @@ export function valueLabel(value?: string | null): string | null {
   const text = value?.trim();
   if (!text) return null;
   return isCodeToken(text) ? humaniseToken(text) : text;
+}
+
+export const MRD_STATUS_CHOICES: Array<{ value: MrdStatus; label: string }> = [
+  { value: '', label: 'Unknown' },
+  { value: 'negative', label: 'Negative' },
+  { value: 'positive', label: 'Positive' },
+];
+
+export function mrdStatusLabel(value?: MrdStatus | string | null): string | null {
+  if (!value) return null;
+  return MRD_STATUS_CHOICES.find((choice) => choice.value === value)?.label ?? value;
 }

@@ -273,6 +273,14 @@ moves unambiguous legacy outcomes in both `PatientRecord` and `LOT-N-outcome`
 observations to `negative`, clears the outcome, audits/keeps conflicting
 destinations untouched, and is idempotent; its reverse is a no-op.
 
+Relation to cancerbot-org/cancerbot#6096: on `cb-v2` the #5650 refractory
+formula (received line without conventional outcome, MRD not a conventional
+response) is already present from #3160, so this PR does not introduce a
+second rule. It adds the #6151 per-line MRD status evidence and legacy-outcome
+mapping on top of it; #6096's remaining `dev` alignment stays on the `dev`
+track (PR #3159), which this `cb-v2` PR does not touch. The later-line slot
+pairing limitation tracked by phrame-org/promop#3191 remains out of scope.
+
 ### KIND_EDITABLE is retired for clinical fields
 
 The `KIND_EDITABLE` constant still exists for backward compatibility. It is no

@@ -196,6 +196,31 @@ describe('TherapyLineDialog', () => {
     expect((body as { outcome: string | null }).outcome).toBeNull();
   });
 
+  it('keeps an existing MRD status when unchanged and clears it explicitly', async () => {
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        line={{ episode_id: 98, line: 1, start_date: '2025-01-01',
+          mrd_status: 'positive', drugs: [LENALIDOMIDE] }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+    const select = await screen.findByLabelText(/^mrd status$/i) as HTMLSelectElement;
+    expect(select.value).toBe('positive');
+    fireEvent.change(screen.getByLabelText(/^end date$/i), { target: { value: '2025-05-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /update line/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    expect(mockPatch.mock.calls.at(-1)![1]).not.toHaveProperty('mrd_status');
+
+    mockPatch.mockClear();
+    fireEvent.change(screen.getByLabelText(/^mrd status$/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /update line/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    expect(mockPatch.mock.calls.at(-1)![1]).toMatchObject({ mrd_status: null });
+  });
+
   it('sends the outcome value the server can code, not the display label', async () => {
     // OUTCOME_SNOMED_CODES keys on the bare phrase; the tab's display constant
     // carries the abbreviation. Sending the label stores text but no code.
@@ -514,7 +539,6 @@ describe('TherapyLineDialog', () => {
       start_date: '2025-01-15',
       end_date: '2025-06-15',
       outcome: 'Partial Response',
-      mrd_status: null,
       intent: null,
       discontinuation_reason: null,
       progression_date: null,

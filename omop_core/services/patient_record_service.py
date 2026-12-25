@@ -3884,6 +3884,51 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     except Exception:
         pass
 
+    # Record-only legacy MRD migration may leave an unparented line-local
+    # status Observation when no Episode exists. Keep that answer readable on
+    # refresh without inventing therapy lines; other line fields still stay
+    # empty when no persisted episode exists.
+    from omop_core.services.mrd_status import normalize_mrd_status
+    unlinked_mrd: dict = {}
+    if snapshot is not None:
+        mrd_rows = [
+            row for row in snapshot.observations
+            if getattr(row, 'observation_event_id', None) is None
+            and (row.observation_source_value or '').startswith('LOT-')
+            and (row.observation_source_value or '').endswith('-mrd-status')
+        ]
+    else:
+        mrd_rows = list(
+            Observation.objects.filter(
+                person=person, is_erroneous=False, confidence__isnull=True,
+                observation_event_id__isnull=True,
+                observation_source_value__startswith='LOT-',
+                observation_source_value__endswith='-mrd-status',
+            ).order_by('observation_date', 'observation_id')
+        )
+    for row in sorted(
+            mrd_rows, key=lambda item: (
+                getattr(item, 'observation_date', None) or date.min,
+                getattr(item, 'observation_id', 0) or 0)):
+        src = row.observation_source_value or ''
+        try:
+            lot_n = int(src.split('-')[1])
+        except (IndexError, ValueError):
+            continue
+        try:
+            status = normalize_mrd_status(row.value_as_string)
+        except ValueError:
+            continue
+        if status:
+            unlinked_mrd[lot_n] = status
+    if 1 in unlinked_mrd:
+        data['first_line_mrd_status'] = unlinked_mrd[1]
+    if 2 in unlinked_mrd:
+        data['second_line_mrd_status'] = unlinked_mrd[2]
+    later_mrd_lots = sorted(k for k in unlinked_mrd if k >= 3)
+    if later_mrd_lots:
+        data['later_mrd_status'] = unlinked_mrd[later_mrd_lots[0]]
+
     # Deliberately leave all first-/second-/later-line fields absent when no
     # persisted episode exists.  refresh_patient_record clears those fields
     # first, so this also removes stale projections after an Episode is deleted.
@@ -4773,9 +4818,14 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
         data['first_line_mrd_status'] = lot_mrd_statuses[1]
     if 2 in lot_mrd_statuses:
         data['second_line_mrd_status'] = lot_mrd_statuses[2]
-    later_mrd_lots = sorted(k for k in lot_mrd_statuses if k >= 3)
-    if later_mrd_lots:
-        data['later_mrd_status'] = lot_mrd_statuses[later_mrd_lots[0]]
+    # The flat later slot is authored against the first counted 3L+ line
+    # (line 3 normally), so read it from that same line rather than borrowing
+    # another later line's status. Other later statuses stay per-line in
+    # later_therapies entries.
+    first_later_line = min(
+        (k for k in therapy_line_numbers if k >= 3), default=None)
+    if first_later_line in lot_mrd_statuses:
+        data['later_mrd_status'] = lot_mrd_statuses[first_later_line]
     for line in data.get('later_therapies', []):
         status = lot_mrd_statuses.get(line.get('lineNumber'))
         if status:

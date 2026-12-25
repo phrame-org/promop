@@ -773,6 +773,11 @@ class Command(BaseCommand):
                         line_num = ext.get('valueInteger')
                     elif 'therapy-outcome' in url:
                         outcome = ext.get('valueString')
+                mrd_status = None
+                from omop_core.services.mrd_status import is_legacy_mrd_outcome
+                if is_legacy_mrd_outcome(outcome):
+                    mrd_status = 'negative'
+                    outcome = None
 
                 # Create Episode for this therapy line
                 if ep_pk is not None and line_num is not None and tx_regimen and ehr_type:
@@ -801,32 +806,40 @@ class Command(BaseCommand):
                             episode_event_field_concept=de_field,
                         ))
 
-                    # Store outcome as Observation
-                    if outcome:
-                        outcome_snomed = {
-                            'Complete Response': '182840001',
-                            'Very Good Partial Response': '182840001',
-                            'Partial Response': '182841002',
-                            'Stable Disease': '182843004',
-                            'Progressive Disease': '182842009',
-                        }.get(outcome)
+                    # Store outcome as Observation; legacy MRD outcomes become
+                    # line-local MRD status facts (#6151).
+                    if outcome or mrd_status:
                         o_pk = _next(_oi)
                         if o_pk is not None:
-                            outcome_concept = concept_0
-                            if outcome_snomed:
-                                c = self._get_concept(cache, 'SNOMED', outcome_snomed)
-                                if c:
-                                    outcome_concept = c
+                            if mrd_status:
+                                observation_concept = concept_0
+                                value = mrd_status
+                                source_value = f'LOT-{line_num}-mrd-status'[:50]
+                            else:
+                                outcome_snomed = {
+                                    'Complete Response': '182840001',
+                                    'Very Good Partial Response': '182840001',
+                                    'Partial Response': '182841002',
+                                    'Stable Disease': '182843004',
+                                    'Progressive Disease': '182842009',
+                                }.get(outcome)
+                                observation_concept = concept_0
+                                if outcome_snomed:
+                                    c = self._get_concept(cache, 'SNOMED', outcome_snomed)
+                                    if c:
+                                        observation_concept = c
+                                value = outcome[:60]
+                                source_value = f'LOT-{line_num}-outcome'[:50]
                             observations.append(Observation(
                                 observation_id=o_pk,
                                 person_id=person_id,
-                                observation_concept=outcome_concept,
+                                observation_concept=observation_concept,
                                 observation_date=de_end or de_start,
                                 observation_datetime=timezone.make_aware(
                                     datetime.combine(de_end or de_start, datetime.min.time())),
                                 observation_type_concept=ehr_type,
-                                value_as_string=outcome[:60],
-                                observation_source_value=f'LOT-{line_num}-outcome'[:50],
+                                value_as_string=value,
+                                observation_source_value=source_value,
                             ))
 
             # Process individual drug entries → DrugExposure

@@ -1,3 +1,5 @@
+export type MrdStatus = 'negative' | 'positive' | '';
+
 export interface User {
   id: number;
   username: string;
@@ -130,7 +132,7 @@ export interface PatientInfo {
   first_line_intent?: string;
   first_line_discontinuation_reason?: string;
   first_line_outcome?: string;
-  first_line_mrd_status?: 'negative' | 'positive' | '' | null;
+  first_line_mrd_status?: MrdStatus | null;
   second_line_therapy?: string;
   second_line_date?: string;
   second_line_start_date?: string;
@@ -138,10 +140,10 @@ export interface PatientInfo {
   second_line_intent?: string;
   second_line_discontinuation_reason?: string;
   second_line_outcome?: string;
-  second_line_mrd_status?: 'negative' | 'positive' | '' | null;
+  second_line_mrd_status?: MrdStatus | null;
   later_therapy?: string;
   later_line_therapy?: string;  // UI uses this name
-  later_therapies?: Array<{ therapy: string; startDate?: string | null; endDate?: string | null; progression_date?: string | null; mrd_status?: 'negative' | 'positive' | '' | null; lineNumber?: number | null; concept_id?: number | null }> | null;
+  later_therapies?: Array<{ therapy: string; startDate?: string | null; endDate?: string | null; progression_date?: string | null; mrd_status?: MrdStatus | null; lineNumber?: number | null; concept_id?: number | null }> | null;
   // HemOnc concept_id fields
   first_line_therapy_id?: number | null;
   second_line_therapy_id?: number | null;
@@ -168,7 +170,7 @@ export interface PatientInfo {
   later_intent?: string;
   later_discontinuation_reason?: string;
   later_outcome?: string;
-  later_mrd_status?: 'negative' | 'positive' | '' | null;
+  later_mrd_status?: MrdStatus | null;
   later_line_outcome?: string;  // UI uses this name
 
   // Per-line progression dates and POD24

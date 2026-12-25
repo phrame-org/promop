@@ -184,12 +184,13 @@ class TherapyLineWriteSerializer(serializers.Serializer):
                              else retired_mrd_outcome_error(value))
             if retired_error is not None:
                 raise serializers.ValidationError({'outcome': retired_error})
-            if value not in aliases:
-                # Preserve legacy values on a no-op edit of this line; new
-                # selections must belong to this cancer's catalog.
-                if not legacy_echo:
-                    raise serializers.ValidationError(
-                        {'outcome': 'Select an outcome for this disease.'})
+            if legacy_echo and value not in aliases:
+                # An unchanged legacy outcome is a safe echo, not a write: keep
+                # the existing fact untouched and let other fields save.
+                attrs.pop('outcome', None)
+            elif value not in aliases:
+                raise serializers.ValidationError(
+                    {'outcome': 'Select an outcome for this disease.'})
             else:
                 attrs['outcome'] = aliases[value]
         if 'mrd_status' in attrs and attrs['mrd_status'] not in (None, ''):

@@ -78,7 +78,12 @@ def sync_to_omop(patient_info, changed_fields: set, today: date = None, changed_
     if changed_fields & DEMOGRAPHIC_FIELDS:
         _sync_demographics(person, patient_info, changed_data)
     for line_number, prefix in THERAPY_LINE_PREFIXES.items():
-        line_fields = {f'{prefix}_{s}' for s in ('therapy', 'start_date', 'end_date', 'outcome', 'intent', 'discontinuation_reason')}
+        line_fields = {
+            f'{prefix}_{s}' for s in (
+                'therapy', 'start_date', 'end_date', 'outcome', 'mrd_status',
+                'intent', 'discontinuation_reason',
+            )
+        }
         if changed_fields & line_fields:
             _sync_therapy_line(person, patient_info, line_number, prefix, today)
     for field in changed_fields & set(STAGING_MEAS_FIELDS):
@@ -935,6 +940,12 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
     start_date = getattr(patient_info, f'{prefix}_start_date', None)
     end_date = getattr(patient_info, f'{prefix}_end_date', None)
     outcome = getattr(patient_info, f'{prefix}_outcome', None)
+    mrd_status = getattr(patient_info, f'{prefix}_mrd_status', None)
+    from omop_core.services.mrd_status import is_legacy_mrd_outcome
+    if outcome and is_legacy_mrd_outcome(outcome):
+        outcome = None
+        if not mrd_status:
+            mrd_status = 'negative'
     # The caller (CB reverse-sync) may resolve the therapy slug to an OMOP concept via its own
     # taxonomy crosswalk and pass it as `{prefix}_therapy_concept_id`. Without it the episode's
     # object/source concept stays "no match" (0) and the derivation reads back therapy_id=None /
@@ -1022,6 +1033,7 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
         end_date=end_date,
         drug_exposure_ids=drug_exposure_ids,
         outcome=outcome,
+        mrd_status=mrd_status,
         source_value=therapy_name,
         today=today,
         # CB has no therapy end_date field, so a None here is "omitted", never "clear the end date".

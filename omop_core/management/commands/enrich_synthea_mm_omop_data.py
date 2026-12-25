@@ -297,12 +297,18 @@ def _extract_therapy_lines(medications):
         start_str = period.get('start') or med.get('effectiveDateTime')
         end_str = period.get('end')
 
+        from omop_core.services.mrd_status import is_legacy_mrd_outcome
+        mrd_status = None
+        if is_legacy_mrd_outcome(outcome):
+            mrd_status = 'negative'
+            outcome = None
         therapy_lines[line_num] = {
             'regimen': regimen_name,
             'hemonc_concept_id': hemonc_cid,
             'start_date': start_str,
             'end_date': end_str,
             'outcome': outcome,
+            'mrd_status': mrd_status,
             'drugs': [],
         }
 
@@ -451,6 +457,7 @@ def _ensure_mm_episodes(person, therapy_lines, ehr_type, dry_run=False):
                 end_date=lot_end,
                 drug_exposure_ids=[_de.drug_exposure_id],
                 outcome=lot_data.get('outcome'),
+                mrd_status=lot_data.get('mrd_status'),
                 today=datetime.utcnow().date(),
             )
             # NOTE: we deliberately do NOT clear a pre-existing episode_source_concept

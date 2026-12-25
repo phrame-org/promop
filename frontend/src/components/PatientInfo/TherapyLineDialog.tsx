@@ -9,8 +9,9 @@ import {
   type TherapyConnection,
 } from '@/api/therapyLines';
 import type { TherapyRegimen } from '@/types/therapy';
+import type { MrdStatus } from '@/types/patient';
 import { usePatientFormStore } from '@/federation/PatientFormContext';
-import { intentLabel } from '@/api/therapyLabels';
+import { intentLabel, MRD_STATUS_CHOICES } from '@/api/therapyLabels';
 
 interface Props {
   personId: number;
@@ -73,7 +74,8 @@ export default function TherapyLineDialog({
   const [startDate, setStartDate] = useState(line?.start_date ?? '');
   const [endDate, setEndDate] = useState(line?.end_date ?? '');
   const [outcome, setOutcome] = useState(line?.outcome ?? '');
-  const [mrdStatus, setMrdStatus] = useState(line?.mrd_status ?? '');
+  const initialMrdStatus = line?.mrd_status ?? '';
+  const [mrdStatus, setMrdStatus] = useState<MrdStatus>(initialMrdStatus);
   const [outcomes, setOutcomes] = useState<TherapyOutcomeChoice[]>([]);
   const [loadingOutcomes, setLoadingOutcomes] = useState(true);
   const [outcomeError, setOutcomeError] = useState('');
@@ -302,7 +304,9 @@ export default function TherapyLineDialog({
         start_date: startDate || null,
         end_date: endDate || null,
         outcome: outcome || null,
-        mrd_status: mrdStatus || null,
+        ...(!editing || mrdStatus !== initialMrdStatus
+          ? { mrd_status: mrdStatus || null }
+          : {}),
         intent: intent || null,
         discontinuation_reason: discReason || null,
         progression_date: progressionDate || null,
@@ -410,13 +414,16 @@ export default function TherapyLineDialog({
           <label className="text-sm">
             <span className="mb-1 block font-medium">MRD status</span>
             <select
-              value={mrdStatus} onChange={(e) => setMrdStatus(e.target.value)}
-              aria-label="MRD status"
+              value={mrdStatus}
+              onChange={(e) => setMrdStatus(e.target.value as MrdStatus)}
               className="w-full rounded-md border border-input px-2 py-1.5 text-sm"
             >
-              <option value="">Unknown</option>
-              <option value="negative">Negative</option>
-              <option value="positive">Positive</option>
+              {mrdStatus && !MRD_STATUS_CHOICES.some(
+                (choice) => choice.value === mrdStatus,
+              ) && <option value={mrdStatus}>{mrdStatus}</option>}
+              {MRD_STATUS_CHOICES.map((choice) => (
+                <option key={choice.value} value={choice.value}>{choice.label}</option>
+              ))}
             </select>
           </label>
           <label className="text-sm">

@@ -44,11 +44,13 @@ class Command(BaseCommand):
         )
         prefix = 'Would change' if dry_run else 'Changed'
         self.stdout.write(
-            f"{prefix}: {stats['migrated_slots']} line slot(s) on "
-            f"{stats['migrated_rows']} PatientRecord row(s); "
-            f"{stats['migrated']} LOT-N-outcome Observation(s); "
+            f"{prefix}: {stats['record_migrated_slots']} line slot(s) on "
+            f"{stats['record_migrated_rows']} PatientRecord row(s); "
+            f"{stats['observation_migrated']} LOT-N-outcome Observation(s); "
             f"{stats['created_observations']} missing line status "
-            f"observation(s) created; "
-            f"{stats['conflicts']} conflicting legacy slot(s) kept; "
-            f"{stats['rederived_status']} refractory status(es) re-derived."
+            f"observation(s) created/repaired; "
+            f"{stats['record_conflicts']} conflicting record slot(s) kept; "
+            f"{stats['observation_conflicts']} observation conflict(s) kept; "
+            f"{stats['rederived_status']} refractory status(es) re-derived; "
+            f"{stats['skipped_rows']} record(s) skipped."
         )
