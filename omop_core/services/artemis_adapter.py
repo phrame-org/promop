@@ -34,7 +34,7 @@ from typing import Any
 
 from django.core.exceptions import ValidationError
 
-from omop_core.models import Concept, DrugExposure, Person
+from omop_core.models import Concept, DrugExposure, Observation, Person
 from omop_core.services.episode_service import upsert_therapy_line_episode
 from omop_core.services.disease_episodes import primary_lines
 from omop_core.services.therapy_transactions import lock_therapy_patients, run_therapy_write
@@ -189,6 +189,19 @@ def materialize_artemis_output(payload: Any) -> ArtemisMaterializationResult:
     return run_therapy_write(lambda: _materialize_artemis_once(payload))
 
 
+def _has_line_mrd_status(person, line_number, episode):
+    """Whether the line already has its own (or adoptable unlinked) status fact."""
+    rows = Observation.objects.filter(
+        person=person, is_erroneous=False, confidence__isnull=True,
+        observation_source_value=f'LOT-{line_number}-mrd-status',
+    )
+    if episode is not None:
+        own = rows.filter(observation_event_id=episode.episode_id)
+        if own.exists():
+            return True
+    return rows.filter(observation_event_id__isnull=True).exists()
+
+
 def _materialize_artemis_once(payload):
     episodes = validate_artemis_output(payload)
     lock_therapy_patients(item.person.pk for item in episodes)
@@ -208,10 +221,11 @@ def _materialize_artemis_once(payload):
             continue
         from omop_core.services.mrd_status import is_legacy_mrd_outcome
         outcome = item.outcome
-        mrd_status = None
+        write_kwargs = {}
         if is_legacy_mrd_outcome(outcome):
             outcome = None
-            mrd_status = 'negative'
+            if not _has_line_mrd_status(item.person, item.line_number, existing):
+                write_kwargs['mrd_status'] = 'negative'
         result = upsert_therapy_line_episode(
             item.person,
             line_number=item.line_number,
@@ -221,10 +235,10 @@ def _materialize_artemis_once(payload):
             end_date=item.end_date,
             drug_exposure_ids=item.drug_exposure_ids,
             outcome=outcome,
-            mrd_status=mrd_status,
             source_value=f"ARTEMIS-LOT-{item.line_number}",
             today=item.start_date,
             replace_events=True,
+            **write_kwargs,
         )
         if result.episode is None:
             # The canonical writer has a mandatory CDM concept dependency.

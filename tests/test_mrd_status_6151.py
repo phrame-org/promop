@@ -139,7 +139,7 @@ class TestDescriptorAndProjection:
             assert entry['authored_episode'] == {
                 'line_number': line, 'part': 'mrd_status'}
             assert [option['value'] for option in entry['options']] == [
-                '', 'negative', 'positive']
+                'negative', 'positive']
             assert 'projection' not in entry
 
     def test_per_line_status_does_not_conflict_with_overall_mrd_status(self, patient):
@@ -815,3 +815,140 @@ class TestLegacyMigration:
         call_command('backfill_legacy_mrd_6151')
         assert Observation.objects.filter(
             person=record.person, observation_source_value__endswith='-mrd-status').count() == before
+
+    def test_flat_later_status_conflict_does_not_apply_to_another_later_line(self):
+        _vocabulary()
+        person = PatientRecordFactory(disease=MYELOMA).person
+        line3 = _line(person, 3)
+        line4 = _line(person, 4)
+        ObservationFactory(
+            person=person, observation_source_value='LOT-3-outcome',
+            observation_event_id=line3.episode.episode_id,
+            value_as_string='MRD',
+        )
+        ObservationFactory(
+            person=person, observation_source_value='LOT-4-mrd-status',
+            observation_event_id=line4.episode.episode_id,
+            value_as_string='positive',
+        )
+        record = _record(person)
+        PatientRecord.objects.filter(pk=record.pk).update(
+            later_outcome='MRD', later_mrd_status='positive',
+            later_therapies=[{'lineNumber': 3}, {'lineNumber': 4}])
+        run_data_migration('0426_migrate_legacy_mrd_6151', 'forwards')
+        assert Observation.objects.filter(
+            person=person, observation_source_value='LOT-3-outcome',
+            is_erroneous=False).exists()
+        assert not Observation.objects.filter(
+            person=person, observation_source_value='LOT-3-mrd-status').exists()
+        assert Observation.objects.filter(
+            person=person, observation_source_value='LOT-4-mrd-status',
+            value_as_string='positive', is_erroneous=False).exists()
+
+    def test_positive_status_on_another_later_line_does_not_block_migration(self):
+        _vocabulary()
+        person = PatientRecordFactory(disease=MYELOMA).person
+        line3 = _line(person, 3)
+        line4 = _line(person, 4)
+        record = _record(person)
+        PatientRecord.objects.filter(pk=record.pk).update(
+            later_outcome='MRD',
+            later_therapies=[{'lineNumber': 3}, {'lineNumber': 4}])
+        ObservationFactory(
+            person=person, observation_source_value='LOT-3-outcome',
+            observation_event_id=line3.episode.episode_id,
+            value_as_string='MRD',
+        )
+        ObservationFactory(
+            person=person, observation_source_value='LOT-4-mrd-status',
+            observation_event_id=line4.episode.episode_id,
+            value_as_string='positive',
+        )
+        run_data_migration('0426_migrate_legacy_mrd_6151', 'forwards')
+        assert Observation.objects.filter(
+            person=person, observation_source_value='LOT-3-outcome',
+            is_erroneous=False).exists() is False
+        assert Observation.objects.filter(
+            person=person, observation_source_value='LOT-3-mrd-status',
+            value_as_string='negative', is_erroneous=False).exists()
+        assert Observation.objects.filter(
+            person=person, observation_source_value='LOT-4-mrd-status',
+            value_as_string='positive', is_erroneous=False).exists()
+
+    def test_failed_observation_creation_rolls_back_record_update(self):
+        from omop_core.models import Concept
+        record = PatientRecordFactory(
+            disease=MYELOMA, first_line_therapy='VRd',
+            first_line_outcome='MRD',
+        )
+        Concept.objects.filter(concept_id=0).delete()
+        assert not Concept.objects.filter(concept_id=0).exists()
+        with pytest.raises(RuntimeError, match='Concept 0'):
+            run_data_migration('0426_migrate_legacy_mrd_6151', 'forwards')
+        record.refresh_from_db()
+        assert record.first_line_outcome == 'MRD'
+        assert record.first_line_mrd_status is None
+
+    def test_dry_run_does_not_advance_observation_sequence(self):
+        from django.db import connection
+        _vocabulary()
+        record = PatientRecordFactory(
+            disease=MYELOMA, first_line_therapy='VRd',
+            first_line_outcome='MRD',
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT last_value, is_called FROM observation_observation_id_seq')
+            before = cursor.fetchone()
+        call_command('backfill_legacy_mrd_6151', '--dry-run')
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT last_value, is_called FROM observation_observation_id_seq')
+            after = cursor.fetchone()
+        assert after == before
+        record.refresh_from_db()
+        assert record.first_line_outcome == 'MRD'
+
+    def test_reverse_sync_rejects_invalid_mrd_status(self, patient):
+        from types import SimpleNamespace
+        from omop_core.services.omop_write_service import sync_to_omop
+        from omop_core.services.therapy_errors import TherapyLineValidationError
+        with pytest.raises(TherapyLineValidationError) as exc:
+            sync_to_omop(
+                SimpleNamespace(
+                    person=patient, first_line_therapy='VRd',
+                    first_line_start_date=date(2024, 1, 1),
+                    first_line_mrd_status='bogus',
+                ),
+                {'first_line_therapy', 'first_line_start_date',
+                 'first_line_mrd_status'},
+                today=date(2024, 1, 1),
+            )
+        assert exc.value.code == 'mrd_status_invalid'
+
+    def test_reverse_sync_ignores_another_lines_mrd_status_fact(self, patient):
+        from types import SimpleNamespace
+        from omop_core.services.omop_write_service import sync_to_omop
+        line = _line(patient, 1)
+        other_event_id = line.episode.episode_id + 999_999
+        ObservationFactory(
+            person=patient, observation_source_value='LOT-1-mrd-status',
+            observation_event_id=other_event_id, value_as_string='positive',
+        )
+        sync_to_omop(
+            SimpleNamespace(
+                person=patient, first_line_therapy='VRd',
+                first_line_start_date=date(2024, 1, 1),
+                first_line_outcome='MRD',
+            ),
+            {'first_line_therapy', 'first_line_start_date', 'first_line_outcome'},
+            today=date(2024, 1, 1),
+        )
+        target = Observation.objects.get(
+            person=patient, observation_source_value='LOT-1-mrd-status',
+            observation_event_id=line.episode.episode_id,
+        )
+        assert target.value_as_string == 'negative'
+        assert Observation.objects.filter(
+            person=patient, observation_event_id=other_event_id,
+            value_as_string='positive').exists()

@@ -94,17 +94,23 @@ class Command(BaseCommand):
             for row in PatientRecord.objects.filter(
                     person_id__in=obs_person_ids).values(
                     'person_id', 'first_line_mrd_status',
-                    'second_line_mrd_status', 'later_mrd_status'):
+                    'second_line_mrd_status', 'later_mrd_status',
+                    'later_therapies'):
                 record_statuses[row['person_id']] = row
         observation_conflicts = 0
         for obs, line_number in legacy_observations:
-            record_status = record_statuses.get(obs.person_id, {}).get(
+            record_row = record_statuses.get(obs.person_id, {})
+            record_status = record_row.get(
                 'first_line_mrd_status' if line_number == 1 else
                 'second_line_mrd_status' if line_number == 2 else
                 'later_mrd_status')
+            flat_later_line = migration._later_target_line(
+                record_row.get('later_therapies'),
+                legacy_lines.get(obs.person_id))
             rows_existing = existing_status.get((obs.person_id, line_number), ())
             if (migration._record_status_conflict(
-                    record_status, existing_status, obs.person_id, line_number)
+                    record_status, line_number,
+                    flat_later_line=flat_later_line)
                     or any(migration._status_kind(value) not in ('blank', 'negative')
                            for _pk, value, _event in rows_existing)):
                 observation_conflicts += 1

@@ -8,7 +8,7 @@ from django.db.models import Q
 
 from omop_core.models import (
     Concept, Measurement, ConditionOccurrence, ConditionOccurrenceCoding,
-    ConditionProjection, DrugExposure, ProcedureOccurrence,
+    ConditionProjection, DrugExposure, Observation, ProcedureOccurrence,
 )
 from omop_core.services.pk import next_pk
 from omop_core.services.episode_service import upsert_therapy_line_episode
@@ -941,26 +941,17 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
     end_date = getattr(patient_info, f'{prefix}_end_date', None)
     outcome = getattr(patient_info, f'{prefix}_outcome', None)
     mrd_status = getattr(patient_info, f'{prefix}_mrd_status', None)
-    from omop_core.models import Observation
     from omop_core.services.mrd_status import (
         is_legacy_mrd_outcome, normalize_mrd_status,
     )
+    from omop_core.services.therapy_errors import TherapyLineValidationError
     try:
         mrd_status = normalize_mrd_status(mrd_status)
-    except ValueError:
-        mrd_status = None
-    if outcome and is_legacy_mrd_outcome(outcome):
+    except ValueError as exc:
+        raise TherapyLineValidationError('mrd_status_invalid') from exc
+    legacy_mrd_outcome = bool(outcome and is_legacy_mrd_outcome(outcome))
+    if legacy_mrd_outcome:
         outcome = None
-        # Do not overwrite an existing line status fact (including a
-        # migration-preserved conflict or an invalid legacy value).
-        has_status = Observation.objects.filter(
-            person=person, is_erroneous=False,
-            observation_source_value=f'LOT-{line_number}-mrd-status',
-        ).exists()
-        if has_status:
-            mrd_status = None
-        elif not mrd_status:
-            mrd_status = 'negative'
     # The caller (CB reverse-sync) may resolve the therapy slug to an OMOP concept via its own
     # taxonomy crosswalk and pass it as `{prefix}_therapy_concept_id`. Without it the episode's
     # object/source concept stays "no match" (0) and the derivation reads back therapy_id=None /
@@ -1031,6 +1022,27 @@ def _sync_therapy_line(person, patient_info, line_number: int, prefix: str, toda
         drug_qs = drug_qs.exclude(drug_exposure_id__in=other_episode_drug_ids)
 
     drug_exposure_ids = list(drug_qs.values_list('drug_exposure_id', flat=True))
+
+    if legacy_mrd_outcome:
+        # Do not overwrite this line's own status fact (including a
+        # migration-preserved conflict or an invalid legacy value). Another
+        # line's or a provisional observation is not this line's status.
+        status_rows = Observation.objects.filter(
+            person=person, is_erroneous=False, confidence__isnull=True,
+            observation_source_value=f'LOT-{line_number}-mrd-status',
+        )
+        if existing_episode is not None:
+            own = status_rows.filter(
+                observation_event_id=existing_episode.episode_id)
+            has_status = own.exists() or status_rows.filter(
+                observation_event_id__isnull=True).exists()
+        else:
+            has_status = status_rows.filter(
+                observation_event_id__isnull=True).exists()
+        if has_status:
+            mrd_status = None
+        elif not mrd_status:
+            mrd_status = 'negative'
 
     # This path stores the human therapy name in episode_source_value rather
     # than the 'LOT-{n}' mirror, and persists the edited outcome to OMOP as a

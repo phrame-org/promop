@@ -213,7 +213,6 @@ def _therapy_line_options():
             {'value': value, 'label': label} for _key, value, label in OUTCOMES
         ],
         'mrd_status': [
-            {'value': '', 'label': 'Unknown'},
             {'value': 'negative', 'label': 'Negative'},
             {'value': 'positive', 'label': 'Positive'},
         ],

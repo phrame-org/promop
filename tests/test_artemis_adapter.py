@@ -16,7 +16,10 @@ from omop_core.services.mappings import (
     CONCEPT_DRUG_EXPOSURE_FIELD, CONCEPT_EHR_TYPE, CONCEPT_TREATMENT_REGIMEN,
 )
 from omop_oncology.models import Episode, EpisodeEvent
-from tests.factories import ConceptFactory, DrugExposureFactory, PersonFactory, VocabularyFactory
+from tests.factories import (
+    ConceptFactory, DrugExposureFactory, ObservationFactory, PersonFactory,
+    VocabularyFactory,
+)
 
 
 pytestmark = pytest.mark.django_db
@@ -83,6 +86,68 @@ def test_legacy_mrd_outcome_becomes_line_mrd_status_fact():
     status = Observation.objects.get(
         person=person, observation_source_value='LOT-1-mrd-status')
     assert status.value_as_string == 'negative'
+    assert not Observation.objects.filter(
+        person=person, observation_source_value='LOT-1-outcome').exists()
+
+
+def test_non_mrd_materialization_preserves_existing_line_mrd_status():
+    _seed_writer_concepts()
+    person = PersonFactory()
+    exposure = DrugExposureFactory(
+        person=person, drug_exposure_start_date=date(2024, 1, 1),
+        drug_exposure_end_date=date(2024, 3, 1),
+    )
+    payload = _payload(person, exposure, outcome='Partial Response')
+    materialize_artemis_output(payload)
+    episode = Episode.objects.get(person=person, episode_number=1)
+    ObservationFactory(
+        person=person, observation_source_value='LOT-1-mrd-status',
+        observation_event_id=episode.episode_id, value_as_string='negative',
+    )
+    materialize_artemis_output(payload)
+    assert Observation.objects.filter(
+        person=person, observation_source_value='LOT-1-mrd-status',
+        value_as_string='negative', is_erroneous=False).exists()
+
+
+def test_materialization_without_outcome_preserves_existing_line_mrd_status():
+    _seed_writer_concepts()
+    person = PersonFactory()
+    exposure = DrugExposureFactory(
+        person=person, drug_exposure_start_date=date(2024, 1, 1),
+        drug_exposure_end_date=date(2024, 3, 1),
+    )
+    payload = _payload(person, exposure)
+    materialize_artemis_output(payload)
+    episode = Episode.objects.get(person=person, episode_number=1)
+    ObservationFactory(
+        person=person, observation_source_value='LOT-1-mrd-status',
+        observation_event_id=episode.episode_id, value_as_string='negative',
+    )
+    materialize_artemis_output(payload)
+    assert Observation.objects.filter(
+        person=person, observation_source_value='LOT-1-mrd-status',
+        value_as_string='negative', is_erroneous=False).exists()
+
+
+def test_legacy_mrd_outcome_preserves_existing_positive_status():
+    _seed_writer_concepts()
+    person = PersonFactory()
+    exposure = DrugExposureFactory(
+        person=person, drug_exposure_start_date=date(2024, 1, 1),
+        drug_exposure_end_date=date(2024, 3, 1),
+    )
+    materialize_artemis_output(_payload(person, exposure))
+    episode = Episode.objects.get(person=person, episode_number=1)
+    ObservationFactory(
+        person=person, observation_source_value='LOT-1-mrd-status',
+        observation_event_id=episode.episode_id, value_as_string='positive',
+    )
+    materialize_artemis_output(_payload(person, exposure, outcome='MRD'))
+    statuses = list(Observation.objects.filter(
+        person=person, observation_source_value='LOT-1-mrd-status',
+        is_erroneous=False).values_list('value_as_string', flat=True))
+    assert statuses == ['positive']
     assert not Observation.objects.filter(
         person=person, observation_source_value='LOT-1-outcome').exists()
 

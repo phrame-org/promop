@@ -143,20 +143,14 @@ def _later_target_line(later_therapies, legacy_observation_lines):
     return 3
 
 
-def _record_status_conflict(record_status, existing_status, person_id, line_number):
+def _record_status_conflict(record_status, line_number, *, flat_later_line):
     if _status_kind(record_status) in ('blank', 'negative'):
         return False
     if line_number < 3:
         return True
-    # A flat later status may belong to another later line; do not treat that
-    # line's positive status as a conflict for a different later line.
-    for (other_person_id, other_line), rows in existing_status.items():
-        if (other_person_id == person_id and other_line >= 3
-                and other_line != line_number
-                and any(_status_kind(value) not in ('blank', 'negative')
-                        for _pk, value, _event in rows)):
-            return False
-    return True
+    # A flat later status belongs to the first counted 3L+ line only; a
+    # different later line's legacy outcome is checked against its own status.
+    return line_number == flat_later_line
 
 
 def _existing_status_index(apps, alias, person_ids):
@@ -377,7 +371,8 @@ def _apply_legacy_mrd(apps, alias, person_ids, *, allocate_observations=True):
         for row in PatientRecord.objects.using(alias).filter(
                 person_id__in=obs_person_ids).values(
                 'person_id', 'first_line_mrd_status',
-                'second_line_mrd_status', 'later_mrd_status'):
+                'second_line_mrd_status', 'later_mrd_status',
+                'later_therapies'):
             record_statuses[row['person_id']] = row
 
     no_match = (
@@ -386,12 +381,16 @@ def _apply_legacy_mrd(apps, alias, person_ids, *, allocate_observations=True):
     )
     for obs, line_number in legacy_observations:
         observation_stats['observation_rows'] += 1
-        record_status = record_statuses.get(obs.person_id, {}).get(
+        record_row = record_statuses.get(obs.person_id, {})
+        record_status = record_row.get(
             'first_line_mrd_status' if line_number == 1 else
             'second_line_mrd_status' if line_number == 2 else
             'later_mrd_status')
+        flat_later_line = _later_target_line(
+            record_row.get('later_therapies'),
+            legacy_observation_lines.get(obs.person_id))
         if _record_status_conflict(
-                record_status, existing_status, obs.person_id, line_number):
+                record_status, line_number, flat_later_line=flat_later_line):
             observation_stats['observation_conflicts'] += 1
             continue
         rows = existing_status.get((obs.person_id, line_number), [])
