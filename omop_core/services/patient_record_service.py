@@ -347,7 +347,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 74
+DERIVATION_VERSION = 75
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -3884,6 +3884,51 @@ def _get_treatment_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     except Exception:
         pass
 
+    # Record-only legacy MRD migration may leave an unparented line-local
+    # status Observation when no Episode exists. Keep that answer readable on
+    # refresh without inventing therapy lines; other line fields still stay
+    # empty when no persisted episode exists.
+    from omop_core.services.mrd_status import normalize_mrd_status
+    unlinked_mrd: dict = {}
+    if snapshot is not None:
+        mrd_rows = [
+            row for row in snapshot.observations
+            if getattr(row, 'observation_event_id', None) is None
+            and (row.observation_source_value or '').startswith('LOT-')
+            and (row.observation_source_value or '').endswith('-mrd-status')
+        ]
+    else:
+        mrd_rows = list(
+            Observation.objects.filter(
+                person=person, is_erroneous=False, confidence__isnull=True,
+                observation_event_id__isnull=True,
+                observation_source_value__startswith='LOT-',
+                observation_source_value__endswith='-mrd-status',
+            ).order_by('observation_date', 'observation_id')
+        )
+    for row in sorted(
+            mrd_rows, key=lambda item: (
+                getattr(item, 'observation_date', None) or date.min,
+                getattr(item, 'observation_id', 0) or 0)):
+        src = row.observation_source_value or ''
+        try:
+            lot_n = int(src.split('-')[1])
+        except (IndexError, ValueError):
+            continue
+        try:
+            status = normalize_mrd_status(row.value_as_string)
+        except ValueError:
+            continue
+        if status:
+            unlinked_mrd[lot_n] = status
+    if 1 in unlinked_mrd:
+        data['first_line_mrd_status'] = unlinked_mrd[1]
+    if 2 in unlinked_mrd:
+        data['second_line_mrd_status'] = unlinked_mrd[2]
+    later_mrd_lots = sorted(k for k in unlinked_mrd if k >= 3)
+    if later_mrd_lots:
+        data['later_mrd_status'] = unlinked_mrd[later_mrd_lots[0]]
+
     # Deliberately leave all first-/second-/later-line fields absent when no
     # persisted episode exists.  refresh_patient_record clears those fields
     # first, so this also removes stale projections after an Episode is deleted.
@@ -4726,6 +4771,65 @@ def _get_treatment_data_from_episodes(person, data, episodes, drug_exposures, sn
     later_lots = sorted(k for k in lot_outcomes if k >= 3)
     if later_lots:
         data['later_outcome'] = lot_outcomes[later_lots[0]]
+
+    # ── Per-line MRD status from LOT-N-mrd-status Observations (#6151) ────
+    # Stored as a line-local Observation like intent/discontinuation, under
+    # the no-match concept (never LOINC 98847-0, the overall mrd_status code).
+    # A non-empty negative/positive status marks its line received for the
+    # refractory formula; its polarity is never a refractory outcome.
+    from omop_core.services.mrd_status import normalize_mrd_status
+    lot_mrd_statuses: dict = {}
+    mrd_obs = sorted(
+        (o for o in (snapshot.observations if snapshot else [])
+         if (o.observation_source_value or '').startswith('LOT-')
+         and (o.observation_source_value or '').endswith('-mrd-status')
+         and _belongs_to_lines(o, line_ids)),
+        key=lambda o: o.observation_date or date.min,
+    )
+    if not mrd_obs and not snapshot:
+        mrd_obs = (
+            Observation.objects
+            .filter(
+                Q(observation_event_id__isnull=True) | Q(observation_event_id__in=line_ids),
+                person=person,
+                is_erroneous=False,
+                confidence__isnull=True,
+                observation_source_value__startswith='LOT-',
+                observation_source_value__endswith='-mrd-status',
+            )
+            .order_by('observation_date')
+        )
+    for obs in mrd_obs:
+        src = obs.observation_source_value or ''
+        try:
+            lot_n = int(src.split('-')[1])
+        except (IndexError, ValueError):
+            continue
+        if not _of_counted_line(obs, lot_n):
+            continue
+        try:
+            status = normalize_mrd_status(obs.value_as_string)
+        except ValueError:
+            continue
+        if status:
+            lot_mrd_statuses[lot_n] = status  # ordered by date → latest wins
+
+    if 1 in lot_mrd_statuses:
+        data['first_line_mrd_status'] = lot_mrd_statuses[1]
+    if 2 in lot_mrd_statuses:
+        data['second_line_mrd_status'] = lot_mrd_statuses[2]
+    # The flat later slot is authored against the first counted 3L+ line
+    # (line 3 normally), so read it from that same line rather than borrowing
+    # another later line's status. Other later statuses stay per-line in
+    # later_therapies entries.
+    first_later_line = min(
+        (k for k in therapy_line_numbers if k >= 3), default=None)
+    if first_later_line in lot_mrd_statuses:
+        data['later_mrd_status'] = lot_mrd_statuses[first_later_line]
+    for line in data.get('later_therapies', []):
+        status = lot_mrd_statuses.get(line.get('lineNumber'))
+        if status:
+            line['mrd_status'] = status
 
     # ── Per-line progression dates from LOT-N-progression Observations ────
     lot_progression_dates: dict = {}

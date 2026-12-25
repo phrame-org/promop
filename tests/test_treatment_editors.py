@@ -304,7 +304,7 @@ def test_catalog_is_idempotent_and_has_disease_specific_outcomes(editor, catalog
     before = TherapyOutcome.objects.count()
     catalog.seed(apps, None)
     run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
-    assert TherapyOutcome.objects.count() == before == 8
+    assert TherapyOutcome.objects.count() == before == 7
     bc = client.get('/api/v1/therapy-outcomes/', {'disease': 'C9335'})
     mm = client.get('/api/v1/therapy-outcomes/', {'disease': 'C3242'})
     fl = client.get('/api/v1/therapy-outcomes/', {'disease': 'C3209'})
@@ -312,12 +312,13 @@ def test_catalog_is_idempotent_and_has_disease_specific_outcomes(editor, catalog
     mcl = client.get('/api/v1/therapy-outcomes/', {'disease': 'MCL'})
     unknown = client.get('/api/v1/therapy-outcomes/', {'disease': 'Unknown Disease'})
     assert {o['code'] for o in bc.data} == {'CR', 'PR', 'SD', 'PD'}
-    assert {o['code'] for o in mm.data} == {'CR', 'sCR', 'VGPR', 'PR', 'MR', 'MRD', 'SD', 'PD'}
+    assert {o['code'] for o in mm.data} == {'CR', 'sCR', 'VGPR', 'PR', 'MR', 'SD', 'PD'}
+    assert 'MRD' not in {o['code'] for o in mm.data}
     assert next(o for o in mm.data if o['code'] == 'MR') == {
         'code': 'MR', 'value': 'Minimal Response', 'label': 'Minimal Response (MR)'}
     for response in (fl, cll, mcl, unknown):
         assert {o['code'] for o in response.data} == {
-            'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD'}
+            'CR', 'sCR', 'VGPR', 'PR', 'SD', 'PD'}
     supportive = client.get('/api/v1/therapy-regimens/', {'disease': 'C3242', 'round': 'supportive_therapy'})
     assert supportive.status_code == 200
     assert any(r['code'] == 'ivig' for r in supportive.data)

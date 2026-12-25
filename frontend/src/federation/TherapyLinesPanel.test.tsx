@@ -44,7 +44,7 @@ describe('therapy lines editor', () => {
     const { store } = await setup({
       therapy_lines_count: '2',
       lines_of_therapy: [
-        { line: 1, episode_id: 11, regimen: 'VRd', outcome: 'Partial response', start_date: '2024-01-01' },
+        { line: 1, episode_id: 11, regimen: 'VRd', outcome: 'Partial response', mrd_status: 'negative', start_date: '2024-01-01' },
         { line: 2, episode_id: 12, regimen: 'Dara-Pd', start_date: '2024-06-01', end_date: '2024-10-01' },
       ],
     });
@@ -53,6 +53,7 @@ describe('therapy lines editor', () => {
 
     expect(screen.getByText(/Line 1:/)).toBeInTheDocument();
     expect(screen.getByText(/VRd/)).toBeInTheDocument();
+    expect(screen.getByText(/MRD: Negative/)).toBeInTheDocument();
     expect(screen.getByText(/2024-06-01 to 2024-10-01/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Add therapy line/i })).toBeInTheDocument();
   });

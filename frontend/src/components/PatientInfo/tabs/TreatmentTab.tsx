@@ -13,7 +13,7 @@ import SupportiveTherapyDialog from '../SupportiveTherapyDialog';
 import type { SupportiveTherapyCourse } from '@/api/supportiveTherapies';
 import { usePatientFormStore } from '@/federation/PatientFormContext';
 import { diseaseToDiseaseCode, lastRecordedTherapyLine, plannedTherapyRound } from '@/api/therapyContext';
-import { intentLabel, valueLabel } from '@/api/therapyLabels';
+import { intentLabel, mrdStatusLabel, valueLabel } from '@/api/therapyLabels';
 
 interface Props {
   formData: Record<string, unknown>;
@@ -181,6 +181,11 @@ export default function TreatmentTab({ formData, onChange, diseaseType, onRecord
                       {valueLabel(line.outcome) && (
                         <span className="ml-2 inline-block rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
                           {valueLabel(line.outcome)}
+                        </span>
+                      )}
+                      {mrdStatusLabel(line.mrd_status) && (
+                        <span className="ml-2 inline-block rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
+                          MRD: {mrdStatusLabel(line.mrd_status)}
                         </span>
                       )}
                     </p>

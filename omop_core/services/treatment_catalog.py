@@ -16,10 +16,13 @@ OUTCOMES = [
     ('VGPR', 'Very Good Partial Response', 'Very Good Partial Response (VGPR)'),
     ('PR', 'Partial Response', 'Partial Response (PR)'),
     ('MR', 'Minimal Response', 'Minimal Response (MR)'),
-    ('MRD', 'Minimal Residual Disease Negativity', 'Minimal Residual Disease (MRD) Negativity'),
     ('SD', 'Stable Disease', 'Stable Disease (SD)'),
     ('PD', 'Progressive Disease', 'Progressive Disease (PD)'),
 ]
+# Retired by cancerbot-org/cancerbot#6151: MRD is a separate per-line status,
+# not a treatment response. Old catalog rows stay readable only as legacy
+# outcome data; neither the catalog API nor new writes offer them.
+RETIRED_OUTCOME_CODES = frozenset({'MRD'})
 MM_ONLY_OUTCOMES = frozenset({'MR'})
 BC_OUTCOMES = frozenset({'CR', 'PR', 'SD', 'PD'})
 REFRACTORY_STATUSES = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory']
@@ -32,9 +35,9 @@ RETIRED_REFRACTORY_STATUSES = frozenset({'Multi-Refractory', 'multiRefractory'})
 #: Record inputs the refractory-status formula reads; a change to one of these
 #: makes an echoed legacy display recalculate instead of staying preserved.
 REFRACTORY_STATUS_INPUT_FIELDS = frozenset({
-    'first_line_therapy', 'first_line_outcome',
-    'second_line_therapy', 'second_line_outcome',
-    'later_therapy', 'later_outcome', 'therapy_lines_count',
+    'first_line_therapy', 'first_line_outcome', 'first_line_mrd_status',
+    'second_line_therapy', 'second_line_outcome', 'second_line_mrd_status',
+    'later_therapy', 'later_outcome', 'later_mrd_status', 'therapy_lines_count',
 })
 REFRACTORY_STATUS_RETIRED_ERROR = (
     'Multi-Refractory is no longer a supported treatment refractory status. '
@@ -120,7 +123,12 @@ def disease_filter(value, relation='disease'):
 def outcomes_for_disease(value):
     from omop_core.models import TherapyOutcome
     code = disease_code(value)
-    rows = TherapyOutcome.objects.filter(disease_filter(code, 'diseases') | Q(diseases__isnull=True)).distinct()
+    rows = (
+        TherapyOutcome.objects
+        .filter(disease_filter(code, 'diseases') | Q(diseases__isnull=True))
+        .exclude(code__in=RETIRED_OUTCOME_CODES)
+        .distinct()
+    )
     if rows.exists():
         return [{'code': row.code, 'value': row.value, 'label': row.title} for row in rows]
     return [

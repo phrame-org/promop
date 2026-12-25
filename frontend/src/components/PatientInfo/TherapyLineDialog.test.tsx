@@ -171,6 +171,7 @@ describe('TherapyLineDialog', () => {
       start_date: '2025-03-01',
       end_date: null,
       outcome: null,
+      mrd_status: null,
       intent: null,
       discontinuation_reason: null,
       progression_date: null,
@@ -181,6 +182,43 @@ describe('TherapyLineDialog', () => {
     const keys = Object.keys(body as Record<string, unknown>);
     expect(keys).not.toContain('episode_id');
     expect(keys).not.toContain('episode_concept');
+  });
+
+  it('sends the per-line MRD status separately from the outcome (#6151)', async () => {
+    open();
+    await addDrug('lenalidomide');
+    fireEvent.change(screen.getByLabelText(/^mrd status$/i), { target: { value: 'negative' } });
+    fireEvent.click(screen.getByRole('button', { name: /record line/i }));
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls.at(-1)!;
+    expect((body as { mrd_status: string; outcome: string | null }).mrd_status).toBe('negative');
+    expect((body as { outcome: string | null }).outcome).toBeNull();
+  });
+
+  it('keeps an existing MRD status when unchanged and clears it explicitly', async () => {
+    render(
+      <TherapyLineDialog
+        personId={262}
+        defaultLineNumber={1}
+        line={{ episode_id: 98, line: 1, start_date: '2025-01-01',
+          mrd_status: 'positive', drugs: [LENALIDOMIDE] }}
+        onClose={onClose}
+        onAuthored={onAuthored}
+      />,
+    );
+    const select = await screen.findByLabelText(/^mrd status$/i) as HTMLSelectElement;
+    expect(select.value).toBe('positive');
+    fireEvent.change(screen.getByLabelText(/^end date$/i), { target: { value: '2025-05-01' } });
+    fireEvent.click(screen.getByRole('button', { name: /update line/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    expect(mockPatch.mock.calls.at(-1)![1]).not.toHaveProperty('mrd_status');
+
+    mockPatch.mockClear();
+    fireEvent.change(screen.getByLabelText(/^mrd status$/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /update line/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    expect(mockPatch.mock.calls.at(-1)![1]).toMatchObject({ mrd_status: null });
   });
 
   it('sends the outcome value the server can code, not the display label', async () => {

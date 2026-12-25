@@ -4907,12 +4907,21 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 if hemonc_concept_id:
                                     therapy_lines[therapy_line]['hemonc_concept_id'] = hemonc_concept_id
                     
+                    # Legacy FHIR therapy-outcome extensions may still carry MRD.
+                    # MRD is a per-line status (#6151), never a new outcome.
+                    from omop_core.services.mrd_status import is_legacy_mrd_outcome
+                    for _therapy_line in therapy_lines.values():
+                        if is_legacy_mrd_outcome(_therapy_line.get('outcome')):
+                            _therapy_line['mrd_status'] = 'negative'
+                            _therapy_line['outcome'] = None
+
                     # Map therapy lines to first/second/later fields
                     first_line_therapy = None
                     first_line_date = None
                     first_line_start_date = None
                     first_line_end_date = None
                     first_line_outcome = None
+                    first_line_mrd_status = None
                     first_line_intent = None
                     first_line_discontinuation_reason = None
                     second_line_therapy = None
@@ -4920,6 +4929,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     second_line_start_date = None
                     second_line_end_date = None
                     second_line_outcome = None
+                    second_line_mrd_status = None
                     second_line_intent = None
                     second_line_discontinuation_reason = None
                     later_therapy = None
@@ -4927,6 +4937,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     later_start_date = None
                     later_end_date = None
                     later_outcome = None
+                    later_mrd_status = None
                     later_intent = None
                     later_discontinuation_reason = None
                     
@@ -4944,6 +4955,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         first_line_outcome = therapy_lines[1].get('outcome')
+                        first_line_mrd_status = therapy_lines[1].get('mrd_status')
                     
                     if 2 in therapy_lines:
                         second_line_therapy = therapy_lines[2]['regimen']
@@ -4959,6 +4971,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         second_line_outcome = therapy_lines[2].get('outcome')
+                        second_line_mrd_status = therapy_lines[2].get('mrd_status')
                     
                     # Map line 3 and 4 to "later" field (prioritize most recent)
                     if 4 in therapy_lines:
@@ -4975,6 +4988,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         later_outcome = therapy_lines[4].get('outcome')
+                        later_mrd_status = therapy_lines[4].get('mrd_status')
                     elif 3 in therapy_lines:
                         later_therapy = therapy_lines[3]['regimen']
                         if therapy_lines[3].get('start_date'):
@@ -4989,6 +5003,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             except (ValueError, TypeError, IndexError):
                                 pass
                         later_outcome = therapy_lines[3].get('outcome')
+                        later_mrd_status = therapy_lines[3].get('mrd_status')
                     
                     # Match therapy intent and discontinuation observations to therapy lines by date
                     for intent_obs in therapy_intent_observations:
@@ -5213,6 +5228,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                     end_date=lot_end,
                                     drug_exposure_ids=[_de.drug_exposure_id],
                                     outcome=lot_data.get('outcome'),
+                                    mrd_status=lot_data.get('mrd_status'),
                                     today=datetime.now().date(),
                                 )
                                 if _ep_result.created:
@@ -5693,6 +5709,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             'first_line_discontinuation_reason': first_line_discontinuation_reason,
                             'first_line_outcome': first_line_outcome,
                         })
+                        if first_line_mrd_status:
+                            _patch['first_line_mrd_status'] = first_line_mrd_status
                     if second_line_therapy:
                         _patch.update({
                             'second_line_therapy': second_line_therapy,
@@ -5703,6 +5721,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             'second_line_discontinuation_reason': second_line_discontinuation_reason,
                             'second_line_outcome': second_line_outcome,
                         })
+                        if second_line_mrd_status:
+                            _patch['second_line_mrd_status'] = second_line_mrd_status
                     if later_therapy:
                         _patch.update({
                             'later_therapy': later_therapy,
@@ -5713,6 +5733,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                             'later_discontinuation_reason': later_discontinuation_reason,
                             'later_outcome': later_outcome,
                         })
+                        if later_mrd_status:
+                            _patch['later_mrd_status'] = later_mrd_status
                     # Labs are now written to the OMOP Measurement table (FHIR-06/07/08)
                     # and derived into PatientRecord via refresh_patient_record (FHIR-09).
                     # Only fields not yet modelled in OMOP are patched directly below.
