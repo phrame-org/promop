@@ -38,6 +38,8 @@ from omop_core.services.mappings import (
 )
 from omop_core.services.source_vocabularies import (
     WEARABLE_DIRECT_DEVICE_VOCABULARIES, WEARABLE_HEALTH_STORE_VOCABULARIES,
+    WEARABLE_ENERGY_GROUP, WEARABLE_SLEEP_GROUP, preferred_wearable_devices,
+    WEARABLE_MIN_NIGHT_HOURS,
 )
 from omop_core.services.clinical_units import (
     BLOOD_COUNT_FIELDS,
@@ -5895,6 +5897,72 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         return {day: {device: max(totals.values()) for device, totals in devices.items()}
                 for day, devices in writers.items()}
 
+    # A day's total energy where no device reported one is one device's own
+    # active + basal. A device's newest day is not a day yet: it was synced part
+    # way through, so its energy so far is not the day's, and it is whole only
+    # once the device has sent a later day (#3365). Worked out over every row,
+    # before any device is chosen and before the window is cut.
+    active_by_device = _device_totals('active_energy', device_owner)
+    basal_by_device = _device_totals('basal_energy', device_owner)
+    newest_energy_day: dict[str, date] = {}
+    for by_device in (active_by_device, basal_by_device):
+        for day, devices in by_device.items():
+            for device in devices:
+                if device not in newest_energy_day or day > newest_energy_day[device]:
+                    newest_energy_day[device] = day
+
+    def _row_device(row):
+        _day, _val, source_value, table, type_concept_id = row
+        return _held_by(table, source_value, type_concept_id) or _UNHELD_DEVICE
+
+    def _devices_by_day(metric_key, ignored=frozenset()):
+        """``{day: devices}`` that reported the metric, a health store not beside a connected device.
+        *ignored* is ``{(day, device)}`` that do not count, for a store either."""
+        lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
+        days: dict[date, set] = {}
+        for row in rows_by_code.get(WEARABLE_FIELD_CODES[metric_key], []):
+            if lo <= row[1] <= hi:
+                devices = days.setdefault(row[0], set())
+                if (row[0], _row_device(row)) not in ignored:
+                    devices.add(_row_device(row))
+        for devices in days.values():
+            if devices & WEARABLE_DIRECT_DEVICE_VOCABULARIES:
+                devices -= WEARABLE_HEALTH_STORE_VOCABULARIES
+        return days
+
+    # A night too short to be one (``WEARABLE_MIN_NIGHT_HOURS``): that device's
+    # sleep figures of the day are not read.
+    lo, hi = WEARABLE_ARTIFACT_BOUNDS['sleep_duration']
+    short_nights = {
+        (row[0], _row_device(row))
+        for row in rows_by_code.get(WEARABLE_FIELD_CODES['sleep_duration'], [])
+        if lo <= row[1] <= hi and row[1] < WEARABLE_MIN_NIGHT_HOURS.get(_row_device(row), 0)}
+
+    # Sleep and energy: one device a day for the whole group (#3388's stores
+    # have already given way), in ``WEARABLE_DEVICE_PRIORITY`` order. The other
+    # devices' rows of that group and day are not read below.
+    chosen_by_headline: dict[str, dict[date, set]] = {}
+    for group, headline in ((WEARABLE_SLEEP_GROUP, 'sleep_duration'),
+                            (WEARABLE_ENERGY_GROUP, 'total_energy')):
+        ignored = short_nights if headline == 'sleep_duration' else frozenset()
+        reported = {metric: _devices_by_day(metric, ignored) for metric in group}
+        chosen = chosen_by_headline[headline] = {}
+        for day in set().union(*reported.values()):
+            present = set().union(*(days.get(day, set()) for days in reported.values()))
+            complete = set(reported[headline].get(day, set()))
+            if headline == 'total_energy':
+                complete |= {
+                    device for device in
+                    reported['active_energy'].get(day, set()) & reported['basal_energy'].get(day, set())
+                    if day != newest_energy_day.get(device)}
+            chosen[day] = preferred_wearable_devices(present, complete)
+        for metric in group:
+            code = WEARABLE_FIELD_CODES[metric]
+            if code in rows_by_code:
+                rows_by_code[code] = [
+                    row for row in rows_by_code[code]
+                    if row[0] not in chosen or _row_device(row) in chosen[row[0]]]
+
     steps_daily = _metric_daily('steps')
     active_daily = _metric_daily('active_minutes')
     rhr_daily = _metric_daily('resting_hr')
@@ -5919,22 +5987,6 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     # each one 30-day field: a day's sum or mean, then the mean over the days.
     extra_daily = {metric: _metric_daily(metric) for metric in _EXTRA_WEARABLE_FIELDS}
 
-    # A day's total energy where no device reported one: one device's own
-    # active + basal, the device with the larger sum standing for the day. The
-    # two halves are never taken from two devices, which would be a total nobody
-    # measured. A device's newest day is not a day yet: it was synced part way
-    # through, so its energy so far is not the day's, and it is whole only once
-    # the device has sent a later day (#3365). Worked out over every day, before
-    # the window is cut, so a device's newest day is the same whatever the window.
-    active_by_device = _device_totals('active_energy', device_owner)
-    basal_by_device = _device_totals('basal_energy', device_owner)
-    newest_energy_day: dict[str, date] = {}
-    for by_device in (active_by_device, basal_by_device):
-        for day, devices in by_device.items():
-            for device in devices:
-                if device not in newest_energy_day or day > newest_energy_day[device]:
-                    newest_energy_day[device] = day
-
     def _connected_only(devices):
         """A day's devices without the health stores, where a connected device has the day (#3388)."""
         if devices.keys() & WEARABLE_DIRECT_DEVICE_VOCABULARIES:
@@ -5948,7 +6000,7 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     for day in active_by_device.keys() & basal_by_device.keys():
         active, basal = _connected_only(active_by_device[day]), _connected_only(basal_by_device[day])
         paired = [active[device] + basal[device]
-                  for device in active.keys() & basal.keys()
+                  for device in active.keys() & basal.keys() & chosen_by_headline['total_energy'].get(day, set())
                   if day != newest_energy_day[device]]
         if paired:
             derived_energy[day] = max(paired)
