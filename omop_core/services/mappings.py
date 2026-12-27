@@ -248,7 +248,10 @@ THERAPY_LINE_PREFIXES = {
 THERAPY_LINE_FIELDS = frozenset(
     f'{prefix}_{suffix}'
     for prefix in THERAPY_LINE_PREFIXES.values()
-    for suffix in ('therapy', 'start_date', 'end_date', 'outcome', 'intent', 'discontinuation_reason')
+    for suffix in (
+        'therapy', 'start_date', 'end_date', 'outcome', 'mrd_status',
+        'intent', 'discontinuation_reason',
+    )
 )
 
 # OMOP concept IDs used by the sync service

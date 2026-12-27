@@ -166,12 +166,15 @@ _AUTHORABLE_LINE_FIELDS = {
     'first_line_therapy': (1, 'string', 'therapy'),
     'first_line_date': (1, 'date', 'start_date'),
     'first_line_outcome': (1, 'string', 'outcome'),
+    'first_line_mrd_status': (1, 'string', 'mrd_status'),
     'second_line_therapy': (2, 'string', 'therapy'),
     'second_line_date': (2, 'date', 'start_date'),
     'second_line_outcome': (2, 'string', 'outcome'),
+    'second_line_mrd_status': (2, 'string', 'mrd_status'),
     'later_therapy': (3, 'string', 'therapy'),
     'later_date': (3, 'date', 'start_date'),
     'later_outcome': (3, 'string', 'outcome'),
+    'later_mrd_status': (3, 'string', 'mrd_status'),
 }
 
 
@@ -208,6 +211,10 @@ def _therapy_line_options():
         ],
         'outcome': [
             {'value': value, 'label': label} for _key, value, label in OUTCOMES
+        ],
+        'mrd_status': [
+            {'value': 'negative', 'label': 'Negative'},
+            {'value': 'positive', 'label': 'Positive'},
         ],
     }
 

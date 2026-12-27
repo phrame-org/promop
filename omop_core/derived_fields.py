@@ -45,9 +45,9 @@ _OMOP_DERIVED_FIELDS = [
     # Treatment assertions and summaries. These are set from dated OMOP rows
     # below; clearing them prevents legacy PatientRecord patches surviving a
     # source deletion.
-    'first_line_outcome', 'first_line_intent', 'first_line_discontinuation_reason',
-    'second_line_outcome', 'second_line_intent', 'second_line_discontinuation_reason',
-    'later_outcome', 'later_intent', 'later_discontinuation_reason',
+    'first_line_outcome', 'first_line_mrd_status', 'first_line_intent', 'first_line_discontinuation_reason',
+    'second_line_outcome', 'second_line_mrd_status', 'second_line_intent', 'second_line_discontinuation_reason',
+    'later_outcome', 'later_mrd_status', 'later_intent', 'later_discontinuation_reason',
     'first_line_progression_date', 'second_line_progression_date', 'later_progression_date', 'pod24',
     'therapy_intent', 'reason_for_discontinuation', 'relapse_count',
     'treatment_refractory_status', 'washout_period_duration',

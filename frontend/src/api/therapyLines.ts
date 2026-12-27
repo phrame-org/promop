@@ -3,6 +3,7 @@ import type { AxiosInstance } from 'axios';
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { clientTimezoneHeaders } from '@/api/clientTimezone';
 import type { TherapyRegimen } from '@/types/therapy';
+import type { MrdStatus } from '@/types/patient';
 
 /** Which connection the therapy helpers talk through.
  *
@@ -52,6 +53,7 @@ export interface TherapyLinePayload {
   composition_unknown?: boolean;
   regimen_concept_id?: number | null;
   outcome?: string | null;
+  mrd_status?: MrdStatus | null;
   intent?: string | null;
   discontinuation_reason?: string | null;
   progression_date?: string | null;
@@ -72,6 +74,7 @@ export interface EditableTherapyLine {
   start_date?: string | null;
   end_date?: string | null;
   outcome?: string | null;
+  mrd_status?: MrdStatus | null;
   intent?: string | null;
   discontinuation_reason?: string | null;
   regimen?: string | null;

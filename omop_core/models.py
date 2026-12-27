@@ -18,6 +18,7 @@ from pgvector.django import VectorField
 
 from omop_core.services import source_labels, source_vocabularies
 from omop_core.services.authored_answers import AUTHORED_ANSWER_FORMULA_FIELDS
+from omop_core.services.mrd_status import MRD_STATUS_CHOICES
 
 
 # Person.year_of_birth values that mean "not known" rather than a birth year.
@@ -4131,6 +4132,10 @@ class PatientRecord(models.Model):
     first_line_start_date = models.DateField(blank=True, null=True, help_text="First Line Therapy Start Date")
     first_line_end_date = models.DateField(blank=True, null=True, help_text="First Line Therapy End Date")
     first_line_outcome = models.TextField(blank=True, null=True)
+    first_line_mrd_status = models.TextField(
+        blank=True, null=True, choices=MRD_STATUS_CHOICES,
+        help_text="Per-line MRD status (#6151): negative, positive, or blank Unknown. Not a treatment outcome.",
+    )
     first_line_intent = models.CharField(max_length=50, blank=True, null=True, help_text="First Line Therapy Intent (Adjuvant/Neoadjuvant/Metastatic)")
     first_line_discontinuation_reason = models.CharField(max_length=50, blank=True, null=True, help_text="First Line Reason for Discontinuation (Progression/Toxicity/Completion)")
     second_line_therapy = models.TextField(blank=True, null=True)
@@ -4138,6 +4143,10 @@ class PatientRecord(models.Model):
     second_line_start_date = models.DateField(blank=True, null=True, help_text="Second Line Therapy Start Date")
     second_line_end_date = models.DateField(blank=True, null=True, help_text="Second Line Therapy End Date")
     second_line_outcome = models.TextField(blank=True, null=True)
+    second_line_mrd_status = models.TextField(
+        blank=True, null=True, choices=MRD_STATUS_CHOICES,
+        help_text="Per-line MRD status (#6151): negative, positive, or blank Unknown. Not a treatment outcome.",
+    )
     second_line_intent = models.CharField(max_length=50, blank=True, null=True, help_text="Second Line Therapy Intent (Adjuvant/Neoadjuvant/Metastatic)")
     second_line_discontinuation_reason = models.CharField(max_length=50, blank=True, null=True, help_text="Second Line Reason for Discontinuation (Progression/Toxicity/Completion)")
     later_therapy = models.TextField(blank=True, null=True)
@@ -4218,6 +4227,10 @@ class PatientRecord(models.Model):
     later_start_date = models.DateField(blank=True, null=True, help_text="Later Line Therapy Start Date")
     later_end_date = models.DateField(blank=True, null=True, help_text="Later Line Therapy End Date")
     later_outcome = models.TextField(blank=True, null=True)
+    later_mrd_status = models.TextField(
+        blank=True, null=True, choices=MRD_STATUS_CHOICES,
+        help_text="Per-line MRD status (#6151): negative, positive, or blank Unknown. Not a treatment outcome.",
+    )
     later_intent = models.CharField(max_length=50, blank=True, null=True, help_text="Later Line Therapy Intent (Adjuvant/Neoadjuvant/Metastatic)")
     later_discontinuation_reason = models.CharField(max_length=50, blank=True, null=True, help_text="Later Line Reason for Discontinuation (Progression/Toxicity/Completion)")
     # Per-line progression dates and POD24 derivation
@@ -4904,6 +4917,27 @@ class PatientRecord(models.Model):
                 ),
                 name="patientrecord_longitude_range",
             ),
+            models.CheckConstraint(
+                check=(
+                    Q(first_line_mrd_status__isnull=True)
+                    | Q(first_line_mrd_status__in=['', 'negative', 'positive'])
+                ),
+                name="patientrecord_first_line_mrd_status_domain",
+            ),
+            models.CheckConstraint(
+                check=(
+                    Q(second_line_mrd_status__isnull=True)
+                    | Q(second_line_mrd_status__in=['', 'negative', 'positive'])
+                ),
+                name="patientrecord_second_line_mrd_status_domain",
+            ),
+            models.CheckConstraint(
+                check=(
+                    Q(later_mrd_status__isnull=True)
+                    | Q(later_mrd_status__in=['', 'negative', 'positive'])
+                ),
+                name="patientrecord_later_mrd_status_domain",
+            ),
         ]
 
     def __str__(self):
@@ -5068,11 +5102,19 @@ class PatientRecord(models.Model):
         # Refractory status: omop_core/services/refractory_status.py
         # (cancerbot#5650, aligned with CancerBot's formula).
         from omop_core.services.refractory_status import refractory_status_from_lines
-        self.treatment_refractory_status = refractory_status_from_lines(lines_count, (
-            (self.first_line_therapy, self.first_line_outcome),
-            (self.second_line_therapy, self.second_line_outcome),
-            (self.later_therapy, self.later_outcome),
-        ))
+        self.treatment_refractory_status = refractory_status_from_lines(
+            lines_count,
+            (
+                (self.first_line_therapy, self.first_line_outcome),
+                (self.second_line_therapy, self.second_line_outcome),
+                (self.later_therapy, self.later_outcome),
+            ),
+            mrd_statuses=(
+                self.first_line_mrd_status,
+                self.second_line_mrd_status,
+                self.later_mrd_status,
+            ),
+        )
         # An unrelated direct edit that echoed a legacy derived Multi-Refractory
         # display keeps that display until derivation/backfill runs, without
         # inventing an explicit override.

@@ -273,6 +273,12 @@ def lines_by_disease(person) -> list[dict]:
         legacy = {key[1]: value for key, value in observations.items() if key[0] is None} if (
             owner(line) == (primary.episode_id if primary else None)) else {}
         values = {**legacy, **own}
+        raw_mrd = values.get(f'LOT-{n}-mrd-status')
+        try:
+            from omop_core.services.mrd_status import normalize_mrd_status
+            mrd_status = normalize_mrd_status(raw_mrd)
+        except ValueError:
+            mrd_status = None
         return {
             'episode_id': line.episode_id,
             'line': n,
@@ -280,6 +286,7 @@ def lines_by_disease(person) -> list[dict]:
             'start_date': line.episode_start_date,
             'end_date': line.episode_end_date,
             'outcome': values.get(f'LOT-{n}-outcome'),
+            'mrd_status': mrd_status,
             'intent': values.get(f'LOT-{n}-intent'),
             'discontinuation_reason': values.get(f'LOT-{n}-discontinuation'),
         }

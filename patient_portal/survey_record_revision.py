@@ -225,8 +225,16 @@ def _lines_now(person, disease: str | None) -> dict[int, dict]:
         return {}  # a cancer the record does not have
     lines = {}
     for number, episode in _existing_lines(person, disease).items():
-        outcome = _line_observations(person, f'LOT-{number}-outcome', episode, primary).first()
-        progression = _line_observations(person, f'LOT-{number}-progression', episode, primary).first()
+        outcome = (
+            _line_observations(person, f'LOT-{number}-outcome', episode, primary)
+            .filter(is_erroneous=False)
+            .order_by('-observation_date', '-pk').first()
+        )
+        progression = (
+            _line_observations(person, f'LOT-{number}-progression', episode, primary)
+            .filter(is_erroneous=False)
+            .order_by('-observation_date', '-pk').first()
+        )
         lines[number] = {
             'episode': episode,
             'detail': getattr(episode, 'detail', None),

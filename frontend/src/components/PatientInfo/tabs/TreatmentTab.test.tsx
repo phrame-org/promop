@@ -72,6 +72,7 @@ const STRUCTURED_LINES = [
     start_date: '2025-01-01',
     end_date: '2025-03-01',
     outcome: 'Partial Response',
+    mrd_status: 'negative',
     intent: 'Curative',
     discontinuation_reason: null,
     drugs: [
@@ -119,6 +120,12 @@ describe('TreatmentTab', () => {
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
 
     expect(screen.getAllByText('Planned Therapies').length).toBeGreaterThan(0);
+  });
+
+  it('renders per-line MRD status', async () => {
+    renderTab({ person_id: 12, lines_of_therapy: STRUCTURED_LINES });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(screen.getByText('MRD: Negative')).toBeInTheDocument();
   });
 
   it('renders therapy lines with intent and outcome', async () => {

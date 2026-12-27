@@ -14,7 +14,7 @@ MR_ITEM = {
     'value': 'Minimal Response',
     'label': 'Minimal Response (MR)',
 }
-BASE_CODES = {'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD'}
+BASE_CODES = {'CR', 'sCR', 'VGPR', 'PR', 'SD', 'PD'}
 MM_CODES = BASE_CODES | {'MR'}
 BC_CODES = {'CR', 'PR', 'SD', 'PD'}
 
@@ -62,9 +62,10 @@ def api_client():
     return client
 
 
-def test_outcomes_constant_places_mr_between_pr_and_mrd():
+def test_outcomes_constant_places_mr_after_pr_and_has_no_mrd():
     codes = [code for code, _value, _label in OUTCOMES]
-    assert codes == ['CR', 'sCR', 'VGPR', 'PR', 'MR', 'MRD', 'SD', 'PD']
+    assert codes == ['CR', 'sCR', 'VGPR', 'PR', 'MR', 'SD', 'PD']
+    assert 'MRD' not in codes
     assert ('MR', 'Minimal Response', 'Minimal Response (MR)') in OUTCOMES
 
 
@@ -92,27 +93,28 @@ def test_seeded_catalog_scopes_mr_to_mm(disease, expected):
         assert 'MR' not in _codes(rows)
 
 
-def test_seeded_mm_catalog_orders_mr_between_pr_and_mrd():
+def test_seeded_mm_catalog_orders_mr_after_pr_and_has_no_mrd():
     _seed_catalogs()
 
     assert [row['code'] for row in outcomes_for_disease('C3242')] == [
-        'CR', 'sCR', 'VGPR', 'PR', 'MR', 'MRD', 'SD', 'PD',
+        'CR', 'sCR', 'VGPR', 'PR', 'MR', 'SD', 'PD',
     ]
     assert [row['code'] for row in outcomes_for_disease('C3209')] == [
-        'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD',
+        'CR', 'sCR', 'VGPR', 'PR', 'SD', 'PD',
     ]
 
 
 def test_migration_alone_seeds_the_full_catalog():
     run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
 
-    assert TherapyOutcome.objects.count() == 8
+    assert TherapyOutcome.objects.count() == 7
     assert _codes(outcomes_for_disease('C3242')) == MM_CODES
     assert _codes(outcomes_for_disease('C3209')) == BASE_CODES
     assert _codes(outcomes_for_disease('C9335')) == BC_CODES
     assert list(
         TherapyOutcome.objects.get(code='MR').diseases.values_list('code', flat=True)
     ) == ['C3242']
+    assert not TherapyOutcome.objects.filter(code='MRD').exists()
 
 
 def test_migration_seeds_mr_only_for_mm_and_is_idempotent():
@@ -122,7 +124,7 @@ def test_migration_seeds_mr_only_for_mm_and_is_idempotent():
     run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
     run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
 
-    assert TherapyOutcome.objects.count() == 8
+    assert TherapyOutcome.objects.count() == 7
     outcome = TherapyOutcome.objects.get(code='MR')
     assert outcome.value == 'Minimal Response'
     assert outcome.title == 'Minimal Response (MR)'
@@ -145,7 +147,7 @@ def test_migration_repairs_existing_mr_row():
     assert outcome.sort_order == 4
     assert list(outcome.diseases.values_list('code', flat=True)) == ['C3242']
     assert [row['code'] for row in outcomes_for_disease('C3242')] == [
-        'CR', 'sCR', 'VGPR', 'PR', 'MR', 'MRD', 'SD', 'PD',
+        'CR', 'sCR', 'VGPR', 'PR', 'MR', 'SD', 'PD',
     ]
 
 

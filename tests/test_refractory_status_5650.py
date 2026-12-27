@@ -16,6 +16,7 @@ from datetime import date
 
 import pytest
 
+from omop_core.services.mrd_status import LEGACY_MRD_OUTCOMES
 from omop_core.services.refractory_status import (
     LEVELS,
     NO_RESPONSE_OUTCOMES,
@@ -34,7 +35,8 @@ from tests.test_episode_service import _seed_episode_writer_concepts
 # spelling cross-product would be ~2M inputs per test. Spellings themselves are
 # covered by test_catalog_spellings_are_all_recognised.
 OUTCOME_VALUES = [None, '', *(code for code, _, _ in CATALOG),
-                  *(value for code, value, _ in CATALOG if code in {'SD', 'PD', 'MRD', 'CR'})]
+                  *(value for code, value, _ in CATALOG if code in {'SD', 'PD', 'CR'}),
+                  *sorted(LEGACY_MRD_OUTCOMES)]
 THERAPIES = [None, 'VRd']
 COUNTS = [None, 0, 1, 2, 3, 5]
 SLOT = list(itertools.product(THERAPIES, OUTCOME_VALUES))
@@ -57,11 +59,13 @@ def _received(count, slots):
 
 
 def test_catalog_spellings_are_all_recognised():
-    # The refractory and MRD sets must cover every catalog spelling of SD, PD
-    # and MRD, or a stored value/label would silently count as a response.
+    # SD and PD must be recognised in every catalog spelling, and the retired
+    # MRD outcome spellings must remain non-response markers. MRD is no longer
+    # a catalog outcome.
     by_code = {code: {code, value, label} for code, value, label in CATALOG}
+    assert 'MRD' not in by_code
     assert by_code['SD'] | by_code['PD'] <= REFRACTORY_OUTCOMES
-    assert by_code['MRD'] <= NO_RESPONSE_OUTCOMES
+    assert LEGACY_MRD_OUTCOMES <= NO_RESPONSE_OUTCOMES
 
 
 def test_levels_drop_multi_refractory():

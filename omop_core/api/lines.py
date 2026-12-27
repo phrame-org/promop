@@ -106,7 +106,8 @@ def lines_of_therapy(obj, concept_cache=None):
 
     def _line(n, regimen, cid, prov_field, comp, start, end,
               outcome, intent, disc, progression_date=None,
-              later_aggregate=False, origin_override=None, comp_class=None):
+              mrd_status=None, later_aggregate=False, origin_override=None,
+              comp_class=None):
         # Prefer a per-line origin (later_therapies carries one per 3L+ line);
         # else the field-level `therapy_ids_provenance` origin.
         origin = origin_override or _prov(prov_field, 'origin')
@@ -146,6 +147,7 @@ def lines_of_therapy(obj, concept_cache=None):
             'start_date': _iso(start),
             'end_date': _iso(end),
             'outcome': outcome,
+            'mrd_status': mrd_status,
             'intent': intent,
             'discontinuation_reason': disc,
             'progression_date': _iso(progression_date),
@@ -163,6 +165,7 @@ def lines_of_therapy(obj, concept_cache=None):
             obj.first_line_outcome, obj.first_line_intent,
             obj.first_line_discontinuation_reason,
             progression_date=obj.first_line_progression_date,
+            mrd_status=obj.first_line_mrd_status,
             comp_class=obj.first_line_therapy_type_ids))
     if obj.second_line_therapy or obj.second_line_therapy_id:
         lines.append(_line(
@@ -172,6 +175,7 @@ def lines_of_therapy(obj, concept_cache=None):
             obj.second_line_outcome, obj.second_line_intent,
             obj.second_line_discontinuation_reason,
             progression_date=obj.second_line_progression_date,
+            mrd_status=obj.second_line_mrd_status,
             comp_class=obj.second_line_therapy_type_ids))
 
     # 3L+ lines: iterate the authoritative per-line `later_therapies` list,
@@ -200,6 +204,12 @@ def lines_of_therapy(obj, concept_cache=None):
             line_nums = [None] * len(later_therapies)
         for i, lt in enumerate(later_therapies):
             line_no = line_nums[i] if line_nums[i] is not None else (3 + i)
+            if 'mrd_status' in lt:
+                mrd_status = lt.get('mrd_status')
+            elif line_no == 3:
+                mrd_status = obj.later_mrd_status
+            else:
+                mrd_status = None
             lines.append(_line(
                 line_no, lt.get('therapy') or obj.later_therapy,
                 aligned_ids[i], 'later_therapy_ids',
@@ -207,6 +217,7 @@ def lines_of_therapy(obj, concept_cache=None):
                 obj.later_outcome, obj.later_intent,
                 obj.later_discontinuation_reason,
                 progression_date=lt.get('progression_date'),
+                mrd_status=mrd_status,
                 later_aggregate=True,
                 origin_override=lt.get('origin'),
                 comp_class=obj.later_therapy_type_ids))
@@ -225,6 +236,7 @@ def lines_of_therapy(obj, concept_cache=None):
                     obj.later_component_ids, obj.later_start_date or obj.later_date, obj.later_end_date,
                     obj.later_outcome, obj.later_intent,
                     obj.later_discontinuation_reason,
+                    mrd_status=obj.later_mrd_status if i == 0 else None,
                     later_aggregate=True,
                     comp_class=obj.later_therapy_type_ids))
         elif obj.later_therapy:
@@ -233,6 +245,7 @@ def lines_of_therapy(obj, concept_cache=None):
                 obj.later_component_ids, obj.later_start_date, obj.later_end_date,
                 obj.later_outcome, obj.later_intent,
                 obj.later_discontinuation_reason,
+                mrd_status=obj.later_mrd_status,
                 later_aggregate=True,
                 comp_class=obj.later_therapy_type_ids))
     return lines
