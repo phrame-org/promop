@@ -1153,3 +1153,21 @@ def test_a_short_oura_night_is_treated_as_missing(world, oura_hours, other, expe
     assert [d['value'] for d in days] == ([] if expected is None else [expected])
     if expected is None:
         assert record.deep_sleep_hours_avg_30d is None
+
+
+def test_a_health_store_has_the_night_an_oura_ring_barely_saw(world):
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    from omop_core.services.patient_record_service import refresh_patient_record
+    w = world
+    concept = ConceptFactory(concept_name='sleep_duration', concept_code=WEARABLE_FIELD_CODES['sleep_duration'],
+                             vocabulary=VocabularyFactory(vocabulary_id='phrame-wearable'),
+                             domain=DomainFactory(domain_id='Measurement'))
+    for vocabulary, source, hours in (('Oura', 'oura_sleep', 0.5), ('Apple', 'hk_sleep', 8.0)):
+        hold(w, vocabulary, source, table='measurement')
+        measurement(w, concept.concept_id, DAY, value=hours, source=source, type_id=WEARABLE_TYPE_CONCEPT_ID)
+    refresh_patient_record(w['person'])
+    record = PatientRecord.objects.get(person=w['person'])
+
+    assert float(record.sleep_duration_hours_avg_30d) == 8.0
+    day, = get(w, 'staff', 'sleep_duration_hours_avg_30d').json()['days']
+    assert day['value'] == 8.0

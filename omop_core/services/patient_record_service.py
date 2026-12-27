@@ -5915,13 +5915,16 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
         _day, _val, source_value, table, type_concept_id = row
         return _held_by(table, source_value, type_concept_id) or _UNHELD_DEVICE
 
-    def _devices_by_day(metric_key):
-        """``{day: devices}`` that reported the metric, a health store not beside a connected device."""
+    def _devices_by_day(metric_key, ignored=frozenset()):
+        """``{day: devices}`` that reported the metric, a health store not beside a connected device.
+        *ignored* is ``{(day, device)}`` that do not count, for a store either."""
         lo, hi = WEARABLE_ARTIFACT_BOUNDS[metric_key]
         days: dict[date, set] = {}
         for row in rows_by_code.get(WEARABLE_FIELD_CODES[metric_key], []):
             if lo <= row[1] <= hi:
-                days.setdefault(row[0], set()).add(_row_device(row))
+                devices = days.setdefault(row[0], set())
+                if (row[0], _row_device(row)) not in ignored:
+                    devices.add(_row_device(row))
         for devices in days.values():
             if devices & WEARABLE_DIRECT_DEVICE_VOCABULARIES:
                 devices -= WEARABLE_HEALTH_STORE_VOCABULARIES
@@ -5941,12 +5944,11 @@ def _get_wearable_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
     chosen_by_headline: dict[str, dict[date, set]] = {}
     for group, headline in ((WEARABLE_SLEEP_GROUP, 'sleep_duration'),
                             (WEARABLE_ENERGY_GROUP, 'total_energy')):
-        reported = {metric: _devices_by_day(metric) for metric in group}
+        ignored = short_nights if headline == 'sleep_duration' else frozenset()
+        reported = {metric: _devices_by_day(metric, ignored) for metric in group}
         chosen = chosen_by_headline[headline] = {}
         for day in set().union(*reported.values()):
             present = set().union(*(days.get(day, set()) for days in reported.values()))
-            if headline == 'sleep_duration':
-                present = {device for device in present if (day, device) not in short_nights}
             complete = set(reported[headline].get(day, set()))
             if headline == 'total_energy':
                 complete |= {

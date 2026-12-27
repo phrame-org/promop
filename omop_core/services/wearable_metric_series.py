@@ -389,6 +389,29 @@ def _is_chosen(chosen: dict | None, side: str, day, device: str) -> bool:
     return device in chosen[side].get(day, (device,))
 
 
+def _short_nights(person, metric: str, owner: dict) -> dict:
+    """``{side: {(device, day)}}`` for a sleep metric: the nights too short to be
+    one (``WEARABLE_MIN_NIGHT_HOURS``). Empty sets for any other metric."""
+    short = {side: set() for side in _SIDES}
+    if metric not in WEARABLE_SLEEP_GROUP:
+        return short
+    for device, days in _daily_by_source(person, 'sleep_duration', owner).items():
+        for day, entry in days.items():
+            for side in _SIDES:
+                if entry[side]['n'] and entry[side]['total'] < WEARABLE_MIN_NIGHT_HOURS.get(device, 0):
+                    short[side].add((device, day))
+    return short
+
+
+def _covered_but(by_source: dict, short: dict) -> dict:
+    """``_covered``, not counting a device's short night: a health store does not give way to it."""
+    return _covered({
+        device: {day: {side: _empty_side() if (device, day) in short[side] else entry[side]
+                       for side in _SIDES}
+                 for day, entry in days.items()}
+        for device, days in by_source.items()})
+
+
 def _chosen_devices(person, metric: str, owner: dict) -> dict | None:
     """``{side: {day: devices}}`` a sleep or energy day is read from, as the
     derivation chooses it (``preferred_wearable_devices``); None for any other
@@ -400,10 +423,11 @@ def _chosen_devices(person, metric: str, owner: dict) -> dict | None:
          if metric in group), (None, None))
     if group is None:
         return None
+    short = _short_nights(person, metric, owner)
     reported = {}
     for part in group:
         raw = _daily_by_source(person, part, owner)
-        reported[part] = _yield_stores(raw, _covered(raw))[0]
+        reported[part] = _yield_stores(raw, _covered_but(raw, short))[0]
     sums = {}
     if headline == 'total_energy':
         sums = _device_sums(person, headline, owner)[0]
@@ -423,13 +447,10 @@ def _chosen_devices(person, metric: str, owner: dict) -> dict | None:
             for day, sides in days.items():
                 if side in sides:
                     complete.setdefault(day, set()).add(device)
-        if headline == 'sleep_duration':
-            # A night too short to be one is not read; a day left with no
-            # device keeps its empty choice, so none of it is shown.
-            for device, days in reported[headline].items():
-                for day, entry in days.items():
-                    if entry[side]['n'] and entry[side]['total'] < WEARABLE_MIN_NIGHT_HOURS.get(device, 0):
-                        present.get(day, set()).discard(device)
+        # A night too short to be one is not read; a day left with no device
+        # keeps its empty choice, so none of it is shown.
+        for device, day in short[side]:
+            present.setdefault(day, set()).discard(device)
         chosen[side] = {day: preferred_wearable_devices(devices, complete.get(day, set()))
                         for day, devices in present.items()}
     return chosen
@@ -528,7 +549,7 @@ def _metric_days(person, metric: str, chosen: dict | None = None) -> tuple[dict,
     """
     owner = source_devices(person)
     raw = _daily_by_source(person, metric, owner)
-    covered = _covered(raw)
+    covered = _covered_but(raw, _short_nights(person, metric, owner))
     by_source, left_out = _yield_stores(raw, covered)
     sums, unpaired = _device_sums(person, metric, owner)
     sums, beside = _yield_stores(sums, covered, whole=False)
