@@ -488,9 +488,9 @@ def test_each_device_has_its_own_total_energy_line(world):
         ('Garmin', 'Garmin (active + basal)', 2200, 2),
         ('Oura', 'Oura Ring', 2600, 0),          # its reported total, not its 2200 of halves
         ('Whoop', 'WHOOP', 2900, 0)]
-    # the stored value is still one device's day, the largest: a derived line adds nothing to it
-    assert [d['value'] for d in body['days']] == [2900, 2900]
-    assert counted_mean(body['days']) == stored == 2900
+    # the stored value is one device's day, Oura's ahead of the others
+    assert [d['value'] for d in body['days']] == [2600, 2600]
+    assert counted_mean(body['days']) == stored == 2600
     # the rows behind Garmin's line are listed, though no merged day is derived
     codes = {group['concept_code'] for group in body['groups']}
     assert {WEARABLE_FIELD_CODES['active_energy'], WEARABLE_FIELD_CODES['basal_energy']} <= codes
@@ -551,7 +551,7 @@ def test_a_derived_day_is_one_devices_own_active_plus_basal(world):
     assert day['rows'] == 2
 
 
-def test_the_device_with_the_larger_sum_stands_day_by_day(world):
+def test_the_preferred_device_stands_whichever_sum_is_larger(world):
     w = world
     row = energy(w)
     devices(w, Oura=OURA, Garmin=GARMIN)
@@ -564,8 +564,8 @@ def test_the_device_with_the_larger_sum_stands_day_by_day(world):
     close(row, GARMIN[0])
     stored = stored_total(w)
     body = get(w, 'staff', FIELD).json()
-    assert [d['value'] for d in body['days']] == [2600, 2400]
-    assert counted_mean(body['days']) == stored == 2500
+    assert [d['value'] for d in body['days']] == [2000, 2400]        # Oura's both days
+    assert counted_mean(body['days']) == stored == 2200
 
 
 def test_two_devices_with_one_half_each_are_not_a_day(world):
@@ -1052,3 +1052,104 @@ def test_a_health_stores_sum_is_no_day_beside_a_connected_devices_total(world):
     assert [d['value'] for d in body['days']] == [2500] and stored == 2500
     assert [s['source'] for s in body['sources']] == ['Whoop']
     assert body['superseded'] == [{'source': 'Apple', 'label': 'Apple Health', 'days': 1}]
+
+
+# -- one device a day for sleep and for energy -------------------------------
+
+@pytest.mark.parametrize('held, expected', [
+    (('Oura', 'AppleWatch', 'Whoop', 'Garmin'), 'Oura'),
+    (('AppleWatch', 'Whoop', 'Garmin'), 'AppleWatch'),
+    (('Whoop', 'Garmin'), 'Whoop'),
+    (('Garmin', 'Apple'), 'Garmin'),
+])
+def test_a_days_energy_is_the_first_device_in_the_priority_order(world, held, expected):
+    w = world
+    row = energy(w)
+    # The later in the order, the larger: the order decides, not the size.
+    totals = {'Oura': 2000, 'AppleWatch': 2100, 'Whoop': 2200, 'Garmin': 2300, 'Apple': 2400}
+    for vocabulary in held:
+        code = f'{vocabulary}_total'
+        devices(w, **{vocabulary: (code,)})
+        row('total_energy', DAY, totals[vocabulary], code)
+    stored = stored_total(w)
+    day, = get(w, 'staff', FIELD).json()['days']
+    assert day['value'] == stored == totals[expected]
+
+
+def test_a_preferred_device_with_no_total_that_day_gives_way_to_one_with(world):
+    """Oura sent active energy alone: the day's energy, all of it, is Garmin's."""
+    w = world
+    row = energy(w)
+    devices(w, Oura=('oura_active_energy',), Garmin=GARMIN)
+    row('active_energy', DAY, 900, 'oura_active_energy')
+    pair(row, DAY, 400, 1800, GARMIN)
+    close(row, GARMIN[0])
+    close(row, 'oura_active_energy')
+    stored = stored_total(w)
+    record = PatientRecord.objects.get(person=w['person'])
+
+    assert stored == 2200
+    day, = get(w, 'staff', FIELD).json()['days']
+    assert day['value'] == 2200
+    # the newest day has no total from anyone and is Oura's; the one before is Garmin's
+    assert float(record.active_energy_per_day_30d) == pytest.approx((400 + 1) / 2)
+
+
+def test_a_nights_sleep_figures_all_come_from_one_device(world):
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    from omop_core.services.patient_record_service import refresh_patient_record
+    w = world
+    domain = DomainFactory(domain_id='Measurement')
+    local = VocabularyFactory(vocabulary_id='phrame-wearable')
+    nights = {'oura_': (6.0, 0.4, 7.5), 'whoop_': (8.0, 1.4, 9.0)}
+    metrics = ('sleep_duration', 'sleep_deep_duration', 'sleep_time_in_bed')
+    for n, metric in enumerate(metrics):
+        concept = ConceptFactory(concept_name=metric, concept_code=WEARABLE_FIELD_CODES[metric],
+                                 vocabulary=local, domain=domain)
+        for prefix, values in nights.items():
+            source = prefix + metric
+            hold(w, {'oura_': 'Oura', 'whoop_': 'Whoop'}[prefix], source, table='measurement')
+            measurement(w, concept.concept_id, DAY, value=values[n], source=source,
+                        type_id=WEARABLE_TYPE_CONCEPT_ID)
+    refresh_patient_record(w['person'])
+    record = PatientRecord.objects.get(person=w['person'])
+
+    assert [float(record.sleep_duration_hours_avg_30d), float(record.deep_sleep_hours_avg_30d),
+            float(record.time_in_bed_hours_avg_30d)] == [6.0, 0.4, 7.5]
+    for field, value in (('sleep_duration_hours_avg_30d', 6.0), ('deep_sleep_hours_avg_30d', 0.4),
+                         ('time_in_bed_hours_avg_30d', 7.5)):
+        day, = get(w, 'staff', field).json()['days']
+        assert day['value'] == value
+
+
+@pytest.mark.parametrize('oura_hours, other, expected', [
+    (2.9, True, 8.0),        # too short: the next device has the night
+    (3.0, True, 3.0),        # long enough: Oura's
+    (2.9, False, None),      # too short and no other device: no night at all
+])
+def test_a_short_oura_night_is_treated_as_missing(world, oura_hours, other, expected):
+    from omop_core.services.mappings import WEARABLE_TYPE_CONCEPT_ID
+    from omop_core.services.patient_record_service import refresh_patient_record
+    w = world
+    domain = DomainFactory(domain_id='Measurement')
+    local = VocabularyFactory(vocabulary_id='phrame-wearable')
+    nights = {'Oura': (oura_hours, 0.5)}
+    if other:
+        nights['Whoop'] = (8.0, 1.4)
+    for n, metric in enumerate(('sleep_duration', 'sleep_deep_duration')):
+        concept = ConceptFactory(concept_name=metric, concept_code=WEARABLE_FIELD_CODES[metric],
+                                 vocabulary=local, domain=domain)
+        for vocabulary, values in nights.items():
+            source = f'{vocabulary.lower()}_{metric}'
+            hold(w, vocabulary, source, table='measurement')
+            measurement(w, concept.concept_id, DAY, value=values[n], source=source,
+                        type_id=WEARABLE_TYPE_CONCEPT_ID)
+    refresh_patient_record(w['person'])
+    record = PatientRecord.objects.get(person=w['person'])
+
+    stored = record.sleep_duration_hours_avg_30d
+    days = get(w, 'staff', 'sleep_duration_hours_avg_30d').json()['days']
+    assert (None if stored is None else float(stored)) == expected
+    assert [d['value'] for d in days] == ([] if expected is None else [expected])
+    if expected is None:
+        assert record.deep_sleep_hours_avg_30d is None
