@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone as dt_timezone
+from types import SimpleNamespace
 from typing import NamedTuple
 
 from django.utils import timezone
@@ -257,13 +258,17 @@ def _group(rows) -> list[list]:
     group whose longest member covers most of it. A device that recorded a
     session in pieces has every piece in that group. Recordings of one device
     that overlap each other are never one workout, nor is one of the same
-    device as the group's longest (two runs back to back).
+    device as the group's longest (two runs back to back). Garmin names each
+    activity deliberately, so its pieces join one group only when they are the
+    same activity: a run and a strength session stay two.
     """
     groups: list[list] = []
     for row in sorted(rows, key=lambda w: (-w.duration_minutes, w.source != GARMIN, w.start, w.pk)):
         fits = [g for g in groups
                 if g[0].source != row.source and _same_workout(g[0], row)
-                and not any(m.source == row.source and _overlaps(m, row) for m in g)]
+                and not any(m.source == row.source and (
+                    _overlaps(m, row) or (row.source == GARMIN and m.activity_type != row.activity_type))
+                    for m in g)]
         if fits:
             max(fits, key=lambda g: _covered_minutes(g[0], row)).append(row)
         else:
@@ -271,8 +276,33 @@ def _group(rows) -> list[list]:
     return groups
 
 
-#: How much of a group's longest recording Garmin's must be to speak for the session.
-GARMIN_LEADS = 0.5
+#: How much of a group's longest recording another must be to speak for the session.
+SPEAKS_FOR_SESSION = 0.5
+
+
+def _joined(pieces):
+    """One recording from a device's pieces of a session: totals added, the rest as recorded."""
+    if len(pieces) == 1:
+        return pieces[0]
+    first_piece = min(pieces, key=lambda w: (w.start, w.pk or 0))
+
+    def total(name):
+        values = [getattr(w, name) for w in pieces if getattr(w, name) is not None]
+        return round(sum(values), 3) if values else None
+
+    rated = [w for w in pieces if w.avg_heart_rate is not None]
+    peaks = [w.max_heart_rate for w in pieces if w.max_heart_rate is not None]
+    return SimpleNamespace(
+        source=first_piece.source, external_id=first_piece.external_id, pk=first_piece.pk,
+        activity_type=first_piece.activity_type,
+        title=next((w.title for w in sorted(pieces, key=lambda w: w.start) if w.title), ''),
+        start=first_piece.start, end=max(w.end for w in pieces),
+        duration_minutes=total('duration_minutes'),
+        distance_km=total('distance_km'), active_energy_kcal=total('active_energy_kcal'),
+        avg_heart_rate=(round(sum(w.avg_heart_rate * w.duration_minutes for w in rated)
+                              / sum(w.duration_minutes for w in rated), 1) if rated else None),
+        max_heart_rate=max(peaks) if peaks else None,
+    )
 
 
 def _metric_count(w) -> int:
@@ -284,17 +314,18 @@ def _metric_count(w) -> int:
 def _merged(group) -> dict:
     """One workout from a group: every device, the superset of the figures.
 
-    Where Garmin recorded the session (not just a part of it) its times, name
-    and figures stand, and other devices fill only what it lacks. Otherwise the
+    Where Garmin recorded the session (not just a part of it, its pieces
+    counted together) its times, name and figures stand, and other devices fill only what it lacks. Otherwise the
     longest recording gives the times, the highest figure wins, and the
     activity is named by the recording with the most figures.
     """
     ordered = sorted(group, key=lambda w: (-w.duration_minutes, w.source, w.pk))
-    enough = GARMIN_LEADS * ordered[0].duration_minutes
-    garmin = next((w for w in ordered if w.source == GARMIN and w.duration_minutes >= enough), None)
-    if garmin is not None:
-        ordered.remove(garmin)
-        ordered.insert(0, garmin)
+    enough = SPEAKS_FOR_SESSION * ordered[0].duration_minutes
+    pieces = [w for w in ordered if w.source == GARMIN]
+    garmin = None
+    if pieces and sum(w.duration_minutes for w in pieces) >= enough:
+        garmin = _joined(pieces)
+        ordered = [garmin] + [w for w in ordered if w.source != GARMIN]
     lead = ordered[0]
 
     def first(name):
@@ -306,7 +337,8 @@ def _merged(group) -> dict:
         values = [getattr(w, name) for w in ordered if getattr(w, name) is not None]
         return max(values) if values else None
 
-    richest = sorted(ordered, key=lambda w: (w is not garmin, -_metric_count(w)))     # stable: the longest first among equals
+    # A short piece never names the session. Stable: the longest first among equals.
+    richest = sorted(ordered, key=lambda w: (w is not garmin, w.duration_minutes < enough, -_metric_count(w)))
     kind = next((w.activity_type for w in richest if w.activity_type != 'other'), 'other')
     sources = []
     for w in ordered:
