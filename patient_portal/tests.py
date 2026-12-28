@@ -37019,9 +37019,10 @@ class OpenWearablesEndpointTest(TestCase):
         self.assertEqual((one['source'], one['id'], one['duration_minutes']), ('Garmin', 'Garmin:g1', 45.0))
         self.assertEqual([s['source'] for s in one['sources']], ['Garmin', 'Apple', 'Oura'])
         self.assertEqual([s['source_label'] for s in one['sources']], ['Garmin', 'Apple Health', 'Oura Ring'])
-        # The superset: the highest distance, energy and max heart rate, the longest's average, any title.
+        # Garmin recorded the session, so its figures stand over Oura's higher max (#3416);
+        # the title it lacks comes from another device.
         self.assertEqual((one['distance_km'], one['active_energy_kcal'], one['avg_heart_rate'],
-                          one['max_heart_rate'], one['title']), (7.1, 480.0, 151.0, 181.0, 'Morning run'))
+                          one['max_heart_rate'], one['title']), (7.1, 480.0, 151.0, 178.0, 'Morning run'))
 
     def test_a_figure_only_the_shorter_recording_has_is_kept(self):
         [one] = self._workout_rows(

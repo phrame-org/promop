@@ -164,3 +164,82 @@ def test_sessions_that_do_not_overlap_or_share_a_device_stay_apart():
     # Same device, overlapping: two sessions, never one.
     twin = _row('Whoop', 'w2', 'running', at(7, 10), at(7, 50))
     assert len(workouts._group([morning, twin])) == 2
+
+
+def _at(h, m):
+    return datetime(2026, 12, 16, h, m, tzinfo=tz.utc)
+
+
+def test_a_device_that_recorded_a_session_in_pieces_is_merged_whole():
+    rows = [
+        _row('Oura', 'o', 'padel', _at(10, 0), _at(11, 30)),
+        _row('Whoop', 'w1', 'paddle_tennis', _at(10, 0), _at(10, 35)),
+        _row('Whoop', 'w2', 'padel', _at(11, 0), _at(11, 20)),
+        _row('Garmin', 'g', 'paddelball', _at(11, 0), _at(11, 20), active_energy_kcal=100.0),
+    ]
+    [group] = workouts._group(rows)
+    merged = workouts._merged(group)
+    # Garmin recorded only a part, so the longest recording still gives the times.
+    assert (merged['source'], merged['duration_minutes']) == ('Oura', 90.0)
+    assert sorted(s['source'] for s in merged['sources']) == ['Garmin', 'Oura', 'Whoop']
+
+
+def test_garmin_takes_precedence_over_a_shorter_recording():
+    garmin = _row('Garmin', 'g', 'paddelball', _at(10, 0), _at(11, 30), title='Padel',
+                  active_energy_kcal=400.0, max_heart_rate=140.0)
+    whoop = _row('Whoop', 'w', 'padel', _at(10, 20), _at(11, 0), active_energy_kcal=500.0,
+                 avg_heart_rate=110.0, max_heart_rate=160.0)
+    [group] = workouts._group([whoop, garmin])
+    merged = workouts._merged(group)
+    assert (merged['source'], merged['activity_type'], merged['duration_minutes']) == ('Garmin', 'paddelball', 90.0)
+    assert (merged['active_energy_kcal'], merged['max_heart_rate']) == (400.0, 140.0)
+    assert merged['avg_heart_rate'] == 110.0          # Garmin had none
+
+
+def test_garmin_takes_precedence_over_a_somewhat_longer_recording():
+    garmin = _row('Garmin', 'g', 'padel', _at(10, 5), _at(11, 0), active_energy_kcal=300.0)
+    oura = _row('Oura', 'o', 'tennis', _at(10, 0), _at(11, 10), active_energy_kcal=450.0)
+    merged = workouts._merged(workouts._group([oura, garmin])[0])
+    assert (merged['source'], merged['activity_type'], merged['active_energy_kcal']) == ('Garmin', 'padel', 300.0)
+    assert merged['start'] == '2026-12-16T10:05:00Z'
+
+
+def test_overlapping_recordings_of_one_device_stay_apart_under_a_longer_one():
+    rows = [
+        _row('Oura', 'o', 'padel', _at(10, 0), _at(12, 0)),
+        _row('Whoop', 'w1', 'padel', _at(10, 0), _at(11, 0)),
+        _row('Whoop', 'w2', 'running', _at(10, 30), _at(11, 30)),
+    ]
+    assert sorted(len(g) for g in workouts._group(rows)) == [1, 2]
+
+
+def test_garmins_pieces_of_a_session_are_added_up():
+    rows = [
+        _row('Whoop', 'w', 'padel', _at(10, 0), _at(11, 30), active_energy_kcal=600.0),
+        _row('Garmin', 'g1', 'padel', _at(10, 0), _at(10, 44), active_energy_kcal=300.0,
+             avg_heart_rate=100.0, max_heart_rate=140.0),
+        _row('Garmin', 'g2', 'padel', _at(10, 46), _at(11, 30), active_energy_kcal=260.0,
+             avg_heart_rate=120.0, max_heart_rate=150.0),
+    ]
+    [group] = workouts._group(rows)
+    merged = workouts._merged(group)
+    assert (merged['id'], merged['duration_minutes']) == ('Garmin:g1', 88.0)
+    assert (merged['start'], merged['end']) == ('2026-12-16T10:00:00Z', '2026-12-16T11:30:00Z')
+    assert (merged['active_energy_kcal'], merged['avg_heart_rate'], merged['max_heart_rate']) == (560.0, 110.0, 150.0)
+
+
+def test_two_different_garmin_activities_under_one_long_session_both_stay():
+    rows = [
+        _row('Oura', 'o', 'walking', _at(10, 0), _at(13, 0)),
+        _row('Garmin', 'g1', 'running', _at(10, 0), _at(11, 35), active_energy_kcal=800.0),
+        _row('Garmin', 'g2', 'strength_training', _at(12, 0), _at(12, 45), active_energy_kcal=300.0),
+    ]
+    assert sorted(len(g) for g in workouts._group(rows)) == [1, 2]
+
+
+def test_a_short_piece_does_not_name_the_session():
+    rows = [
+        _row('Oura', 'o', 'padel', _at(10, 0), _at(11, 30), active_energy_kcal=600.0),
+        _row('Whoop', 'w', 'running', _at(10, 0), _at(10, 10), active_energy_kcal=50.0, avg_heart_rate=100.0),
+    ]
+    assert workouts._merged(workouts._group(rows)[0])['activity_type'] == 'padel'
