@@ -77,6 +77,13 @@ _VOCABULARIES = [
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
          vocabulary_concept_id=0),
+    # Locally-authored residual therapy-class concept (#4459). Same quarantine
+    # rules as the other HK-* vocabularies.
+    dict(vocabulary_id='HK-Drug',
+         vocabulary_name='HealthKey local drug quarantine',
+         vocabulary_reference='https://healthkey.ai',
+         vocabulary_version='1.0',
+         vocabulary_concept_id=0),
     dict(vocabulary_id='Episode',
          vocabulary_name='OMOP Episode',
          vocabulary_reference='OMOP generated',
@@ -112,6 +119,7 @@ _DOMAINS = [
     dict(domain_id='Observation',  domain_name='Observation',    domain_concept_id=0),
     dict(domain_id='Metadata',     domain_name='Metadata',       domain_concept_id=0),
     dict(domain_id='Gender',       domain_name='Gender',          domain_concept_id=0),
+    dict(domain_id='Drug',         domain_name='Drug',            domain_concept_id=0),
 ]
 
 _CONCEPT_CLASSES = [
@@ -130,6 +138,7 @@ _CONCEPT_CLASSES = [
     dict(concept_class_id='Context-dependent',   concept_class_name='Context-dependent',    concept_class_concept_id=0),
     dict(concept_class_id='Answer',              concept_class_name='Answer',               concept_class_concept_id=0),
     dict(concept_class_id='Observable Entity',   concept_class_name='Observable Entity',    concept_class_concept_id=0),
+    dict(concept_class_id='Component Class',     concept_class_name='Component Class',      concept_class_concept_id=0),
 ]
 
 
@@ -489,6 +498,11 @@ _CONCEPTS = [
     # migration 0410 so a test database has it.
     _c(2_100_007_904, 'Takes concomitant medication', 'Observation',
        'HK-Observation', 'Clinical Observation', None, 'hko:concomitant-medication',
+       source='HealthKey'),
+    # Residual Other Chemotherapy bucket (#4459). Duplicated from migration 0428
+    # so a test database has it.
+    _c(2_100_010_000, 'Other Chemotherapy', 'Drug',
+       'HK-Drug', 'Component Class', None, 'hkd:other-chemotherapy',
        source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
