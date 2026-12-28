@@ -242,22 +242,37 @@ def _same_workout(longest, row) -> bool:
     return covered > 0 and covered >= MERGE_OVERLAP * min(longest.duration_minutes, row.duration_minutes)
 
 
+def _overlaps(a, b) -> bool:
+    return min(a.end, b.end) > max(a.start, b.start)
+
+
+def _covered_minutes(longest, row) -> float:
+    return (min(longest.end, row.end) - max(longest.start, row.start)).total_seconds() / 60.0
+
+
 def _group(rows) -> list[list]:
     """Rows grouped so one session recorded by several devices is one group.
 
-    Two rows of the same source are never one workout (two runs back to
-    back); a row joins the first group whose longest member it overlaps.
+    The longest recordings are placed first, and each other one joins the
+    group whose longest member covers most of it. A device that recorded a
+    session in pieces has every piece in that group. Recordings of one device
+    that overlap each other are never one workout, nor is one of the same
+    device as the group's longest (two runs back to back).
     """
     groups: list[list] = []
-    for row in sorted(rows, key=lambda w: (w.start, w.pk)):
-        for group in groups:
-            longest = max(group, key=lambda w: w.duration_minutes)
-            if all(m.source != row.source for m in group) and _same_workout(longest, row):
-                group.append(row)
-                break
+    for row in sorted(rows, key=lambda w: (-w.duration_minutes, w.source != GARMIN, w.start, w.pk)):
+        fits = [g for g in groups
+                if g[0].source != row.source and _same_workout(g[0], row)
+                and not any(m.source == row.source and _overlaps(m, row) for m in g)]
+        if fits:
+            max(fits, key=lambda g: _covered_minutes(g[0], row)).append(row)
         else:
             groups.append([row])
     return groups
+
+
+#: How much of a group's longest recording Garmin's must be to speak for the session.
+GARMIN_LEADS = 0.5
 
 
 def _metric_count(w) -> int:
@@ -267,21 +282,31 @@ def _metric_count(w) -> int:
 
 
 def _merged(group) -> dict:
-    """One workout from a group: the longest member's times, every device, the superset of the figures.
+    """One workout from a group: every device, the superset of the figures.
 
-    The activity is named by the recording with the most figures (the longest on a tie).
+    Where Garmin recorded the session (not just a part of it) its times, name
+    and figures stand, and other devices fill only what it lacks. Otherwise the
+    longest recording gives the times, the highest figure wins, and the
+    activity is named by the recording with the most figures.
     """
     ordered = sorted(group, key=lambda w: (-w.duration_minutes, w.source, w.pk))
+    enough = GARMIN_LEADS * ordered[0].duration_minutes
+    garmin = next((w for w in ordered if w.source == GARMIN and w.duration_minutes >= enough), None)
+    if garmin is not None:
+        ordered.remove(garmin)
+        ordered.insert(0, garmin)
     lead = ordered[0]
 
     def first(name):
         return next((getattr(w, name) for w in ordered if getattr(w, name) not in (None, '')), None)
 
     def highest(name):
+        if garmin is not None and getattr(garmin, name) is not None:
+            return getattr(garmin, name)
         values = [getattr(w, name) for w in ordered if getattr(w, name) is not None]
         return max(values) if values else None
 
-    richest = sorted(ordered, key=lambda w: -_metric_count(w))     # stable: the longest first among equals
+    richest = sorted(ordered, key=lambda w: (w is not garmin, -_metric_count(w)))     # stable: the longest first among equals
     kind = next((w.activity_type for w in richest if w.activity_type != 'other'), 'other')
     sources = []
     for w in ordered:
@@ -309,7 +334,8 @@ def listing(person, now=None) -> dict:
     """``{"workouts": [...]}``: the person's sessions of the last 90 days, newest first.
 
     A session more than one device recorded is one entry (``sources`` names
-    every device; ``source`` is the one with the longest recording). The
+    every device; ``source`` is Garmin where it recorded the session, else the
+    one with the longest recording). The
     stored rows stay one per device, so a sync read again changes nothing here.
     """
     from omop_core.models import WearableWorkout

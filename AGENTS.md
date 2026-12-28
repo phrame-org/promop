@@ -1621,6 +1621,10 @@ sentence on what the section's numbers show and two or three specific, doable re
   `GET /api/v1/patient-records/<id>/workouts/` (web session, as `wearable-summaries/`) and
   `GET /api/v1/sdk/users/<user_id>/workouts/` (phone token, as `wearable-summary/`). Only sessions synced after
   this shipped are listed; a past sync is read again to fill them in.
+  **One session is one entry** (`workouts.listing`; the stored rows stay one per device): a recording
+  at least half inside a longer one of another device joins it, several pieces from one device included,
+  and overlapping recordings of one device stay apart. Where Garmin's recording is at least half as long
+  as the longest, its times, name and figures stand and the others fill what it lacks (#3416).
 - **Workout tips** (#3359, `omop_core/services/workout_insights.py`, `WorkoutInsights.tsx`): above the
   Workouts list, a panel written by Claude from the sessions themselves: the pattern of the last 30 days, the
   last three days (today and the two before), and up to four typed tips (`do_more`, `ease_off`, `keep_up`,
