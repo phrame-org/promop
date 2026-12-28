@@ -195,6 +195,19 @@ def test_migrate_builds_an_empty_database(empty_database):
             ('Other', 'Other', 'other', 4),
         ]
 
+        # #4459: the fixed local Other Chemotherapy class concept is minted by
+        # 0428 on a fresh non-test migrate as well.
+        other_chemo = conn.execute(
+            'SELECT concept_id, concept_name, domain_id, vocabulary_id, '
+            'concept_class_id, standard_concept, source FROM concept '
+            'WHERE vocabulary_id = %s AND concept_code = %s',
+            ('HK-Drug', 'hkd:other-chemotherapy'),
+        ).fetchone()
+        assert other_chemo == (
+            2100010000, 'Other Chemotherapy', 'Drug', 'HK-Drug',
+            'Component Class', None, 'HealthKey',
+        )
+
         # #2864: ER/PR tiers and HER2-low are present on a fresh install.
         er_titles = {
             title for (title,) in conn.execute(
