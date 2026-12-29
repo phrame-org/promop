@@ -45,20 +45,13 @@ def normalize_unit(value):
     return _SPELLINGS.get(text.casefold())
 
 
-def canonical_from_pair(value, unit):
-    """Return ``(recognised, canonical)`` for a stored pair.
+def converted_from_pair(value, unit):
+    """Return ``(recognised, converted)`` for a hemoglobin pair, **unrounded**.
 
-    ``recognised`` is False when this slice cannot convert the unit (mmol/L) or
-    the value is not numeric. Callers must not invent a g/dL number then: the
-    pair is preserved as a legacy fact but cannot satisfy a threshold.
-
-    A missing unit means the default g/dL, the unit every canonical value is
-    recorded in. A clear (``value is None``) is recognised and normalises to
-    ``None`` whatever the unit says.
-
-    The result is quantised to ``CANONICAL_QUANTUM`` with half-up rounding, the
-    same rounding the database applies, so the value the caller projects is
-    exactly the value stored in ``hemoglobin_g_dl``.
+    Threshold comparisons read this, not the one-decimal canonical column: a
+    result stored as 10.0 g/dL but converted from 99.99 g/L is 9.999 g/dL and
+    still below CRAB's anemia threshold. A missing unit means the default
+    g/dL; an unsupported unit is refused.
     """
     if value is None:
         return True, None
@@ -69,10 +62,28 @@ def canonical_from_pair(value, unit):
     if factor is None:
         return False, None
     try:
-        canonical = (Decimal(str(value)) * factor).quantize(
-            CANONICAL_QUANTUM, rounding=ROUND_HALF_UP,
-        )
+        converted = Decimal(str(value)) * factor
     except (InvalidOperation, TypeError, ValueError):
+        return False, None
+    if not converted.is_finite():
+        return False, None
+    return True, converted
+
+
+def canonical_from_pair(value, unit):
+    """Return ``(recognised, canonical)`` for a stored pair.
+
+    The canonical read-model is quantised to ``CANONICAL_QUANTUM`` with half-up
+    rounding, the same rounding the database applies, so the value the caller
+    projects is exactly the value stored in ``hemoglobin_g_dl``. Clinical
+    thresholds use ``converted_from_pair`` instead.
+    """
+    recognised, converted = converted_from_pair(value, unit)
+    if not recognised or converted is None:
+        return recognised, None
+    try:
+        canonical = converted.quantize(CANONICAL_QUANTUM, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
         return False, None
     if not canonical.is_finite():
         return False, None
@@ -102,3 +113,21 @@ def same_number(left, right):
 
 #: canonical field -> (source value field, source unit field)
 SOURCE_PAIRS = {CANONICAL_FIELD: (PAIR_FIELD, UNIT_FIELD)}
+
+
+def bound_from_pair(value, unit):
+    """Return ``(recognised, bound)`` for a **reference bound**, unrounded.
+
+    A bound is not stored in the value column, so the one-decimal quantum of
+    ``canonical_from_pair`` would throw away the precision a strict delta needs
+    (an LLN of 13.04 g/dL with 11.0 g/dL is more than 2 below; 13.0 is not).
+    The unit is read the same way as the value's.
+    """
+    recognised, bound = converted_from_pair(value, unit)
+    if not recognised or bound is None:
+        return recognised, None
+    if bound <= 0:
+        # A 0 is a "not given" placeholder in OMOP loads, and a zero ULN
+        # would make every result hypercalcaemic (#3101 review).
+        return False, None
+    return True, bound

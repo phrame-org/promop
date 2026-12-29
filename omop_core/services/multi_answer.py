@@ -4,17 +4,37 @@ One rule for every write path: accept a JSON list or the legacy comma string,
 trim, deduplicate in order, fold the retired spellings into the curated ones,
 and refuse only a *new* answer that is neither configured nor already stored.
 """
-import re
 
 #: The list-valued direct fields whose wire form this module owns. A field
 #: added here must also get its descriptor entry (`write_descriptor`); the
 #: option source stays the caller's (curated descriptor options or FieldChoice).
-FIELDS = frozenset({'protein_expressions', 'breast_tumor_location'})
+FIELDS = frozenset({'protein_expressions', 'breast_tumor_location', 'distant_metastasis_sites'})
+
+#: The answer that cannot sit beside any other answer of its field (#3069).
+#: ``None`` asserts that no site is involved; a set holding it and a site says
+#: neither, so the write is refused rather than one answer silently winning.
+EXCLUSIVE_ANSWER = {'distant_metastasis_sites': 'None'}
+
+
+class AnswerConflict(ValueError):
+    """Two answers of one field that cannot both be true."""
+
+
+def is_exclusive(choice, exclusive):
+    """Whether a FieldChoice stands for the field's exclusive answer."""
+    for text in (choice.display, choice.code, choice.stored_value):
+        if str(text or '').strip().casefold() == exclusive.casefold():
+            return True
+    return False
 
 #: The single-answer fields whose value must be one curated choice. They are
 #: not list fields: a stored value is already the answer, and a comma-joined
 #: pair such as "Left, Right" is not the "Bilateral" answer.
-SINGLE_FIELDS = frozenset({'breast_tumor_laterality', 'bone_lesions'})
+SINGLE_FIELDS = frozenset({
+    'breast_tumor_laterality', 'bone_lesions',
+    # The two independent pregnancy/breastfeeding self-assessments (#3065).
+    'pregnancy_status', 'breastfeeding_status',
+})
 
 #: Spellings older clients and the seeded ProteinExpression vocabulary still
 #: serve, folded into the curated FieldChoice displays.
@@ -34,11 +54,13 @@ _POLARITY = {
     'neg': '-ve',
     'absent': '-ve',
 }
-_IMPORTED_FORM = re.compile(r'^(?P<label>[^:]+):\s*(?P<answer>.+)$')
 
 
 def _answer(part):
     """The curated spelling of one answer, or None when it is empty."""
+    if part is None:
+        # A null list item is missing input, never the answer "None" (#3069).
+        return None
     text = str(part).strip()
     if not text:
         return None
@@ -46,20 +68,21 @@ def _answer(part):
         if text.startswith(old):
             text = new + text[len(old):]
             break
-    match = _IMPORTED_FORM.match(text)
-    if match:
-        label = match.group('label').strip()
-        token = match.group('answer').strip().casefold()
-        if token in _POLARITY:
-            text = f'{label} {_POLARITY[token]}'
+    # Split by hand: a pattern with an open-ended gap after the colon backtracks
+    # over every space of an uploaded value (CodeQL py/polynomial-redos, #3421).
+    label, _, answer = text.partition(':')
+    polarity = _POLARITY.get(answer.strip().casefold())
+    if label and polarity:
+        text = f'{label.strip()} {polarity}'
     return text
 
 
-def normalise(value, *, options=(), stored=''):
+def normalise(value, *, options=(), stored='', field=None):
     """The comma-joined stored form of *value*, or None for a clear.
 
     ``options`` is the configured answer set; empty means the caller has no
     vocabulary to validate against, so the answers are accepted as supplied.
+    ``field`` applies that field's exclusivity rule (``EXCLUSIVE_ANSWER``).
     """
     if value is None:
         return None
@@ -71,6 +94,11 @@ def normalise(value, *, options=(), stored=''):
             answers.append(text)
     if not answers:
         return None
+    exclusive = EXCLUSIVE_ANSWER.get(field)
+    if exclusive and len(answers) > 1:
+        if any(answer.casefold() == exclusive.casefold() for answer in answers):
+            raise AnswerConflict(
+                f'{exclusive} cannot be selected together with another answer')
     known = {str(option) for option in (options or ()) if str(option)}
     stored_set = {part.strip() for part in str(stored or '').split(',') if part.strip()}
     if known:

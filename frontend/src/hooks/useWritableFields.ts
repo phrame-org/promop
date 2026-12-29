@@ -57,6 +57,10 @@ export interface FieldDescriptor {
   canonical?: string;
   /** computed */
   inputs?: string[];
+  /** Patient-facing copy for a computed value with no editable inputs:
+   *  `known` accompanies a recorded value, `unknown` accompanies Unknown.
+   *  `reason` stays integrator copy and is only a fallback when this is absent. */
+  patient_copy?: { known?: string; unknown?: string };
   /** selectable */
   qualifies?: string;
   /** The curated unit choices for a field that stores its unit beside the
@@ -80,6 +84,13 @@ export interface FieldDescriptor {
     omop_table?: string;
     endpoint?: string;
     concept_id?: number;
+    /** The concept's code, e.g. LOINC 8867-4, so a `/min` unit can read bpm
+     *  only for a heart rate (#3140). A curated mapping row emits it as
+     *  `concept_code`; the built-in recipes use `code`. */
+    code?: string;
+    concept_code?: string;
+    vocabulary?: string;
+    display?: string;
     type_concept_id?: number;
     source_value?: string;
     unit?: string | null;

@@ -5,6 +5,7 @@ export default function BooleanControl({
   disabled,
   onChange,
   triState = false,
+  unknownLabel = 'Unknown',
   trueLabel = 'Yes',
   falseLabel = 'No',
   ariaLabel,
@@ -13,6 +14,8 @@ export default function BooleanControl({
   disabled?: boolean;
   onChange: (v: boolean | null) => void;
   triState?: boolean;
+  /** Label for the third state of a tri-state boolean (default "Unknown"). */
+  unknownLabel?: string;
   /** Reviewed wording for the two answers (#5601). */
   trueLabel?: string;
   falseLabel?: string;
@@ -38,7 +41,7 @@ export default function BooleanControl({
       options={[
         { value: "true", label: trueLabel },
         { value: "false", label: falseLabel },
-        ...(triState ? [{ value: "unknown", label: "Unknown" }] : []),
+        ...(triState ? [{ value: "unknown", label: unknownLabel }] : []),
       ]}
       onChange={(v) => {
         if (v === null || v === "" || v === "unknown") return onChange(null);

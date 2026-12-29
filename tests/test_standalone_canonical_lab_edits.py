@@ -25,6 +25,8 @@ CANONICAL = {
     'serum_creatinine_mg_dl': Decimal('1.25'),
     'albumin_g_dl': Decimal('3.4'),
     'serum_calcium_mg_dl': Decimal('9.8'),
+    'ionized_calcium_mg_dl': Decimal('5.0'),
+    'albumin_corrected_serum_calcium_mg_dl': Decimal('9.8'),
     'bilirubin_total_mg_dl': Decimal('1.2'),
     'anc_thousand_per_ul': Decimal('1.5'),
     'alc_thousand_per_ul': Decimal('0.9'),
@@ -78,7 +80,7 @@ def test_a_native_canonical_write_retires_a_pending_hemoglobin_pair(staff):
         RecordRevision.objects.filter(
             patient_record=record, changed_by='system').order_by('field')
     ] == [
-        ('hemoglobin_level', '120.00', '9.50'),
+        ('hemoglobin_level', '120.00000', '9.50000'),
         ('hemoglobin_level_units', 'G/L', 'G/DL'),
     ]
 

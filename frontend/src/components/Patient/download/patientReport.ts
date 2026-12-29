@@ -14,12 +14,13 @@
  */
 import { clinicalClient, clinicalUrl } from '@/api/clinicalTransport';
 import { formatShortDate } from '@/lib/format';
+import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 import type { EditableTherapyLine } from '@/api/therapyLines';
 import type { SupportiveTherapyCourse } from '@/api/supportiveTherapies';
 import type { FieldDescriptor } from '@/hooks/useWritableFields';
 import { TAB_LAYOUT } from './tabLayout.generated';
 import type { TabLayoutSection } from './tabLayoutTypes';
-import { intentLabel, valueLabel } from '@/api/therapyLabels';
+import { intentLabel, mrdStatusLabel, valueLabel } from '@/api/therapyLabels';
 import { displayUnitLabel } from '@/federation/unitPresentation';
 
 export type DiseaseType = 'breast' | 'lymphoma' | 'myeloma' | 'cll' | 'mcl' | 'other';
@@ -159,8 +160,16 @@ const TRI_STATE_FIELDS = new Set([
   'hepatic_adequacy_status',
   'haematological_adequacy_status',
   // Derived verdicts: a stored NULL is "not assessed", not a missing row.
+  // The report prints "Insufficient information" for these two (#2908).
   'meets_crab',
   'meets_slim',
+  // A diagnosis-derived flag: no recorded cancer is Unknown, not No (#2739).
+  'plasma_cell_leukemia',
+  // Computed from pregnancy_status and breastfeeding_status (#3065): an
+  // unanswered or Unknown answer is Unknown, not "neither".
+  'no_pregnancy_or_lactation_status',
+  // User-entered yes/no/unknown answer (#5651).
+  'measurable_disease_iwcll',
 ]);
 
 /** Fields a tab renders outside a ClinicalField, placed where the tab puts them. */
@@ -191,8 +200,10 @@ function layoutSections(
           // A stored NULL is the third state of a tri-state answer: "no known
           // answer", whether the patient picked Unknown or never answered. A
           // report that omitted it would read as if the question were out of
-          // scope (#2830). An absent key (undefined) still omits the row.
-          ? 'Unknown'
+          // scope (#2830). An absent key (undefined) still omits the row. A
+          // derived verdict that was never assessed / stayed open prints the
+          // distinct label instead of a patient's Unknown (#2908).
+          ? unresolvedVerdictLabel(name) ?? 'Unknown'
           : formatValue(raw, opts.answerLabels?.[name]);
         if (value !== null) fields.push({ label: relabel(record, name, label), value });
         fields.push(...(extra?.after?.[name] ?? []));
@@ -320,10 +331,11 @@ export function buildPatientReport(input: {
       lines.length ? {
         title: 'Lines of Therapy',
         table: {
-          columns: ['Line', 'Regimen', 'Intent', 'Start', 'End', 'Outcome', 'Reason stopped'],
+          columns: ['Line', 'Regimen', 'Intent', 'Start', 'End', 'Outcome', 'MRD', 'Reason stopped'],
           rows: [...lines].sort((a, b) => a.line - b.line).map((l) => [
             String(l.line), l.regimen || 'Unnamed regimen', intentLabel(l.intent) || '', date(l.start_date),
-            l.end_date ? date(l.end_date) : 'Present', valueLabel(l.outcome) || '', valueLabel(l.discontinuation_reason) || '',
+            l.end_date ? date(l.end_date) : 'Present', valueLabel(l.outcome) || '',
+            mrdStatusLabel(l.mrd_status) || '', valueLabel(l.discontinuation_reason) || '',
           ]),
         },
       } : null,

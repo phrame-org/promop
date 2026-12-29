@@ -301,11 +301,7 @@ def test_legacy_descriptor_is_not_narrowed_by_shared_form_restrictions():
     expected_inputs = {
         'measurable_disease_imwg': [
             'monoclonal_protein_serum', 'monoclonal_protein_urine',
-            'kappa_flc', 'lambda_flc',
-        ],
-        'measurable_disease_iwcll': [
-            'alc_thousand_per_ul', 'largest_lymph_node_size',
-            'splenomegaly', 'hepatomegaly',
+            'kappa_flc', 'lambda_flc', 'kappa_lambda_ratio',
         ],
         'metastatic_status': ['distant_metastasis_stage'],
         'renal_adequacy_status': ['date_of_birth', 'gender', 'serum_creatinine_mg_dl',
@@ -316,6 +312,12 @@ def test_legacy_descriptor_is_not_narrowed_by_shared_form_restrictions():
         assert legacy[name]['kind'] == 'computed', name
         assert legacy[name]['writable'] is False, name
         assert shared[name]['inputs'] == inputs, name
+    # cancerbot-org/cancerbot#5651: iwCLL is a patient-entered answer, not a
+    # computed derivation.
+    iwcll = shared['measurable_disease_iwcll']
+    assert iwcll['kind'] == 'direct'
+    assert iwcll['writable'] is True
+    assert iwcll['tri_state'] is True
     # #5666: the two derived negatives are explicit answers, not computed
     # columns, and keep their source input list for the editor.
     for name, inputs in (
@@ -724,6 +726,72 @@ def test_the_plain_descriptor_is_field_only_and_the_envelope_is_opt_in():
     read_only = reader.get(url, {'person_id': record.person_id}).data
     assert '__descriptor__' not in read_only
     assert not any(entry['writable'] for entry in read_only.values())
+
+
+def test_read_only_shared_form_descriptor_scopes_outcome_options_to_disease(monkeypatch):
+    import patient_portal.api.views as views
+
+    record = PatientRecordFactory(disease='Follicular Lymphoma')
+    client = _client()
+    monkeypatch.setattr(views, '_caller_may_write_patient', lambda request, person_id: False)
+
+    data = client.get(
+        DESCRIPTOR_URL, {'person_id': record.person_id},
+        HTTP_X_PATIENT_FORM='1',
+    ).data
+
+    assert data['later_outcome']['writable'] is False
+    assert data['later_outcome']['read_only_for_caller'] is True
+    values = {option['value'] for option in data['later_outcome']['options']}
+    assert 'Minimal Response' not in values
+    assert 'Partial Response' in values
+
+    # An unrelated caller gets the deployment-wide choices, never this
+    # patient's disease-specific set.
+    unrelated = APIClient()
+    unrelated.force_authenticate(Identity.objects.create_user(
+        email='unrelated-outcomes-reader@example.test'))
+    unrelated_data = unrelated.get(
+        DESCRIPTOR_URL, {'person_id': record.person_id},
+        HTTP_X_PATIENT_FORM='1',
+    ).data
+    global_data = client.get(DESCRIPTOR_URL, HTTP_X_PATIENT_FORM='1').data
+    assert unrelated_data['later_outcome']['options'] == \
+        global_data['later_outcome']['options']
+    assert 'Minimal Response' in {
+        option['value'] for option in unrelated_data['later_outcome']['options']}
+
+
+def test_org_client_outcome_options_are_scoped_to_its_patient(monkeypatch):
+    from datetime import timedelta
+    from oauth2_provider.models import AccessToken, Application
+    from omop_core.models import ApplicationOrganization, Organization
+    import patient_portal.api.views as views
+
+    org = Organization.objects.create(name='Own outcome clinic')
+    owner = Identity.objects.create_user(email='own-outcome-owner@example.test')
+    app = Application.objects.create(
+        name='Own outcome service', client_id='own-outcome-form-service',
+        client_type=Application.CLIENT_CONFIDENTIAL,
+        authorization_grant_type=Application.GRANT_CLIENT_CREDENTIALS, user=owner)
+    ApplicationOrganization.objects.create(application=app, organization=org)
+    token = AccessToken.objects.create(
+        application=app, user=None, token='own-outcome-form-token',
+        scope='patient/*.read patient/*.write', expires=timezone.now() + timedelta(hours=1))
+    record = PatientRecordFactory(disease='Follicular Lymphoma', organization=org)
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f'Bearer {token.token}')
+    monkeypatch.setattr(views, '_caller_may_write_patient', lambda request, person_id: False)
+
+    data = client.get(
+        DESCRIPTOR_URL, {'person_id': record.person_id},
+        HTTP_X_PATIENT_FORM='1',
+    ).data
+
+    assert data['later_outcome']['read_only_for_caller'] is True
+    values = {option['value'] for option in data['later_outcome']['options']}
+    assert 'Minimal Response' not in values
+    assert 'Partial Response' in values
 
 
 class TestMeReportsWriteAccess:

@@ -11,7 +11,7 @@ import {
 import TherapyLineDialog from '@/components/PatientInfo/TherapyLineDialog';
 import { PatientFormRenewContext, usePatientFormSnapshot } from './PatientFormContext';
 import type { PatientFormStore } from './patientFormStore';
-import { intentLabel, valueLabel } from '@/api/therapyLabels';
+import { intentLabel, mrdStatusLabel, valueLabel } from '@/api/therapyLabels';
 
 interface Props {
   store: PatientFormStore;
@@ -141,6 +141,7 @@ export default function TherapyLinesPanel({ store, readOnly = false, onChanged, 
               : (line.regimen || 'Unnamed regimen')}
             {intentLabel(line.intent) && <span className="ml-2 font-normal text-muted-foreground">Intent: {intentLabel(line.intent)}</span>}
             {valueLabel(line.outcome) && <span className="ml-2 inline-block rounded bg-muted px-1.5 py-0.5 text-xs font-normal">{valueLabel(line.outcome)}</span>}
+            {mrdStatusLabel(line.mrd_status) && <span className="ml-2 inline-block rounded bg-muted px-1.5 py-0.5 text-xs font-normal">MRD: {mrdStatusLabel(line.mrd_status)}</span>}
           </p>
           <p className="truncate text-xs text-muted-foreground">
             {line.start_date || 'No start date'}

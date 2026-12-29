@@ -489,17 +489,9 @@ def _normalize_gender(raw):
     return 'U'
 
 
-def _normalize_receptor_status(raw):
-    if not raw:
-        return None
-    value = str(raw).lower()
-    if 'positive' in value:
-        return 'Positive'
-    if 'negative' in value:
-        return 'Negative'
-    if 'equivocal' in value:
-        return 'Equivocal'
-    return str(raw).strip().title() or None
+def _normalize_receptor_status(raw, kind):
+    from omop_core.services.receptor_status import normalize_receptor_status
+    return normalize_receptor_status(raw, kind)
 
 
 def _normalize_disease(raw):
@@ -628,9 +620,9 @@ def _fetch_omop_trial_row(person_id, code_fields=None):
             lambda value, unit: chemistry_canonical_from_pair(
                 'albumin_g_dl', value, unit),
             lambda value: chemistry_canonical_in_range('albumin_g_dl', value)),
-        'her2_status': _normalize_receptor_status(row['her2_raw']),
-        'estrogen_receptor_status': _normalize_receptor_status(row['estrogen_receptor_raw']),
-        'progesterone_receptor_status': _normalize_receptor_status(row['progesterone_receptor_raw']),
+        'her2_status': _normalize_receptor_status(row['her2_raw'], 'her2'),
+        'estrogen_receptor_status': _normalize_receptor_status(row['estrogen_receptor_raw'], 'er'),
+        'progesterone_receptor_status': _normalize_receptor_status(row['progesterone_receptor_raw'], 'pr'),
     }
 
 

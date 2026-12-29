@@ -6,11 +6,20 @@ from django.apps import apps
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from omop_core.models import Death, Observation, PatientRecord, SupportiveTherapyCourse, TherapyOutcome
+from omop_core.models import (
+    Death,
+    DiseaseTherapyRegimen,
+    Observation,
+    PatientRecord,
+    SupportiveTherapyCourse,
+    TherapyOutcome,
+    TherapyRegimen,
+)
 from omop_core.services.patient_record_service import refresh_patient_record
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity, PatientUser
 from tests.factories import ConceptFactory, PatientRecordFactory
+from tests.migration_utils import run_data_migration
 
 pytestmark = pytest.mark.django_db
 
@@ -30,6 +39,7 @@ def editor(settings):
 def catalog():
     migration = import_module('omop_core.migrations.0221_seed_treatment_editor_catalogs')
     migration.seed(apps, None)
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
     return migration
 
 
@@ -58,12 +68,182 @@ def test_override_survives_derivation_and_other_saves(editor, field, value):
 
 def test_clear_overrides_restores_inference(editor):
     record, _ = editor
-    patch_record(editor, {'relapse_count': 5, 'refractory_status': 'Multi-Refractory'})
+    patch_record(editor, {'relapse_count': 5, 'refractory_status': 'Secondary Refractory'})
     response = patch_record(editor, {'relapse_count': None, 'refractory_status': None})
     assert record.therapy_overrides == {}
     assert response.data['relapse_count'] == 0
     assert response.data['refractory_status'] == 'Unknown'
     assert refresh_patient_record(record.person).relapse_count == 0
+
+
+def test_retired_multi_refractory_is_rejected_for_new_writes(editor):
+    record, client = editor
+    for field in ('refractory_status', 'treatment_refractory_status'):
+        response = client.patch(
+            f'/api/patient-info/{record.person_id}/',
+            {field: 'Multi-Refractory'}, format='json')
+        assert response.status_code == 400, response.data
+    record.refresh_from_db()
+    assert record.treatment_refractory_status != 'Multi-Refractory'
+    assert 'Multi-Refractory' not in (record.therapy_overrides or {}).values()
+
+
+def test_legacy_multi_refractory_override_reads_roundtrips_and_can_be_replaced(editor):
+    record, client = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={'treatment_refractory_status': 'Multi-Refractory'},
+    )
+    record.refresh_from_db()
+
+    response = client.get(f'/api/patient-info/{record.person_id}/')
+    assert response.status_code == 200
+    assert response.data['patient_info']['treatment_refractory_status'] == 'Multi-Refractory'
+
+    response = patch_record(editor, {'refractory_status': 'Multi-Refractory'})
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides['treatment_refractory_status'] == 'Multi-Refractory'
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+
+    response = patch_record(editor, {'treatment_refractory_status': 'Multi-Refractory'})
+    assert response.data['treatment_refractory_status'] == 'Multi-Refractory'
+
+    patch_record(editor, {'refractory_status': 'Primary Refractory'})
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Primary Refractory'
+    assert record.therapy_overrides['treatment_refractory_status'] == 'Primary Refractory'
+
+    response = client.patch(
+        f'/api/patient-info/{record.person_id}/',
+        {'refractory_status': 'Multi-Refractory'}, format='json')
+    assert response.status_code == 400
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Primary Refractory'
+
+
+def test_echoing_a_derived_legacy_display_creates_no_override_or_observation(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {'refractory_status': 'Multi-Refractory'})
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.therapy_overrides == {}
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
+
+
+def test_unrelated_native_edit_keeps_legacy_derived_display_without_override(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        first_line_therapy='VRd', first_line_outcome='SD',
+        second_line_therapy='KRd', second_line_outcome='PD',
+        later_therapy='DRd', later_outcome='PD',
+        treatment_refractory_status='Multi-Refractory',
+        therapy_overrides={},
+        derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {'weight': 70, 'refractory_status': 'Multi-Refractory'})
+
+    assert response.data['refractory_status'] == 'Multi-Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Multi-Refractory'
+    assert record.therapy_overrides == {}
+    assert 'treatment_refractory_status' not in (record.user_edited_fields or [])
+    assert not Observation.objects.filter(
+        person=record.person,
+        observation_source_value='patient-record:treatment_refractory_status').exists()
+
+
+def test_profile_only_native_patch_still_advances_updated_at(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        updated_at=timezone.now() - timedelta(days=1),
+    )
+    record.refresh_from_db()
+    previous_updated_at = record.updated_at
+
+    response = patch_record(editor, {'patient_name': 'Renamed Patient'})
+
+    assert response.status_code == 200
+    record.refresh_from_db()
+    assert record.updated_at > previous_updated_at
+
+
+def test_profile_only_native_patch_does_not_overwrite_an_active_formula(editor):
+    from omop_core.models import FieldFormula
+
+    record, _ = editor
+    FieldFormula.objects.create(field_name='bmi', formula='42', is_active=True)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        weight=80, height=200, bmi=42,
+    )
+    record.refresh_from_db()
+
+    patch_record(editor, {'patient_name': 'Formula-Safe Rename'})
+
+    record.refresh_from_db()
+    assert float(record.bmi) == 42
+
+
+def test_demographic_only_native_patch_still_advances_updated_at(editor):
+    record, _ = editor
+    PatientRecord.objects.filter(pk=record.pk).update(
+        updated_at=timezone.now() - timedelta(days=1),
+    )
+    record.refresh_from_db()
+    previous_updated_at = record.updated_at
+
+    response = patch_record(editor, {'race': 'White'})
+
+    assert response.status_code == 200
+    record.refresh_from_db()
+    assert record.updated_at > previous_updated_at
+
+
+def test_changed_line_with_retired_echo_recalculates_status(editor):
+    from omop_core.services.episode_service import upsert_therapy_line_episode
+    from tests.test_episode_service import _seed_episode_writer_concepts
+
+    record, _ = editor
+    _seed_episode_writer_concepts()
+    for n, outcome in ((1, 'Stable Disease'), (2, 'Progressive Disease'), (3, 'Progressive Disease')):
+        upsert_therapy_line_episode(
+            record.person, line_number=n, start_date=date(2024, 1, n),
+            source_value=f'line {n}', outcome=outcome,
+        )
+    record = refresh_patient_record(record.person)
+    PatientRecord.objects.filter(pk=record.pk).update(
+        treatment_refractory_status='Multi-Refractory', derivation_version=71,
+    )
+    record.refresh_from_db()
+
+    response = patch_record(editor, {
+        'first_line_outcome': 'Complete Response',
+        'refractory_status': 'Multi-Refractory',
+    })
+
+    assert response.data['refractory_status'] == 'Secondary Refractory'
+    record.refresh_from_db()
+    assert record.treatment_refractory_status == 'Secondary Refractory'
+    assert record.therapy_overrides == {}
 
 
 def test_override_validation_and_internal_state_protection(editor):
@@ -92,9 +272,14 @@ def test_death_date_roundtrip_correction_and_clear(editor):
 
 
 def test_descriptor_exposes_overrides_and_death_date(editor):
+    from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
+
     descriptors = build_writable_field_descriptor()
     for field in ('relapse_count', 'refractory_status', 'treatment_refractory_status', 'death_date'):
         assert descriptors[field]['writable'] is True
+    for field in ('refractory_status', 'treatment_refractory_status'):
+        assert [o['value'] for o in descriptors[field]['options']] == REFRACTORY_STATUSES
+        assert 'Multi-Refractory' not in [o['value'] for o in descriptors[field]['options']]
 
 
 def test_descriptor_describes_the_legacy_cytogenic_spelling(editor):
@@ -118,11 +303,22 @@ def test_catalog_is_idempotent_and_has_disease_specific_outcomes(editor, catalog
     _, client = editor
     before = TherapyOutcome.objects.count()
     catalog.seed(apps, None)
+    run_data_migration('0424_seed_mm_minimal_response_outcome', 'seed')
     assert TherapyOutcome.objects.count() == before == 7
     bc = client.get('/api/v1/therapy-outcomes/', {'disease': 'C9335'})
     mm = client.get('/api/v1/therapy-outcomes/', {'disease': 'C3242'})
+    fl = client.get('/api/v1/therapy-outcomes/', {'disease': 'C3209'})
+    cll = client.get('/api/v1/therapy-outcomes/', {'disease': 'C2987'})
+    mcl = client.get('/api/v1/therapy-outcomes/', {'disease': 'MCL'})
+    unknown = client.get('/api/v1/therapy-outcomes/', {'disease': 'Unknown Disease'})
     assert {o['code'] for o in bc.data} == {'CR', 'PR', 'SD', 'PD'}
-    assert {o['code'] for o in mm.data} == {'CR', 'sCR', 'VGPR', 'PR', 'MRD', 'SD', 'PD'}
+    assert {o['code'] for o in mm.data} == {'CR', 'sCR', 'VGPR', 'PR', 'MR', 'SD', 'PD'}
+    assert 'MRD' not in {o['code'] for o in mm.data}
+    assert next(o for o in mm.data if o['code'] == 'MR') == {
+        'code': 'MR', 'value': 'Minimal Response', 'label': 'Minimal Response (MR)'}
+    for response in (fl, cll, mcl, unknown):
+        assert {o['code'] for o in response.data} == {
+            'CR', 'sCR', 'VGPR', 'PR', 'SD', 'PD'}
     supportive = client.get('/api/v1/therapy-regimens/', {'disease': 'C3242', 'round': 'supportive_therapy'})
     assert supportive.status_code == 200
     assert any(r['code'] == 'ivig' for r in supportive.data)
@@ -201,6 +397,40 @@ def test_supportive_course_preserves_prior_day_facts_and_replaces_legacy_summary
     assert rows.get(observation_date=timezone.localdate(), observation_source_value__endswith=':intent').value_as_string == 'Palliative'
 
 
+def test_cyclophosphamide_palliative_catalog_gap_is_closed(editor, catalog):
+    from tests.migration_utils import run_data_migration
+    run_data_migration('0408_seed_cyclophosphamide_palliative', 'seed')
+    run_data_migration('0408_seed_cyclophosphamide_palliative', 'seed')
+    regimen = TherapyRegimen.objects.get(code='cyclophosphamide_palliative')
+    assert regimen.title == 'Cyclophosphamide palliative/salvage'
+    assert regimen.concept is None
+    assert DiseaseTherapyRegimen.objects.filter(
+        disease__code='C3242', round__code='supportive_therapy', regimen=regimen,
+    ).count() == 1
+    record, client = editor
+    options = client.get('/api/v1/therapy-regimens/', {
+        'disease': 'C3242', 'round': 'supportive_therapy'})
+    assert options.status_code == 200
+    assert any(r['code'] == 'cyclophosphamide_palliative' for r in options.data)
+    response = client.post('/api/v1/supportive-therapies/', {
+        'person': record.person_id,
+        'regimen_code': 'cyclophosphamide_palliative',
+        'start_date': '2025-01-01'}, format='json')
+    assert response.status_code == 201, response.data
+    assert response.data['course']['regimen_code'] == 'cyclophosphamide_palliative'
+
+
+def test_cyclophosphamide_palliative_seed_refuses_a_title_collision(editor, catalog):
+    from tests.migration_utils import run_data_migration
+    TherapyRegimen.objects.create(
+        code='legacy_cyclophosphamide', title='Cyclophosphamide palliative/salvage')
+    with pytest.raises(RuntimeError, match='legacy_cyclophosphamide'):
+        run_data_migration('0408_seed_cyclophosphamide_palliative', 'seed')
+    assert not TherapyRegimen.objects.filter(code='cyclophosphamide_palliative').exists()
+    assert not DiseaseTherapyRegimen.objects.filter(
+        regimen__code='legacy_cyclophosphamide', round__code='supportive_therapy').exists()
+
+
 def test_supportive_catalog_reuses_legacy_disease_codes(editor):
     from omop_core.models import Disease
     Disease.objects.create(code='MM', title='Multiple Myeloma')
@@ -235,6 +465,14 @@ def test_death_correction_preserves_imported_death_and_prior_day_assertions(edit
     ('Breast Cancer', 'VGPR', False, None),
     ('Breast Cancer', 'PR', True, 'Partial Response'),
     ('Multiple Myeloma', 'VGPR', True, 'Very Good Partial Response'),
+    ('Multiple Myeloma', 'MR', True, 'Minimal Response'),
+    ('Multiple Myeloma', 'Minimal Response (MR)', True, 'Minimal Response'),
+    ('Follicular Lymphoma', 'MR', False, None),
+    ('Chronic Lymphocytic Leukemia', 'MR', False, None),
+    ('Mantle Cell Lymphoma', 'MR', False, None),
+    ('Breast Cancer', 'MR', False, None),
+    ('Diffuse Large B-Cell Lymphoma', 'MR', False, None),
+    ('Unknown Disease', 'MR', False, None),
 ])
 def test_line_outcome_is_validated_for_patient_disease(editor, catalog, disease, outcome, valid, normalized):
     from patient_portal.api.serializers import TherapyLineWriteSerializer

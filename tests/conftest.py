@@ -33,9 +33,13 @@ def lab_field_mappings(db):
     rows = [row for row in data['mappings'] if row['field_name'] in LAB_FIELDS]
     vocabulary = VocabularyFactory(vocabulary_id='LOINC')
     for row in rows:
+        kwargs = {}
+        if row.get('concept_id') is not None:
+            kwargs['concept_id'] = row['concept_id']
         ConceptFactory(
-            concept_id=row['concept_id'], concept_code=row['concept_code'],
+            concept_code=row['concept_code'],
             vocabulary=vocabulary, concept_name=f"LOINC {row['concept_code']}",
+            **kwargs,
         )
     apply_payload({'mappings': rows}, tables=('mappings',))
     run_data_migration('0285_approve_lab_extractor_aliases', 'approve_aliases')
@@ -46,6 +50,7 @@ def lab_field_mappings(db):
     from django.db import connection
     retire = import_module('omop_core.migrations.0385_retire_invented_generator_codes')
     retire._delete_retired_source_mappings(global_apps, connection.alias)
+    run_data_migration('0423_approve_calcium_aliases', 'approve_calcium_aliases')
     return resolve_lab_code_fields()
 
 

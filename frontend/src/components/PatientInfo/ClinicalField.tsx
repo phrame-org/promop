@@ -3,11 +3,15 @@ import Field from './Field';
 import { today } from '@/api/clinicalFacts';
 import type { VocabSource } from '@/hooks/useVocabulary';
 import { editableWithoutFormStore, type FieldDescriptor } from '@/hooks/useWritableFields';
+import {
+  computedNoInputsNote, hasRecordedComputedValue, isComputedNoInputs,
+} from '@/federation/computedNoInputs';
 import { PatientFormReadOnlyContext, usePatientFormStore } from '@/federation/PatientFormContext';
 import PatientFieldEditor from '@/federation/PatientFieldEditor';
 import ExplicitAnswerActions from './ExplicitAnswerActions';
 import { useFieldMembership } from './DiseaseProfile';
 import type { OptionInput } from './utils';
+import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 
 interface Props {
   label: string;
@@ -92,6 +96,7 @@ export default function ClinicalField({
   // Unknown an answer of its own, #5521); the federated editor reads the same
   // flag, so a tab never has to repeat the list.
   const triState = descriptor?.tri_state === true;
+  const unknownLabel = unresolvedVerdictLabel(name);
   // A tab that shares one date across its fields passes it in — a blood panel is
   // drawn once. A tab whose results come from different specimens, as a pathology
   // report's do, can leave it out and get a date per field rather than one date
@@ -130,8 +135,12 @@ export default function ClinicalField({
   if (membership.hidden) return null;
 
   if (!writable) {
+    const computedNote = membership.member && isComputedNoInputs(descriptor)
+      ? computedNoInputsNote(descriptor, hasRecordedComputedValue(value))
+      : undefined;
     const reason =
       (membership.member ? undefined : `Not part of the ${membership.label} record.`)
+      ?? computedNote
       ?? descriptor?.reason
       ?? (descriptor?.answerable
         // An answerable field is not derived: this surface cannot offer its
@@ -160,6 +169,7 @@ export default function ClinicalField({
           onChange={onChange}
           readOnly
           triState={triState}
+          unknownLabel={unknownLabel}
           answerLabels={descriptor?.answer_labels}
           precision={precision}
           showAccepted={showAccepted}
@@ -176,7 +186,8 @@ export default function ClinicalField({
             onSaved={onServerValues}
           />
         ) : showReason && (
-          <p className="mt-1 text-xs text-muted-foreground" data-testid={`reason-${name}`}>
+          <p className="mt-1 text-xs text-muted-foreground" data-testid={`reason-${name}`}
+            role={computedNote ? 'note' : undefined}>
             {reason}
           </p>
         )}
@@ -194,6 +205,7 @@ export default function ClinicalField({
         options={choices}
         vocabSource={vocabSource}
         triState={triState}
+        unknownLabel={unknownLabel}
         answerLabels={descriptor?.answer_labels}
         onChange={change}
         precision={precision}

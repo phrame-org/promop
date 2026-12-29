@@ -29,9 +29,11 @@ pytestmark = pytest.mark.django_db
 #: parametrisation to nothing.
 PAIRS = (
     ('absolute_neutrophile_count_units', 'absolute_neutrophile_count'),
+    ('albumin_corrected_serum_calcium_level_units', 'albumin_corrected_serum_calcium_level'),
     ('albumin_level_units', 'albumin_level'),
     ('height_units', 'height'),
     ('hemoglobin_level_units', 'hemoglobin_level'),
+    ('ionized_calcium_level_units', 'ionized_calcium_level'),
     ('platelet_count_units', 'platelet_count'),
     ('red_blood_cell_count_units', 'red_blood_cell_count'),
     ('serum_bilirubin_level_direct_units', 'serum_bilirubin_level_direct'),
@@ -70,6 +72,14 @@ EXPECTED = {
     'albumin_level_units': [
         {'value': 'G/DL', 'label': 'g/dL'},
         {'value': 'G/L', 'label': 'g/L'},
+    ],
+    'albumin_corrected_serum_calcium_level_units': [
+        {'value': 'MG/DL', 'label': 'mg/dL'},
+        {'value': 'MMOL/L', 'label': 'mmol/L'},
+    ],
+    'ionized_calcium_level_units': [
+        {'value': 'MG/DL', 'label': 'mg/dL'},
+        {'value': 'MMOL/L', 'label': 'mmol/L'},
     ],
     'serum_calcium_level_units': [
         {'value': 'MG/DL', 'label': 'mg/dL'},

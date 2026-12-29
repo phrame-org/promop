@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from django.core.management.base import BaseCommand
 
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
+
 _DISEASE_CHOICES = ['breast-cancer', 'mm', 'fl']
 _DEFAULT_OUTPUTS = {
     'breast-cancer': 'data/synthetic_patients_fhir.json',
@@ -719,8 +721,9 @@ class Command(BaseCommand):
                 "status": "final",
                 "category": [{"coding": [{"system": "http://terminology.hl7.org/CodeSystem/observation-category", "code": "imaging"}]}],
                 "code": {
-                    "coding": [{"system": "http://loinc.org", "code": "44667-4", "display": "Bone only metastasis"}],
-                    "text": "Bone only metastasis"
+                    # Local mint (#3068); LOINC 44667-4 is the metastasis site.
+                    "coding": [{"system": LOCAL_CODE_SYSTEM, "code": "hko:bone-only-metastasis", "display": "Bone-only metastasis"}],
+                    "text": "Bone-only metastasis"
                 },
                 "subject": {"reference": f"Patient/{patient_id}"},
                 "effectiveDateTime": diagnosis_date.strftime('%Y-%m-%d'),

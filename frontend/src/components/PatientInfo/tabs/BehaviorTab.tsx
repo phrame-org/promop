@@ -131,10 +131,9 @@ export default function BehaviorTab({ formData, onChange, onRefresh }: Props) {
       <Section title="Reproductive Health">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
           <ClinicalField label="Pregnancy Test Date" name="pregnancy_test_date" descriptor={descriptors.pregnancy_test_date} type="date" value={formData?.pregnancy_test_date} onChange={onChange} />
-          <div className="sm:col-span-2">
-            <ClinicalField label="Pregnancy Test Result" name="pregnancy_test_result_value" descriptor={descriptors.pregnancy_test_result_value} type="text" value={formData?.pregnancy_test_result_value} onChange={onChange} />
-          </div>
           <ClinicalField label="Negative Pregnancy Test Result" name="pregnancy_test_result" descriptor={descriptors.pregnancy_test_result} type="boolean" value={formData?.pregnancy_test_result} onChange={onChange} />
+          <ClinicalField label="Pregnancy Status" name="pregnancy_status" descriptor={descriptors.pregnancy_status} type="select" value={formData?.pregnancy_status} onChange={onChange} />
+          <ClinicalField label="Breastfeeding Status" name="breastfeeding_status" descriptor={descriptors.breastfeeding_status} type="select" value={formData?.breastfeeding_status} onChange={onChange} />
           <ClinicalField label="Using Contraceptives" name="contraceptive_use" descriptor={descriptors.contraceptive_use} type="boolean" value={formData?.contraceptive_use} onChange={onChange} />
           <ClinicalField label="Not Pregnant or Lactating" name="no_pregnancy_or_lactation_status" descriptor={descriptors.no_pregnancy_or_lactation_status} type="boolean" value={formData?.no_pregnancy_or_lactation_status} onChange={onChange} />
         </div>

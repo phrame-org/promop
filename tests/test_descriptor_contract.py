@@ -16,6 +16,8 @@ from omop_core.services.write_descriptor import (
     DESCRIPTOR_META_KEY,
     DESCRIPTOR_RESOURCE_INPUTS,
     DESCRIPTOR_SCHEMA_VERSION,
+    COMPUTED_NO_INPUTS_PATIENT_COPY,
+    COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD,
     KIND_ALIAS,
     KIND_COMPUTED,
     KIND_EXPLICIT_ANSWER,
@@ -71,6 +73,46 @@ def test_every_field_entry_carries_the_core_keys(descriptor):
 def test_the_document_the_envelope_points_at_exists(descriptor):
     path = settings.BASE_DIR / descriptor[DESCRIPTOR_META_KEY]['documentation']
     assert path.is_file(), f'{path} is missing; the envelope points at it'
+
+
+def test_computed_no_inputs_entries_carry_patient_copy(descriptor):
+    """A computed value with nothing to edit explains itself to the patient.
+
+    The wording is one generic patient-facing contract, not a per-field label,
+    and the integrator `reason` stays the fallback for clients without it.
+    Computed entries with editable inputs keep their navigation and no copy.
+    """
+    by_name = fields(descriptor)
+    no_inputs = {
+        name: entry for name, entry in by_name.items()
+        if entry.get('kind') == KIND_COMPUTED and entry.get('inputs') == []
+    }
+    assert {'plasma_cell_leukemia', 'active_infection_status'} <= set(no_inputs)
+    for name, entry in no_inputs.items():
+        copy = entry.get('patient_copy')
+        assert isinstance(copy, dict), name
+        assert set(copy) == {'known', 'unknown'}, name
+        assert copy['known'].strip() and copy['unknown'].strip(), name
+    assert (no_inputs['plasma_cell_leukemia']['patient_copy']
+            == COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD['plasma_cell_leukemia'])
+    assert (no_inputs['active_infection_status']['patient_copy']
+            == COMPUTED_NO_INPUTS_PATIENT_COPY)
+    # A lab result is not diagnosis-derived: the generic pair is source-neutral.
+    pregnancy = no_inputs['pregnancy_test_result_value']['patient_copy']
+    assert pregnancy == COMPUTED_NO_INPUTS_PATIENT_COPY
+    assert 'diagnosis' not in pregnancy['known'].lower()
+    assert 'diagnosis' not in pregnancy['unknown'].lower()
+    for name, entry in by_name.items():
+        if entry.get('kind') == KIND_COMPUTED and entry.get('inputs'):
+            assert 'patient_copy' not in entry, name
+
+
+def test_form_enrichment_keeps_patient_copy(descriptor):
+    enriched = patient_form_descriptors(descriptor)
+    assert (enriched['plasma_cell_leukemia']['patient_copy']
+            == COMPUTED_NO_INPUTS_PATIENT_COPY_BY_FIELD['plasma_cell_leukemia'])
+    assert (enriched['pregnancy_test_result_value']['patient_copy']
+            == COMPUTED_NO_INPUTS_PATIENT_COPY)
 
 
 def test_form_enrichment_does_not_turn_the_envelope_into_a_field(descriptor):

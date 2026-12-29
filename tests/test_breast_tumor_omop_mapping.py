@@ -132,7 +132,7 @@ def _observations(person, **filters):
 def test_the_seed_proposes_the_recipes_and_the_answer_candidates():
     run_data_migration('0392_propose_breast_tumor_mappings', 'seed')
 
-    assert SET_FIELDS == frozenset({LOCATION})
+    assert SET_FIELDS == frozenset({LOCATION, 'distant_metastasis_sites'})
 
     for field_name in (LATERALITY, LOCATION):
         mapping = FieldConceptMapping.objects.get(field_name=field_name)

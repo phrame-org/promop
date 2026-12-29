@@ -2,7 +2,7 @@
   "by_disease": {
     "BC": {
       "counts": {
-        "source_only_parent": 6
+        "standard_parent_candidate_requires_review": 6
       },
       "field_names": [
         "genomics_brca1",
@@ -15,7 +15,8 @@
     },
     "CLL": {
       "counts": {
-        "source_only_parent": 8
+        "source_only_parent": 4,
+        "standard_parent_candidate_requires_review": 4
       },
       "field_names": [
         "genomics_atm",
@@ -30,7 +31,8 @@
     },
     "FL": {
       "counts": {
-        "source_only_parent": 5
+        "source_only_parent": 1,
+        "standard_parent_candidate_requires_review": 4
       },
       "field_names": [
         "genomics_bcl2",
@@ -42,7 +44,8 @@
     },
     "MCL": {
       "counts": {
-        "source_only_parent": 16
+        "source_only_parent": 8,
+        "standard_parent_candidate_requires_review": 8
       },
       "field_names": [
         "genomics_atm_atr",
@@ -65,7 +68,8 @@
     },
     "MM": {
       "counts": {
-        "source_only_parent": 16
+        "source_only_parent": 9,
+        "standard_parent_candidate_requires_review": 7
       },
       "field_names": [
         "genomics_braf",
@@ -88,21 +92,24 @@
     }
   },
   "counts": {
-    "source_only_parent": 42
+    "source_only_parent": 18,
+    "standard_parent_candidate_requires_review": 24
   },
   "disease_memberships": 51,
   "fields": [
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35950928
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "1100",
+          "concept_id": 35950928,
+          "concept_name": "BRCA1 (BRCA1 DNA repair associated) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -116,36 +123,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "1100",
+        "concept_id": 35950928,
         "field_name": "genomics_brca1",
         "id": 253,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:38.955828+00:00",
         "source_value": "genomics:brca1",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35950178
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "1101",
+          "concept_id": 35950178,
+          "concept_name": "BRCA2 (BRCA2 DNA repair associated) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -159,36 +169,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "1101",
+        "concept_id": 35950178,
         "field_name": "genomics_brca2",
         "id": 254,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:38.966687+00:00",
         "source_value": "genomics:brca2",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35953202
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "8975",
+          "concept_id": 35953202,
+          "concept_name": "PIK3CA (phosphatidylinositol-4,5-bisphosphate 3-kinase catalytic subunit alpha) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -202,36 +215,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "8975",
+        "concept_id": 35953202,
         "field_name": "genomics_pik3ca",
         "id": 255,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:38.974169+00:00",
         "source_value": "genomics:pik3ca",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35948926
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "11998",
+          "concept_id": 35948926,
+          "concept_name": "TP53 (tumor protein p53) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -248,36 +264,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "11998",
+        "concept_id": 35948926,
         "field_name": "genomics_tp53",
         "id": 256,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:38.983050+00:00",
         "source_value": "genomics:tp53",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35948983
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "3467",
+          "concept_id": 35948983,
+          "concept_name": "ESR1 (estrogen receptor 1) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -291,36 +310,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "3467",
+        "concept_id": 35948983,
         "field_name": "genomics_esr1",
         "id": 257,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:38.993849+00:00",
         "source_value": "genomics:esr1",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35949597
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "26144",
+          "concept_id": 35949597,
+          "concept_name": "PALB2 (partner and localizer of BRCA2) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -336,36 +358,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "26144",
+        "concept_id": 35949597,
         "field_name": "genomics_palb2",
         "id": 258,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.001571+00:00",
         "source_value": "genomics:palb1",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35948791
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "6407",
+          "concept_id": 35948791,
+          "concept_name": "KRAS (KRAS proto-oncogene, GTPase) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -379,36 +404,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "6407",
+        "concept_id": 35948791,
         "field_name": "genomics_kras",
         "id": 259,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.009406+00:00",
         "source_value": "genomics:kras",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35950119
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "7989",
+          "concept_id": 35950119,
+          "concept_name": "NRAS (NRAS proto-oncogene, GTPase) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -422,36 +450,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "7989",
+        "concept_id": 35950119,
         "field_name": "genomics_nras",
         "id": 260,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.016851+00:00",
         "source_value": "genomics:nras",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35948173
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "1097",
+          "concept_id": 35948173,
+          "concept_name": "BRAF (B-Raf proto-oncogene, serine/threonine kinase) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -465,23 +496,24 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "1097",
+        "concept_id": 35948173,
         "field_name": "genomics_braf",
         "id": 261,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.024311+00:00",
         "source_value": "genomics:braf",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
@@ -517,10 +549,11 @@
         "id": 262,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.031770+00:00",
         "source_value": "genomics:myc",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -529,16 +562,18 @@
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35952051
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "24712",
+          "concept_id": 35952051,
+          "concept_name": "TENT5C (terminal nucleotidyltransferase 5C) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -552,36 +587,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "24712",
+        "concept_id": 35952051,
         "field_name": "genomics_fam46c",
         "id": 263,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.038489+00:00",
         "source_value": "genomics:fam46c",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35948265
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "20604",
+          "concept_id": 35948265,
+          "concept_name": "DIS3 (DIS3 homolog, exosome endoribonuclease and 3'-5' exoribonuclease) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -595,36 +633,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "20604",
+        "concept_id": 35948265,
         "field_name": "genomics_dis3",
         "id": 264,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.045297+00:00",
         "source_value": "genomics:dis3",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35961405
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "12801",
+          "concept_id": 35961405,
+          "concept_name": "XBP1 (X-box binding protein 1) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -638,36 +679,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "12801",
+        "concept_id": 35961405,
         "field_name": "genomics_xbp1",
         "id": 265,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.052026+00:00",
         "source_value": "genomics:xbp1",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35958594
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "990",
+          "concept_id": 35958594,
+          "concept_name": "BCL2 (BCL2 apoptosis regulator) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -681,36 +725,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "990",
+        "concept_id": 35958594,
         "field_name": "genomics_bcl2",
         "id": 266,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.059131+00:00",
         "source_value": "genomics:bcl2",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35964476
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "3527",
+          "concept_id": 35964476,
+          "concept_name": "EZH2 (enhancer of zeste 2 polycomb repressive complex 2 subunit) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -724,36 +771,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "3527",
+        "concept_id": 35964476,
         "field_name": "genomics_ezh2",
         "id": 267,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.066574+00:00",
         "source_value": "genomics:ezh2",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35953669
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "7133",
+          "concept_id": 35953669,
+          "concept_name": "KMT2D (lysine methyltransferase 2D) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -768,36 +818,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "7133",
+        "concept_id": 35953669,
         "field_name": "genomics_kmt2d",
         "id": 268,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.073673+00:00",
         "source_value": "genomics:kmt2d",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35949526
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "2348",
+          "concept_id": 35949526,
+          "concept_name": "CREBBP (CREB binding protein) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -811,23 +864,24 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "2348",
+        "concept_id": 35949526,
         "field_name": "genomics_crebbp",
         "id": 269,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.081319+00:00",
         "source_value": "genomics:crebbp",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
@@ -862,10 +916,11 @@
         "id": 270,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.091741+00:00",
         "source_value": "genomics:bcl6",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -874,16 +929,18 @@
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35947617
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "7881",
+          "concept_id": 35947617,
+          "concept_name": "NOTCH1 (notch receptor 1) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -898,36 +955,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "7881",
+        "concept_id": 35947617,
         "field_name": "genomics_notch1",
         "id": 271,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.099192+00:00",
         "source_value": "genomics:notch1",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35960756
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "7882",
+          "concept_id": 35960756,
+          "concept_name": "NOTCH2 (notch receptor 2) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -941,36 +1001,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "7882",
+        "concept_id": 35960756,
         "field_name": "genomics_notch2",
         "id": 272,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.110767+00:00",
         "source_value": "genomics:notch2",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35948718
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "10768",
+          "concept_id": 35948718,
+          "concept_name": "SF3B1 (splicing factor 3b subunit 1) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -984,36 +1047,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "10768",
+        "concept_id": 35948718,
         "field_name": "genomics_sf3b1",
         "id": 273,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.122833+00:00",
         "source_value": "genomics:sf3b1",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35960740
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "795",
+          "concept_id": 35960740,
+          "concept_name": "ATM (ATM serine/threonine kinase) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -1027,36 +1093,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "795",
+        "concept_id": 35960740,
         "field_name": "genomics_atm",
         "id": 274,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.129998+00:00",
         "source_value": "genomics:atm",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35950774
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "12766",
+          "concept_id": 35950774,
+          "concept_name": "NSD2 (nuclear receptor binding SET domain protein 2) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -1070,36 +1139,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "12766",
+        "concept_id": 35950774,
         "field_name": "genomics_nsd2",
         "id": 275,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.137091+00:00",
         "source_value": "genomics:nsd2",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35946721
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "1787",
+          "concept_id": 35946721,
+          "concept_name": "CDKN2A (cyclin dependent kinase inhibitor 2A) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -1113,36 +1185,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "1787",
+        "concept_id": 35946721,
         "field_name": "genomics_cdkn2a",
         "id": 276,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.144239+00:00",
         "source_value": "genomics:cdkn2a",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35949914
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "11100",
+          "concept_id": 35949914,
+          "concept_name": "SMARCA4 (SWI/SNF related, matrix associated, actin dependent regulator of chromatin, subfamily a, member 4) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -1156,36 +1231,39 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "11100",
+        "concept_id": 35949914,
         "field_name": "genomics_smarca4",
         "id": 277,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.151400+00:00",
         "source_value": "genomics:smarca4",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
-      "compatible_parent_candidate_ids": [],
+      "compatible_parent_candidate_ids": [
+        35963336
+      ],
       "declared_concept_evidence": [
         {
-          "concept_code": "81252-9",
-          "concept_id": 21495010,
-          "concept_name": "Discrete genetic variant",
-          "domain_id": "Observation",
+          "concept_code": "1582",
+          "concept_id": 35963336,
+          "concept_name": "CCND1 (cyclin D1) gene variant measurement",
+          "domain_id": "Measurement",
           "passes_mechanical_screen": true,
           "provenance_verified": false,
-          "vocabulary_id": "LOINC"
+          "vocabulary_id": "OMOP Genomic"
         }
       ],
       "diseases": [
@@ -1199,23 +1277,24 @@
       "owning_issue": "#1311",
       "problems": [],
       "semantic_approval": false,
-      "state": "source_only_parent",
+      "state": "standard_parent_candidate_requires_review",
       "storage_mapping": {
-        "concept_code": "81252-9",
-        "concept_id": 0,
+        "concept_code": "1582",
+        "concept_id": 35963336,
         "field_name": "genomics_ccnd1",
         "id": 278,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "genomics-catalog v3",
         "reviewed_at": "2026-09-12 10:51:39.158489+00:00",
         "source_value": "genomics:ccnd1",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
         "value_vocabulary": "",
-        "vocabulary_id": "LOINC"
+        "vocabulary_id": "OMOP Genomic"
       }
     },
     {
@@ -1252,10 +1331,11 @@
         "id": 279,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.165704+00:00",
         "source_value": "genomics:del17p",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1295,10 +1375,11 @@
         "id": 280,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.176158+00:00",
         "source_value": "genomics:t414",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1339,10 +1420,11 @@
         "id": 281,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.183505+00:00",
         "source_value": "genomics:t1114",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1382,10 +1464,11 @@
         "id": 282,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.192143+00:00",
         "source_value": "genomics:t1416",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1425,10 +1508,11 @@
         "id": 283,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.200209+00:00",
         "source_value": "genomics:gain1q",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1468,10 +1552,11 @@
         "id": 284,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.207471+00:00",
         "source_value": "genomics:hyperdiploidy",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1511,10 +1596,11 @@
         "id": 285,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.217784+00:00",
         "source_value": "genomics:chromothripsis",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1554,10 +1640,11 @@
         "id": 286,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.232428+00:00",
         "source_value": "genomics:igh",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1597,10 +1684,11 @@
         "id": 287,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.239376+00:00",
         "source_value": "genomics:bcl2_amplification",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1640,10 +1728,11 @@
         "id": 288,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.246098+00:00",
         "source_value": "genomics:complex_karyotype",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1683,10 +1772,11 @@
         "id": 289,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.252987+00:00",
         "source_value": "genomics:complex_karyotype_excl_t1114",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1726,10 +1816,11 @@
         "id": 290,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.260027+00:00",
         "source_value": "genomics:del11q",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1769,10 +1860,11 @@
         "id": 291,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.267211+00:00",
         "source_value": "genomics:del13q",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1812,10 +1904,11 @@
         "id": 292,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.274364+00:00",
         "source_value": "genomics:trisomy12",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1855,10 +1948,11 @@
         "id": 293,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.281399+00:00",
         "source_value": "genomics:atm_atr",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",
@@ -1898,10 +1992,11 @@
         "id": 294,
         "multiple": true,
         "omop_table": "measurement",
-        "provenance": "",
+        "provenance": "system_generated",
         "reviewed_at": "2026-09-12 10:51:39.288660+00:00",
         "source_value": "genomics:notch1_notch2",
         "status": "approved",
+        "tab": "",
         "type_concept_id": 32817,
         "unit": "",
         "value_kind": "json",

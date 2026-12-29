@@ -1,3 +1,5 @@
+export type MrdStatus = 'negative' | 'positive' | '';
+
 export interface User {
   id: number;
   username: string;
@@ -45,6 +47,7 @@ export interface PatientInfo {
   height_cm?: number;
   bmi?: number;
   race?: string | null;
+  race_other_detail?: string | null;
   ethnicity?: string | null;
 
   // Flattened language capabilities, derived from PersonLanguageSkill (#827).
@@ -132,6 +135,7 @@ export interface PatientInfo {
   first_line_intent?: string;
   first_line_discontinuation_reason?: string;
   first_line_outcome?: string;
+  first_line_mrd_status?: MrdStatus | null;
   second_line_therapy?: string;
   second_line_date?: string;
   second_line_start_date?: string;
@@ -139,9 +143,10 @@ export interface PatientInfo {
   second_line_intent?: string;
   second_line_discontinuation_reason?: string;
   second_line_outcome?: string;
+  second_line_mrd_status?: MrdStatus | null;
   later_therapy?: string;
   later_line_therapy?: string;  // UI uses this name
-  later_therapies?: Array<{ therapy: string; startDate?: string | null; endDate?: string | null; progression_date?: string | null; lineNumber?: number | null; concept_id?: number | null }> | null;
+  later_therapies?: Array<{ therapy: string; startDate?: string | null; endDate?: string | null; progression_date?: string | null; mrd_status?: MrdStatus | null; lineNumber?: number | null; concept_id?: number | null }> | null;
   // HemOnc concept_id fields
   first_line_therapy_id?: number | null;
   second_line_therapy_id?: number | null;
@@ -168,6 +173,7 @@ export interface PatientInfo {
   later_intent?: string;
   later_discontinuation_reason?: string;
   later_outcome?: string;
+  later_mrd_status?: MrdStatus | null;
   later_line_outcome?: string;  // UI uses this name
 
   // Per-line progression dates and POD24
@@ -205,6 +211,8 @@ export interface PatientInfo {
   sodium_meq_l?: number;
   potassium_meq_l?: number;
   serum_calcium_mg_dl?: number;
+  ionized_calcium_mg_dl?: number;
+  albumin_corrected_serum_calcium_mg_dl?: number;
   calcium_mg_dl?: number;
   magnesium_mg_dl?: number;
   
@@ -292,6 +300,8 @@ export interface PatientInfo {
   // Reproductive Health
   pregnancy_test_date?: string;
   pregnancy_test_result_value?: string;
+  pregnancy_status?: string;
+  breastfeeding_status?: string;
   contraceptive_use?: boolean;
   
   // Consent and Support
@@ -312,6 +322,7 @@ export interface PatientInfo {
   bone_only_metastasis_status?: boolean;
   breast_tumor_laterality?: string;
   breast_tumor_location?: string;
+  distant_metastasis_sites?: string;
   tumor_size?: number;
   tumor_stage?: string;
   nodes_stage?: string;

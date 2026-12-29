@@ -414,6 +414,7 @@ All "most recent" lookups order by `*_date DESC` and take the first row.
 | `diagnosis_date` | `condition_occurrence` | `condition_start_date` of the matched cancer condition; fallback: earliest `condition_start_date` for any condition |
 | `condition_clinical_status` | `condition_occurrence` | Most-recent `condition_status_concept.concept_name` or `condition_status_source_value` mapped to: active / remission / relapse / resolved |
 | `disease_slug` | — | URL-safe slug derived from `disease` field |
+| `plasma_cell_leukemia` | `condition_occurrence` | A recorded PCL diagnosis (`plasma cell leukaemia`/`leukemia`, remission and secondary included) → `True`; another recorded cancer with none → `False`; no recorded cancer → unknown (#2739) |
 
 ### Treatment lines — `_get_treatment_data`
 
@@ -479,7 +480,7 @@ same measurement row.)
 | `nodes_stage` | `measurement` / `observation` | 21906-3 (N-stage) |
 | `distant_metastasis_stage` | `measurement` / `observation` | 21901-4 (M-stage) |
 | `metastatic_status` | `observation` | concept name icontains `metastatic` |
-| `bone_only_metastasis_status` | `observation` | concept name icontains `bone only` |
+| `bone_only_metastasis_status` | `observation` / `measurement` | local concept `hko:bone-only-metastasis`, read by `_get_assertion_data` (#3068) |
 | `staging_modalities` | `observation` | concept name icontains `staging` |
 
 ### Laboratory results — `_get_laboratory_data`
@@ -628,9 +629,9 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 
 | PatientRecord field | OMOP table | LOINC |
 |---------------------|------------|-------|
-| `plasma_cell_leukemia` | `measurement` / `observation` | SNOMED 95210003 |
-| `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:bone-lesions` |
-| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria`; without one, IMWG 2014 CRAB from the newest results (hemoglobin, calcium, creatinine, clearance or eGFR) and recorded bone lesions: True if any criterion is met, False only if all are assessed and unmet, else null |
+| `bone_lesions` | `measurement` / `observation` | phrame-observation `hko:number-of-bone-lesions` (a count bucket) |
+| `bone_lesion_presence` | `measurement` / `observation` | phrame-observation `hko:bone-lesions`, legacy `24646-7`, or a count |
+| `meets_crab` | `measurement` / `observation` | phrame-observation `hko:meets-crab-criteria`; without one, IMWG 2014 CRAB derived from the record's hemoglobin, calcium, creatinine, clearance or eGFR, and bone lesions |
 | `meets_slim` | — | derived from `clonal_plasma_cells`, `kappa_flc`, `lambda_flc`, `kappa_lambda_ratio`; null unless a criterion is met or both are assessed |
 
 ### CLL-specific — `_get_cll_data`
@@ -664,7 +665,7 @@ Metrics require ≥ 7 valid days (`WEARABLE_MIN_VALID_DAYS`) to be emitted.
 | PatientRecord field | OMOP table | Concept filter |
 |---------------------|------------|---------------|
 | `peripheral_neuropathy_grade` | `observation` | concept name icontains `peripheral neuropathy` |
-| `toxicity_grade` | `observation` | concept name icontains `toxicity` |
+| `toxicity_grade` | `observation` | SNOMED 446401000124104 by vocabulary and code (the CTCAE grade finding), or a concept name containing `toxicity grade`, or both `adverse event` and `grade` (#3142) |
 | `renal_adequacy_status` | `observation` | concept name icontains `renal adequacy` |
 
 ### Infection — `_get_infection_data`

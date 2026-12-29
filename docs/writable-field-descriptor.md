@@ -29,9 +29,10 @@ wants the version gate must ask for it.
 
 `schema_version` bumps only when a **client-visible meaning** changes: a new
 kind, a renamed capability key, different `writable`/`answerable` semantics, or
-a new write/readback path. Adding a field, an option or a binding does not bump
-it. A client that does not know the version must not guess — keep the field
-read-only and say why.
+a new write/readback path. Adding a field, an option, a binding, or an optional
+descriptive key such as `patient_copy` does not bump it; removing or
+redefining one does. A client that does not know the version must not guess —
+keep the field read-only and say why.
 
 ## Scoping
 
@@ -133,6 +134,30 @@ the canonical value through the native PATCH, which the server honours and
 which retires a pending pair. A caller without write access gets
 `read_only_for_caller` on both.
 
+### Patient-facing copy — `patient_copy`
+
+`reason` is written for integrators. When a descriptor entry has words a
+patient should read, it carries them under `patient_copy` — an object keyed by
+the value's state, with non-empty string `known` (beside a recorded value) and
+`unknown` (beside `Unknown`). Clients prefer `patient_copy` for the state they
+render and keep `reason` only as a fallback when the key is absent.
+
+A `computed` entry with no editable inputs (an empty `inputs` list, or a
+missing one) has no editor to offer, so its `patient_copy` explains where the
+value comes from, and an unknown value says it is not recorded yet instead of
+prompting for an edit. The descriptor emits one generic source-neutral pair for
+the no-source entries (`inputs: []`), not a per-field label in a client; a
+field whose source is more specific overrides the pair through the same key
+(plasma cell leukemia carries the diagnosis wording matching CB, while a lab
+result is not attributed to the diagnosis). An entry that already has a more
+specific `reason` (a genomics summary, an assembled display name) may omit
+`patient_copy` and keep `reason` as its fallback. A client with no
+`patient_copy` uses `reason`; if both are absent it shows a built-in
+source-neutral patient note rather than an edit prompt. A host with its own
+localized strings (CB) uses those first and falls back to `patient_copy`, then
+`reason`. Adding this optional key is additive and does not bump
+`schema_version`.
+
 ## Canonical mapping
 
 - `alias` entries are one-way and never point at another alias
@@ -141,7 +166,12 @@ which retires a pending pair. A caller without write access gets
 - The trial catalog's legacy spelling `cytogenic_markers` (no second “t”) is
   an alias of `cytogenetic_markers`. The canonical is the read-only summary;
   individual findings are recorded in Genomics.
-- `refractory_status` is an alias of `treatment_refractory_status`.
+- `refractory_status` is an alias of `treatment_refractory_status`. Options
+  list `Unknown`, `Not Refractory`, `Primary Refractory` and `Secondary
+  Refractory`; the retired legacy value `Multi-Refractory` is no longer offered
+  or accepted for new writes. A stored legacy value remains readable (an unchanged
+  round-trip is accepted as a no-op, and an unrelated edit echoing it keeps
+  the display until derivation runs), and matches as refractory downstream.
 - `ethnicity` is **not** an alias of `race`, and race is not aliased to it.
   They are separate OMOP concepts. The matcher maps `race` to the legacy ULN
   vocabulary at its own surface; see cancerbot-org/cancerbot#5777.

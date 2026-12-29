@@ -78,6 +78,13 @@ _VOCABULARIES = [
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
          vocabulary_concept_id=0),
+    # Locally-authored residual therapy-class concept (#4459). Same quarantine
+    # rules as the other HK-* vocabularies.
+    dict(vocabulary_id='HK-Drug',
+         vocabulary_name='HealthKey local drug quarantine',
+         vocabulary_reference='https://healthkey.ai',
+         vocabulary_version='1.0',
+         vocabulary_concept_id=0),
     dict(vocabulary_id='Episode',
          vocabulary_name='OMOP Episode',
          vocabulary_reference='OMOP generated',
@@ -114,6 +121,7 @@ _DOMAINS = [
     dict(domain_id='Metadata',     domain_name='Metadata',       domain_concept_id=0),
     dict(domain_id='Gender',       domain_name='Gender',          domain_concept_id=0),
     dict(domain_id='Procedure',    domain_name='Procedure',       domain_concept_id=0),
+    dict(domain_id='Drug',         domain_name='Drug',            domain_concept_id=0),
 ]
 
 _CONCEPT_CLASSES = [
@@ -134,6 +142,7 @@ _CONCEPT_CLASSES = [
     dict(concept_class_id='Observable Entity',   concept_class_name='Observable Entity',    concept_class_concept_id=0),
     dict(concept_class_id='Procedure',           concept_class_name='Procedure',            concept_class_concept_id=0),
     dict(concept_class_id='Morph Abnormality',   concept_class_name='Morph Abnormality',    concept_class_concept_id=0),
+    dict(concept_class_id='Component Class',     concept_class_name='Component Class',      concept_class_concept_id=0),
 ]
 
 
@@ -582,6 +591,27 @@ _CONCEPTS = [
     # test database has it; the mapping is what makes the field writable.
     _c(2_100_007_901, 'Number of bone lesions', 'Observation',
        'phrame-observation', 'Clinical Observation', None, 'hko:number-of-bone-lesions',
+       source='HealthKey'),
+    # Metastatic disease restricted to bone (#3068). Duplicated from migration
+    # 0402 so a test database has it.
+    _c(2_100_007_903, 'Bone-only metastasis', 'Observation',
+       'HK-Observation', 'Clinical Observation', None, 'hko:bone-only-metastasis',
+       source='HealthKey'),
+    # PD-L1 assay clone/version (#3125). Duplicated from migration 0413 so a
+    # test database has it; the field stores the clone (SP142, 22C3, ...), not
+    # the LOINC scoring method 105302-4 that was proposed for it.
+    _c(2_100_007_902, 'PD-L1 Assay (Clone/Version)', 'Observation',
+       'HK-Observation', 'Clinical Observation', None,
+       'hko:pd-l1-assay-clone-version', source='HealthKey'),
+    # Whether the patient takes concomitant medication (#3070). Duplicated from
+    # migration 0410 so a test database has it.
+    _c(2_100_007_904, 'Takes concomitant medication', 'Observation',
+       'HK-Observation', 'Clinical Observation', None, 'hko:concomitant-medication',
+       source='HealthKey'),
+    # Residual Other Chemotherapy bucket (#4459). Duplicated from migration 0428
+    # so a test database has it.
+    _c(2_100_010_000, 'Other Chemotherapy', 'Drug',
+       'HK-Drug', 'Component Class', None, 'hkd:other-chemotherapy',
        source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are

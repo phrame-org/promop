@@ -61,6 +61,56 @@ describe('host save state', () => {
   });
 });
 
+describe('race free-text detail', () => {
+  it('clears a queued detail when the race category changes', async () => {
+    const raceFields = {
+      race: { writable: true, target: 'patient_record' },
+      race_other_detail: { writable: true, target: 'patient_record' },
+    };
+    const get = vi.fn(async (url: string) => ({ data: url.includes('writable-fields')
+      ? raceFields
+      : { patient_info: { person_id: 12, race: 'Other Race', race_other_detail: 'Anyvak' },
+          write_enabled: true } }));
+    const patch = vi.fn(async (_url: string, edits: Record<string, unknown>) => ({ data: {
+      patient_info: { person_id: 12, ...edits },
+      write: { applied: Object.keys(edits), rejected: {} },
+    } }));
+    const store = new PatientFormStore({ get, patch } as unknown as AxiosInstance, '/api');
+    await store.load();
+
+    store.enqueue('race', 'White');
+
+    expect(store.getSnapshot().pending).toEqual({
+      race: 'White', race_other_detail: null,
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(patch).toHaveBeenCalledWith(
+      expect.anything(),
+      { race: 'White', race_other_detail: null },
+      expect.anything(),
+    );
+  });
+
+  it('keeps the detail when Other Race is re-emitted', async () => {
+    const raceFields = {
+      race: { writable: true, target: 'patient_record' },
+      race_other_detail: { writable: true, target: 'patient_record' },
+    };
+    const get = vi.fn(async (url: string) => ({ data: url.includes('writable-fields')
+      ? raceFields
+      : { patient_info: { person_id: 12, race: 'Other Race', race_other_detail: 'Anyvak' },
+          write_enabled: true } }));
+    const store = new PatientFormStore(
+      { get, patch: vi.fn() } as unknown as AxiosInstance, '/api',
+    );
+    await store.load();
+
+    store.enqueue('race', 'Other Race');
+
+    expect(store.getSnapshot().pending).toEqual({ race: 'Other Race' });
+  });
+});
+
 describe('planned-therapy options from a host catalog', () => {
   function setupCatalog(regimens: unknown) {
     const get = vi.fn(async (url: string) => {

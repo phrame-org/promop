@@ -1,46 +1,20 @@
-"""The pregnancy/lactation self-assessment is an explicit answer (#2343)."""
+"""The combined pregnancy/lactation answer is computed, and stays uncompounded (#2343, #3065).
+
+It used to be an authored boolean with an inactive formula
+``@not(pregnancy_test_result)``. Since #3065 it is computed from the two
+independent self-assessments; a stored formula must still never be allowed to
+turn an unasked question into a negative answer.
+"""
 import pytest
 from django.db import IntegrityError, transaction
 
 from omop_core.models import FieldFormula
-from omop_core.services.patient_record_service import (
-    recompute_patient_record_fields,
-    refresh_patient_record,
-)
+from omop_core.services import pregnancy_status
 from omop_core.services.write_descriptor import build_writable_field_descriptor
-from tests.factories import PatientRecordFactory
 
 pytestmark = pytest.mark.django_db
 
-FIELD = 'no_pregnancy_or_lactation_status'
-
-
-def test_false_survives_recompute_and_refresh():
-    record = PatientRecordFactory(no_pregnancy_or_lactation_status=True)
-    record.no_pregnancy_or_lactation_status = False
-    record.user_edited_fields = [FIELD]
-    record.save()
-
-    recompute_patient_record_fields(record)
-    record.refresh_from_db()
-    assert record.no_pregnancy_or_lactation_status is False
-
-    refreshed = refresh_patient_record(record.person)
-    assert refreshed.no_pregnancy_or_lactation_status is False
-
-
-def test_unknown_is_storable_and_survives_recompute():
-    record = PatientRecordFactory(no_pregnancy_or_lactation_status=True)
-    record.no_pregnancy_or_lactation_status = None
-    record.user_edited_fields = [FIELD]
-    record.save()
-
-    recompute_patient_record_fields(record)
-    record.refresh_from_db()
-    assert record.no_pregnancy_or_lactation_status is None
-
-    refreshed = refresh_patient_record(record.person)
-    assert refreshed.no_pregnancy_or_lactation_status is None
+FIELD = pregnancy_status.COMBINED_FIELD
 
 
 def test_the_seeded_formula_is_inactive():
@@ -62,22 +36,14 @@ def test_an_active_formula_for_the_field_is_refused():
             )
 
 
-def test_the_descriptor_still_offers_the_answer_as_writable():
+def test_the_descriptor_reports_the_answer_as_computed():
     entry = build_writable_field_descriptor()[FIELD]
-    assert entry['kind'] == 'direct'
-    assert entry['writable'] is True
+
+    assert entry['kind'] == 'computed'
+    assert entry['writable'] is False
+    assert entry['inputs'] == [
+        pregnancy_status.PREGNANCY_STATUS_FIELD,
+        pregnancy_status.BREASTFEEDING_STATUS_FIELD,
+    ]
     assert entry['value_kind'] == 'boolean'
-
-
-def test_the_shared_form_writes_false_and_clears_to_unknown():
-    from omop_core.services.patient_form import apply_patient_form_patch
-
-    record = PatientRecordFactory(no_pregnancy_or_lactation_status=True)
-
-    saved, result = apply_patient_form_patch(record.person, {FIELD: False})
-    assert FIELD in result.applied
-    assert saved.no_pregnancy_or_lactation_status is False
-
-    saved, result = apply_patient_form_patch(record.person, {FIELD: None})
-    assert FIELD in result.applied
-    assert saved.no_pregnancy_or_lactation_status is None
+    assert entry['tri_state'] is True

@@ -308,7 +308,8 @@ _BC_BIOMARKERS = [
     ('105303-2', 'PD-L1 combined positive score [Ratio] in Tissue', None),
     ('44648-4', 'Biopsy grade', None),
     ('276477006', 'Menopause finding', None),
-    ('44667-4', 'Bone-only metastasis status', None),
+    # Local mint (#3068): 44667-4 is the site of a metastasis, not "bone only".
+    ('hko:bone-only-metastasis', 'Bone-only metastasis', None),
 ]
 
 _BC_BIOMARKER_DISPLAYS = {code: display for code, display, _ in _BC_BIOMARKERS}
@@ -804,7 +805,7 @@ def _enrich_patient_bundle(bundle: dict, index: int) -> None:
         '105303-2': (rng.randint(1, 50), None),
         '44648-4': (rng.choice([1, 2, 3]), None),
         '276477006': (rng.choice(['Premenopausal', 'Perimenopausal', 'Postmenopausal']), None),
-        '44667-4': (rng.choice([True, False]), None),
+        'hko:bone-only-metastasis': (rng.choice([True, False]), None),
     }
     existing_biomarker_codes = {
         ((resource.get('code') or {}).get('coding') or [{}])[0].get('code')

@@ -29,7 +29,7 @@ def dashboard(request):
         
         # Get conditions
         conditions = ConditionOccurrence.objects.filter(
-            person=patient_user.person
+            person=patient_user.person, is_erroneous=False,
         ).select_related('condition_concept').order_by('-condition_start_date')[:5]
         
         # Get unread messages
@@ -64,7 +64,7 @@ def health_records(request):
         
         # Get all conditions
         conditions = ConditionOccurrence.objects.filter(
-            person=patient_user.person
+            person=patient_user.person, is_erroneous=False,
         ).select_related('condition_concept').order_by('-condition_start_date')
         
         context = {

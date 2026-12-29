@@ -53,20 +53,13 @@ def normalize_unit(value):
     return _SPELLINGS.get(text.casefold())
 
 
-def canonical_from_pair(value, unit):
-    """Return ``(recognised, canonical)`` for a stored creatinine pair.
+def converted_from_pair(value, unit):
+    """Return ``(recognised, converted)`` for a creatinine pair, **unrounded**.
 
-    ``recognised`` is False when the unit is unknown or the value is not
-    numeric. Callers must not invent an mg/dL number then: the pair is preserved
-    as a legacy fact but cannot satisfy a threshold.
-
-    A missing unit means the default mg/dL, the unit every canonical value is
-    recorded in. A clear (``value is None``) is recognised and normalises to
-    ``None`` whatever the unit says.
-
-    The result is quantised to ``CANONICAL_QUANTUM`` with half-up rounding, the
-    same rounding the database applies, so the value the caller projects is
-    exactly the value stored in ``serum_creatinine_mg_dl``.
+    Threshold comparisons read this, not the two-decimal canonical column: an
+    SI result just above 2 mg/dL must still satisfy CRAB's ``> 2`` threshold
+    when the stored column rounds to 2.00. A missing unit means the default
+    mg/dL; an unknown unit is refused.
     """
     if value is None:
         return True, None
@@ -77,10 +70,28 @@ def canonical_from_pair(value, unit):
     if divisor is None:
         return False, None
     try:
-        canonical = (Decimal(str(value)) / divisor).quantize(
-            CANONICAL_QUANTUM, rounding=ROUND_HALF_UP,
-        )
+        converted = Decimal(str(value)) / divisor
     except (InvalidOperation, TypeError, ValueError):
+        return False, None
+    if not converted.is_finite():
+        return False, None
+    return True, converted
+
+
+def canonical_from_pair(value, unit):
+    """Return ``(recognised, canonical)`` for a stored creatinine pair.
+
+    The canonical read-model is quantised to ``CANONICAL_QUANTUM`` with half-up
+    rounding, the same rounding the database applies, so the value the caller
+    projects is exactly the value stored in ``serum_creatinine_mg_dl``.
+    Clinical thresholds use ``converted_from_pair`` instead.
+    """
+    recognised, converted = converted_from_pair(value, unit)
+    if not recognised or converted is None:
+        return recognised, None
+    try:
+        canonical = converted.quantize(CANONICAL_QUANTUM, rounding=ROUND_HALF_UP)
+    except InvalidOperation:
         return False, None
     if not canonical.is_finite():
         return False, None

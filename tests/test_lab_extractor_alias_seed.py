@@ -14,6 +14,8 @@ from tests.migration_utils import run_data_migration
 pytestmark = pytest.mark.django_db
 
 seed = importlib.import_module('omop_core.migrations.0285_approve_lab_extractor_aliases')
+calcium_seed = importlib.import_module(
+    'omop_core.migrations.0423_approve_calcium_aliases')
 
 
 def test_alias_seed_covers_every_real_approved_extractor_alias():
@@ -26,7 +28,8 @@ def test_alias_seed_covers_every_real_approved_extractor_alias():
     # 0285 is applied history and still names the generator's old urine M-spike
     # code, which is not LOINC; 0385 retires that alias and the table dropped it.
     retired_by_0385 = {'32730-5'}
-    assert set(seed.ALIASES) - retired_by_0385 == expected
+    aliases = set(seed.ALIASES) | set(calcium_seed.ALIASES)
+    assert aliases - retired_by_0385 == expected
     assert retired_by_0385 <= set(seed.ALIASES)
 
 
@@ -129,3 +132,79 @@ def test_import_resolver_uses_auto_approved_alias_after_athena_load():
     )
     assert resolved == target
     assert mapping.status == 'approved'
+
+
+calcium_mapping_seed = importlib.import_module(
+    'omop_core.migrations.0422_calcium_field_mappings')
+
+
+def _calcium_field_mapping():
+    return FieldConceptMapping.objects.create(
+        field_name='ionized_calcium_mg_dl', status='approved',
+        vocabulary_id='LOINC', concept_code='17863-2',
+        omop_table='measurement', source_value='17863-2',
+    )
+
+
+def test_calcium_alias_seed_is_idempotent_and_approves_both_si_codes():
+    _calcium_field_mapping()
+    FieldConceptMapping.objects.create(
+        field_name='albumin_corrected_serum_calcium_mg_dl', status='approved',
+        vocabulary_id='LOINC', concept_code='46099-8',
+        omop_table='measurement', source_value='46099-8',
+    )
+    run_data_migration('0423_approve_calcium_aliases', 'approve_calcium_aliases')
+    run_data_migration('0423_approve_calcium_aliases', 'approve_calcium_aliases')
+    aliases = {
+        row.source_code: row
+        for row in SourceCodeConceptMapping.objects.filter(
+            organization=None, source_vocabulary_id='LOINC',
+            source_code__in=['1995-0', '29265-6'],
+        )
+    }
+    assert aliases['1995-0'].target_concept_id == 3027694
+    assert aliases['29265-6'].target_concept_id == 3047107
+    assert all(row.status == 'approved' for row in aliases.values())
+    assert SourceCodeConceptMapping.objects.filter(
+        organization=None, source_vocabulary_id='LOINC',
+        source_code__in=['1995-0', '29265-6'],
+    ).count() == 2
+
+
+def test_calcium_alias_seed_respects_curator_notes_and_decisions():
+    _calcium_field_mapping()
+    FieldConceptMapping.objects.create(
+        field_name='albumin_corrected_serum_calcium_mg_dl', status='approved',
+        vocabulary_id='LOINC', concept_code='46099-8',
+        omop_table='measurement', source_value='46099-8',
+    )
+    rejected = SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='LOINC', source_code='1995-0', status='rejected',
+    )
+    from django.utils import timezone
+    noted = SourceCodeConceptMapping.objects.create(
+        source_vocabulary_id='LOINC', source_code='29265-6', status='approved',
+        origin='import', origin_system='athena-direct', source='Athena',
+        notes='Curator note', curator_note_at=timezone.now(),
+    )
+    run_data_migration('0423_approve_calcium_aliases', 'approve_calcium_aliases')
+    rejected.refresh_from_db()
+    noted.refresh_from_db()
+    assert rejected.status == 'rejected'
+    assert noted.target_concept_id == 3047107
+    assert noted.notes == 'Curator note'
+    assert noted.curator_note_at is not None
+
+
+def test_calcium_mapping_seed_uses_a_distinct_projection_key_on_collision():
+    FieldConceptMapping.objects.create(
+        field_name='serum_calcium_mg_dl', status='approved',
+        vocabulary_id='LOINC', concept_code='17861-6',
+        omop_table='measurement', source_value='17863-2',
+    )
+    run_data_migration(
+        '0422_calcium_field_mappings', 'seed_mappings')
+    mapping = FieldConceptMapping.objects.get(field_name='ionized_calcium_mg_dl')
+    assert mapping.concept_code == '17863-2'
+    assert mapping.source_value
+    assert mapping.source_value != '17863-2'

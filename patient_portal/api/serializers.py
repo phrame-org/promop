@@ -23,6 +23,7 @@ from django.utils.timezone import localdate
 from django.utils import timezone
 from omop_core.services.access import get_admin_access_paths, has_org_admin_access, has_explicit_org_admin_access
 from omop_core.services.patient_record_service import PATIENT_RECORD_OMOP_MAPPED_FIELDS
+from omop_core.services.canonical_units import measurement_stored_unit
 from omop_core.services.hemoglobin_units import (
     CANONICAL_FIELD, DEFAULT_UNIT, PAIR_FIELD, UNIT_FIELD,
     canonical_from_pair, canonical_in_range, normalize_unit,
@@ -578,6 +579,7 @@ class PatientRecordSerializer(serializers.ModelSerializer):
             # Tracks fields with direct user edits not yet backed by OMOP facts;
             # managed by the PATCH handler, not by the client.
             'user_edited_fields', 'custom_fields', 'therapy_overrides',
+            'pending_condition_onsets', 'crab_reference_bounds',
             # Every cancer on the record; derived, never edited (#2182).
             'disease_slugs',
         )
@@ -796,6 +798,13 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         from omop_core.services.genomics_catalog import canonicalize_fields
         data = canonicalize_fields(data)
         validated = super().to_internal_value(data)
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        if is_retired_refractory_status(validated.get('treatment_refractory_status')):
+            # The validator admits this only as an unchanged echo of a stored
+            # legacy value. Leave it out of the validated edit set so neither
+            # projection nor override handling treats it as a new write.
+            echo = validated.pop('treatment_refractory_status')
+            self.instance._preserved_legacy_refractory_status = echo
         self._source_pairs = set()
         self._derived_from_pair = set()
         if pair in validated:
@@ -955,9 +964,11 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         return value
 
     def validate_treatment_refractory_status(self, value):
-        from omop_core.services.treatment_catalog import REFRACTORY_STATUSES
-        if value not in (None, '') and value not in REFRACTORY_STATUSES:
-            raise serializers.ValidationError('Select a recognized refractory status.')
+        from omop_core.services.treatment_catalog import refractory_status_error
+        stored = getattr(self.instance, 'treatment_refractory_status', None)
+        error = refractory_status_error(value, stored)
+        if error:
+            raise serializers.ValidationError(error)
         return value
 
     validate_refractory_status = validate_treatment_refractory_status
@@ -1003,14 +1014,23 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                                         previous=self.instance.medication_contexts or {})
 
     def _update_nonclinical(self, instance, validated_data):
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        touched_in_serializer = False
         if 'medication_contexts' in validated_data:
             from omop_core.services.medication_context import merge_contexts
             instance.medication_contexts = merge_contexts(
                 instance.medication_contexts or {}, validated_data.pop('medication_contexts'))
+            touched_in_serializer = True
         overrides = dict(instance.therapy_overrides or {})
         for field in ('relapse_count', 'treatment_refractory_status'):
             if field in validated_data:
                 value = validated_data[field]
+                if field == 'treatment_refractory_status' and is_retired_refractory_status(value):
+                    # The validator admits this only as an unchanged echo of a
+                    # stored legacy value. Treat it as a no-op: do not create
+                    # or rewrite an override, project a fact, or pin the value.
+                    validated_data.pop(field)
+                    continue
                 if value in (None, ''):
                     overrides.pop(field, None)
                     if field == 'relapse_count':
@@ -1018,6 +1038,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
                 else:
                     overrides[field] = value
         instance.therapy_overrides = overrides
+        if not validated_data and not touched_in_serializer:
+            return instance
         return super().update(instance, validated_data)
 
     def get_fields(self):
@@ -1060,6 +1082,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         # Server-managed bookkeeping, not a clinical value the client reads or
         # writes (#2426). `fields = '__all__'` would otherwise expose it.
         data.pop('pending_source_pair_dates', None)
+        data.pop('pending_condition_onsets', None)
+        data.pop('legacy_preserved_fields', None)
         # A record seen through ``overlay`` says which items of a list it holds
         # are proposals; the views add the field marks (``provisional_fields``).
         proposed_items = getattr(instance, 'provisional_items', None)
@@ -1087,7 +1111,8 @@ class PatientRecordSerializer(serializers.ModelSerializer):
     # carries. Gender stays: it is clinical here, not identifying.
     WITHHELD_IDENTIFIER_FIELDS = REDACTED_DEMOGRAPHIC_FIELDS + (
         'email', 'phone_number', 'death_date', 'date_of_birth_precision',
-        'race', 'ethnicity', 'insurance_type', 'facility_name', 'validated_by',
+        'race', 'race_other_detail', 'ethnicity', 'insurance_type',
+        'facility_name', 'validated_by',
     )
 
     def _apply_demographic_redaction(self, instance, data):
@@ -1302,35 +1327,28 @@ class PatientRecordSerializer(serializers.ModelSerializer):
         return data
 
     def validate_stem_cell_transplant_history(self, value):
-        if not value:
-            return value
-        allowed = set(StemCellTransplant.objects.values_list('title', flat=True))
-        bad = [v for v in value if not isinstance(v, str) or v not in allowed]
-        if bad:
-            raise serializers.ValidationError(
-                f"Unrecognized stem_cell_transplant_history values: {bad}. "
-                f"Allowed: {sorted(allowed)}"
-            )
-        return value
+        from omop_core.services.clinical_field_validation import (
+            normalize_stem_cell_transplant_history,
+        )
+        stored = (
+            getattr(self.instance, 'stem_cell_transplant_history', None)
+            if self.instance is not None else None)
+        try:
+            return normalize_stem_cell_transplant_history(value, stored=stored)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_sct_eligibility(self, value):
-        if not value:
-            return value
-        allowed = set(SctEligibility.objects.values_list('title', flat=True))
-        bad = [v for v in value if not isinstance(v, str) or v not in allowed]
-        if bad:
-            raise serializers.ValidationError(
-                f"Unrecognized sct_eligibility values: {bad}. "
-                f"Allowed: {sorted(allowed)}"
-            )
-        for transplant_type in ('autologous', 'allogeneic'):
-            eligible = f'eligible for {transplant_type} SCT'
-            ineligible = f'ineligible for {transplant_type} SCT'
-            if eligible in value and ineligible in value:
-                raise serializers.ValidationError(
-                    f"Cannot be both eligible and ineligible for {transplant_type} SCT."
-                )
-        return value
+        from omop_core.services.clinical_field_validation import (
+            normalize_sct_eligibility,
+        )
+        stored = (
+            getattr(self.instance, 'sct_eligibility', None)
+            if self.instance is not None else None)
+        try:
+            return normalize_sct_eligibility(value, stored=stored)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
 # ---------------------------------------------------------------------------
 # OMOP clinical event serializers
@@ -1463,7 +1481,7 @@ _SOURCE_RECORD_KEY = re.compile(r'[!-~]+')
 def _normalise_answers(data, instance):
     """Normalise every curated answer the write carries, in place (#2574, #2969)."""
     from omop_core.services.multi_answer import (
-        FIELDS, SINGLE_FIELDS, normalise, normalise_single,
+        AnswerConflict, FIELDS, SINGLE_FIELDS, normalise, normalise_single,
     )
     names = (FIELDS | SINGLE_FIELDS) & set(data)
     if not names:
@@ -1477,11 +1495,13 @@ def _normalise_answers(data, instance):
             if field_name in FIELDS:
                 data[field_name] = normalise(
                     data.get(field_name), options=options.get(field_name, ()),
-                    stored=stored)
+                    stored=stored, field=field_name)
             else:
                 data[field_name] = normalise_single(
                     data.get(field_name), options=options.get(field_name, ()),
                     stored=stored)
+        except AnswerConflict as exc:
+            raise serializers.ValidationError({field_name: str(exc)}) from exc
         except ValueError as exc:
             raise serializers.ValidationError({
                 field_name: (
@@ -1546,9 +1566,44 @@ def _validate_source_record_key(value):
 # (#2484).
 
 
-class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
+class ProvenUnitFieldsMixin:
+    """Read-only unit and concept identity of a fact (#3140).
+
+    ``stored_unit`` is the unit proven for ``value_as_number`` the #2249 way, or
+    None when none can be shown; it is never the raw ``unit_source_value`` a
+    converted row keeps. ``concept_code`` lets a client tell a heart rate's
+    ``/min`` from a respiratory rate's. Each serializer declares ``concept_field``.
+    """
+
+    def _fact_concept(self, obj):
+        if not getattr(obj, f'{self.concept_field}_id'):
+            # An unresolved row (concept 0) still names what it was imported as,
+            # as the PHR read model reads it.
+            source_field = self.concept_field.replace('_concept', '_source_concept')
+            if not getattr(obj, f'{source_field}_id'):
+                return None
+            return getattr(obj, source_field, None)
+        return getattr(obj, self.concept_field, None)
+
+    def get_concept_code(self, obj):
+        concept = self._fact_concept(obj)
+        return concept.concept_code if concept and concept.concept_code else None
+
+    def get_stored_unit(self, obj):
+        # A text or coded answer has no number to prove a unit for (#3140).
+        if obj.value_as_number is None:
+            return None
+        return measurement_stored_unit(obj) or None
+
+
+class MeasurementSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'measurement_concept'
     concept_name = serializers.SerializerMethodField()
+    concept_code = serializers.SerializerMethodField()
+    # The unit a reader may label value_as_number with, proven the #2249 way,
+    # or None when it cannot be (#3140). Never the raw unit_source_value: a
+    # converted row keeps the unit it was sent in there.
+    stored_unit = serializers.SerializerMethodField()
     normalized = serializers.SerializerMethodField()
     source_record_key = _source_record_key_field()
 
@@ -1563,7 +1618,7 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         model = Measurement
         fields = [
             'measurement_id', 'person', 'measurement_concept', 'normalized',
-            'concept_name',
+            'concept_name', 'concept_code', 'stored_unit',
             'measurement_date', 'measurement_datetime',
             'measurement_type_concept', 'operator_concept',
             'value_as_number', 'value_as_string', 'value_as_concept',
@@ -1620,16 +1675,19 @@ class MeasurementSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
         return attrs
 
 
-class ObservationSerializer(ConfidenceWriteMixin, serializers.ModelSerializer):
+class ObservationSerializer(ProvenUnitFieldsMixin, ConfidenceWriteMixin, serializers.ModelSerializer):
     concept_field = 'observation_concept'
     concept_name = serializers.SerializerMethodField()
+    concept_code = serializers.SerializerMethodField()
+    # Proven the #2249 way, as on MeasurementSerializer (#3140).
+    stored_unit = serializers.SerializerMethodField()
     source_record_key = _source_record_key_field()
 
     class Meta:
         model = Observation
         fields = [
             'observation_id', 'person', 'observation_concept',
-            'concept_name',
+            'concept_name', 'concept_code', 'stored_unit',
             'observation_date', 'observation_datetime',
             'observation_type_concept',
             'value_as_number', 'value_as_string', 'value_as_concept',
@@ -2124,17 +2182,27 @@ class FieldConceptMappingSerializer(serializers.ModelSerializer):
         A curator can otherwise approve a mapping, see it listed as approved,
         and find the field still read-only with nothing saying why.
         """
-        from omop_core.services.write_descriptor import mapping_table_is_writable
+        from omop_core.services.write_descriptor import (
+            get_serializer_read_only_fields, mapping_table_is_writable,
+        )
         from omop_core.services.clinical_input_contract import NEW_INPUT_FIELDS, capabilities
 
         if obj.field_name in NEW_INPUT_FIELDS or (obj.field_name == 'sct_date' and obj.concept_id == 0):
             return capabilities(mappings={obj.field_name: obj})[obj.field_name]['writable']
+        if obj.field_name in get_serializer_read_only_fields():
+            # A computed, alias or aggregate field is read-only on the record
+            # API however complete its mapping looks.
+            return False
 
         return bool(
             obj.status == 'approved'
             and obj.concept_id
             and mapping_table_is_writable(obj.omop_table)
-            and obj.source_value
+            # The write descriptor falls back to the linked concept's code for
+            # a blank source value (the convention for LOINC/SNOMED rows);
+            # reporting false here told a client the opposite of the write path.
+            and (obj.source_value
+                 or (obj.concept.concept_code if obj.concept else obj.concept_code))
         )
 
     class Meta:

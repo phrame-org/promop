@@ -78,6 +78,14 @@ unknown Person components and `birth_datetime` remain null. Precision and date
 may be sent together in either order; a precision-only edit updates both the
 read-model pair and Person without a full history refresh.
 
+Race's uncoded "Other Race" answer can carry a free-text detail in
+`PatientRecord.race_other_detail` / `Person.race_other_detail`; the category
+stays "Other Race" with no concept. Leaving "Other Race" clears the detail, a
+new non-empty detail beside another category is a 400, and an unchanged
+autosave echo does not rewrite Person's original source text. Race source
+values are limited to 255 characters on every write path (no silent
+truncation).
+
 ### Confirming a proposal
 
 A value the record shows as Provisional (from a mapping not yet approved) is not on
@@ -238,6 +246,41 @@ Three further rules, each of which has a test:
 `later_therapies` (the per-line read model) stays computed and unwritable; a
 second 3L+ line is authored in the editor, where the per-line contract lives.
 
+### Per-line MRD status (#6151, CancerBot #6151)
+
+`first_line_mrd_status`, `second_line_mrd_status` and `later_mrd_status` are
+closed-domain answers (`negative`, `positive`, blank = Unknown). They are not
+treatment outcomes: the outcome catalog no longer offers `MRD`, and a new
+outcome write of any legacy MRD spelling (`MRD`, `Minimal Residual Disease
+Negativity`, `Minimal Residual Disease (MRD) Negativity`) is refused while an
+unchanged stored legacy value still reads and echoes safely.
+
+These fields are episode-derived like the other line fields (`authored_episode`
+with `part: 'mrd_status'`), so a save is written through the therapy-line
+writer, never directly to an OMOP endpoint. The writer stores the line-local
+`LOT-<n>-mrd-status` Observation under the no-match concept (the same shape as
+`LOT-<n>-intent` / `LOT-<n>-discontinuation`) and derivation reads it back into
+the flat fields. That source key is deliberately **not** mapped to LOINC
+`98847-0`: the existing overall `mrd_status` column owns that curated mapping
+and continues to read only its own LOINC/OMOP Genomic/NCIt/SNOMED facts, so a
+per-line MRD status never overwrites or creates an overall MRD result. No
+`FieldConceptMapping` row is seeded for the three per-line fields.
+
+The refractory formula treats a non-empty MRD status only as evidence that its
+line was received; its polarity never decides refractory status. Legacy MRD
+outcome values remain "no conventional response" (Unknown). Migration 0426
+moves unambiguous legacy outcomes in both `PatientRecord` and `LOT-N-outcome`
+observations to `negative`, clears the outcome, audits/keeps conflicting
+destinations untouched, and is idempotent; its reverse is a no-op.
+
+Relation to cancerbot-org/cancerbot#6096: on `cb-v2` the #5650 refractory
+formula (received line without conventional outcome, MRD not a conventional
+response) is already present from #3160, so this PR does not introduce a
+second rule. It adds the #6151 per-line MRD status evidence and legacy-outcome
+mapping on top of it; #6096's remaining `dev` alignment stays on the `dev`
+track (PR #3159), which this `cb-v2` PR does not touch. The later-line slot
+pairing limitation tracked by phrame-org/promop#3191 remains out of scope.
+
 ### KIND_EDITABLE is retired for clinical fields
 
 The `KIND_EDITABLE` constant still exists for backward compatibility. It is no
@@ -285,7 +328,14 @@ LOINC/SNOMED recipes and approved curated mappings, to call
   `value_source_value = "PatientRecord:cleared"`. Derivation excludes that row
   and preceding rows with the same concept/source key, without changing stored
   history. A subsequent day's result becomes current; correcting today's clear
-  reuses today's row and removes the marker.
+  reuses today's row and removes the marker. The one field read from more than
+  one source key is `toxicity_grade` (#3142): its grade finding is also
+  imported under other keys, so a clear written through the field's mapping
+  hides the grade rows under another key or table from the clear's own day
+  back, for that field alone. Rows under the clear's own full key (concept,
+  source, event and field) keep the ordinary newest-by-date-and-id rule, so a
+  later same-day grade under that key still answers; a grade dated after the
+  clear answers too, and another field's rows under its own key are untouched.
 - Occurrence tables cannot express null or negative answers. Such edits remain
   pending on PatientRecord until an appropriate answer mapping is available.
 - A field whose answer is current state rather than an OMOP-readable result may
@@ -295,7 +345,13 @@ LOINC/SNOMED recipes and approved curated mappings, to call
   projection failure never fails the save. No/Unknown creates no fact and
   retracts the rows an earlier Yes wrote (flagged `is_erroneous`, never
   deleted), scoped to the recipe's own rows and the same kind of author, so a
-  later derivation cannot keep reading a fact the record has withdrawn.
+  later derivation cannot keep reading a fact the record has withdrawn. A
+  dated No (a questionnaire answer, by its submission) retracts only the rows
+  it is newer than, and every No keeps its own moment in
+  `AffirmativeAnswerRetraction`, so an older answer applied later is ordered
+  against it (#3030). That ordering covers the pinned recipes (the
+  myeloma-related disorders); `bone_imaging_result`, a `best_effort`
+  procedure answer, keeps #3176's behaviour (#3179).
   The rows such a recipe writes carry a `patient-record:<field>` source value:
   derivation never reads them back into the answer, and the primary-cancer
   selector, the diagnosis-date fallback and the active-condition flags all skip
@@ -399,6 +455,15 @@ the marker.
 Because the pair stays pending until one of those events, an older dated pair
 remains the record's current answer even though its fact is history — the
 editor must not promise otherwise.
+
+A pending condition-code edit has a similar server-managed memory after a failed
+combined title/code projection. When an old title-only `ConditionOccurrence` for
+the same concept is withdrawn, `PatientRecord.pending_condition_onsets` keeps its
+onset keyed by the pending code field, author type, target concept and latest
+`RecordRevision`. A matching retry uses that date only when it creates a new
+occurrence; candidate reuse, sentinel upgrades and retirement are unchanged, and
+another diagnosis's onset is never transferred. A successful projection or a
+superseding code edit or clear expires the entry (#3282).
 
 ## Frontend Simplification
 

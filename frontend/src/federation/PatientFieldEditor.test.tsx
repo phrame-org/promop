@@ -404,6 +404,203 @@ describe('computed patient field input dialogs', () => {
 
     expect(patch.mock.calls[0][1]).toEqual({ refractory_status: 'Primary Refractory' });
   });
+
+  it('shows a stored legacy Multi-Refractory value while the options omit it', async () => {
+    const options = ['Unknown', 'Not Refractory', 'Primary Refractory', 'Secondary Refractory']
+      .map((value) => ({ value }));
+    const { store } = await setup({
+      refractory_status: { label: 'Refractory Status', writable: true, target: 'patient_record',
+        value_kind: 'string', canonical: 'treatment_refractory_status', options },
+      treatment_refractory_status: { label: 'Treatment refractory status', writable: true,
+        target: 'patient_record', value_kind: 'string', options },
+    }, { refractory_status: 'Multi-Refractory' });
+    render(<PatientFieldEditor store={store} name="refractory_status" />);
+
+    expect(screen.getByRole('combobox')).toHaveTextContent('Multi-Refractory');
+    await userEvent.click(screen.getByRole('combobox'));
+    expect(screen.getByRole('option', { name: 'Multi-Refractory' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Secondary Refractory' })).toBeInTheDocument();
+  });
+});
+
+describe('computed fields with no editable inputs (#6162)', () => {
+  const patientCopy = {
+    known: 'Based on your diagnosis record. This is not edited here.',
+    unknown: 'Not recorded in your diagnosis yet',
+  };
+  const pclDescriptor = {
+    label: 'Plasma cell leukemia', writable: false, kind: 'computed',
+    inputs: [], patient_copy: patientCopy,
+    reason: 'Computed from OMOP facts; there is no record field to edit.',
+  };
+
+  it('shows a known value with the patient note and no edit control', async () => {
+    const { store, patch } = await setup(
+      { plasma_cell_leukemia: pclDescriptor }, { plasma_cell_leukemia: true });
+    render(<PatientFieldEditor store={store} name="plasma_cell_leukemia"
+      label="Plasma Cell Leukemia" compact />);
+
+    expect(await screen.findByText('Yes')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(patientCopy.known);
+    expect(screen.queryByText(/no record field to edit/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Derived value; edit the source inputs/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    store.enqueue('plasma_cell_leukemia', false);
+    await store.flush();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('treats false as a recorded value, not Unknown', async () => {
+    const { store } = await setup(
+      { plasma_cell_leukemia: pclDescriptor }, { plasma_cell_leukemia: false });
+    render(<PatientFieldEditor store={store} name="plasma_cell_leukemia" compact />);
+
+    expect(await screen.findByText('No')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(patientCopy.known);
+    expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
+  });
+
+  it('shows Unknown and the not-recorded note for a missing value', async () => {
+    const { store, patch } = await setup(
+      { plasma_cell_leukemia: pclDescriptor }, { plasma_cell_leukemia: null });
+    render(<PatientFieldEditor store={store} name="plasma_cell_leukemia"
+      label="Plasma Cell Leukemia" compact />);
+
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(patientCopy.unknown);
+    expect(screen.queryByText(/no record field to edit/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Derived value; edit the source inputs/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    store.enqueue('plasma_cell_leukemia', true);
+    await store.flush();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a known value', 'Recorded', 'Synthetic known note.', 'Synthetic unknown note.'],
+    ['an unknown value', null, 'Synthetic known note.', 'Synthetic unknown note.'],
+  ])('applies one rule to a synthetic computed-no-inputs descriptor with %s', async (
+    _case, value, knownNote, unknownNote,
+  ) => {
+    const { store } = await setup({
+      synthetic_derived: {
+        label: 'Synthetic derived', writable: false, kind: 'computed',
+        patient_copy: { known: knownNote, unknown: unknownNote },
+      },
+    }, { synthetic_derived: value });
+    render(<PatientFieldEditor store={store} name="synthetic_derived" compact />);
+
+    if (value == null) {
+      expect(await screen.findByText('Unknown')).toBeVisible();
+      expect(screen.getByRole('note')).toHaveTextContent(unknownNote);
+      expect(screen.queryByText(knownNote)).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByText('Recorded')).toBeVisible();
+      expect(screen.getByRole('note')).toHaveTextContent(knownNote);
+      expect(screen.queryByText(unknownNote)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('uses the descriptor reason only as a fallback when patient copy is absent', async () => {
+    const { store } = await setup({
+      legacy_computed: {
+        label: 'Legacy computed', writable: false, kind: 'computed', inputs: [],
+        reason: 'Integrator fallback reason.',
+      },
+    }, { legacy_computed: null });
+    render(<PatientFieldEditor store={store} name="legacy_computed" compact />);
+
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByText('Integrator fallback reason.')).toBeVisible();
+    expect(screen.queryByText(patientCopy.unknown)).not.toBeInTheDocument();
+  });
+
+  it('never shows an edit prompt when neither patient copy nor reason exists', async () => {
+    const { store } = await setup({
+      bare_computed: { label: 'Bare computed', writable: false, kind: 'computed', inputs: [] },
+    }, { bare_computed: null });
+    render(<PatientFieldEditor store={store} name="bare_computed" compact />);
+
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Not recorded in your health record yet');
+    expect(screen.queryByText(/Derived value; edit the source inputs/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('keeps an empty or blank computed list as Unknown, not a negative', async () => {
+    const copy = {
+      known: 'Based on your health record. This is not edited here.',
+      unknown: 'Not recorded in your health record yet',
+    };
+    const descriptor = {
+      label: 'Active malignancies', writable: false, kind: 'computed',
+      inputs: [], multiple: true, patient_copy: copy,
+    };
+    const empty = await setup(
+      { active_malignancies: descriptor }, { active_malignancies: [] });
+    const view = render(
+      <PatientFieldEditor store={empty.store} name="active_malignancies" compact />);
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(copy.unknown);
+    expect(screen.queryByText('None')).not.toBeInTheDocument();
+    view.unmount();
+
+    const known = await setup(
+      { active_malignancies: descriptor },
+      { active_malignancies: ['Malignant neoplasm of breast'] });
+    render(<PatientFieldEditor store={known.store} name="active_malignancies" compact />);
+    expect(await screen.findByText('Malignant neoplasm of breast')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent(copy.known);
+  });
+
+  it('keeps the host-provided Your Info link without adding an edit control', async () => {
+    const { store } = await setup(
+      { plasma_cell_leukemia: pclDescriptor }, { plasma_cell_leukemia: null });
+    render(<PatientFieldEditor store={store} name="plasma_cell_leukemia"
+      infoHref="/info/i/42" compact />);
+
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open Your Info' }))
+      .toHaveAttribute('href', '/info/i/42');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('treats whitespace and blank list items as unknown', async () => {
+    const descriptor = {
+      label: 'Blank computed', writable: false, kind: 'computed', inputs: [],
+      patient_copy: { known: 'Known note.', unknown: 'Unknown note.' },
+    };
+    const text = await setup({ blank_text: descriptor }, { blank_text: '   ' });
+    const view = render(<PatientFieldEditor store={text.store} name="blank_text" compact />);
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Unknown note.');
+    view.unmount();
+
+    const list = await setup({ blank_list: descriptor }, { blank_list: ['  '] });
+    render(<PatientFieldEditor store={list.store} name="blank_list" compact />);
+    expect(await screen.findByText('Unknown')).toBeVisible();
+    expect(screen.getByRole('note')).toHaveTextContent('Unknown note.');
+  });
+
+  it('keeps an answerable computed descriptor on its endpoint actions', async () => {
+    const { store } = await setup({
+      no_other_active_malignancies: {
+        kind: 'computed', writable: false, answerable: true,
+        target: 'patient_record', endpoint: 'negative-answer', inputs: [],
+        actions: ['confirm_negative'],
+        action_labels: { confirm_negative: 'Confirm no other active malignancies' },
+        reason: 'Answered explicitly through the negative-answer endpoint.',
+      },
+    }, { no_other_active_malignancies: false });
+    render(<PatientFieldEditor store={store} name="no_other_active_malignancies"
+      label="No Other Active Malignancies" />);
+
+    expect(screen.getByRole('button', { name: 'Confirm no other active malignancies' }))
+      .toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
 });
 
 describe('read-only views do not call a stored field derived', () => {
@@ -771,6 +968,49 @@ describe('computed value dialog copy', () => {
 
     expect(screen.getByText(/This result is recalculated from them/)).toBeVisible();
     expect(screen.queryByText(/Save their values/)).not.toBeInTheDocument();
+  });
+});
+
+describe('unresolved derived verdict labels (#2908)', () => {
+  const verdict = (label: string) => ({
+    label, writable: false, kind: 'computed', inputs: [], tri_state: true,
+    reason: 'Computed from the record inputs.',
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('shows Insufficient information for an unassessed %s verdict', async (label, name) => {
+    const { store } = await setup({ [name]: verdict(label) }, { [name]: null });
+    const { container } = render(<PatientFieldEditor store={store} name={name} label={label} />);
+
+    expect(container).toHaveTextContent(
+      new RegExp(`${label}.*: Insufficient information`));
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('keeps Yes and No for an assessed %s verdict', async (label, name) => {
+    const { store } = await setup({ [name]: verdict(label) }, { [name]: false });
+    const view = render(<PatientFieldEditor store={store} name={name} label={label} />);
+
+    expect(view.container).toHaveTextContent(new RegExp(`${label}.*: No`));
+    view.unmount();
+
+    const { store: yesStore } = await setup({ [name]: verdict(label) }, { [name]: true });
+    const yesView = render(<PatientFieldEditor store={yesStore} name={name} label={label} />);
+    expect(yesView.container).toHaveTextContent(new RegExp(`${label}.*: Yes`));
+  });
+
+  it('keeps Unknown for another tri-state field', async () => {
+    const { store } = await setup({
+      mgus: { label: 'MGUS', writable: false, value_kind: 'boolean', tri_state: true,
+        reason: 'Computed from the record.' },
+    }, { mgus: null });
+    const { container } = render(<PatientFieldEditor store={store} name="mgus" label="MGUS" />);
+
+    expect(container).toHaveTextContent(new RegExp('MGUS.*: Unknown'));
   });
 });
 
@@ -1620,6 +1860,25 @@ describe('unit presentation (#2610)', () => {
     expect(screen.getByDisplayValue('120')).toBeVisible();
     expect(screen.queryByText('mm[Hg]')).not.toBeInTheDocument();
     expect(screen.queryByText('mmHg')).not.toBeInTheDocument();
+  });
+
+  it('reads bpm from a curated projection that carries concept_code (#3140)', async () => {
+    // A curated FieldConceptMapping publishes the same fact as `concept_code`;
+    // the heart rate field is such a row, and its unit is the shared `/min`.
+    const { store } = await setup({
+      heartrate: {
+        writable: true, target: 'patient_record', control: 'number',
+        label: 'Heart rate', unit: '/min',
+        unit_options: [{ value: '/min' }],
+        projection: { omop_table: 'measurement', concept_id: 3027018,
+          concept_code: '8867-4', unit: '/min' },
+      },
+    }, { heartrate: 72 });
+    render(<PatientFieldEditor store={store} name="heartrate" label="Heart rate" />);
+
+    expect(screen.getByDisplayValue('72')).toBeVisible();
+    expect(screen.getByText('bpm')).toBeVisible();
+    expect(screen.queryByText('/min')).not.toBeInTheDocument();
   });
 
   it('does not print a lone "h" when the label already says hours', async () => {

@@ -8,7 +8,11 @@ import ExplicitAnswerActions from '@/components/PatientInfo/ExplicitAnswerAction
 import type { FormFieldDescriptor, PatientFormStore } from './patientFormStore';
 import { displayUnitLabel, labelNamesUnit } from './unitPresentation';
 import { formatDate } from '@/utils/date';
+import { unresolvedVerdictLabel } from '@/utils/derivedVerdicts';
 import { installEmbeddedStyles } from './embeddedStyles';
+import {
+  computedNoInputsNote, hasRecordedComputedValue, isComputedNoInputs,
+} from './computedNoInputs';
 
 interface Props {
   store: PatientFormStore;
@@ -226,6 +230,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   // let that generated value replace it. Neither label may repeat one of the
   // row's answers: the row asks the question, the answers name the fact (#2608).
   const label = (callerLabel ?? '').trim() || field.label || canonical;
+  // A curated mapping publishes its concept as `concept_code`; the built-in
+  // recipes use `code`. Both name what the row measures (#3140).
+  const conceptCode = field.projection?.code ?? field.projection?.concept_code;
   // A negated descriptor asks the trial's question over a record that stores the
   // positive answer ("No HIV" over `hiv_status`). The edit lands on the positive
   // column with the value inverted; writing the negated name itself would store
@@ -332,7 +339,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       })
     : undefined;
   const storedUnitLabel = matchedUnit
-    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value)
+    ? displayUnitLabel(matchedUnit.label ?? matchedUnit.value, conceptCode)
     : undefined;
   const authoritativeUnit = matchedUnit?.value
     ?? (storedUnit || unitOptions[0]?.value || '');
@@ -348,6 +355,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
       : (unitOptions.length
         ? (unitOptions[0].label ?? unitOptions[0].value)
         : field.unit ?? field.projection?.unit),
+    conceptCode,
   );
   const chosenUnit = dated
     ? (unitDraft ?? authoritativeUnit)
@@ -402,6 +410,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   // native app marks it "(computed)" and prints the descriptor's explanation,
   // and the federated row must not look like an ordinary empty input.
   const derived = field.kind === 'computed';
+  // Computed with no editable source: one generic read-only rule, never an
+  // edit control or the integrator "Derived value; edit the source inputs."
+  const computedNoInputs = isComputedNoInputs(field);
   // A unit-normalised lab column is the participant's own entry in canonical
   // units, derived from a source pair — not a verdict over other facts. Calling
   // it "(computed)" reads as "you cannot enter this", which is false: the pencil
@@ -550,13 +561,30 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
     .map((item) => String(item).trim()).filter(Boolean);
   // A reviewed answer pair answers the row's own question: a read-only "No"
   // beside "HIV Positive" is a different sentence than "No HIV" (#5601).
-  const formatted = value == null || value === '' || (items && !items.length) ? 'Unknown'
+  // A NULL CRAB/SLiM verdict is insufficient information, not a patient's
+  // Unknown answer (#2908).
+  const emptyValue = value == null || value === '' || (items && !items.length);
+  const formatted = emptyValue
+    ? (value == null ? unresolvedVerdictLabel(canonical) ?? 'Unknown' : 'Unknown')
     : items ? items.map(optionLabel).join(', ')
     : precision === 'year' ? String(value).slice(0, 4)
     : precision === 'month' ? String(value).slice(0, 7)
     : typeof value === 'boolean'
       ? (value ? field.answer_labels?.true ?? 'Yes' : field.answer_labels?.false ?? 'No')
     : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const computedNoInputsRecorded = computedNoInputs
+    ? hasRecordedComputedValue(value)
+    : !emptyValue;
+  const computedNoInputsText = computedNoInputs
+    ? computedNoInputsNote(field, computedNoInputsRecorded)
+    : undefined;
+  const computedNoInputsValue = computedNoInputs
+    ? (!computedNoInputsRecorded
+      ? unresolvedVerdictLabel(canonical) ?? 'Unknown'
+      : formatted)
+    : formatted;
+  const computedNoInputsReason = field.compatibility_reason
+    ?? computedNoInputsText;
   const onChangeValue = (name: string, next: unknown) => {
     if (numericAnswers) {
       // Clearing a numeric picker writes the same null the number box writes;
@@ -586,7 +614,9 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
   const controlNode = <Field label={compact ? '' : shownLabel} ariaLabel={shownLabel}
     name={canonical} type={control}
     value={dated ? datedValue : value} options={choices}
-    triState={field.tri_state === true} answerLabels={field.answer_labels}
+    triState={field.tri_state === true}
+    unknownLabel={unresolvedVerdictLabel(canonical)}
+    answerLabels={field.answer_labels}
     precision={precision}
     onChange={onChangeValue} />;
   const unitPickerNode = showUnitPicker ? <><div className="flex items-end gap-2">
@@ -618,7 +648,7 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
             className="h-9 rounded-md border border-input px-2 text-sm">
             {unitOptions.map((option) => (
               <option key={option.value} value={option.value}>
-                {displayUnitLabel(option.label ?? option.value)}
+                {displayUnitLabel(option.label ?? option.value, conceptCode)}
               </option>
             ))}
           </select>
@@ -654,8 +684,15 @@ export default function PatientFieldEditor({ store, name, readOnly, infoHref, an
         </p>}
 </>;
   return <div className={`${ROW_CLASS}${embedded ? ` ${EMBEDDED_CONTROL}` : ''}`}
-    data-field={canonical} data-promop-embedded={embedded ? '' : undefined}>
-    {inputs.length && !inputsUnavailable && editPath ? <>
+    data-field={canonical} data-promop-embedded={embedded ? '' : undefined}
+    data-computed-no-inputs={computedNoInputs ? '' : undefined}>
+    {computedNoInputs ? <>
+      <div data-computed-no-inputs-value="">{!compact && <span className="text-sm font-medium">{shownLabel}{showComputed ? ' (computed)' : ''}: </span>}{computedNoInputsValue}</div>
+      {(computedNoInputsReason || infoHref || field.retryable) && <p role="note" className="text-xs text-muted-foreground">
+        {computedNoInputsReason} {infoHref && <a href={infoHref}>Open Your Info</a>}
+        {field.retryable && <>{' '}<button type="button" className="underline" onClick={() => void store.load()}>Retry</button></>}
+      </p>}
+    </> : inputs.length && !inputsUnavailable && editPath ? <>
       {!compact && <div className="text-sm font-medium">{shownLabel}
         {showComputed && <span className="ml-1 text-xs font-normal text-muted-foreground">(computed)</span>}
       </div>}

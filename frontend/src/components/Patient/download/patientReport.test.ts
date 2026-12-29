@@ -125,9 +125,23 @@ describe('buildPatientReport', () => {
         { line: 1, regimen: 'VRd', start_date: '2023-01-01', end_date: '2023-12-01', outcome: 'VGPR' },
       ],
     });
-    const rows = section(report, 'Treatment', 'Lines of Therapy')!.table!.rows;
+    const table = section(report, 'Treatment', 'Lines of Therapy')!.table!;
+    const rows = table.rows;
+    expect(table.columns).toContain('MRD');
     expect(rows.map((r) => r.slice(0, 2))).toEqual([['1', 'VRd'], ['2', 'KRd']]);
     expect(rows[1][4]).toBe('Present');
+  });
+
+  it('prints per-line MRD status beside the outcome', () => {
+    const report = build({
+      lines_of_therapy: [
+        { line: 1, regimen: 'VRd', start_date: '2023-01-01', outcome: 'CR', mrd_status: 'negative' },
+      ],
+    });
+    const table = section(report, 'Treatment', 'Lines of Therapy')!.table!;
+    const mrd = table.columns.indexOf('MRD');
+    expect(mrd).toBeGreaterThan(-1);
+    expect(table.rows[0][mrd]).toBe('Negative');
   });
 
   it('says when a list could not be loaded rather than leaving it out', () => {
@@ -244,7 +258,7 @@ describe('tri-state answers (#2830)', () => {
     });
     const rows = rowsOf(report);
 
-    for (const label of ['Pulmonary Function Test Normal', 'Bone Imaging Normal',
+    for (const label of ['Pulmonary Function Test Done', 'Bone Imaging Performed',
       'Negative Pregnancy Test Result']) {
       expect(rows.find((row) => row.label === label)?.value, label).toBe('Unknown');
     }
@@ -254,8 +268,8 @@ describe('tri-state answers (#2830)', () => {
     const report = build({ pulmonary_function_test_result: true, bone_imaging_result: false });
     const rows = rowsOf(report);
 
-    expect(rows.find((r) => r.label === 'Pulmonary Function Test Normal')?.value).toBe('Yes');
-    expect(rows.find((r) => r.label === 'Bone Imaging Normal')?.value).toBe('No');
+    expect(rows.find((r) => r.label === 'Pulmonary Function Test Done')?.value).toBe('Yes');
+    expect(rows.find((r) => r.label === 'Bone Imaging Performed')?.value).toBe('No');
   });
 
   it('prints Unknown for a myeloma-related tri-state answer', () => {
@@ -267,13 +281,36 @@ describe('tri-state answers (#2830)', () => {
     expect(section.fields).toEqual([{ label: 'MGUS', value: 'Unknown' }]);
   });
 
-  it('prints Unknown for an unassessed SLiM verdict', () => {
-    const report = build({ disease: 'Multiple Myeloma', meets_slim: null },
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('prints Insufficient information for an unassessed %s verdict', (label, field) => {
+    const report = build({ disease: 'Multiple Myeloma', [field]: null },
       { diseaseType: 'myeloma' });
     const rows = rowsOf(report);
 
-    expect(rows.find((r) => r.label === 'Meets SLiM Criteria')?.value)
-      .toBe('Unknown');
+    expect(rows.find((r) => r.label === label)?.value)
+      .toBe('Insufficient information');
+  });
+
+  it.each([
+    ['Meets CRAB Criteria', 'meets_crab'],
+    ['Meets SLiM Criteria', 'meets_slim'],
+  ])('keeps Yes and No for an assessed %s verdict', (label, field) => {
+    const yes = rowsOf(build({ disease: 'Multiple Myeloma', [field]: true },
+      { diseaseType: 'myeloma' }));
+    const no = rowsOf(build({ disease: 'Multiple Myeloma', [field]: false },
+      { diseaseType: 'myeloma' }));
+
+    expect(yes.find((r) => r.label === label)?.value).toBe('Yes');
+    expect(no.find((r) => r.label === label)?.value).toBe('No');
+  });
+
+  it('omits an unassessed verdict key the record does not carry', () => {
+    const rows = rowsOf(build({ disease: 'Multiple Myeloma' }, { diseaseType: 'myeloma' }));
+
+    expect(rows.some((r) => r.label === 'Meets CRAB Criteria'
+      || r.label === 'Meets SLiM Criteria')).toBe(false);
   });
 
   it('omits a tri-state answer the record does not carry at all', () => {

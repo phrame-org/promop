@@ -158,8 +158,18 @@ def _with_legacy_source_value(row, codeable, length=50):
 
 
 def _norm_num(value):
-    """Normalize a measurement value to a comparable form for dedup (float | None)."""
-    return float(value) if value is not None else None
+    """Normalize a measurement value to a comparable form for dedup.
+
+    A value that is not a number (the wording of a comparison result stored
+    without a number) stays its own text, so two distinct inequalities on one
+    day are two rows (#3101 review).
+    """
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _parse_decimal(value):
@@ -194,19 +204,97 @@ def validate_fhir_bundle_types(bundle):
                 'Observation.valueQuantity.value must be a finite number.')
 
 
-def _reference_range_bound(obs, bound):
+def _range_meaning(ref_range):
+    """The reference range's meaning code (``normal``, ``critical``, ...)."""
+    type_ = ref_range.get('type') or {}
+    if not isinstance(type_, dict):
+        return None
+    for coding in type_.get('coding') or []:
+        if coding.get('code'):
+            return str(coding['code']).strip().casefold()
+    text = str(type_.get('text') or '').strip().casefold()
+    return text or None
+
+
+def _range_bound(quantity, value_units):
+    """One bound of a reference range, only in the result's own unit.
+
+    FHIR does not require the bound's Quantity to repeat the value's unit, but
+    it may carry a different one (a g/dL result with a g/L LLN). Without the
+    unit a bound is not comparable to the value, so a bound whose units differ
+    from every unit the value carries is not stored: an absent bound leaves a
+    derived relative criterion unassessed, a wrong-scale one makes it wrong.
+    """
+    if not isinstance(quantity, dict):
+        return None
+    parsed = _parse_decimal(quantity.get('value'))
+    if parsed is None:
+        return None
+    bound_units = {
+        str(unit).strip().casefold()
+        for unit in (quantity.get('unit'), quantity.get('code'))
+        if str(unit or '').strip()
+    }
+    if bound_units and bound_units.isdisjoint(value_units):
+        return None
+    return parsed
+
+
+def _reference_range(obs, value_units):
+    """``(low, high)`` from one reference range, preferring the normal one.
+
+    A report can carry a critical range beside the normal one; taking the
+    first low and the first high from different entries compared unrelated
+    numbers. Both bounds now come from the same entry, a typed ``normal``
+    entry first (#3101 review).
+    """
     ranges = obs.get('referenceRange') or []
     if not isinstance(ranges, list):
+        return None, None
+    entries = [entry for entry in ranges if isinstance(entry, dict)]
+    if not entries:
+        return None, None
+    meanings = [(entry, _range_meaning(entry)) for entry in entries]
+    preferred = (
+        [entry for entry, meaning in meanings if meaning == 'normal']
+        or [entry for entry, meaning in meanings if meaning]
+        or entries
+    )
+    for entry in preferred:
+        low = _range_bound(entry.get('low'), value_units)
+        high = _range_bound(entry.get('high'), value_units)
+        if low is not None or high is not None:
+            return low, high
+    return None, None
+
+
+#: The standard OMOP comparison operator concepts (CDM 5.4). FHIR
+#: ``Quantity.comparator`` is only ``<``, ``<=``, ``>=`` or ``>``.
+_OPERATOR_CONCEPT_IDS = {'>': 4172704, '>=': 4171755, '<': 4171754, '<=': 4171756}
+
+
+def _operator_concept_id(comparator, cache):
+    """The OMOP operator concept a FHIR ``valueQuantity.comparator`` names.
+
+    ``None`` for no comparator, ``False`` for one this instance cannot
+    represent (an unknown symbol, or a concept not loaded). A caller that gets
+    ``False`` must not store the number as exact: ``>30`` read as 30 moves a
+    threshold it does not settle (#3101 review).
+    """
+    comparator = (comparator or '').strip()
+    if not comparator:
         return None
-    for ref_range in ranges:
-        if not isinstance(ref_range, dict):
-            continue
-        quantity = ref_range.get(bound) or {}
-        value = quantity.get('value')
-        parsed = _parse_decimal(value)
-        if parsed is not None:
-            return parsed
-    return None
+    key = ('operator', comparator)
+    if key not in cache:
+        concept_id = _OPERATOR_CONCEPT_IDS.get(comparator)
+        cache[key] = (
+            concept_id
+            if concept_id and Concept.objects.filter(
+                pk=concept_id, standard_concept='S',
+                invalid_reason__isnull=True).exists()
+            else False
+        )
+    return cache[key]
 
 
 def _first_codeable(items):
@@ -705,6 +793,27 @@ class FhirSyncView(APIView):
         qty = obs.get('valueQuantity') or {}
         concept = self._axis_variant_concept(
             obs.get('code'), qty.get('code') or qty.get('unit'), cache) or concept
+        comparator = (qty.get('comparator') or '').strip()
+        if comparator == '=':
+            # FHIR's comparator value set has no `=`; a producer that sends it
+            # means an exact result, so keep the number and store no operator.
+            comparator = ''
+        operator_id = _operator_concept_id(comparator, cache)
+        value = qty.get('value')
+        if comparator and not operator_id:
+            # An inequality this instance cannot represent is not an exact
+            # number; keep the wording as text and store no value.
+            value = None
+        value_units = {
+            str(unit).strip().casefold()
+            for unit in (qty.get('unit'), qty.get('code'))
+            if str(unit or '').strip()
+        }
+        display = (
+            obs.get('valueString') or _source_text(obs.get('valueCodeableConcept'))
+            or (f'{comparator}{qty.get("value")}' if comparator else '')
+        )
+        range_low, range_high = _reference_range(obs, value_units)
         return {
             'date': _parse_date(effective),
             'dt': _parse_datetime(effective),
@@ -713,12 +822,13 @@ class FhirSyncView(APIView):
             'sv': _source_text(obs.get('code'))[:50],
             # The value rows stored before #2168 carry; matched as the same result.
             'legacy_sv': _legacy_source_text(obs.get('code'))[:50],
-            'value': qty.get('value'),
+            'value': value,
+            'operator': operator_id or None,
             'unit': (qty.get('unit') or qty.get('code') or '')[:50],
-            'vstr': (obs.get('valueString') or _source_text(obs.get('valueCodeableConcept')) or '')[:60],
+            'vstr': display[:60],
             'value_source': _source_text(interpretation)[:50],
-            'range_low': _reference_range_bound(obs, 'low'),
-            'range_high': _reference_range_bound(obs, 'high'),
+            'range_low': range_low,
+            'range_high': range_high,
         }
 
     def _insert_discrete_observations(self, person, observations, ehr_type, cache, source_user_id, org, skipped):
@@ -760,8 +870,9 @@ class FhirSyncView(APIView):
             if o['date'] is None:
                 self._count_skipped(skipped, 'Observation', 'missing_effective_date')
                 continue
-            keys = identities(o['date'], o['dt'], o['cid'], o['sv'], o['value'])
-            legacy_keys = (identities(o['date'], o['dt'], o['cid'], o['legacy_sv'], o['value'])
+            identity_value = o['value'] if o['value'] is not None else o['vstr']
+            keys = identities(o['date'], o['dt'], o['cid'], o['sv'], identity_value)
+            legacy_keys = (identities(o['date'], o['dt'], o['cid'], o['legacy_sv'], identity_value)
                            if o['legacy_sv'] != o['sv'] else [])
             if any(key in seen for key in keys + legacy_keys):
                 continue
@@ -773,6 +884,7 @@ class FhirSyncView(APIView):
                 measurement_datetime=o['dt'],
                 measurement_type_concept=ehr_type,
                 value_as_number=o['value'],
+                operator_concept_id=o['operator'],
                 value_as_string=o['vstr'],
                 value_as_concept_id=o['vcid'],
                 measurement_source_value=o['sv'],
@@ -852,6 +964,7 @@ class FhirSyncView(APIView):
                         measurement_datetime=o['dt'],
                         measurement_type_concept=ehr_type,
                         value_as_number=o['value'],
+                        operator_concept_id=o['operator'],
                         value_as_string=o['vstr'],
                         value_as_concept_id=o['vcid'],
                         measurement_source_value=o['sv'],
@@ -885,6 +998,7 @@ class FhirSyncView(APIView):
                 changed = (
                     keep.measurement_concept_id != next_cid
                     or _norm_num(keep.value_as_number) != _norm_num(o['value'])
+                    or keep.operator_concept_id != o['operator']
                     or keep.measurement_datetime != o['dt']
                     or keep.value_as_string != o['vstr']
                     or keep.value_as_concept_id != o['vcid']
@@ -902,6 +1016,7 @@ class FhirSyncView(APIView):
                         keep.confidence = None
                     keep.measurement_concept_id = next_cid
                     keep.value_as_number = o['value']
+                    keep.operator_concept_id = o['operator']
                     keep.measurement_datetime = o['dt']
                     keep.value_as_string = o['vstr']
                     keep.value_as_concept_id = o['vcid']
@@ -911,7 +1026,8 @@ class FhirSyncView(APIView):
                     keep.range_high = o['range_high']
                     keep._skip_patient_record_refresh = True
                     fields = ['measurement_concept_id',
-                              'value_as_number', 'measurement_datetime',
+                              'value_as_number', 'operator_concept',
+                              'measurement_datetime',
                               'value_as_string', 'value_as_concept',
                               'unit_source_value', 'value_source_value',
                               'range_low', 'range_high']

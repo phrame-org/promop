@@ -25,6 +25,8 @@ FIELDS = (
     # #5986 qualitative organ-function answers.
     'hepatic_adequacy_status',
     'haematological_adequacy_status',
+    # cancerbot-org/cancerbot#5651: iwCLL is a user-entered tri-state answer.
+    'measurable_disease_iwcll',
 )
 
 

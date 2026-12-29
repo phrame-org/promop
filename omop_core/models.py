@@ -18,6 +18,7 @@ from pgvector.django import VectorField
 
 from omop_core.services import source_labels, source_vocabularies
 from omop_core.services.authored_answers import AUTHORED_ANSWER_FORMULA_FIELDS
+from omop_core.services.mrd_status import MRD_STATUS_CHOICES
 
 
 # Person.year_of_birth values that mean "not known" rather than a birth year.
@@ -849,7 +850,8 @@ class Person(models.Model):
         blank=True,
         db_column='race_concept_id'
     )
-    race_source_value = models.CharField(max_length=50, null=True, blank=True)
+    race_source_value = models.CharField(max_length=255, null=True, blank=True)
+    race_other_detail = models.CharField(max_length=255, null=True, blank=True)
     race_source_concept = models.ForeignKey(
         Concept,
         on_delete=models.PROTECT,
@@ -1196,6 +1198,19 @@ class ConditionOccurrence(models.Model):
     condition_category = models.CharField(max_length=100, null=True, blank=True)
     condition_verification_status = models.CharField(max_length=40, null=True, blank=True)
     condition_clinical_status = models.CharField(max_length=40, null=True, blank=True)
+    # Role in the patient's diagnosis picture (#3216). `main` and `secondary`
+    # are diagnoses; `preexisting` is a non-cancer diagnosis demoted when
+    # exactly one cancer is present, so the primary selector must not promote
+    # it. Existing rows default to `main`.
+    ROLE_CHOICES = [
+        ('main', 'Main diagnosis'),
+        ('secondary', 'Secondary diagnosis'),
+        ('preexisting', 'Pre-existing condition'),
+    ]
+    condition_role = models.CharField(
+        max_length=20, choices=ROLE_CHOICES, default='main', db_default='main',
+        help_text="Role in the diagnosis picture: main, secondary, or pre-existing (#3216).",
+    )
     # PHR-S FM PH.1.1#06 — entered-in-error. Flag a row as erroneous while
     # RETAINING it (FHIR status=entered-in-error semantics). Excluded from
     # normal reads by default; never deleted.
@@ -1230,6 +1245,83 @@ class ConditionOccurrence(models.Model):
 
     def __str__(self):
         return f"Condition {self.condition_occurrence_id} for Person {self.person_id}"
+
+
+class ConditionOccurrenceCoding(models.Model):
+    """Every source coding recorded on one ConditionOccurrence (#3216).
+
+    The row's ``condition_source_value`` holds the primary code; a second
+    coding of the same diagnosis is kept here as the durable note instead of
+    inventing a text note column on the OMOP row. Both codes are recorded so a
+    later edit of either code finds the same diagnosis by provenance.
+    """
+    condition = models.ForeignKey(
+        ConditionOccurrence, on_delete=models.CASCADE, related_name='codings',
+    )
+    source_vocabulary_id = models.CharField(max_length=50)
+    source_code = models.CharField(max_length=100)
+    is_primary = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'condition_occurrence_coding'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['condition', 'source_vocabulary_id', 'source_code'],
+                name='uq_condition_occurrence_coding',
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['source_vocabulary_id', 'source_code'],
+                name='ix_cond_coding_source',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.source_vocabulary_id}:{self.source_code} for condition {self.condition_id}'
+
+
+class ConditionProjection(models.Model):
+    """Durable ownership binding from one PatientRecord field to a ConditionOccurrence (#3216).
+
+    The condition writer may mutate or retire only occurrences for which it
+    has an explicit binding. ``ConditionOccurrenceCoding`` remains the
+    clinical source-code provenance; this table records which projected field
+    (including a title-only ``disease``) last owned the occurrence, at which
+    author type, so a title-only row is never confused with an imported one.
+    """
+    person = models.ForeignKey(
+        Person, on_delete=models.CASCADE, related_name='condition_projections',
+    )
+    field_name = models.CharField(max_length=64)
+    type_concept_id = models.BigIntegerField()
+    condition = models.ForeignKey(
+        ConditionOccurrence, on_delete=models.CASCADE, related_name='projections',
+    )
+    projected_value = models.TextField(blank=True, null=True)
+    source_vocabulary_id = models.CharField(max_length=50, blank=True, default='')
+
+    class Meta:
+        db_table = 'condition_projection'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['person', 'field_name', 'type_concept_id'],
+                name='uq_condition_projection_person_field_type',
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=['person', 'type_concept_id', 'field_name'],
+                name='ix_cond_proj_person_type_field',
+            ),
+            models.Index(fields=['condition'], name='ix_cond_proj_condition'),
+        ]
+
+    def __str__(self):
+        return (
+            f'{self.field_name} -> Condition {self.condition_id} '
+            f'({self.type_concept_id})'
+        )
 
 
 class DrugExposure(models.Model):
@@ -3853,15 +3945,17 @@ class ExplicitNegativeAnswer(models.Model):
     """A person's explicit confirmation of a derived negative state (#5666).
 
     ``no_active_infection_status`` and ``no_other_active_malignancies`` are
-    formulas over recorded facts, so a generic PATCH is undone by the next
+    answers over recorded facts, so a generic PATCH is undone by the next
     derivation. The confirmation is an attestation: it is answered through its
-    own endpoint with a snapshot, wins over the formula while it exists, and can
-    be withdrawn. Absence of the row means "not answered" -- the derived value
-    stays in charge.
+    own endpoint with a snapshot, wins over the source-fact derivation while
+    they agree, and can be withdrawn. Absence of the row means "not answered" --
+    the derived value stays in charge.
 
-    Only a confirmation of the negative is accepted here. A recorded active
-    infection or more than one active malignancy is the source fact; the
-    endpoint refuses to confirm against it instead of silently overwriting it.
+    The attestation and a contradicting recorded fact (an active infection or
+    more than one active malignancy) are both kept for audit in either arrival
+    order (#2493). While they conflict the answer is conflicted and its derived
+    value is unknown (None), so the negative cannot confirm eligibility until
+    the fact is corrected or the attestation is withdrawn.
     """
     ANSWER_FIELDS = ('no_active_infection_status', 'no_other_active_malignancies')
 
@@ -3937,6 +4031,7 @@ class PatientRecord(models.Model):
     )
     bmi = models.FloatField(editable=False, help_text="Patient's BMI (computed)", blank=True, null=True)
     race = models.TextField(blank=True, null=True)
+    race_other_detail = models.CharField(max_length=255, blank=True, null=True)
     ethnicity = models.TextField(blank=True, null=True)
     blood_type = models.TextField(
         blank=True, null=True,
@@ -4042,6 +4137,10 @@ class PatientRecord(models.Model):
     first_line_start_date = models.DateField(blank=True, null=True, help_text="First Line Therapy Start Date")
     first_line_end_date = models.DateField(blank=True, null=True, help_text="First Line Therapy End Date")
     first_line_outcome = models.TextField(blank=True, null=True)
+    first_line_mrd_status = models.TextField(
+        blank=True, null=True, choices=MRD_STATUS_CHOICES,
+        help_text="Per-line MRD status (#6151): negative, positive, or blank Unknown. Not a treatment outcome.",
+    )
     first_line_intent = models.CharField(max_length=50, blank=True, null=True, help_text="First Line Therapy Intent (Adjuvant/Neoadjuvant/Metastatic)")
     first_line_discontinuation_reason = models.CharField(max_length=50, blank=True, null=True, help_text="First Line Reason for Discontinuation (Progression/Toxicity/Completion)")
     second_line_therapy = models.TextField(blank=True, null=True)
@@ -4049,6 +4148,10 @@ class PatientRecord(models.Model):
     second_line_start_date = models.DateField(blank=True, null=True, help_text="Second Line Therapy Start Date")
     second_line_end_date = models.DateField(blank=True, null=True, help_text="Second Line Therapy End Date")
     second_line_outcome = models.TextField(blank=True, null=True)
+    second_line_mrd_status = models.TextField(
+        blank=True, null=True, choices=MRD_STATUS_CHOICES,
+        help_text="Per-line MRD status (#6151): negative, positive, or blank Unknown. Not a treatment outcome.",
+    )
     second_line_intent = models.CharField(max_length=50, blank=True, null=True, help_text="Second Line Therapy Intent (Adjuvant/Neoadjuvant/Metastatic)")
     second_line_discontinuation_reason = models.CharField(max_length=50, blank=True, null=True, help_text="Second Line Reason for Discontinuation (Progression/Toxicity/Completion)")
     later_therapy = models.TextField(blank=True, null=True)
@@ -4129,6 +4232,10 @@ class PatientRecord(models.Model):
     later_start_date = models.DateField(blank=True, null=True, help_text="Later Line Therapy Start Date")
     later_end_date = models.DateField(blank=True, null=True, help_text="Later Line Therapy End Date")
     later_outcome = models.TextField(blank=True, null=True)
+    later_mrd_status = models.TextField(
+        blank=True, null=True, choices=MRD_STATUS_CHOICES,
+        help_text="Per-line MRD status (#6151): negative, positive, or blank Unknown. Not a treatment outcome.",
+    )
     later_intent = models.CharField(max_length=50, blank=True, null=True, help_text="Later Line Therapy Intent (Adjuvant/Neoadjuvant/Metastatic)")
     later_discontinuation_reason = models.CharField(max_length=50, blank=True, null=True, help_text="Later Line Reason for Discontinuation (Progression/Toxicity/Completion)")
     # Per-line progression dates and POD24 derivation
@@ -4192,7 +4299,9 @@ class PatientRecord(models.Model):
         default='CELLS/L'
     )
 
-    serum_calcium_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    # Chemistry source pairs keep the reported number with enough precision
+    # that a converted value is not rounded before persistence (#2430).
+    serum_calcium_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     serum_calcium_level_units = models.CharField(
         max_length=15,
         choices=SerumCalciumUnits.choices,
@@ -4200,8 +4309,26 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
+    ionized_calcium_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
+    ionized_calcium_level_units = models.CharField(
+        max_length=15,
+        choices=SerumCalciumUnits.choices,
+        blank=True,
+        null=True,
+        default='MG/DL'
+    )
+    albumin_corrected_serum_calcium_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
+    albumin_corrected_serum_calcium_level_units = models.CharField(
+        max_length=15,
+        choices=SerumCalciumUnits.choices,
+        blank=True,
+        null=True,
+        default='MG/DL'
+    )
     creatinine_clearance_rate = models.IntegerField(blank=True, null=True)
-    serum_creatinine_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    # Source pairs keep five decimals (#2430); the canonical read-models below
+    # remain the two/one-decimal display and matching columns.
+    serum_creatinine_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     serum_creatinine_level_units = models.CharField(
         max_length=15,
         choices=SerumCreatinineUnits.choices,
@@ -4209,7 +4336,7 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
-    hemoglobin_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    hemoglobin_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     hemoglobin_level_units = models.CharField(
         max_length=10,
         choices=HemoglobinUnits.choices,
@@ -4233,6 +4360,8 @@ class PatientRecord(models.Model):
     
     # Additional kidney and electrolyte fields (simplified names for UI)
     serum_calcium_mg_dl = models.DecimalField(decimal_places=1, max_digits=5, blank=True, null=True, help_text="Serum Calcium (mg/dL)")
+    ionized_calcium_mg_dl = models.DecimalField(decimal_places=1, max_digits=5, blank=True, null=True, help_text="Ionized Calcium (mg/dL)")
+    albumin_corrected_serum_calcium_mg_dl = models.DecimalField(decimal_places=1, max_digits=5, blank=True, null=True, help_text="Albumin-Corrected Serum Calcium (mg/dL)")
     serum_creatinine_mg_dl = models.DecimalField(decimal_places=2, max_digits=5, blank=True, null=True, help_text="Serum Creatinine (mg/dL)")
     creatinine_clearance_ml_min = models.DecimalField(decimal_places=1, max_digits=6, blank=True, null=True, help_text="Creatinine Clearance (mL/min)")
     creatinine_mg_dl = models.DecimalField(decimal_places=2, max_digits=5, blank=True, null=True, help_text="Creatinine (mg/dL)")
@@ -4268,13 +4397,21 @@ class PatientRecord(models.Model):
     # evidence exists. Kept apart from the count bucket so a presence-only
     # result neither invents a count nor loses CRAB's negative evidence.
     bone_lesion_presence = models.BooleanField(blank=True, null=True)
+    #: The reference bounds and exact converted value of the results that
+    #: decided hemoglobin and calcium (#3101, #2430), in canonical units:
+    #: {field: {"value", "low", "high"}} with strings for JSON. ``value`` keeps
+    #: the unrounded conversion for threshold comparison. Internal evidence for
+    #: CRAB's IMWG relative arms: it is carried on the record so a direct edit
+    #: can reproduce the verdict without reading OMOP history, and it is never
+    #: displayed or client-written.
+    crab_reference_bounds = models.JSONField(default=dict, blank=True, null=True)
     meets_crab = models.BooleanField(blank=True, null=True)
     estimated_glomerular_filtration_rate = models.IntegerField(blank=True, null=True)
     renal_adequacy_status = models.BooleanField(blank=True, null=True)
     liver_enzyme_levels_ast = models.IntegerField(blank=True, null=True)
     liver_enzyme_levels_alt = models.IntegerField(blank=True, null=True)
     liver_enzyme_levels_alp = models.IntegerField(blank=True, null=True)
-    serum_bilirubin_level_total = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    serum_bilirubin_level_total = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     serum_bilirubin_level_total_units = models.CharField(
         max_length=15,
         choices=SerumBilirubinUnits.choices,
@@ -4290,7 +4427,7 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
-    albumin_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    albumin_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     albumin_level_units = models.CharField(
         max_length=15,
         choices=AlbuminUnits.choices,
@@ -4340,8 +4477,10 @@ class PatientRecord(models.Model):
     consent_capability = models.BooleanField(help_text="Does the patient have cognitive ability to consent?", blank=True, null=True, default=None)
     caregiver_availability_status = models.BooleanField(help_text="Is there an available caregiver for the patient?", blank=True, null=True, default=None)
     contraceptive_use = models.BooleanField(help_text="Does the patient use contraceptives?", blank=True, null=True, default=None)
-    no_pregnancy_or_lactation_status = models.BooleanField(help_text="Does the patient self assess as not pregnant or lactating?", blank=True, null=True, default=None)
+    no_pregnancy_or_lactation_status = models.BooleanField(help_text="Computed from pregnancy_status and breastfeeding_status. Does the patient self assess as not pregnant or lactating?", blank=True, null=True, default=None)
     pregnancy_test_result = models.BooleanField(help_text="Does the female patient of childbearing age have a negative test result for pregnancy?", blank=True, null=True)
+    pregnancy_status = models.TextField(blank=True, null=True, help_text="Patient-reported pregnancy status (LOINC 82810-3). Not pregnant / Pregnant / Unknown.")
+    breastfeeding_status = models.TextField(blank=True, null=True, help_text="Patient-reported breastfeeding status (LOINC 63895-7). Currently breastfeeding / Not currently breastfeeding.")
     no_mental_health_disorder_status = models.BooleanField(help_text="Does the patient have a mental health disorder?", blank=True, null=True, default=None)
     no_concomitant_medication_status = models.BooleanField(help_text="Is the patient free of concomitant medication? Stored True when the patient reports no concomitant medication.", blank=True, null=True)
     concomitant_medication_details = models.CharField(max_length=255, help_text="Details about the patient's concomitant medications", blank=True, null=True)
@@ -4480,6 +4619,9 @@ class PatientRecord(models.Model):
     breast_tumor_location = models.TextField(
         blank=True, null=True,
         help_text="Anatomical site(s) of the primary breast tumor, comma-separated.")
+    distant_metastasis_sites = models.TextField(
+        blank=True, null=True,
+        help_text="Anatomical site(s) of distant metastasis, comma-separated (#3069).")
     metastatic_status = models.BooleanField(blank=True, null=True)
     toxicity_grade = models.IntegerField(blank=True, null=True)
     planned_therapies = models.TextField(blank=True, null=True)
@@ -4747,6 +4889,23 @@ class PatientRecord(models.Model):
             "(#2426). Never written by clients."
         ),
     )
+    pending_condition_onsets = models.JSONField(
+        default=dict, blank=True, null=True,
+        help_text=(
+            "Server-managed: the old title-only onset (YYYY-MM-DD) preserved "
+            "for a matching retry of a pending condition-code edit after a "
+            "failed combined title/code projection (#3282). Never written by "
+            "clients."
+        ),
+    )
+    legacy_preserved_fields = models.JSONField(
+        default=list, blank=True, null=True,
+        help_text=(
+            "Server-managed: fields whose pre-derivation value is carried over "
+            "until an OMOP fact, clear or authored edit supersedes it (#3070). "
+            "Separate from user_edited_fields; never written by clients."
+        ),
+    )
     # Values for administrator-defined fields.  Runtime definitions cannot be
     # Django columns (that would require a schema migration for every field), so
     # the durable projection is a keyed JSON object instead.
@@ -4794,6 +4953,27 @@ class PatientRecord(models.Model):
                     | Q(longitude__gte=-180, longitude__lte=180)
                 ),
                 name="patientrecord_longitude_range",
+            ),
+            models.CheckConstraint(
+                check=(
+                    Q(first_line_mrd_status__isnull=True)
+                    | Q(first_line_mrd_status__in=['', 'negative', 'positive'])
+                ),
+                name="patientrecord_first_line_mrd_status_domain",
+            ),
+            models.CheckConstraint(
+                check=(
+                    Q(second_line_mrd_status__isnull=True)
+                    | Q(second_line_mrd_status__in=['', 'negative', 'positive'])
+                ),
+                name="patientrecord_second_line_mrd_status_domain",
+            ),
+            models.CheckConstraint(
+                check=(
+                    Q(later_mrd_status__isnull=True)
+                    | Q(later_mrd_status__in=['', 'negative', 'positive'])
+                ),
+                name="patientrecord_later_mrd_status_domain",
             ),
         ]
 
@@ -4956,38 +5136,37 @@ class PatientRecord(models.Model):
         else:
             self.prior_therapy = 'More than two lines of therapy'
         
-        # Determine refractory status by counting lines with a negative outcome.
-        # Negative outcomes: Stable Disease (SD) or Progressive Disease (PD).
-        # Rules (issue #8):
-        #   0 negative lines → Not Refractory
-        #   1 negative line  → Primary Refractory
-        #   2 negative lines → Secondary Refractory
-        #   3+ negative lines → Multi-Refractory
-        #   No therapy at all → Unknown
-        NEGATIVE_OUTCOMES = {
-            'Stable Disease', 'Stable Disease (SD)',
-            'Progressive Disease', 'Progressive Disease (PD)',
-        }
-        has_any_therapy = bool(self.first_line_therapy or self.second_line_therapy or self.later_therapy)
-        neg_count = 0
-        if self.first_line_therapy and self.first_line_outcome in NEGATIVE_OUTCOMES:
-            neg_count += 1
-        if self.second_line_therapy and self.second_line_outcome in NEGATIVE_OUTCOMES:
-            neg_count += 1
-        if self.later_therapy and self.later_outcome in NEGATIVE_OUTCOMES:
-            neg_count += 1
+        # Refractory status: omop_core/services/refractory_status.py
+        # (cancerbot#5650, aligned with CancerBot's formula).
+        from omop_core.services.refractory_status import refractory_status_from_lines
+        self.treatment_refractory_status = refractory_status_from_lines(
+            lines_count,
+            (
+                (self.first_line_therapy, self.first_line_outcome),
+                (self.second_line_therapy, self.second_line_outcome),
+                (self.later_therapy, self.later_outcome),
+            ),
+            mrd_statuses=(
+                self.first_line_mrd_status,
+                self.second_line_mrd_status,
+                self.later_mrd_status,
+            ),
+        )
+        # An unrelated direct edit that echoed a legacy derived Multi-Refractory
+        # display keeps that display until derivation/backfill runs, without
+        # inventing an explicit override.
+        from omop_core.services.treatment_catalog import is_retired_refractory_status
+        preserved_legacy_refractory = getattr(
+            self, '_preserved_legacy_refractory_status', None)
+        if is_retired_refractory_status(preserved_legacy_refractory):
+            from omop_core.services.patient_record_service import (
+                DERIVATION_VERSION,
+            )
+            # A full derivation owns the value; only an unrelated direct edit
+            # of a still-stale record keeps its echoed legacy display.
+            if self.derivation_version < DERIVATION_VERSION:
+                self.treatment_refractory_status = preserved_legacy_refractory
 
-        if not has_any_therapy:
-            self.treatment_refractory_status = 'Unknown'
-        elif neg_count == 0:
-            self.treatment_refractory_status = 'Not Refractory'
-        elif neg_count == 1:
-            self.treatment_refractory_status = 'Primary Refractory'
-        elif neg_count == 2:
-            self.treatment_refractory_status = 'Secondary Refractory'
-        else:
-            self.treatment_refractory_status = 'Multi-Refractory'
-        
         # Calculate expected relapse count based on outcomes
         # Count number of times a successful treatment was followed by a new line
         relapse = 0
@@ -5075,8 +5254,10 @@ UNPLACED_TAB = 'omop'
 PROVISIONAL_EXCLUDED_COLUMNS = frozenset({
     'id', 'person', 'derivation_version', 'derived_at', 'created_at', 'updated_at',
     # Pending-edit bookkeeping, not a value: the day a pending source pair was
-    # entered goes with user_edited_fields.
+    # entered goes with user_edited_fields. The legacy carry-over marker is
+    # bookkeeping for the real row only.
     'user_edited_fields', 'pending_source_pair_dates',
+    'pending_condition_onsets', 'legacy_preserved_fields',
 })
 
 
@@ -6023,6 +6204,43 @@ class RecordRevision(models.Model):
 
     def __str__(self):
         return f"RecordRevision(pr={self.patient_record_id}, {self.field} @ {self.changed_at:%Y-%m-%d})"
+
+
+class AffirmativeAnswerRetraction(models.Model):
+    """When a current-state answer was last withdrawn, per person and field (#3030).
+
+    A pinned ``affirmative_only`` recipe (the myeloma-related disorders;
+    ``bone_imaging_result`` is not ordered this way, #3179) writes a fact for a
+    Yes only. A No or an Unknown writes no fact: it flags the rows a
+    Yes wrote as entered in error. Without a dated record of that answer, an
+    older questionnaire response applied later (a retry, a backfill out of
+    submission order) has nothing to be ordered against and wins in both
+    directions. This keeps the newest withdrawal's moment, so the answer
+    witness (``survey_record_mapping._newer_fields``) orders a Yes against a
+    newer No as it orders any answer against a newer fact.
+
+    An internal ordering record, not a clinical negative finding: derivation
+    never reads it.
+    """
+    person = models.ForeignKey(
+        Person, on_delete=models.CASCADE, related_name='affirmative_answer_retractions',
+    )
+    field_name = models.CharField(max_length=100)
+    # The answer's own day and moment: a questionnaire's submission, or the
+    # moment a typed answer was saved. A day without a moment cannot be ordered
+    # against another answer of that day.
+    answered_on = models.DateField()
+    answered_at = models.DateTimeField(null=True, blank=True)
+    recorded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'affirmative_answer_retraction'
+        constraints = [
+            models.UniqueConstraint(fields=['person', 'field_name'], name='affret_person_field_uniq'),
+        ]
+
+    def __str__(self):
+        return f'Person {self.person_id} {self.field_name} withdrawn {self.answered_on}'
 
 
 # =============================================================================

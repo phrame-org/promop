@@ -53,6 +53,7 @@ SEED_DISEASE_FIELDS: dict[str, frozenset[str]] = {
         'report_interpretation', 'lymph_node_status', 'metastasis_status',
         'pd_l1_combined_positive_score', 'pd_l1_ic_percentage', 'pd_l1_assay',
         'tnbc_status', 'breast_tumor_laterality', 'breast_tumor_location',
+        'distant_metastasis_sites',
     }),
     'FL': frozenset({
         'stage', 'tumor_grade', 'bulky_disease',

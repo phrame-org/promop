@@ -114,7 +114,7 @@ def _changed(apps, code, *, alias, known_categories, counters):
                     # edit so a later derivation cannot replace it.
                     record.user_edited_fields = sorted(
                         set(record.user_edited_fields or []) | {PREGNANCY_FIELD})
-                    counters['pregnancy'] += 1
+                    counters['answers'] += 1
                 # `bulk_update` skips `auto_now`: stamp the change so the
                 # patient list's updated-at filter sees it.
                 record.updated_at = now
@@ -134,7 +134,7 @@ def forwards(apps, schema_editor):
     FieldChoice = apps.get_model('omop_core', 'FieldChoice')
     alias = schema_editor.connection.alias
 
-    counters = {'changed': 0, 'pregnancy': 0, 'unknown': 0}
+    counters = {'changed': 0, 'answers': 0, 'unknown': 0}
     known_categories = set(
         Category.objects.using(alias).values_list('code', flat=True))
     for code, _title in REMOVED:
@@ -155,7 +155,7 @@ def forwards(apps, schema_editor):
             'carry; they need review', counters['unknown'])
     logger.info(
         'Pre-existing conditions: %s list(s) changed, %s pregnancy answer(s) written',
-        counters['changed'], counters['pregnancy'],
+        counters['changed'], counters['answers'],
     )
 
 

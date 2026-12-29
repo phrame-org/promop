@@ -92,6 +92,22 @@ class Command(BaseCommand):
             bundle = json.load(f)
         if bundle.get('resourceType') != 'Bundle':
             raise CommandError('File must be a FHIR Bundle')
+        # Refuse an over-long race/ethnicity before --wipe-existing can delete
+        # the organization's current data.
+        from omop_core.services.demographics import (
+            normalize_demographic_source, normalize_race_source,
+        )
+        from omop_core.services.write_refusal import WriteRefused
+        for entry in bundle.get('entry', []):
+            resource = entry.get('resource') or {}
+            if resource.get('resourceType') != 'Patient':
+                continue
+            ext_data = self._parse_patient_extensions(resource)
+            try:
+                normalize_race_source(ext_data.get('race'))
+                normalize_demographic_source('ethnicity', ext_data.get('ethnicity'))
+            except WriteRefused as exc:
+                raise CommandError(str(exc)) from exc
 
         # ── Get user ────────────────────────────────────────────────────
         close_old_connections()
@@ -474,6 +490,12 @@ class Command(BaseCommand):
 
             # Extract extensions
             ext_data = self._parse_patient_extensions(patient_res)
+            from omop_core.services.demographics import (
+                normalize_demographic_source, normalize_race_source,
+            )
+            race_source_value = normalize_race_source(ext_data.get('race'))
+            ethnicity_source_value = normalize_demographic_source(
+                'ethnicity', ext_data.get('ethnicity'))
 
             # Location
             loc_id = _next(_li)
@@ -501,8 +523,8 @@ class Command(BaseCommand):
                 month_of_birth=mob,
                 day_of_birth=dob,
                 location_id=loc_id,
-                race_source_value=ext_data.get('race', '')[:50] or None,
-                ethnicity_source_value=ext_data.get('ethnicity', '')[:50] or None,
+                race_source_value=race_source_value,
+                ethnicity_source_value=ethnicity_source_value,
             )
             persons.append(person)
 
@@ -767,6 +789,11 @@ class Command(BaseCommand):
                         line_num = ext.get('valueInteger')
                     elif 'therapy-outcome' in url:
                         outcome = ext.get('valueString')
+                mrd_status = None
+                from omop_core.services.mrd_status import is_legacy_mrd_outcome
+                if is_legacy_mrd_outcome(outcome):
+                    mrd_status = 'negative'
+                    outcome = None
 
                 # Create Episode for this therapy line
                 if ep_pk is not None and line_num is not None and tx_regimen and ehr_type:
@@ -795,32 +822,40 @@ class Command(BaseCommand):
                             episode_event_field_concept=de_field,
                         ))
 
-                    # Store outcome as Observation
-                    if outcome:
-                        outcome_snomed = {
-                            'Complete Response': '182840001',
-                            'Very Good Partial Response': '182840001',
-                            'Partial Response': '182841002',
-                            'Stable Disease': '182843004',
-                            'Progressive Disease': '182842009',
-                        }.get(outcome)
+                    # Store outcome as Observation; legacy MRD outcomes become
+                    # line-local MRD status facts (#6151).
+                    if outcome or mrd_status:
                         o_pk = _next(_oi)
                         if o_pk is not None:
-                            outcome_concept = concept_0
-                            if outcome_snomed:
-                                c = self._get_concept(cache, 'SNOMED', outcome_snomed)
-                                if c:
-                                    outcome_concept = c
+                            if mrd_status:
+                                observation_concept = concept_0
+                                value = mrd_status
+                                source_value = f'LOT-{line_num}-mrd-status'[:50]
+                            else:
+                                outcome_snomed = {
+                                    'Complete Response': '182840001',
+                                    'Very Good Partial Response': '182840001',
+                                    'Partial Response': '182841002',
+                                    'Stable Disease': '182843004',
+                                    'Progressive Disease': '182842009',
+                                }.get(outcome)
+                                observation_concept = concept_0
+                                if outcome_snomed:
+                                    c = self._get_concept(cache, 'SNOMED', outcome_snomed)
+                                    if c:
+                                        observation_concept = c
+                                value = outcome[:60]
+                                source_value = f'LOT-{line_num}-outcome'[:50]
                             observations.append(Observation(
                                 observation_id=o_pk,
                                 person_id=person_id,
-                                observation_concept=outcome_concept,
+                                observation_concept=observation_concept,
                                 observation_date=de_end or de_start,
                                 observation_datetime=timezone.make_aware(
                                     datetime.combine(de_end or de_start, datetime.min.time())),
                                 observation_type_concept=ehr_type,
-                                value_as_string=outcome[:60],
-                                observation_source_value=f'LOT-{line_num}-outcome'[:50],
+                                value_as_string=value,
+                                observation_source_value=source_value,
                             ))
 
             # Process individual drug entries → DrugExposure
