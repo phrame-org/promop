@@ -16,6 +16,7 @@ from omop_core.services.chemistry_units import (
     PAIRS,
     canonical_from_pair,
     canonical_in_range,
+    converted_from_pair,
     normalize_unit,
 )
 from omop_core.services.patient_record_service import refresh_patient_record
@@ -71,6 +72,85 @@ def test_a_missing_unit_is_the_established_canonical_scale():
 
 def test_a_clear_is_recognised_whatever_the_unit_says():
     assert canonical_from_pair('albumin_g_dl', None, 'mg/L') == (True, None)
+    assert converted_from_pair('albumin_g_dl', None, 'mg/L') == (True, None)
+
+
+@pytest.mark.parametrize('field,value,unit,canonical,lower,upper', [
+    ('bilirubin_total_mg_dl', Decimal('30.9'), 'umol/L',
+     Decimal('1.8'), Decimal('1.8'), Decimal('1.81')),
+    ('serum_calcium_mg_dl', Decimal('2.745'), 'mmol/L',
+     Decimal('11.0'), Decimal('11.0'), Decimal('11.003')),
+])
+def test_threshold_conversion_keeps_precision_the_canonical_drops(
+    field, value, unit, canonical, lower, upper,
+):
+    """The one-decimal canonical is for storage/display; thresholds read the
+    unrounded conversion (#2430)."""
+    recognised, converted = converted_from_pair(field, value, unit)
+
+    assert recognised
+    assert lower < converted < upper
+    assert canonical_from_pair(field, value, unit) == (True, canonical)
+
+
+@pytest.mark.parametrize('field,pair,unit_field,code,value,unit,expected_canonical', [
+    ('albumin_g_dl', 'albumin_level', 'albumin_level_units',
+     '1751-7', Decimal('40'), 'g/L', Decimal('4.0')),
+    ('serum_calcium_mg_dl', 'serum_calcium_level', 'serum_calcium_level_units',
+     '17861-6', Decimal('2.745'), 'mmol/L', Decimal('11.0')),
+    ('bilirubin_total_mg_dl', 'serum_bilirubin_level_total',
+     'serum_bilirubin_level_total_units',
+     '1975-2', Decimal('30.781'), 'umol/L', Decimal('1.8')),
+])
+def test_a_coded_si_import_keeps_the_reported_pair_beside_the_canonical(
+    field, pair, unit_field, code, value, unit, expected_canonical,
+):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept=ConceptFactory(concept_code=code),
+        measurement_source_value=code,
+        value_as_number=value,
+        unit_source_value=unit,
+    )
+
+    record = refresh_patient_record(person)
+    record.refresh_from_db()
+
+    assert getattr(record, field) == expected_canonical
+    assert getattr(record, pair) == value
+    assert getattr(record, unit_field) == unit.upper()
+
+
+@pytest.mark.parametrize('source_value,pair,unit_field,value,unit,expected_canonical', [
+    ('Serum Calcium', 'serum_calcium_level', 'serum_calcium_level_units',
+     Decimal('2.50'), 'mmol/L', Decimal('10.0')),
+    ('Bilirubin.total [Mass/volume] in Serum or Plasma',
+     'serum_bilirubin_level_total', 'serum_bilirubin_level_total_units',
+     Decimal('30.9'), 'umol/L', Decimal('1.8')),
+])
+def test_a_display_name_si_import_keeps_the_reported_pair_beside_the_canonical(
+    source_value, pair, unit_field, value, unit, expected_canonical,
+):
+    person = PersonFactory()
+    MeasurementFactory(
+        person=person,
+        measurement_concept_id=0,
+        measurement_source_value=source_value,
+        value_as_number=value,
+        unit_source_value=unit,
+    )
+
+    record = refresh_patient_record(person)
+
+    assert getattr(record, pair) == value
+    assert getattr(record, unit_field) == unit.upper()
+    assert getattr(record, expected_canonical_field(pair)) == expected_canonical
+
+
+def expected_canonical_field(pair):
+    return next(canonical for canonical, spec in PAIRS.items()
+                if spec['value'] == pair)
 
 
 @pytest.mark.parametrize('field,value,unit', [

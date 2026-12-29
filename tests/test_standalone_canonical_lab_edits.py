@@ -80,7 +80,7 @@ def test_a_native_canonical_write_retires_a_pending_hemoglobin_pair(staff):
         RecordRevision.objects.filter(
             patient_record=record, changed_by='system').order_by('field')
     ] == [
-        ('hemoglobin_level', '120.00', '9.50'),
+        ('hemoglobin_level', '120.00000', '9.50000'),
         ('hemoglobin_level_units', 'G/L', 'G/DL'),
     ]
 

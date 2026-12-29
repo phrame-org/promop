@@ -601,7 +601,8 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
         from omop_core.services import direct_bilirubin_units as _direct_units
         from omop_core.services.source_pair_dates import (
             SOURCE_PAIR_CANONICALS, SOURCE_PAIR_FIELDS,
-            pair_fields_match, pair_sources_in, stored_dates,
+            field_matches, pair_canonicals_in, pair_fields_match,
+            pair_sources_in, stored_dates,
         )
         authored_fields = set(getattr(serializer, '_source_pairs', ()))
         authored_pairs = pair_sources_in(authored_fields)
@@ -847,6 +848,28 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                     projection_data['medication_contexts'])
             condition_previous = dict(previous_values)
             condition_previous.update(condition_retry_previous)
+            changed_fields_for_projection = {
+                name for name in clinical_fields
+                if not field_matches(
+                    name, getattr(patient_info, name),
+                    previous_values.get(name))
+            }
+            changed_pair_canonicals = pair_canonicals_in(
+                changed_fields_for_projection)
+            date_only_fields -= changed_pair_canonicals
+            from omop_core.services.patient_record_service import (
+                crab_projection_value,
+            )
+            projection_data = {
+                name: (
+                    crab_projection_value(
+                        patient_info, name, value, from_pair=True)
+                    if name in changed_pair_canonicals else
+                    value if name in changed_fields_for_projection else
+                    crab_projection_value(patient_info, name, value)
+                )
+                for name, value in projection_data.items()
+            }
             projected, projected_fact_ids = PatientRecordViewSet._project_mapped_fields(
                 person, clinical_fields, projection_data, actor=actor, as_of=as_of,
                 fact_dates=fact_dates, date_only_fields=date_only_fields,
@@ -918,10 +941,11 @@ def apply_patient_record_patch(person, patient_info, data, *, actor, allow_rejec
                 pair_derived=derived_from_pair,
                 crab_trigger_fields={
                     # The editor PATCHes the representation it read, so an
-                    # unchanged eGFR is present in the body; only a value that
-                    # actually moved may re-derive a stated CRAB verdict.
-                    name for name in clinical_fields
-                    if previous_values.get(name) != getattr(patient_info, name)
+                    # unchanged eGFR, unit spelling or date-only correction is
+                    # present in the body; only a value that actually moved
+                    # may re-derive a stated CRAB verdict.
+                    *changed_fields_for_projection,
+                    *changed_pair_canonicals,
                 },
                 slim_components=slim_components,
                 imwg_flc_component=imwg_flc_component,

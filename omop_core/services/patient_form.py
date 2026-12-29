@@ -50,6 +50,8 @@ from omop_core.services import direct_bilirubin_units
 from omop_core.services.source_pair_dates import (
     SOURCE_PAIR_CANONICALS,
     SOURCE_PAIR_FIELDS,
+    field_matches,
+    pair_canonicals_in,
     pair_fields_match,
     pair_sources_in,
     remember_dates,
@@ -858,6 +860,8 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
     # A full-form autosave echoes every value; an echo is written but is not an
     # edit, and must not acquire a history read or re-open a settled verdict.
     recompute_fields = set()
+    changed_value_fields = set()
+    echo_fields = set()
     combined_fields = set()
     therapy_overrides_applied = set()
     preserved_legacy_refractory = None
@@ -1974,6 +1978,11 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             if unchanged_empty or unchanged_list:
                 side_effect_projections.pop(name)
                 empty_echoes.add(name)
+        changed_value_fields = {
+            name for name, value in direct.items()
+            if not field_matches(
+                name, value, getattr(record, name, None))
+        }
         for name, value in direct.items():
             setattr(record, name, value)
         recompute_fields = {
@@ -2026,8 +2035,21 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             | condition_echoes)
         condition_previous = dict(previous_direct)
         condition_previous.update(condition_retry_previous)
+        from omop_core.services.patient_record_service import (
+            crab_projection_value,
+        )
+        changed_pair_canonicals = pair_canonicals_in(changed_value_fields)
+        projection_values = {
+            name: (
+                crab_projection_value(record, name, value, from_pair=True)
+                if name in changed_pair_canonicals else
+                value if name in changed_value_fields else
+                crab_projection_value(record, name, value)
+            )
+            for name, value in direct.items()
+        }
         acknowledged = set(_project_side_effects(
-            person, direct, side_effect_projections, authorship,
+            person, projection_values, side_effect_projections, authorship,
             dates=fact_dates, patient_author=patient_author,
             skip_condition_codes=condition_code_echoes,
             previous_values=condition_previous,
@@ -2168,7 +2190,10 @@ def _apply_patient_form_patch(person, changes, *, allowed_fields=None, descripto
             pair_derived=pair_derived,
             slim_components=slim_components,
             slim_trigger_fields=recompute_fields,
-            crab_trigger_fields=recompute_fields,
+            # An unchanged pair echo (or another unit spelling / date-only
+            # correction) is not a CRAB edit; its canonical and exact bound
+            # stay as derived (#2430).
+            crab_trigger_fields=changed_value_fields,
             presence_trigger_fields=recompute_fields,
             combined_trigger_fields=combined_fields,
             imwg_flc_component=imwg_flc_component,

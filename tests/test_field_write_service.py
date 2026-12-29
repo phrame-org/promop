@@ -84,7 +84,7 @@ def test_a_canonical_import_retires_a_pending_pair_and_records_it():
         (row.field, row.old_value, row.new_value) for row in
         RecordRevision.objects.filter(patient_record=record, changed_by='system')
     ) == [
-        ('hemoglobin_level', '120.00', '13.00'),
+        ('hemoglobin_level', '120.00000', '13.00000'),
         ('hemoglobin_level_units', 'G/L', 'G/DL'),
     ]
 
@@ -114,7 +114,7 @@ def test_a_canonical_import_without_a_refresh_still_retires_and_records_it():
         (row.field, row.old_value, row.new_value) for row in
         RecordRevision.objects.filter(patient_record=record, changed_by='system')
     ) == [
-        ('hemoglobin_level', '120.00', '13.00'),
+        ('hemoglobin_level', '120.00000', '13.00000'),
         ('hemoglobin_level_units', 'G/L', 'G/DL'),
     ]
 

@@ -58,6 +58,7 @@ from omop_core.services.hemoglobin_units import (
     UNIT_FIELD as HEMOGLOBIN_UNIT,
     SOURCE_PAIRS as _SOURCE_PAIRS,
     canonical_from_pair as hemoglobin_canonical_from_pair,
+    converted_from_pair as hemoglobin_converted_from_pair,
     canonical_in_range as hemoglobin_canonical_in_range,
     bound_from_pair as hemoglobin_bound_from_pair,
     normalize_unit as normalize_hemoglobin_unit,
@@ -69,6 +70,7 @@ from omop_core.services.creatinine_units import (
     PAIR_FIELD as CREATININE_PAIR,
     UNIT_FIELD as CREATININE_UNIT,
     canonical_from_pair as creatinine_canonical_from_pair,
+    converted_from_pair as creatinine_converted_from_pair,
     canonical_in_range as creatinine_canonical_in_range,
     normalize_unit as creatinine_normalize_unit,
     DEFAULT_UNIT as CREATININE_DEFAULT_UNIT,
@@ -104,6 +106,7 @@ from omop_core.services.source_pair_dates import (
 from omop_core.services.chemistry_units import (
     PAIRS as _CHEMISTRY_PAIRS,
     canonical_from_pair as chemistry_canonical_from_pair,
+    converted_from_pair as chemistry_converted_from_pair,
     canonical_in_range as chemistry_canonical_in_range,
     bound_from_pair as chemistry_bound_from_pair,
     normalize_unit as normalize_chemistry_unit,
@@ -265,6 +268,22 @@ def _egfr_canonical(measurement):
 #: half is not asserted negative.
 _CRAB_RELATIVE_LOW = {'hemoglobin_g_dl': Decimal('2')}
 _CRAB_RELATIVE_HIGH = {'serum_calcium_mg_dl': Decimal('1')}
+#: The source pairs whose unrounded conversion decides a CRAB threshold. Their
+#: exact winning value is kept in crab_reference_bounds even when the pair
+#: column's precision or the canonical column's rounding would lose it.
+_CRAB_PAIR_FIELDS = {
+    HEMOGLOBIN_CANONICAL: (HEMOGLOBIN_PAIR, HEMOGLOBIN_UNIT),
+    CREATININE_CANONICAL: (CREATININE_PAIR, CREATININE_UNIT),
+    'serum_calcium_mg_dl': (
+        _CHEMISTRY_PAIRS['serum_calcium_mg_dl']['value'],
+        _CHEMISTRY_PAIRS['serum_calcium_mg_dl']['unit'],
+    ),
+}
+_CRAB_PAIR_TRIGGER_FIELDS = {
+    field: canonical
+    for canonical, fields in _CRAB_PAIR_FIELDS.items()
+    for field in fields
+}
 
 
 def _crab_bound(field, raw, unit_code):
@@ -287,25 +306,34 @@ def _operator_is_bounded(measurement):
     return _measurement_operator(measurement) not in (None, '=')
 
 
-def _remember_crab_bounds(ranges_out, field, measurement, value, unit_code):
-    """Keep the winning result's own reference bounds beside its canonical value.
+def _remember_crab_bounds(ranges_out, field, measurement, value, unit_code,
+                          exact_value=None):
+    """Keep the winning result's own reference bounds beside its exact value.
 
-    Only a field with an IMWG relative arm is kept. A row that states an
-    inequality is not a result: its number is a bound, so the reference range
-    is not paired with it. A bound the converter cannot read or that is
-    negative is dropped, leaving that side unknown rather than a universal
-    value.
+    Kept for the CRAB threshold inputs: the IMWG relative arms and creatinine.
+    A row that states an inequality is not a result: its number is a bound, so
+    the reference range is not paired with it. A bound the converter cannot
+    read or that is negative is dropped, leaving that side unknown rather than
+    a universal value. ``value`` is the stored canonical for backward
+    compatibility when no unrounded converted value is supplied.
     """
     if ranges_out is None or value is None:
         return
-    if field not in _CRAB_RELATIVE_LOW and field not in _CRAB_RELATIVE_HIGH:
+    if (field not in _CRAB_RELATIVE_LOW
+            and field not in _CRAB_RELATIVE_HIGH
+            and field not in _CRAB_PAIR_FIELDS):
         return
     if _operator_is_bounded(measurement):
         return
+    if field in _CRAB_RELATIVE_LOW or field in _CRAB_RELATIVE_HIGH:
+        low = _crab_bound(field, measurement.range_low, unit_code)
+        high = _crab_bound(field, measurement.range_high, unit_code)
+    else:
+        low = high = None
     ranges_out[field] = (
-        Decimal(str(value)),
-        _crab_bound(field, measurement.range_low, unit_code),
-        _crab_bound(field, measurement.range_high, unit_code),
+        Decimal(str(exact_value if exact_value is not None else value)),
+        low,
+        high,
     )
 
 
@@ -347,7 +375,7 @@ def _usable_concept_name(concept) -> str | None:
 
 # Bump this whenever aggregation or computation logic changes in any section
 # extractor or in _compute_derived_fields.  See DERIVATION_CHANGELOG.md.
-DERIVATION_VERSION = 75
+DERIVATION_VERSION = 77
 
 # Sentinels for "no projection provided this refresh". Direct callers of
 # _compute_derived_fields (unit tests, legacy call sites) and recompute did not
@@ -2790,7 +2818,7 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         pending.discard('bone_lesion_presence')
         patient_info.user_edited_fields = sorted(pending)
     clearance = _stored_decimal(patient_info.creatinine_clearance_ml_min, 1)
-    crab_triggers = MEETS_CRAB_INPUT_FIELDS
+    crab_triggers = _CRAB_INPUT_TRIGGERS
     if clearance is not None and clearance > 0:
         # A usable recorded clearance decides the renal arm; an eGFR edit
         # cannot move the verdict, so it must not overwrite a stated CRAB fact
@@ -2805,8 +2833,13 @@ def recompute_patient_record_fields(patient_info: PatientRecord, *, changed_fiel
         if crab_reference_ranges is not None:
             bounds = crab_reference_ranges
         # A typed value carries no reference range: drop the old result's
-        # bound rather than let an equal number adopt it later.
-        cleared = (set(changed_fields) | _pending_crab_fields(patient_info))
+        # bound rather than let an equal number adopt it later. An autosave
+        # echo or date-only correction of an unchanged value is not an edit
+        # and keeps its exact evidence; a pending pair with a changed value
+        # is in the trigger set itself.
+        cleared = {
+            _CRAB_PAIR_TRIGGER_FIELDS.get(name, name) for name in triggers
+        }
         if cleared.intersection(bounds):
             bounds = {field: entry for field, entry in bounds.items()
                       if field not in cleared}
@@ -6620,6 +6653,10 @@ MEETS_CRAB_INPUT_FIELDS = frozenset({
     'hemoglobin_g_dl', 'serum_calcium_mg_dl', 'creatinine_clearance_ml_min',
     'egfr_ml_min_173m2', 'serum_creatinine_mg_dl', 'bone_lesions',
 })
+#: A source-pair edit can move the verdict even when the rounded canonical
+#: column stays the same, so the pair and its unit are CRAB triggers too.
+_CRAB_INPUT_TRIGGERS = MEETS_CRAB_INPUT_FIELDS | frozenset(
+    _CRAB_PAIR_TRIGGER_FIELDS)
 #: The two SLiM criteria, each with the record fields that carry its evidence.
 #: A pending edit moves only the criterion its own inputs belong to; the other
 #: one keeps the scan's assessment, so evidence from different draws or from
@@ -6698,22 +6735,89 @@ def _pending_crab_fields(patient_info):
     return fields
 
 
-def _crab_relative_bounds(reference_ranges, field, value, pending_fields=frozenset()):
-    """The own LLN/ULN of the result that decided *value*, or ``(None, None)``.
+def _crab_relative_bounds(reference_ranges, field, canonical_value, places,
+                          pending_fields=frozenset()):
+    """The winning result's exact value and own LLN/ULN, or ``(None, None, None)``.
 
     A bound is kept beside the value it described, so it applies only while
     that value is still the record's: a curated mapping or a pending edit that
-    replaced the number cannot borrow another result's range (#3101).
+    replaced the number cannot borrow another result's range (#3101). The
+    stored entry carries the unrounded converted value; it belongs to the
+    canonical read-model when it quantises to the same stored column.
     """
     if field in pending_fields:
-        return None, None
+        return None, None, None
     entry = (reference_ranges or {}).get(field)
-    if entry is None or value is None:
-        return None, None
+    if entry is None or canonical_value is None:
+        return None, None, None
     selected, low, high = entry
-    if _stored_decimal(selected, 1) != value:
-        return None, None
-    return low, high
+    exact = _decimal_or_none(selected)
+    if exact is None or _stored_decimal(exact, places) != canonical_value:
+        return None, None, None
+    return exact, low, high
+
+
+def _crab_pair_exact(patient_info, field, canonical_value, places):
+    """The unrounded converted value of the record's source pair, or None.
+
+    A clinical threshold reads the conversion before the display column's
+    rounding (30.9 umol/L bilirubin is 1.807 mg/dL, not 1.8; 2.745 mmol/L
+    calcium is 11.002 mg/dL, not 11.0). The pair must still describe the
+    canonical on the record; a stale pair is ignored.
+    """
+    if canonical_value is None:
+        return None
+    if field == HEMOGLOBIN_CANONICAL:
+        recognised, exact = hemoglobin_converted_from_pair(
+            getattr(patient_info, HEMOGLOBIN_PAIR, None),
+            getattr(patient_info, HEMOGLOBIN_UNIT, None),
+        )
+    elif field == CREATININE_CANONICAL:
+        recognised, exact = creatinine_converted_from_pair(
+            getattr(patient_info, CREATININE_PAIR, None),
+            getattr(patient_info, CREATININE_UNIT, None),
+        )
+    else:
+        spec = _CHEMISTRY_PAIRS.get(field)
+        if spec is None:
+            return None
+        recognised, exact = chemistry_converted_from_pair(
+            field, getattr(patient_info, spec['value'], None),
+            getattr(patient_info, spec['unit'], None),
+        )
+    if not recognised or exact is None:
+        return None
+    if _stored_decimal(exact, places) != canonical_value:
+        return None
+    return exact
+
+
+def crab_projection_value(patient_info, field, value, *, from_pair=False):
+    """The exact converted CRAB value to project.
+
+    A source-pair write stores the lab's reported number beside the rounded
+    canonical column, so the projected fact carries the unrounded conversion
+    (99.99 g/L hemoglobin is 9.999 g/dL; 2.745 mmol/L calcium is 11.002 mg/dL).
+    For an unchanged input the exact winning value in crab_reference_bounds is
+    used instead, so a date-only correction does not throw away the original
+    precision (#2430).
+    """
+    if field not in _CRAB_PAIR_FIELDS or value is None:
+        return value
+    places = 2 if field == CREATININE_CANONICAL else 1
+    canonical = _stored_decimal(value, places)
+    if canonical is None:
+        return value
+    if from_pair:
+        exact = _crab_pair_exact(patient_info, field, canonical, places)
+        return exact if exact is not None else value
+    entry = _crab_bounds_from_record(patient_info).get(field)
+    if entry is None:
+        return value
+    exact, _low, _high = entry
+    if _stored_decimal(exact, places) != canonical:
+        return value
+    return exact
 
 
 def _crab_bounds_json(ranges):
@@ -6814,13 +6918,26 @@ def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
     ``bone_lesion_presence`` when the bucket is empty, so a presence-only fact
     that says "no lesions seen" still answers "not met" (#3076).
     """
-    hgb = _stored_decimal(patient_info.hemoglobin_g_dl, 1)
-    calcium = _stored_decimal(patient_info.serum_calcium_mg_dl, 1)
+    hgb_canonical = _stored_decimal(patient_info.hemoglobin_g_dl, 1)
+    calcium_canonical = _stored_decimal(patient_info.serum_calcium_mg_dl, 1)
     pending_crab = _pending_crab_fields(patient_info)
-    hgb_low, _hgb_high = _crab_relative_bounds(
-        reference_ranges, 'hemoglobin_g_dl', hgb, pending_crab)
-    _calcium_low, calcium_high = _crab_relative_bounds(
-        reference_ranges, 'serum_calcium_mg_dl', calcium, pending_crab)
+    hgb_exact, hgb_low, _hgb_high = _crab_relative_bounds(
+        reference_ranges, 'hemoglobin_g_dl', hgb_canonical, 1, pending_crab)
+    calcium_exact, _calcium_low, calcium_high = _crab_relative_bounds(
+        reference_ranges, 'serum_calcium_mg_dl', calcium_canonical, 1,
+        pending_crab)
+    hgb = hgb_exact
+    if hgb is None:
+        hgb = _crab_pair_exact(
+            patient_info, 'hemoglobin_g_dl', hgb_canonical, 1)
+    if hgb is None:
+        hgb = hgb_canonical
+    calcium = calcium_exact
+    if calcium is None:
+        calcium = _crab_pair_exact(
+            patient_info, 'serum_calcium_mg_dl', calcium_canonical, 1)
+    if calcium is None:
+        calcium = calcium_canonical
     clearance = _stored_decimal(patient_info.creatinine_clearance_ml_min, 1)
     if clearance is not None and clearance <= 0:
         # 0 mL/min fits the column but is an ETL placeholder, as a 0 g/dL
@@ -6829,7 +6946,17 @@ def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
     egfr = _stored_decimal(patient_info.egfr_ml_min_173m2, 1)
     if egfr is not None and egfr <= 0:
         egfr = None
-    creatinine = _stored_decimal(patient_info.serum_creatinine_mg_dl, 2)
+    creatinine_canonical = _stored_decimal(
+        patient_info.serum_creatinine_mg_dl, 2)
+    creatinine_exact, _creatinine_low, _creatinine_high = _crab_relative_bounds(
+        reference_ranges, 'serum_creatinine_mg_dl', creatinine_canonical, 2,
+        pending_crab)
+    creatinine = creatinine_exact
+    if creatinine is None:
+        creatinine = _crab_pair_exact(
+            patient_info, 'serum_creatinine_mg_dl', creatinine_canonical, 2)
+    if creatinine is None:
+        creatinine = creatinine_canonical
     # eGFR stands in only when no measured clearance is recorded: IMWG's 40
     # mL/min is the clearance itself, and a recorded clearance decides first.
     filtration = clearance if clearance is not None else egfr
@@ -7946,6 +8073,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
                 measurement, normalize_hemoglobin_unit, HEMOGLOBIN_DEFAULT_UNIT)
             recognised, canonical_value = hemoglobin_canonical_from_pair(
                 measurement.value_as_number, unit_code)
+            _, exact_value = hemoglobin_converted_from_pair(
+                measurement.value_as_number, unit_code)
             if (unit_code is None or not recognised
                     or not hemoglobin_canonical_in_range(canonical_value)):
                 if representation == 'legacy' and reported_unit is not None:
@@ -7973,16 +8102,15 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             data[HEMOGLOBIN_CANONICAL] = canonical_value
             _remember_crab_bounds(
                 ranges_out, HEMOGLOBIN_CANONICAL, measurement, canonical_value,
-                unit_code)
+                unit_code, exact_value)
             selected_dates[HEMOGLOBIN_CANONICAL] = measurement.measurement_date
             if dates_out is not None:
                 dates_out[HEMOGLOBIN_CANONICAL] = measurement.measurement_date
-            if representation == 'legacy' and reported_unit is not None:
-                data[HEMOGLOBIN_PAIR] = Decimal(str(measurement.value_as_number))
-                data[HEMOGLOBIN_UNIT] = unit_code
-            else:
-                data[HEMOGLOBIN_PAIR] = canonical_value
-                data[HEMOGLOBIN_UNIT] = HEMOGLOBIN_DEFAULT_UNIT
+            # Keep the reported value and unit beside the converted canonical
+            # (#2430): a date-only correction then carries 99.99 g/L, not the
+            # 10.0 g/dL display rounding, into its projected fact.
+            data[HEMOGLOBIN_PAIR] = Decimal(str(measurement.value_as_number))
+            data[HEMOGLOBIN_UNIT] = unit_code
             selected_dates[HEMOGLOBIN_PAIR] = measurement.measurement_date
             if dates_out is not None:
                 dates_out[HEMOGLOBIN_PAIR] = measurement.measurement_date
@@ -8008,6 +8136,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             reported_unit, unit_code = _resolve_reported_unit(
                 measurement, creatinine_normalize_unit, CREATININE_DEFAULT_UNIT)
             recognised, canonical_value = creatinine_canonical_from_pair(
+                measurement.value_as_number, unit_code)
+            _, creatinine_exact = creatinine_converted_from_pair(
                 measurement.value_as_number, unit_code)
             if (unit_code is None or not recognised or canonical_value is None
                     or not creatinine_canonical_in_range(canonical_value)):
@@ -8041,6 +8171,9 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             data[CREATININE_CANONICAL] = canonical_value
             data[CREATININE_PAIR] = Decimal(str(measurement.value_as_number))
             data[CREATININE_UNIT] = unit_code
+            _remember_crab_bounds(
+                ranges_out, CREATININE_CANONICAL, measurement, canonical_value,
+                unit_code, creatinine_exact)
             for dated in (CREATININE_CANONICAL, CREATININE_PAIR):
                 selected_dates[dated] = measurement.measurement_date
                 if dates_out is not None:
@@ -8118,6 +8251,8 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             default_unit)
         recognised, canonical_value = chemistry_canonical_from_pair(
             field, measurement.value_as_number, unit_code)
+        _, exact_value = chemistry_converted_from_pair(
+            field, measurement.value_as_number, unit_code)
         if (unit_code is None or not recognised
                 or not chemistry_canonical_in_range(field, canonical_value)):
             # The newest result owns the field even when it is unusable: an
@@ -8144,17 +8279,16 @@ def _get_laboratory_data(person: Person, snapshot: OmopSnapshot = None,
             chemistry_by_date[field].setdefault(
                 measurement.measurement_date, canonical_value)
         _remember_crab_bounds(
-            ranges_out, field, measurement, canonical_value, unit_code)
+            ranges_out, field, measurement, canonical_value, unit_code,
+            exact_value)
         selected_dates[field] = measurement.measurement_date
         if dates_out is not None:
             dates_out[field] = measurement.measurement_date
-        if representation == 'legacy' and reported_unit is not None:
-            # Keep what the lab reported; the canonical above is the read-model.
-            data[spec['value']] = Decimal(str(measurement.value_as_number))
-            data[spec['unit']] = unit_code
-        else:
-            data[spec['value']] = canonical_value
-            data[spec['unit']] = spec['canonical_unit']
+        # Keep what the lab reported and its unit beside the converted
+        # canonical: the pair is the source for unrounded threshold checks,
+        # while the canonical remains the one-decimal display/projection.
+        data[spec['value']] = Decimal(str(measurement.value_as_number))
+        data[spec['unit']] = unit_code
         selected_dates[spec['value']] = measurement.measurement_date
         if dates_out is not None:
             dates_out[spec['value']] = measurement.measurement_date

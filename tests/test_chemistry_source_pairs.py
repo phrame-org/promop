@@ -45,6 +45,8 @@ PAIR_CASES = {
         'value': '2.50',
         'source_unit': 'mmol/L',
         'expected': Decimal('10.0'),
+        # The projected OMOP fact keeps the unrounded conversion (#2430).
+        'projected': Decimal('10.02004'),
         'second_value': '20.0',
         'second_expected': Decimal('20.0'),
     },
@@ -139,7 +141,7 @@ def test_the_pair_projects_the_normalised_value_in_the_canonical_unit(api, case)
 
     row = Measurement.objects.get(
         person=record.person, measurement_source_value=case['code'])
-    assert row.value_as_number == case['expected']
+    assert row.value_as_number == case.get('projected', case['expected'])
     assert row.unit_source_value == case['canonical_unit']
 
 
@@ -460,6 +462,26 @@ def test_a_read_only_companion_unit_uses_the_stored_unit():
     assert saved.albumin_g_dl == Decimal('5.0')
 
 
+def test_a_pair_edit_crossing_the_crab_threshold_rederives_though_canonical_is_unchanged(api):
+    """2.74 and 2.75 mmol/L both round to 11.0 mg/dL; the pair edit moves
+    `meets_crab` from unknown to true (#2430)."""
+    record = _record()
+    _edit(api, record, {
+        'serum_calcium_level': '2.74',
+        'serum_calcium_level_units': 'mmol/L',
+    })
+    assert record.serum_calcium_mg_dl == Decimal('11.0')
+    assert record.meets_crab is None
+
+    _edit(api, record, {
+        'serum_calcium_level': '2.75',
+        'serum_calcium_level_units': 'mmol/L',
+    })
+
+    assert record.serum_calcium_mg_dl == Decimal('11.0')
+    assert record.meets_crab is True
+
+
 @pytest.mark.parametrize('case', CASES, ids=list(PAIR_CASES))
 def test_a_newer_dated_import_retires_the_pending_pair(api, case):
     from omop_core.signals import suppress_patient_record_refresh
@@ -484,9 +506,11 @@ def test_a_newer_dated_import_retires_the_pending_pair(api, case):
     refresh_patient_record(record.person)
     record.refresh_from_db()
 
-    # The import is strictly newer, so the pair yields to it.
+    # The import is strictly newer, so the pair yields to it and keeps what
+    # the lab reported beside the converted canonical (#2430).
     assert getattr(record, case['canonical']) == case['expected']
-    assert getattr(record, case['pair']) == Decimal(case['expected'])
+    assert getattr(record, case['pair']) == Decimal(case['value'])
+    assert getattr(record, case['unit']) == case['source_unit'].upper()
     assert case['pair'] not in (record.user_edited_fields or [])
     assert record.pending_source_pair_dates == {}
 
