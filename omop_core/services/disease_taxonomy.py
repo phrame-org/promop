@@ -146,12 +146,24 @@ def resolve_diagnosis(value):
     row = resolve_alias(text, DIAGNOSIS_NAMESPACE)
     if row is not None:
         return row
+    # Reviewed canonical display/stored titles (and the five unchanged titles)
+    # resolve even when they are not a source spelling in the crosswalk.
+    meta = next(
+        (m for m in diseases()
+         if normalize_name(m.get('display_title')) == normalized
+         or normalize_name(m.get('stored_title')) == normalized),
+        None,
+    )
+    if meta is not None and meta.get('taxonomy_code'):
+        return Disease.objects.filter(taxonomy_code=meta['taxonomy_code']).first()
     if disposition(text) in (CONTEXT_ONLY, NEEDS_REVIEW):
         return None
     if disposition(text) == OTHER_DISPOSITION and source_row(text) is not None:
         return None
     # Legacy compatibility: exact stored code or title.
     legacy = Disease.objects.filter(code__iexact=text).first()
+    if legacy is None:
+        legacy = Disease.objects.filter(title__iexact=text).first()
     if legacy is not None and legacy.code != OTHER_DISEASE_CODE:
         return legacy
     return None

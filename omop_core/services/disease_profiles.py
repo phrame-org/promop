@@ -99,7 +99,11 @@ def category_codes(using: str = 'default') -> set[str]:
     """
     from omop_core.models import DiseaseCategory, DiseaseCategoryChoice
 
-    codes = set(DiseaseCategoryChoice.objects.using(using).values_list('code', flat=True))
+    codes = set(
+        DiseaseCategoryChoice.objects.using(using)
+        .filter(published=True)
+        .values_list('code', flat=True)
+    )
     return codes or {choice.value for choice in DiseaseCategory}
 
 

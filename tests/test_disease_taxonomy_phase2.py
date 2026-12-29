@@ -3,9 +3,13 @@ import csv
 from io import StringIO
 from pathlib import Path
 
+import importlib
+
 import pytest
+from django.apps import apps as django_apps
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from rest_framework.test import APIClient
 
 from omop_core.migrations import _disease_taxonomy_phase2 as frozen
 from omop_core.models import (
@@ -19,8 +23,9 @@ from omop_core.models import (
     TherapyRegimen,
     TherapyRound,
 )
-from omop_core.services import disease_profiles, disease_taxonomy
-from tests.factories import PatientRecordFactory
+from omop_core.services import disease_profiles, disease_taxonomy, reference_transfer
+from patient_portal.models import Identity
+from tests.factories import OrganizationFactory, PatientRecordFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -297,3 +302,114 @@ def test_audit_fails_for_non_diagnosis_alias(taxonomy):
     )
     with pytest.raises(CommandError, match='is a diagnosis alias'):
         _audit()
+
+
+# ---------------------------------------------------------------------------
+# Migration functions (run directly because pytest uses --no-migrations)
+# ---------------------------------------------------------------------------
+
+class _DummySchemaEditor:
+    class connection:
+        alias = 'default'
+
+
+def _migration_module():
+    return importlib.import_module('omop_core.migrations.0431_seed_disease_taxonomy_phase2')
+
+
+def test_migration_seed_preserves_legacy_rows_and_reverse_keeps_them(taxonomy):
+    migration = _migration_module()
+    legacy = {
+        code: Disease.objects.get(code=code).pk for code in ('C4872', 'C5105', 'other')
+    }
+    before_aliases = DiseaseAlias.objects.filter(provenance='crosswalk-3097-v1').count()
+    assert before_aliases > 0
+
+    migration.seed(django_apps, _DummySchemaEditor())
+    migration.seed(django_apps, _DummySchemaEditor())  # idempotent replay
+
+    for code, pk in legacy.items():
+        assert Disease.objects.get(code=code).pk == pk
+    assert Disease.objects.filter(taxonomy_code__isnull=False).count() == 25
+    assert DiseaseAlias.objects.filter(
+        namespace='terminology', normalized_name='c7377').get().disease.code == 'C4872'
+    assert DiseaseAlias.objects.filter(
+        namespace='terminology', normalized_name='c2955').get().disease.code == 'C5105'
+
+    migration.unseed(django_apps, _DummySchemaEditor())
+    for code, pk in legacy.items():
+        assert Disease.objects.get(code=code).pk == pk
+    assert Disease.objects.filter(taxonomy_code__isnull=False).count() == 25
+    assert not DiseaseAlias.objects.filter(provenance='crosswalk-3097-v1').exists()
+
+
+def test_migration_rejects_conflicting_installed_identity(taxonomy):
+    migration = _migration_module()
+    Disease.objects.filter(code='C7149').delete()
+    Disease.objects.create(code='C7149', title='Some Other Concept')
+    before = Disease.objects.count()
+    with pytest.raises(RuntimeError, match='pre-flight collision'):
+        migration.seed(django_apps, _DummySchemaEditor())
+    assert Disease.objects.count() == before
+
+
+# ---------------------------------------------------------------------------
+# Visibility, canonical titles, reference copy
+# ---------------------------------------------------------------------------
+
+def test_every_canonical_display_title_resolves(taxonomy):
+    for meta in disease_taxonomy.diseases():
+        code = meta.get('taxonomy_code')
+        if not code:
+            continue
+        disease = disease_taxonomy.resolve_diagnosis(meta['display_title'])
+        assert disease is not None, meta['display_title']
+        assert disease.taxonomy_code == code, meta['display_title']
+
+
+def test_legacy_disease_titles_and_codes_resolve_for_compatibility(taxonomy):
+    lung = Disease.objects.get(code='C4872')
+    colorectal = Disease.objects.get(code='C5105')
+    assert disease_taxonomy.resolve_diagnosis('Lung Cancer') == lung
+    assert disease_taxonomy.resolve_diagnosis('Colorectal Cancer') == colorectal
+    assert disease_taxonomy.resolve_diagnosis('C4872') == lung
+    assert disease_taxonomy.resolve_diagnosis('Other') is None
+
+
+def test_hidden_new_categories_are_not_exposed_to_existing_readers(taxonomy):
+    codes = disease_profiles.category_codes()
+    assert {'BC', 'MM', 'FL', 'CLL', 'MCL', 'DLBCL', 'Other'} <= codes
+    assert not ({'BN', 'PCD', 'BCL', 'CLLR'} & codes)
+
+    user = Identity.objects.create_user(email='taxonomy-staff@example.test', is_staff=True)
+    OrganizationFactory()
+    client = APIClient()
+    client.force_authenticate(user=user)
+    response = client.get('/api/v1/disease-categories/')
+    assert response.status_code == 200
+    values = {row['value'] for row in response.data}
+    assert {'BC', 'MM', 'FL', 'CLL', 'MCL', 'DLBCL', 'Other'} <= values
+    assert not ({'BN', 'PCD', 'BCL', 'CLLR'} & values)
+
+    PatientRecordFactory(disease='Multiple Myeloma')
+    response = client.get('/api/patient-info/', {'page': 1, 'page_size': 1})
+    assert response.status_code == 200
+    values = {row['value'] for row in response.data['filter_options']['disease_categories']}
+    assert not ({'BN', 'PCD', 'BCL', 'CLLR'} & values)
+
+
+def test_disease_category_assigned_to_taxonomy_cannot_be_deleted(taxonomy):
+    user = Identity.objects.create_user(email='taxonomy-staff2@example.test', is_staff=True)
+    OrganizationFactory()
+    client = APIClient()
+    client.force_authenticate(user=user)
+    response = client.delete('/api/v1/disease-categories/PCD/')
+    assert response.status_code == 409
+    assert 'disease(s) use this category' in response.data['detail']
+    assert DiseaseCategoryChoice.objects.filter(code='PCD').exists()
+
+
+def test_reference_copy_orders_category_before_disease_and_includes_aliases():
+    labels = [table.label for table in reference_transfer.copied_tables()]
+    assert labels.index('DiseaseCategoryChoice') < labels.index('Disease')
+    assert 'DiseaseAlias' in labels

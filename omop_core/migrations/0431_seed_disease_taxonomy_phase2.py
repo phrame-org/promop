@@ -30,6 +30,28 @@ def seed(apps, schema_editor):
     Disease = apps.get_model('omop_core', 'Disease')
     Alias = apps.get_model('omop_core', 'DiseaseAlias')
 
+    # Pre-flight collision gate: the reviewed allocation may only match the
+    # nine verified existing rows by exact code and stored title. Any
+    # case-insensitive or cross-column collision with another installed row
+    # is an incompatible installation identity and must stop before writes.
+    installed = list(Disease.objects.using(db_alias).all())
+    proposed = {m['code']: m for m in DISEASES}
+    for meta in DISEASES:
+        code, title = meta['code'], meta['stored_title']
+        for row in installed:
+            same_code = row.code.casefold() == code.casefold()
+            same_title = row.title.casefold() == title.casefold()
+            code_is_title = row.title.casefold() == code.casefold()
+            title_is_code = row.code.casefold() == title.casefold()
+            if (same_code or same_title or code_is_title or title_is_code) and not (
+                row.code == code and row.title == title
+            ):
+                raise RuntimeError(
+                    'Disease taxonomy pre-flight collision: proposed %s/%r '
+                    'matches installed %s/%r'
+                    % (code, title, row.code, row.title)
+                )
+
     # Four new categories are seeded hidden. Pre-existing rows (BC/MM/FL/CLL/
     # MCL/DLBCL/Other and installation categories PC/LEU) keep their visible
     # state from the column default (True).
@@ -131,44 +153,16 @@ def seed(apps, schema_editor):
 
 
 def unseed(apps, schema_editor):
-    """Remove only this migration's aliases; leave patient/data references intact."""
+    """Remove this migration's aliases only; leave installation-owned rows.
+
+    Reversing a taxonomy seed must not delete a Disease or category row that
+    an installation may have owned before the migration (for example a local
+    C7149). Schema rollback drops the new columns/model; any seeded disease
+    rows remain untouched and can be cleaned up by a reviewed data fix.
+    """
     db_alias = schema_editor.connection.alias
     Alias = apps.get_model('omop_core', 'DiseaseAlias')
-    Category = apps.get_model('omop_core', 'DiseaseCategoryChoice')
-    Disease = apps.get_model('omop_core', 'Disease')
-
     Alias.objects.using(db_alias).filter(provenance=PROVENANCE).delete()
-
-    new_codes = [meta['code'] for meta in DISEASES if not meta['existing']]
-    # Never delete a row a therapy/outcome link still references.
-    RegimenLink = apps.get_model('omop_core', 'DiseaseTherapyRegimen')
-    Outcome = apps.get_model('omop_core', 'TherapyOutcome')
-    referenced = set(
-        RegimenLink.objects.using(db_alias).filter(disease__code__in=new_codes)
-        .values_list('disease__code', flat=True)
-    )
-    referenced |= set(
-        Outcome.objects.using(db_alias).filter(diseases__code__in=new_codes)
-        .values_list('diseases__code', flat=True)
-    )
-    for code in new_codes:
-        if code in referenced:
-            continue
-        Disease.objects.using(db_alias).filter(code=code).delete()
-
-    # Keep categories still used by a disease or curator mapping.
-    Mapping = apps.get_model('omop_core', 'DiseaseCategoryMapping')
-    statuses = set(Category.objects.using(db_alias).filter(
-        code__in=list(CATEGORIES)).values_list('code', flat=True))
-    for code in CATEGORIES:
-        if code not in statuses:
-            continue
-        used = (
-            Disease.objects.using(db_alias).filter(category__code=code).exists()
-            or Mapping.objects.using(db_alias).filter(category=code).exists()
-        )
-        if not used:
-            Category.objects.using(db_alias).filter(code=code).delete()
 
 
 class Migration(migrations.Migration):

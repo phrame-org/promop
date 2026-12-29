@@ -2199,13 +2199,14 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             org_options.append({'value': '__unassigned__', 'label': 'Unassigned'})
 
         from omop_core.models import DiseaseCategory, DiseaseCategoryChoice, DiseaseCategoryMapping
-        rows = list(DiseaseCategoryChoice.objects.values_list('label', flat=True))
+        published = DiseaseCategoryChoice.objects.filter(published=True)
+        rows = list(published.values_list('label', flat=True))
         diseases = sorted(set(rows or [c.label for c in DiseaseCategory]) | set(
             queryset.exclude(disease__isnull=True).exclude(disease='')
             .values_list('disease', flat=True).distinct()))
 
         # Categories as {value, label} objects
-        category_rows = list(DiseaseCategoryChoice.objects.values('code', 'label'))
+        category_rows = list(published.values('code', 'label'))
         if category_rows:
             disease_categories = [{'value': r['code'], 'label': r['label']} for r in category_rows]
         else:
@@ -13967,7 +13968,7 @@ def disease_category_list(request):
     POST /api/v1/disease-categories/  {"code": "DLBCL", "label": "Diffuse Large B-Cell Lymphoma"}
     """
     if request.method == 'GET':
-        rows = DiseaseCategoryChoice.objects.all()
+        rows = DiseaseCategoryChoice.objects.filter(published=True)
         if not rows.exists():
             # Fallback: return enum choices when the table is empty (pre-migration)
             return Response([
@@ -14034,6 +14035,14 @@ def disease_category_detail(request, code):
     if in_use:
         return Response(
             {'detail': f'Cannot delete: {in_use} mapping(s) use this category'},
+            status=status.HTTP_409_CONFLICT,
+        )
+    # Nor one assigned to a taxonomy Disease: SET_NULL would silently drop the
+    # reviewed category link from every disease.
+    disease_count = Disease.objects.filter(category=obj).count()
+    if disease_count:
+        return Response(
+            {'detail': f'Cannot delete: {disease_count} disease(s) use this category'},
             status=status.HTTP_409_CONFLICT,
         )
     # Nor one whose extension still has fields: they would be scoped to a

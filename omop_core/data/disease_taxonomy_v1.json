@@ -386,7 +386,7 @@
       "acronym": "",
       "catalog_disposition": "Legacy links only",
       "phase6_active": false,
-      "existing": false,
+      "existing": true,
       "legacy": true,
       "source_name": "Legacy HealthTree code (current NCIt C4872 is Breast Carcinoma; lung carcinoma is C7377)",
       "source_url": "https://ncit.nci.nih.gov/ncitbrowser/"
@@ -400,7 +400,7 @@
       "acronym": "",
       "catalog_disposition": "Legacy links only",
       "phase6_active": false,
-      "existing": false,
+      "existing": true,
       "legacy": true,
       "source_name": "Legacy HealthTree code (NCIt C5105 is Colorectal Adenocarcinoma; clinical terminology mapping C2955 is Colorectal Carcinoma)",
       "source_url": "https://ncit.nci.nih.gov/ncitbrowser/"
@@ -414,7 +414,7 @@
       "acronym": "",
       "catalog_disposition": "Legacy sentinel",
       "phase6_active": false,
-      "existing": false,
+      "existing": true,
       "legacy": false,
       "source_name": "HealthTree sentinel",
       "source_url": ""
@@ -1095,7 +1095,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Multiple myeloma",
@@ -1109,7 +1111,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Myeloma",
@@ -1123,7 +1127,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Myeloma (disorder)",
@@ -1137,7 +1143,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Multiple myeloma (disorder)",
@@ -1151,7 +1159,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Smoldering myeloma",
@@ -1165,7 +1175,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Multiple myeloma in remission",
@@ -1179,7 +1191,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Relapse multiple myeloma",
@@ -1193,7 +1207,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Myeloma-associated amyloidosis",
@@ -1207,7 +1223,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Solitary osseous myeloma",
@@ -1221,7 +1239,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Hypogammaglobulinemia due to multiple myeloma",
@@ -1235,7 +1255,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease."
+      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "IgG myeloma",
@@ -1249,7 +1271,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Myeloma kidney",
@@ -1263,7 +1287,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease."
+      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Kappa light chain myeloma",
@@ -1277,7 +1303,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Lambda light chain myeloma",
@@ -1291,7 +1319,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Asymptomatic multiple myeloma",
@@ -1305,7 +1335,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Multiple myeloma not having achieved remission",
@@ -1319,7 +1351,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Non-secretory myeloma",
@@ -1333,7 +1367,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Immunoglobulin G deficiency due to multiple myeloma",
@@ -1347,7 +1383,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease."
+      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Light chain myeloma",
@@ -1361,7 +1399,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Light chain nephropathy due to multiple myeloma",
@@ -1375,7 +1415,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease."
+      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "IgA myeloma",
@@ -1389,7 +1431,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Plasma cell leukemia",
@@ -1403,7 +1447,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Plasma cell neoplasm",
@@ -1417,7 +1463,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Plasma cell myeloma/plasmacytoma",
@@ -1431,7 +1479,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Plasma Cell Neoplasm, Unspecified (dx-pcn); use a more specific diagnosis if confirmed."
+      "sme_decision": "Plasma Cell Neoplasm, Unspecified (dx-pcn); use a more specific diagnosis if confirmed.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Plasma cell myeloma",
@@ -1445,7 +1495,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Plasma cell leukemia in remission",
@@ -1459,7 +1511,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Osteoporosis co-occurrent and due to multiple myeloma",
@@ -1473,7 +1527,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease."
+      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Neuropathy due to multiple myeloma",
@@ -1487,7 +1543,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease."
+      "sme_decision": "Context only; allow fallback to Multiple Myeloma (dx-mm) if explicitly attributed to MM and no other confirmed disease diagnosis exists. Do not assume active disease.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Multiple myeloma in relapse",
@@ -1501,7 +1559,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "History of multiple myeloma",
@@ -1515,7 +1575,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Historical context; allow fallback to Multiple Myeloma (dx-mm) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established."
+      "sme_decision": "Historical context; allow fallback to Multiple Myeloma (dx-mm) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Family history of multiple myeloma",
@@ -1529,7 +1591,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Hx of multiple myeloma",
@@ -1543,7 +1607,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Historical context; allow fallback to Multiple Myeloma (dx-mm) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established."
+      "sme_decision": "Historical context; allow fallback to Multiple Myeloma (dx-mm) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "MULTIPLE MYELOMA IN REMISSION",
@@ -1557,7 +1623,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Immunoglobulin D myeloma",
@@ -1571,7 +1639,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Indolent multiple myeloma",
@@ -1585,7 +1655,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Smoldering Multiple Myeloma (dx-smm)."
+      "sme_decision": "Smoldering Multiple Myeloma (dx-smm).",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Osteosclerotic myeloma",
@@ -1599,7 +1671,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Other; do not infer POEMS Syndrome."
+      "sme_decision": "Other; do not infer POEMS Syndrome.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Immunoproliferative neoplasm",
@@ -1613,7 +1687,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular Lymphoma",
@@ -1627,7 +1703,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma",
@@ -1641,7 +1719,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma (disorder)",
@@ -1655,7 +1735,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma grade 3a",
@@ -1669,7 +1751,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma grade I, extranodal and solid organ sites",
@@ -1683,7 +1767,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma grade IIIa, lymph nodes of head, face, and neck",
@@ -1697,7 +1783,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma grade I, lymph nodes of head, face, and neck",
@@ -1711,7 +1799,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma, unspecified, lymph nodes of inguinal region and lower limb",
@@ -1725,7 +1815,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular non-Hodgkin's lymphoma, mixed small cleaved cell and large cell (clinical)",
@@ -1739,7 +1831,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular non-Hodgkin's lymphoma, small cleaved cell (clinical)",
@@ -1753,7 +1847,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular non-Hodgkin's lymphoma diffuse follicle center sub-type grade 1",
@@ -1767,7 +1863,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular non-Hodgkin's lymphoma of lymph nodes of multiple sites",
@@ -1781,7 +1879,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Pediatric follicular lymphoma",
@@ -1795,7 +1895,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular neoplasm of thyroid",
@@ -1809,7 +1911,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Breast Cancer",
@@ -1823,7 +1927,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Breast cancer (disorder)",
@@ -1837,7 +1943,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant neoplasm of breast",
@@ -1851,7 +1959,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant neoplasm of breast (disorder)",
@@ -1865,7 +1975,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Carcinoma of breast",
@@ -1879,7 +1991,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Carcinoma of breast (disorder)",
@@ -1893,7 +2007,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "ER|ERBB2 breast cancer",
@@ -1907,7 +2023,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "ER|ERBB2 breast cancer (disorder)",
@@ -1921,7 +2039,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Primary malignant neoplasm of breast",
@@ -1935,7 +2055,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant tumor of breast",
@@ -1949,7 +2071,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Primary malignant neoplasm of upper inner quadrant of breast",
@@ -1963,7 +2087,9 @@
       "laterality": "",
       "location": "Upper Inner Quadrant (UIQ)",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Primary malignant neoplasm of upper outer quadrant of breast",
@@ -1977,7 +2103,9 @@
       "laterality": "",
       "location": "Upper Outer Quadrant (UOQ)",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Primary malignant neoplasm of lower inner quadrant of breast",
@@ -1991,7 +2119,9 @@
       "laterality": "",
       "location": "Lower Inner Quadrant (LIQ)",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Primary malignant neoplasm of female left breast",
@@ -2005,7 +2135,9 @@
       "laterality": "Left",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant neoplasm of female breast",
@@ -2019,7 +2151,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant neoplasm of overlapping sites of breast",
@@ -2033,7 +2167,9 @@
       "laterality": "",
       "location": "Overlapping Sites of Breast",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant neoplasm of lower outer quadrant of breast",
@@ -2047,7 +2183,9 @@
       "laterality": "",
       "location": "Lower Outer Quadrant (LOQ)",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant neoplasm of upper outer quadrant of breast",
@@ -2061,7 +2199,9 @@
       "laterality": "",
       "location": "Upper Outer Quadrant (UOQ)",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Ductal carcinoma in situ of right breast",
@@ -2075,7 +2215,9 @@
       "laterality": "Right",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Ductal carcinoma in situ of left breast",
@@ -2089,7 +2231,9 @@
       "laterality": "Left",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Ductal carcinoma in situ of breast",
@@ -2103,7 +2247,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Lobular carcinoma in situ of left breast",
@@ -2117,7 +2263,9 @@
       "laterality": "Left",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Lobular carcinoma in situ of right breast",
@@ -2131,7 +2279,9 @@
       "laterality": "Right",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Lobular carcinoma in situ of breast",
@@ -2145,7 +2295,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Infiltrating duct carcinoma of breast",
@@ -2159,7 +2311,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Infiltrating duct carcinoma of right breast",
@@ -2173,7 +2327,9 @@
       "laterality": "Right",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Infiltrating lobular carcinoma of breast",
@@ -2187,7 +2343,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Inflammatory carcinoma of breast",
@@ -2201,7 +2359,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "History of malignant neoplasm of breast",
@@ -2215,7 +2375,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Historical context; allow fallback to Breast Cancer (dx-breast) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established."
+      "sme_decision": "Historical context; allow fallback to Breast Cancer (dx-breast) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Family history of breast cancer",
@@ -2229,7 +2391,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Family history of malignant neoplasm of breast",
@@ -2243,7 +2407,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Family history of malignant neoplasm of breast in first degree relative",
@@ -2257,7 +2423,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "At high risk for malignant neoplasm of breast",
@@ -2271,7 +2439,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "At increased risk of malignant neoplasm of breast",
@@ -2285,7 +2455,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "History of ductal carcinoma in situ of breast",
@@ -2299,7 +2471,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Historical context; allow fallback to Breast Cancer (dx-breast) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established. Preserve DCIS; do not infer invasive disease."
+      "sme_decision": "Historical context; allow fallback to Breast Cancer (dx-breast) only if no other confirmed disease diagnosis exists. Disease activity remains Unknown unless established. Preserve DCIS; do not infer invasive disease.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Estrogen receptor positive tumor",
@@ -2313,7 +2487,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic Lymphocytic Leukemia",
@@ -2327,7 +2503,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic lymphocytic leukemia",
@@ -2341,7 +2519,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic lymphocytic leukemia (disorder)",
@@ -2355,7 +2535,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic lymphoid leukemia, disease",
@@ -2369,7 +2551,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic lymphoid leukemia in remission",
@@ -2383,7 +2567,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic lymphocytic leukemia of B-cell type not having achieved remission",
@@ -2397,7 +2583,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "B-cell chronic lymphocytic leukemia variant",
@@ -2411,7 +2599,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Monoclonal B-cell lymphocytosis chronic lymphocytic leukemia-type",
@@ -2425,7 +2615,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Mantle Cell Lymphoma",
@@ -2439,7 +2631,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Mantle cell lymphoma",
@@ -2453,7 +2647,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Mantle cell lymphoma (disorder)",
@@ -2467,7 +2663,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Mantle cell lymphoma of lymph nodes of multiple sites",
@@ -2481,7 +2679,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Diffuse large B-cell lymphoma",
@@ -2495,7 +2695,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Hodgkin lymphoma",
@@ -2509,7 +2711,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Hodgkin's disease (clinical)",
@@ -2523,7 +2727,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Hodgkin's disease, mixed cellularity of lymph nodes of multiple sites",
@@ -2537,7 +2743,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Hodgkin's disease, nodular sclerosis (clinical)",
@@ -2551,7 +2759,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Hodgkin lymphoma, nodular lymphocyte predominance (clinical)",
@@ -2565,7 +2775,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Classical Hodgkin lymphoma",
@@ -2579,7 +2791,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Waldenstrom macroglobulinemia",
@@ -2593,7 +2807,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Marginal zone lymphoma",
@@ -2607,7 +2823,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Burkitt lymphoma",
@@ -2621,7 +2839,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "T-cell lymphoma (clinical)",
@@ -2635,7 +2855,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Acute myeloid leukemia, disease",
@@ -2649,7 +2871,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Acute myeloid leukemia in remission",
@@ -2663,7 +2887,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic myeloid leukemia",
@@ -2677,7 +2903,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic myeloid leukemia in remission",
@@ -2691,7 +2919,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Chronic myelomonocytic leukemia",
@@ -2705,7 +2935,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Myelodysplastic syndrome",
@@ -2719,7 +2951,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Amyloidosis",
@@ -2733,7 +2967,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Polycythemia vera",
@@ -2747,7 +2983,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Essential thrombocythemia",
@@ -2761,7 +2999,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Primary myelofibrosis",
@@ -2775,7 +3015,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Non-Hodgkin's lymphoma (clinical)",
@@ -2789,7 +3031,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Non-Hodgkin's lymphoma of lymph nodes of multiple sites",
@@ -2803,7 +3047,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant lymphoma - small lymphocytic",
@@ -2817,7 +3063,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant lymphoma - lymphoplasmacytic",
@@ -2831,7 +3079,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant lymphoma",
@@ -2845,7 +3095,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Myeloproliferative neoplasm",
@@ -2859,7 +3111,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Acute lymphoid leukemia",
@@ -2873,7 +3127,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Renal cell carcinoma",
@@ -2887,7 +3143,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Angioimmunoblastic T-cell lymphoma",
@@ -2901,7 +3159,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Anaplastic large cell lymphoma, ALK negative",
@@ -2915,7 +3175,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Cutaneous peripheral T-cell lymphoma",
@@ -2929,7 +3191,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Primary central nervous system lymphoma",
@@ -2943,7 +3207,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Large granular lymphocytic leukemia",
@@ -2957,7 +3223,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "T-cell large granular lymphocytic leukemia",
@@ -2971,7 +3239,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "T-cell prolymphocytic leukemia",
@@ -2985,7 +3255,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "B-cell lymphoma (clinical)",
@@ -2999,7 +3271,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Extranodal marginal zone B-cell lymphoma of mucosa-associated lymphoid tissue [MALT-lymphoma] not having achieved remission",
@@ -3013,7 +3287,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Extranodal marginal zone B-cell lymphoma of mucosa-associated lymphoid tissue (MALT-lymphoma)",
@@ -3027,7 +3303,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Blastic plasmacytoid dendritic cell neoplasm",
@@ -3041,7 +3319,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Myelodysplastic neoplasm",
@@ -3055,7 +3335,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-breast",
@@ -3069,7 +3351,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-mm",
@@ -3083,7 +3367,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-smm",
@@ -3097,7 +3383,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-mgus",
@@ -3111,7 +3399,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-pcl",
@@ -3125,7 +3415,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-sbp",
@@ -3139,7 +3431,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-emp",
@@ -3153,7 +3447,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-al",
@@ -3167,7 +3463,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-poems",
@@ -3181,7 +3479,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-pcn",
@@ -3195,7 +3495,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-fl",
@@ -3209,7 +3511,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-flbcl",
@@ -3223,7 +3527,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-lbcl",
@@ -3237,7 +3543,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-dlbcl",
@@ -3251,7 +3559,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-mcl",
@@ -3265,7 +3575,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-mzl",
@@ -3279,7 +3591,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-pmbcl",
@@ -3293,7 +3607,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-hgbl",
@@ -3307,7 +3623,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-bl",
@@ -3321,7 +3639,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-lpl",
@@ -3335,7 +3655,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-bcl-oth",
@@ -3349,7 +3671,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-bcl-nos",
@@ -3363,7 +3687,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-cll",
@@ -3377,7 +3703,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-sll",
@@ -3391,7 +3719,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "dx-mbl",
@@ -3405,7 +3735,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "BC",
@@ -3419,7 +3751,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "MM",
@@ -3433,7 +3767,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "SMM",
@@ -3447,7 +3783,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "MGUS",
@@ -3461,7 +3799,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "PCL",
@@ -3475,7 +3815,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "FL",
@@ -3489,7 +3831,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "FLBCL",
@@ -3503,7 +3847,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "LBCL",
@@ -3517,7 +3863,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "DLBCL",
@@ -3531,7 +3879,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "MCL",
@@ -3545,7 +3895,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "MZL",
@@ -3559,7 +3911,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "PMBCL",
@@ -3573,7 +3927,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "HGBL",
@@ -3587,7 +3943,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "BL",
@@ -3601,7 +3959,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "LPL",
@@ -3615,7 +3975,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "CLL",
@@ -3629,7 +3991,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "SLL",
@@ -3643,7 +4007,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "MBL",
@@ -3657,7 +4023,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Needs review; map to Monoclonal B-Cell Lymphocytosis, CLL-Type (dx-mbl) only when the CLL-type diagnosis or its known internal alias is confirmed."
+      "sme_decision": "Needs review; map to Monoclonal B-Cell Lymphocytosis, CLL-Type (dx-mbl) only when the CLL-type diagnosis or its known internal alias is confirmed.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Malignant neoplasm of prostate",
@@ -3671,7 +4039,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Prostate Cancer",
@@ -3685,7 +4055,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": ""
+      "sme_decision": "",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue",
@@ -3699,7 +4071,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Context only; this is a laboratory assessment, not a confirmed DLBCL diagnosis. Review the individual patient diagnoses."
+      "sme_decision": "Context only; this is a laboratory assessment, not a confirmed DLBCL diagnosis. Review the individual patient diagnoses.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     },
     {
       "source": "Follicular lymphoma grade 3b",
@@ -3713,7 +4087,9 @@
       "laterality": "",
       "location": "",
       "status": "approved",
-      "sme_decision": "Follicular Large B-Cell Lymphoma (dx-flbcl) when grade 3B is confirmed."
+      "sme_decision": "Follicular Large B-Cell Lymphoma (dx-flbcl) when grade 3B is confirmed.",
+      "owner": "SamarElkassas",
+      "reviewed_at": "2026-12-21"
     }
   ],
   "legacy_categories": {
@@ -3752,5 +4128,259 @@
       "selectable": true,
       "published": true
     }
-  }
+  },
+  "codes": [
+    {
+      "category": "BN",
+      "taxonomy_code": "dx-breast",
+      "disease": "Breast Cancer",
+      "proposed_disease_code": "C9335",
+      "catalog_disposition": "Existing",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-mm",
+      "disease": "Multiple Myeloma",
+      "proposed_disease_code": "C3242",
+      "catalog_disposition": "Existing",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-smm",
+      "disease": "Smoldering Multiple Myeloma",
+      "proposed_disease_code": "C7149",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-mgus",
+      "disease": "Monoclonal Gammopathy of Undetermined Significance",
+      "proposed_disease_code": "C3996",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-pcl",
+      "disease": "Plasma Cell Leukemia",
+      "proposed_disease_code": "C3180",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-sbp",
+      "disease": "Solitary Bone Plasmacytoma",
+      "proposed_disease_code": "C7812",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-emp",
+      "disease": "Extramedullary Plasmacytoma",
+      "proposed_disease_code": "C4002",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-al",
+      "disease": "AL Amyloidosis",
+      "proposed_disease_code": "C158963",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-poems",
+      "disease": "POEMS Syndrome",
+      "proposed_disease_code": "C80303",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "PCD",
+      "taxonomy_code": "dx-pcn",
+      "disease": "Plasma Cell Neoplasm, Unspecified",
+      "proposed_disease_code": "C4665",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-fl",
+      "disease": "Follicular Lymphoma",
+      "proposed_disease_code": "C3209",
+      "catalog_disposition": "Existing",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-flbcl",
+      "disease": "Follicular Large B-Cell Lymphoma",
+      "proposed_disease_code": "C7192",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-lbcl",
+      "disease": "Large B-Cell Lymphoma, Unspecified",
+      "proposed_disease_code": "LOCAL-LBCL-NOS",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-dlbcl",
+      "disease": "Diffuse Large B-Cell Lymphoma",
+      "proposed_disease_code": "DLBCL",
+      "catalog_disposition": "Limited",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-mcl",
+      "disease": "Mantle Cell Lymphoma",
+      "proposed_disease_code": "MCL",
+      "catalog_disposition": "Existing",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-mzl",
+      "disease": "Marginal Zone Lymphoma",
+      "proposed_disease_code": "C4341",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-pmbcl",
+      "disease": "Primary Mediastinal Large B-Cell Lymphoma",
+      "proposed_disease_code": "C9280",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-hgbl",
+      "disease": "High-Grade B-Cell Lymphoma",
+      "proposed_disease_code": "C138211",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-bl",
+      "disease": "Burkitt Lymphoma",
+      "proposed_disease_code": "C2912",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-lpl",
+      "disease": "Lymphoplasmacytic Lymphoma",
+      "proposed_disease_code": "C3212",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-bcl-oth",
+      "disease": "Other Specified B-Cell Lymphoma",
+      "proposed_disease_code": "LOCAL-BCL-OTHER",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "BCL",
+      "taxonomy_code": "dx-bcl-nos",
+      "disease": "B-Cell Lymphoma, Unspecified",
+      "proposed_disease_code": "C3457",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "CLLR",
+      "taxonomy_code": "dx-cll",
+      "disease": "Chronic Lymphocytic Leukemia",
+      "proposed_disease_code": "C2987",
+      "catalog_disposition": "Existing",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "CLLR",
+      "taxonomy_code": "dx-sll",
+      "disease": "Small Lymphocytic Lymphoma",
+      "proposed_disease_code": "C7540",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "CLLR",
+      "taxonomy_code": "dx-mbl",
+      "disease": "Monoclonal B-Cell Lymphocytosis, CLL-Type",
+      "proposed_disease_code": "C199373",
+      "catalog_disposition": "Unsupported",
+      "phase6_active": true,
+      "status": "approved"
+    },
+    {
+      "category": "",
+      "taxonomy_code": "",
+      "disease": "Lung Cancer",
+      "proposed_disease_code": "C4872",
+      "catalog_disposition": "Legacy links only",
+      "phase6_active": false,
+      "status": "approved"
+    },
+    {
+      "category": "",
+      "taxonomy_code": "",
+      "disease": "Colorectal Cancer",
+      "proposed_disease_code": "C5105",
+      "catalog_disposition": "Legacy links only",
+      "phase6_active": false,
+      "status": "approved"
+    },
+    {
+      "category": "",
+      "taxonomy_code": "",
+      "disease": "Other",
+      "proposed_disease_code": "other",
+      "catalog_disposition": "Legacy sentinel",
+      "phase6_active": false,
+      "status": "approved"
+    }
+  ]
 }

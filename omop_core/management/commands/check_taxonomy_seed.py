@@ -79,20 +79,26 @@ class Command(BaseCommand):
                 % (sorted(EXPECTED_CATEGORY_CODES - category_codes),
                    sorted(category_codes - EXPECTED_CATEGORY_CODES))
             )
-        hidden_visible = set(
-            DiseaseCategoryChoice.objects.filter(selectable=True)
-            .exclude(code__in=sorted(PHASE2_CATEGORIES))
-            .values_list('code', flat=True)
+        legacy_codes = EXPECTED_CATEGORY_CODES - PHASE2_CATEGORIES
+        legacy_visible = set(
+            DiseaseCategoryChoice.objects.filter(
+                code__in=sorted(legacy_codes), selectable=True, published=True,
+            ).values_list('code', flat=True)
         )
+        if legacy_visible != legacy_codes:
+            errors.append('Legacy disease categories must stay visible: hidden=%s'
+                          % sorted(legacy_codes - legacy_visible))
         phase2_visible = set(
             DiseaseCategoryChoice.objects.filter(code__in=sorted(PHASE2_CATEGORIES))
             .filter(selectable=True).values_list('code', flat=True)
         )
-        if phase2_visible:
-            errors.append('Phase 2 categories must be hidden from the picker: %s'
-                          % sorted(phase2_visible))
-        if not hidden_visible:
-            errors.append('Legacy disease categories must stay visible')
+        phase2_published = set(
+            DiseaseCategoryChoice.objects.filter(code__in=sorted(PHASE2_CATEGORIES))
+            .filter(published=True).values_list('code', flat=True)
+        )
+        if phase2_visible or phase2_published:
+            errors.append('Phase 2 categories must stay hidden: selectable=%s published=%s'
+                          % (sorted(phase2_visible), sorted(phase2_published)))
 
         from omop_core.models import DiseaseAlias
         diagnosis_count = DiseaseAlias.objects.filter(namespace='diagnosis').count()

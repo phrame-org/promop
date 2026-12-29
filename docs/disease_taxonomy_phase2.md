@@ -41,7 +41,8 @@ Verification:
 
 - `manage.py check_taxonomy_seed` asserts 28 diseases, 25 taxonomy codes,
   11 categories, hidden Phase 2 categories, inactive rows and alias counts.
-- `manage.py audit_disease_taxonomy` reads the reviewed CSVs and fails on
+- `manage.py audit_disease_taxonomy` reads the shipped reviewed taxonomy resource
+(`omop_core/data/disease_taxonomy_v1.json`) and fails on
   uncovered mappings, missing targets/aliases, non-diagnosis aliases exposed
   as diagnoses, or legacy wrong codes exposed as terminology aliases.
 - Tests: `tests/test_disease_taxonomy_phase2.py` and

@@ -1,19 +1,18 @@
 """Read-only audit of the reviewed disease taxonomy and crosswalk (#3097/#2968).
 
-Reads the checked-in reviewed crosswalk and code allocation, compares them
-with the installed Disease / DiseaseAlias / DiseaseCategoryMapping rows, and
-exits non-zero for any uncovered mapping, missing diagnosis disease, invalid
-``dx-*`` target, missing alias, unresolved case-only disagreement, or a legacy
-incorrect NCIt code exposed as a clinical terminology alias.
+Reads the shipped reviewed taxonomy/crosswalk resource
+(``omop_core/data/disease_taxonomy_v1.json``) instead of a docs file so it also
+works in the Docker image and embedded installations. Compares it with the
+installed Disease / DiseaseAlias / DiseaseCategoryMapping rows and exits
+non-zero for any uncovered mapping, missing or extra taxonomy key, wrong
+category assignment, missing alias, unresolved case-only disagreement, or a
+legacy incorrect NCIt code exposed as a clinical terminology alias.
 
 Installation-only categories (PC, LEU) are preserved when installed; this
 command does not require the default seed to create them.
 """
-import csv
 from collections import defaultdict
-from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from omop_core.services import disease_taxonomy
@@ -34,19 +33,10 @@ class Command(BaseCommand):
             DiseaseCategoryMapping,
         )
 
-        docs = Path(settings.BASE_DIR) / 'docs'
-        crosswalk_path = docs / 'disease_taxonomy_crosswalk.csv'
-        codes_path = docs / 'disease_taxonomy_codes.csv'
+        data = disease_taxonomy.taxonomy_data()
+        crosswalk = data['sources']
+        codes = data['codes']
         errors = []
-        if not crosswalk_path.exists():
-            raise CommandError(f'Missing crosswalk: {crosswalk_path}')
-        if not codes_path.exists():
-            raise CommandError(f'Missing code allocation: {codes_path}')
-
-        with crosswalk_path.open(newline='') as handle:
-            crosswalk = list(csv.DictReader(handle))
-        with codes_path.open(newline='') as handle:
-            codes = list(csv.DictReader(handle))
 
         if len(crosswalk) != 188:
             errors.append(f'crosswalk must have 188 rows, found {len(crosswalk)}')
@@ -109,7 +99,18 @@ class Command(BaseCommand):
         for missing in sorted(mapped - set(by_normalized)):
             errors.append(f'DiseaseCategoryMapping row has no crosswalk disposition: {missing!r}')
 
-        # The reviewed allocation and the installed Disease rows agree.
+        # The installed taxonomy key set must equal the reviewed 25.
+        installed_taxonomy = set(
+            Disease.objects.exclude(taxonomy_code__isnull=True)
+            .values_list('taxonomy_code', flat=True)
+        )
+        if installed_taxonomy != set(reviewed_diseases):
+            errors.append(
+                'installed taxonomy keys differ: missing=%s extra=%s'
+                % (sorted(set(reviewed_diseases) - installed_taxonomy),
+                   sorted(installed_taxonomy - set(reviewed_diseases)))
+            )
+
         for taxonomy_code, reviewed in reviewed_diseases.items():
             row = Disease.objects.filter(taxonomy_code=taxonomy_code).first()
             if row is None:
@@ -120,8 +121,22 @@ class Command(BaseCommand):
                     f'{taxonomy_code} Disease.code is {row.code!r}, '
                     f"reviewed {reviewed['proposed_disease_code']!r}"
                 )
+            expected_category = (reviewed.get('category') or '').strip() or None
+            actual_category = row.category.code if row.category_id else None
+            if actual_category != expected_category:
+                errors.append(
+                    f'{taxonomy_code} category is {actual_category!r}, '
+                    f'expected {expected_category!r}'
+                )
+            expected_acronym = disease_taxonomy.disease_metadata(taxonomy_code)['acronym']
+            if (row.acronym or '') != expected_acronym:
+                errors.append(
+                    f'{taxonomy_code} acronym is {row.acronym!r}, expected {expected_acronym!r}'
+                )
             if row.active:
                 errors.append(f'{taxonomy_code} must stay inactive in Phase 2')
+            if not disease_taxonomy.disease_metadata(taxonomy_code)['display_title']:
+                errors.append(f'{taxonomy_code} lacks a reviewed display title')
 
         for reviewed in codes:
             code = reviewed['proposed_disease_code']
@@ -135,8 +150,12 @@ class Command(BaseCommand):
                     f'{code} taxonomy_code is {row.taxonomy_code!r}, '
                     f'expected {expected_taxonomy!r}'
                 )
-            if reviewed.get('taxonomy_code') is None:
-                continue
+            expected_category = (reviewed.get('category') or '').strip() or None
+            actual_category = row.category.code if row.category_id else None
+            if expected_taxonomy is None and actual_category is not None:
+                errors.append(f'legacy row {code} must stay uncategorised')
+            if expected_taxonomy is not None and row.active:
+                errors.append(f'{code} must stay inactive in Phase 2')
 
         # Reviewed diagnosis aliases are seeded and point at the right Disease.
         diseases_by_taxonomy = {
@@ -162,7 +181,7 @@ class Command(BaseCommand):
                     f'Missing/incorrect diagnosis alias {reviewed["source"]!r} -> {target}'
                 )
 
-        for target, reviewed in reviewed_diseases.items():
+        for target in reviewed_diseases:
             if ('diagnosis', _normalize(target)) not in aliases:
                 errors.append(f'Missing dx-* alias for {target}')
 
@@ -191,33 +210,40 @@ class Command(BaseCommand):
             if ('terminology', _normalize(code)) in aliases:
                 errors.append(f'Legacy code {code} must not be a clinical terminology alias')
 
-        # Referenced categories and fallback targets must exist.
+        # Context-only fallback targets must be known taxonomy diseases.
         for row in crosswalk:
-            fallback = (row.get('target_code') or '').strip()
-            if fallback and row['disposition'] == 'context_only':
-                errors.append(
-                    f"Context-only row {row['source']!r} must not carry a direct target"
-                )
             if row['disposition'] == 'context_only':
-                service_fallback = disease_taxonomy.fallback_target(row['source'])
-                if service_fallback and service_fallback not in reviewed_diseases:
+                fallback = disease_taxonomy.fallback_target(row['source'])
+                if fallback and fallback not in reviewed_diseases:
                     errors.append(
-                        f"Fallback target {service_fallback} for {row['source']!r} is unknown"
+                        f"Fallback target {fallback} for {row['source']!r} is unknown"
                     )
 
-        categories = set(DiseaseCategoryChoice.objects.values_list('code', flat=True))
-        phase2_codes = {'BN', 'PCD', 'BCL', 'CLLR'}
+        # Category visibility: reviewed Phase 2 categories exist and are
+        # hidden; every legacy/installation category stays visible.
+        categories = {
+            row.code: row for row in DiseaseCategoryChoice.objects.all()
+        }
+        phase2_codes = set(data['categories'])
         for code in phase2_codes:
             if code not in categories:
                 errors.append(f'Phase 2 category missing: {code}')
-        for code in categories & phase2_codes:
-            cat = DiseaseCategoryChoice.objects.get(code=code)
+        for code in sorted(phase2_codes & set(categories)):
+            cat = categories[code]
             if cat.selectable or cat.published:
                 errors.append(f'Phase 2 category {code} must be hidden before Phase 6')
-        for code in sorted(categories - phase2_codes):
-            cat = DiseaseCategoryChoice.objects.get(code=code)
+        for code, cat in sorted(categories.items()):
+            if code in phase2_codes:
+                continue
             if code != 'Other' and not (cat.selectable and cat.published):
                 errors.append(f'Legacy/installation category {code} must stay visible')
+            if code == 'Other' and not cat.published:
+                errors.append('Other category must stay published')
+        legacy_codes = set(data['legacy_categories'])
+        if not legacy_codes <= set(categories):
+            errors.append(
+                'legacy categories missing: %s' % sorted(legacy_codes - set(categories))
+            )
 
         if errors:
             raise CommandError('\n'.join(errors))

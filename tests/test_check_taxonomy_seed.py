@@ -48,7 +48,7 @@ def test_missing_taxonomy_code_fails(seeded_taxonomy):
 
 def test_phase2_category_visible_fails(seeded_taxonomy):
     DiseaseCategoryChoice.objects.filter(code='BN').update(selectable=True)
-    with pytest.raises(CommandError, match='must be hidden'):
+    with pytest.raises(CommandError, match='must stay hidden'):
         run()
 
 

@@ -3592,7 +3592,10 @@ def _category_titles() -> dict[str, str]:
     result = dict(_CATEGORY_TITLES_FALLBACK)
     try:
         from omop_core.models import DiseaseCategoryChoice
-        result.update(DiseaseCategoryChoice.objects.values_list('code', 'label'))
+        result.update(
+            DiseaseCategoryChoice.objects.filter(published=True)
+            .values_list('code', 'label')
+        )
     except DatabaseError:
         pass  # Table may not exist during early migrations
     _category_titles_cache = result
