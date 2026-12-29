@@ -117,8 +117,10 @@ _MEASUREMENT_SYSTEMS = (
     ('CIEL', 'CIEL — interface terminology'),
     ('OpenWearables', 'OpenWearables — unified wearable device metrics'),
     ('Apple', 'Apple — Apple HealthKit wearable metrics'),
+    ('AppleWatch', 'Apple Watch — metrics the watch itself recorded'),
     ('Garmin', 'Garmin — Garmin FIT wearable metrics'),
     ('Oura', 'Oura — Oura Ring export metrics'),
+    ('Whoop', 'WHOOP — WHOOP band metrics'),
     ('HL7-PHR', 'HL7 PHR — HL7 Personal Health Record metric codes'),
     ('CDISC-BC', 'CDISC BC — CDISC Biomedical Concepts (NCIt codes)'),
     ('HealthConnect', 'Health Connect — Android Health Connect record types'),
@@ -134,8 +136,10 @@ _OBSERVATION_SYSTEMS = (
     ('LOINC', 'LOINC — survey and assessment items'),
     ('OpenWearables', 'OpenWearables — unified wearable device metrics'),
     ('Apple', 'Apple — Apple HealthKit wearable metrics'),
+    ('AppleWatch', 'Apple Watch — metrics the watch itself recorded'),
     ('Garmin', 'Garmin — Garmin FIT wearable metrics'),
     ('Oura', 'Oura — Oura Ring export metrics'),
+    ('Whoop', 'WHOOP — WHOOP band metrics'),
     ('HL7-PHR', 'HL7 PHR — HL7 Personal Health Record metric codes'),
     ('CDISC-BC', 'CDISC BC — CDISC Biomedical Concepts (NCIt codes)'),
     ('HealthConnect', 'Health Connect — Android Health Connect record types'),
@@ -222,14 +226,58 @@ SOURCE_TAB_LABELS = {
 # so a wearable code reaches a BC by sharing its destination.
 CDISC_BC_VOCABULARY = 'CDISC-BC'
 WEARABLE_SOURCE_VOCABULARIES = {
-    'OpenWearables', 'Apple', 'Garmin', 'Oura', 'HL7-PHR', 'HealthConnect', CDISC_BC_VOCABULARY,
+    'OpenWearables', 'Apple', 'AppleWatch', 'Garmin', 'Oura', 'Whoop', 'HL7-PHR', 'HealthConnect',
+    CDISC_BC_VOCABULARY,
 }
 
-# The four of those a device import files a patient's rows under (#2835): a
-# reading arrives as its device's own code, ``steps`` under ``Garmin``, and a
-# patient's source-code inventory says which device it came from. The others
-# name codes no import writes.
-WEARABLE_DEVICE_VOCABULARIES = frozenset({'Apple', 'Garmin', 'HealthConnect', 'Oura'})
+# Those a device import files a patient's rows under (#2835): a reading arrives
+# as its device's own code, ``steps`` under ``Garmin``, and a patient's
+# source-code inventory says which device it came from. The others name codes
+# no import writes. ``AppleWatch`` is what an Apple Watch itself recorded, which
+# the phone sync counts apart from the rest of Apple Health (#3390).
+WEARABLE_DEVICE_VOCABULARIES = frozenset({'Apple', 'AppleWatch', 'Garmin', 'HealthConnect', 'Oura', 'Whoop'})
+# Two of them are not a device (#3388). Apple Health and Health Connect are the
+# phone's store of what other devices and apps wrote into it: the Oura app and
+# Garmin Connect put their steps there beside the phone's own. A reading from
+# the store is at best a copy of a connected device's, so it is read only for a
+# day no directly connected device reported. An Apple Watch reaches the server
+# through the store too, but its own records are told apart there, so it is a
+# device like the others.
+WEARABLE_HEALTH_STORE_VOCABULARIES = frozenset({'Apple', 'HealthConnect'})
+WEARABLE_DIRECT_DEVICE_VOCABULARIES = WEARABLE_DEVICE_VOCABULARIES - WEARABLE_HEALTH_STORE_VOCABULARIES
+# Sleep and energy are read from one device a day, the first of these that has
+# the day: several devices' figures for one night or one day do not add up to
+# one another, so they are not mixed. After these come the health stores, then
+# rows no device holds.
+WEARABLE_DEVICE_PRIORITY = ('Oura', 'AppleWatch', 'Whoop', 'Garmin')
+# A device's night shorter than this many hours asleep is not a night: the ring
+# was off for most of it, or it saw only a nap. None of that day's sleep figures
+# are read from it, and the next device in the order has the night.
+WEARABLE_MIN_NIGHT_HOURS = {'Oura': 3.0}
+# metric keys read together from that one device.
+WEARABLE_SLEEP_GROUP = (
+    'sleep_duration', 'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration',
+    'sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency',
+)
+WEARABLE_ENERGY_GROUP = ('active_energy', 'basal_energy', 'total_energy')
+
+
+def preferred_wearable_devices(present, complete):
+    """The device or devices (of equal rank) a day's sleep or energy is read from.
+
+    *present* are those with any reading of the group that day, *complete* those
+    with its headline figure (time asleep; total energy), which come first.
+    """
+    def rank(device):
+        if device in WEARABLE_DEVICE_PRIORITY:
+            return WEARABLE_DEVICE_PRIORITY.index(device)
+        return len(WEARABLE_DEVICE_PRIORITY) + (device not in WEARABLE_HEALTH_STORE_VOCABULARIES)
+
+    pool = (set(present) & set(complete)) or set(present)
+    best = min(map(rank, pool), default=None)
+    return {device for device in pool if rank(device) == best}
+
+
 # The local vocabulary the wearable metrics with no LOINC equivalent live in.
 WEARABLE_LOCAL_VOCABULARY = 'phrame-wearable'
 

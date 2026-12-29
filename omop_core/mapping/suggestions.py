@@ -1106,9 +1106,27 @@ def chosen_confidence(chosen, alternatives):
     Display-only, so anything malformed reads as unscored rather than failing
     the write that records it.
     """
+    entry = _chosen_entry(chosen, alternatives)
+    return None if entry is None else entry['confidence']
+
+
+def chosen_ranker(chosen, alternatives):
+    """Which ranker :func:`chosen_confidence` is the score of (``'jev'``, ``'reranker'``,
+    ``'anthropic'``), or None when nothing scored *chosen* or the entry names no ranker.
+
+    Not every score is a confidence: the reranker's is a relevance score, and a run must
+    not approve on it (#3118).
+    """
+    entry = _chosen_entry(chosen, alternatives)
+    ranker = None if entry is None else entry.get('ranker')
+    return ranker if isinstance(ranker, str) else None
+
+
+def _chosen_entry(chosen, alternatives):
+    """The first scored entry for *chosen* in *alternatives*, or None."""
     if not isinstance(chosen, dict) or not isinstance(alternatives, (list, tuple)):
         return None
-    return next((a['confidence'] for a in alternatives
+    return next((a for a in alternatives
                  if isinstance(a, dict) and a.get('concept_id') == chosen.get('concept_id')
                  and isinstance(a.get('confidence'), (int, float))), None)
 
@@ -2532,7 +2550,8 @@ def suggest_mappings(omop_table, *, min_occurrences=DEFAULT_MIN_OCCURRENCES,
                 from omop_core.services import suggest_auto_approve
                 if suggest_auto_approve.qualifies(
                         mapping, auto_approve_threshold, concept=concept,
-                        agreement=(job.get('ranking_timings') or {}).get('agreement')):
+                        agreement=(job.get('ranking_timings') or {}).get('agreement'),
+                        scored_by=chosen_ranker(chosen, job.get('alternatives'))):
                     outcome = suggest_auto_approve.approve(
                         mapping, approve_as, auto_approve_threshold, note_written=note_written)
                     if outcome == 'approved':

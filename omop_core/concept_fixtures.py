@@ -71,16 +71,16 @@ _VOCABULARIES = [
          vocabulary_version='1.0',
          vocabulary_concept_id=0),
     # Locally-authored marker concepts with no exact standard identity (#5674).
-    # Same quarantine rules as the other HK-* vocabularies: source='HealthKey',
+    # Same quarantine rules as the other phrame-* vocabularies: source='HealthKey',
     # standard_concept=None, concept_id in the OHDSI custom range.
-    dict(vocabulary_id='HK-Genomics',
+    dict(vocabulary_id='phrame-genomics',
          vocabulary_name='HealthKey genomic marker concepts',
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
          vocabulary_concept_id=0),
     # Locally-authored residual therapy-class concept (#4459). Same quarantine
-    # rules as the other HK-* vocabularies.
-    dict(vocabulary_id='HK-Drug',
+    # rules as the other phrame-* vocabularies.
+    dict(vocabulary_id='phrame-drug',
          vocabulary_name='HealthKey local drug quarantine',
          vocabulary_reference='https://healthkey.ai',
          vocabulary_version='1.0',
@@ -184,10 +184,6 @@ def _c(concept_id, concept_name, domain_id, vocabulary_id, concept_class_id,
 # wearable block continues immediately above it.
 LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 
-# cb-v2 minted its marker concept under ``HK-Genomics`` before dev's rename to
-# ``phrame-*`` (#2978). Its rows predate the convention and the rename is a
-# separate change, so the guard accepts that one vocabulary as tagged-local.
-LEGACY_LOCAL_VOCABULARIES = frozenset({'HK-Genomics'})
 _HK_WEARABLE_ID_BASE = 2_029_606_350
 
 
@@ -469,6 +465,8 @@ _CONCEPTS = [
     _c(648874,   'Distance walking or running',                                'Measurement', 'LOINC', 'Clinical Observation', 'S', '112427-0', date(2026, 2, 24)),
     _c(3032289,  'Walking speed 24 hour mean Calculated',                      'Measurement', 'LOINC', 'Clinical Observation', 'S', '41957-2',  date(2005, 7, 27)),
     _c(1761351,  'Flights climbed [#] Reporting Period',                       'Observation', 'LOINC', 'Clinical Observation', 'S', '100304-5', date(2022, 8, 8)),
+    _c(3032128,  'Calories burned in 24 hour Calculated',                      'Measurement', 'LOINC', 'Clinical Observation', 'S', '41979-6',  date(2005, 7, 27)),
+    _c(3039856,  'Temperature of Skin',                                        'Measurement', 'LOINC', 'Clinical Observation', 'S', '39106-0',  date(1970, 1, 1)),
     _c(1001786,  'Calories burned in unspecified time --during activity',      'Measurement', 'LOINC', 'Clinical Observation', 'S', '93819-1',  date(2019, 12, 13)),
     _c(1001932,  'Deep sleep duration',                                        'Observation', 'LOINC', 'Clinical Observation', 'S', '93831-6',  date(2019, 12, 13)),
     _c(1001771,  'Light sleep duration',                                       'Observation', 'LOINC', 'Clinical Observation', 'S', '93830-8',  date(2019, 12, 13)),
@@ -551,6 +549,12 @@ _CONCEPTS = [
     _hk(20, 'Workout sessions', 'Measurement', 'Clinical Observation', 'phrame-wear-workout-count'),
     # Oura's movement-based activity time (#3048), minted by migration 0393.
     _hk(21, 'Activity time, medium and high intensity (movement-based)', 'Observation', 'Clinical Observation', 'phrame-wear-activity-time'),
+    # What Oura and WHOOP report that no LOINC means (#3288), minted by migration 0403.
+    _hk(22, 'Sleep efficiency', 'Measurement', 'Clinical Observation', 'phrame-wear-sleep-efficiency'),
+    _hk(23, 'Skin temperature deviation from baseline', 'Measurement', 'Clinical Observation', 'phrame-wear-skin-temp-deviation'),
+    _hk(24, 'Breathing disturbance index', 'Measurement', 'Clinical Observation', 'phrame-wear-breathing-disturbance'),
+    _hk(25, 'Sleep debt', 'Measurement', 'Clinical Observation', 'phrame-wear-sleep-debt'),
+    _hk(26, 'Sleep consistency', 'Measurement', 'Clinical Observation', 'phrame-wear-sleep-consistency'),
 
     # Clinical assertions with no Athena code (#785). Duplicated from migration
     # 0180 so a test database has them; omop_core/tests.py asserts the two do
@@ -595,23 +599,23 @@ _CONCEPTS = [
     # Metastatic disease restricted to bone (#3068). Duplicated from migration
     # 0402 so a test database has it.
     _c(2_100_007_903, 'Bone-only metastasis', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:bone-only-metastasis',
+       'phrame-observation', 'Clinical Observation', None, 'hko:bone-only-metastasis',
        source='HealthKey'),
     # PD-L1 assay clone/version (#3125). Duplicated from migration 0413 so a
     # test database has it; the field stores the clone (SP142, 22C3, ...), not
     # the LOINC scoring method 105302-4 that was proposed for it.
     _c(2_100_007_902, 'PD-L1 Assay (Clone/Version)', 'Observation',
-       'HK-Observation', 'Clinical Observation', None,
+       'phrame-observation', 'Clinical Observation', None,
        'hko:pd-l1-assay-clone-version', source='HealthKey'),
     # Whether the patient takes concomitant medication (#3070). Duplicated from
     # migration 0410 so a test database has it.
     _c(2_100_007_904, 'Takes concomitant medication', 'Observation',
-       'HK-Observation', 'Clinical Observation', None, 'hko:concomitant-medication',
+       'phrame-observation', 'Clinical Observation', None, 'hko:concomitant-medication',
        source='HealthKey'),
     # Residual Other Chemotherapy bucket (#4459). Duplicated from migration 0428
     # so a test database has it.
     _c(2_100_010_000, 'Other Chemotherapy', 'Drug',
-       'HK-Drug', 'Component Class', None, 'hkd:other-chemotherapy',
+       'phrame-drug', 'Component Class', None, 'hkd:other-chemotherapy',
        source='HealthKey'),
 
     # Language capabilities (#827). Domain is 'Meas Value' because these are
@@ -639,7 +643,7 @@ _CONCEPTS = [
     # The trial envelope still carries the canonical code until it is
     # recompiled to emit this feature.
     _c(2_100_007_900, 'BCMA protein expression', 'Measurement',
-       'HK-Genomics', 'Lab Test', None, 'HK-MARKER:BCMA-EXPRESSION',
+       'phrame-genomics', 'Lab Test', None, 'phrame-marker:bcma-expression',
        source='HealthKey'),
 
     # ------------------------------------------------------------------
@@ -691,10 +695,9 @@ def _assert_local_mint_convention():
         is_hk_vocab = row['vocabulary_id'].startswith('phrame-')
         is_tagged = row.get('source') == 'HealthKey'
         in_local_range = row['concept_id'] >= LOCAL_CONCEPT_ID_MIN
-        is_legacy_local = row['vocabulary_id'] in LEGACY_LOCAL_VOCABULARIES
 
         if is_hk_vocab or is_tagged:
-            if not is_hk_vocab and not is_legacy_local:
+            if not is_hk_vocab:
                 problems.append(
                     f"{row['concept_id']} {row['concept_code']}: source='HealthKey' "
                     f"but vocabulary is {row['vocabulary_id']!r}, not phrame-*")

@@ -1,4 +1,4 @@
-"""Mint the local HK-Genomics BCMA marker concept (#5674).
+"""Mint the local phrame-genomics BCMA marker concept (#5674).
 
 `bcmaExpression` is a trial marker with no exact standard concept in the loaded
 vocabulary: the only BCMA rows are an IL2::TNFRSF17 fusion and anti-BCMA
@@ -6,7 +6,7 @@ therapy classes, both asserting something different. Aliasing the expression
 marker onto either would be the same class of defect as the old origin/
 interpretation code mix (#5671).
 
-The marker is minted under ``HK-Genomics`` with the quarantine rules every
+The marker is minted under ``phrame-genomics`` with the quarantine rules every
 local concept follows: ``source='HealthKey'``, ``standard_concept=None`` and a
 ``concept_id`` in OHDSI's reserved local range. The trial envelope still carries
 the canonical ``bcmaExpression`` code until it is recompiled to emit this
@@ -23,7 +23,7 @@ from django.db import migrations
 
 
 _CONCEPTS = (
-    (2_100_007_900, 'HK-MARKER:BCMA-EXPRESSION', 'BCMA protein expression'),
+    (2_100_007_900, 'phrame-marker:bcma-expression', 'BCMA protein expression'),
 )
 
 
@@ -42,24 +42,24 @@ def _refuse_identity_conflicts(Concept, concept_id, concept_code):
         SELECT concept_id, vocabulary_id, concept_code, concept_name
         FROM concept
         WHERE concept_id = 2100007900
-           OR (vocabulary_id = 'HK-Genomics'
-               AND concept_code = 'HK-MARKER:BCMA-EXPRESSION');
+           OR (vocabulary_id = 'phrame-genomics'
+               AND concept_code = 'phrame-marker:bcma-expression');
     Safe when it returns nothing, or exactly the BCMA marker under 2100007900.
     """
     occupant = Concept.objects.filter(pk=concept_id).first()
     if occupant is not None and (
-            occupant.vocabulary_id, occupant.concept_code) != ('HK-Genomics', concept_code):
+            occupant.vocabulary_id, occupant.concept_code) != ('phrame-genomics', concept_code):
         raise RuntimeError(
-            f'concept_id {concept_id} is reserved for HK-Genomics {concept_code} but is '
+            f'concept_id {concept_id} is reserved for phrame-genomics {concept_code} but is '
             f'already used by {occupant.vocabulary_id} {occupant.concept_code!r} '
             f'({occupant.concept_name!r}). Resolve the collision before migrating; '
             'see the pre-deploy check in this migration.'
         )
-    same_code = (Concept.objects.filter(vocabulary_id='HK-Genomics', concept_code=concept_code)
+    same_code = (Concept.objects.filter(vocabulary_id='phrame-genomics', concept_code=concept_code)
                  .exclude(pk=concept_id).first())
     if same_code is not None:
         raise RuntimeError(
-            f'HK-Genomics {concept_code} already exists under concept_id '
+            f'phrame-genomics {concept_code} already exists under concept_id '
             f'{same_code.concept_id}, not the reserved {concept_id}. Resolve it before '
             'migrating; see the pre-deploy check in this migration.'
         )
@@ -72,7 +72,7 @@ def seed_bcma_marker(apps, schema_editor):
     Concept = apps.get_model('omop_core', 'Concept')
 
     Vocabulary.objects.get_or_create(
-        vocabulary_id='HK-Genomics',
+        vocabulary_id='phrame-genomics',
         defaults={
             'vocabulary_name': 'HealthKey genomic marker concepts',
             'vocabulary_reference': 'https://healthkey.ai',
@@ -92,7 +92,7 @@ def seed_bcma_marker(apps, schema_editor):
     for concept_id, concept_code, concept_name in _CONCEPTS:
         _refuse_identity_conflicts(Concept, concept_id, concept_code)
         concept, created = Concept.objects.get_or_create(
-            vocabulary_id='HK-Genomics',
+            vocabulary_id='phrame-genomics',
             concept_code=concept_code,
             defaults={
                 'concept_id': concept_id,
@@ -129,11 +129,11 @@ def unseed_bcma_marker(apps, schema_editor):
     Vocabulary = apps.get_model('omop_core', 'Vocabulary')
 
     Concept.objects.filter(
-        vocabulary_id='HK-Genomics',
+        vocabulary_id='phrame-genomics',
         concept_code__in=[code for _cid, code, _name in _CONCEPTS],
     ).delete()
-    if not Concept.objects.filter(vocabulary_id='HK-Genomics').exists():
-        Vocabulary.objects.filter(vocabulary_id='HK-Genomics').delete()
+    if not Concept.objects.filter(vocabulary_id='phrame-genomics').exists():
+        Vocabulary.objects.filter(vocabulary_id='phrame-genomics').delete()
 
 
 class Migration(migrations.Migration):

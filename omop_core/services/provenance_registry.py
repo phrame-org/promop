@@ -368,30 +368,27 @@ _MANUAL_ENTRIES: dict[str, FieldProvenance] = {
     "bone_lesions": FieldProvenance(
         omop_table="Measurement,Observation",
         lookup_strategy="source_value",
-        concept_codes=[
-            "hko:number-of-bone-lesions", "hko:bone-lesions",
-        ],
-        source_values=[
-            "hko:number-of-bone-lesions", "hko:bone-lesions",
-        ],
+        concept_codes=["hko:number-of-bone-lesions"],
+        source_values=["hko:number-of-bone-lesions"],
         extractor="_get_mm_specific_data",
         selection_rule="latest",
         description=(
             "Bone-lesion count bucket (1/2/more than 2) from the local count "
-            "concept, or a presence answer from hko:bone-lesions. A presence-only "
-            "fact does not supply a count (#3076)."
+            "concept. A presence-only fact answers bone_lesion_presence instead "
+            "(#3076)."
         ),
     ),
     "bone_lesion_presence": FieldProvenance(
         omop_table="Measurement,Observation",
         lookup_strategy="source_value",
-        concept_codes=["24646-7", "hko:number-of-bone-lesions"],
-        source_values=["24646-7", "hko:number-of-bone-lesions"],
+        concept_codes=["hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7"],
+        source_values=["hko:number-of-bone-lesions", "hko:bone-lesions", "24646-7"],
         extractor="_get_mm_specific_data",
         selection_rule="latest",
         description=(
             "Whether a bone lesion is present: a count fact when one answers "
-            "(see bone_lesions), otherwise a presence-only 24646-7 fact (#3076)."
+            "(see bone_lesions), otherwise a presence-only hko:bone-lesions fact "
+            "(24646-7 before migration 0385) (#3076)."
         ),
     ),
 

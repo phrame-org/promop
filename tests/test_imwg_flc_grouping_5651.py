@@ -33,7 +33,7 @@ from tests.factories import (
 pytestmark = pytest.mark.django_db
 
 SERUM_MP = '33358-3'
-URINE_MP = '32730-5'
+URINE_MP = '42482-0'
 KAPPA = '36916-5'
 LAMBDA = '33944-0'
 RATIO = '48378-4'

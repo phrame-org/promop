@@ -4,7 +4,7 @@ Snapshot: 2026-12-15T16:13:48.800321+00:00. Schema: 1.
 
 **Inventory remains incomplete. No candidates are clinically approved by this export.**
 
-8873 source rows; 5998 have no direct scalar-field destination (see source/catalog routing below); 5247 have no attached candidate.
+8878 source rows; 6002 have no direct scalar-field destination (see source/catalog routing below); 5252 have no attached candidate.
 
 | Source | Rows |
 |---|---:|
@@ -13,8 +13,8 @@ Snapshot: 2026-12-15T16:13:48.800321+00:00. Schema: 1.
 | cancerbot_source | 175 |
 | cancerbot_static | 82 |
 | descriptor_option | 912 |
-| frontend_constant | 540 |
-| frontend_control | 457 |
+| frontend_constant | 544 |
+| frontend_control | 458 |
 | frontend_provider | 195 |
 | genomics_catalog | 42 |
 | promop_catalog | 976 |
@@ -25,8 +25,8 @@ Snapshot: 2026-12-15T16:13:48.800321+00:00. Schema: 1.
 | Disposition | Rows |
 |---|---:|
 | ambiguous | 76 |
-| needs_review | 4539 |
-| not_applicable | 407 |
+| needs_review | 4548 |
+| not_applicable | 403 |
 | requires_structured_representation | 3851 |
 
 ## Inventory acceptance evidence
@@ -70,7 +70,7 @@ Accounting checks pass: False. Review status: `pending_semantic_acceptance`.
 | GELF criteria/aggregate | 6 | 30 | None recorded | #1228 |
 | Cytogenetic/molecular markers | 12 | 235 | None recorded | #1229 |
 | BC pathology/TNM/basis | 6 | 201 | None recorded | #1227 |
-| BC receptors/HR/HRD | 5 | 97 | None recorded | #1227 |
+| BC receptors/HR/HRD | 5 | 102 | None recorded | #1227 |
 | BC PD-L1 assay/scores | 1 | 20 | None recorded | #1227 |
 | Menopause | 1 | 14 | None recorded | #1227 |
 | Nested genetic catalogs | 8 | 749 | None recorded | #1229 |
@@ -117,10 +117,10 @@ Source/consumer routing assigns implementation work. It does not approve concept
 | Destination evidence | Source rows |
 |---|---:|
 | existing_reference_catalog | 989 |
-| field_destination_recorded | 2556 |
-| frontend_consumers_recorded | 327 |
+| field_destination_recorded | 2557 |
+| frontend_consumers_recorded | 332 |
 | historical_source_evidence | 394 |
-| retained_source_evidence | 205 |
+| retained_source_evidence | 204 |
 | source_consumers_recorded | 4400 |
 | trial_search_metadata | 2 |
 

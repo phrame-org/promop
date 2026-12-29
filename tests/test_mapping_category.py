@@ -144,19 +144,28 @@ def _seed_lists():
     )
     phr = {vocabulary: lists for vocabulary, *lists in hl7.SEED_SETS}
     apple_metrics, apple_categories, apple_classes, apple_keys = phr['Apple']
-    # Apple is seeded by two commands: the device seed's approved codes and the
-    # HealthKit identifiers of the HL7 PHR table. They share no code.
-    assert not set(device.APPLE_METRIC_KEYS) & set(apple_keys)
+    # Apple is seeded by two commands: the device seed (its five lists: the main, phone, RMSSD and night
+    # sets) and the HealthKit identifiers of the HL7 PHR table the device seed does not hold.
+    # They share no code (#3338).
+    device_apple = [(metrics, categories, classes, keys) for vocabulary, metrics, _origin, categories, classes,
+                    keys, _status in device.device_seed_sets() if vocabulary == 'Apple']
+    device_metrics = [metric for lists in device_apple for metric in lists[0]]
+    device_categories = {code: value for lists in device_apple for code, value in lists[1].items()}
+    device_classes = {code: value for lists in device_apple for code, value in lists[2].items()}
+    device_keys = {code: value for lists in device_apple for code, value in lists[3].items()}
+    assert not set(device_keys) & set(apple_keys)
     return (
         ('OpenWearables', ow.OPENWEARABLES_METRICS, ow.OPENWEARABLES_CATEGORIES,
          ow.OPENWEARABLES_MEASURE_CLASSES, ow.OPENWEARABLES_METRIC_KEYS),
         ('HL7-PHR', *phr['HL7-PHR']),
-        ('Apple', device.APPLE_METRICS + apple_metrics,
-         {**device.APPLE_CATEGORIES, **apple_categories},
-         {**device.APPLE_MEASURE_CLASSES, **apple_classes},
-         {**device.APPLE_METRIC_KEYS, **apple_keys}),
+        ('Apple', device_metrics + apple_metrics,
+         {**device_categories, **apple_categories},
+         {**device_classes, **apple_classes},
+         {**device_keys, **apple_keys}),
         ('Garmin', device.GARMIN_METRICS, device.GARMIN_CATEGORIES,
          device.GARMIN_MEASURE_CLASSES, device.GARMIN_METRIC_KEYS),
+        ('Whoop', device.WHOOP_METRICS, device.WHOOP_CATEGORIES,
+         device.WHOOP_MEASURE_CLASSES, device.WHOOP_METRIC_KEYS),
         ('HealthConnect', *phr['HealthConnect']),
     )
 
@@ -194,17 +203,20 @@ def test_codes_for_one_metric_share_its_key_category_and_measure_class():
     # The key is what ties the vocabularies together.
     assert sources('steps') == {
         ('OpenWearables', 'steps'), ('Apple', 'HKQuantityTypeIdentifierStepCount'),
-        ('Garmin', 'steps'), ('HL7-PHR', 'stepCount'), ('HealthConnect', 'StepsRecord')}
+        ('Garmin', 'steps'), ('HL7-PHR', 'stepCount'), ('HealthConnect', 'StepsRecord'),
+        ('Whoop', 'whoop_steps')}
     assert sources('resting_hr') == {
         ('OpenWearables', 'resting_heart_rate'),
         ('Apple', 'HKQuantityTypeIdentifierRestingHeartRate'), ('Garmin', 'resting_hr'),
-        ('HL7-PHR', 'restingHeartRate'), ('HealthConnect', 'RestingHeartRateRecord')}
+        ('HL7-PHR', 'restingHeartRate'), ('HealthConnect', 'RestingHeartRateRecord'),
+        ('Whoop', 'whoop_resting_hr')}
     assert sources('body_mass') == {
         ('OpenWearables', 'weight'), ('Apple', 'HKQuantityTypeIdentifierBodyMass'), ('Garmin', 'body_mass'),
         ('HL7-PHR', 'bodyMass'), ('HealthConnect', 'WeightRecord')}
     assert sources('sleep_duration') == {
         ('Apple', 'HKCategoryTypeIdentifierSleepAnalysis'), ('Garmin', 'sleep_duration'),
-        ('HL7-PHR', 'sleepAnalysis'), ('HealthConnect', 'SleepSessionRecord')}
+        ('HL7-PHR', 'sleepAnalysis'), ('HealthConnect', 'SleepSessionRecord'),
+        ('Whoop', 'whoop_sleep_duration')}
     # A metric the proposal gives no key takes its OpenWearables code as the key
     # of every vocabulary's code for it.
     assert sources('heart_rate') == {
@@ -293,10 +305,11 @@ def test_the_phr_source_table_is_one_row_per_wearable_metric():
     for vocabulary, metrics, *_maps in hl7.SEED_SETS:
         seeded = [metric[0].upper() for metric in metrics]
         if vocabulary == 'Apple':
-            seeded += [code.upper() for code in device.APPLE_METRIC_KEYS]
+            seeded += [metric[0].upper() for v, device_metrics, *_ in device.device_seed_sets()
+                       if v == 'Apple' for metric in device_metrics]
         assert len(seeded) == len(set(seeded)), vocabulary
     counts = {vocabulary: len(metrics) for vocabulary, metrics, *_maps in hl7.SEED_SETS}
-    assert counts == {'HL7-PHR': 161, 'Apple': 60, 'HealthConnect': 35}
+    assert counts == {'HL7-PHR': 161, 'Apple': 44, 'HealthConnect': 35}
 
 
 def test_a_metric_has_one_target_domain_and_unit_in_every_vocabulary():
@@ -368,8 +381,9 @@ def test_reference_carries_the_allowed_lists_and_their_vocabularies(curator):
 
 # ── API: write ──────────────────────────────────────────────────────────
 
+# 'Mental Wellbeing' is not here: the phone's mindful minutes (a device-seeded Apple code) use it.
 @pytest.mark.parametrize('category', [
-    'Reproductive Health', 'Mental Wellbeing', 'Self-care', 'Hearing'])
+    'Reproductive Health', 'Self-care', 'Hearing'])
 def test_a_category_no_seed_uses_yet_is_still_a_valid_value(curator, category):
     assert category not in {
         value for _l, _m, categories, _mc, _k in _seed_lists() for value in categories.values()}

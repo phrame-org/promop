@@ -106,6 +106,19 @@ def load_catalogs(apps, schema_editor):
         cursor.execute('ANALYZE source_vocabulary_term')
 
 
+def load_catalogs_outside_test_db(apps, schema_editor):
+    """Skip the 84 s load in Django's test_<name> databases (#3333).
+
+    No Django-runner test reads the catalog (pytest builds its schema with
+    --no-migrations), and tests/test_fresh_migrate.py runs this migration for
+    real against a database that is not named test_*, as 0240 relies on too.
+    """
+    db_name = str(schema_editor.connection.settings_dict.get('NAME', ''))
+    if db_name.startswith('test_'):
+        return
+    load_catalogs(apps, schema_editor)
+
+
 class Migration(migrations.Migration):
 
     atomic = False
@@ -115,5 +128,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(load_catalogs, migrations.RunPython.noop),
+        migrations.RunPython(load_catalogs_outside_test_db, migrations.RunPython.noop),
     ]

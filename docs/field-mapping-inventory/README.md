@@ -10,8 +10,8 @@ the inventory prerequisite.
 
 ## Regenerate
 
-The refreshed manifest contains **8,873 source occurrences**: 469 fields and
-8,404 values. All 172 CancerBot public bindings have source accounting:
+The refreshed manifest contains **8,878 source occurrences**: 469 fields and
+8,409 values. All 172 CancerBot public bindings have source accounting:
 118 reference-backed lists, 51 deterministic static lists, and three trial-search
 exclusions. There are zero public lists awaiting live reference access and zero
 planned lists awaiting source eligibility. These counts are not clinical approval.

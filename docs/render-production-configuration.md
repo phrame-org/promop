@@ -10,6 +10,11 @@ prompt again during updates. Set missing values on the service's Environment
 page. In particular, `CORS_ALLOWED_ORIGINS` must contain the frontend origins;
 Render's backend hostname does not determine which external frontends to trust.
 
+Staging's `ALLOWED_HOSTS` is `sync: false` for the same reason as production's:
+a value written in `render.yaml` is put back by every Blueprint sync, which
+removes a custom domain added on the Environment page and makes every request
+to that domain a 400. Keep custom domains in the dashboard value.
+
 `scripts/prepare-deployment.sh`, which `start.sh` invokes, runs `check --deploy --fail-level ERROR`
 before migrations. This check
 now applies the same production settings guard as the web process and the

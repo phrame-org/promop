@@ -29,7 +29,9 @@ def test_staging_reuses_existing_web_settings_and_shares_broker():
     assert web_env['CELERY_BROKER_URL'] == worker_env['CELERY_BROKER_URL']
     assert web_env['CELERY_RESULT_BACKEND'] == worker_env['CELERY_RESULT_BACKEND']
     assert web_env['DEBUG']['value'] == 'False'
-    assert web_env['ALLOWED_HOSTS']['value'] == 'promop-staging.onrender.com'
+    # Dashboard-managed: a value here would be put back by every Blueprint
+    # sync and drop the custom domain staging also answers on.
+    assert web_env['ALLOWED_HOSTS'] == {'key': 'ALLOWED_HOSTS', 'sync': False}
     # Staging itself, and the phr installation it hosts identity for (phr#43).
     assert web_env['CORS_ALLOWED_ORIGINS']['value'] == (
         'https://promop-staging.onrender.com,https://phr-7kf7.onrender.com'
@@ -116,7 +118,7 @@ def test_worker_start_defaults_to_one_child(tmp_path):
            'DATABASE_URL': 'postgresql://example.invalid', 'SECRET_KEY': 'test-only'}
     result = subprocess.run(['bash', str(ROOT / 'start-worker.sh')], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    assert result.stdout == '1 1 -A promop worker --loglevel=info --queues=celery,athena,suggest'
+    assert result.stdout == '1 1 -A promop worker --loglevel=info --queues=celery,athena,suggest --beat --schedule=/tmp/celerybeat-schedule'
 
 
 def test_staging_hosts_identity_for_phr_and_production_does_not_yet():

@@ -77,7 +77,8 @@ def rank_as(monkeypatch, concept, confidence):
                             lambda *a, **kw: (None, 'no match', [], {}))
     else:
         monkeypatch.setattr(suggestions, 'rank_candidates_dispatch', lambda *a, **kw: (
-            candidate, 'ranked', [{'concept_id': concept.concept_id, 'confidence': confidence}], {}))
+            candidate, 'ranked',
+            [{'concept_id': concept.concept_id, 'confidence': confidence, 'ranker': 'jev'}], {}))
 
 
 def run(user, threshold, **kwargs):
@@ -151,7 +152,7 @@ def test_a_proposal_is_approved_at_or_above_the_threshold(monkeypatch, pick, sta
 @pytest.mark.parametrize('score', [float('nan'), float('inf'), float('-inf'), 'x', True, 1.5, -0.1, None])
 def test_a_score_that_is_not_a_probability_never_qualifies_and_never_raises(pick, score):
     mapping = SimpleNamespace(suggestion_fallback=False, suggestion_confidence=score)
-    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick) is False
+    assert suggest_auto_approve.qualifies(mapping, 90, concept=pick, scored_by='jev') is False
     assert suggest_auto_approve.percent_text(score) == '?'
 
 
@@ -223,7 +224,7 @@ def test_a_proposal_nothing_ranked_is_never_approved(monkeypatch, pick, staff):
     assert row.target_concept_id == pick.pk and row.suggestion_confidence is None
     assert row.status == 'proposed'
     row.suggestion_confidence, row.suggestion_fallback = 1.0, True
-    assert suggest_auto_approve.qualifies(row, 90, concept=pick) is False
+    assert suggest_auto_approve.qualifies(row, 90, concept=pick, scored_by='jev') is False
 
 
 def test_no_threshold_or_no_approver_approves_nothing(monkeypatch, pick, staff):

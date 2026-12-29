@@ -65,10 +65,14 @@ SYSTEM: frozenset[str] = frozenset({
     'omop_core.GarminPersonalKey',
     # A patient's link to this deployment's Oura app registration (#2900).
     'omop_core.OuraConnection',
+    # A patient's link to this deployment's WHOOP app registration.
+    'omop_core.WhoopConnection',
     # A patient's phones signed in to this deployment's Open Wearables SDK
     # routes, and the running day totals of what they sent (#2810).
     'omop_core.OpenWearablesConnection', 'omop_core.OpenWearablesDevice',
     'omop_core.OpenWearablesDay',
+    # The individual workouts behind a patient's day totals; they go with the person.
+    'omop_core.WearableWorkout',
     # Instance-specific unit policy and its audit history must not follow vocabulary copies.
     'omop_core.CanonicalUnitPreference', 'omop_core.CanonicalUnitChange',
     # Holds this deployment's own SMART client registration.

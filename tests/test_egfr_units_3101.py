@@ -91,7 +91,7 @@ def test_an_egfr_edit_re_derives_the_verdict():
 
 def test_an_egfr_edit_keeps_a_stated_crab_fact_when_clearance_decides():
     """With a recorded clearance the renal arm ignores eGFR, so an eGFR edit
-    must not overwrite the source's own 89599-5 verdict (#3101 review)."""
+    must not overwrite the source's own hko:meets-crab-criteria verdict (#3101 review)."""
     from decimal import Decimal
     from omop_core.services.patient_record_service import (
         recompute_patient_record_fields,
@@ -102,7 +102,7 @@ def test_an_egfr_edit_keeps_a_stated_crab_fact_when_clearance_decides():
         person=person, measurement_source_value='2164-2',
         value_as_number=90, unit_source_value='mL/min')
     MeasurementFactory(
-        person=person, measurement_source_value='89599-5',
+        person=person, measurement_source_value='hko:meets-crab-criteria',
         value_as_number=1)
     record = _record(person)
     assert record.meets_crab is True
@@ -169,14 +169,14 @@ def test_an_exact_equality_operator_is_still_a_number():
 
 def test_an_unchanged_egfr_echo_does_not_replace_a_stated_verdict():
     """The shared form sends every value it echoes; an unchanged eGFR beside
-    an unrelated edit must not re-derive a stated 89599-5 fact (#3101 review)."""
+    an unrelated edit must not re-derive a stated hko:meets-crab-criteria fact (#3101 review)."""
     from omop_core.services.patient_record_service import (
         recompute_patient_record_fields,
     )
     person = PersonFactory()
     _egfr(person, 30, 'mL/min/1.73m2')
     MeasurementFactory(
-        person=person, measurement_source_value='89599-5', value_as_number=1)
+        person=person, measurement_source_value='hko:meets-crab-criteria', value_as_number=1)
     record = _record(person)
     assert record.meets_crab is True
 
@@ -259,7 +259,7 @@ def test_a_newer_unusable_display_name_egfr_blocks_an_older_coded_one():
 def test_an_unchanged_egfr_named_in_as_of_keeps_a_stated_verdict():
     """A field named in ``as_of`` is projected even when unchanged (a
     confirmed proposal), so it reaches the recompute; the writer's trigger set
-    must not re-derive a stated 89599-5 verdict (#3101 review)."""
+    must not re-derive a stated hko:meets-crab-criteria verdict (#3101 review)."""
     from datetime import date
     from decimal import Decimal
     from omop_core.models import PatientRecord

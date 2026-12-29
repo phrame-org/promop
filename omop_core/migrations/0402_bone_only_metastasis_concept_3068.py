@@ -39,7 +39,7 @@ LOCAL_CONCEPT_ID_MIN = 2_000_000_000
 CONCEPT_ID = 2_100_007_903
 CONCEPT_CODE = 'hko:bone-only-metastasis'
 CONCEPT_NAME = 'Bone-only metastasis'
-VOCABULARY_ID = 'HK-Observation'
+VOCABULARY_ID = 'phrame-observation'
 FIELD_NAME = 'bone_only_metastasis_status'
 
 #: Curated, human-entered clinical assertion.

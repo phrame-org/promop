@@ -7,7 +7,7 @@ OMOP concept (the generic Chemotherapy concepts collapse it into the
 preserved; on the CB dev lane the mapping stays crosswalk-only under ADR-A and
 is not a runtime matching key.
 
-The concept lives under ``HK-Drug`` with the usual local-mint quarantine:
+The concept lives under ``phrame-drug`` with the usual local-mint quarantine:
 ``source='HealthKey'``, ``standard_concept=None`` and a ``concept_id`` in
 OHDSI's reserved local range. The fixed id is a cross-repo contract (CB's
 therapy crosswalk names 2100010000), so a collision fails loudly instead of
@@ -19,7 +19,7 @@ Pre-deploy read-only check::
     SELECT concept_id, vocabulary_id, concept_code, concept_name
     FROM concept
     WHERE concept_id = 2100010000
-       OR (vocabulary_id = 'HK-Drug'
+       OR (vocabulary_id = 'phrame-drug'
            AND concept_code = 'hkd:other-chemotherapy');
 
 Reverse is a no-op: the fixed id is a cross-repo crosswalk contract and
@@ -34,7 +34,7 @@ from django.db import migrations
 CONCEPT_ID = 2_100_010_000
 CONCEPT_CODE = 'hkd:other-chemotherapy'
 CONCEPT_NAME = 'Other Chemotherapy'
-VOCABULARY_ID = 'HK-Drug'
+VOCABULARY_ID = 'phrame-drug'
 DOMAIN_ID = 'Drug'
 CONCEPT_CLASS_ID = 'Component Class'
 

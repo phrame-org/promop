@@ -780,6 +780,9 @@ class Command(EmbeddingLoadCommand):
         from omop_core.services.field_concept_resolution import (
             resolve_field_concept_mappings,
         )
+        from omop_core.services.patient_record_service import (
+            clear_descendant_cache,
+        )
 
         try:
             with transaction.atomic():
@@ -791,7 +794,15 @@ class Command(EmbeddingLoadCommand):
             )
             self._log('  WARNING: field mappings were not resolved; '
                       'run manage.py resolve_field_concept_mappings.')
+            # The main vocabulary load already committed, so SNOMED concepts
+            # may be present even though field-mapping resolution failed.
+            # Clear the descendant cache unconditionally so the next
+            # derivation re-reads from the database.
+            clear_descendant_cache()
             return
+        # SNOMED concepts may have arrived or changed: clear the per-process
+        # descendant cache so that the next derivation reads fresh hierarchy.
+        clear_descendant_cache()
         self._log(f'  {result.summary()}')
         if result.rollout_note():
             self._log(f'  {result.rollout_note()}')
@@ -1750,7 +1761,7 @@ class Command(EmbeddingLoadCommand):
         from django.core.management import call_command
 
         def seed_wearable_mappings():
-            self._log('  Seeding Apple and Garmin (approved) and Oura (proposed) source-code mappings...')
+            self._log('  Seeding Apple and Garmin (approved) and Oura and WHOOP (proposed) source-code mappings...')
             call_command('seed_wearable_device_mappings', verbosity=verbosity)
 
         artifact = Path(__file__).resolve().parents[2] / 'data' / 'code_concept_mappings.json'

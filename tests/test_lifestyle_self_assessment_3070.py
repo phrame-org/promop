@@ -39,7 +39,7 @@ REVIEWED = (
     ('no_mental_health_disorder_status', 'SNOMED', '74732009'),
     ('no_substance_use_status', 'SNOMED', '424848002'),
     ('no_tobacco_use_status', 'SNOMED', '110483000'),
-    ('no_concomitant_medication_status', 'HK-Observation', 'hko:concomitant-medication'),
+    ('no_concomitant_medication_status', 'phrame-observation', 'hko:concomitant-medication'),
 )
 
 LEGACY_CODES = ('75985-6', '75618-3', '74204-0')
@@ -105,7 +105,7 @@ def test_seed_points_every_field_at_its_reviewed_concept():
         assert rows[[f for f, _v, c in REVIEWED if c == code][0]].concept_id == concept.concept_id
 
     minted = Concept.objects.get(concept_code='hko:concomitant-medication')
-    assert minted.vocabulary_id == 'HK-Observation'
+    assert minted.vocabulary_id == 'phrame-observation'
     assert minted.domain_id == 'Observation'
     assert rows['no_concomitant_medication_status'].concept_id == minted.concept_id
 
@@ -473,7 +473,7 @@ def test_a_created_fields_clear_does_not_hide_the_reviewed_tobacco_answer():
 def test_a_concomitant_clear_or_unusable_assertion_releases_the_legacy_answer(value):
     _type_concepts()
     concept = ConceptFactory(
-        vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'),
+        vocabulary=VocabularyFactory(vocabulary_id='phrame-observation'),
         concept_code='hko:concomitant-medication',
         concept_name='Concomitant medication',
     )
@@ -599,7 +599,7 @@ def test_a_reviewed_concomitant_fact_supersedes_the_legacy_answer():
         legacy_preserved_fields=['no_concomitant_medication_status'],
     )
     concept = ConceptFactory(
-        vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'),
+        vocabulary=VocabularyFactory(vocabulary_id='phrame-observation'),
         concept_code='hko:concomitant-medication',
         concept_name='Concomitant medication',
     )
@@ -696,7 +696,7 @@ def test_the_migration_marks_only_the_unbacked_unpending_legacy_cohort():
 
     _type_concepts()
     concept = ConceptFactory(
-        vocabulary=VocabularyFactory(vocabulary_id='HK-Observation'),
+        vocabulary=VocabularyFactory(vocabulary_id='phrame-observation'),
         concept_code='hko:concomitant-medication',
         concept_name='Concomitant medication',
     )

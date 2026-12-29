@@ -58,10 +58,13 @@ RETIRED = (set(mig.RECODE) | {'48346-3', '33944-8', '33945-5', '9001003'}
 # (RECIST, IWCLL) whose curation pass is a follow-up; only measurable_disease_imwg moved.
 RETIRED.discard('711259004')
 
-# 24646-7 is a retired generator spelling, but cb-v2 #3121 reads a legacy
-# presence-only fact under it for `bone_lesion_presence`; it is never emitted.
-# The read is the cross-line reconciliation, not a new generator code.
-LEGACY_PRESENCE_READERS = {'patient_record_service.py', 'provenance_registry.py'}
+# Retired spellings the derivation still reads, never emits: a presence-only
+# bone-lesion fact (#3121) and the three lifestyle answers an import may still
+# send under their old codes (#3070, cancerbot-org/cancerbot#5925).
+LEGACY_READ_CODES = {
+    'patient_record_service.py': {'24646-7', '75985-6', '75618-3', '74204-0'},
+    'provenance_registry.py': {'24646-7'},
+}
 
 
 def _run():
@@ -99,24 +102,17 @@ def test_no_retired_code_is_emitted_or_read(path):
     found = {code for code in RETIRED
              if re.search(r"""['"]""" + re.escape(code) + r"""['"]""", text)}
     found |= _quoted_codes(text) & RETIRED
-    if path.name in LEGACY_PRESENCE_READERS:
-        found.discard('24646-7')
+    found -= LEGACY_READ_CODES.get(path.name, set())
     # The migration module itself is the one place the old spellings belong.
     assert not found, f'{path.name} still carries retired code(s) {sorted(found)}'
 
 
 def test_fixture_seeds_no_real_code_under_a_promop_id():
     """A standard-vocabulary row mirrors Athena: its id is never promop's own."""
-    from omop_core.concept_fixtures import (
-        _CONCEPTS, LEGACY_LOCAL_VOCABULARIES, LOCAL_CONCEPT_ID_MIN,
-    )
-    # cb-v2's BCMA marker (#5674) predates the phrame- rename; the same
-    # legacy allowlist the fixture guard uses.
-    legacy = LEGACY_LOCAL_VOCABULARIES
+    from omop_core.concept_fixtures import _CONCEPTS, LOCAL_CONCEPT_ID_MIN
     offenders = [
         (r['concept_id'], r['vocabulary_id'], r['concept_code']) for r in _CONCEPTS
         if not r['vocabulary_id'].startswith('phrame-')
-        and r['vocabulary_id'] not in legacy
         and (9_000_000 <= r['concept_id'] < 10_000_000 or r['concept_id'] >= LOCAL_CONCEPT_ID_MIN)
     ]
     assert offenders == []
