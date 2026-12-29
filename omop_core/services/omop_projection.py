@@ -714,8 +714,8 @@ def project_single_value(person, field_name, value, projection, *, acknowledge_e
         unit_source, unit_concept_id = _projection_unit_for_person(person, projection)
         if unit_source is None:
             logger.warning(
-                'OMOP projection skipped for %s: the source unit is missing or '
-                'unsupported; edit remains pending', field_name,
+                'OMOP projection skipped: the source unit in %s is missing or '
+                'unsupported; edit remains pending', projection['unit_from'],
             )
             return False
     else:
