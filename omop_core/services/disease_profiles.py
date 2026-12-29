@@ -102,12 +102,12 @@ def category_codes(using: str = 'default', include_unpublished: bool = False) ->
     """
     from omop_core.models import DiseaseCategory, DiseaseCategoryChoice
 
-    qs = DiseaseCategoryChoice.objects.using(using)
-    if not qs.exists():
+    rows = list(
+        DiseaseCategoryChoice.objects.using(using).values_list('code', 'published')
+    )
+    if not rows:
         return {choice.value for choice in DiseaseCategory}
-    if not include_unpublished:
-        qs = qs.filter(published=True)
-    return set(qs.values_list('code', flat=True))
+    return {code for code, published in rows if include_unpublished or published}
 
 
 def extension_codes() -> tuple[str, ...]:

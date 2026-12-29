@@ -21,7 +21,6 @@ logger = logging.getLogger(__name__)
 
 PROVENANCE = 'crosswalk-3097-v1'
 OTHER_CODE = 'other'
-LEGACY_CODES = frozenset({'C4872', 'C5105', 'other'})
 
 
 def seed(apps, schema_editor):
@@ -35,7 +34,6 @@ def seed(apps, schema_editor):
     # case-insensitive or cross-column collision with another installed row
     # is an incompatible installation identity and must stop before writes.
     installed = list(Disease.objects.using(db_alias).all())
-    proposed = {m['code']: m for m in DISEASES}
     for meta in DISEASES:
         code, title = meta['code'], meta['stored_title']
         for row in installed:
@@ -95,20 +93,6 @@ def seed(apps, schema_editor):
             existing = Disease.objects.using(db_alias).create(
                 code=code, title=title,
             )
-        elif existing.title != title and meta['existing']:
-            # The existing nine rows are never renamed; a mismatch is an
-            # installation-authored row collision and is left intact.
-            logger.warning(
-                'Disease taxonomy seed left existing %s title %r (reviewed %r)',
-                code, existing.title, title,
-            )
-        elif existing.title != title and not meta['existing']:
-            logger.warning(
-                'Disease taxonomy seed skipped new %s: code already has title %r',
-                code, existing.title,
-            )
-            continue
-
         values = {
             'taxonomy_code': meta['taxonomy_code'],
             'category_id': categories[meta['category']].id if meta['category'] else None,

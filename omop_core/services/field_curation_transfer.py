@@ -261,7 +261,7 @@ def read_payload(
         from omop_core.services.disease_profiles import category_codes, field_names
         payload['membership_source'] = {
             'fields': sorted(field_names(using)),
-            'categories': sorted(category_codes(using)),
+            'categories': sorted(category_codes(using, include_unpublished=True)),
         }
 
     if 'choices' in tables:

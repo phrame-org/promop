@@ -438,11 +438,18 @@ def test_hidden_new_categories_are_not_exposed_to_existing_readers(taxonomy):
     assert {'BC', 'MM', 'FL', 'CLL', 'MCL', 'DLBCL', 'Other'} <= values
     assert not ({'BN', 'PCD', 'BCL', 'CLLR'} & values)
 
+    DiseaseCategoryMapping.objects.create(disease_name='Hidden PCD mapping', category='PCD')
     PatientRecordFactory(disease='Multiple Myeloma')
     response = client.get('/api/patient-info/', {'page': 1, 'page_size': 1})
     assert response.status_code == 200
     values = {row['value'] for row in response.data['filter_options']['disease_categories']}
     assert not ({'BN', 'PCD', 'BCL', 'CLLR'} & values)
+    assert 'PCD' not in response.data['filter_options']['diseases_by_category']
+
+    response = client.get('/api/v1/disease-category-mappings/')
+    assert response.status_code == 200
+    assert not any(row['category'] in {'BN', 'PCD', 'BCL', 'CLLR'}
+                   for row in response.data)
 
 
 def test_disease_category_assigned_to_taxonomy_cannot_be_deleted(taxonomy):

@@ -2212,8 +2212,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         else:
             disease_categories = [{'value': c.value, 'label': c.label} for c in DiseaseCategory]
 
-        # Diseases grouped by category code
+        # Diseases grouped by category code. When managed categories exist,
+        # keep mappings for unpublished categories out of the legacy picker.
         mapping_rows = DiseaseCategoryMapping.objects.values_list('category', 'disease_name')
+        if category_rows:
+            published_codes = {r['code'] for r in category_rows}
+            mapping_rows = mapping_rows.filter(category__in=published_codes)
         diseases_by_category = {}
         for cat_code, disease_name in mapping_rows:
             diseases_by_category.setdefault(cat_code, []).append(disease_name)
@@ -14074,6 +14078,12 @@ def disease_category_mapping_list(request):
     """
     if request.method == 'GET':
         qs = DiseaseCategoryMapping.objects.all()
+        if DiseaseCategoryChoice.objects.exists():
+            published_codes = set(
+                DiseaseCategoryChoice.objects.filter(published=True)
+                .values_list('code', flat=True)
+            )
+            qs = qs.filter(category__in=published_codes)
         search = request.query_params.get('search', '').strip()
         if search:
             qs = qs.filter(disease_name__icontains=search)
