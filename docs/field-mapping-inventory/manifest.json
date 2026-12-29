@@ -60,7 +60,7 @@
         "frontend/src/components/PatientInfo/tabs/WearableMetricTools.tsx": "fea842d07c4f04825cad092c564b69492a264bde107b3430706e6447e324e3bc",
         "frontend/src/components/PatientInfo/tabs/WearableSubTabs.tsx": "ae7c8bd01055ab52b72c9d5a7cc00a400b719c7f0c5f86e89fbc63ce5397d408",
         "frontend/src/components/PatientInfo/tabs/WearableTab.roundtrip.itest.tsx": "783e9d680db748c1dbd619401dfa398a4708dda875a512fd9ce4955545a72ce6",
-        "frontend/src/components/PatientInfo/tabs/WearableTab.tsx": "0eeb3837a38cd6ae90e4c5f155bdd162a88ff0e6ad6ff5d54f68fe4ed5a0c645",
+        "frontend/src/components/PatientInfo/tabs/WearableTab.tsx": "f0e9c0c7dee354350ef337edea1152d3c17f76cda535c0c029f2fde52de0ed95",
         "frontend/src/components/PatientInfo/tabs/WearableWorkouts.tsx": "1449bf4a3ba1ce290152a838282109c726f74b68138b651ddc9d88cbfd08d250",
         "frontend/src/components/PatientInfo/tabs/WhoopAccountLink.tsx": "ddb543646dad96980949568ba77de77cee9d6e923c89ab83573f39bde408c9cb",
         "frontend/src/components/PatientInfo/tabs/WorkoutInsights.tsx": "ccbe2cd90c558d4e5a2bc44b374ae9810845b6846cc2eca5993b0d187c597fc7",
@@ -24091,7 +24091,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24112,7 +24112,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24170,7 +24170,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24191,7 +24191,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24249,7 +24249,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24270,7 +24270,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24328,7 +24328,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24349,7 +24349,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24407,7 +24407,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24428,7 +24428,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24490,7 +24490,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24511,7 +24511,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24569,7 +24569,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24590,7 +24590,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24700,7 +24700,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24721,7 +24721,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24797,7 +24797,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24818,7 +24818,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -24892,7 +24892,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -24913,7 +24913,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25009,7 +25009,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25030,7 +25030,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25126,7 +25126,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25147,7 +25147,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25205,7 +25205,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25226,7 +25226,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25288,7 +25288,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25309,7 +25309,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25367,7 +25367,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25388,7 +25388,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25446,7 +25446,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25467,7 +25467,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25525,7 +25525,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25546,7 +25546,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25604,7 +25604,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25625,7 +25625,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25683,7 +25683,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25704,7 +25704,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25762,7 +25762,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25783,7 +25783,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25841,7 +25841,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25862,7 +25862,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25920,7 +25920,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -25941,7 +25941,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -25999,7 +25999,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26020,7 +26020,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26078,7 +26078,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26099,7 +26099,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26157,7 +26157,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26178,7 +26178,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26236,7 +26236,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26257,7 +26257,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26315,7 +26315,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26336,7 +26336,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26394,7 +26394,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26415,7 +26415,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26473,7 +26473,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26494,7 +26494,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26552,7 +26552,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26573,7 +26573,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26631,7 +26631,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26652,7 +26652,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26710,7 +26710,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26731,7 +26731,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26789,7 +26789,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26810,7 +26810,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26868,7 +26868,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26889,7 +26889,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -26947,7 +26947,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -26968,7 +26968,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27026,7 +27026,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27047,7 +27047,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27105,7 +27105,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27126,7 +27126,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27184,7 +27184,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27205,7 +27205,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27263,7 +27263,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27284,7 +27284,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27342,7 +27342,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27363,7 +27363,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27421,7 +27421,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27442,7 +27442,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27500,7 +27500,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27521,7 +27521,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27579,7 +27579,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27600,7 +27600,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27658,7 +27658,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27679,7 +27679,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27737,7 +27737,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27758,7 +27758,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27816,7 +27816,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27837,7 +27837,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27895,7 +27895,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27916,7 +27916,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -27974,7 +27974,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -27995,7 +27995,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28053,7 +28053,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28074,7 +28074,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28132,7 +28132,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28153,7 +28153,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28211,7 +28211,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28232,7 +28232,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28290,7 +28290,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28311,7 +28311,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28369,7 +28369,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28390,7 +28390,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28448,7 +28448,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28469,7 +28469,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28527,7 +28527,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28548,7 +28548,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28606,7 +28606,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28627,7 +28627,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28685,7 +28685,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28706,7 +28706,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28846,7 +28846,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28867,7 +28867,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -28925,7 +28925,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -28946,7 +28946,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -29004,7 +29004,7 @@
         }
       ],
       "disposition": "needs_review",
-      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+      "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
       "reviewer": null,
       "owning_issue": "#1228",
       "retired": null,
@@ -29025,7 +29025,7 @@
         "implementation_owners": [
           "#1228"
         ],
-        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
+        "reason": "Historical source definition only. Preserve as a legacy option requiring review; absence from current catalogs does not prove retirement or equivalence. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them. Missing destination fields require the owning implementation; source routing does not create them.",
         "semantic_approval": false
       },
       "validation_flags": []
@@ -684684,7 +684684,7 @@
       "frontend/src/components/PatientInfo/tabs/wearableResult.ts": "43aaff3a461177afd8ee4dbfd5546e42a44082c0a803d536201d3559a00b46f8",
       "frontend/src/components/PatientInfo/tabs/WearableSubTabs.tsx": "ae7c8bd01055ab52b72c9d5a7cc00a400b719c7f0c5f86e89fbc63ce5397d408",
       "frontend/src/components/PatientInfo/tabs/WearableTab.roundtrip.itest.tsx": "783e9d680db748c1dbd619401dfa398a4708dda875a512fd9ce4955545a72ce6",
-      "frontend/src/components/PatientInfo/tabs/WearableTab.tsx": "0eeb3837a38cd6ae90e4c5f155bdd162a88ff0e6ad6ff5d54f68fe4ed5a0c645",
+      "frontend/src/components/PatientInfo/tabs/WearableTab.tsx": "f0e9c0c7dee354350ef337edea1152d3c17f76cda535c0c029f2fde52de0ed95",
       "frontend/src/components/PatientInfo/tabs/WearableWorkouts.tsx": "1449bf4a3ba1ce290152a838282109c726f74b68138b651ddc9d88cbfd08d250",
       "frontend/src/components/PatientInfo/tabs/WhoopAccountLink.tsx": "ddb543646dad96980949568ba77de77cee9d6e923c89ab83573f39bde408c9cb",
       "frontend/src/components/PatientInfo/tabs/WorkoutInsights.tsx": "ccbe2cd90c558d4e5a2bc44b374ae9810845b6846cc2eca5993b0d187c597fc7",
@@ -688255,7 +688255,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 612,
+        "line": 614,
         "field": "median_daily_steps_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688265,7 +688265,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 622,
+        "line": 624,
         "field": "workout_minutes_per_day_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688275,7 +688275,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 632,
+        "line": 634,
         "field": "distance_km_per_day_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688285,7 +688285,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 642,
+        "line": 644,
         "field": "flights_climbed_per_day_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688295,7 +688295,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 652,
+        "line": 654,
         "field": "active_energy_per_day_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688305,7 +688305,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 662,
+        "line": 664,
         "field": "basal_energy_per_day_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688315,7 +688315,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 672,
+        "line": 674,
         "field": "total_energy_per_day_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688325,7 +688325,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 682,
+        "line": 684,
         "field": "sedentary_hours_per_day_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688335,7 +688335,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 699,
+        "line": 701,
         "field": "sleep_duration_hours_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688345,7 +688345,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 709,
+        "line": 711,
         "field": "deep_sleep_hours_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688355,7 +688355,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 719,
+        "line": 721,
         "field": "light_sleep_hours_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688365,7 +688365,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 729,
+        "line": 731,
         "field": "rem_sleep_hours_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688375,7 +688375,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 739,
+        "line": 741,
         "field": "awake_hours_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688385,7 +688385,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 749,
+        "line": 751,
         "field": "time_in_bed_hours_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688395,7 +688395,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 759,
+        "line": 761,
         "field": "sleep_efficiency_pct_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688405,7 +688405,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 776,
+        "line": 778,
         "field": "body_mass_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688415,7 +688415,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 786,
+        "line": 788,
         "field": "body_bmi_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688425,7 +688425,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 796,
+        "line": 798,
         "field": "body_fat_pct_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688435,7 +688435,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 806,
+        "line": 808,
         "field": "body_water_pct_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688445,7 +688445,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 816,
+        "line": 818,
         "field": "muscle_mass_kg_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688455,7 +688455,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 826,
+        "line": 828,
         "field": "bone_mass_kg_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688465,7 +688465,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 839,
+        "line": 841,
         "field": "skin_temp_deviation_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688475,7 +688475,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 859,
+        "line": 861,
         "field": "resting_heart_rate_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688485,7 +688485,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 869,
+        "line": 871,
         "field": "heart_rate_max_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688495,7 +688495,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 879,
+        "line": 881,
         "field": "heart_rate_min_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688505,7 +688505,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 889,
+        "line": 891,
         "field": "heart_rate_mean_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688515,7 +688515,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 899,
+        "line": 901,
         "field": "systolic_bp_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688525,7 +688525,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 909,
+        "line": 911,
         "field": "diastolic_bp_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688535,7 +688535,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 922,
+        "line": 924,
         "field": "hrv_rmssd_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688545,7 +688545,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 932,
+        "line": 934,
         "field": "hrv_sdnn_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688555,7 +688555,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 942,
+        "line": 944,
         "field": "oxygen_saturation_min_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688565,7 +688565,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 952,
+        "line": 954,
         "field": "oxygen_saturation_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688575,7 +688575,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 962,
+        "line": 964,
         "field": "respiratory_rate_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688585,7 +688585,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 972,
+        "line": 974,
         "field": "vo2_max_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688595,7 +688595,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 994,
+        "line": 996,
         "field": "walking_speed_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688605,7 +688605,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 1004,
+        "line": 1006,
         "field": "walking_step_length_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688615,7 +688615,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 1014,
+        "line": 1016,
         "field": "walking_double_support_pct_avg_30d",
         "type": "number",
         "component": "WearableTab",
@@ -688625,7 +688625,7 @@
       },
       {
         "file": "frontend/src/components/PatientInfo/tabs/WearableTab.tsx",
-        "line": 1024,
+        "line": 1026,
         "field": "walking_hr_avg_30d",
         "type": "number",
         "component": "WearableTab",

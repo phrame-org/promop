@@ -2439,17 +2439,19 @@ def _apply_read_only(descriptor):
     """Report a field a curator set read-only as not writable.
 
     Editable is what a mapping gives a field; ``FieldConceptMapping.read_only`` takes
-    it back for one field. Only a field that was writable is changed, and the entry
-    keeps its kind and projection, so everything that reads how the field is stored
-    still works.
+    it back for one field, and for the other columns of the same lab result. Only a
+    field that took an edit is changed, and the entry keeps its kind and projection,
+    so everything that reads how the field is stored still works. A canonical lab
+    value takes an edit through ``normalised_read_model``, so a locked one loses it.
     """
-    from omop_core.models import FieldConceptMapping
-    names = set(FieldConceptMapping.objects.filter(read_only=True, status='approved').values_list('field_name', flat=True))
-    for field in names & set(descriptor):
+    from omop_core.services.provisional_record import read_only_fields
+    for field in read_only_fields(descriptor):
         entry = descriptor[field]
-        if entry.get('writable'):
+        if entry.get('writable') or entry.get('normalised_read_model'):
             descriptor[field] = {
-                **entry, 'writable': False, 'read_only': True,
+                **{key: value for key, value in entry.items()
+                   if key != 'normalised_read_model'},
+                'writable': False, 'read_only': True,
                 'reason': 'Set read-only in Field Mappings; values arrive from the record\'s source data.',
             }
     return descriptor

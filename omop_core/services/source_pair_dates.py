@@ -133,6 +133,32 @@ UNIT_FIELD_DEFAULTS = {
 }
 
 
+#: Canonical read-model -> the pair it is normalised from.
+_PAIR_OF_CANONICAL = {
+    **{canonical: pair[0] for pairs in (
+        hemoglobin_units.SOURCE_PAIRS, creatinine_units.SOURCE_PAIRS)
+       for canonical, pair in pairs.items()},
+    **{canonical: spec['value'] for canonical, spec in chemistry_units.PAIRS.items()},
+    **{spec['canonical']: source for source, spec in COUNT_PAIRS.items()},
+}
+
+
+def with_paired_fields(fields) -> set[str]:
+    """``fields`` plus every column that states the same result as one of them.
+
+    A lab result is one fact in several columns: the reported value, its unit
+    and the canonical value normalised from them. An edit to any of them changes
+    the others, so a rule about one (a curator's read-only lock) is about all.
+    """
+    fields = set(fields)
+    sources = pair_sources_in(fields) | {
+        _PAIR_OF_CANONICAL[field] for field in fields if field in _PAIR_OF_CANONICAL}
+    return (fields
+            | {field for source in sources for field in fields_for(source)}
+            | {canonical for canonical, source in _PAIR_OF_CANONICAL.items()
+               if source in sources})
+
+
 def fields_for(source: str) -> frozenset[str]:
     """Every record field pending with ``source`` (the pair and its unit)."""
     return SOURCE_PAIR_FIELDS[source]

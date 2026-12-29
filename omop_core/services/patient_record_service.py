@@ -2326,10 +2326,9 @@ def refresh_patient_record(person: Person) -> PatientRecord:
                 & set(patient_info.user_edited_fields or ())
             ),
             # A stated CRAB result (a hko:meets-crab-criteria fact or an
-            # approved mapping) stands. Otherwise the row-based IMWG fallback
-            # already assessed it, or the verdict comes from the record's final
-            # inputs, after pending edits and source pairs are settled, with
-            # the rule an edit uses (#2480).
+            # approved mapping) stands. Otherwise the verdict comes from the
+            # record's final inputs, after pending edits and source pairs are
+            # settled, with the rule an edit uses (#2480).
             derive_crab=patient_info.meets_crab is None,
             crab_reference_ranges=lab_ranges,
             slim_components=slim_components,
@@ -7042,7 +7041,7 @@ def derive_meets_crab(patient_info: PatientRecord, reference_ranges=None):
     """Three-valued CRAB from the record's canonical inputs.
 
     The one CRAB rule: a direct edit and a full refresh without a stated CRAB
-    fact both call it (#2480). A stated 89599-5 fact is kept by the refresh
+    fact both call it (#2480). A stated CRAB fact is kept by the refresh
     but not yet by an edit (#2520).
 
     The rule is IMWG 2014, chosen by the clinical owner over cb-v2's narrower

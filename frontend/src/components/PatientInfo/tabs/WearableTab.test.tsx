@@ -97,6 +97,12 @@ const DESCRIPTORS: Record<string, unknown> = {
 };
 
 describe('WearableTab — settings gear', () => {
+  it('keeps last sync and coverage on the page when the gear cannot be opened', () => {
+    renderTab({ readOnly: true, formData: { person_id: 101 } }, { openSetup: false });
+    expect(screen.getByRole('button', { name: 'Wearable settings' })).toBeDisabled();
+    expect(screen.getByTestId('section-Data Coverage')).toBeVisible();
+  });
+
   it('shows the data and no setup panel until the gear is pressed', () => {
     renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } }, { openSetup: false });
     const gear = screen.getByRole('button', { name: 'Wearable settings' });

@@ -344,6 +344,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
     answers_by_concept = None   # read once, and only when a fact needs it
     ecog_mapped_score = False   # an approved mapping's row answered the score
     ecog_mapped_date = None     # ... and its own day, the pair's date
+    ecog_mapped_row = None
     for mapping in mappings:
         name = mapping['field_name']
         if name == 'sct_date':
@@ -354,6 +355,9 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             # Dedicated decoder owns units, tombstones and invalid latest facts;
             # generic conversion must not resurrect an older mapped result.
             continue
+        # The code the winning row states its answer under; an additional concept
+        # below can win with another one, whose answer may read the other way round.
+        concept_code = mapping['concept__concept_code']
         target = mapping_target_for(mapping['omop_table'])
         if target not in indexed:
             continue
@@ -369,6 +373,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             winner = _pdl1_assay_winner(snapshot)
             if winner is not None:
                 values['pd_l1_assay'] = winner[1]
+                _trace(snapshot, 'pd_l1_assay', winner[2])
             continue
         if name == 'pd_l1_assay':
             # The extractor has already selected the newest imported or
@@ -393,10 +398,12 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                     values['pd_l1_assay'] = None
                 elif winner is not None:
                     values['pd_l1_assay'] = winner[1]
+                    _trace(snapshot, 'pd_l1_assay', winner[2])
                 continue
             mapped_key = (row_date or date.min, 1, row.pk)
             if winner is not None and winner[0] > mapped_key:
                 values['pd_l1_assay'] = winner[1]
+                _trace(snapshot, 'pd_l1_assay', winner[2])
                 continue
         else:
             row = indexed[target].get((mapping['concept_id'], source_value))
@@ -407,6 +414,8 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 extra = indexed[target].get((int(extra_id), extra_source))
                 if extra is not None and (row is None or _fact_order(extra) > _fact_order(row)):
                     row = extra
+                    source_value = extra_source
+                    concept_code = getattr(extra, f'{target}_concept').concept_code
             row_date = None
             if row is not None:
                 row_date = (getattr(row, 'measurement_date', None)
@@ -465,7 +474,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
                 _ASSERTION_FIELDS, _assertion_value,
             )
             spec = (_ASSERTION_FIELDS.get(source_value)
-                    or _ASSERTION_FIELDS.get(mapping['concept__concept_code']))
+                    or _ASSERTION_FIELDS.get(concept_code))
             if spec is not None and spec[0] == name:
                 is_assertion = True
                 assertion = _assertion_value(row, spec[1])
@@ -506,7 +515,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             # approved concept already describes the field directly.
             if not is_assertion:
                 value = _invert_inverse_assertion(
-                    name, value, source_value, mapping['concept__concept_code'])
+                    name, value, source_value, concept_code)
                 value = readable_fields[name].to_python(value)
             if name in RECEPTOR_FIELDS:
                 value = normalize_receptor_status(value, RECEPTOR_FIELDS[name])
@@ -525,6 +534,7 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             if name == 'ecog_performance_status':
                 ecog_mapped_score = True
                 ecog_mapped_date = row_date
+                ecog_mapped_row = row
             if name == 'sct_date' and confirmed_clinical_fields is not None:
                 # A valid custom source is the final curated winner. Its source
                 # evidence, not an older invalid SDK row, resolves pending intent.
@@ -542,10 +552,12 @@ def curated_values_from_snapshot(snapshot, *, confirmed_clinical_fields=None,
             values.pop('ecog_assessment_date', None)
             if ecog_mapped_date:
                 values['ecog_assessment_date'] = ecog_mapped_date
+                _trace(snapshot, 'ecog_assessment_date', ecog_mapped_row)
         elif ecog_reference is not None:
             values.pop('ecog_assessment_date', None)
             if ecog_reference[0]:
                 values['ecog_assessment_date'] = ecog_reference[0]
+                _trace(snapshot, 'ecog_assessment_date', *ecog_reference[2:])
 
     sct = select_sct_source(snapshot, sct_mapping)
     if sct.has_value:

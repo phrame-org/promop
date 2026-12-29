@@ -372,7 +372,9 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
     busy: syncing || readOnly,
   };
 
-  // Last sync and coverage: part of the settings view on the person's own record.
+  // Last sync and coverage: part of the settings view on the person's own record,
+  // unless that view cannot be opened (a read-only mount).
+  const coverageOnPage = !ownRecord || readOnly;
   const dataCoverage = (
     <Section title="Data Coverage">
         <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
@@ -493,7 +495,7 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
           page keep working with the panels closed. */}
       {ownRecord && (
         <div id={setupId} hidden={!showSetup}>
-          {dataCoverage}
+          {!coverageOnPage && dataCoverage}
       {/* A phone app built on Open Wearables, connected with a one-time code:
           it then sends what it reads from Apple Health or Health Connect. */}
       {canSyncOwnDevice && (
@@ -582,8 +584,8 @@ export default function WearableTab({ formData, onRefresh, readOnly = false, can
         </p>
       )}
 
-      {/* Where the record has no settings (somebody else's), coverage stays on the page. */}
-      {!ownRecord && dataCoverage}
+      {/* Where the settings are not there or cannot be opened, coverage stays on the page. */}
+      {coverageOnPage && dataCoverage}
 
       <div className="mb-5 rounded-md border border-border bg-muted/40 px-4 py-3">
         <p className="text-xs text-muted-foreground">

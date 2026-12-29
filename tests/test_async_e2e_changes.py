@@ -375,6 +375,8 @@ def test_fresh_migrate_job_is_required_only_when_its_paths_change(required, resu
     (['omop_core/data/field_curation_v1.json'], True),
     (['requirements.txt'], True),
     (['tests/test_fresh_migrate.py'], True),
+    (['omop_core/services/disease_profiles.py'], True),
+    (['omop_core/management/commands/check_taxonomy_seed.py'], True),
     ([], True),
     (['frontend/src/App.tsx'], False),
     (['patient_portal/api/views.py'], False),

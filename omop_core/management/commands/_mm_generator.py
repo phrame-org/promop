@@ -876,7 +876,7 @@ class Command(BaseCommand):
         ))
         if p['bone_lesions_count'] is not None:
             obs_list.append(self._obs(
-                pid, f"obs-{pid}-bone-lesions", 'hko:number-of-bone-lesions',
+                pid, f"obs-{pid}-bone-lesion-count", 'hko:number-of-bone-lesions',
                 'Number of bone lesions', 'imaging', dt, 'string',
                 p['bone_lesions_count'], system=LOCAL_CODE_SYSTEM,
             ))

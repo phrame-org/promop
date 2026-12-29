@@ -32,9 +32,13 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections, connection, connections, transaction
 from django.utils import timezone
 
+from omop_core.services.local_code_system import LOCAL_CODE_SYSTEM
 from omop_core.services.mappings import HK_OBSERVATION_SYSTEM, HK_OBSERVATION_VOCABULARY
 
 logger = logging.getLogger(__name__)
+
+# A locally minted (hko:) code arrives under either URL; the upload reads both too.
+HK_CODE_SYSTEMS = (HK_OBSERVATION_SYSTEM, LOCAL_CODE_SYSTEM)
 
 # Socket timeout for remote DB connections
 _SOCKET_TIMEOUT = 120  # seconds — more generous for bulk writes
@@ -236,7 +240,7 @@ class Command(BaseCommand):
                         loinc_codes.add(code)
                     elif 'snomed' in system:
                         snomed_codes.add(code)
-                    elif system == HK_OBSERVATION_SYSTEM:
+                    elif system in HK_CODE_SYSTEMS:
                         hk_observation_codes.add(code)
                     elif 'rxnorm' in system:
                         rxnorm_codes.add(code)
@@ -608,7 +612,7 @@ class Command(BaseCommand):
                         obs_loinc = coding.get('code')
                     elif 'snomed' in sys:
                         obs_snomed = coding.get('code')
-                    elif sys == HK_OBSERVATION_SYSTEM:
+                    elif sys in HK_CODE_SYSTEMS:
                         obs_hk = coding.get('code')
 
                 obs_code = obs_loinc or obs_snomed or obs_hk or ''

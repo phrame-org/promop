@@ -355,3 +355,39 @@ def test_every_traced_row_is_kept_even_past_the_cap(person):
 
     assert len(selected(provenance)) == MAX_ROWS + 3
     assert provenance['truncated'] is False
+
+
+def test_an_older_mapped_ecog_does_not_take_the_mark_from_the_score_in_use(person):
+    mapped = ConceptFactory(concept_code='ecog-local')
+    FieldConceptMapping.objects.update_or_create(
+        field_name='ecog_performance_status', defaults=dict(
+            status='approved', concept=mapped, concept_code=mapped.concept_code,
+            omop_table='measurement', source_value='ecog-local', value_kind='number'))
+    result(person, mapped, 3, date(2025, 1, 1), unit_source_value=None)
+    newest = result(person, ConceptFactory(concept_code='89247-1'), 1, date(2025, 6, 1),
+                    unit_source_value=None)
+    record = refresh_patient_record(person)
+    assert (record.ecog_performance_status, record.ecog_assessment_date) == (1, date(2025, 6, 1))
+
+    for field in ('ecog_performance_status', 'ecog_assessment_date'):
+        assert selected(get_field_provenance(person, field)) == [newest.pk], field
+
+
+def test_an_older_mapped_pdl1_assay_does_not_take_the_mark_from_the_assay_in_use(person):
+    recipe = ConceptFactory(concept_code='curator-assay')
+    FieldConceptMapping.objects.update_or_create(
+        field_name='pd_l1_assay', defaults=dict(
+            status='approved', concept=recipe, concept_code=recipe.concept_code,
+            omop_table='observation', source_value='curator-assay', value_kind='string'))
+    clone = ConceptFactory(concept_code='85147-7')
+    with suppress_patient_record_refresh():
+        ObservationFactory(
+            person=person, observation_concept=recipe, observation_source_value='curator-assay',
+            value_as_string='SP142', value_as_number=None, observation_date=date(2025, 1, 1))
+        newest = MeasurementFactory(
+            person=person, measurement_concept=clone, measurement_source_value='85147-7',
+            value_as_number=None, value_as_string='Positive', measurement_date=date(2025, 6, 1))
+    record = refresh_patient_record(person)
+    assert record.pd_l1_assay == '22C3'
+
+    assert selected(get_field_provenance(person, 'pd_l1_assay')) == [newest.pk]
