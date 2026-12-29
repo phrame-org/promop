@@ -8854,7 +8854,7 @@ def _get_cll_data(person: Person, snapshot: OmopSnapshot = None) -> dict:
             else:
                 # An answer the picker cannot express stays visible (and thus
                 # removable) instead of being silently dropped.
-                answer = f'{label}: {m.value_as_string.strip()}'
+                answer = f'{label}: {answer_text.strip()}'
             if answer not in cd_markers:
                 cd_markers.append(answer)
     if cd_markers:
