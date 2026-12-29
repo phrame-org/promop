@@ -89,3 +89,14 @@ paths = [
 ]
 regexTarget = "secret"
 regexes = ['''^dako_22c3_pharm_dx$''']
+
+# The inventory manifest lists a SHA-256 per frontend source file. A file whose
+# name contains "Key" (subTabKeys.ts, keyMetrics.ts) reads as a key assignment.
+# Scoped to that exact line shape in that one file: a source path, then a digest.
+[[allowlists]]
+description = "Source file digests in the field-mapping inventory manifest"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^docs/field-mapping-inventory/manifest\.json$''']
+regexes = ['''"frontend/src/[\w./-]+\.tsx?": "[0-9a-f]{64}"''']
