@@ -3,6 +3,9 @@ import pytest
 from rest_framework.test import APIClient
 
 from omop_core.models import FieldConceptMapping
+from omop_core.services.source_pair_dates import (
+    SOURCE_PAIR_FIELDS, UNIT_FIELD_DEFAULTS, with_paired_fields,
+)
 from omop_core.services.write_descriptor import build_writable_field_descriptor
 from patient_portal.models import Identity
 from tests.test_custom_field_values import (  # noqa: F401  (fixtures)
@@ -71,53 +74,54 @@ def test_a_questionnaire_style_write_is_not_dropped(db, record):
     assert getattr(stored(record), field) == 2
 
 
-# A lab result is stored as a reported value, its unit and a canonical value; a
-# lock on any of them covers the result, whichever column an edit names.
-PAIRS = [
-    ('hemoglobin_g_dl', 'hemoglobin_level', 'hemoglobin_level_units', 9.1, 'G/DL'),
-    ('serum_creatinine_mg_dl', 'serum_creatinine_level', 'serum_creatinine_level_units', 1.9, 'MG/DL'),
-    ('albumin_g_dl', 'albumin_level', 'albumin_level_units', 3.1, 'G/DL'),
-    ('platelet_count_thousand_per_ul', 'platelet_count', 'platelet_count_units', 111000, 'CELLS/UL'),
-]
+# A lab result is stored as a reported value, its unit and (but for direct
+# bilirubin) a canonical value; a lock on any of them covers the result.
+LOCKS = [(source, locked) for source in sorted(SOURCE_PAIR_FIELDS)
+         for locked in sorted(with_paired_fields([source]))]
 
 
-@pytest.mark.parametrize('canonical,source,unit,value,unit_code', PAIRS)
-@pytest.mark.parametrize('locked', ['canonical', 'source'])
-def test_a_locked_lab_result_takes_no_edit_through_its_other_columns(
-        record, staff, canonical, source, unit, value, unit_code, locked):
+def _lock(field):
     FieldConceptMapping.objects.update_or_create(
-        field_name=canonical if locked == 'canonical' else source,
-        defaults={'read_only': True, 'status': 'approved'})
-    url = f'/api/patient-info/{record.person_id}/'
+        field_name=field, defaults={'read_only': True, 'status': 'approved'})
 
-    for edit in ({source: value, unit: unit_code}, {canonical: 5}):
-        assert staff.patch(url, edit, format='json').status_code == 200
-        saved = stored(record)
-        assert getattr(saved, source) is None and getattr(saved, canonical) is None
+
+def _edits(source):
+    """One edit through the reported value, one through the canonical value."""
+    canonical = with_paired_fields([source]) - SOURCE_PAIR_FIELDS[source]
+    units = SOURCE_PAIR_FIELDS[source] - {source}
+    return [{source: 2, **{unit: UNIT_FIELD_DEFAULTS[unit] for unit in units}},
+            *({name: 2} for name in canonical)]
+
+
+@pytest.mark.parametrize('source,locked', LOCKS)
+def test_a_locked_lab_result_takes_no_edit_through_any_of_its_columns(record, staff, source, locked):
+    _lock(locked)
+    group = with_paired_fields([source])
+    before = {name: getattr(stored(record), name) for name in group}
+
+    for edit in _edits(source):
+        response = staff.patch(f'/api/patient-info/{record.person_id}/', edit, format='json')
+        assert response.status_code == 200, response.data
+        assert {name: getattr(stored(record), name) for name in group} == before
 
     offered = staff.get(WRITABLE, {'person_id': record.person_id}).data
-    for name in (canonical, source):
-        assert offered[name]['writable'] is False and offered[name]['read_only'] is True
+    assert [name for name in group if offered[name]['writable']] == []
 
 
-@pytest.mark.parametrize('canonical,source,unit,value,unit_code', PAIRS)
-def test_the_shared_form_refuses_a_locked_lab_result(
-        record, canonical, source, unit, value, unit_code):
+@pytest.mark.parametrize('source,locked', LOCKS)
+def test_the_shared_form_refuses_a_locked_lab_result(record, source, locked):
     from omop_core.services.patient_form import apply_patient_form_patch
-    FieldConceptMapping.objects.update_or_create(
-        field_name=canonical, defaults={'read_only': True, 'status': 'approved'})
+    _lock(locked)
+    group = with_paired_fields([source])
+    before = {name: getattr(stored(record), name) for name in group}
 
-    saved, result = apply_patient_form_patch(record.person, {source: value, unit: unit_code})
-    assert source in result.rejected
-    assert getattr(saved, source) is None and getattr(saved, canonical) is None
-
-    saved, result = apply_patient_form_patch(record.person, {canonical: 5})
-    assert canonical in result.rejected
-    assert getattr(saved, canonical) is None
+    for edit in _edits(source):
+        saved, result = apply_patient_form_patch(record.person, dict(edit))
+        assert set(edit) <= set(result.rejected)
+        assert {name: getattr(saved, name) for name in group} == before
 
 
 def test_every_canonical_lab_value_knows_its_source_pair():
-    from omop_core.services.source_pair_dates import with_paired_fields
     for field, entry in build_writable_field_descriptor().items():
         if entry.get('normalised_read_model'):
             assert set(entry['inputs']) <= with_paired_fields([field]), field

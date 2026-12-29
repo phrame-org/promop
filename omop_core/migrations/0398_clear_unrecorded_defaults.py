@@ -16,16 +16,23 @@ is still the old default and that nothing ever wrote:
   change that. The four mappings are seeded ``proposed``; an instance where a
   curator approved one has to clear those records by its own review.
 
-On a database whose cb-v2 migrations ran first, "nobody recorded it" is not
-readable from the revisions alone, and four answers are left as they are: see
-``_cb_v2_migrations_ran_first``.
+Four answers are not cleared here: no_pregnancy_or_lactation_status,
+no_tobacco_use_status, preexisting_conditions and no_pre_existing_conditions. A
+dev database cleared them when it ran this migration before the cb-v2 merge. A
+database that runs it after the merge has cb-v2's columns and tables, where one of
+these can be a person's own answer with no revision and no pending marker: "no
+pre-existing conditions" is confirmed in its own attestation table, and
+0401_pregnancy_breastfeeding_3065 took the marker off the combined pregnancy answer
+while keeping its value. Clearing it would lose it for good. The former defaults
+among them are found by the reviewed, guarded commands
+repair_legacy_pregnancy_tobacco and repair_pre_existing_conditions.
 
 Nothing here can be reversed: no row recorded that it held a default.
 """
 import logging
 
 from django.db import migrations
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
 
 logger = logging.getLogger(__name__)
 
@@ -38,24 +45,6 @@ _OLD_BOOLEAN_DEFAULTS = {
 }
 
 
-def _cb_v2_migrations_ran_first(apps):
-    """Whether the state this migration sees already holds cb-v2's tables.
-
-    On such a database the pregnancy/lactation, tobacco and pre-existing-conditions
-    answers can be a person's own with no revision and no pending marker: "no
-    pre-existing conditions" is confirmed in its own attestation table, and
-    0401_pregnancy_breastfeeding_3065 took the marker off the combined pregnancy
-    answer while keeping its value. Clearing one would lose it for good. cb-v2 finds
-    the former defaults among them with reviewed, guarded commands instead
-    (repair_legacy_pregnancy_tobacco, repair_pre_existing_conditions).
-    """
-    try:
-        apps.get_model('omop_core', 'PreexistingConditionsAttestation')
-    except LookupError:
-        return False
-    return True
-
-
 def clear_unrecorded_defaults(apps, schema_editor):
     PatientRecord = apps.get_model('omop_core', 'PatientRecord')
     RecordRevision = apps.get_model('omop_core', 'RecordRevision')
@@ -63,9 +52,14 @@ def clear_unrecorded_defaults(apps, schema_editor):
     def never_written(field):
         """Rows where nothing recorded a write of ``field``."""
         revised = RecordRevision.objects.filter(patient_record=OuterRef('pk'), field=field)
-        return (PatientRecord.objects
+        rows = (PatientRecord.objects
                 .exclude(user_edited_fields__contains=[field])
                 .filter(~Exists(revised)))
+        # cb-v2's 0412 marks an old answer it carried over; the column may not be
+        # there yet when this runs.
+        if any(f.name == 'legacy_preserved_fields' for f in PatientRecord._meta.get_fields()):
+            rows = rows.exclude(legacy_preserved_fields__contains=[field])
+        return rows
 
     FieldConceptMapping = apps.get_model('omop_core', 'FieldConceptMapping')
     derived = set(FieldConceptMapping.objects
@@ -87,31 +81,6 @@ def clear_unrecorded_defaults(apps, schema_editor):
         never_written('karnofsky_performance_score')
         .filter(karnofsky_performance_score=100, derived_at__isnull=True)
         .update(karnofsky_performance_score=None))
-
-    if not _cb_v2_migrations_ran_first(apps):
-        # Formula output (@not(pregnancy_test_result)): unknown wherever its input is.
-        cleared['no_pregnancy_or_lactation_status'] = (
-            never_written('no_pregnancy_or_lactation_status')
-            .filter(no_pregnancy_or_lactation_status=True, pregnancy_test_result__isnull=True)
-            .update(no_pregnancy_or_lactation_status=None))
-
-        # Derivation writes the status together with tobacco_use_details, so a True
-        # with no details is the default, never a derived "never smoker".
-        cleared['no_tobacco_use_status'] = (
-            never_written('no_tobacco_use_status')
-            .filter(no_tobacco_use_status=True)
-            .filter(Q(tobacco_use_details__isnull=True) | Q(tobacco_use_details=''))
-            .update(no_tobacco_use_status=None))
-
-        cleared['preexisting_conditions'] = (
-            never_written('preexisting_conditions')
-            .filter(preexisting_conditions=[])
-            .update(preexisting_conditions=None))
-        # Formula output (@count(preexisting_conditions) == 0): unknown for an unknown list.
-        cleared['no_pre_existing_conditions'] = (
-            never_written('no_pre_existing_conditions')
-            .filter(no_pre_existing_conditions=True, preexisting_conditions__isnull=True)
-            .update(no_pre_existing_conditions=None))
 
     for field, count in cleared.items():
         if count:

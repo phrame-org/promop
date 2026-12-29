@@ -3,12 +3,7 @@
 A null field means "unknown"; a new record must not claim "no concomitant
 medication" or "pregnancy test negative" for a patient nothing is known about.
 """
-import importlib
-from types import SimpleNamespace
-
 import pytest
-from django.apps import apps
-from django.db import connection
 
 from omop_core.api.preexisting_conditions import store_answer
 from omop_core.models import FieldConceptMapping, PatientRecord, RecordRevision
@@ -25,18 +20,10 @@ NULL_BY_DEFAULT = (
 )
 
 
-class _DevState:
-    """The app registry as 0398 sees it on a dev database: no cb-v2 tables."""
-
-    def get_model(self, app_label, model_name):
-        if model_name == 'PreexistingConditionsAttestation':
-            raise LookupError(model_name)
-        return apps.get_model(app_label, model_name)
-
-
-def _run_0398_on_dev():
-    migration = importlib.import_module('omop_core.migrations.0398_clear_unrecorded_defaults')
-    migration.clear_unrecorded_defaults(_DevState(), SimpleNamespace(connection=connection))
+# 0398 cannot tell these from a person's answer; guarded commands repair them.
+LEFT_TO_THEIR_REPAIR = {
+    'no_pregnancy_or_lactation_status', 'no_tobacco_use_status', 'preexisting_conditions',
+}
 
 
 def test_a_new_record_holds_null_not_an_answer():
@@ -73,26 +60,27 @@ def test_migration_clears_a_default_nobody_wrote_and_keeps_an_entered_value():
         patient_record=edited, field='no_concomitant_medication_status', old_value=None, new_value='True',
     )
 
-    _run_0398_on_dev()
+    run_data_migration('0398_clear_unrecorded_defaults', 'clear_unrecorded_defaults')
 
     untouched.refresh_from_db()
-    for name in NULL_BY_DEFAULT:
+    for name in set(NULL_BY_DEFAULT) - LEFT_TO_THEIR_REPAIR:
         assert getattr(untouched, name) is None, name
-    assert untouched.no_pre_existing_conditions is None
     edited.refresh_from_db()
     assert edited.pregnancy_test_result is False
     assert edited.no_concomitant_medication_status is True
 
 
-def test_migration_keeps_a_derived_never_smoker():
-    record = PatientRecordFactory(no_tobacco_use_status=True, tobacco_use_details='Never smoker')
-    _run_0398_on_dev()
+def test_migration_keeps_an_answer_carried_over_by_0412():
+    record = PatientRecordFactory(
+        no_concomitant_medication_status=True,
+        legacy_preserved_fields=['no_concomitant_medication_status'])
+    run_data_migration('0398_clear_unrecorded_defaults', 'clear_unrecorded_defaults')
     record.refresh_from_db()
-    assert record.no_tobacco_use_status is True
+    assert record.no_concomitant_medication_status is True
 
 
-def test_on_a_cb_v2_database_migration_keeps_answers_it_cannot_tell_from_defaults():
-    """There a confirmation of a value already stored leaves no revision; the reviewed
+def test_migration_keeps_answers_it_cannot_tell_from_defaults():
+    """A confirmation of a value already stored leaves no revision; the reviewed
     repair commands clear the former defaults, not this migration."""
     record = PatientRecordFactory(
         no_concomitant_medication_status=True, no_pregnancy_or_lactation_status=True,

@@ -124,13 +124,16 @@ def projection_for_descriptor(entry):
     what the reader writes, and this entry is what reaches OMOP. Such an entry
     states its projection explicitly and is never a client write target, so the
     writable check does not apply to it.
+
+    A curator's ``read_only`` lock closes the editor, not the record: a
+    questionnaire answer is still saved to a locked field, so its fact is too.
     """
     if (not entry or entry.get('clinical_input_contract')
             or entry.get('read_only_for_caller')):
         return None
     normalised_read_model = bool(entry.get('normalised_read_model'))
     if (not normalised_read_model
-            and (not entry.get('writable')
+            and (not (entry.get('writable') or entry.get('read_only'))
                  or entry.get('target') != 'patient_record')):
         return None
     if not entry.get('projection'):
