@@ -91,20 +91,23 @@ class ScopeError(ValueError):
     """A scope a field cannot be given: an unknown category, or ``Other``."""
 
 
-def category_codes(using: str = 'default') -> set[str]:
-    """Every Disease Category code, from the managed table.
+def category_codes(using: str = 'default', include_unpublished: bool = False) -> set[str]:
+    """Every published Disease Category code, from the managed table.
 
-    The enum is the fallback for a database whose table is empty (a test
-    database built without migrations), as it is for the category endpoints.
+    ``include_unpublished`` is for internal copy/scope-preservation paths: a
+    reference copy must carry an answer scoped to a seeded-but-unpublished
+    category (for example Phase 2 PCD) instead of turning it global. The enum
+    is the fallback only when the table is empty (a test database built
+    without migrations), as it is for the category endpoints.
     """
     from omop_core.models import DiseaseCategory, DiseaseCategoryChoice
 
-    codes = set(
-        DiseaseCategoryChoice.objects.using(using)
-        .filter(published=True)
-        .values_list('code', flat=True)
-    )
-    return codes or {choice.value for choice in DiseaseCategory}
+    qs = DiseaseCategoryChoice.objects.using(using)
+    if not qs.exists():
+        return {choice.value for choice in DiseaseCategory}
+    if not include_unpublished:
+        qs = qs.filter(published=True)
+    return set(qs.values_list('code', flat=True))
 
 
 def extension_codes() -> tuple[str, ...]:

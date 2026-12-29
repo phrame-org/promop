@@ -43,8 +43,11 @@ def seed(apps, schema_editor):
             same_title = row.title.casefold() == title.casefold()
             code_is_title = row.title.casefold() == code.casefold()
             title_is_code = row.code.casefold() == title.casefold()
+            exact = row.code == code and row.title == title
+            verified_existing = exact and meta['existing']
+            replay = exact and meta.get('taxonomy_code') and row.taxonomy_code == meta['taxonomy_code']
             if (same_code or same_title or code_is_title or title_is_code) and not (
-                row.code == code and row.title == title
+                verified_existing or replay
             ):
                 raise RuntimeError(
                     'Disease taxonomy pre-flight collision: proposed %s/%r '
@@ -56,7 +59,7 @@ def seed(apps, schema_editor):
     # MCL/DLBCL/Other and installation categories PC/LEU) keep their visible
     # state from the column default (True).
     for code, meta in CATEGORIES.items():
-        Category.objects.using(db_alias).get_or_create(
+        category, created = Category.objects.using(db_alias).get_or_create(
             code=code,
             defaults={
                 'label': meta['label'],
@@ -64,6 +67,13 @@ def seed(apps, schema_editor):
                 'published': meta['published'],
             },
         )
+        if not created and (category.selectable != meta['selectable']
+                            or category.published != meta['published']):
+            # After a schema rollback/reapply the columns return with their
+            # defaults (True); the reviewed Phase 2 categories stay hidden.
+            category.selectable = meta['selectable']
+            category.published = meta['published']
+            category.save(using=db_alias, update_fields=['selectable', 'published'])
 
     categories = {
         row.code: row for row in Category.objects.using(db_alias).all()

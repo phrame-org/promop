@@ -61,6 +61,26 @@ def test_frozen_migration_data_matches_runtime_and_checked_in_docs():
         crosswalk = list(csv.DictReader(handle))
     assert len(crosswalk) == 188
     assert all(r['status'] == 'approved' and r['owner'] == 'SamarElkassas' for r in crosswalk)
+    assert len(crosswalk) == len(data['sources'])
+    for doc_row, json_row in zip(crosswalk, data['sources']):
+        for doc_key, json_key in (
+            ('source', 'source'), ('current_category', 'current_category'),
+            ('installation_category', 'installation_category'),
+            ('target_code', 'target_code'), ('target_disease', 'target_disease'),
+            ('disposition', 'disposition'), ('laterality', 'laterality'),
+            ('location', 'location'), ('status', 'status'),
+            ('sme_decision', 'sme_decision'), ('owner', 'owner'),
+            ('reviewed_at', 'reviewed_at'),
+        ):
+            assert doc_row[doc_key] == json_row[json_key], (doc_key, doc_row['source'])
+    assert len(codes) == len(data['codes'])
+    for doc_row, json_row in zip(codes, data['codes']):
+        assert doc_row['category'] == json_row['category']
+        assert doc_row['taxonomy_code'] == json_row['taxonomy_code']
+        assert doc_row['disease'] == json_row['disease']
+        assert doc_row['proposed_disease_code'] == json_row['proposed_disease_code']
+        assert doc_row['catalog_disposition'] == json_row['catalog_disposition']
+        assert (doc_row['phase6_active'].strip().lower() == 'true') == json_row['phase6_active']
 
 
 def test_seed_seeds_twenty_five_diseases_and_hides_new_categories(taxonomy):
@@ -351,6 +371,33 @@ def test_migration_rejects_conflicting_installed_identity(taxonomy):
     with pytest.raises(RuntimeError, match='pre-flight collision'):
         migration.seed(django_apps, _DummySchemaEditor())
     assert Disease.objects.count() == before
+
+
+def test_migration_rejects_unverified_exact_new_identity(taxonomy):
+    migration = _migration_module()
+    Disease.objects.filter(code='C7149').delete()
+    Disease.objects.create(code='C7149', title='Smoldering Multiple Myeloma')
+    with pytest.raises(RuntimeError, match='pre-flight collision'):
+        migration.seed(django_apps, _DummySchemaEditor())
+
+
+def test_migration_reapply_keeps_new_categories_hidden(taxonomy):
+    migration = _migration_module()
+    migration.seed(django_apps, _DummySchemaEditor())
+    # Simulate schema rollback + 0430 reapply, which resets columns to defaults.
+    DiseaseCategoryChoice.objects.filter(code__in=['BN', 'PCD', 'BCL', 'CLLR']).update(
+        selectable=True, published=True,
+    )
+    migration.seed(django_apps, _DummySchemaEditor())
+    for code in ('BN', 'PCD', 'BCL', 'CLLR'):
+        category = DiseaseCategoryChoice.objects.get(code=code)
+        assert not category.selectable and not category.published
+
+
+def test_reference_scope_paths_include_unpublished_categories(taxonomy):
+    assert not ({'PCD', 'BN', 'BCL', 'CLLR'} & disease_profiles.category_codes())
+    all_codes = disease_profiles.category_codes(include_unpublished=True)
+    assert {'PCD', 'BN', 'BCL', 'CLLR'} <= all_codes
 
 
 # ---------------------------------------------------------------------------

@@ -683,9 +683,12 @@ def _apply_memberships(payload: dict, stats: TransferStats) -> None:
     would make a disease-specific field base. A row for a field that does not
     exist here is skipped too.
     """
+    from omop_core.services import disease_profiles
     from omop_core.services.disease_profiles import extension_codes, field_names
 
-    known = set(extension_codes())
+    known = set(extension_codes()) | (
+        disease_profiles.category_codes(include_unpublished=True) - {disease_profiles.OTHER}
+    )
     # A removed field keeps its scope here too, so a restore on this instance is right.
     fields = field_names(include_retired=True)
     source = payload.get('membership_source') or {}
@@ -749,7 +752,7 @@ def _apply_choices(rows: list[dict], stats: TransferStats) -> None:
     from omop_core.models import FieldChoiceAlias, FieldChoiceDisease
     from omop_core.services import disease_profiles, field_choices
 
-    known = disease_profiles.category_codes() - {disease_profiles.OTHER}
+    known = disease_profiles.category_codes(include_unpublished=True) - {disease_profiles.OTHER}
     claimed = {(r['field_name'], r.get('context_key', ''), r['code'])
                for r in rows if r.get('code')}
 
