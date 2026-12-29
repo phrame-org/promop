@@ -5417,7 +5417,13 @@ class RefreshQueryCountTest(TestCase):
     def test_query_count_under_budget(self):
         """refresh_patient_record must not exceed QUERY_BUDGET SQL queries."""
         from django.test.utils import CaptureQueriesContext
-        with CaptureQueriesContext(connection) as ctx:
+        from omop_core.services import patient_record_service as prs
+        # As with the vocabulary loaded: each SNOMED root is looked up once per
+        # process. A root that is not loaded is looked up on every refresh, so
+        # that a later load is seen, and is not part of this budget.
+        roots = {(code, 'Condition'): set() for code in prs._ACTIVE_CONDITION_ROOT_CODES.values()}
+        roots |= {(code, 'Procedure'): set() for code in prs.PERFORMED_PROCEDURE_ROOT_CODES.values()}
+        with patch.dict(prs._DESCENDANT_CACHE, roots), CaptureQueriesContext(connection) as ctx:
             refresh_patient_record(self.person)
         # Budget: ~6 snapshot queries + PatientRecord SELECT FOR UPDATE + save
         # + a few ancillary lookups (Episode, concept cache, genomics OMOP
