@@ -1442,3 +1442,48 @@ describe('WearableTab — sub-tabs', () => {
     expect(activity).toHaveAttribute('aria-selected', 'true');
   });
 });
+
+describe('WearableTab — the record and charts read again after an upload (#3071)', () => {
+  // The day the 30-day window ends does not move on a second change of that day.
+  const formData = {
+    person_id: 101, median_daily_steps_30d: 7277, wearable_last_sync_at: '2026-12-04T00:00:00Z',
+  };
+  const stepReads = () => mockGet.mock.calls.filter(
+    ([url, config]) => String(url).includes('wearable-metric')
+      && (config as { params: { field: string } }).params.field === 'median_daily_steps_30d').length;
+
+  async function upload(onRefresh: ReturnType<typeof vi.fn>) {
+    mockPost.mockResolvedValue({ data: { samples_created: 6 } });
+    const view = renderTab({ onRefresh, formData });
+    await waitFor(() => expect(stepReads()).toBe(1));
+    uploadFiles([createFile('oura.zip')]);
+    await waitFor(() => expect(stepReads()).toBe(2));
+    return { view, onRefresh };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads the record at once and once more, without redrawing unchanged charts', async () => {
+    const { onRefresh } = await upload(vi.fn().mockResolvedValue(undefined));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+    expect(stepReads()).toBe(2);
+  });
+
+  it('redraws the charts when a later read brings different values', async () => {
+    const { view, onRefresh } = await upload(vi.fn().mockResolvedValue(undefined));
+    view.rerender(
+      <WearableTab formData={{ ...formData, median_daily_steps_30d: 7400 }}
+        onChange={vi.fn()} onRefresh={onRefresh} ownRecord />,
+    );
+    await waitFor(() => expect(stepReads()).toBe(3));
+  });
+});

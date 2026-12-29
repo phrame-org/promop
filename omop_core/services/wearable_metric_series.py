@@ -35,6 +35,11 @@ connected device (Garmin, Oura, WHOOP) reported a metric, the store's rows of
 that day are not read, here as in the derivation (``_yield_stores``); the store
 stands for the days no connected device reported.
 
+Sleep and energy are read from one device a day, in
+``WEARABLE_DEVICE_PRIORITY`` order, and an Oura night under three hours is
+not read (``_chosen_devices``); the other metrics a
+day adds up still take the device with the larger total.
+
 Nothing here decides who may read a patient; the caller does. A value is never
 logged.
 """
@@ -49,6 +54,8 @@ from omop_core.services import omop_row_pages
 from omop_core.models import PatientSourceCode
 from omop_core.services.source_vocabularies import (
     WEARABLE_DEVICE_VOCABULARIES, WEARABLE_DIRECT_DEVICE_VOCABULARIES, WEARABLE_HEALTH_STORE_VOCABULARIES,
+    WEARABLE_ENERGY_GROUP, WEARABLE_SLEEP_GROUP, preferred_wearable_devices,
+    WEARABLE_MIN_NIGHT_HOURS,
 )
 from omop_core.services.mappings import (
     WEARABLE_ARTIFACT_BOUNDS, WEARABLE_CONCEPT_VOCAB, WEARABLE_FIELD_CODES, WEARABLE_METRIC_FIELDS,
@@ -82,7 +89,8 @@ AGGREGATES = {
     'activity_trend_30d': 'Compares the mean daily steps of the window\'s first and second halves',
     'oxygen_saturation_min_30d': 'The lowest single reading in the window',
     'total_energy_per_day_30d': (
-        'Mean of the days\' totals; a day with no reported total is one device\'s active plus basal energy'),
+        'Mean of the days\' totals, one device a day (Oura, then Apple Watch, WHOOP, Garmin); '
+        'a day with no reported total is that device\'s active plus basal energy'),
 }
 
 
@@ -153,7 +161,7 @@ def _rows(person, table: str, metric: str):
         value_as_number__isnull=False, value_as_number__gte=lo, value_as_number__lte=hi)
 
 
-def _merge_days(by_source: dict, summed: bool = False) -> dict:
+def _merge_days(by_source: dict, summed: bool = False, chosen: dict | None = None) -> dict:
     """``{day: {'accepted': {...}, 'provisional': {...}}}``: every device's days as one.
 
     For a metric a day adds up (``summed``), devices are not added together:
@@ -162,15 +170,20 @@ def _merge_days(by_source: dict, summed: bool = False) -> dict:
     (``_yield_stores``), so the larger total is never a store's copy of a
     connected device's day.
 
+    For sleep and energy, *chosen* (``_chosen_devices``) says which device a
+    day is read from, and the others' readings are not part of it.
+
     Each side is ``{'total', 'n', 'low'}``; the two are kept apart because the
     stored aggregate is computed from the accepted rows alone.
     """
     merged: dict[date, dict] = {}
-    for daily in by_source.values():
+    for device, daily in by_source.items():
         for day, entry in daily.items():
             into = merged.setdefault(day, {
                 side: {'total': 0.0, 'n': 0, 'low': None} for side in _SIDES})
             for side in _SIDES:
+                if not _is_chosen(chosen, side, day, device):
+                    continue
                 part, add = into[side], entry[side]
                 if summed:
                     # On rows, not on the total alone: a device's day of 0 is a day.
@@ -369,6 +382,80 @@ def _device_sums(person, metric: str, owner: dict) -> tuple[dict, dict]:
     return sums, {device: days for device, days in left_out.items() if days}
 
 
+def _is_chosen(chosen: dict | None, side: str, day, device: str) -> bool:
+    """Whether *device* is one a day is read from; a derived day already is."""
+    if chosen is None or device == DERIVED_SOURCE:
+        return True
+    return device in chosen[side].get(day, (device,))
+
+
+def _short_nights(person, metric: str, owner: dict) -> dict:
+    """``{side: {(device, day)}}`` for a sleep metric: the nights too short to be
+    one (``WEARABLE_MIN_NIGHT_HOURS``). Empty sets for any other metric."""
+    short = {side: set() for side in _SIDES}
+    if metric not in WEARABLE_SLEEP_GROUP:
+        return short
+    for device, days in _daily_by_source(person, 'sleep_duration', owner).items():
+        for day, entry in days.items():
+            for side in _SIDES:
+                if entry[side]['n'] and entry[side]['total'] < WEARABLE_MIN_NIGHT_HOURS.get(device, 0):
+                    short[side].add((device, day))
+    return short
+
+
+def _covered_but(by_source: dict, short: dict) -> dict:
+    """``_covered``, not counting a device's short night: a health store does not give way to it."""
+    return _covered({
+        device: {day: {side: _empty_side() if (device, day) in short[side] else entry[side]
+                       for side in _SIDES}
+                 for day, entry in days.items()}
+        for device, days in by_source.items()})
+
+
+def _chosen_devices(person, metric: str, owner: dict) -> dict | None:
+    """``{side: {day: devices}}`` a sleep or energy day is read from, as the
+    derivation chooses it (``preferred_wearable_devices``); None for any other
+    metric. The accepted rows and the provisional ones are chosen apart.
+    """
+    group, headline = next(
+        ((group, headline) for group, headline in ((WEARABLE_SLEEP_GROUP, 'sleep_duration'),
+                                                   (WEARABLE_ENERGY_GROUP, 'total_energy'))
+         if metric in group), (None, None))
+    if group is None:
+        return None
+    short = _short_nights(person, metric, owner)
+    reported = {}
+    for part in group:
+        raw = _daily_by_source(person, part, owner)
+        reported[part] = _yield_stores(raw, _covered_but(raw, short))[0]
+    sums = {}
+    if headline == 'total_energy':
+        sums = _device_sums(person, headline, owner)[0]
+        sums = _yield_stores(sums, _covered(reported[headline]), whole=False)[0]
+    chosen = {}
+    for side in _SIDES:
+        present: dict[date, set] = {}
+        complete: dict[date, set] = {}
+        for part, by_source in reported.items():
+            for device, days in by_source.items():
+                for day, entry in days.items():
+                    if entry[side]['n']:
+                        present.setdefault(day, set()).add(device)
+                        if part == headline:
+                            complete.setdefault(day, set()).add(device)
+        for device, days in sums.items():
+            for day, sides in days.items():
+                if side in sides:
+                    complete.setdefault(day, set()).add(device)
+        # A night too short to be one is not read; a day left with no device
+        # keeps its empty choice, so none of it is shown.
+        for device, day in short[side]:
+            present.setdefault(day, set()).discard(device)
+        chosen[side] = {day: preferred_wearable_devices(devices, complete.get(day, set()))
+                        for day, devices in present.items()}
+    return chosen
+
+
 def _empty_side() -> dict:
     return {'total': 0.0, 'n': 0, 'low': None}
 
@@ -377,12 +464,12 @@ def _empty_day() -> dict:
     return {side: _empty_side() for side in _SIDES}
 
 
-def _with_derived(by_source: dict, sums: dict) -> dict:
+def _with_derived(by_source: dict, sums: dict, chosen: dict | None = None) -> dict:
     """*by_source* with the days the derivation works out for the metric, as ``DERIVED_SOURCE``.
 
     The stored total energy counts a day no total was reported for as one
     device's own active + basal (``_device_sums``); where several devices have
-    both, the one with the larger sum stands. A provisional sum is a day only
+    both, the preferred one stands (``_chosen_devices``). A provisional sum is a day only
     where no total was reported at all; beside an accepted total it would only
     be counted as rows left out of the day, and they are not rows of this
     metric. This series is what the merged days, and so the plotted aggregate,
@@ -390,12 +477,14 @@ def _with_derived(by_source: dict, sums: dict) -> dict:
     """
     if not sums:
         return by_source
-    reported = _merge_days(by_source, summed=True)
-    # Per side, each day's largest one-device sum.
+    reported = _merge_days(by_source, summed=True, chosen=chosen)
+    # Per side, each day's one-device sum from a chosen device, the larger of equals.
     paired: dict[str, dict] = {side: {} for side in _SIDES}
     for device in sorted(sums):
         for day, sides in sums[device].items():
             for side, entry in sides.items():
+                if not _is_chosen(chosen, side, day, device):
+                    continue
                 best = paired[side].get(day)
                 if best is None or entry['total'] > best['total']:
                     paired[side][day] = entry
@@ -449,7 +538,7 @@ def _device_lines(by_source: dict, sums: dict) -> tuple[dict, dict]:
     return lines, derived
 
 
-def _metric_days(person, metric: str) -> tuple[dict, dict, dict]:
+def _metric_days(person, metric: str, chosen: dict | None = None) -> tuple[dict, dict, dict]:
     """``(by_source, sums, left_out)``: ``_daily_by_source`` for *metric* with its derived days
     where it has any, each device's own sums they were taken from, and the
     health stores' days that are not read, as ``{store: {day}}``.
@@ -460,14 +549,14 @@ def _metric_days(person, metric: str) -> tuple[dict, dict, dict]:
     """
     owner = source_devices(person)
     raw = _daily_by_source(person, metric, owner)
-    covered = _covered(raw)
+    covered = _covered_but(raw, _short_nights(person, metric, owner))
     by_source, left_out = _yield_stores(raw, covered)
     sums, unpaired = _device_sums(person, metric, owner)
     sums, beside = _yield_stores(sums, covered, whole=False)
     for more in (unpaired, beside):
         for store, days in more.items():
             left_out.setdefault(store, set()).update(days)
-    return _with_derived(by_source, sums), sums, left_out
+    return _with_derived(by_source, sums, chosen), sums, left_out
 
 
 def _day_list(daily: dict, statistic: str, start, end, cutoff) -> list[dict]:
@@ -537,7 +626,7 @@ def sources(person, field: str, anchor, *, by_source=None, cutoff=None, sums=Non
     metric, _label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
     if by_source is None:
-        by_source, sums, _left_out = _metric_days(person, metric)
+        by_source, sums, _left_out = _metric_days(person, metric, _chosen_devices(person, metric, source_devices(person)))
     lines, derived = _device_lines(by_source, sums or {})
     # One device is still named, so a value fed by a single device says whose
     # it is; rows no device holds, alone, are not a source to name.
@@ -634,8 +723,9 @@ def series(person, field: str, anchor: date | None, include_groups: bool) -> dic
     """
     metric, label = FIELD_METRICS[field]
     statistic = _statistic(field, metric)
-    by_source, sums, left_out = _metric_days(person, metric)
-    daily = _merge_days(by_source, summed=metric in _SUMMED)
+    chosen = _chosen_devices(person, metric, source_devices(person))
+    by_source, sums, left_out = _metric_days(person, metric, chosen)
+    daily = _merge_days(by_source, summed=metric in _SUMMED, chosen=chosen)
     ordered = sorted(day for day, entry in daily.items()
                      if entry['accepted']['n'] or entry['provisional']['n'])
     truncated = len(ordered) > MAX_DAYS

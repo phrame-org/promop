@@ -245,6 +245,39 @@ WEARABLE_DEVICE_VOCABULARIES = frozenset({'Apple', 'AppleWatch', 'Garmin', 'Heal
 # device like the others.
 WEARABLE_HEALTH_STORE_VOCABULARIES = frozenset({'Apple', 'HealthConnect'})
 WEARABLE_DIRECT_DEVICE_VOCABULARIES = WEARABLE_DEVICE_VOCABULARIES - WEARABLE_HEALTH_STORE_VOCABULARIES
+# Sleep and energy are read from one device a day, the first of these that has
+# the day: several devices' figures for one night or one day do not add up to
+# one another, so they are not mixed. After these come the health stores, then
+# rows no device holds.
+WEARABLE_DEVICE_PRIORITY = ('Oura', 'AppleWatch', 'Whoop', 'Garmin')
+# A device's night shorter than this many hours asleep is not a night: the ring
+# was off for most of it, or it saw only a nap. None of that day's sleep figures
+# are read from it, and the next device in the order has the night.
+WEARABLE_MIN_NIGHT_HOURS = {'Oura': 3.0}
+# metric keys read together from that one device.
+WEARABLE_SLEEP_GROUP = (
+    'sleep_duration', 'sleep_deep_duration', 'sleep_light_duration', 'sleep_rem_duration',
+    'sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency',
+)
+WEARABLE_ENERGY_GROUP = ('active_energy', 'basal_energy', 'total_energy')
+
+
+def preferred_wearable_devices(present, complete):
+    """The device or devices (of equal rank) a day's sleep or energy is read from.
+
+    *present* are those with any reading of the group that day, *complete* those
+    with its headline figure (time asleep; total energy), which come first.
+    """
+    def rank(device):
+        if device in WEARABLE_DEVICE_PRIORITY:
+            return WEARABLE_DEVICE_PRIORITY.index(device)
+        return len(WEARABLE_DEVICE_PRIORITY) + (device not in WEARABLE_HEALTH_STORE_VOCABULARIES)
+
+    pool = (set(present) & set(complete)) or set(present)
+    best = min(map(rank, pool), default=None)
+    return {device for device in pool if rank(device) == best}
+
+
 # The local vocabulary the wearable metrics with no LOINC equivalent live in.
 WEARABLE_LOCAL_VOCABULARY = 'phrame-wearable'
 
