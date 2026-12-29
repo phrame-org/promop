@@ -2209,6 +2209,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         category_rows = list(published.values('code', 'label'))
         if category_rows:
             disease_categories = [{'value': r['code'], 'label': r['label']} for r in category_rows]
+        elif DiseaseCategoryChoice.objects.exists():
+            disease_categories = []
         else:
             disease_categories = [{'value': c.value, 'label': c.label} for c in DiseaseCategory]
 
@@ -13974,7 +13976,10 @@ def disease_category_list(request):
     if request.method == 'GET':
         rows = DiseaseCategoryChoice.objects.filter(published=True)
         if not rows.exists():
-            # Fallback: return enum choices when the table is empty (pre-migration)
+            # Fallback only when the managed table itself is empty (pre-migration);
+            # an all-unpublished managed table yields an empty published list.
+            if DiseaseCategoryChoice.objects.exists():
+                return Response([])
             return Response([
                 {'value': c.value, 'label': c.label} for c in DiseaseCategory
             ])
@@ -14078,12 +14083,6 @@ def disease_category_mapping_list(request):
     """
     if request.method == 'GET':
         qs = DiseaseCategoryMapping.objects.all()
-        if DiseaseCategoryChoice.objects.exists():
-            published_codes = set(
-                DiseaseCategoryChoice.objects.filter(published=True)
-                .values_list('code', flat=True)
-            )
-            qs = qs.filter(category__in=published_codes)
         search = request.query_params.get('search', '').strip()
         if search:
             qs = qs.filter(disease_name__icontains=search)

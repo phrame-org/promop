@@ -50,6 +50,8 @@ def diseases() -> list[dict]:
 
 
 def disease_metadata(taxonomy_code: str) -> dict | None:
+    if not taxonomy_code:
+        return None
     return next((row for row in diseases() if row.get('taxonomy_code') == taxonomy_code), None)
 
 

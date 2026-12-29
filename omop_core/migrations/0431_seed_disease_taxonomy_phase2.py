@@ -53,6 +53,17 @@ def seed(apps, schema_editor):
                     % (code, title, row.code, row.title)
                 )
 
+    # Category identity gate: a pre-existing category with a reviewed code
+    # must carry the reviewed label; a mismatched installation category is
+    # never silently hidden or attached to the taxonomy.
+    for code, meta in CATEGORIES.items():
+        existing_category = Category.objects.using(db_alias).filter(code=code).first()
+        if existing_category is not None and existing_category.label != meta['label']:
+            raise RuntimeError(
+                'Disease taxonomy pre-flight category collision: %s is %r, reviewed %r'
+                % (code, existing_category.label, meta['label'])
+            )
+
     # Four new categories are seeded hidden. Pre-existing rows (BC/MM/FL/CLL/
     # MCL/DLBCL/Other and installation categories PC/LEU) keep their visible
     # state from the column default (True).
@@ -147,16 +158,37 @@ def seed(apps, schema_editor):
 
 
 def unseed(apps, schema_editor):
-    """Remove this migration's aliases only; leave installation-owned rows.
+    """Remove migration-owned aliases and unreferenced newly seeded rows.
 
-    Reversing a taxonomy seed must not delete a Disease or category row that
-    an installation may have owned before the migration (for example a local
-    C7149). Schema rollback drops the new columns/model; any seeded disease
-    rows remain untouched and can be cleaned up by a reviewed data fix.
+    Pre-existing rows (including the three legacy codes) and installation-owned
+    rows are never deleted. Rows this migration added for the 19 new taxonomy
+    diseases are removed only when no regimen/outcome references them and they
+    still carry the seeded code, title and taxonomy code; a referenced row is
+    kept so a rollback cannot lose therapy links. Categories are left in place
+    (existing diseases reference them) and re-hidden on replay.
     """
     db_alias = schema_editor.connection.alias
     Alias = apps.get_model('omop_core', 'DiseaseAlias')
+    Disease = apps.get_model('omop_core', 'Disease')
+    RegimenLink = apps.get_model('omop_core', 'DiseaseTherapyRegimen')
+    Outcome = apps.get_model('omop_core', 'TherapyOutcome')
+
     Alias.objects.using(db_alias).filter(provenance=PROVENANCE).delete()
+
+    for meta in DISEASES:
+        if meta['existing']:
+            continue
+        row = Disease.objects.using(db_alias).filter(
+            code=meta['code'], title=meta['stored_title'],
+            taxonomy_code=meta['taxonomy_code'],
+        ).first()
+        if row is None:
+            continue
+        in_regimen = RegimenLink.objects.using(db_alias).filter(disease=row).exists()
+        in_outcome = Outcome.objects.using(db_alias).filter(diseases=row).exists()
+        if in_regimen or in_outcome:
+            continue
+        row.delete()
 
 
 class Migration(migrations.Migration):

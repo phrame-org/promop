@@ -145,6 +145,11 @@ class Command(BaseCommand):
                 errors.append(f"Disease row missing for reviewed code {code!r}")
                 continue
             expected_taxonomy = (reviewed.get('taxonomy_code') or '').strip() or None
+            meta = disease_taxonomy.disease_metadata_by_code(code)
+            if meta is not None and row.title != meta['stored_title']:
+                errors.append(
+                    f"{code} title is {row.title!r}, reviewed {meta['stored_title']!r}"
+                )
             if row.taxonomy_code != expected_taxonomy:
                 errors.append(
                     f'{code} taxonomy_code is {row.taxonomy_code!r}, '
@@ -185,6 +190,17 @@ class Command(BaseCommand):
             if ('diagnosis', _normalize(target)) not in aliases:
                 errors.append(f'Missing dx-* alias for {target}')
 
+        expected_diagnosis_aliases = {
+            normalized
+            for normalized, reviewed in by_normalized.items()
+            if reviewed['disposition'] == 'diagnosis'
+        }
+        actual_diagnosis_aliases = {
+            normalized for namespace, normalized in aliases if namespace == 'diagnosis'
+        }
+        for extra in sorted(actual_diagnosis_aliases - expected_diagnosis_aliases):
+            errors.append(f'Unreviewed diagnosis alias: {extra!r}')
+
         # Context-only / other / needs-review rows must never appear as
         # diagnosis aliases.
         for normalized, reviewed in by_normalized.items():
@@ -196,7 +212,8 @@ class Command(BaseCommand):
                     f"({reviewed['disposition']}) is a diagnosis alias"
                 )
 
-        # Valid clinical terminology aliases, and never the legacy wrong codes.
+        # Valid clinical terminology aliases, and never the legacy wrong codes
+        # or unreviewed extra terminology aliases.
         expected_terms = disease_taxonomy.terminology_aliases()
         for code, target_code in expected_terms.items():
             target = Disease.objects.filter(code=target_code).first()
@@ -206,6 +223,12 @@ class Command(BaseCommand):
             actual = aliases.get(('terminology', _normalize(code)))
             if actual != target.id:
                 errors.append(f'Missing/incorrect terminology alias {code} -> {target_code}')
+        expected_terminal_keys = {_normalize(code) for code in expected_terms}
+        actual_terminal_keys = {
+            normalized for namespace, normalized in aliases if namespace == 'terminology'
+        }
+        for extra in sorted(actual_terminal_keys - expected_terminal_keys):
+            errors.append(f'Unreviewed terminology alias: {extra!r}')
         for code in ('C2987', 'C4872', 'C5105'):
             if ('terminology', _normalize(code)) in aliases:
                 errors.append(f'Legacy code {code} must not be a clinical terminology alias')
@@ -234,7 +257,18 @@ class Command(BaseCommand):
                 errors.append(f'Phase 2 category {code} must be hidden before Phase 6')
         for code, cat in sorted(categories.items()):
             if code in phase2_codes:
+                expected_label = data['categories'][code]['label']
+                if cat.label != expected_label:
+                    errors.append(
+                        f'Phase 2 category {code} label is {cat.label!r}, expected {expected_label!r}'
+                    )
                 continue
+            if code in data['legacy_categories']:
+                expected_label = data['legacy_categories'][code]['label']
+                if cat.label != expected_label:
+                    errors.append(
+                        f'Legacy category {code} label is {cat.label!r}, expected {expected_label!r}'
+                    )
             if code != 'Other' and not (cat.selectable and cat.published):
                 errors.append(f'Legacy/installation category {code} must stay visible')
             if code == 'Other' and not cat.published:

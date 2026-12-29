@@ -359,7 +359,9 @@ def test_migration_seed_preserves_legacy_rows_and_reverse_keeps_them(taxonomy):
     migration.unseed(django_apps, _DummySchemaEditor())
     for code, pk in legacy.items():
         assert Disease.objects.get(code=code).pk == pk
-    assert Disease.objects.filter(taxonomy_code__isnull=False).count() == 25
+    # The 19 new rows created by this migration are removed; the nine
+    # pre-existing rows (including the six taxonomy rows) stay.
+    assert Disease.objects.filter(taxonomy_code__isnull=False).count() == 6
     assert not DiseaseAlias.objects.filter(provenance='crosswalk-3097-v1').exists()
 
 
@@ -381,23 +383,75 @@ def test_migration_rejects_unverified_exact_new_identity(taxonomy):
         migration.seed(django_apps, _DummySchemaEditor())
 
 
-def test_migration_reapply_keeps_new_categories_hidden(taxonomy):
+def test_migration_full_rollback_and_reapply(taxonomy):
     migration = _migration_module()
     migration.seed(django_apps, _DummySchemaEditor())
-    # Simulate schema rollback + 0430 reapply, which resets columns to defaults.
+    legacy_pks = {
+        code: Disease.objects.get(code=code).pk
+        for code in ('C9335', 'C3242', 'C3209', 'C2987', 'MCL', 'DLBCL', 'C4872', 'C5105', 'other')
+    }
+
+    # 0431 reverse, then 0430 reverse drops taxonomy columns; a reapply
+    # re-adds them with defaults. Simulation on the no-migrations test DB.
+    migration.unseed(django_apps, _DummySchemaEditor())
+    Disease.objects.filter(taxonomy_code__isnull=False).update(taxonomy_code=None)
+    Disease.objects.update(category=None, acronym='')
     DiseaseCategoryChoice.objects.filter(code__in=['BN', 'PCD', 'BCL', 'CLLR']).update(
         selectable=True, published=True,
     )
+
     migration.seed(django_apps, _DummySchemaEditor())
+    assert Disease.objects.filter(taxonomy_code__isnull=False).count() == 25
+    for code, pk in legacy_pks.items():
+        assert Disease.objects.get(code=code).pk == pk
     for code in ('BN', 'PCD', 'BCL', 'CLLR'):
         category = DiseaseCategoryChoice.objects.get(code=code)
         assert not category.selectable and not category.published
 
 
+def test_migration_rejects_category_label_collision(taxonomy):
+    migration = _migration_module()
+    DiseaseCategoryChoice.objects.filter(code='PCD').update(label='Other plasma thing')
+    with pytest.raises(RuntimeError, match='category collision'):
+        migration.seed(django_apps, _DummySchemaEditor())
+
+
 def test_reference_scope_paths_include_unpublished_categories(taxonomy):
+    from omop_core.models import FieldChoice, FieldChoiceDisease
+    from omop_core.services.field_curation_transfer import apply_payload, read_payload
+
     assert not ({'PCD', 'BN', 'BCL', 'CLLR'} & disease_profiles.category_codes())
     all_codes = disease_profiles.category_codes(include_unpublished=True)
     assert {'PCD', 'BN', 'BCL', 'CLLR'} <= all_codes
+
+    FieldDiseaseMembership.objects.create(
+        field_name='stage', disease='PCD', provenance='test',
+    )
+    choice = FieldChoice.objects.create(
+        field_name='stage', display='Unpublished option', code='pcd_opt',
+        context_key='test-context',
+    )
+    FieldChoiceDisease.objects.create(choice=choice, disease='PCD')
+
+    payload = read_payload('default', tables=('memberships', 'choices'))
+    assert 'PCD' in payload['membership_source']['categories']
+
+    FieldDiseaseMembership.objects.filter(field_name='stage', disease='PCD').delete()
+    FieldChoiceDisease.objects.filter(choice=choice, disease='PCD').delete()
+    choice.delete()
+    stale = FieldDiseaseMembership.objects.create(
+        field_name='tumor_grade', disease='PCD', provenance='stale',
+    )
+
+    apply_payload(payload, tables=('memberships', 'choices'))
+
+    assert FieldDiseaseMembership.objects.filter(
+        field_name='stage', disease='PCD').exists()
+    assert not FieldDiseaseMembership.objects.filter(pk=stale.pk).exists()
+    restored = FieldChoice.objects.get(
+        field_name='stage', code='pcd_opt', context_key='test-context',
+    )
+    assert FieldChoiceDisease.objects.filter(choice=restored, disease='PCD').exists()
 
 
 # ---------------------------------------------------------------------------
@@ -446,10 +500,10 @@ def test_hidden_new_categories_are_not_exposed_to_existing_readers(taxonomy):
     assert not ({'BN', 'PCD', 'BCL', 'CLLR'} & values)
     assert 'PCD' not in response.data['filter_options']['diseases_by_category']
 
+    # Management mapping list stays complete for curators/editor classification.
     response = client.get('/api/v1/disease-category-mappings/')
     assert response.status_code == 200
-    assert not any(row['category'] in {'BN', 'PCD', 'BCL', 'CLLR'}
-                   for row in response.data)
+    assert any(row['category'] == 'PCD' for row in response.data)
 
 
 def test_disease_category_assigned_to_taxonomy_cannot_be_deleted(taxonomy):
