@@ -455,6 +455,14 @@ diseases plus the three uncategorised existing rows:
 The table is a proposal until the terminology review and #3098 sign-off. It
 does not authorize clinical equivalence; that remains #3097/#3099.
 
+**Post-sign-off note (2026-12-21):** #3097 approved the crosswalk and code
+allocation with the #3099 clinical-rule decisions; the reviewed tables are
+checked in as `docs/disease_taxonomy_crosswalk.csv` and
+`docs/disease_taxonomy_codes.csv` (PCN `C4665`, BCL-NOS `C3457`; CLL/Lung/
+Colorectal keep legacy internal keys and use corrected terminology aliases
+`C3163`/`C7377`/`C2955`). Phase 2 schema/seed/aliases are implemented
+(`0430`/`0431`); the #3100 migration-graph gate remains before merge.
+
 
 ## 6. Phased delivery (epic, not one PR)
 

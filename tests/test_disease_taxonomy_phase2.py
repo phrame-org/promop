@@ -1,0 +1,299 @@
+"""Phase 2 disease taxonomy schema/seed, alias resolution and crosswalk audit (#3097)."""
+import csv
+from io import StringIO
+from pathlib import Path
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+from omop_core.migrations import _disease_taxonomy_phase2 as frozen
+from omop_core.models import (
+    Disease,
+    DiseaseAlias,
+    DiseaseCategoryChoice,
+    DiseaseCategoryMapping,
+    DiseaseTherapyRegimen,
+    FieldDiseaseMembership,
+    TherapyOutcome,
+    TherapyRegimen,
+    TherapyRound,
+)
+from omop_core.services import disease_profiles, disease_taxonomy
+from tests.factories import PatientRecordFactory
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def taxonomy():
+    disease_taxonomy.seed()
+    disease_profiles.seed()
+
+
+def _disease_by_taxonomy(code):
+    return Disease.objects.get(taxonomy_code=code)
+
+
+# ---------------------------------------------------------------------------
+# Schema / seed
+# ---------------------------------------------------------------------------
+
+def test_frozen_migration_data_matches_runtime_and_checked_in_docs():
+    data = disease_taxonomy.taxonomy_data()
+    assert frozen.CATEGORIES == data['categories']
+    assert frozen.DISEASES == data['diseases']
+    assert frozen.DIAGNOSIS_ALIASES == data['diagnosis_aliases']
+    assert frozen.TERMINOLOGY_ALIASES == data['terminology_aliases']
+
+    docs = Path(__file__).resolve().parent.parent / 'docs'
+    with (docs / 'disease_taxonomy_codes.csv').open(newline='') as handle:
+        codes = list(csv.DictReader(handle))
+    assert {(r['taxonomy_code'], r['proposed_disease_code']) for r in codes if r['taxonomy_code']} == {
+        (d['taxonomy_code'], d['code']) for d in data['diseases'] if d['taxonomy_code']
+    }
+    with (docs / 'disease_taxonomy_crosswalk.csv').open(newline='') as handle:
+        crosswalk = list(csv.DictReader(handle))
+    assert len(crosswalk) == 188
+    assert all(r['status'] == 'approved' and r['owner'] == 'SamarElkassas' for r in crosswalk)
+
+
+def test_seed_seeds_twenty_five_diseases_and_hides_new_categories(taxonomy):
+    assert Disease.objects.filter(taxonomy_code__isnull=False).count() == 25
+    assert Disease.objects.exclude(taxonomy_code__isnull=True).filter(active=True).count() == 0
+    assert Disease.objects.filter(code__in=['C4872', 'C5105', 'other']).filter(
+        taxonomy_code__isnull=True).count() == 3
+
+    for code in ('BN', 'PCD', 'BCL', 'CLLR'):
+        category = DiseaseCategoryChoice.objects.get(code=code)
+        assert not category.selectable and not category.published
+    for code in ('BC', 'MM', 'FL', 'CLL', 'MCL', 'DLBCL', 'Other'):
+        category = DiseaseCategoryChoice.objects.get(code=code)
+        assert category.selectable and category.published
+
+    assert _disease_by_taxonomy('dx-pcn').code == 'C4665'
+    assert _disease_by_taxonomy('dx-bcl-nos').code == 'C3457'
+    assert _disease_by_taxonomy('dx-lbcl').code == 'LOCAL-LBCL-NOS'
+    assert _disease_by_taxonomy('dx-bcl-oth').code == 'LOCAL-BCL-OTHER'
+    assert _disease_by_taxonomy('dx-cll').title == 'CLL'
+    assert _disease_by_taxonomy('dx-cll').acronym == 'CLL'
+    # Legacy internal codes are preserved, with provenance saying they are not
+    # valid NCIt clinical terminology codes.
+    for code in ('C2987', 'C4872', 'C5105'):
+        row = Disease.objects.get(code=code)
+        assert 'Legacy HealthTree code' in row.source_name
+    # Stored titles of legacy rows are unchanged.
+    assert Disease.objects.get(code='C4872').title == 'Lung Cancer'
+    assert Disease.objects.get(code='C5105').title == 'Colorectal Cancer'
+    assert Disease.objects.get(code='other').title == 'Other'
+
+
+def test_seed_preserves_pks_therapy_regimen_fks_and_outcome_m2m(taxonomy):
+    disease = Disease.objects.get(code='C3242')
+    original_pk = disease.pk
+    round_row = TherapyRound.objects.create(code='first_line_therapy', title='First Line')
+    regimen = TherapyRegimen.objects.create(code='R-CHOP', title='R-CHOP')
+    link = DiseaseTherapyRegimen.objects.create(
+        disease=disease, round=round_row, regimen=regimen,
+    )
+    outcome = TherapyOutcome.objects.create(
+        code='CR', title='Complete Response', value='Complete Response',
+    )
+    outcome.diseases.add(disease)
+
+    disease_taxonomy.seed()
+
+    disease.refresh_from_db()
+    assert disease.pk == original_pk
+    assert disease.code == 'C3242'
+    assert disease.title == 'Multiple Myeloma'
+    assert DiseaseTherapyRegimen.objects.get(pk=link.pk).disease_id == original_pk
+    assert list(outcome.diseases.values_list('pk', flat=True)) == [original_pk]
+
+
+def test_seed_does_not_rewrite_mappings_memberships_or_historical_records(taxonomy):
+    mapping = DiseaseCategoryMapping.objects.create(
+        disease_name='Multiple Myeloma', category='MM',
+    )
+    category = DiseaseCategoryChoice.objects.get(code='MM')
+    membership = FieldDiseaseMembership.objects.get(field_name='stage', disease='MM')
+    record = PatientRecordFactory(
+        disease='Follicular lymphoma grade 3b',
+        disease_slug='follicular-lymphoma-grade-3b',
+    )
+    before = (record.disease, record.disease_slug)
+
+    disease_taxonomy.seed()
+
+    mapping.refresh_from_db()
+    assert (mapping.category, mapping.disease_name) == ('MM', 'Multiple Myeloma')
+    assert DiseaseCategoryChoice.objects.filter(pk=category.pk).exists()
+    membership.refresh_from_db()
+    assert membership.disease == 'MM'
+    record.refresh_from_db()
+    assert (record.disease, record.disease_slug) == before
+
+
+def test_installation_categories_are_preserved(taxonomy):
+    pc = DiseaseCategoryChoice.objects.create(
+        code='PC', label='Prostate Cancer', selectable=True, published=True,
+    )
+    DiseaseCategoryMapping.objects.create(disease_name='Prostate Cancer', category='PC')
+    DiseaseCategoryMapping.objects.create(
+        disease_name='Malignant neoplasm of prostate', category='PC',
+    )
+    FieldDiseaseMembership.objects.create(field_name='psa', disease='PC')
+
+    disease_taxonomy.seed()
+
+    pc.refresh_from_db()
+    assert pc.selectable and pc.published
+    assert DiseaseCategoryMapping.objects.filter(category='PC').count() == 2
+    assert FieldDiseaseMembership.objects.filter(disease='PC', field_name='psa').exists()
+
+
+# ---------------------------------------------------------------------------
+# Alias / disposition resolution
+# ---------------------------------------------------------------------------
+
+def test_diagnosis_aliases_follow_reviewed_clarifications(taxonomy):
+    cases = {
+        'Plasma Cell Myeloma': 'dx-mm',
+        'Plasma cell myeloma/plasmacytoma': 'dx-pcn',
+        'Smoldering myeloma': 'dx-smm',
+        'Asymptomatic multiple myeloma': 'dx-smm',
+        'Indolent multiple myeloma': 'dx-smm',
+        'Solitary osseous myeloma': 'dx-sbp',
+        'Waldenstrom macroglobulinemia': 'dx-lpl',
+        'Extranodal marginal zone B-cell lymphoma of mucosa-associated lymphoid tissue (MALT-lymphoma)': 'dx-mzl',
+        'Malignant lymphoma - small lymphocytic': 'dx-sll',
+        'Ductal carcinoma in situ of right breast': 'dx-breast',
+        'Lobular carcinoma in situ of left breast': 'dx-breast',
+        'Follicular lymphoma grade 3b': 'dx-flbcl',
+        'Myeloma-associated amyloidosis': 'dx-al',
+        'Monoclonal B-cell lymphocytosis chronic lymphocytic leukemia-type': 'dx-mbl',
+    }
+    for name, expected in cases.items():
+        disease = disease_taxonomy.resolve_diagnosis(name)
+        assert disease is not None, name
+        assert disease.taxonomy_code == expected, name
+
+    # Case and whitespace folding, while the accepted display spelling remains.
+    alias = DiseaseAlias.objects.get(namespace='diagnosis', normalized_name='multiple myeloma')
+    assert alias.name == 'Multiple Myeloma'
+    assert disease_taxonomy.resolve_diagnosis('  multiple   MYELOMA ') == _disease_by_taxonomy('dx-mm')
+
+    # The original source spelling/subtype is retained on the alias row.
+    dcis = DiseaseAlias.objects.get(
+        namespace='diagnosis',
+        normalized_name='ductal carcinoma in situ of right breast',
+    )
+    assert dcis.name == 'Ductal carcinoma in situ of right breast'
+
+
+def test_context_only_other_and_needs_review_never_become_diagnoses(taxonomy):
+    non_diagnoses = {
+        'Myeloma kidney': ('context_only', 'dx-mm'),
+        'Hypogammaglobulinemia due to multiple myeloma': ('context_only', 'dx-mm'),
+        'History of multiple myeloma': ('context_only', 'dx-mm'),
+        'Hx of multiple myeloma': ('context_only', 'dx-mm'),
+        'History of malignant neoplasm of breast': ('context_only', 'dx-breast'),
+        'History of ductal carcinoma in situ of breast': ('context_only', 'dx-breast'),
+        'Family history of multiple myeloma': ('context_only', None),
+        'Family history of breast cancer': ('context_only', None),
+        'Estrogen receptor positive tumor': ('context_only', None),
+        'Diffuse large B-cell lymphoma.activated B-cell subtype [Likelihood] in Tissue': (
+            'context_only', None,
+        ),
+        'Osteosclerotic myeloma': ('other', None),
+        'Amyloidosis': ('other', None),
+        'MBL': ('needs_review', None),
+        'Unknown installation diagnosis': ('other', None),
+    }
+    for name, (disposition, fallback) in non_diagnoses.items():
+        assert disease_taxonomy.resolve_diagnosis(name) is None, name
+        assert disease_taxonomy.disposition(name) == disposition, name
+        assert disease_taxonomy.fallback_target(name) == fallback, name
+        if fallback:
+            assert _disease_by_taxonomy(fallback).taxonomy_code == fallback
+        assert not DiseaseAlias.objects.filter(
+            namespace='diagnosis',
+            normalized_name=disease_taxonomy.normalize_name(name),
+        ).exists()
+
+
+def test_dx_keys_and_acronyms_resolve_and_unknown_preserves_nothing(taxonomy):
+    assert disease_taxonomy.resolve_diagnosis('dx-flbcl') == _disease_by_taxonomy('dx-flbcl')
+    assert disease_taxonomy.resolve_diagnosis('FLBCL') == _disease_by_taxonomy('dx-flbcl')
+    assert disease_taxonomy.resolve_diagnosis('MZL') == _disease_by_taxonomy('dx-mzl')
+    assert disease_taxonomy.resolve_diagnosis('MM') == _disease_by_taxonomy('dx-mm')
+
+    before = DiseaseAlias.objects.count()
+    assert disease_taxonomy.resolve_diagnosis('Some newly invented diagnosis') is None
+    assert DiseaseAlias.objects.count() == before
+    assert disease_taxonomy.disposition('Some newly invented diagnosis') == 'other'
+
+
+def test_installation_specific_disease_resolution(taxonomy):
+    assert disease_taxonomy.installation_category('Prostate Cancer') == 'PC'
+    assert disease_taxonomy.disposition('Prostate Cancer') == 'other'
+    assert disease_taxonomy.resolve_diagnosis('Prostate Cancer') is None
+    assert disease_taxonomy.installation_category('Acute myeloid leukemia, disease') == 'LEU'
+
+
+def test_terminology_resolution_uses_corrected_codes_only(taxonomy):
+    for legacy_wrong in ('C2987', 'C4872', 'C5105'):
+        assert disease_taxonomy.resolve_terminology_code(legacy_wrong) is None
+    assert disease_taxonomy.resolve_terminology_code('C3163').code == 'C2987'
+    assert disease_taxonomy.resolve_terminology_code('C7377').code == 'C4872'
+    assert disease_taxonomy.resolve_terminology_code('C2955').code == 'C5105'
+    assert disease_taxonomy.resolve_terminology_code('C4665').taxonomy_code == 'dx-pcn'
+    assert disease_taxonomy.resolve_terminology_code('C3457').taxonomy_code == 'dx-bcl-nos'
+    # Local residual codes are not clinical terminology mappings.
+    assert disease_taxonomy.resolve_terminology_code('LOCAL-LBCL-NOS') is None
+    assert disease_taxonomy.resolve_terminology_code('MCL') is None
+
+
+# ---------------------------------------------------------------------------
+# Audit command
+# ---------------------------------------------------------------------------
+
+def _audit():
+    return call_command('audit_disease_taxonomy', stdout=StringIO())
+
+
+def test_audit_passes_on_reviewed_seed(taxonomy):
+    DiseaseCategoryMapping.objects.create(disease_name='Multiple Myeloma', category='MM')
+    _audit()
+
+
+def test_audit_fails_for_uncovered_mapping_row(taxonomy):
+    DiseaseCategoryMapping.objects.create(disease_name='Brand New Unmapped', category='Other')
+    with pytest.raises(CommandError, match='no crosswalk disposition'):
+        _audit()
+
+
+def test_audit_fails_for_missing_diagnosis_alias(taxonomy):
+    DiseaseAlias.objects.filter(
+        namespace='diagnosis', normalized_name='follicular lymphoma',
+    ).delete()
+    with pytest.raises(CommandError, match='Missing/incorrect diagnosis alias'):
+        _audit()
+
+
+def test_audit_fails_for_wrong_legacy_terminology_alias(taxonomy):
+    DiseaseAlias.objects.create(
+        namespace='terminology', name='C2987', normalized_name='c2987',
+        disease=Disease.objects.get(code='C2987'), provenance='test',
+    )
+    with pytest.raises(CommandError, match='must not be a clinical terminology alias'):
+        _audit()
+
+
+def test_audit_fails_for_non_diagnosis_alias(taxonomy):
+    DiseaseAlias.objects.create(
+        namespace='diagnosis', name='Myeloma kidney', normalized_name='myeloma kidney',
+        disease=_disease_by_taxonomy('dx-mm'), provenance='test',
+    )
+    with pytest.raises(CommandError, match='is a diagnosis alias'):
+        _audit()
