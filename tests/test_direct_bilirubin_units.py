@@ -248,7 +248,7 @@ def test_projection_carries_the_reported_unit_not_the_recipe_default():
     assert row.unit_concept_id is None
 
 
-def test_projection_without_a_usable_unit_stays_pending():
+def test_projection_without_a_usable_unit_stays_pending(caplog):
     person = PersonFactory()
     from omop_core.models import PatientRecord
     record, _ = PatientRecord.objects.get_or_create(person=person)
@@ -273,6 +273,8 @@ def test_projection_without_a_usable_unit_stays_pending():
     )
 
     assert not Measurement.objects.filter(person=person).exists()
+    # The warning has to say which field is stuck (#3421).
+    assert units.UNIT_FIELD in caplog.text
 
 
 def test_the_alias_is_not_a_client_write_target():

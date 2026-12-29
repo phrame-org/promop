@@ -64,7 +64,9 @@ _AXIS_POSTFIX_RE = re.compile(
 _SIGNED_POSITIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*\+')
 _SIGNED_NEGATIVE_RE = re.compile(r'\b(?:er|pr|her2)\s*-(?!\w)')
 _TRAILING_PAREN_RE = re.compile(r'\s*\([^()]*\)\s*$')
-_TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
+# Read with `rstrip`: the pattern `[.!?]+$` gave the same answers but took time
+# with the square of the length (#3421).
+_TERMINAL_PUNCT = '.!?'
 
 _LOW_ALIASES = frozenset({
     'low positive',
@@ -159,7 +161,7 @@ def _her2_low_key(folded: str) -> str:
 
 def _is_her2_low(folded: str) -> bool:
     for candidate in (folded, _TRAILING_PAREN_RE.sub('', folded)):
-        candidate = _TERMINAL_PUNCT_RE.sub('', candidate.strip()).strip()
+        candidate = candidate.strip().rstrip(_TERMINAL_PUNCT).strip()
         if _her2_low_key(candidate) in _HER2_LOW_ALIASES:
             return True
     return False
@@ -168,7 +170,7 @@ def _is_her2_low(folded: str) -> bool:
 def _strip_qualifier(folded: str) -> str:
     """Drop a trailing parenthetical assay qualifier for exact label checks."""
     cleaned = _TRAILING_PAREN_RE.sub('', folded.strip())
-    return _TERMINAL_PUNCT_RE.sub('', cleaned).strip()
+    return cleaned.rstrip(_TERMINAL_PUNCT).strip()
 
 
 def _canonical_from_axis_text(folded: str, kind: str | None) -> str | None:
@@ -266,7 +268,7 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     text = raw.strip()
     if not text:
         return None
-    folded = _TERMINAL_PUNCT_RE.sub('', _folded(text).strip()).strip()
+    folded = _folded(text).strip().rstrip(_TERMINAL_PUNCT).strip()
     if ';' in folded:
         # Mixed report text is preserved, not guessed.
         return text.title()

@@ -12,7 +12,9 @@ import time
 
 import pytest
 
-from omop_core.services import multi_answer, receptor_status, stage_labels
+from omop_core.services import (
+    multi_answer, receptor_status, receptor_status_legacy, stage_labels,
+)
 
 
 def strings(alphabet, longest):
@@ -80,6 +82,14 @@ def test_terminal_punctuation_is_dropped_as_before():
         assert text.rstrip(receptor_status._TERMINAL_PUNCT) == re.sub(r'[.!?]+$', '', text), repr(raw)
 
 
+def test_the_legacy_qualifier_is_stripped_as_before():
+    trailing_paren = receptor_status_legacy._TRAILING_PAREN_RE
+    for raw in strings(['.', '?', ' ', '\n', 'a', '(', ')'], 6):
+        cleaned = trailing_paren.sub('', raw.strip())
+        expected = re.sub(r'[.!?]+$', '', cleaned).strip()
+        assert receptor_status_legacy._strip_qualifier(raw) == expected, repr(raw)
+
+
 def test_an_imported_answer_is_read_as_before():
     for raw in strings([':', ' ', '\n', 'CD5', 'positive', 'NEG'], 6):
         # An empty answer is None before the imported form is looked at.
@@ -94,8 +104,10 @@ def test_an_imported_answer_is_read_as_before():
     (stage_labels.normalise_stage_label, 'x' + '(event)' * 15_000),
     (receptor_status.normalize_receptor_status, 'x' + '!' * 100_000 + 'x'),
     (receptor_status.normalize_receptor_status, '(' * 50_000 + 'x' + ')' * 50_000),
+    (receptor_status_legacy.normalize_receptor_status, 'x' + '!' * 100_000 + 'x'),
     (multi_answer._answer, '9:' + ' ' * 100_000 + 'a\nb'),
-], ids=['stage-spaces', 'stage-openers', 'stage-tags', 'receptor-marks', 'receptor-nesting', 'answer-spaces'])
+], ids=['stage-spaces', 'stage-openers', 'stage-tags', 'receptor-marks', 'receptor-nesting',
+        'legacy-receptor-marks', 'answer-spaces'])
 def test_a_crafted_value_is_read_quickly(read, crafted):
     # The replaced versions took 0.1 to 0.6 s for 8,000 characters, and four
     # times that for each doubling.
