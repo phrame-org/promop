@@ -44,11 +44,11 @@ logger = logging.getLogger(__name__)
 
 # The source vocabulary each upload device's codes are mapped under.
 DEVICE_VOCABULARY = {'apple': 'Apple', 'garmin': 'Garmin', 'android': 'HealthConnect', 'oura': 'Oura',
-                    'whoop': 'Whoop'}
+                    'whoop': 'Whoop', 'watch': 'AppleWatch'}
 VOCABULARY_DEVICE = {vocabulary: device for device, vocabulary in DEVICE_VOCABULARY.items()}
 DEVICE_VOCABULARIES = WEARABLE_DEVICE_VOCABULARIES
 SOURCE_LABELS = {'apple': 'Apple Health', 'garmin': 'Garmin', 'android': 'Health Connect',
-                 'oura': 'Oura Ring', 'whoop': 'WHOOP'}
+                 'oura': 'Oura Ring', 'whoop': 'WHOOP', 'watch': 'Apple Watch'}
 
 # Oura's codes are the metric key behind a prefix. A bare ``steps`` is Garmin's,
 # and a person who held one spelling under two device vocabularies would have
@@ -56,6 +56,10 @@ SOURCE_LABELS = {'apple': 'Apple Health', 'garmin': 'Garmin', 'android': 'Health
 OURA_CODE_PREFIX = 'oura_'
 # WHOOP's likewise, for the same reason.
 WHOOP_CODE_PREFIX = 'whoop_'
+# An Apple Watch's too (#3390). Its records arrive through Apple Health under
+# the HealthKit identifiers the rest of the store is filed under, so the watch's
+# own days need a spelling of their own to be a device's.
+WATCH_CODE_PREFIX = 'watch_'
 
 NO_MATCHING_CONCEPT_ID = 0
 ORIGIN_SYSTEM = 'wearable-import'
@@ -92,6 +96,9 @@ HEALTH_CONNECT_CODES = {
     'sleep_rem_duration': 'SleepSessionRecord#rem',
     'sleep_deep_duration': 'SleepSessionRecord#deep',
     'sleep_light_duration': 'SleepSessionRecord#light',
+    'sleep_awake': 'SleepSessionRecord#awake',
+    'sleep_time_in_bed': 'SleepSessionRecord#in_bed',
+    'sleep_efficiency': 'SleepSessionRecord#efficiency',
     'workout_minutes': 'ExerciseSessionRecord#minutes',
     'workout_count': 'ExerciseSessionRecord#count',
 }
@@ -147,6 +154,8 @@ def device_codes(device_type, metric_keys) -> dict:
         codes = {metric: OURA_CODE_PREFIX + metric for metric in metric_keys}
     elif device_type == 'whoop':
         codes = {metric: WHOOP_CODE_PREFIX + metric for metric in metric_keys}
+    elif device_type == 'watch':
+        codes = {metric: WATCH_CODE_PREFIX + metric for metric in metric_keys}
     elif device_type == 'apple':
         apple = _apple_codes()
         codes = {metric: apple[metric] for metric in metric_keys if metric in apple}
@@ -380,6 +389,8 @@ def _metric_of(vocabulary, source_code, apple, health_connect, mapping_metrics) 
         return source_code.removeprefix(WHOOP_CODE_PREFIX)
     if vocabulary == 'Apple':
         return apple.get(source_code, '')
+    if vocabulary == 'AppleWatch':
+        return source_code.removeprefix(WATCH_CODE_PREFIX)
     return mapping_metrics.get(source_code) or health_connect.get(source_code, '')
 
 

@@ -40,7 +40,7 @@ import re
 import time
 from datetime import date, timedelta
 
-from omop_core.services.wearable_parsers import WearableSample
+from omop_core.services.wearable_parsers import WearableSample, sleep_efficiency_pct
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,8 @@ SYNC_BUDGET_SECONDS = 15.0
 # sleep allows 31 and the HRV and VO2 max endpoints state none. One chunk size
 # for every ranged call stays inside all of them.
 CHUNK_DAYS = 28
+# Activities asked for per chunk: three a day for 28 days is 84.
+ACTIVITIES_PER_CHUNK = 100
 
 # Garmin Connect has nothing older, and date arithmetic near date.min overflows.
 EARLIEST_END_DATE = date(2005, 1, 1)
@@ -134,14 +136,17 @@ def clean_range(days, end_date, today):
     return end - timedelta(days=days - 1), end
 
 
-def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monotonic):
+def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monotonic, sessions=None):
     """Daily samples for ``start`` to ``end`` inclusive, and what could not be read.
 
     Returns ``(samples, failed)``: one sample per metric and day, and the names
-    of the optional data sets (``'hrv'``, ``'sleep'``, ``'vo2_max'``) Garmin did
+    of the optional data sets (``'hrv'``, ``'sleep'``, ``'vo2_max'``, ``'body'``, ``'workouts'``) Garmin did
     not return. The daily summaries are the body of the sync, so a failure there
     raises; so does a rejected key or a rate limit from any call, because
     carrying on would only repeat it.
+
+    ``sessions``: a list the individual activities are added to, as
+    ``workouts.WorkoutDraft`` rows, for the caller to store.
     """
     try:
         import requests
@@ -203,11 +208,23 @@ def fetch_daily_samples(api_key, start, end, *, session=None, clock=time.monoton
 
         _read_summaries(read(client.get_daily_summaries, start, end), keep)
 
+        def search_activities(chunk_start, chunk_end):
+            return client.search_activities(start_date=chunk_start, end_date=chunk_end,
+                                            limit=ACTIVITIES_PER_CHUNK)
+
+        def read_workouts(payload, keep):
+            _read_workouts(payload, keep)
+            if sessions is not None:
+                from omop_core.services import workouts
+                sessions.extend(workouts.from_garmin(payload))
+
         failed = []
         optional = (
             ('hrv', client.get_daily_hrv_summaries, _read_hrv),
             ('sleep', client.get_daily_sleep_summaries, _read_sleep),
             ('vo2_max', client.get_daily_vo2_max, _read_vo2_max),
+            ('body', client.get_weight_measurements, _read_body),
+            ('workouts', search_activities, read_workouts),
         )
         for name, call, parse in optional:
             try:
@@ -359,6 +376,19 @@ def _read_sleep(payload, keep):
                             ('sleep_awake', 'awakeSleepSeconds')):
             stage = _positive(record.get(key))
             keep(metric, record.get('calendarDate'), None if stage is None else stage / 3600.0)
+        # Garmin gives no efficiency: time asleep over time in bed (asleep + awake) (#3307).
+        keep('sleep_efficiency', record.get('calendarDate'),
+             sleep_efficiency_pct(seconds, _positive(record.get('awakeSleepSeconds'))))
+        # The night's skin temperature against the wearer's own baseline, where the
+        # watch measures it (#3375): a difference in degrees Celsius, 0 and negative
+        # included. The name is the one Connect's sleep data carries beside
+        # ``skinTempDataExists``; it has not been seen on this endpoint, and a night
+        # without it is no figure. Every other figure here treats Garmin's 0 as
+        # "nothing measured"; this one cannot, so a 0 counts only where Garmin
+        # says the night was measured.
+        measured, change = record.get('skinTempDataExists'), record.get('avgSkinTempDeviationC')
+        if measured is True or (measured is None and change != 0):
+            keep('skin_temperature_deviation', record.get('calendarDate'), change)
 
 
 def _read_vo2_max(payload, keep):
@@ -372,3 +402,50 @@ def _read_vo2_max(payload, keep):
             if value is not None:
                 keep('vo2_max', entry.get('calendarDate'), value)
                 break
+
+
+def _read_body(payload, keep):
+    """``/weight-service/weight/range``: what a body-composition scale reports (#3048).
+
+    Fat and water are percentages; muscle and bone mass arrive in grams and are
+    kept in kilograms, the unit their LOINC codes take (as the push reader does).
+    A day's weigh-ins are many (``allWeightMetrics``, or one ``dateWeightList``
+    entry each) and the latest one holding a figure stands for the day. Not
+    verified against a live account: a field this does not find is no figure.
+    """
+    if not isinstance(payload, dict):
+        return
+    entries = [e for e in payload.get('dateWeightList') or () if isinstance(e, dict)]
+    for summary in payload.get('dailyWeightSummaries') or ():
+        if isinstance(summary, dict):
+            entries.extend(e for e in summary.get('allWeightMetrics') or () if isinstance(e, dict))
+    # Oldest first, so the latest weigh-in's figure is the one kept.
+    entries.sort(key=lambda e: _number(e.get('timestampGMT') or e.get('date')) or 0)
+    for entry in entries:
+        day = entry.get('calendarDate')
+        keep('body_fat_pct', day, _positive(entry.get('bodyFat')))
+        keep('body_water_pct', day, _positive(entry.get('bodyWater')))
+        for metric, key in (('body_muscle_mass', 'muscleMass'), ('body_bone_mass', 'boneMass')):
+            grams = _positive(entry.get(key))
+            keep(metric, day, None if grams is None else grams / 1000.0)
+
+
+def _read_workouts(payload, keep):
+    """``/activitylist-service/activities/search/activities``: recorded activities (#3048).
+
+    A day's workout minutes are the sum of its activities' durations (an
+    activity of more than 12 hours is a wrong clock, not a workout), on the
+    day it started, as the push reader counts them. One page of
+    ``ACTIVITIES_PER_CHUNK`` per chunk. Not verified against a live account.
+    """
+    minutes = {}
+    for activity in payload if isinstance(payload, list) else ():
+        if not isinstance(activity, dict):
+            continue
+        seconds = _positive(activity.get('duration'))
+        started = activity.get('startTimeLocal')
+        day = _day(started[:10]) if isinstance(started, str) else None
+        if seconds is not None and seconds <= 12 * 3600 and day is not None:
+            minutes[day] = minutes.get(day, 0.0) + seconds / 60.0
+    for day, total in minutes.items():
+        keep('workout_minutes', day.isoformat(), total)

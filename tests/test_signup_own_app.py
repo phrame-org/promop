@@ -42,7 +42,7 @@ def test_own_app_signup_gets_a_link_to_promop_not_the_phr_portal(settings, mailo
     message = mailoutbox[-1]
     assert _link(mailoutbox).startswith("https://promop.test/verify-email?token=")
     assert "HealthKey" not in message.body and "HealthKey" not in message.subject
-    assert message.body.rstrip().endswith("— The PROMOP team")
+    assert message.body.rstrip().endswith("— The PHRAME Team")
 
 
 def test_signup_without_the_flag_still_goes_to_the_phr_portal(settings, mailoutbox):

@@ -134,8 +134,9 @@ def test_the_consent_url_carries_the_pkce_challenge_the_scopes_and_no_secret():
     assert params['client_id'] == CLIENT_ID
     assert params['response_type'] == 'code'
     assert params['redirect_uri'] == 'https://promop.example.test/api/v1/oura/oauth/callback/'
-    # ``personal`` is asked for the profile's height alone (#3048).
-    assert params['scope'] == oo.SCOPES and {'workout', 'personal'} <= set(params['scope'].split())
+    # The profile is not read, so ``personal`` is not asked for.
+    assert params['scope'] == oo.SCOPES and 'workout' in params['scope'].split()
+    assert 'personal' not in params['scope'].split()
     assert params['state'] == state and params['code_challenge_method'] == 'S256'
     verifier = oo.read_state(state).verifier
     expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
@@ -312,7 +313,7 @@ def test_each_kind_is_read_from_its_endpoint_with_the_bearer_token_and_the_range
     urls = [call.url for call in session.calls]
     assert urls == [f'https://api.ouraring.com/v2/usercollection/{path}'
                     for path in ('daily_activity', 'sleep', 'daily_spo2', 'vO2_max',
-                                 'workout', 'personal_info', 'heartrate')]
+                                 'daily_readiness', 'workout', 'heartrate')]
     first = session.calls[0]
     assert first.method == 'GET' and first.headers['Authorization'] == f'Bearer {ACCESS}'
     assert first.headers['User-Agent'] and first.allow_redirects is False
@@ -323,7 +324,7 @@ def test_each_kind_is_read_from_its_endpoint_with_the_bearer_token_and_the_range
 
 
 def test_pages_are_followed_by_next_token():
-    session = FakeSession(page([{'n': 1}], 'tok-2'), page([{'n': 2}], None), page(), page(), page(), page(), page(), page())
+    session = FakeSession(page([{'n': 1}], 'tok-2'), page([{'n': 2}], None), page(), page(), page(), page(), page(), page(), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     assert [d['n'] for d in fetched.documents['activity']] == [1, 2]
     assert 'next_token' not in session.calls[0].params
@@ -332,14 +333,14 @@ def test_pages_are_followed_by_next_token():
 
 
 def test_a_kind_oura_refuses_is_reported_and_the_rest_are_kept():
-    session = FakeSession(page([{'day': '2026-11-02'}]), FakeResponse(403), page(), FakeResponse(403), page(), page(), page())
+    session = FakeSession(page([{'day': '2026-11-02'}]), FakeResponse(403), page(), FakeResponse(403), page(), page(), page(), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     assert fetched.unavailable == ['sleep', 'vo2']
     assert fetched.documents['activity'] and fetched.documents['sleep'] == []
 
 
 def test_refused_for_every_kind_is_no_access():
-    session = FakeSession(*[FakeResponse(403)] * 4)
+    session = FakeSession(*[FakeResponse(403)] * 5)
     with pytest.raises(oo.OuraOAuthError) as error:
         oo.fetch_days(ACCESS, START, END, session=session)
     assert (error.value.message, error.value.status) == (oo.NO_ACCESS, 409)
@@ -368,7 +369,7 @@ def test_an_answer_that_is_not_a_page_is_unexpected(body):
 
 
 def test_the_read_stops_starting_calls_when_its_budget_is_spent():
-    ticks = iter([0, 0, 100, 100, 100])
+    ticks = iter([0, 0, 100, 100, 100, 100])
     session = FakeSession(page([{'day': '2026-11-02'}]))
     fetched = oo.fetch_days(ACCESS, START, END, session=session, clock=lambda: next(ticks))
     assert len(session.calls) == 1 and fetched.incomplete
@@ -388,17 +389,17 @@ def test_the_default_budget_leaves_room_for_the_write_under_a_30_second_server()
 
 def test_pages_that_never_end_are_cut_off_and_said_so():
     session = FakeSession(*[page([{'n': 1}], 'again')] * oo.MAX_PAGES_PER_ENDPOINT,
-                          page(), page(), page())
+                          page(), page(), page(), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
     assert fetched.incomplete and len(fetched.documents['activity']) == oo.MAX_PAGES_PER_ENDPOINT
 
 
 def test_a_session_it_made_is_closed_and_one_it_was_given_is_not(monkeypatch):
-    made = FakeSession(page(), page(), page(), page(), page(), page(), page())
+    made = FakeSession(page(), page(), page(), page(), page(), page(), page(), page())
     monkeypatch.setattr(oo, '_session', lambda: made)
     oo.fetch_days(ACCESS, START, END)
     assert made.closed
-    given = FakeSession(page(), page(), page(), page(), page(), page(), page())
+    given = FakeSession(page(), page(), page(), page(), page(), page(), page(), page())
     oo.fetch_days(ACCESS, START, END, session=given)
     assert not given.closed
 
@@ -418,7 +419,7 @@ def test_the_heart_rate_read_reaches_back_to_the_day_the_last_sync_ended_on():
     start, end = date(2026, 10, 1), date(2026, 11, 3)
 
     def first_day(synced_through):
-        session = FakeSession(page(), page(), page(), page(), page(), page(), page())
+        session = FakeSession(page(), page(), page(), page(), page(), page(), page(), page())
         oo.fetch_days(ACCESS, start, end, session=session, synced_through=synced_through)
         return session.calls[-1].params['start_datetime'][:10]
 
@@ -454,7 +455,7 @@ def test_the_apis_documents_become_the_same_days_an_export_gives():
     })
     by_metric = {s.metric_key: s.value for s in samples}
     assert by_metric == {
-        'steps': 8200, 'active_minutes': 30, 'active_energy': 410,
+        'steps': 8200, 'active_energy': 410,
         # Two sessions added; the night's own figures, not the nap's.
         'sleep_duration': 7.5, 'hrv_rmssd': 52, 'resting_hr': 48, 'respiratory_rate': 14.5,
         'spo2': 97.4, 'vo2_max': 38}
@@ -482,29 +483,28 @@ def test_a_day_repeated_in_the_documents_is_the_later_one():
 
 # ── Workouts and the profile's height (#3048) ────────────────────────────────
 
-def test_workouts_and_the_profiles_height_are_read_after_the_rest_and_only_the_height_is_kept():
+def test_workouts_are_read_after_the_rest():
     workouts = [{'day': '2026-11-02', 'start_datetime': '2026-11-02T08:00:00+00:00',
                  'end_datetime': '2026-11-02T08:45:00+00:00'}]
-    profile = FakeResponse(200, {'id': 'x', 'age': 50, 'weight': 80, 'height': 1.8, 'email': 'a@example.test'})
-    session = FakeSession(page(), page(), page(), page(), page(workouts), profile, page())
+    session = FakeSession(page(), page(), page(), page(), page(), page(workouts), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
-    assert session.calls[4].params == {'start_date': '2026-11-01', 'end_date': '2026-11-04'}
-    assert session.calls[5].url.endswith('/personal_info')
+    assert session.calls[5].params == {'start_date': '2026-11-01', 'end_date': '2026-11-04'}
+    assert not any(call.url.endswith('/personal_info') for call in session.calls)
     assert fetched.documents['workout'] == workouts
-    assert fetched.documents['personal'] == [{'height': 1.8}]
+    assert 'personal' not in fetched.documents
     assert fetched.optional_refused == []
 
 
-def test_refused_workouts_or_profile_hold_nothing_back():
-    # A connection made before these scopes were asked for.
-    session = FakeSession(page(), page(), page(), page(), FakeResponse(401), FakeResponse(403), page())
+def test_refused_workouts_hold_nothing_back():
+    # A connection made before this scope was asked for.
+    session = FakeSession(page(), page(), page(), page(), page(), FakeResponse(401), page())
     fetched = oo.fetch_days(ACCESS, START, END, session=session)
-    assert fetched.optional_refused == ['workout', 'personal']
+    assert fetched.optional_refused == ['workout']
     assert fetched.unavailable == [] and not fetched.incomplete
-    assert fetched.documents['workout'] == [] and fetched.documents['personal'] == []
+    assert fetched.documents['workout'] == []
 
 
-def test_workouts_and_height_become_day_values():
+def test_workouts_become_day_values():
     from datetime import date
     samples = samples_from_documents({
         'workout': [
@@ -513,13 +513,13 @@ def test_workouts_and_height_become_day_values():
             {'day': '2026-11-02', 'start_datetime': '2026-11-02T17:00:00+00:00', 'end_datetime': '2026-11-04T17:30:00+00:00'},
             {'day': '2026-11-02', 'start_datetime': 'junk', 'end_datetime': None},
         ],
-        'personal': [{'height': 1.8}],
+        'personal': [{'height': 1.8}],     # a profile is no longer read
     }, today=date(2026, 11, 5))
     got = {(s.metric_key, s.date.isoformat()): s.value for s in samples}
-    assert got == {('workout_minutes', '2026-11-02'): 75.0, ('height', '2026-11-05'): 180.0}
+    assert got == {('workout_minutes', '2026-11-02'): 75.0}
 
 
-def test_time_in_bed_is_added_over_the_sessions_and_latency_is_the_main_sleeps():
+def test_time_in_bed_is_added_over_the_sessions():
     samples = samples_from_documents({'sleep': [
         {'day': '2026-11-02', 'type': 'long_sleep', 'total_sleep_duration': 25200, 'time_in_bed': 28800, 'latency': 600},
         {'day': '2026-11-02', 'type': 'late_nap', 'total_sleep_duration': 1800, 'time_in_bed': 3600, 'latency': 120},
@@ -527,15 +527,14 @@ def test_time_in_bed_is_added_over_the_sessions_and_latency_is_the_main_sleeps()
     ]})
     got = {(s.metric_key, s.date.isoformat()): s.value for s in samples}
     assert got[('sleep_time_in_bed', '2026-11-02')] == 9.0
-    assert got[('sleep_latency', '2026-11-02')] == 10.0
-    # Oura's 0 is "no figure", not falling asleep at once.
-    assert ('sleep_latency', '2026-11-03') not in got and ('sleep_time_in_bed', '2026-11-03') not in got
+    assert ('sleep_latency', '2026-11-02') not in got
+    assert ('sleep_time_in_bed', '2026-11-03') not in got
 
 
 def test_an_oura_error_on_workouts_is_not_a_refusal_and_costs_only_them():
     # Not "connect again": a 400 or an outage is Oura's, not a missing permission.
     for status in (400, 422, 500):
-        session = FakeSession(page(), page(), page(), page(), FakeResponse(status), page(), page())
+        session = FakeSession(page(), page(), page(), page(), page(), FakeResponse(status), page(), page())
         fetched = oo.fetch_days(ACCESS, START, END, session=session)
         assert fetched.optional_refused == [] and not fetched.incomplete, status
         assert fetched.documents['workout'] == []
@@ -543,9 +542,9 @@ def test_an_oura_error_on_workouts_is_not_a_refusal_and_costs_only_them():
 
 def test_workouts_cut_short_by_the_budget_leave_the_window_to_be_read_again():
     # Workouts cover the whole window: counted as synced, its older days would never be read.
-    session = FakeSession(page(), page(), page(), page(), page(), page(), page())
-    # The budget runs out once the four required kinds have been read.
+    session = FakeSession(page(), page(), page(), page(), page(), page(), page(), page())
+    # The budget runs out once the five required kinds have been read.
     fetched = oo.fetch_days(ACCESS, START, END, session=session, deadline=50,
-                            clock=lambda: 100 if len(session.calls) >= 4 else 0)
-    assert len(session.calls) == 4
+                            clock=lambda: 100 if len(session.calls) >= 5 else 0)
+    assert len(session.calls) == 5
     assert fetched.incomplete and fetched.documents['workout'] == []

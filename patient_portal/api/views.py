@@ -1393,6 +1393,15 @@ def _delete_omop_clinical_rows(person):
     delete_omop_clinical_rows(person)
 
 
+class WorkoutInsightsThrottle(UserRateThrottle):
+    """Workout tips, per signed-in user. A read can start a paid request to
+    Claude, and a tab that is open asks one to four times (it asks again while
+    a note is being written), so this is generous for a person reading records
+    and small for anything walking them."""
+    scope = 'workout_insights'
+    rate = '120/hour'
+
+
 class GarminSyncThrottle(UserRateThrottle):
     """Garmin Connect syncs, per signed-in user. Every attempt is a call to
     Garmin with a key the caller typed, so the bucket is small: enough for a
@@ -5479,6 +5488,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
         from omop_core.services import wearable_rows as device_rows
         from omop_core.services.mappings import (
             WEARABLE_ARTIFACT_BOUNDS,
+            WEARABLE_DEVICE_ONLY_UNITS,
             WEARABLE_PHONE_UNITS,
             WEARABLE_TYPE_CONCEPT_ID,
         )
@@ -5565,6 +5575,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'basal_energy': 'kcal',
             'body_mass': 'kg',
             **WEARABLE_PHONE_UNITS,
+            **WEARABLE_DEVICE_ONLY_UNITS,
+            'sleep_efficiency': '%',
+            'total_energy': 'kcal',
+            'skin_temperature_deviation': 'Cel',
             'sleep_awake': 'h',
             'hr_24h_mean': '/min',
             'hr_24h_max': '/min',
@@ -5574,8 +5588,6 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             'body_fat_pct': '%',
             'bp_systolic': 'mm[Hg]',
             'bp_diastolic': 'mm[Hg]',
-            'activity_time': 'min',
-            'sleep_latency': 'min',
             'sleep_time_in_bed': 'h',
             'body_water_pct': '%',
             'body_muscle_mass': 'kg',
@@ -5933,6 +5945,12 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                     named[entry['metric']].add(_date.fromisoformat(str(entry.get('date'))))
                 except ValueError:
                     continue
+        # A night's efficiency has no row of its own: it is worked out from the
+        # night's rows, so deleting any of its values closes the night's sleep too,
+        # or the next span would write the figure back (#3309).
+        for metric in ('sleep_awake', 'sleep_time_in_bed', 'sleep_efficiency'):
+            if metric in named:
+                named['sleep_night_asleep'] |= named[metric]
         for metric_key, days in named.items():
             OpenWearablesDay.objects.filter(
                 connection__person=person, device_type=upload.device_type,
@@ -6052,7 +6070,8 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                 api_key = garmin_connect.clean_api_key(sent)
             start, end = garmin_connect.clean_range(
                 body.get('days'), body.get('end_date'), timezone.now().date())
-            samples, failed = garmin_connect.fetch_daily_samples(api_key, start, end)
+            sessions = []
+            samples, failed = garmin_connect.fetch_daily_samples(api_key, start, end, sessions=sessions)
         except garmin_connect.GarminSyncError as exc:
             logger.info('garmin_sync_refused person_id=%s status=%s', person.person_id, exc.status)
             payload = {'error': exc.message}
@@ -6078,6 +6097,7 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
             replace_daily=True,
         )
         if response.status_code == 200:
+            _store_workouts(person, sessions)
             response.data.setdefault('replaced', 0)
             response.data.setdefault('unmapped_samples', 0)
             response.data.setdefault('unmapped_metrics', [])
@@ -6287,7 +6307,10 @@ class PatientRecordViewSet(viewsets.ReadOnlyModelViewSet):
                                 "You have read-only access to this patient. Contact a doctor or org admin to delete patient data."
                             )
                             continue
-                    with transaction.atomic():
+                    # Defensive: the helper suppresses the refresh for its own deletes. This outer
+                    # scope also covers the record, Identity and Person deletes below, in case a row
+                    # with a refresh receiver is inserted concurrently or gains a cascade later.
+                    with transaction.atomic(), suppress_patient_record_refresh():
                         # Delete OMOP clinical rows in FK dependency order.
                         _delete_omop_clinical_rows(person)
                         # PatientGroupMembership uses a plain BigIntegerField (no DB FK)
@@ -7288,6 +7311,59 @@ class PatientRecordV1ViewSet(PatientRecordViewSet):
         synced = patient_info.wearable_last_sync_at
         anchor = timezone.localtime(synced).date() if synced else None
         response = Response(wearable_section_summary.summaries(person, patient_info, anchor))
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    @action(detail=True, methods=['get'], url_path='workouts',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission])
+    def workouts(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../workouts/
+
+        The Workouts tab: each recorded activity of the last 90 days (newest
+        first, at most 300) with the device that recorded it, as
+        ``{"workouts": [...]}`` (``omop_core.services.workouts.listing``).
+        Same access as the Wearables section notes.
+        """
+        from omop_core.services import workouts as workout_service
+
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, _patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        response = Response(workout_service.listing(person))
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    @action(detail=True, methods=['get'], url_path='workout-insights',
+            permission_classes=[ScopedTokenPermission, PatientSelfScopePermission],
+            throttle_classes=[UserRateThrottle, WorkoutInsightsThrottle])
+    def workout_insights(self, request: Request, pk: str | None = None) -> Response:
+        """GET .../workout-insights/[?tz=<IANA zone>]
+
+        The tips at the top of the Workouts tab: the pattern of the last 30
+        days of sessions, the last three days, and what to do more of or ease
+        off, written by Claude (``omop_core.services.workout_insights``) as
+        ``{available, pending, insights}``. ``tz`` is the reader's zone, so
+        "today" is theirs; one that is no IANA zone is a 400. Same access as
+        the workout list.
+        """
+        from omop_core.services import workout_insights as insight_service
+
+        if is_machine_request(request) or not is_interactive_session(request):
+            return Response({'detail': 'Only for a person signed in at the page.'},
+                            status=status.HTTP_403_FORBIDDEN)
+        person, patient_info, err = self._resolve_patient_with_auth(request, pk)
+        if err:
+            return err
+        named = request.query_params.get('tz')
+        zone = insight_service.zone_for(named)
+        if named is not None and zone is None:
+            return Response({'tz': 'tz must be an IANA time zone.'}, status=status.HTTP_400_BAD_REQUEST)
+        synced = patient_info.wearable_last_sync_at
+        anchor = timezone.localtime(synced).date() if synced else None
+        response = Response(insight_service.insights(person, patient_info, anchor, zone=zone))
         response['Cache-Control'] = 'no-store'
         return response
 
@@ -9581,6 +9657,18 @@ def _authorize_person_write(request: Request, person: Person) -> Organization | 
         if not can_write_patient(request.user, person.person_id):
             raise PermissionDenied('Access denied.')
     return org
+
+
+def _store_workouts(person, sessions) -> None:
+    """Keep the individual activities a pull from a provider returned, under the patient's lock."""
+    from omop_core.services import workouts as workout_service
+    from patient_portal.consent import record_permitted
+
+    if not sessions or not record_permitted(person):
+        return
+    with transaction.atomic():
+        Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
+        workout_service.store(person, sessions)
 
 
 def _is_admin_actor(request: Request) -> bool:
@@ -18169,6 +18257,43 @@ def field_mapping_export(request):
             request.query_params.get('set') or disease_field_sets.SET_PROFILE)
     response = HttpResponse(text, content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def code_mapping_label_groups_export(request):
+    """One section's label groups as a CSV, one line per label (#3268).
+
+    GET /api/v1/code-mappings/label-groups-export/?section=Unmapped&source=<tab>&queue_sections=1
+
+    Takes the filters the browse takes (tab, search, provenance, organization,
+    Seen, notes, auto-approved, disagreements, source systems) and the group
+    endpoint's ``section``, and writes the groups the grouped queue shows.
+    Reference data only; whoever may read the mapping pages may download it.
+    """
+    if not _can_view_mappings(request.user):
+        return Response({'detail': 'Organization admin access required.'}, status=status.HTTP_403_FORBIDDEN)
+    from django.http import HttpResponse
+    from omop_core.services.athena_mapping_guard import without_icd10_athena_duplicates
+    from omop_core.services.label_group_export import TooManyGroups, to_csv
+    from omop_core.services.mapping_browse import section_filters, visible_rows
+
+    filters = section_filters(request.query_params)
+    section = request.query_params.get('section', 'Unmapped')
+    if section not in filters:
+        return Response({'detail': 'Unknown section.'}, status=status.HTTP_400_BAD_REQUEST)
+    mappings = without_icd10_athena_duplicates(SourceCodeConceptMapping.objects.all())
+    rows = filters[section](visible_rows(mappings, request.query_params, section=section))
+    try:
+        body = to_csv(rows)
+    except TooManyGroups as exc:
+        return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    stamp = timezone.now().strftime('%Y-%m-%d')
+    safe = ''.join(ch if ch.isalnum() else '-' for ch in section.lower())
+    response = HttpResponse(body, content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="label-groups-{safe}-{stamp}.csv"'
     response['Cache-Control'] = 'no-store'
     return response
 

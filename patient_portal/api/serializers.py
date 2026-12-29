@@ -33,6 +33,7 @@ class UserSerializer(serializers.ModelSerializer):
     org_accesses = serializers.SerializerMethodField()
     is_patient = serializers.SerializerMethodField()
     person_id = serializers.SerializerMethodField()
+    own_patient_person_id = serializers.SerializerMethodField()
     effective_roles = serializers.SerializerMethodField()
     patient_delegations = serializers.SerializerMethodField()
     # False means access that depends on the address (a trusted domain) is off
@@ -44,6 +45,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'sub', 'email', 'name', 'is_staff', 'is_superuser',
             'is_org_admin', 'org_accesses', 'is_patient', 'person_id',
+            'own_patient_person_id',
             'effective_roles', 'patient_delegations',
             'must_change_password', 'email_verified',
         ]
@@ -67,6 +69,27 @@ class UserSerializer(serializers.ModelSerializer):
         """The person_id of the patient's own record, or None for non-patients."""
         person = self._patient_person(obj)
         return person.person_id if person else None
+
+    def get_own_patient_person_id(self, obj):
+        """The person_id of this identity's own active PatientUser link, whatever else it is.
+
+        Unlike ``person_id`` (which is null for staff and provider accounts so
+        that routing and ``PatientSelfScopePermission`` keep treating them as
+        providers), this is purely informational: it lets a client such as the
+        PHRAME phone app offer the patient experience for the account's own
+        record. It grants nothing; the endpoints it leads to authorise as before
+        (self-access via ``can_access_patient``). Null when there is no link;
+        nothing is created.
+        """
+        from patient_portal.models import PatientUser
+        if not hasattr(self, '_own_patient_cache'):
+            self._own_patient_cache = {}
+        if obj.pk not in self._own_patient_cache:
+            self._own_patient_cache[obj.pk] = (
+                PatientUser.objects.filter(identity=obj, is_active=True)
+                .values_list('person_id', flat=True).first()
+            )
+        return self._own_patient_cache[obj.pk]
 
     def get_is_org_admin(self, obj):
         return has_org_admin_access(obj)
@@ -192,8 +215,21 @@ class OrganizationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Organization
-        fields = ['id', 'name', 'slug', 'is_active', 'allows_public_aggregated_data', 'allows_patient_signup', 'clinical_unit_system', 'created_at', 'can_manage_access']
+        fields = ['id', 'name', 'slug', 'is_active', 'allows_public_aggregated_data', 'allows_patient_signup', 'allows_patient_only_signup', 'clinical_unit_system', 'created_at', 'can_manage_access']
         read_only_fields = ['id', 'created_at']
+
+    def validate(self, attrs):
+        # A public demo org gives every signup the doctor role; the
+        # patient-only setting must never share an org with it.
+        demo = attrs.get('allows_patient_signup',
+                         getattr(self.instance, 'allows_patient_signup', False))
+        only = attrs.get('allows_patient_only_signup',
+                         getattr(self.instance, 'allows_patient_only_signup', False))
+        if demo and only:
+            raise serializers.ValidationError(
+                'Public demo access and patient-only sign-up cannot both be on.'
+            )
+        return attrs
 
 
 class PatientInvitationSerializer(serializers.ModelSerializer):

@@ -44,6 +44,7 @@ from omop_core.services.field_curation_transfer import (
     TABLES as CURATION_TABLES,
     TransferStats,
     apply_payload,
+    iter_code_mappings,
     read_payload,
 )
 from omop_core.services.instance_copy import (
@@ -57,6 +58,7 @@ from omop_core.mapping.therapy import SOURCE_HEALTHKEY
 from omop_core.services import hkl_duplicates
 from omop_core.services.instance_data import lookup_models
 from omop_core.services.pk import next_pk_batch
+from omop_core.services.source_vocabularies import WEARABLE_SOURCE_VOCABULARIES
 
 Columns = dict[str, Any]
 Key = tuple[Any, ...]
@@ -76,6 +78,17 @@ class LocalConcepts(TypedDict):
     domains: list[Columns]
     classes: list[Columns]
     concepts: list[Columns]
+
+
+class WearablePayload(TypedDict):
+    """What read_wearable_mappings reads, ready for apply_wearable_mappings."""
+    local_concepts: LocalConcepts
+    release_concepts: LocalConcepts
+    code_mappings: list[dict[str, Any]]
+    # Destination unit of each global mapping, by (source vocabulary, source code).
+    units: dict[tuple[str, str], ConceptRef | None]
+    candidates: list[ReferenceRow]
+    axis_variants: list[ReferenceRow]
 
 
 class ReferencePayload(TypedDict):
@@ -197,19 +210,103 @@ def apply_reference(payload: ReferencePayload, prune: bool = False, dry_run: boo
     return stats
 
 
+def read_wearable_mappings(using: str) -> WearablePayload:
+    """Read the Wearables tab's code mappings from using, and the concepts they name.
+
+    The narrow counterpart of read_reference: only the source vocabularies in
+    WEARABLE_SOURCE_VOCABULARIES. Besides the locally minted concepts it carries
+    the release concepts (LOINC, SNOMED, UCUM) the mappings point at, for an
+    instance that has not loaded a vocabulary release: without them every
+    destination would be cleared on arrival.
+    """
+    vocabularies = sorted(WEARABLE_SOURCE_VOCABULARIES)
+    mappings = SourceCodeConceptMapping.objects.using(using).filter(source_vocabulary_id__in=vocabularies)
+    of_mapping = Q(mapping__source_vocabulary_id__in=vocabularies)
+    candidates = list(_read_table(CANDIDATES, using, of_mapping))
+    axis_variants = list(_read_table(AXIS_VARIANTS, using, of_mapping))
+
+    concept_ids: set[int] = set()
+    concept_columns = [f.attname for f in _foreign_keys(SourceCodeConceptMapping) if f.related_model is Concept]
+    for row in mappings.values_list(*concept_columns):
+        concept_ids.update(i for i in row if i)
+    refs = {ref for rows in (candidates, axis_variants) for row in rows for ref in row['concepts'].values() if ref}
+    concepts = list(Concept.objects.using(using).filter(concept_id__in=concept_ids).values())
+    known = {(c['vocabulary_id'], c['concept_code']) for c in concepts}
+    for vocabulary_id, code in refs - known:
+        concepts.extend(Concept.objects.using(using).filter(
+            vocabulary_id=vocabulary_id, concept_code=code).values())
+    local = [c for c in concepts if c['source'] == SOURCE_HEALTHKEY]
+    release = [c for c in concepts if c['source'] != SOURCE_HEALTHKEY]
+
+    unit_ids = {
+        (vocabulary_id, code): unit_id for vocabulary_id, code, unit_id in mappings.filter(
+            organization__isnull=True,
+        ).values_list('source_vocabulary_id', 'source_code', 'destination_unit_concept_id')
+    }
+    unit_refs = concept_refs(using, unit_ids.values())
+    return {
+        'local_concepts': _with_concept_parents(using, local),
+        'release_concepts': _with_concept_parents(using, release),
+        'code_mappings': list(iter_code_mappings(using, vocabularies)),
+        'units': {key: unit_refs.get(unit_id) for key, unit_id in unit_ids.items()},
+        'candidates': candidates,
+        'axis_variants': axis_variants,
+    }
+
+
+def apply_wearable_mappings(payload: WearablePayload, dry_run: bool = False) -> TransferStats:
+    """Write a read_wearable_mappings payload into this database in one transaction.
+
+    Nothing outside the wearable source vocabularies is written, and nothing is
+    deleted but an extra spelling of a code the payload carries.
+    """
+    stats = TransferStats()
+    try:
+        with transaction.atomic():
+            _apply_local_concepts(payload['local_concepts'], stats)
+            _apply_release_concepts(payload['release_concepts'], stats)
+            _merge(stats, apply_payload(
+                {'code_mappings': payload['code_mappings']}, tables=('code_mappings',),
+            ))
+            _apply_units(payload['units'], stats)
+            _apply_table(CANDIDATES, payload['candidates'], stats)
+            _apply_table(AXIS_VARIANTS, payload['axis_variants'], stats)
+            if dry_run:
+                raise _Rollback
+    except _Rollback:
+        pass
+    return stats
+
+
+def _apply_units(units: dict[tuple[str, str], ConceptRef | None], stats: TransferStats) -> None:
+    """Set each global mapping's destination unit, which the curation payload does not carry."""
+    here = local_concept_ids(ref for ref in units.values() if ref is not None)
+    for (vocabulary_id, code), ref in units.items():
+        unit_id = here.get(ref) if ref is not None else None
+        if ref is not None and unit_id is None:
+            stats.warn(f'{vocabulary_id}:{code}: unit {ref[0]}:{ref[1]} is not loaded on this instance.')
+        SourceCodeConceptMapping.objects.filter(
+            organization__isnull=True, source_vocabulary_id=vocabulary_id, source_code=code,
+        ).exclude(destination_unit_concept_id=unit_id).update(
+            destination_unit_concept_id=unit_id, updated_at=timezone.now(),
+        )
+
+
 def _foreign_keys(model: type[Model]) -> list[Field]:
     """Concrete many-to-one and one-to-one fields of model: every link a row carries."""
     return [f for f in model._meta.concrete_fields if f.many_to_one or f.one_to_one]
 
 
-def _read_table(table: ReferenceTable, using: str) -> Iterator[ReferenceRow]:
-    """Yield rows with links replaced by natural keys and concept refs."""
+def _read_table(table: ReferenceTable, using: str, where: Q | None = None) -> Iterator[ReferenceRow]:
+    """Yield rows with links replaced by natural keys and concept refs. where narrows them."""
     model = table.model
     related_keys = _related_keys()
     plain = [f for f in model._meta.concrete_fields if not f.is_relation and not f.primary_key]
     fks = _foreign_keys(model)
     m2m = list(model._meta.many_to_many)
     queryset = model.objects.using(using).order_by('pk').prefetch_related(*(f.name for f in m2m))
+    if where is not None:
+        queryset = queryset.filter(where)
     for chunk in chunked(queryset.iterator(chunk_size=CHUNK)):
         concepts = concept_refs(
             using, (getattr(o, f.attname) for o in chunk for f in fks if f.related_model is Concept),
@@ -372,6 +469,11 @@ def _apply_m2m(model: type[Model], saved: list[tuple[ReferenceRow, Model]], stat
 def _read_local_concepts(using: str) -> LocalConcepts:
     """Concepts no release has, with the vocabulary, domain and class rows they need."""
     concepts = list(Concept.objects.using(using).filter(source=SOURCE_HEALTHKEY).values())
+    return _with_concept_parents(using, concepts)
+
+
+def _with_concept_parents(using: str, concepts: list[Columns]) -> LocalConcepts:
+    """Concept rows with the vocabulary, domain and class rows they need."""
     return {
         'vocabularies': list(Vocabulary.objects.using(using).filter(
             vocabulary_id__in={c['vocabulary_id'] for c in concepts}).values()),
@@ -383,13 +485,41 @@ def _read_local_concepts(using: str) -> LocalConcepts:
     }
 
 
-def _apply_local_concepts(data: LocalConcepts, stats: TransferStats) -> None:
-    """Add missing HealthKey concepts under this instance's own ids, update the rest."""
+def _apply_concept_parents(data: LocalConcepts) -> None:
+    """Add the vocabulary, domain and class rows that are missing here."""
     # Only missing rows: the release loader owns the ones already here.
     for model, part in ((Vocabulary, 'vocabularies'), (Domain, 'domains'), (ConceptClass, 'classes')):
         pk = model._meta.pk.attname
         present = set(model.objects.filter(pk__in=[r[pk] for r in data[part]]).values_list('pk', flat=True))
         model.objects.bulk_create([model(**r) for r in data[part] if r[pk] not in present])
+
+
+def _apply_release_concepts(data: LocalConcepts, stats: TransferStats) -> None:
+    """Add release concepts that are missing here, under the release's own ids.
+
+    Athena ids agree across instances, so the id is kept: a later vocabulary
+    load then finds the row it would have written. A concept already here by
+    code is the release loader's and is left as it is. One whose id is taken
+    here by another concept is not copied, and reported.
+    """
+    _apply_concept_parents(data)
+    rows = data['concepts']
+    here = local_concept_ids((r['vocabulary_id'], r['concept_code']) for r in rows)
+    missing = [r for r in rows if (r['vocabulary_id'], r['concept_code']) not in here]
+    taken = set(Concept.objects.filter(
+        concept_id__in=[r['concept_id'] for r in missing]).values_list('concept_id', flat=True))
+    for row in missing:
+        if row['concept_id'] in taken:
+            stats.warn(f"concept {row['vocabulary_id']}:{row['concept_code']} was not copied: "
+                       f"its id {row['concept_id']} is another concept here.")
+            stats._bump(stats.skipped, 'Concept (release)')
+    Concept.objects.bulk_create([Concept(**r) for r in missing if r['concept_id'] not in taken])
+    stats._bump(stats.created, 'Concept (release)', len([r for r in missing if r['concept_id'] not in taken]))
+
+
+def _apply_local_concepts(data: LocalConcepts, stats: TransferStats) -> None:
+    """Add missing HealthKey concepts under this instance's own ids, update the rest."""
+    _apply_concept_parents(data)
 
     # Never re-create an auto-created phrame-labs concept (hkl_duplicates, #2922): a
     # curator mints a local concept through the mint endpoint. A reference to a

@@ -53,11 +53,20 @@ def sockets():
 
 def threads():
     tasks = '/proc/self/task'
-    return {
-        'python': [t.name for t in threading.enumerate()],
-        # On Linux, every thread of the process.
-        'os': len(os.listdir(tasks)) if os.path.isdir(tasks) else None,
-    }
+    names = [t.name for t in threading.enumerate()]
+    count = None
+    if os.path.isdir(tasks):
+        # On Linux, every thread of the process. join() returns a moment before
+        # the kernel drops the finished thread's task, so a count above the
+        # interpreter's own is given two seconds to settle. A thread that is
+        # still running is still counted after them.
+        deadline = time.monotonic() + 2
+        while True:
+            count = len(os.listdir(tasks))
+            if count <= len(names) or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+    return {'python': names, 'os': count}
 
 before = sockets()
 spec = importlib.util.spec_from_file_location('gunicorn_cloud_run', sys.argv[1])

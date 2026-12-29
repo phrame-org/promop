@@ -47,6 +47,7 @@ from omop_core.models import (
 )
 from omop_core.services import wearable_mapping_export as export
 from omop_core.services.disease_field_sets import csv_cell
+from promop.mail import reply_to
 
 logger = logging.getLogger(__name__)
 
@@ -574,7 +575,7 @@ def confirmation_email(share, votes, token):
         f'  {confirmation_url(token)}\n\n'
         f'The link works once and expires in {hours} hours. If you did not submit '
         'these votes, ignore this email and nothing will be recorded.\n\n'
-        '— The PROMOP team'
+        '— The PHRAME Team'
     )
     return 'Confirm your votes on the wearable mapping proposals', body
 
@@ -603,7 +604,8 @@ def _deliver(share, email, votes, token):
     seconds = settings.MAPPING_VOTE_EMAIL_TIMEOUT
     try:
         backend = get_connection(requests_timeout=seconds, timeout=seconds)
-        message = EmailMessage(subject, body, settings.DEFAULT_FROM_EMAIL, [email], connection=backend)
+        message = EmailMessage(subject, body, settings.DEFAULT_FROM_EMAIL, [email], connection=backend,
+                               reply_to=reply_to())
         return message.send() == 1
     except Exception as error:  # noqa: BLE001 - whatever it is, the voter gets no link
         logger.error(

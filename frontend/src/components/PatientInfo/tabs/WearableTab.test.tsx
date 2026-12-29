@@ -1,5 +1,6 @@
+import { StrictMode } from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import WearableTab from './WearableTab';
 import { __resetWritableFieldsCache } from '@/hooks/useWritableFields';
 import { ProvisionalContext } from '../ProvisionalContext';
@@ -195,6 +196,8 @@ describe('WearableTab — upload history', () => {
   it.each([
     ['garmin', 'Garmin'],
     ['apple', 'Apple'],
+    // An Apple Watch's own records, counted apart from the phone's store (#3390).
+    ['watch', 'Apple Watch'],
     // What a phone app syncs from Health Connect is filed as android.
     ['android', 'Android'],
     // A device type the tab has no name for is shown as the server sent it.
@@ -785,14 +788,15 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     return view;
   }
+  afterEach(() => { window.history.replaceState({}, '', '/'); });
+  const openTab = (key: string) => fireEvent.click(screen.getByTestId(`wearable-subtab-${key}`));
 
   it('marks a metric that has a value and no provisional mark Accepted', async () => {
-    await renderMarked({ median_daily_steps_30d: 8000, activity_trend_30d: 'stable' });
+    await renderMarked({ median_daily_steps_30d: 8000 });
 
     const badge = screen.getByTestId('accepted-median_daily_steps_30d');
     expect(badge).toHaveTextContent('Accepted');
     expect(badge.title).toMatch(/code mapping is approved/);
-    expect(screen.getByTestId('accepted-activity_trend_30d')).toBeInTheDocument();
     expect(screen.queryByTestId('provisional-median_daily_steps_30d')).not.toBeInTheDocument();
   });
 
@@ -803,8 +807,9 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
     );
 
     expect(screen.getByTestId('provisional-median_daily_steps_30d').textContent).toBe('Provisional 70%');
-    expect(screen.getByTestId('provisional-vo2_max_avg_30d').textContent).toBe('Provisional 80%');
     expect(screen.queryByTestId('accepted-median_daily_steps_30d')).not.toBeInTheDocument();
+    openTab('heart');
+    expect(screen.getByTestId('provisional-vo2_max_avg_30d').textContent).toBe('Provisional 80%');
     expect(screen.queryByTestId('accepted-vo2_max_avg_30d')).not.toBeInTheDocument();
     // The value beside them came in under an approved mapping.
     expect(screen.getByTestId('accepted-resting_heart_rate_avg_30d')).toBeInTheDocument();
@@ -816,27 +821,44 @@ describe('WearableTab — every 30-day value says Accepted or Provisional (#2835
       { deep_sleep_hours_avg_30d: 70, systolic_bp_avg_30d: 70 },
     );
 
+    openTab('sleep');
     expect(screen.getByTestId('provisional-deep_sleep_hours_avg_30d').textContent).toBe('Provisional 70%');
+    openTab('heart');
     expect(screen.getByTestId('provisional-systolic_bp_avg_30d').textContent).toBe('Provisional 70%');
     expect(screen.getByTestId('accepted-heart_rate_max_avg_30d')).toBeInTheDocument();
+    openTab('body');
     expect(screen.getByTestId('accepted-body_fat_pct_avg_30d')).toBeInTheDocument();
+  });
+
+  it('shows skin temperature against the wearer\'s baseline on the Body tab, below nought included', async () => {
+    await renderMarked({ skin_temp_deviation_avg_30d: '-0.12', body_fat_pct_avg_30d: 18 }, {});
+
+    openTab('body');
+    expect(screen.getByText(/Skin Temp\. vs Baseline/)).toBeInTheDocument();
+    expect(screen.getByTestId('accepted-skin_temp_deviation_avg_30d')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('-0.12')).toBeInTheDocument();
   });
 
   it('marks a metric with no value neither', async () => {
     await renderMarked({
-      median_daily_steps_30d: null, vo2_max_avg_30d: '', activity_trend_30d: '', resting_heart_rate_avg_30d: 61,
+      median_daily_steps_30d: null, vo2_max_avg_30d: '', resting_heart_rate_avg_30d: 61,
     });
 
-    for (const name of ['median_daily_steps_30d', 'vo2_max_avg_30d', 'activity_trend_30d', 'body_mass_avg_30d']) {
+    for (const name of ['median_daily_steps_30d', 'vo2_max_avg_30d', 'body_mass_avg_30d']) {
       expect(screen.queryByTestId(`accepted-${name}`)).not.toBeInTheDocument();
       expect(screen.queryByTestId(`provisional-${name}`)).not.toBeInTheDocument();
     }
+    openTab('heart');
     expect(screen.getAllByText('Accepted')).toHaveLength(1);
   });
 
-  it('does not call the absence of a trend Accepted', async () => {
-    await renderMarked({ activity_trend_30d: 'insufficient_data', median_daily_steps_30d: 9000 });
+  it('does not show an activity trend tile', async () => {
+    await renderMarked({ activity_trend_30d: 'stable', median_daily_steps_30d: 9000 });
+    // Whatever the marker: no tile, accepted or provisional, carries the field.
+    expect(screen.queryByText('Activity Trend')).not.toBeInTheDocument();
     expect(screen.queryByTestId('accepted-activity_trend_30d')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('provisional-activity_trend_30d')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-testid*="activity_trend"]')).toBeNull();
     expect(screen.getByTestId('accepted-median_daily_steps_30d')).toBeInTheDocument();
   });
 
@@ -1026,6 +1048,26 @@ describe('WearableTab — uploads sit in the section of their device (#2861)', (
     expect(within(phone).getByText('export.zip')).toBeInTheDocument();
     expect(within(phone).getByText('Phone health app 2026-11')).toBeInTheDocument();
     expect(within(phone).queryByText('garmin-a.fit')).not.toBeInTheDocument();
+  });
+
+  it("puts an Apple Watch's sync history in the phone-app section too (#3390)", async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url.includes('writable-fields')) return Promise.resolve({ data: DESCRIPTORS });
+      if (url.includes('wearable-uploads')) {
+        return Promise.resolve({ data: [
+          upload(6, 'apple', 'Open Wearables sync (iPhone) 2026-11'),
+          upload(7, 'watch', 'Open Wearables sync (Apple Watch) 2026-11'),
+        ] });
+      }
+      if (url.includes('open-wearables')) return Promise.resolve({ data: connection(true) });
+      return Promise.resolve({ data: {} });
+    });
+    renderTab({ canSyncOwnDevice: true, formData: { person_id: 101 } });
+
+    const phone = await screen.findByTestId('uploads-phone');
+    fireEvent.click(within(phone).getByRole('button', { name: 'Uploads (2)' }));
+    expect(within(phone).getByText('Open Wearables sync (Apple Watch) 2026-11')).toBeInTheDocument();
+    expect(screen.queryByTestId('uploads-other')).not.toBeInTheDocument();
   });
 
   it('keeps an upload nothing above has a section for, in a closed block of its own', async () => {
@@ -1310,5 +1352,138 @@ describe('WearableTab — Oura Ring export (#2889)', () => {
     expect(button).toBeDisabled();
     await act(async () => { finish({ data: { samples_created: 1, duplicates_skipped: 0 } }); });
     expect(within(ouraSection()).getByRole('button', { name: 'Choose Oura export' })).toBeEnabled();
+  });
+});
+
+
+describe('WearableTab — sub-tabs', () => {
+  afterEach(() => { window.history.replaceState({}, '', '/'); });
+  const props = (extra: Record<string, unknown> = {}) => ({ formData: { person_id: 5, sleep_duration_hours_avg_30d: 7, ...extra }, onChange: vi.fn() });
+
+  it('shows one section at a time, remembers the choice in the address, and hides Gait without data', async () => {
+    window.history.replaceState({}, '', '/?wtab=sleep');
+    render(<WearableTab {...props()} />);
+    expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('wearable-subtab-gait')).toBeNull();
+    expect(screen.queryByTestId('section-Activity & Energy (30-Day)')).toBeNull();
+    fireEvent.click(screen.getByTestId('wearable-subtab-workouts'));
+    expect(new URLSearchParams(window.location.search).get('wtab')).toBe('workouts');
+    expect(screen.queryByText('Avg Sleep Duration (hours)')).toBeNull();
+  });
+
+  it('opens on Activity for a ?wtab it does not know', () => {
+    window.history.replaceState({}, '', '/?wtab=nonsense');
+    render(<WearableTab {...props()} />);
+    expect(screen.getByTestId('wearable-subtab-activity')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps a shared ?wtab=gait link: Activity until the gait data arrives, then Gait', () => {
+    window.history.replaceState({}, '', '/?wtab=gait');
+    const { rerender } = render(<WearableTab {...props()} />);
+    expect(screen.getByTestId('wearable-subtab-activity')).toHaveAttribute('aria-selected', 'true');
+    expect(new URLSearchParams(window.location.search).get('wtab')).toBe('gait');
+    rerender(<WearableTab {...props({ walking_speed_avg_30d: 5.1 })} />);
+    expect(screen.getByTestId('wearable-subtab-gait')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('follows the browser back and forward, through the entries a choice pushes', async () => {
+    window.history.replaceState({}, '', '/');
+    render(<WearableTab {...props()} />);
+    fireEvent.click(screen.getByTestId('wearable-subtab-sleep'));
+    fireEvent.click(screen.getByTestId('wearable-subtab-body'));
+    expect(screen.getByTestId('wearable-subtab-body')).toHaveAttribute('aria-selected', 'true');
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true'));
+    act(() => { window.history.forward(); });
+    await waitFor(() => expect(screen.getByTestId('wearable-subtab-body')).toHaveAttribute('aria-selected', 'true'));
+  });
+
+  it('adds no history entry for the tab already shown', () => {
+    window.history.replaceState({}, '', '/?wtab=sleep');
+    render(<WearableTab {...props()} />);
+    const before = window.history.length;
+    fireEvent.click(screen.getByTestId('wearable-subtab-sleep'));
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-sleep'), { key: 'Home' });   // first tab: Activity is chosen
+    expect(window.history.length).toBe(before + 1);
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-activity'), { key: 'Home' }); // already first
+    expect(window.history.length).toBe(before + 1);
+  });
+
+  it('leaves no ?wtab behind when the page closes, but keeps it through StrictMode\'s simulated unmount', async () => {
+    window.history.replaceState({}, '', '/?wtab=sleep');
+    const { unmount } = render(<StrictMode><WearableTab {...props()} /></StrictMode>);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(new URLSearchParams(window.location.search).get('wtab')).toBe('sleep');
+    expect(screen.getByTestId('wearable-subtab-sleep')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).has('wtab')).toBe(false));
+  });
+
+  it('is a tabs widget: one tab stop, arrow keys, Home and End, and a panel the chosen tab names', () => {
+    render(<WearableTab {...props()} />);
+    const activity = screen.getByTestId('wearable-subtab-activity');
+    const workouts = screen.getByTestId('wearable-subtab-workouts');
+    expect(activity).toHaveAttribute('tabindex', '0');
+    expect(workouts).toHaveAttribute('tabindex', '-1');
+    const panel = screen.getByRole('tabpanel');
+    expect(activity).toHaveAttribute('aria-controls', panel.id);
+    expect(panel).toHaveAttribute('aria-labelledby', activity.id);
+    fireEvent.keyDown(activity, { key: 'ArrowRight' });
+    expect(workouts).toHaveAttribute('aria-selected', 'true');
+    expect(workouts).toHaveFocus();
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', workouts.id);
+    fireEvent.keyDown(workouts, { key: 'End' });
+    expect(screen.getByTestId('wearable-subtab-heart')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-heart'), { key: 'ArrowRight' });
+    expect(activity).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(activity, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('wearable-subtab-heart')).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(screen.getByTestId('wearable-subtab-heart'), { key: 'Home' });
+    expect(activity).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('WearableTab — the record and charts read again after an upload (#3071)', () => {
+  // The day the 30-day window ends does not move on a second change of that day.
+  const formData = {
+    person_id: 101, median_daily_steps_30d: 7277, wearable_last_sync_at: '2026-12-04T00:00:00Z',
+  };
+  const stepReads = () => mockGet.mock.calls.filter(
+    ([url, config]) => String(url).includes('wearable-metric')
+      && (config as { params: { field: string } }).params.field === 'median_daily_steps_30d').length;
+
+  async function upload(onRefresh: ReturnType<typeof vi.fn>) {
+    mockPost.mockResolvedValue({ data: { samples_created: 6 } });
+    const view = renderTab({ onRefresh, formData });
+    await waitFor(() => expect(stepReads()).toBe(1));
+    uploadFiles([createFile('oura.zip')]);
+    await waitFor(() => expect(stepReads()).toBe(2));
+    return { view, onRefresh };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads the record at once and once more, without redrawing unchanged charts', async () => {
+    const { onRefresh } = await upload(vi.fn().mockResolvedValue(undefined));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+    expect(stepReads()).toBe(2);
+  });
+
+  it('redraws the charts when a later read brings different values', async () => {
+    const { view, onRefresh } = await upload(vi.fn().mockResolvedValue(undefined));
+    view.rerender(
+      <WearableTab formData={{ ...formData, median_daily_steps_30d: 7400 }}
+        onChange={vi.fn()} onRefresh={onRefresh} ownRecord />,
+    );
+    await waitFor(() => expect(stepReads()).toBe(3));
   });
 });

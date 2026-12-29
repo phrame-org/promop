@@ -112,6 +112,28 @@ def requires_browser_runtime(paths):
     return any(path in BROWSER_RUNTIME_PATHS for path in paths)
 
 
+# tests/test_fresh_migrate.py applies every migration to an empty database
+# (about two minutes). Run it when something that migration or its seed reads
+# can have changed; unknown or empty change sets keep it (#3333).
+FRESH_MIGRATE_PATHS = (
+    "**/migrations/*", "*/models.py", "omop_core/models/*", "omop_core/data/*",
+    "omop_core/fixtures/*", "requirements*.txt", "promop/settings.py",
+    "manage.py", "scripts/prepare-deployment.sh",
+    "tests/test_fresh_migrate.py", "tests/migration_utils.py",
+    ".github/scripts/async_e2e_changes.py", ".github/workflows/ci.yml",
+)
+
+
+def requires_fresh_migrate(paths):
+    """Run the empty-database migrate only for changes that can break it."""
+    if not paths:
+        return True
+    return any(
+        fnmatch.fnmatchcase(path, pattern)
+        for path in paths for pattern in FRESH_MIGRATE_PATHS
+    )
+
+
 def mentions_async(text):
     return any(word in text.lower() for word in ASYNC_WORDS)
 
@@ -193,6 +215,7 @@ def select_checks(base, head, *, merge_base=True):
         docs_only,
         requires_backend(paths),
         requires_browser_runtime(paths),
+        False if docs_only else requires_fresh_migrate(paths),
     )
 
 
@@ -214,26 +237,27 @@ def changed_paths(base, head, *, merge_base=True):
 
 
 def main():
-    run, docs_only, backend, browser_runtime = True, False, True, True
+    run, docs_only, backend, browser_runtime, fresh_migrate = True, False, True, True, True
     event_name = os.environ["GITHUB_EVENT_NAME"]
     if event_name in {"pull_request", "push"}:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     if event_name == "pull_request":
         pr = event["pull_request"]
-        run, docs_only, backend, browser_runtime = select_checks(
+        run, docs_only, backend, browser_runtime, fresh_migrate = select_checks(
             pr["base"]["sha"], pr["head"]["sha"])
     elif event_name == "push":
         # Reusable workflows keep the caller's push event. Compare both ends
         # of the entire push, not HEAD^ (which would miss multi-commit pushes).
         before, after = event.get("before"), event.get("after")
         if before and after and before != "0" * 40 and after != "0" * 40:
-            run, docs_only, backend, browser_runtime = select_checks(
+            run, docs_only, backend, browser_runtime, fresh_migrate = select_checks(
                 before, after, merge_base=False)
     output = (
         f"async_e2e={str(run).lower()}\n"
         f"docs_only={str(docs_only).lower()}\n"
         f"backend={str(backend).lower()}\n"
-        f"browser_runtime={str(browser_runtime).lower()}"
+        f"browser_runtime={str(browser_runtime).lower()}\n"
+        f"fresh_migrate={str(fresh_migrate).lower()}"
     )
     print(output)
     with open(os.environ["GITHUB_OUTPUT"], "a") as stream:

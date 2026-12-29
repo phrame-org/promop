@@ -35,6 +35,7 @@ from rest_framework.throttling import UserRateThrottle
 
 from omop_core.models import OuraConnection, Person
 from omop_core.services import garmin_oauth, oura_oauth
+from omop_core.services import workouts
 from omop_core.services.oura_parser import samples_from_documents
 from patient_portal.consent import RECORD_OFF, record_permitted
 
@@ -324,6 +325,7 @@ def run_sync(person, uploaded_by, *, full=False, budget=None):
             pk=row.pk, connected_at=row.connected_at).first()
         if live is None:
             return 409, {'error': oura_oauth.CHANGED, 'reconnect': False}
+        workouts.store(person, workouts.from_oura(fetched.documents.get('workout') or ()))
         if samples:
             written = PatientRecordViewSet()._write_wearable_samples(
                 uploaded_by, person, 'oura', samples, label, True)

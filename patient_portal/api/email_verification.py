@@ -14,7 +14,7 @@ import logging
 
 from django.conf import settings
 from django.core import signing
-from django.core.mail import send_mail
+from promop.mail import send_mail
 from django.db import transaction
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status

@@ -14,6 +14,8 @@ const DATASET_LABELS: Record<string, string> = {
   hrv: 'HRV',
   sleep: 'sleep',
   vo2_max: 'VO₂ max',
+  body: 'body composition',
+  workouts: 'workouts',
 };
 
 interface SyncResult {

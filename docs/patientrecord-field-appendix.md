@@ -444,14 +444,14 @@ Kinds: **Direct** copied from one Person or Location value; **Selected (latest)*
 | `body_fat_pct_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 | `systolic_bp_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 | `diastolic_bp_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
-| `activity_minutes_per_day_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
-| `sleep_latency_min_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 | `time_in_bed_hours_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 | `body_water_pct_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 | `muscle_mass_kg_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 | `bone_mass_kg_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
-| `body_height_cm_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 | `workout_minutes_per_day_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
+| `sleep_efficiency_pct_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
+| `total_energy_per_day_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
+| `skin_temp_deviation_avg_30d` | number | Aggregated | Measurement, Observation (device readings) | statistic over the last 30 days of daily values |
 
 ## Metadata (8 fields)
 

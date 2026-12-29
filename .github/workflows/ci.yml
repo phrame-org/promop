@@ -23,12 +23,15 @@ jobs:
       docs_only: ${{ steps.filter.outputs.docs_only }}
       backend: ${{ steps.filter.outputs.backend }}
       browser_runtime: ${{ steps.filter.outputs.browser_runtime }}
+      fresh_migrate: ${{ steps.filter.outputs.fresh_migrate }}
     steps:
       - uses: actions/checkout@v4
         with:
           # Full history supports PR merge-base and deployment push diffs.
           # The detector only reads filenames; no LFS download is needed.
           fetch-depth: 0
+          # Blobs are fetched on demand for the few files the detector reads.
+          filter: blob:none
           lfs: false
       - id: filter
         run: python3 .github/scripts/async_e2e_changes.py
@@ -104,7 +107,12 @@ jobs:
           cache-dependency-glob: requirements.txt
 
       - name: Install dependencies
-        run: uv pip install --system -r requirements.txt
+        # CPU-only torch (#3333): sentence-transformers otherwise pulls the CUDA
+        # build and 2 GB of nvidia-* wheels. Tests stub the models.
+        run: >-
+          uv pip install --system -r requirements.txt
+          --extra-index-url https://download.pytorch.org/whl/cpu
+          --index-strategy unsafe-best-match
 
       # pytest runs with --no-migrations, so the test DB is built by reflecting
       # model state. That recreates concept's GIN trigram index during CREATE
@@ -146,7 +154,8 @@ jobs:
         # CI measured worksteal at 6m46s versus loadfile's 5m47s baseline for
         # this database-heavy suite. Keep the faster scheduler inside a shard;
         # the timing report shows whether the shard weights need refreshing.
-        run: pytest -n auto --dist loadfile -q --durations=20
+        # test_fresh_migrate.py has its own parallel job (fresh_migrate, #3333).
+        run: pytest -n auto --dist loadfile -q --durations=20 --ignore=tests/test_fresh_migrate.py
 
   athena_browser:
     name: Athena browser runtime
@@ -182,34 +191,73 @@ jobs:
         run: python scripts/install_athena_browser.py --with-deps --require-package
 
 
-  backend:
-    name: Backend tests
-    needs: [changes, backend_suites, athena_browser]
-    # Keep the existing required check. Never turn a failed/cancelled matrix
-    # into a skipped green gate; only a recognized frontend/docs diff skips it.
+  fresh_migrate:
+    name: Fresh install migrate
+    needs: changes
+    # Applies every migration to an empty database (the one thing the Django
+    # runner's test_ database and pytest's --no-migrations both skip). Runs only
+    # when migrations, models, seed data or dependencies change (#3333).
     if: >-
-      always() &&
-      (needs.changes.result != 'success' || needs.changes.outputs.backend != 'false')
+      !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.fresh_migrate == 'true')
     runs-on: ubuntu-latest
-    steps:
-      - name: Require every backend suite shard to pass
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg18
         env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          BACKEND_RESULT: ${{ needs.backend_suites.result }}
-          BROWSER_REQUIRED: ${{ needs.changes.outputs.browser_runtime }}
-          BROWSER_RESULT: ${{ needs.athena_browser.result }}
+          POSTGRES_DB: promop_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/promop_test
+      SECRET_KEY: ci-secret-key
+      DEBUG: 'True'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up cached uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: '0.12.20'
+          enable-cache: true
+          cache-dependency-glob: requirements.txt
+
+      - name: Install dependencies
+        run: >-
+          uv pip install --system -r requirements.txt
+          --extra-index-url https://download.pytorch.org/whl/cpu
+          --index-strategy unsafe-best-match
+
+      - name: Enable database extensions on template1
+        env:
+          PGPASSWORD: postgres
         run: |
-          set -e
-          test "$BACKEND_RESULT" = success
-          if [ "$CHANGES_RESULT" != success ] || [ "$BROWSER_REQUIRED" = true ]; then
-            test "$BROWSER_RESULT" = success
-          else
-            test "$BROWSER_RESULT" = skipped
-          fi
+          psql -h localhost -U postgres -d template1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+          psql -h localhost -U postgres -d template1 -c "CREATE EXTENSION IF NOT EXISTS vector"
+
+      - name: Apply every migration to an empty database
+        run: pytest tests/test_fresh_migrate.py -q
 
   application_ci:
     name: Application CI
-    needs: [changes, backend, frontend]
+    needs: [changes, backend_suites, athena_browser, fresh_migrate, frontend]
     # This is the ruleset gate. Documentation-only PRs need no application
     # suite results; code changes must satisfy the suites selected above.
     if: always()
@@ -221,7 +269,11 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           BACKEND_REQUIRED: ${{ needs.changes.outputs.backend }}
-          BACKEND_RESULT: ${{ needs.backend.result }}
+          BACKEND_RESULT: ${{ needs.backend_suites.result }}
+          BROWSER_REQUIRED: ${{ needs.changes.outputs.browser_runtime }}
+          BROWSER_RESULT: ${{ needs.athena_browser.result }}
+          FRESH_MIGRATE_REQUIRED: ${{ needs.changes.outputs.fresh_migrate }}
+          FRESH_MIGRATE_RESULT: ${{ needs.fresh_migrate.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
         run: python3 .github/scripts/application_ci_gate.py
 
@@ -282,7 +334,12 @@ jobs:
           cache-dependency-glob: requirements.txt
 
       - name: Install dependencies
-        run: uv pip install --system -r requirements.txt
+        # CPU-only torch (#3333): sentence-transformers otherwise pulls the CUDA
+        # build and 2 GB of nvidia-* wheels. Tests stub the models.
+        run: >-
+          uv pip install --system -r requirements.txt
+          --extra-index-url https://download.pytorch.org/whl/cpu
+          --index-strategy unsafe-best-match
 
       - name: Enable database extensions on template1 (required by the pytest suite)
         env:
@@ -298,13 +355,31 @@ jobs:
         run: pytest -m e2e -q
 
   frontend:
-    name: Frontend lint & build
+    # One job id, so the Application CI gate still reads needs.frontend.result:
+    # the matrix result is success only when every leg succeeds. Lint + build and
+    # three vitest shards run on separate runners instead of one after another.
+    name: Frontend ${{ matrix.name }}
     needs: changes
     # A skipped job satisfies its required check. Detection errors run full CI.
     if: >-
       !cancelled() &&
       (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true')
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lint & build
+            kind: static
+          - name: tests 1/3
+            kind: test
+            shard: 1/3
+          - name: tests 2/3
+            kind: test
+            shard: 2/3
+          - name: tests 3/3
+            kind: test
+            shard: 3/3
 
     steps:
       - uses: actions/checkout@v4
@@ -320,16 +395,19 @@ jobs:
         # `npm install` re-resolves `^` ranges to the latest match, so a new
         # transitive/patch release (e.g. an eslint plugin) could change lint
         # behaviour between runs and diverge from local — use the lockfile.
-        run: cd frontend && npm ci
+        run: cd frontend && npm ci --prefer-offline --no-audit --no-fund
 
       - name: Lint
+        if: matrix.kind == 'static'
         run: cd frontend && npm run lint
 
-      - name: Test
-        run: cd frontend && npm test
-
       - name: Type check & build
+        if: matrix.kind == 'static'
         run: cd frontend && npm run build
+
+      - name: Test
+        if: matrix.kind == 'test'
+        run: cd frontend && npm test -- --shard=${{ matrix.shard }}
 
   security:
     name: Security gates
@@ -369,8 +447,19 @@ jobs:
       # does not stop a merge, and the SOC2 gap analysis notes those PRs going
       # unmerged. If this fails, upgrade the dependency — reach for
       # --ignore-vuln only when there is no fixed version, and say why.
+      #
+      # Ignored, each with its reason. Remove an entry once a fixed version
+      # exists and upgrade instead.
+      # - GHSA-rr9w-vmjp-9cg9 (Pillow, medium, published 2026-12-22, #3377):
+      #   ImageMath integer division and modulo can trigger a hardware
+      #   exception. Every release up to 13.0.0, the newest, is affected and
+      #   none is fixed, so there is nothing to upgrade or pin to. Pillow is
+      #   installed as a dependency of another package; nothing in this
+      #   repository imports PIL or calls ImageMath.
       - name: Dependency audit (pip-audit)
-        run: pip-audit -r requirements.txt --progress-spinner off
+        run: >-
+          pip-audit -r requirements.txt --progress-spinner off
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       # Python SAST. Baselined: the codebase carries ~57 MEDIUM findings that are
       # false positives for its shape (SQL built by string concatenation in

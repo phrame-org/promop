@@ -20,6 +20,7 @@ thing a page load carries. WHOOP pushes nothing here, so there is no webhook.
 import hmac
 import logging
 import time
+from datetime import timedelta
 
 from django.db import transaction
 from django.http import HttpResponseRedirect
@@ -35,7 +36,12 @@ from rest_framework.throttling import UserRateThrottle
 
 from omop_core.models import WhoopConnection, Person
 from omop_core.services import garmin_oauth, whoop_oauth
-from omop_core.services.whoop_parser import samples_from_records
+from omop_core.services import wearable_rows, workouts
+from omop_core.services.mappings import WEARABLE_ARTIFACT_BOUNDS, WEARABLE_TYPE_CONCEPT_ID
+from omop_core.signals import suppress_patient_record_refresh
+from omop_core.services.whoop_parser import (
+    BASELINE_DAYS, samples_from_records, skin_temperature_deviations,
+)
 from patient_portal.consent import RECORD_OFF, record_permitted
 
 from .garmin_oauth import _derive, _fold_history
@@ -244,17 +250,15 @@ def sync(request):
 
     A day's value from WHOOP is the day's total, so it replaces what an
     earlier sync wrote for that day (``replace_daily``). The first sync
-    reads the last 90 days, a later one from a few days before where the
+    reads the last 30 days, a later one from a few days before where the
     last stopped. A sync that follows another within five minutes answers
     ``skipped: "recent"`` and reads nothing.
 
     JSON body: ``person_id``, the record the page is showing, which is refused
-    unless it is the caller's own; ``full: true`` re-reads the whole last 90
+    unless it is the caller's own; ``full: true`` re-reads the whole last 30
     days instead of continuing from where the last sync ended (to fill a gap),
     and is not skipped for following a sync within five minutes.
     """
-    from .views import PatientRecordViewSet
-
     person, refusal = _own_person(request)
     if refusal is not None:
         return refusal
@@ -263,21 +267,92 @@ def sync(request):
     if shown not in (None, '') and str(shown).strip() != str(person.person_id):
         return Response({'error': 'WHOOP sync writes to your own record only.'},
                         status=status.HTTP_403_FORBIDDEN)
+    code, payload = run_sync(person, request.user, full=body.get('full') is True)
+    return Response(payload, status=code)
+
+
+def _skin_temperature_deviations(person, samples, today):
+    """The nights' skin temperature against the wearer's own baseline, as samples.
+
+    WHOOP reports the temperature; Oura and Garmin report its difference from
+    the wearer's baseline, which is what the record's 30-day field holds
+    (#3375). The baseline is taken from the nights already stored and the ones
+    in *samples*, a night just read standing in place of its stored value. Every
+    night of the last ``INITIAL_DAYS`` is worked out, not only the ones this
+    sync read, so nights stored before this was done get theirs at the next
+    sync; a night whose figure is already stored is skipped by the writer.
+    """
+    low, high = WEARABLE_ARTIFACT_BOUNDS['skin_temperature']
+    read = {sample.date: sample.value for sample in samples
+            if sample.metric_key == 'skin_temperature' and low <= sample.value <= high}
+    since = whoop_oauth.sync_window(None, today)[0]
+    code = wearable_rows.device_codes('whoop', ['skin_temperature']).get('skin_temperature')
+    nights = {}
+    if code is not None:
+        span = (since - timedelta(days=BASELINE_DAYS), today + timedelta(days=1))
+        for _table, _row_id, day, value, _type_id, under_code in wearable_rows.existing_rows(
+                person, code, span):
+            # Only WHOOP's own nights: a row at the same concept from another
+            # source is not this wearer's wrist.
+            if under_code and value is not None and low <= float(value) <= high:
+                nights[day] = float(value)
+    nights.update(read)
+    return skin_temperature_deviations(nights, since)
+
+
+def _withdraw_unfounded_deviations(person, worked_out, today):
+    """Delete the stored deviations of the window's nights that have none now.
+
+    The writer replaces a night's figure when it is given another; it is given
+    nothing for a night whose temperature was since flagged entered in error or
+    deleted, or whose baseline no longer has its nights, so that night's
+    figure would stay in the record's 30-day mean with nothing under it. Only
+    rows this sync's own arithmetic wrote: an importer's row under WHOOP's
+    deviation code. Returns how many went.
+    """
+    code = wearable_rows.device_codes('whoop', ['skin_temperature_deviation']).get(
+        'skin_temperature_deviation')
+    if code is None:
+        return 0
+    since = whoop_oauth.sync_window(None, today)[0]
+    founded = {sample.date for sample in worked_out}
+    unfounded = {}
+    for table, row_id, day, _value, type_id, under_code in wearable_rows.existing_rows(
+            person, code, (since, today + timedelta(days=1))):
+        if under_code and type_id == WEARABLE_TYPE_CONCEPT_ID and day not in founded:
+            unfounded.setdefault(table, []).append(row_id)
+    withdrawn = 0
+    with suppress_patient_record_refresh():
+        for table, row_ids in unfounded.items():
+            model, pk = wearable_rows.TABLES[table][:2]
+            withdrawn += model.objects.filter(person=person, **{f'{pk}__in': row_ids}).delete()[0]
+    if withdrawn:
+        wearable_rows.prune_inventory(person)
+    return withdrawn
+
+
+def run_sync(person, uploaded_by, *, full=False, budget=None):
+    """One sync of *person*'s WHOOP account: ``(HTTP status, payload)``.
+
+    What the ``sync`` route answers with, and what the background sync
+    (``patient_portal.tasks.sync_whoop_account``) runs on a worker, where
+    *budget* is longer than a web request's. The caller has already decided
+    that this person may be synced."""
+    from .views import PatientRecordViewSet
+
     if not record_permitted(person):
-        return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
+        return 403, {'error': RECORD_OFF}
     row = WhoopConnection.objects.filter(person=person).first()
     if row is None:
-        return Response({'error': 'No WHOOP account is connected.', 'connected': False},
-                        status=status.HTTP_404_NOT_FOUND)
-    full = body.get('full') is True
+        return 404, {'error': 'No WHOOP account is connected.', 'connected': False}
     if not full and whoop_oauth.recently_synced(row):
-        return Response({'skipped': 'recent', 'samples_created': 0, 'replaced': 0,
-                         'last_sync_at': row.last_sync_at.isoformat()})
+        return 200, {'skipped': 'recent', 'samples_created': 0, 'replaced': 0,
+                     'last_sync_at': row.last_sync_at.isoformat()}
     if not whoop_oauth.configured():
-        return Response({'error': whoop_oauth.NOT_CONFIGURED}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return 503, {'error': whoop_oauth.NOT_CONFIGURED}
 
-    # One deadline for the whole request: the refresh and the read share it.
-    deadline = time.monotonic() + whoop_oauth.BUDGET_SECONDS
+    # One deadline for the whole sync: the refresh and the read share it.
+    deadline = time.monotonic() + (budget or whoop_oauth.BUDGET_SECONDS)
     today = timezone.now().date()
     start, end = whoop_oauth.sync_window(None if full else row.synced_through, today)
     try:
@@ -285,13 +360,12 @@ def sync(request):
         # retires the old refresh token at WHOOP.
         access = whoop_oauth.fresh_access_token(person)
         if access is None:
-            return Response({'error': 'No WHOOP account is connected.', 'connected': False},
-                            status=status.HTTP_404_NOT_FOUND)
+            return 404, {'error': 'No WHOOP account is connected.', 'connected': False}
         fetched = whoop_oauth.fetch_days(access, start, end, deadline=deadline)
     except whoop_oauth.WhoopOAuthError as exc:
         logger.info('whoop_sync_refused person_id=%s status=%s upstream=%s',
                     person.person_id, exc.status, exc.upstream)
-        return Response({'error': exc.message, 'reconnect': exc.status == 409}, status=exc.status)
+        return exc.status, {'error': exc.message, 'reconnect': exc.status == 409}
 
     # WHOOP is asked for a wider span of instants than the days wanted (a day
     # is a local day): a day outside the window may be read in part, and a
@@ -308,7 +382,7 @@ def sync(request):
         # asked again: seconds have passed at WHOOP.
         Person.objects.select_for_update(no_key=True).filter(pk=person.pk).first()
         if not record_permitted(person):
-            return Response({'error': RECORD_OFF}, status=status.HTTP_403_FORBIDDEN)
+            return 403, {'error': RECORD_OFF}
         # The connection this read was made for, still: the patient may have
         # disconnected, or connected another account (the row is reused, so
         # its pk is the same), while WHOOP was being read. Locked after the
@@ -316,19 +390,22 @@ def sync(request):
         live = WhoopConnection.objects.select_for_update().filter(
             pk=row.pk, connected_at=row.connected_at).first()
         if live is None:
-            return Response({'error': whoop_oauth.CHANGED, 'reconnect': False},
-                            status=status.HTTP_409_CONFLICT)
-        if samples:
+            return 409, {'error': whoop_oauth.CHANGED, 'reconnect': False}
+        workouts.store(person, workouts.from_whoop(fetched.documents.get('workout') or ()))
+        # Under the patient's lock, so the stored nights are the ones this write follows.
+        # Worked out here, not read from WHOOP, so they are not in ``samples_read``.
+        worked_out = _skin_temperature_deviations(person, samples, today)
+        if samples or worked_out:
             written = PatientRecordViewSet()._write_wearable_samples(
-                request.user, person, 'whoop', samples, label, True)
+                uploaded_by, person, 'whoop', samples + worked_out, label, True)
             if isinstance(written, Response):
                 # The server cannot store wearable rows at all (its type
                 # concept is missing).
                 logger.error('whoop_sync_unstorable status=%s', written.status_code)
-                return Response({'error': 'Your WHOOP data could not be stored.'},
-                                status=status.HTTP_503_SERVICE_UNAVAILABLE)
+                return 503, {'error': 'Your WHOOP data could not be stored.'}
             result = written
             _fold_history(person, label, result, 'whoop')
+        withdrawn = _withdraw_unfounded_deviations(person, worked_out, today)
         update = {}
         if not fetched.incomplete:
             # Only a read that finished counts as a sync: "Sync again for the
@@ -346,7 +423,8 @@ def sync(request):
     # (#2835). Re-derived off the request where a worker exists: a bulk-loaded
     # record takes longer than what is left of the request, and the rows are
     # committed already.
-    if result.get('samples_created') or result.get('replaced') or result.get('settled_rows'):
+    if (result.get('samples_created') or result.get('replaced') or result.get('settled_rows')
+            or withdrawn):
         _derive(person, source='whoop_sync')
     result.update({
         'start_date': start.isoformat(),
@@ -364,4 +442,4 @@ def sync(request):
                 fetched.incomplete)
     result.setdefault('unmapped_samples', 0)
     result.setdefault('unmapped_metrics', [])
-    return Response(result)
+    return 200, result
