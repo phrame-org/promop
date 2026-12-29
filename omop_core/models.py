@@ -4294,7 +4294,9 @@ class PatientRecord(models.Model):
         default='CELLS/L'
     )
 
-    serum_calcium_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    # Chemistry source pairs keep the reported number with enough precision
+    # that a converted value is not rounded before persistence (#2430).
+    serum_calcium_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     serum_calcium_level_units = models.CharField(
         max_length=15,
         choices=SerumCalciumUnits.choices,
@@ -4302,7 +4304,7 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
-    ionized_calcium_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    ionized_calcium_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     ionized_calcium_level_units = models.CharField(
         max_length=15,
         choices=SerumCalciumUnits.choices,
@@ -4310,7 +4312,7 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
-    albumin_corrected_serum_calcium_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    albumin_corrected_serum_calcium_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     albumin_corrected_serum_calcium_level_units = models.CharField(
         max_length=15,
         choices=SerumCalciumUnits.choices,
@@ -4319,7 +4321,9 @@ class PatientRecord(models.Model):
         default='MG/DL'
     )
     creatinine_clearance_rate = models.IntegerField(blank=True, null=True)
-    serum_creatinine_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    # Source pairs keep five decimals (#2430); the canonical read-models below
+    # remain the two/one-decimal display and matching columns.
+    serum_creatinine_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     serum_creatinine_level_units = models.CharField(
         max_length=15,
         choices=SerumCreatinineUnits.choices,
@@ -4327,7 +4331,7 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
-    hemoglobin_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    hemoglobin_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     hemoglobin_level_units = models.CharField(
         max_length=10,
         choices=HemoglobinUnits.choices,
@@ -4388,11 +4392,13 @@ class PatientRecord(models.Model):
     # evidence exists. Kept apart from the count bucket so a presence-only
     # result neither invents a count nor loses CRAB's negative evidence.
     bone_lesion_presence = models.BooleanField(blank=True, null=True)
-    #: The reference bounds of the results that decided hemoglobin and calcium
-    #: (#3101), in canonical units: {field: {"value", "low", "high"}} with
-    #: strings for JSON. Internal evidence for CRAB's IMWG relative arms: it is
-    #: carried on the record so a direct edit can reproduce the verdict without
-    #: reading OMOP history, and it is never displayed or client-written.
+    #: The reference bounds and exact converted value of the results that
+    #: decided hemoglobin and calcium (#3101, #2430), in canonical units:
+    #: {field: {"value", "low", "high"}} with strings for JSON. ``value`` keeps
+    #: the unrounded conversion for threshold comparison. Internal evidence for
+    #: CRAB's IMWG relative arms: it is carried on the record so a direct edit
+    #: can reproduce the verdict without reading OMOP history, and it is never
+    #: displayed or client-written.
     crab_reference_bounds = models.JSONField(default=dict, blank=True, null=True)
     meets_crab = models.BooleanField(blank=True, null=True)
     estimated_glomerular_filtration_rate = models.IntegerField(blank=True, null=True)
@@ -4400,7 +4406,7 @@ class PatientRecord(models.Model):
     liver_enzyme_levels_ast = models.IntegerField(blank=True, null=True)
     liver_enzyme_levels_alt = models.IntegerField(blank=True, null=True)
     liver_enzyme_levels_alp = models.IntegerField(blank=True, null=True)
-    serum_bilirubin_level_total = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    serum_bilirubin_level_total = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     serum_bilirubin_level_total_units = models.CharField(
         max_length=15,
         choices=SerumBilirubinUnits.choices,
@@ -4416,7 +4422,7 @@ class PatientRecord(models.Model):
         null=True,
         default='MG/DL'
     )
-    albumin_level = models.DecimalField(decimal_places=2, max_digits=10, blank=True, null=True)
+    albumin_level = models.DecimalField(decimal_places=5, max_digits=13, blank=True, null=True)
     albumin_level_units = models.CharField(
         max_length=15,
         choices=AlbuminUnits.choices,

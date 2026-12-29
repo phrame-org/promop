@@ -148,6 +148,14 @@ def pair_sources_in(fields) -> set[str]:
     return {source for source in map(pair_of, fields) if source is not None}
 
 
+def pair_canonicals_in(fields) -> set[str]:
+    """The canonical fields whose source pair is named by any of ``fields``."""
+    return {
+        SOURCE_PAIR_CANONICALS[source]
+        for source in pair_sources_in(fields)
+    }
+
+
 def _unit_code(field, value):
     """The recognized storage code, or the pair's default for a missing value."""
     normalizer = UNIT_FIELD_NORMALIZERS.get(field)
@@ -159,29 +167,39 @@ def _unit_code(field, value):
     return code
 
 
+def field_matches(field, value, current) -> bool:
+    """Whether *value* names the same stored fact as *current* for *field*.
+
+    A value compares exactly; a unit compares as its recognized storage code,
+    so a stored `g/dl` and a submitted `G/DL` are the same unit (#2508). Two
+    *different* spellings are equal only when both normalize to the same
+    recognized code, so an unknown stored spelling is not evidence that a
+    different submitted spelling names the same unit.
+    """
+    if value == current:
+        return True
+    if field not in UNIT_FIELD_NORMALIZERS:
+        return False
+    submitted_code = _unit_code(field, value)
+    stored_code = _unit_code(field, current)
+    return (
+        submitted_code is not None
+        and stored_code is not None
+        and submitted_code == stored_code
+    )
+
+
 def pair_fields_match(fields, submitted, record) -> bool:
     """Whether every submitted half of these pairs matches what is stored.
 
-    Used to tell an autosave echo from an authored edit. A value compares
-    exactly; a unit compares as its recognized storage code, so a stored
-    `g/dl` and a submitted `G/DL` are the same unit (#2508). An identical
-    stored value is unchanged by definition; two *different* spellings are
-    equal only when both normalize to the same recognized code, so an unknown
-    stored spelling is not evidence that a different submitted spelling names
-    the same unit. A field absent from ``submitted`` keeps the stored value:
-    the shared form lists a companion unit there without writing it.
+    Used to tell an autosave echo from an authored edit. A field absent from
+    ``submitted`` keeps the stored value: the shared form lists a companion
+    unit there without writing it.
     """
     for field in fields:
         current = getattr(record, field, None)
         value = submitted[field] if field in submitted else current
-        if value == current:
-            continue
-        if field not in UNIT_FIELD_NORMALIZERS:
-            return False
-        submitted_code = _unit_code(field, value)
-        stored_code = _unit_code(field, current)
-        if (submitted_code is None or stored_code is None
-                or submitted_code != stored_code):
+        if not field_matches(field, value, current):
             return False
     return True
 
