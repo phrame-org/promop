@@ -59,7 +59,7 @@ HER2_CHOICES = (
 
 _SPACE_RE = re.compile(r'[\s_]+')
 _DASH_RE = re.compile(r'[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]')
-_TERMINAL_PUNCT_RE = re.compile(r'[.!?]+$')
+_TERMINAL_PUNCT = '.!?'
 _AXIS_ALIAS_RE = re.compile(
     r'\b(?:her[\s-]?2(?:[\s/-]*neu)?|erbb2)\b')
 _PGR_RE = re.compile(r'\bpgr\b')
@@ -173,23 +173,29 @@ def _folded(text: str) -> str:
 
 
 def _strip_outer_parens(text: str) -> str:
-    """Strip parentheses that wrap the whole label, e.g. ``(HER2-low)``."""
+    """Strip parentheses that wrap the whole label, e.g. ``(HER2-low)``.
+
+    The pairs are matched once, so the work does not grow with the nesting
+    depth of an uploaded value (#3421).
+    """
     result = text.strip()
-    while result.startswith('(') and result.endswith(')'):
-        depth = 0
-        wraps_all = True
-        for index, char in enumerate(result):
-            if char == '(':
-                depth += 1
-            elif char == ')':
-                depth -= 1
-                if depth == 0 and index != len(result) - 1:
-                    wraps_all = False
-                    break
-        if not wraps_all or depth != 0:
-            break
-        result = result[1:-1].strip()
-    return result
+    if not (result.startswith('(') and result.endswith(')')):
+        return result
+    closer_of: dict[int, int] = {}
+    openers: list[int] = []
+    for index, char in enumerate(result):
+        if char == '(':
+            openers.append(index)
+        elif char == ')' and openers:
+            closer_of[openers.pop()] = index
+    start, last = 0, len(result) - 1
+    while start < last and closer_of.get(start) == last:
+        start, last = start + 1, last - 1
+        while start <= last and result[start].isspace():
+            start += 1
+        while last >= start and result[last].isspace():
+            last -= 1
+    return result[start:last + 1]
 
 
 def _label_key(folded: str) -> str:
@@ -271,7 +277,7 @@ def normalize_receptor_status(raw, kind: str | None = None) -> str | None:
     if '?' in text:
         # A question mark states uncertainty; do not normalize a guessed answer.
         return text.title()
-    folded = _TERMINAL_PUNCT_RE.sub('', _folded(text).strip()).strip()
+    folded = _folded(text).strip().rstrip(_TERMINAL_PUNCT).strip()
     answer = _answer_for_key(_label_key(folded), kind)
     return answer if answer is not None else text.title()
 

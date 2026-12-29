@@ -4,7 +4,6 @@ One rule for every write path: accept a JSON list or the legacy comma string,
 trim, deduplicate in order, fold the retired spellings into the curated ones,
 and refuse only a *new* answer that is neither configured nor already stored.
 """
-import re
 
 #: The list-valued direct fields whose wire form this module owns. A field
 #: added here must also get its descriptor entry (`write_descriptor`); the
@@ -55,7 +54,6 @@ _POLARITY = {
     'neg': '-ve',
     'absent': '-ve',
 }
-_IMPORTED_FORM = re.compile(r'^(?P<label>[^:]+):\s*(?P<answer>.+)$')
 
 
 def _answer(part):
@@ -70,12 +68,12 @@ def _answer(part):
         if text.startswith(old):
             text = new + text[len(old):]
             break
-    match = _IMPORTED_FORM.match(text)
-    if match:
-        label = match.group('label').strip()
-        token = match.group('answer').strip().casefold()
-        if token in _POLARITY:
-            text = f'{label} {_POLARITY[token]}'
+    # Split by hand: a pattern with an open-ended gap after the colon backtracks
+    # over every space of an uploaded value (CodeQL py/polynomial-redos, #3421).
+    label, _, answer = text.partition(':')
+    polarity = _POLARITY.get(answer.strip().casefold())
+    if label and polarity:
+        text = f'{label.strip()} {polarity}'
     return text
 
 

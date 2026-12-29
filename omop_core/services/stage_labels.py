@@ -25,7 +25,6 @@ SEMANTIC_TAGS = frozenset({
 _ROMAN = {'0': '0', '1': 'I', '2': 'II', '3': 'III', '4': 'IV',
           'i': 'I', 'ii': 'II', 'iii': 'III', 'iv': 'IV'}
 
-_TRAILING_PAREN = re.compile(r'\s*\(([^()]*)\)\s*$')
 # The reviewed label family, with an optional AJCC prefix. A leading descriptor
 # ("American Joint Committee on Cancer stage IA") and a value the importer
 # truncated before its closing parenthesis both reduce to the label.
@@ -36,12 +35,29 @@ _STAGE_PREFIX = re.compile(
 )
 
 
+# Staging values come from uploads, so the two parenthesis scans below read each
+# character a fixed number of times. The patterns they replace (kept in
+# tests/test_linear_text_scans.py) backtracked over every space or opener
+# (CodeQL py/polynomial-redos, #3421).
+
+
 def _without_semantic_tags(text: str) -> str:
-    while True:
-        match = _TRAILING_PAREN.search(text)
-        if not match or match.group(1).strip().lower() not in SEMANTIC_TAGS:
-            return text
-        text = text[:match.start()].strip()
+    """Drop trailing ``(tag)`` groups from *text*, which is already stripped."""
+    end = len(text)
+    while end and text[end - 1] == ')':
+        opener = text.rfind('(', 0, end)
+        if opener < 0 or text[opener + 1:end - 1].strip().lower() not in SEMANTIC_TAGS:
+            break
+        end = opener
+        while end and text[end - 1].isspace():
+            end -= 1
+    return text[:end]
+
+
+def _without_unclosed_tail(text: str) -> str:
+    """Drop everything from the first ``(`` that no ``)`` follows."""
+    opener = text.find('(', text.rfind(')') + 1)
+    return text if opener < 0 else text[:opener].strip()
 
 
 def normalise_stage_label(value):
@@ -55,7 +71,7 @@ def normalise_stage_label(value):
     text = _without_semantic_tags(value.strip())
     # The FHIR import truncates a long display at 60 characters, so a trailing
     # "(" may never close; it is still a tail, not a stage.
-    text = re.sub(r'\s*\([^)]*$', '', text).strip()
+    text = _without_unclosed_tail(text)
     match = _STAGE_PREFIX.match(text)
     if match:
         suffix = (match.group('suffix') or '').upper()
